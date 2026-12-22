@@ -258,7 +258,12 @@ buffer has none."
             ;; remapping of `mode-line' (`face-remap-add-relative') reaches it.
             (romacs-theme-modus--replace
              "`(mode-line-active\n\\(?:.\\|\n\\)*?(t :underline ,border-mode-line-active)))"
-             "`(mode-line-active ((,c :inherit mode-line)))" "mode-line-active" t))
+             "`(mode-line-active ((,c :inherit mode-line)))" "mode-line-active" t)
+            ;; romacs-ui-faces.el derives these with the header's: one colour
+            ;; for a severity wherever it shows.
+            (dolist (face '("flymake-error" "flymake-error-echo" "flymake-warning" "flymake-warning-echo"
+                            "flymake-note" "flymake-note-echo"))
+              (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t)))
           (romacs-theme-modus--rename)
           (goto-char (point-min))
           (read (current-buffer)))))))

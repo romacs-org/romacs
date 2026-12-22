@@ -155,5 +155,36 @@
                  (should (null (flymake--project-diagnostics project))))))))
       (delete-directory base t))))
 
+(ert-deftest eglot-pulled-and-pushed-diagnostics-are-marked-together ()
+  "A server that is asked and also tells: each reply reports both.
+Said again the same, both keep their overlays."
+  (eglot-diagnostics-tests--call-with-env
+   (lambda (dir server _project visit-file)
+     (let* ((foo (expand-file-name "foo.rs" dir)) (uri (eglot-path-to-uri foo)) report)
+       (with-current-buffer (funcall visit-file foo)
+         (insert "fn main() {}\n")
+         (let ((flymake-start-on-flymake-mode nil))
+           (setq-local flymake-diagnostic-functions (list (lambda (fn &rest _) (setq report fn)))
+                       trusted-content :all)
+           (flymake-mode 1)
+           (flymake-start))
+         (setq eglot--flymake-report-fn report
+               eglot--pulled-diagnostics (list (vector (eglot-diagnostics-tests--make-diag "pulled")) 0 "1"))
+         (cl-flet ((push-one ()
+                     (eglot-handle-notification
+                      server 'textDocument/publishDiagnostics
+                      :uri uri :diagnostics (vector (eglot-diagnostics-tests--make-diag "pushed"))))
+                   (marked () (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))
+           (push-one)
+           (should (equal '("pulled" "pushed") (marked)))
+           (let ((marks (overlays-in 1 (point-max))))
+             (push-one)
+             (should (equal '("pulled" "pushed") (marked)))
+             (should (equal marks (overlays-in 1 (point-max))))
+             ;; Outdated ones no longer count, until the server says otherwise.
+             (setq eglot--docver 1)
+             (eglot--flymake-report-push+pulled :force t)
+             (should (equal '("pulled") (marked))))))))))
+
 (provide 'eglot-diagnostics-tests)
 ;;; eglot-diagnostics-tests.el ends here

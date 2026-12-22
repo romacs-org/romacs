@@ -220,6 +220,9 @@ made it, else nil.")
   "What the latest job made, while it is read: (PIECES . INDEX), the
 pieces left (`romacs-help-index-pieces') and the table so far.")
 
+(defvar romacs-help-index--waiting nil
+  "Functions to call once the latest job has ended (`romacs-help-index-then').")
+
 (defvar romacs-help-index-last-error nil
   "The last error a job making the index ended with.")
 
@@ -289,13 +292,31 @@ emptied as it is read: a timer that ran may be kept, its arguments too."
                    (< (float-time) end)))
           (if (car taking)
               (run-at-time 0.01 nil #'romacs-help-index--take taking)
-            (setq romacs-help-index index romacs-help-index--taking nil)))
+            (setq romacs-help-index index)
+            (romacs-help-index--ended)))
       ((error quit) (setcar taking nil) (romacs-help-index--fail err)))))
 
 (defun romacs-help-index--fail (err)
   "The latest job ended with ERR: a later listing asks again."
-  (setq romacs-help-index-last-error err romacs-help-index--asked nil
-        romacs-help-index--taking nil))
+  (setq romacs-help-index-last-error err romacs-help-index--asked nil)
+  (romacs-help-index--ended))
+
+(defun romacs-help-index--ended ()
+  "The latest job has ended, its index whole or lost: tell who waits."
+  (let ((waiting (nreverse romacs-help-index--waiting)))
+    (setq romacs-help-index--taking nil romacs-help-index--waiting nil)
+    (dolist (function waiting)
+      (with-demoted-errors "Help index: %S" (funcall function)))))
+
+(defun romacs-help-index-then (function)
+  "Return the index, or `pending' and call FUNCTION once the job making it
+has ended, its index read.  Return nil without a job to wait for, as when
+one failed."
+  (or romacs-help-index
+      (progn (unless romacs-help-index-last-error (romacs-help-index-request))
+             (when (or romacs-help-index--future romacs-help-index--taking)
+               (push function romacs-help-index--waiting)
+               'pending))))
 
 (defun romacs-help-index--done (future)
   "FUTURE, a job making the index, has resolved: take its index."

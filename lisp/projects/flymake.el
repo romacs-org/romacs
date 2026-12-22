@@ -121,6 +121,7 @@
 ;; when-let*, if-let*, hash-table-keys, hash-table-values:
 (eval-when-compile (require 'subr-x))
 (require 'project)
+(require 'romacs-problems)
 
 (defgroup flymake nil
   "Universal on-the-fly syntax checker."
@@ -371,11 +372,14 @@ generated it."
     (error (concat "[Flymake] " msg))))
 
 (cl-defstruct (flymake--diag
+               (:include romacs-problem)
                (:constructor flymake--diag-make))
-  locus beg end type origin code message backend data overlay-properties overlay
-  ;; FIXME: See usage of these two in `flymake--highlight-line'.
-  ;; Ideally they wouldn't be needed.
-  orig-beg orig-end)
+  "A problem as a Flymake backend reports it, of a diagnostic TYPE."
+  type overlay-properties)
+
+(defun flymake--diag-orig-beg (diag)
+  "Where DIAG's backend said that it begins."
+  (car (flymake--diag-given diag)))
 
 ;;;###autoload
 (defun flymake-make-diagnostic (locus
@@ -419,8 +423,7 @@ symbol."
                       :type type :origin (car info) :code (cadr info)
                       :message (caddr info) :data data
                       :overlay-properties overlay-properties
-                      :orig-beg beg
-                      :orig-end end))
+                      :given (cons beg end)))
 
 ;;;###autoload
 (defun flymake-diagnostics (&optional beg end)
@@ -429,13 +432,7 @@ symbol."
 If neither BEG or END is supplied, use whole accessible buffer,
 otherwise if BEG is non-nil and END is nil, consider only
 diagnostics at BEG."
-  (save-restriction
-    (widen)
-    (cl-loop for o in
-             (cond (end (overlays-in beg end))
-                   (beg (overlays-at beg))
-                   (t (overlays-in (point-min) (point-max))))
-             when (overlay-get o 'flymake-diagnostic) collect it)))
+  (romacs-problems beg end))
 
 (defmacro flymake--diag-accessor (public internal thing)
   "Make PUBLIC an alias for INTERNAL, add doc using THING."
@@ -444,7 +441,7 @@ diagnostics at BEG."
      (,internal diag)))
 
 (flymake--diag-accessor flymake-diagnostic-type flymake--diag-type type)
-(flymake--diag-accessor flymake-diagnostic-backend flymake--diag-backend backend)
+(flymake--diag-accessor flymake-diagnostic-backend flymake--diag-source backend)
 (flymake--diag-accessor flymake-diagnostic-origin flymake--diag-origin backend)
 (flymake--diag-accessor flymake-diagnostic-code flymake--diag-code backend)
 (flymake--diag-accessor flymake-diagnostic-message flymake--diag-message backend)
@@ -573,7 +570,7 @@ verify FILTER, a function, and sort them by COMPARE (using KEY)."
 
 (defface flymake-warning
   '((((supports :underline (:style wave)))
-     :underline (:style wave :color "deep sky blue"))
+     :underline (:style wave :color "DarkOrange"))
     (t
      :inherit warning))
   "Face used for marking warning regions."
@@ -581,7 +578,7 @@ verify FILTER, a function, and sort them by COMPARE (using KEY)."
 
 (defface flymake-note
   '((((supports :underline (:style wave)))
-     :underline (:style wave :color "yellow green"))
+     :underline (:style wave :color "deep sky blue"))
     (t
      :inherit warning))
   "Face used for marking note regions."
@@ -701,44 +698,7 @@ exactly which elements of information are included for each possibility."
 If COL is nil, return a region just for LINE.  Return nil if the
 region is invalid.  This function saves match data."
   (condition-case-unless-debug _err
-      (with-current-buffer buffer
-        (let ((line (min (max line 1)
-                         (line-number-at-pos (point-max) 'absolute))))
-          (save-excursion
-            (save-match-data
-              (goto-char (point-min))
-              (forward-line (1- line))
-              (cl-flet ((fallback-bol
-                         ()
-                         (back-to-indentation)
-                         (if (eobp)
-                             (line-beginning-position 0)
-                           (point)))
-                        (fallback-eol
-                         (beg)
-                         (progn
-                           (end-of-line)
-                           (skip-chars-backward " \t\f\n" beg)
-                           (if (eq (point) beg)
-                               (line-beginning-position 2)
-                             (point)))))
-                (if (and col (cl-plusp col))
-                    (let* ((beg (progn (forward-char (1- col))
-                                       (point)))
-                           (sexp-end (or (ignore-errors (end-of-thing 'sexp))
-                                         (ignore-errors (end-of-thing 'symbol))))
-                           (end (or (and sexp-end
-                                         (not (= sexp-end beg))
-                                         sexp-end)
-                                    (and (< (goto-char (1+ beg)) (point-max))
-                                         (point)))))
-                      (if end
-                          (cons beg end)
-                        (cons (setq beg (fallback-bol))
-                              (fallback-eol beg))))
-                  (let* ((beg (fallback-bol))
-                         (end (fallback-eol beg)))
-                    (cons beg end))))))))
+      (romacs-problems-region buffer line col)
     (error (flymake-log :warning "Invalid region line=%s col=%s" line col)
            nil)))
 
@@ -758,21 +718,9 @@ arguments:
 * the remaining arguments are keyword-value pairs in the
   form (:KEY VALUE :KEY2 VALUE2...).
 
-Currently, Flymake may provide these keyword-value pairs:
-
-* `:recent-changes', a list of recent changes since the last time the
-  backend function was called for the buffer.  An empty list indicates
-  that no changes have been recorded.  If it is the first time that this
-  backend function is called for this activation of `flymake-mode', then
-  this argument isn't provided at all (i.e. it's not merely nil).
-
-  Each element is in the form (BEG END TEXT) where BEG and END are
-  buffer positions, and TEXT is a string containing the text contained
-  between those positions (if any) after the change was performed.
-
-* `:changes-start' and `:changes-end', the minimum and maximum buffer
-  positions touched by the recent changes.  These are only provided if
-  `:recent-changes' is also provided.
+GNU's Flymake may tell what changed since the last call by the keywords
+`:recent-changes', `:changes-start' and `:changes-end'.  This one never
+does, which means what it does there on a first call: check it all.
 
 Whenever Flymake or the user decides to re-check the buffer, backend
 functions are called as detailed above and are expected to initiate this
@@ -897,164 +845,63 @@ associated `flymake-category' return DEFAULT."
   (flymake--lookup-type-property type 'severity
                                  (warning-numeric-level :error)))
 
-(defun flymake--equal-diagnostic-p (a b)
-  "Tell if A and B are equivalent `flymake--diag' objects."
-  (or (eq a b)
-      (cl-loop for comp in '(flymake--diag-end
-                             flymake--diag-beg
-                             flymake-diagnostic-type
-                             flymake-diagnostic-backend
-                             flymake-diagnostic-origin
-                             flymake-diagnostic-code
-                             flymake-diagnostic-message)
-               always (equal (funcall comp a) (funcall comp b)))))
+(defun flymake--level (type)
+  "The `romacs-problem-level' of diagnostic TYPE."
+  (let ((severity (flymake--severity type)))
+    (cond ((>= severity (flymake--severity :error)) 'error)
+          ((>= severity (flymake--severity :warning)) 'warning)
+          (t 'note))))
 
-(defun flymake--delete-overlay (ov)
-  "Like `delete-overlay', delete OV, but do some more stuff."
-  (let ((eolov (overlay-get ov 'flymake--eol-ov)))
-    (when eolov
-      (let ((src-ovs (delq ov (overlay-get eolov 'flymake-eol-source-overlays))))
-        (overlay-put eolov 'flymake-eol-source-overlays src-ovs)))
-    (delete-overlay ov)))
+(defun flymake--help-echo (window _overlay position)
+  "What the diagnostics at POSITION in WINDOW say, for the mouse."
+  (with-selected-window window
+    (mapconcat (lambda (diag) (flymake--format-diagnostic diag :help-echo 'echo-face))
+               (flymake-diagnostics position)
+               "\n")))
 
-(cl-defun flymake--highlight-line (diagnostic &optional foreign)
-  "Attempt to overlay DIAGNOSTIC in current buffer.
+(defun flymake--indicator (type)
+  "The string that shows TYPE's indicator in the fringe or the margin."
+  (propertize
+   "!" 'display
+   (if (eq flymake-indicator-type 'auto)
+       `((when (flymake--suitably-fringed-p) . ,(flymake--bs-display type 'fringes))
+         (when (not (flymake--suitably-fringed-p)) . ,(flymake--bs-display type 'margins)))
+     (flymake--bs-display type flymake-indicator-type))))
 
-FOREIGN says if DIAGNOSTIC is \"foreign\" to the current buffer,
-i.e. managed by another buffer where `flymake-mode' is also
-active.
+(defun flymake--overlay-properties (type own)
+  "The overlay properties of a diagnostic of TYPE with its OWN, an alist.
+Of two values for one property the last holds, as when each is put."
+  (let* ((given (append (reverse own)
+                        ;; Of these the first of two holds.
+                        (reverse (flymake--lookup-type-property type 'flymake-overlay-control))
+                        (alist-get type flymake-diagnostic-types-alist)))
+         (default (lambda (property value)
+                    (unless (assq property given)
+                      (list (cons property (flymake--lookup-type-property type property value))))))
+         (severity (or (cdr (assq 'severity (reverse given)))
+                       (flymake--lookup-type-property type 'severity (warning-numeric-level :error)))))
+    (append `((category . ,(flymake--lookup-type-property type 'flymake-category)))
+            given
+            (funcall default 'face 'flymake-error)
+            (unless (assq 'before-string given)
+              (list (cons 'before-string
+                          (flymake--lookup-type-property type 'before-string (flymake--indicator type)))))
+            (funcall default 'help-echo #'flymake--help-echo)
+            (funcall default 'severity (warning-numeric-level :error))
+            ;; (PRIMARY . SECONDARY), not to clash with the `region' face (bug#34022).
+            (funcall default 'priority (cons nil (+ 40 severity)))
+            '((flymake-overlay . t)))))
 
-This function mayskip overlay creation if a diagnostic which is
-the same as DIAGNOSTIC is already highlighted
-(in the sense of `flymake--equal-diagnostic-p').  In that case
-the action to take depends on FOREIGN.  If nil the existing
-overlay is deleted, else no overlay is created.
-
-Return nil or the overlay created."
-  (let* ((type (or (flymake-diagnostic-type diagnostic)
-                   :error))
-         (beg (flymake--diag-beg diagnostic))
-         (end (flymake--diag-end diagnostic))
-         (convert (lambda (cell)
-                    (flymake-diag-region (current-buffer)
-                                         (car cell)
-                                         (cdr cell))))
-         ov)
-    ;; Convert (LINE . COL) forms of `flymake--diag-beg' and
-    ;; `flymake--diag-end'.  Record the converted positions.
-    ;;
-    (cond ((and (consp beg) (not (null end)))
-           (setq beg (car (funcall convert beg)))
-           (when (consp end)
-             (setq end (car (funcall convert end)))))
-          ((consp beg)
-           (cl-destructuring-bind (a . b) (funcall convert beg)
-             (setq beg a end b))))
-    (setf (flymake--diag-beg diagnostic) beg
-          (flymake--diag-end diagnostic) end)
-    ;; Try to remedy the situation if the same diagnostic is already
-    ;; registered in the same place.  This happens for clashes between
-    ;; domestic and foreign diagnostics
-    (cl-loop for e in (flymake-diagnostics beg end)
-             for eov = (flymake--diag-overlay e)
-             when (flymake--equal-diagnostic-p e diagnostic)
-             ;; FIXME.  This is an imperfect heuristic.  Ideally, we'd
-             ;; want to delete no overlays and keep annotating the
-             ;; superseded foreign in an overlay but hide it from most
-             ;; `flymake-diagnostics' calls.  If the target buffer is
-             ;; killed we can keep the "latent" state of the foreign
-             ;; diagnostic (with filename and updated line/col info).
-             ;; If it is revisited the foreign diagnostic can be
-             ;; revived again.
-             do (if foreign
-                    (cl-return-from flymake--highlight-line nil)
-                  (setf (flymake--diag-beg e)
-                        (flymake--diag-orig-beg e)
-                        (flymake--diag-end e)
-                        (flymake--diag-orig-end e))
-                  (flymake--delete-overlay eov)))
-    (setq ov (make-overlay beg end))
-    (setf (flymake--diag-overlay diagnostic) ov)
-    (when (= (overlay-start ov) (overlay-end ov))
-      ;; Some backends report diagnostics with invalid bounds.  Don't
-      ;; bother.
-      (delete-overlay ov)
-      (cl-return-from flymake--highlight-line nil))
-    (setf (flymake--diag-beg diagnostic) (overlay-start ov)
-          (flymake--diag-end diagnostic) (overlay-end ov))
-    ;; First set `category' in the overlay
-    ;;
-    (overlay-put ov 'category
-                 (flymake--lookup-type-property type 'flymake-category))
-    ;; Now "paint" the overlay with all the other non-category
-    ;; properties.
-    (cl-loop
-     for (ov-prop . value) in
-     (append (reverse
-              (flymake--diag-overlay-properties diagnostic))
-             (reverse ; ensure earlier props override later ones
-              (flymake--lookup-type-property type 'flymake-overlay-control))
-             (alist-get type flymake-diagnostic-types-alist))
-     do (overlay-put ov ov-prop value))
-    ;; Now ensure some essential defaults are set
-    ;;
-    (cl-flet ((default-maybe
-                (prop value)
-                (unless (plist-member (overlay-properties ov) prop)
-                  (overlay-put ov prop (flymake--lookup-type-property
-                                        type prop value)))))
-      (default-maybe 'face 'flymake-error)
-      (default-maybe
-       'before-string
-       (propertize
-        "!" 'display
-        (if (eq flymake-indicator-type 'auto)
-            `((when (flymake--suitably-fringed-p) .
-                    ,(flymake--bs-display type 'fringes))
-              (when (not (flymake--suitably-fringed-p)) .
-                    ,(flymake--bs-display type 'margins)))
-          (flymake--bs-display type flymake-indicator-type))))
-      (default-maybe 'help-echo
-        (lambda (window _ov pos)
-          (with-selected-window window
-            (mapconcat
-             (lambda (d)
-               (flymake--format-diagnostic d :help-echo 'echo-face))
-             (flymake-diagnostics pos)
-             "\n"))))
-      (default-maybe 'severity (warning-numeric-level :error))
-      ;; Use (PRIMARY . SECONDARY) priority, to avoid clashing with
-      ;; `region' face, for example (bug#34022).
-      (default-maybe 'priority (cons nil (+ 40 (overlay-get ov 'severity)))))
-    ;; Some properties can't be overridden.
-    ;;
-    (overlay-put ov 'evaporate t)
-    (overlay-put ov 'flymake-overlay t)
-    (overlay-put ov 'flymake-diagnostic diagnostic)
-    ;; Handle `flymake-inline-diagnostics'.  If anything except nil,
-    ;; create an `flymake--eold
-    ;;
-    (when flymake-inline-diagnostics
-      (save-excursion
-        (goto-char (overlay-start ov))
-        (let* ((start (line-end-position))
-               (end (min (1+ start) (point-max)))
-               (eolov (car
-                       (cl-remove-if-not
-                        (lambda (o) (overlay-get o 'flymake-eol-source-overlays))
-                        (overlays-in start end)))))
-          ;; FIXME: 1. no checking if there are unexpectedly more than
-          ;; one eolov at point.
-          (if eolov
-              (push ov (overlay-get eolov 'flymake-eol-source-overlays))
-            (setq eolov (make-overlay start end nil t nil))
-            (overlay-put eolov 'flymake-overlay t)
-            (overlay-put eolov 'flymake--eol-overlay t)
-            (overlay-put eolov 'flymake-eol-source-overlays (list ov))
-            ;; FIXME: next line fishy, should be just t
-            (overlay-put eolov 'evaporate (not (= start end))))
-          (overlay-put ov 'flymake--eol-ov eolov))))
-    ov))
+(defun flymake--settle-looks (diags)
+  "Give each of DIAGS its level and overlay properties, from its type now."
+  (let ((looks (make-hash-table :test #'equal)))
+    (dolist (diag diags)
+      (let* ((type (or (flymake--diag-type diag) :error))
+             (own (flymake--diag-overlay-properties diag))
+             (look (with-memoization (gethash (if own (cons type own) type) looks)
+                     (cons (flymake--level type) (flymake--overlay-properties type own)))))
+        (setf (flymake--diag-level diag) (car look)
+              (flymake--diag-properties diag) (cdr look))))))
 
 ;; Nothing in Flymake uses this at all any more, so this is just for
 ;; third-party compatibility.
@@ -1071,9 +918,6 @@ REPORT-FN argument.  A backend is running if this key is
 present.  If nil, Flymake isn't expecting any replies from the
 backend.
 
-`diags', a (possibly empty) list of recent diagnostic objects
-created by the backend with `flymake-make-diagnostic'.
-
 `reported-p', a boolean indicating if the backend has replied
 since it last was contacted.
 
@@ -1081,14 +925,32 @@ since it last was contacted.
 exceptional situation reported by the backend, nil if the
 backend is operating normally.
 
-`foreign-diags', a hash table of buffers/files to
-collections of diagnostics outside the buffer where this
-`flymake--state' pertains.")
+What the backend reported is `romacs-problems-found' of it.")
 
 (cl-defstruct (flymake--state
                (:constructor flymake--make-backend-state))
-  running reported-p disabled diags (foreign-diags
-                                     (make-hash-table)))
+  running reported-p disabled backend)
+
+(defun flymake--state-diags (state)
+  "The diagnostics of this buffer that STATE's backend reported."
+  (cl-remove-if-not (lambda (diag) (eq (flymake--diag-locus diag) (current-buffer)))
+                    (romacs-problems-found (flymake--state-backend state))))
+
+(defvar-local flymake--annotations nil
+  "The overlays that show diagnostics after this buffer's lines.")
+
+(defvar-local flymake--state-buffer nil
+  "The buffer `flymake--state' is of.
+An indirect clone starts with its base's, and copies of the base's marks.")
+
+(defun flymake--own-state ()
+  "Give this buffer a state of its own, without its base's if a clone."
+  (unless (eq flymake--state-buffer (current-buffer))
+    (when flymake--state-buffer
+      (mapc #'delete-overlay (flymake--really-all-overlays))
+      (setq flymake--state nil flymake-timer nil flymake--annotations nil))
+    (setq flymake--state-buffer (current-buffer)))
+  (unless flymake--state (setq flymake--state (make-hash-table))))
 
 (defmacro flymake--with-backend-state (backend state-var &rest body)
   "Bind BACKEND's STATE-VAR to its state, run BODY."
@@ -1097,7 +959,7 @@ collections of diagnostics outside the buffer where this
     `(let* ((,b ,backend)
             (,state-var
              (or (gethash ,b flymake--state)
-                 (puthash ,b (flymake--make-backend-state)
+                 (puthash ,b (flymake--make-backend-state :backend ,b)
                           flymake--state))))
        ,@body)))
 
@@ -1151,10 +1013,11 @@ report applies to that region."
                                 (format "Unknown action %S" report-action))
       (flymake-error "Expected report, but got unknown key %s" report-action))
      (t
-      (flymake--publish-diagnostics report-action
-                                    :backend backend
-                                    :state state
-                                    :region region)
+      ;; What is shown after a line goes stale as the text moves, marks
+      ;; aside: `flymake--problems-changed' did it if any changed here.
+      (unless (or (memq (current-buffer) (flymake--publish report-action backend state region))
+                  (not flymake-mode))
+        (flymake--annotate-lines))
       (when flymake-check-start-time
         (flymake-log :debug "backend %s reported %d diagnostics in %.2f second(s)"
                      backend
@@ -1162,95 +1025,38 @@ report applies to that region."
                      (float-time
                       (time-since flymake-check-start-time))))))
     (setf (flymake--state-reported-p state) t)
-    ;; All of the above might have influecned the eol overlays, so maybe
-    ;; issue a call to update them.  But to avoid flickering, wait for
-    ;; backends to finish first to avoid flickering when multiple
-    ;; backends touch the same eol overlays.  Also don't update if
-    ;; `flymake-timer' is non-nil, meaning the a scheduled
-    ;; `flymake-start' hasn't yet finished.
-    (when (and flymake-inline-diagnostics
-               (not flymake-timer)
-               (not (cl-set-difference (flymake-running-backends)
-                                       (flymake-reporting-backends))))
-      (flymake--update-all-eol-overlays))
     (flymake--update-diagnostics-listings (current-buffer))))
-
-(defun flymake--clear-foreign-diags (state)
-  (maphash (lambda (_buffer diags)
-             (cl-loop for d in diags
-                      when (flymake--diag-overlay d)
-                      do (flymake--delete-overlay it)))
-           (flymake--state-foreign-diags state))
-  (clrhash (flymake--state-foreign-diags state)))
-
-(defun flymake--clear-state (state)
-  (cl-loop for diag in (flymake--state-diags state)
-           for ov = (flymake--diag-overlay diag)
-           when ov do (flymake--delete-overlay ov))
-  (setf (flymake--state-diags state) nil)
-  (flymake--clear-foreign-diags state))
 
 (defvar-local flymake-mode nil)
 
 (defvar-local flymake--mode-line-counter-cache nil
   "A cache used in `flymake-mode-line-counters'.")
 
-(cl-defun flymake--publish-diagnostics (diags &key backend state region)
-  "Helper for `flymake--handle-report'.
-Publish DIAGS, which contain diagnostics for the current buffer
-and other buffers."
-  (dolist (d diags) (setf (flymake--diag-backend d) backend))
-  (save-restriction
-    (widen)
-    ;; First, clean up.  Remove diagnostics from bookkeeping lists and
-    ;; their overlays from buffers.
-    ;;
-    (cond
-     (;; If there is a `region' arg, only affect the diagnostics whose
-      ;; overlays are in a certain region.  Ignore "foreign"
-      ;; diagnostics.
-      region
-      (cl-loop for diag in (flymake--state-diags state)
-               for ov = (flymake--diag-overlay diag)
-               if (or (not (overlay-buffer ov))
-                      (flymake--intersects-p
-                       (overlay-start ov) (overlay-end ov)
-                       (car region) (cdr region)))
-               do (flymake--delete-overlay ov)
-               else collect diag into surviving
-               finally (setf (flymake--state-diags state)
-                             surviving)))
-     (;; Else, if this is the first report, fully clear this state.
-      (not (flymake--state-reported-p state))
-      (flymake--clear-state state))
-     (;; If this is not the first report, do no cleanup.
-       t))
+(defun flymake--publish (diags backend state region)
+  "Publish DIAGS, BACKEND's report in the run STATE is of.
+A run's first report replaces the last run's and a later one adds to it.
+One about REGION replaces the marks it touches, and none in other files.
+Return the buffers whose marks changed."
+  (flymake--settle-looks diags)
+  (romacs-problems-publish
+   backend diags
+   (cond ((null region) (flymake--state-reported-p state))
+         ;; An empty one touches nothing, as Eglot means by it, unless it
+         ;; is all there is.
+         ((and (= (car region) (cdr region)) (cl-plusp (buffer-size))) t)
+         (t (lambda (diag mark) (not (flymake--in-region-p diag mark region)))))))
 
-    ;; Now place new overlays for all diagnostics: "domestic"
-    ;; diagnostics are for the current buffer; "foreign" may be for a
-    ;; some other live buffer or for a file name that hasn't a buffer
-    ;; yet.  If a foreign diagnostic is for a buffer, convert to a
-    ;; file name, protecting it against that buffer's killing.
-    ;;
-    (cl-loop
-     for d in diags
-     for locus = (flymake--diag-locus d)
-     do (cond ((eq locus (current-buffer))
-               (push d (flymake--state-diags state))
-               (flymake--highlight-line d))
-              (t
-               (when (or (buffer-live-p locus)
-                         (setq locus (find-buffer-visiting locus)))
-                 (with-current-buffer locus
-                   (when flymake-mode (flymake--highlight-line d 'foreign))
-                   ;; Ensure locus of a foreign diag is always a file-name
-                   ;; string, even if created from a buffer.
-                   (setf (flymake--diag-locus d) (buffer-file-name))))
-               (cl-assert (stringp (flymake--diag-locus d)))
-               (push d (gethash (flymake--diag-locus d)
-                                (flymake--state-foreign-diags state))))))
-    ;; Finally, flush some caches
-    (setq flymake--mode-line-counter-cache nil)))
+(defun flymake--in-region-p (diag mark region)
+  "Whether DIAG, whose overlay is MARK, is one of this buffer that REGION touches."
+  (and (eq (flymake--diag-locus diag) (current-buffer))
+       (or (null mark) (null (overlay-buffer mark))
+           (flymake--intersects-p (overlay-start mark) (overlay-end mark) (car region) (cdr region)))))
+
+(defun flymake--problems-changed ()
+  "Count and annotate this buffer's diagnostics anew."
+  (setq flymake--mode-line-counter-cache nil)
+  (when flymake-mode (flymake--annotate-lines)))
+(add-hook 'romacs-problems-changed-hook #'flymake--problems-changed)
 
 (defun flymake-make-report-fn (backend &optional token)
   "Make a suitable anonymous report function for BACKEND.
@@ -1314,10 +1120,8 @@ If it is running also stop it."
           (flymake--state-disabled state) explanation
           (flymake--state-reported-p state) t)))
 
-(defun flymake--run-backend (backend &optional args)
-  "Run the backend BACKEND, re-enabling if necessary.
-ARGS is a keyword-value plist passed to the backend along
-with a report function."
+(defun flymake--run-backend (backend)
+  "Run the backend BACKEND, re-enabling if necessary."
   (flymake-log :debug "Running backend %s" backend)
   (let ((run-token (gensym "backend-token")))
     (flymake--with-backend-state backend state
@@ -1326,8 +1130,7 @@ with a report function."
             (flymake--state-reported-p state) nil))
     (condition-case-unless-debug err
         (if (or (trusted-content-p) (function-get backend 'flymake-always-safe))
-            (apply backend (flymake-make-report-fn backend run-token)
-                   args)
+            (funcall backend (flymake-make-report-fn backend run-token))
           ;; FIXME: Use `bwrap' for untrusted content.
           ;; FIXME: We emit a message *and* signal an error, because by default
           ;; Flymake doesn't display the warning it puts into "*flymake log*".
@@ -1338,40 +1141,7 @@ with a report function."
       (error
        (flymake--disable-backend backend err)))))
 
-(defvar-local flymake--recent-changes nil
-  "Recent changes collected by `flymake-after-change-function'.")
 (defvar flymake-mode)
-
-(defun flymake--import-foreign-diagnostics ()
-  ;; Other diagnostic sources may already target this buffer's file
-  ;; before we turned on: these sources may be of two types...
-  (let ((source (current-buffer))
-        (bfn buffer-file-name))
-    ;; 1. For `flymake-list-only-diagnostics': here, we do nothing.
-    ;; FIXME: We could remove the corresponding entry from that
-    ;; variable, as we assume that new diagnostics will come in soon
-    ;; via the brand new `flymake-mode' setup.  For simplicity's
-    ;; sake, we have opted to leave the backend for now.
-    nil
-    ;; 2. other buffers where a backend has created "foreign
-    ;; diagnostics" and pointed them here.  We must highlight them in
-    ;; this buffer, i.e. create overlays for them.  Those other
-    ;; buffers and backends are still responsible for them, i.e. the
-    ;; current buffer does not "own" these foreign diags.
-    (dolist (buffer (buffer-list))
-      (with-current-buffer buffer
-        (when flymake-mode
-          (maphash (lambda (_backend state)
-                     (maphash (lambda (file diags)
-                                (when (or (eq file source)
-                                          (string= bfn (expand-file-name file)))
-                                  (with-current-buffer source
-                                    (mapc (lambda (diag)
-                                            (flymake--highlight-line diag
-                                                                     'foreign))
-                                          diags))))
-                              (flymake--state-foreign-diags state)))
-                   flymake--state))))))
 
 (defun flymake-start (&optional deferred force)
   "Start a syntax check for the current buffer.
@@ -1424,6 +1194,10 @@ Interactively, with a prefix arg, FORCE is t."
                        #'start-on-display
                        'append 'local))
             (flymake-mode
+             (flymake--own-state)
+             ;; Whatever became of the timer or the hook since.
+             (flymake--await-change)
+             (romacs-problems-show)
              ;; The buffer about to be annotated is visible.  Check
              ;; necessary conditions to auto-set margins here (bug#77313)
              (when-let* ((w (and (eq flymake-indicator-type 'auto)
@@ -1432,49 +1206,35 @@ Interactively, with a prefix arg, FORCE is t."
                (unless (flymake--suitably-fringed-p w)
                  (flymake--resize-margins)))
              (setq flymake-check-start-time (float-time))
-             (let ((backend-args
-                    (and
-                     flymake--recent-changes
-                     (list :recent-changes
-                           flymake--recent-changes
-                           :changes-start
-                           (cl-reduce
-                            #'min (mapcar #'car flymake--recent-changes))
-                           :changes-end
-                           (cl-reduce
-                            #'max (mapcar #'cadr flymake--recent-changes))))))
-               (setq flymake--recent-changes nil)
-               ;; Delete all overlays that didn't come from one of the
-               ;; current diagnostic functions.
-               ;; Sometimes diagnostic functions are removed from
-               ;; `flymake-diagnostic-functions' (e.g. by eglot).  This
-               ;; leaves overlays in the buffer which otherwise won't be
-               ;; cleaned up until `flymake-mode' is restarted.
-               ;; See bug#78862
-               (maphash (lambda (backend state)
-                          (unless (memq backend flymake-diagnostic-functions)
-                            (flymake--clear-state state)))
-                        flymake--state)
-               (run-hook-wrapped
-                'flymake-diagnostic-functions
-                (lambda (backend)
-                  (flymake--with-backend-state backend state
-                    (setf (flymake--state-reported-p state) nil))))
-               (run-hook-wrapped
-                'flymake-diagnostic-functions
-                (lambda (backend)
-                  (cond
-                   ((and (not force)
-                         (flymake--with-backend-state backend state
-                           (flymake--state-disabled state)))
-                    (flymake-log :debug "Backend %s is disabled, not starting: %S"
-                                 backend
-                                 (flymake--with-backend-state backend state
-                                   (flymake--state-disabled state))))
-                   (t
-                    (flymake--run-backend backend backend-args)))
-                  nil)))
-             (flymake--import-foreign-diagnostics))))))
+             ;; Delete all overlays that didn't come from one of the
+             ;; current diagnostic functions.
+             ;; Sometimes diagnostic functions are removed from
+             ;; `flymake-diagnostic-functions' (e.g. by eglot).  This
+             ;; leaves overlays in the buffer which otherwise won't be
+             ;; cleaned up until `flymake-mode' is restarted.
+             ;; See bug#78862
+             (dolist (backend (romacs-problems-sources))
+               (unless (memq backend flymake-diagnostic-functions)
+                 (romacs-problems-publish backend nil)))
+             (run-hook-wrapped
+              'flymake-diagnostic-functions
+              (lambda (backend)
+                (flymake--with-backend-state backend state
+                  (setf (flymake--state-reported-p state) nil))))
+             (run-hook-wrapped
+              'flymake-diagnostic-functions
+              (lambda (backend)
+                (cond
+                 ((and (not force)
+                       (flymake--with-backend-state backend state
+                         (flymake--state-disabled state)))
+                  (flymake-log :debug "Backend %s is disabled, not starting: %S"
+                               backend
+                               (flymake--with-backend-state backend state
+                                 (flymake--state-disabled state))))
+                 (t
+                  (flymake--run-backend backend)))
+                nil)))))))
 
 (defvar flymake-mode-map
   (let ((map (make-sparse-keymap)))
@@ -1528,14 +1288,19 @@ suitable for the current buffer.  The commands
 `flymake-reporting-backends' summarize the situation, as does the
 special *Flymake log* buffer."  :group 'flymake :lighter
   flymake-mode-line-format :keymap flymake-mode-map
+  (flymake--own-state)
   (cond
    ;; Turning the mode ON.
    (flymake-mode
-    (add-hook 'after-change-functions 'flymake-after-change-function nil t)
+    (flymake--await-change)
     (add-hook 'after-save-hook 'flymake-after-save-hook nil t)
     (add-hook 'kill-buffer-hook 'flymake-kill-buffer-hook nil t)
-    (add-hook 'post-command-hook 'flymake--update-current-eol-overlay nil t)
-    (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function t t)
+    ;; A new major mode, as after a revert, forgets the marks but leaves them.
+    (add-hook 'change-major-mode-hook 'flymake-kill-buffer-hook nil t)
+    (add-hook 'clone-indirect-buffer-hook 'flymake--check-clone nil t)
+    (add-hook 'clone-buffer-hook 'flymake--check-clone nil t)
+    ;; What is wrong at point matters more than the signature there.
+    (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function -50 t)
 
     ;; Maybe auto-resize margins
     (when (and (eq flymake-indicator-type 'margins) flymake-autoresize-margins)
@@ -1545,8 +1310,7 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     ;; in-transit requests from other backends if `flymake-mode' was
     ;; already active.  I.e. `flymake-mode' function should be as
     ;; idempotent as possible.  See bug#69809.
-    (unless flymake--state (setq flymake--state (make-hash-table)))
-    (setq flymake--recent-changes nil)
+    (romacs-problems-show)
     (when flymake-start-on-flymake-mode (flymake-start t)))
 
    ;; Turning the mode OFF.
@@ -1554,7 +1318,9 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (remove-hook 'after-change-functions 'flymake-after-change-function t)
     (remove-hook 'after-save-hook 'flymake-after-save-hook t)
     (remove-hook 'kill-buffer-hook 'flymake-kill-buffer-hook t)
-    (remove-hook 'post-command-hook 'flymake--update-current-eol-overlay t)
+    (remove-hook 'change-major-mode-hook 'flymake-kill-buffer-hook t)
+    (remove-hook 'clone-indirect-buffer-hook 'flymake--check-clone t)
+    (remove-hook 'clone-buffer-hook 'flymake--check-clone t)
     ;;+(remove-hook 'find-file-hook (function flymake-find-file-hook) t)
     (remove-hook 'eldoc-documentation-functions 'flymake-eldoc-function t)
 
@@ -1564,37 +1330,32 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (when flymake-timer
       (cancel-timer flymake-timer)
       (setq flymake-timer nil))
-    (mapc #'flymake--delete-overlay (flymake--really-all-overlays))
-    (when flymake--state
-      (maphash (lambda (_backend state)
-                 (flymake--clear-foreign-diags state))
-               flymake--state))))
+    (romacs-problems-hide)
+    (flymake--follow-annotations nil)
+    (mapc #'delete-overlay (flymake--really-all-overlays))))
    ;; turning Flymake on or off has consequences for listings
    (flymake--update-diagnostics-listings (current-buffer)))
 
-(defun flymake--schedule-timer-maybe ()
-  "(Re)schedule an idle timer for checking the buffer.
-Do it only if `flymake-no-changes-timeout' is non-nil."
-  (when flymake-timer (cancel-timer flymake-timer))
-  (when flymake-no-changes-timeout
-    (setq
-     flymake-timer
-     (run-with-idle-timer
-      ;; This can use time-convert instead of seconds-to-time,
-      ;; once we can assume Emacs 27 or later.
-      (seconds-to-time flymake-no-changes-timeout)
-      nil
-      (lambda (buffer)
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer
-            (when (and flymake-mode
-                       flymake-no-changes-timeout)
-	      (flymake-log
-               :debug "starting syntax check after idle for %s seconds"
-               flymake-no-changes-timeout)
-	      (flymake-start t))
-            (setq flymake-timer nil))))
-      (current-buffer)))))
+(defun flymake--await-change ()
+  "Have this buffer's next change ask for a check."
+  (add-hook 'after-change-functions 'flymake-after-change-function nil t))
+
+(defun flymake--check-idle (buffer)
+  "Check BUFFER, whose editing paused, and wait for its next change."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq flymake-timer nil)
+      (when flymake-mode
+        (flymake--await-change)
+        (when flymake-no-changes-timeout
+          (flymake-log :debug "starting syntax check after idle for %s seconds" flymake-no-changes-timeout)
+          (flymake-start t))))))
+
+(defun flymake--check-clone ()
+  "Have this buffer, a clone, ask for checks apart from the one it is of.
+The timer it has is that one's.  What was marked stays until a check."
+  (setq flymake-timer nil)
+  (flymake--await-change))
 
 ;;;###autoload
 (defun flymake-mode-on ()
@@ -1609,29 +1370,16 @@ Do it only if `flymake-no-changes-timeout' is non-nil."
 (make-obsolete 'flymake-mode-on 'flymake-mode "26.1")
 (make-obsolete 'flymake-mode-off 'flymake-mode "26.1")
 
-(defun flymake-after-change-function (start stop pre-change-len)
-  "Start syntax check for current buffer if it isn't already running.
-START and STOP and LEN are as in `after-change-functions'."
-  (let((new-text (buffer-substring start stop)))
-    (push (list start stop new-text) flymake--recent-changes)
-    (flymake--schedule-timer-maybe))
-  ;; Some special handling to prevent eol overlays from temporarily
-  ;; moving to wrong line
-  (when (and flymake-inline-diagnostics
-             (zerop pre-change-len))
-    (save-excursion
-      (goto-char start)
-      (when-let* ((probe (search-forward "\n" stop t))
-                  (eolovs (cl-remove-if-not
-                           (lambda (o)
-                             (let ((lbound
-                                    (cl-loop for s in (overlay-get o 'flymake-eol-source-overlays)
-                                             minimizing (overlay-start s))))
-                               (and lbound (< lbound (1- probe)))))
-                           (overlays-at (line-end-position)))))
-        (goto-char start)
-        (let ((newend (line-end-position)))
-          (dolist (ov eolovs) (move-overlay ov newend (1+ newend))))))))
+(defun flymake-after-change-function (&rest _)
+  "Check this buffer once editing pauses for `flymake-no-changes-timeout'.
+The first change asks for the check, which covers all that follow until
+it starts: the later ones call nothing."
+  (when flymake-no-changes-timeout
+    (remove-hook 'after-change-functions 'flymake-after-change-function t)
+    ;; Another may have cancelled the one it had.
+    (unless (memq flymake-timer timer-idle-list)
+      (setq flymake-timer (run-with-idle-timer flymake-no-changes-timeout nil
+                                               #'flymake--check-idle (current-buffer))))))
 
 (defun flymake-after-save-hook ()
   (when flymake-start-on-save-buffer
@@ -1649,18 +1397,27 @@ START and STOP and LEN are as in `after-change-functions'."
     (flymake-mode)
     (flymake-log :warning "Turned on in `flymake-find-file-hook'")))
 
+(defun flymake--eldoc-texts (diags destination)
+  "What DIAGS say at DESTINATION, a line each, after a glyph of its severity."
+  (mapconcat
+   (lambda (diag)
+     (let* ((name (pcase (flymake--severity (flymake-diagnostic-type diag))
+                    ((pred (<= (flymake--severity :error))) 'error)
+                    ((pred (<= (flymake--severity :warning))) 'warning)
+                    (_ 'note)))
+            (face (flymake--lookup-type-property (flymake-diagnostic-type diag) 'echo-face 'flymake-error-echo))
+            (glyph (and (fboundp 'romacs-icon) (romacs-icon name face))))
+       (propertize (concat glyph (and glyph " ") (string-trim-left (flymake--format-diagnostic diag destination nil)))
+                   'wrap-prefix (and glyph (make-string (1+ (string-width glyph)) ?\s)))))
+   diags "\n"))
+
 (defun flymake-eldoc-function (report-doc &rest _)
   "Document diagnostics at point.
 Intended for `eldoc-documentation-functions' (which see)."
   (when-let* ((diags (flymake-diagnostics (point))))
     (funcall report-doc
-             (mapconcat (lambda (d)
-                          (flymake--format-diagnostic d :eldoc 'echo-face))
-                        diags "\n")
-             :echo (mapconcat
-                    (lambda (d)
-                      (flymake--format-diagnostic d :eldoc-echo 'echo-face))
-                    diags "\n"))))
+             (flymake--eldoc-texts diags :eldoc)
+             :echo (flymake--eldoc-texts diags :eldoc-echo))))
 
 (defun flymake-goto-next-error (&optional n filter interactive)
   "Go to Nth next Flymake diagnostic that matches FILTER.
@@ -2272,21 +2029,12 @@ some of this variable's contents the diagnostic listings.")
      for buf in visited-buffers
      do (with-current-buffer buf
           (when flymake-mode
-            (maphash
-             (lambda (_backend state)
-               (maphash
-                (lambda (foreign-file diags)
-                  (setq foreign-file (expand-file-name foreign-file))
-                  ;; FIXME: This is not right if more than one visited
-                  ;; source targets the same foreign file.  Don't
-                  ;; think we can get away without some kind of
-                  ;; `cl-remove-duplicates' here that utilizes
-                  ;; `flymake--equal-diagnostic-p'.
-                  (unless (gethash foreign-file annotated-diag-files)
-                    (puthash foreign-file t annotated-diag-files)
-                    (push diags groups)))
-                (flymake--state-foreign-diags state)))
-             flymake--state))))
+            ;; FIXME: This is not right if more than one visited
+            ;; source targets the same foreign file.
+            (pcase-dolist (`(,file . ,diags) (romacs-problems-elsewhere))
+              (unless (gethash file annotated-diag-files)
+                (puthash file t annotated-diag-files)
+                (push diags groups))))))
     (pcase-dolist (`(,file-name . ,diags) flymake-list-only-diagnostics)
       (when (and (string-prefix-p root file-name)
                  (not (gethash file-name annotated-diag-files)))
@@ -2366,17 +2114,54 @@ some of this variable's contents the diagnostic listings.")
       (overlay-put old-o 'display (flymake--eol-overlay-summary old-o))
       (setq flymake--eol-current-overlay nil))))
 
-(defun flymake--update-all-eol-overlays ()
-  "Helper for flymake--handle-report."
-  (save-restriction
-    (widen)
-    (dolist (o (overlays-in (point-min) (point-max)))
-      (when (overlay-get o 'flymake--eol-overlay)
-        (if (cl-some #'overlay-buffer
-                     (overlay-get o 'flymake-eol-source-overlays))
-            (overlay-put o 'display (flymake--eol-overlay-summary o))
-          (delete-overlay o))))
-    (flymake--update-current-eol-overlay)))
+(defun flymake--annotate-lines ()
+  "Show this buffer's diagnostics after their lines anew.
+`flymake-inline-diagnostics' says whether and how."
+  (mapc #'delete-overlay flymake--annotations)
+  (setq flymake--annotations nil flymake--eol-current-overlay nil)
+  (flymake--follow-annotations flymake-inline-diagnostics)
+  (when flymake-inline-diagnostics
+    (save-restriction
+      (widen)
+      (let ((lines (make-hash-table)))
+        (dolist (diag (flymake-diagnostics))
+          (let ((mark (flymake--diag-overlay diag)))
+            (push mark (gethash (save-excursion (goto-char (overlay-start mark)) (line-end-position)) lines))))
+        (maphash #'flymake--annotate-line lines))
+      (flymake--update-current-eol-overlay))))
+
+(defun flymake--annotate-line (end marks)
+  "Show what MARKS, those of the line that ends at END, say after it."
+  (let ((annotation (make-overlay end (min (1+ end) (point-max)) nil t nil)))
+    (overlay-put annotation 'flymake-overlay t)
+    (overlay-put annotation 'flymake--eol-overlay t)
+    (overlay-put annotation 'flymake-eol-source-overlays marks)
+    (overlay-put annotation 'evaporate (< end (point-max)))
+    (overlay-put annotation 'display (flymake--eol-overlay-summary annotation))
+    (push annotation flymake--annotations)))
+
+(defun flymake--follow-annotations (follow)
+  "Keep annotations by their lines and point as either moves, if FOLLOW."
+  (let ((set (if follow #'add-hook #'remove-hook)))
+    (apply set 'after-change-functions 'flymake--keep-annotations (if follow '(nil t) '(t)))
+    (apply set 'post-command-hook 'flymake--update-current-eol-overlay (if follow '(nil t) '(t)))))
+
+(defun flymake--keep-annotations (start stop length)
+  "Keep annotations after their lines when a line is broken in two.
+START, STOP and LENGTH are as in `after-change-functions'."
+  (when (zerop length)
+    (save-excursion
+      (goto-char start)
+      (when-let* ((probe (search-forward "\n" stop t))
+                  (annotations (cl-remove-if-not
+                                (lambda (overlay)
+                                  (let ((first (cl-loop for mark in (overlay-get overlay 'flymake-eol-source-overlays)
+                                                        minimizing (overlay-start mark))))
+                                    (and first (< first (1- probe)))))
+                                (overlays-at (line-end-position)))))
+        (goto-char start)
+        (let ((end (line-end-position)))
+          (dolist (overlay annotations) (move-overlay overlay end (1+ end))))))))
 
 (defun flymake--eol-default-style ()
   (cond ((not (consp flymake-inline-diagnostics))
@@ -2475,7 +2260,7 @@ some of this variable's contents the diagnostic listings.")
       (insert-rectangle rect)
       (+ height-to-clear (length rect)))))
 
-(defun flymake--eol-draw-fancy (diags summarize-fn)
+(cl-defun flymake--eol-draw-fancy (diags summarize-fn &aux (buffer (current-buffer)))
   (with-temp-buffer
     (cl-loop
      with sorted = (cl-sort diags #'> :key #'flymake-diagnostic-beg)
@@ -2484,7 +2269,8 @@ some of this variable's contents the diagnostic listings.")
      for beg = (flymake-diagnostic-beg diag)
      for prev-line-beg-col = nil then line-beg-col
      for line-beg-col =
-     (with-current-buffer (flymake-diagnostic-buffer diag)
+     ;; Where it is marked: one found from another buffer names the file.
+     (with-current-buffer buffer
        (save-excursion (goto-char beg) (1+ (current-column))))
      for height-to-clear = 0 then ret
      for i from 0

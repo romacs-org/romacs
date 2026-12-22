@@ -10353,12 +10353,6 @@ REPORT-FN is Flymake's callback.
 (register-definition-prefixes "flymake-cc" '("flymake-cc-"))
 
 
-;;; Generated autoloads from ../projects/flymake-proc.el
-
-(push '(flymake-proc 1 0) package--builtin-versions)
-(register-definition-prefixes "flymake-proc" '("flymake-proc-"))
-
-
 ;;; Generated autoloads from ../text/foldout.el
 
 (push '(foldout 1 10) package--builtin-versions)
