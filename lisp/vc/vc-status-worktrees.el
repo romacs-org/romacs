@@ -267,7 +267,8 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
   "Refresh worktree information asynchronously; call ON-CHANGE on updates."
   (vc-status-worktrees-stop)
   (setq vc-status-worktrees--on-change on-change)
-  (let* ((backend (vc-change-backend-name vc-change--change))
+  (let* ((gen vc-status-worktrees--gen)
+         (backend (vc-change-backend-name vc-change--change))
          (root (vc-change-root vc-change--change)))
     (when (and (vc-find-backend-function backend 'review-work)
                (vc-find-backend-function backend 'review-trunk))
@@ -277,12 +278,14 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
              ;; One set in this buffer wins over the directories' and the option.
              (trunk (or (and (local-variable-p 'vc-review-trunk) vc-review-trunk)
                         (vc-review-named-trunk root main))))
-        (setq vc-status-worktrees--main-root (file-name-as-directory (expand-file-name main))
-              vc-status-worktrees--loading t)
-        (if trunk
-            (vc-status-worktrees--list main trunk)
-          (vc-status-worktrees--query 'review-trunk (list main)
-                                      (lambda (found) (vc-status-worktrees--list main found))))))))
+        ;; Looking them up can run Lisp that refreshes: the newer one goes on.
+        (when (eql gen vc-status-worktrees--gen)
+          (setq vc-status-worktrees--main-root (file-name-as-directory (expand-file-name main))
+                vc-status-worktrees--loading t)
+          (if trunk
+              (vc-status-worktrees--list main trunk)
+            (vc-status-worktrees--query 'review-trunk (list main)
+                                        (lambda (found) (vc-status-worktrees--list main found)))))))))
 
 ;;;; Section helpers and actions
 

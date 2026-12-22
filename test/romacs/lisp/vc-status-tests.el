@@ -1137,6 +1137,29 @@ that holds the git whose command line has the word `hold' names, until
             (vc-status-tests--settle)
             (should (equal (hash-table-keys vc-status-worktrees--probes) '("/w/new")))))))))
 
+(ert-deftest vc-status-refresh-during-the-trunk-lookup-replaces-it ()
+  "When looking the trunk up refreshes, only the newer refresh lists and asks."
+  (vc-status-tests--with-worktrees
+    (let* ((vc-review-trunk "main") (status (current-buffer)) (listings 0) (asked nil) (nested nil)
+           (hack-local-variables-hook
+            (list (lambda ()
+                    (unless nested
+                      (setq nested t)
+                      (with-current-buffer status (vc-status-worktrees-refresh #'ignore)))))))
+      (cl-letf (((symbol-function 'vc-git-review-work)
+                 (lambda (_root _trunk callback)
+                   (cl-incf listings)
+                   (funcall callback '(:worktrees ((:path "/w/new" :branch "b" :head "abc" :ahead 1 :behind 0))))
+                   nil))
+                ((symbol-function 'vc-git-review-dirty)
+                 (lambda (_root path callback) (push (cons path callback) asked) nil)))
+        (vc-status-worktrees-refresh #'ignore)
+        (should nested)
+        (should (= listings 1))
+        (should (equal (mapcar #'car asked) '("/w/new")))
+        (funcall (cdar asked) 'modified)
+        (vc-status-tests--settle)))))
+
 (ert-deftest vc-status-trunk-set-in-the-buffer-wins ()
   "A trunk local to the status buffer wins over a directory's and the option."
   (vc-status-tests--with-repo
