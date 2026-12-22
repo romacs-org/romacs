@@ -21,6 +21,7 @@
 
 (require 'romacs-agent-ring)
 
+(declare-function romacs-agent-seq "romacs-agent-core" (session))
 (declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query wait))
 (declare-function romacs-agent--request-ring "romacs-agent-journal" (session query then))
 (declare-function romacs-agent--ring-snapshot "romacs-agent-journal" (reply))
@@ -144,26 +145,33 @@ that replays its records to an attachment answers only after them.")
 for it, WAIT seconds at most (`romacs-agent--fetch-ring')."
   (lambda (query then) (funcall then (romacs-agent--fetch-ring session query wait))))
 
+(defun romacs-agent-log-ring--last (session ask then)
+  "Call THEN with the last page of SESSION's ring, read by ASK, its :asked
+the session's seq then: the page has all it was sent up to there."
+  (let ((asked (romacs-agent-seq session)))
+    (romacs-agent-ring-page ask nil romacs-agent-log-ring-records
+                            (lambda (snap) (funcall then (and snap (append (list :asked asked) snap)))))))
+
 (defun romacs-agent-log-ring-snapshot (session)
   "The last `romacs-agent-log-ring-records' SESSION's host holds
 \(`romacs-agent-ring-page'), or nil when it does not answer at once."
-  (romacs-agent-ring-page (romacs-agent-log-ring--ask session romacs-agent-log-ring-wait)
-                          nil romacs-agent-log-ring-records #'identity))
+  (romacs-agent-log-ring--last session (romacs-agent-log-ring--ask session romacs-agent-log-ring-wait) #'identity))
 
 (defun romacs-agent-log-ring-earlier (session window)
   "The page of SESSION's ring before WINDOW, or nil for no answer."
   (romacs-agent-ring-page (romacs-agent-log-ring--ask session)
                           (romacs-agent-log-ring-window-cut window) romacs-agent-log-ring-records #'identity))
 
+(defun romacs-agent-log-ring-request (session query then)
+  "Call THEN with SESSION's ring snapshot of QUERY, or with nil, not waiting
+for it.  Return nil when it has no such host: THEN was called with nil."
+  (or (romacs-agent--request-ring session query (lambda (reply) (funcall then (romacs-agent--ring-snapshot reply))))
+      (progn (funcall then nil) nil)))
+
 (defun romacs-agent-log-ring-await (session then)
   "Call THEN with what `romacs-agent-log-ring-snapshot' returns of SESSION,
-not waiting for it.  Return nil when it has no such host: THEN was then
-called with nil."
-  (romacs-agent-ring-page
-   (lambda (query then)
-     (or (romacs-agent--request-ring session query (lambda (reply) (funcall then (romacs-agent--ring-snapshot reply))))
-         (progn (funcall then nil) nil)))
-   nil romacs-agent-log-ring-records then))
+as `romacs-agent-log-ring-request' does."
+  (romacs-agent-log-ring--last session (apply-partially #'romacs-agent-log-ring-request session) then))
 
 (defun romacs-agent-log-ring-selections (session)
   "The ring metadata of SESSION that lists the selections of its logged turns."

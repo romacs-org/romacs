@@ -1026,8 +1026,8 @@ its host was found again.  Return how many records were read for that."
     replayed))
 
 (ert-deftest romacs-agent-ring-chat-draws-what-was-missed ()
-  "The records a chat missed are drawn after what it shows; more than a page
-of them, it is drawn afresh from the last."
+  "The records a chat missed are drawn after what it shows, a page of them
+at once and the rest behind it."
   (romacs-agent-ring-tests--with-live
    nil
    (lambda (ctx)
@@ -1048,12 +1048,10 @@ of them, it is drawn afresh from the last."
        (should (< 0 (romacs-agent-ring-tests--missed
                      session (lambda () (romacs-agent-ring-tests--action control "long-turn")))
                   80))
-       (should (eq 'ring (buffer-local-value 'romacs-agent-log--from chat)))
-       (should (string-search "step-29. goes on end-29." (romacs-agent-ring-tests--said chat)))
+       (should-not (string-search "step-29." (romacs-agent-ring-tests--said chat)))
+       (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 10 "drawn")
        (should (equal "a draft" (with-current-buffer chat (romacs-agent-log--draft-raw))))
-       (romacs-agent-ring-tests--page-all chat 40)
-       (should (= 1 (romacs-agent-ring-tests--count "step-00." (romacs-agent-ring-tests--chat-text chat))))
-       (should (= 1 (romacs-agent-ring-tests--count "reply-ordinal" (romacs-agent-ring-tests--chat-text chat))))))))
+       (should (equal (romacs-agent-ring-tests--said chat) (romacs-agent-ring-tests--whole id)))))))
 
 (ert-deftest romacs-agent-ring-chat-goes-on-with-a-missed-codex-reply ()
   "A Codex reply cut where a chat stopped hearing it is drawn once, whole."
@@ -1103,19 +1101,163 @@ first COUNT answers with records, none coming after those when SILENT."
       (romacs-agent-ring-tests--board-open (plist-get ctx :id)))))
 
 (ert-deftest romacs-agent-ring-chat-has-what-came-while-it-was-read ()
-  "What a host sends as its chat reads the ring is in the chat once it
-opens; when the host then falls silent, once it answers."
-  (pcase-dolist (`(,count . ,silent) '((3) (1 . t)))
+  "What a host sends as its chat reads the ring is in the chat a moment
+after it opens; when the host then falls silent, once it answers."
+  (pcase-dolist (`(,count . ,silent) '((2) (1 . t)))
     (romacs-agent-ring-tests--with-live
      nil
      (lambda (ctx)
        (let ((chat (romacs-agent-ring-tests--open-as-it-goes-on ctx count silent)))
-         (when silent
-           (romacs-agent-ring-tests--wait
-            (lambda () (string-search "reply-late-1" (romacs-agent-ring-tests--chat-text chat))) 10 "answered"))
+         (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 10 "drawn")
          (dotimes (n count)
            (should (= 1 (romacs-agent-ring-tests--count (format "reply-late-%d" (1+ n))
                                                         (romacs-agent-ring-tests--chat-text chat))))))))))
+
+(defun romacs-agent-ring-tests--caught-up (session)
+  "Wait until SESSION has heard all its host has sent."
+  (romacs-agent-ring-tests--wait
+   (lambda () (>= (romacs-agent-seq session)
+                  (gethash "seq" (plist-get (romacs-agent--fetch-ring session '(:meta-only t)) :meta))))
+   10 "heard"))
+
+(defun romacs-agent-ring-tests--open-late (ctx fn)
+  "Open the chat of CTX's session on a busy host, whose last records come
+only once FN has been called and its session has heard what that sent."
+  (let* ((session (plist-get ctx :session)) (request (symbol-function 'romacs-agent--request-ring)) (late nil))
+    (cl-letf (((symbol-function 'romacs-agent--request-ring)
+               (lambda (session query then)
+                 (funcall request session query
+                          (if (or late (plist-get query :meta-only)) then
+                            (lambda (snap) (setq late (lambda () (funcall then snap)))))))))
+      (let ((chat (cl-letf (((symbol-function 'romacs-agent--fetch-ring) #'ignore))
+                    (romacs-agent-ring-tests--board-open (plist-get ctx :id)))))
+        (romacs-agent-ring-tests--wait (lambda () late) 10 "answer")
+        (funcall fn)
+        (romacs-agent-ring-tests--caught-up session)
+        (funcall late)
+        (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 10 "drawn")
+        chat))))
+
+(ert-deftest romacs-agent-ring-chat-goes-on-past-a-late-answer ()
+  "What a session was sent before its chat had its host's answer is drawn
+too: many records, and those of a turn that ended and is logged now."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let ((session (plist-get ctx :session)) (control (plist-get ctx :control)) (romacs-agent-log-ring-records 40) chat)
+       (romacs-agent-ring-tests--send-prompt session "durable")
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "durable")) 5 "prompt")
+       (setq chat (romacs-agent-ring-tests--open-late
+                   ctx (lambda () (romacs-agent-ring-tests--action control "long-turn"))))
+       (dolist (step '("step-00." "step-15." "step-29."))
+         (should (= 1 (romacs-agent-ring-tests--count step (romacs-agent-ring-tests--chat-text chat)))))
+       (kill-buffer chat)
+       (setq chat (romacs-agent-ring-tests--open-late
+                   ctx (lambda ()
+                         (dolist (action '("log-prefix" "ring-fuller" "result"))
+                           (romacs-agent-ring-tests--action control action))
+                         (romacs-agent-ring-tests--wait
+                          (lambda () (null (plist-get (romacs-agent--fetch-ring session) :records))) 5 "logged"))))
+       (should (= 1 (romacs-agent-ring-tests--count "prefix only" (romacs-agent-ring-tests--chat-text chat))))))))
+
+(ert-deftest romacs-agent-ring-chat-keeps-its-pages-over-a-gap ()
+  "A chat read back to earlier turns still shows them, and once, when it
+has missed more than a page."
+  (romacs-agent-ring-tests--with-long-turn
+   (lambda (ctx)
+     (let* ((session (plist-get ctx :session)) (chat (romacs-agent-ring-tests--open-with (plist-get ctx :id) 40))
+            (romacs-agent-log-ring-records 40) (at nil))
+       (romacs-agent-ring-tests--page-all chat 40)
+       (with-current-buffer chat
+         (goto-char (point-min)) (search-forward "step-05.") (setq at (point)))
+       (romacs-agent-ring-tests--missed session (lambda () (romacs-agent-ring-tests--action (plist-get ctx :control) "long-reply")))
+       (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 10 "drawn")
+       (should (= at (with-current-buffer chat (point))))
+       (dolist (once (list "step-05." "two-out-a" "two-out-b" (mapconcat (lambda (n) (format "w%03dx" n)) (number-sequence 0 199))))
+         (should (= 1 (romacs-agent-ring-tests--count once (romacs-agent-ring-tests--chat-text chat)))))))))
+
+(ert-deftest romacs-agent-ring-chat-keeps-its-pages-under-a-slow-host ()
+  "A page that comes late, or not at first, is not one the ring lost."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let* ((session (plist-get ctx :session)) (chat (romacs-agent-ring-tests--board-open (plist-get ctx :id)))
+            (request (symbol-function 'romacs-agent--request-ring)) (queries nil))
+       (romacs-agent-ring-tests--send-prompt session "ordinal")
+       (romacs-agent-ring-tests--wait (lambda () (string-search "reply-ordinal" (romacs-agent-ring-tests--chat-text chat))) 5 "reply")
+       (cl-letf (((symbol-function 'romacs-agent--fetch-ring) #'ignore)
+                 ((symbol-function 'romacs-agent--request-ring)
+                  (lambda (session query then)
+                    (push query queries)
+                    (if (cdr queries) (funcall request session query then) (run-at-time 0 nil then nil) t))))
+         (romacs-agent-log--on-event session (list :type 'ring-reattach :host-seq (+ 5 (romacs-agent-seq session))))
+         (should (buffer-local-value 'romacs-agent-log--awaited chat))
+         (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 5 "drawn"))
+       (should (equal (car queries) (cadr queries)))
+       (should (integerp (plist-get (car queries) :after)))
+       (should (string-search "reply-ordinal" (romacs-agent-ring-tests--chat-text chat)))))))
+
+(ert-deftest romacs-agent-ring-chat-loses-nothing-to-a-silent-host ()
+  "A chat whose host does not answer keeps what it shows, and shows a
+request to the user and what no record holds as they come; its host is
+asked again until it answers."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let* ((session (plist-get ctx :session)) (id (plist-get ctx :id)) (asked 0)
+            (says (lambda (chat text) (string-search text (romacs-agent-ring-tests--chat-text chat))))
+            (mute (lambda (fn)
+                    (cl-letf (((symbol-function 'romacs-agent--fetch-ring) #'ignore)
+                              ((symbol-function 'romacs-agent--request-ring)
+                               (lambda (_ _ then) (cl-incf asked) (run-at-time 0 nil then nil) t)))
+                      (funcall fn)))))
+       (romacs-agent-ring-tests--send-prompt session "ordinal")
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-ordinal")) 5 "reply")
+       (romacs-agent-ring-tests--caught-up session)
+       (let ((shown (romacs-agent-ring-tests--board-open id))
+             (blank (let ((romacs-agent-log--chats (make-hash-table :test #'equal)))
+                      (funcall mute (lambda () (romacs-agent-ring-tests--board-open id))))))
+         (funcall mute (lambda ()
+                         (romacs-agent-log--on-event session (list :type 'ring-reattach :host-seq (+ 5 (romacs-agent-seq session))))
+                         (with-current-buffer shown
+                           (should-error (romacs-agent-log--ring-earlier session) :type 'user-error))
+                         (romacs-agent-ring-tests--wait (lambda () (>= asked romacs-agent-log-fill--asks)) 5 "asked again")
+                         (should (funcall says shown "reply-ordinal"))))
+         (puthash id blank romacs-agent-log--chats)
+         (funcall mute (lambda ()
+                         (romacs-agent--raise session (list :type 'error :text "never sent"))
+                         (romacs-agent-ring-tests--action (plist-get ctx :control) "ask")
+                         (romacs-agent-ring-tests--wait
+                          (lambda () (buffer-local-value 'romacs-agent-log--asks blank)) 5 "request")
+                         (should (funcall says blank "never sent"))
+                         (should-not (funcall says blank "reply-ordinal"))))
+         (with-current-buffer blank
+           (when-let* ((wait romacs-agent-log--awaited) ((not (romacs-agent-log-fill-wait-asked wait))))
+             (should-error (romacs-agent-log-earlier) :type 'user-error)))
+         (romacs-agent-ring-tests--wait (lambda () (funcall says blank "reply-ordinal")) 10 "answered")
+         (should (= 1 (romacs-agent-ring-tests--count "never sent" (romacs-agent-ring-tests--chat-text blank))))
+         (should (= 1 (length (buffer-local-value 'romacs-agent-log--asks blank))))
+         (kill-buffer blank))))))
+
+(ert-deftest romacs-agent-ring-chat-opened-in-a-replay-offers-its-request ()
+  "A request a chat drew from the ring before its session was replayed it
+is still open once it is."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let ((session (plist-get ctx :session)) (id (plist-get ctx :id)))
+       (romacs-agent-ring-tests--send-prompt session "ordinal")
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "ask")
+       (romacs-agent-ring-tests--caught-up session)
+       (romacs-agent-ring-tests--drop session)
+       (remhash id romacs-agent--sessions)
+       (let* ((session (romacs-agent--load (plist-get ctx :dir))) (chat (romacs-agent-log-chat session))
+              (asks (lambda () (mapcar #'romacs-agent-log-ask-id (buffer-local-value 'romacs-agent-log--asks chat))))
+              (text (romacs-agent-ring-tests--chat-text chat)))
+         (should (= 1 (length (funcall asks))))
+         (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
+         (should (equal (funcall asks) (hash-table-keys (romacs-agent-approvals session))))
+         (should (string-prefix-p (string-trim-right text) (romacs-agent-ring-tests--chat-text chat))))))))
 
 (ert-deftest romacs-agent-ring-chat-waits-for-a-busy-host ()
   "A chat whose host does not answer yet opens at once, draws nothing its
@@ -1137,22 +1279,17 @@ host sends meanwhile, and holds all of it once it answers."
        (should (equal "a draft" (with-current-buffer chat (romacs-agent-log--draft-raw))))
        (should (equal (romacs-agent-ring-tests--said chat) (romacs-agent-ring-tests--whole id)))))))
 
-(ert-deftest romacs-agent-ring-chat-asks-a-silent-host-again ()
-  "A chat whose host answered nothing asks it again for what is before; one
-whose host is gone is drawn from its logs."
+(ert-deftest romacs-agent-ring-chat-of-a-host-gone-is-drawn-from-its-logs ()
+  "A chat that waits for a host shows what the logs have when it goes."
   (romacs-agent-ring-tests--with-long-turn
    (lambda (ctx)
-     (dolist (gone '(nil t))
-       (let* ((then nil) (id (plist-get ctx :id))
-              (chat (cl-letf (((symbol-function 'romacs-agent--fetch-ring) #'ignore)
-                              ((symbol-function 'romacs-agent--request-ring) (lambda (_session _query fn) (setq then fn) t)))
-                      (romacs-agent-ring-tests--open-with id 800))))
-         (cl-letf (((symbol-function 'romacs-agent--live-host-p) (if gone #'ignore (symbol-function 'romacs-agent--live-host-p))))
-           (funcall then nil))
-         (unless gone
-           (should-not (string-search "step-29." (romacs-agent-ring-tests--chat-text chat)))
-           (with-current-buffer chat (romacs-agent-log-earlier)))
-         (should (string-search (if gone "known prior reply" "step-29.") (romacs-agent-ring-tests--chat-text chat))))))))
+     (let* ((then nil)
+            (chat (cl-letf (((symbol-function 'romacs-agent--fetch-ring) #'ignore)
+                            ((symbol-function 'romacs-agent--request-ring) (lambda (_session _query fn) (setq then fn) t)))
+                    (romacs-agent-ring-tests--board-open (plist-get ctx :id)))))
+       (cl-letf (((symbol-function 'romacs-agent--live-host-p) #'ignore)) (funcall then nil))
+       (should-not (buffer-local-value 'romacs-agent-log--awaited chat))
+       (should (string-search "known prior reply" (romacs-agent-ring-tests--chat-text chat)))))))
 
 (ert-deftest romacs-agent-ring-request-is-answered-once ()
   "It is with nil by a host that says nothing, or whose connection ends,

@@ -66,9 +66,9 @@ says what the chat's session says after each."
         (romacs-agent-log--set-session session))
       (pcase (plist-get event :type)
         ('ring-reattach (romacs-agent-log-fill-gap session (or (plist-get event :host-seq) 0)))
-        (_ (unless romacs-agent-log--awaited
-             (romacs-agent-log-draw session event)
-             (when (and seq (plist-get event :last)) (setq romacs-agent-log--seq seq)))))
+        ((guard romacs-agent-log--awaited) (romacs-agent-log-fill-meanwhile session event))
+        (_ (romacs-agent-log-draw session event)
+           (when (and seq (plist-get event :last)) (setq romacs-agent-log--seq seq))))
       (romacs-agent-composer-observe-event (current-buffer) session event)
       (romacs-agent-log--separator)
       (when (eq (car romacs-agent-log--state) 'working) (romacs-agent-log--tick-start)))

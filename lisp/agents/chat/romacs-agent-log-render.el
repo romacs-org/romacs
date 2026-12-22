@@ -32,9 +32,11 @@
 
 (defun romacs-agent-log--ask (session event)
   "Draw approval EVENT: a block at the end that waits on the user, unless
-Romacs answers it by its policy, which draws that answer and who gave it.
+Romacs answers it by its policy, which draws that answer and who gave it,
+or the chat shows it already (`romacs-agent-log--sync-asks').
 Live, in a chat no window shows, the echo area says so too."
-  (unless (romacs-agent-log-source-answers-p romacs-agent-log--source session event)
+  (unless (or (romacs-agent-log--ask-of (plist-get event :request-id))
+              (romacs-agent-log-source-answers-p romacs-agent-log--source session event))
     (romacs-agent-log--ask-block event)
     (when (and (romacs-agent--live-p session) (not (get-buffer-window (current-buffer) 'visible)))
       (message "%s %s waits on you: %s"

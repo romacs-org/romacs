@@ -61,8 +61,8 @@ when the harness transcript drawn above them has more above it
   "The earliest `romacs-agent-log-ring-window' drawn, of a ring with more
 before it; nil when none has, or its host is still to answer.")
 (defvar-local romacs-agent-log--awaited nil
-  "While a live host is still to answer what this chat asked it, a token
-of that ask: what comes meanwhile is in the answer, and not drawn.")
+  "The `romacs-agent-log-fill-wait' of a chat that lacks records its live
+host has sent, until it has them: those that come meanwhile are not drawn.")
 (defvar-local romacs-agent-log--earlier-segments nil
   "Earlier segment-plan runs above the active transcript handle.")
 

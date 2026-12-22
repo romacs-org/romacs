@@ -22,6 +22,7 @@
 (require 'romacs-agent-log-activity)
 
 (declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query wait))
+(declare-function romacs-agent--replaying-p "romacs-agent-core" (session))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
@@ -87,13 +88,12 @@ before it is read as asked."
   (romacs-agent-log--begin-at 'ring)
   (romacs-agent-log--replay-ring session (plist-get snap :records) running romacs-agent-log--ring))
 
-(defun romacs-agent-log--fill-ring (session snap &optional awaited)
+(defun romacs-agent-log--fill-ring (session snap)
   "Fill the current chat for live ring SESSION from one atomic SNAP: its
 records alone when they are the ring's last, more being before them.
 Else reads `logPath' strictly up to SNAP's exact `logEnd' (earlier
 segments whole), then replays SNAP's ring records with no overlap.
-Then draws what the session was sent meanwhile; AWAITED, SNAP is not
-waited for again when that cannot be read."
+Then goes on with what the session was sent meanwhile."
   (let* ((meta (plist-get snap :meta))
          (records (plist-get snap :records))
          (running (romacs-agent-log--ring-running-p meta)))
@@ -104,23 +104,14 @@ waited for again when that cannot be read."
         (romacs-agent-log--draw-segment-plan session plan))
       (when records
         (romacs-agent-log--replay-ring session records running)))
-    (setq romacs-agent-log--seq (max romacs-agent-log--seq (gethash "seq" meta 0)))
+    (setq romacs-agent-log--seq (max romacs-agent-log--seq (gethash "seq" meta 0) (or (plist-get snap :asked) 0)))
     (let* ((blank (and romacs-agent-log--ring (not (romacs-agent-log-ring-window-started romacs-agent-log--ring))))
            (romacs-agent-log-ring-records (* (max 1 romacs-agent-log-ring-records) (if blank 2 1)))
            (longer (and blank (romacs-agent-log-ring-snapshot session))))
       ;; Unanswered, what is drawn stands: the line above it asks again.
-      (if (null longer) (romacs-agent-log--fill-since session awaited)
+      (if (null longer) (romacs-agent-log--go-on session 0)
         (romacs-agent-log--clear)
-        (romacs-agent-log--fill-ring session longer awaited)))))
-
-(defun romacs-agent-log--fill-since (session awaited)
-  "Draw what live SESSION was sent while the current chat was drawn: its
-last records afresh, unless AWAITED already, when those cannot be read."
-  (let ((tries 3) (behind (lambda () (> (romacs-agent-seq session) romacs-agent-log--seq))))
-    (while (and (funcall behind) (> tries 0))
-      (setq tries (if (romacs-agent-log--catch-up session (romacs-agent-seq session)) (1- tries) 0)))
-    (when (and (funcall behind) (not awaited)) (romacs-agent-log--await-ring session))
-    (romacs-agent-log--sync-asks session)))
+        (romacs-agent-log--fill-ring session longer)))))
 
 (defun romacs-agent-log--ring-running-p (meta)
   "Whether the turn of a ring of META goes on."
@@ -137,30 +128,6 @@ Preserves the composer draft and each window's scroll position and point."
     (romacs-agent-log--restore-windows saved)
     (romacs-agent-log--header-show)))
 
-(defun romacs-agent-log--await-ring (session)
-  "Draw live SESSION's last records in the current chat once its host, busy
-now, sends them.  Return nil when it has no such host."
-  (let ((chat (current-buffer)) (token (list session)))
-    (when (romacs-agent-log-ring-await
-           session
-           (lambda (snap)
-             ;; Not before it is waited for, nor once the chat is drawn afresh.
-             (when (and (buffer-live-p chat) (eq token (buffer-local-value 'romacs-agent-log--awaited chat)))
-               (with-current-buffer chat
-                 (setq romacs-agent-log--awaited nil)
-                 (romacs-agent-log--awaited-came session snap)))))
-      (setq romacs-agent-log--awaited token))))
-
-(defun romacs-agent-log--awaited-came (session snap)
-  "SESSION's host answered the current chat with SNAP, nil for no answer:
-its line for earlier turns asks again then, unless the host is gone."
-  (cond (snap (romacs-agent-log--redraw (lambda () (romacs-agent-log--fill-ring session snap t))))
-        ((romacs-agent--live-host-p session)
-         (setq romacs-agent-log--ring nil)
-         (romacs-agent-log--begin-at 'ring))
-        ((eq romacs-agent-log--filled t)
-         (romacs-agent-log--redraw (lambda () (romacs-agent-log-source-fill romacs-agent-log--source session))))))
-
 (defun romacs-agent-log--fill-live (session)
   "Fill the current chat with the last records live SESSION's ring holds, or
 once its host answers.  Return nil, nothing drawn, when none has it."
@@ -171,28 +138,146 @@ once its host answers.  Return nil, nothing drawn, when none has it."
       (romacs-agent-log--sync-asks session)
       t)))
 
-(defun romacs-agent-log--catch-up (session upto)
-  "Draw SESSION's records after those the chat shows, through seq UPTO, from
-its host's ring.  Return nil, nothing drawn, when they are more than a
-page or the ring no longer holds them all."
-  (when-let* ((after romacs-agent-log--seq)
-              ((<= (- upto after) romacs-agent-log-ring-records))
-              (snap (romacs-agent--fetch-ring session (list :after after :upto upto) romacs-agent-log-ring-wait))
-              (meta (plist-get snap :meta))
-              ((romacs-agent-ring-holds-p meta (1+ after))))
-    (romacs-agent-log--replay-ring session (plist-get snap :records) (romacs-agent-log--ring-running-p meta)
-                                   (romacs-agent-log-ring-rest after))
-    (setq romacs-agent-log--seq (max upto romacs-agent-log--seq))))
+;; Behind its host
+
+;; A host that replays its records to an attachment answers nothing until
+;; it has, and a session goes on as its chat is drawn.  Records that come
+;; past some the chat lacks are not drawn: it reads all of them in order.
+
+(cl-defstruct (romacs-agent-log-fill-wait (:constructor romacs-agent-log-fill-wait--make) (:copier nil))
+  "A chat behind its host: AGAIN asks for what it lacks once more, ASKED
+while that is on its way, after UNANSWERED asks in a row; EVENTS came
+meanwhile that are of no record, newest first."
+  again (asked t) (unanswered 0) events)
+
+(defconst romacs-agent-log-fill--asks 3
+  "How often a host is asked for what a chat lacks before it is asked only
+as its session goes on, or the user wants earlier turns.")
+
+(defun romacs-agent-log--wait ()
+  "Mark the current chat as one behind its host; return its wait."
+  (or romacs-agent-log--awaited (setq romacs-agent-log--awaited (romacs-agent-log-fill-wait--make))))
+
+(defun romacs-agent-log--while-waiting (fn)
+  "A function that calls FN with its arguments in the current chat, which
+waits for its host, unless it does no more or was drawn afresh since."
+  (let ((chat (current-buffer)) (wait (romacs-agent-log--wait)))
+    (lambda (&rest args)
+      (when (and (buffer-live-p chat) (eq wait (buffer-local-value 'romacs-agent-log--awaited chat)))
+        (with-current-buffer chat (apply fn args))))))
+
+(defun romacs-agent-log--ask-host (session ask then)
+  "Ask SESSION's host for what the current chat lacks, and wait for it:
+ASK does, given a function to call with a ring snapshot or nil, and
+returns nil when it has no such host.  THEN is called with the snapshot.
+Return nil, nothing waited for, when there is no such host."
+  (let* ((wait (romacs-agent-log--wait)) (asking t)
+         (came (romacs-agent-log--while-waiting
+                (lambda (snap)
+                  (cond (asking)
+                        (snap (setf (romacs-agent-log-fill-wait-unanswered wait) 0)
+                              (funcall then snap))
+                        (t (romacs-agent-log--unanswered session))))))
+         (asked (funcall ask came)))
+    (setq asking nil)
+    (setf (romacs-agent-log-fill-wait-asked wait) t
+          (romacs-agent-log-fill-wait-again wait) (lambda () (romacs-agent-log--ask-host session ask then)))
+    (unless asked (setq romacs-agent-log--awaited nil))
+    asked))
+
+(defun romacs-agent-log--unanswered (session)
+  "SESSION's host did not answer the current chat: it is asked again, or,
+gone, its logs are read.  Meanwhile the chat shows what is waited on."
+  (let ((wait romacs-agent-log--awaited))
+    (if (not (romacs-agent--live-host-p session)) (romacs-agent-log--draw-ended session)
+      (if (< (cl-incf (romacs-agent-log-fill-wait-unanswered wait)) romacs-agent-log-fill--asks)
+          (run-at-time 1 nil (romacs-agent-log--while-waiting (lambda () (romacs-agent-log--ask-again session))))
+        (setf (romacs-agent-log-fill-wait-asked wait) nil))
+      (romacs-agent-log--sync-asks session))))
+
+(defun romacs-agent-log--ask-again (session)
+  "Ask SESSION's host again for what the current chat, which waits, lacks."
+  (let ((wait romacs-agent-log--awaited))
+    (unless (funcall (romacs-agent-log-fill-wait-again wait))
+      (setq romacs-agent-log--awaited wait)
+      (romacs-agent-log--draw-ended session))))
+
+(defun romacs-agent-log--redraw-waited (session fill)
+  "Draw SESSION afresh in the current chat by calling FILL, then what came
+as it waited for its host."
+  (let ((events (romacs-agent-log-fill-wait-events romacs-agent-log--awaited)))
+    (romacs-agent-log--redraw
+     (lambda ()
+       (funcall fill)
+       (dolist (event (reverse events)) (romacs-agent-log-draw session event))
+       (when romacs-agent-log--awaited (setf (romacs-agent-log-fill-wait-events romacs-agent-log--awaited) events))))))
+
+(defun romacs-agent-log--draw-ended (session)
+  "Draw SESSION, its host gone, afresh in the current chat, which waits."
+  (romacs-agent-log--redraw-waited
+   session (lambda () (romacs-agent-log-source-fill romacs-agent-log--source session))))
+
+(defun romacs-agent-log-fill-meanwhile (session event)
+  "SESSION's EVENT came as the current chat waits for its host.  One of a
+record is drawn with those before it, but a request once the host does
+not answer: the user can."
+  (let ((wait romacs-agent-log--awaited))
+    (cond ((null (plist-get event :seq))
+           (push event (romacs-agent-log-fill-wait-events wait))
+           (romacs-agent-log-draw session event))
+          ((> (romacs-agent-log-fill-wait-unanswered wait) 0) (romacs-agent-log--sync-asks session)))
+    (unless (romacs-agent-log-fill-wait-asked wait) (romacs-agent-log--ask-again session))))
+
+(defun romacs-agent-log--await-ring (session)
+  "Draw live SESSION's last records in the current chat once its host sends
+them.  Return nil when it has no such host."
+  (romacs-agent-log--ask-host
+   session (apply-partially #'romacs-agent-log-ring-await session)
+   (lambda (snap) (romacs-agent-log--redraw-waited session (lambda () (romacs-agent-log--fill-ring session snap))))))
+
+(defun romacs-agent-log--go-on (session upto &optional later)
+  "Draw what SESSION was sent past what the current chat shows, seq UPTO at
+least, from its host's ring: a page now, unless LATER or its host is
+slow, and each other as it comes."
+  (let* ((after romacs-agent-log--seq) (end (max upto (romacs-agent-seq session)))
+         (query (list :after after :upto (min end (+ after (max 1 romacs-agent-log-ring-records)))))
+         (then (lambda (snap) (romacs-agent-log--went-on session upto query snap))))
+    (if (<= end after)
+        (progn (setq romacs-agent-log--awaited nil)
+               ;; A replay has yet to say what the session waits on, at
+               ;; its end (`romacs-agent-log-fill-gap').
+               (unless (romacs-agent--replaying-p session) (romacs-agent-log--sync-asks session)))
+      (if-let* ((snap (and (not later) (romacs-agent--fetch-ring session query romacs-agent-log-ring-wait))))
+          (funcall then snap)
+        (romacs-agent-log--or-ended
+         session (romacs-agent-log--ask-host session (apply-partially #'romacs-agent-log-ring-request session query) then))))))
+
+(defun romacs-agent-log--went-on (session upto query snap)
+  "Draw SNAP, the page of SESSION's records QUERY asked for, after what the
+current chat shows, and go on to seq UPTO.  When the ring no longer holds
+all of them, they are in the logs: the chat is drawn afresh."
+  (let ((meta (plist-get snap :meta)) (after (plist-get query :after)) (last (plist-get query :upto)))
+    (if (not (romacs-agent-ring-holds-p meta (1+ after)))
+        (romacs-agent-log--or-ended session (romacs-agent-log--await-ring session))
+      (romacs-agent-log--replay-ring session (plist-get snap :records)
+                                     (or (< last (gethash "seq" meta 0)) (romacs-agent-log--ring-running-p meta))
+                                     (romacs-agent-log-ring-rest after))
+      (setq romacs-agent-log--seq (max last romacs-agent-log--seq))
+      (if (<= (max upto (romacs-agent-seq session)) romacs-agent-log--seq) (romacs-agent-log--go-on session upto)
+        (run-at-time 0 nil (romacs-agent-log--while-waiting (lambda () (romacs-agent-log--go-on session upto t))))))))
+
+(defun romacs-agent-log--or-ended (session asked)
+  "Draw SESSION afresh in the current chat, once it is drawn, unless ASKED
+says that its host was asked for what the chat lacks: it is gone."
+  (unless asked
+    (run-at-time 0 nil (romacs-agent-log--while-waiting (lambda () (romacs-agent-log--draw-ended session))))))
 
 (defun romacs-agent-log-fill-gap (session last)
-  "SESSION's host was found again, its records at seq LAST: draw in the
-current chat those it missed, or, when it cannot go on from what it
-shows, the last ones afresh."
-  (unless (or romacs-agent-log--awaited (<= last romacs-agent-log--seq)
-              (romacs-agent-log--catch-up session last))
-    (if-let* ((snap (romacs-agent-log-ring-snapshot session)))
-        (romacs-agent-log--redraw (lambda () (romacs-agent-log--fill-ring session snap)))
-      (romacs-agent-log--await-ring session))))
+  "SESSION's host was found again, its records at seq LAST, all it had sent
+replayed: draw in the current chat those it missed."
+  (unless romacs-agent-log--awaited
+    (romacs-agent-log--go-on session last)
+    (unless romacs-agent-log--awaited (romacs-agent-log--sync-asks session))))
 
 ;;; What is before it
 
@@ -207,9 +292,11 @@ shows, the last ones afresh."
 (defun romacs-agent-log--ring-earlier (session)
   "Draw the page of SESSION's ring before what the chat shows.  When the
 host no longer holds what the chat drew, its logs do: draw it afresh."
-  (when romacs-agent-log--awaited (user-error "This session's host is still to answer"))
+  (when-let* ((wait romacs-agent-log--awaited))
+    (unless (romacs-agent-log-fill-wait-asked wait) (romacs-agent-log--ask-again session))
+    (user-error "This session's host is still to answer"))
   (let* ((later romacs-agent-log--ring)
-         (live (and later (romacs-agent--live-host-p session)))
+         (live (romacs-agent--live-host-p session))
          (snap (and live (romacs-agent-log-ring-earlier session later))))
     (cond
      ((and live (null snap)) (user-error "This session's host did not answer: try again"))
