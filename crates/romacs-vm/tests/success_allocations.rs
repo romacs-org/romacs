@@ -2,7 +2,7 @@
 use romacs_vm::Vm;
 #[path = "support/counting_alloc.rs"]
 mod counting_alloc;
-use counting_alloc::{Counting, measure};
+use counting_alloc::{Counting, measure, measure_with_bytes};
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
@@ -238,6 +238,29 @@ fn searches_and_scans_allocate_nothing_per_call() {
         // The execution frame may be allocated once; a call allocates nothing.
         assert!(allocations <= 8, "{body}: {allocations} allocations for 1000 calls");
     }
+}
+
+/// Bytes FORM requests once its code and storage are warm.
+fn bytes(vm: &mut Vm, form: &str, expected: &str) -> usize {
+    let f = vm.compile_source(form).unwrap();
+    vm.execute(f).unwrap();
+    let (result, _, _, _, bytes) = measure_with_bytes(|| std::hint::black_box(vm.execute(f)).and_then(romacs_vm::Local::display));
+    assert_eq!(result.as_deref(), Ok(expected), "{form}");
+    bytes
+}
+
+/// A circular form is refused within a turn or two of its circle, however
+/// many conses the session holds.
+#[test]
+fn a_circular_form_costs_its_circle_not_the_heap() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    vm.eval_source("(progn (setq form (list 'progn 1 2)) (setcdr (cdr (cdr form)) form))").unwrap();
+    let refused = "(condition-case nil (eval form t) (error 'refused))";
+    let small = bytes(&mut vm, refused, "refused");
+    vm.eval_source("(setq unrelated (make-list 200000 nil))").unwrap();
+    let large = bytes(&mut vm, refused, "refused");
+    assert!(large <= small + 4096, "{small} bytes, then {large} with 200000 unrelated conses");
 }
 
 /// A clause or a condition list that does not match costs no error text.
