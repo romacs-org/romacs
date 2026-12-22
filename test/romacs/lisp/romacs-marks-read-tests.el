@@ -69,6 +69,20 @@
       (should (eq view (vc-change-marks-read file)))
       (should-not (gethash '("new" . "2") (plist-get view :reviewed))))))
 
+;; Making the temporary file can let another turn run: its mark is kept.
+(ert-deftest romacs-marks-read-keeps-a-mark-made-during-a-write ()
+  (romacs-marks-read-tests--with-file
+    (let ((make (symbol-function 'make-temp-file)) (nested nil))
+      (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (&rest args)
+                   (unless nested
+                     (setq nested t)
+                     (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks '("peer" . "1") t))))
+                   (apply make args))))
+        (vc-change-marks-update file #'romacs-marks-read-tests--mark)))
+    (clrhash vc-change-marks--cache)
+    (should (= 2 (hash-table-count (plist-get (vc-change-marks-read file) :reviewed))))))
+
 (ert-deftest romacs-marks-read-create-and-merge-despite-stale-cache ()
   (romacs-marks-read-tests--with-file
     (vc-change-marks-update file #'romacs-marks-read-tests--mark)

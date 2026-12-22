@@ -115,14 +115,15 @@ malformed: a corrupt record is dropped, the rest restored."
 told TICKS times, ended after MAX-TICKS when that is non-nil."
   (list :interval name :every every :prompt prompt :next-at next-at :ticks ticks :max-ticks max-ticks))
 
-(defun romacs-agent-watch--write (session watches)
-  "Keep WATCHES in SESSION's directory, or remove its watch file."
+(defun romacs-agent-watch--write (session watches &optional temporary)
+  "Keep WATCHES in SESSION's directory, or remove its watch file.
+TEMPORARY is as for `romacs-mcp-write-private'."
   (let ((file (romacs-agent-watch--file session)))
     ;; Marked before its file is written, unmarked after it goes: a stop
     ;; between leaves a mark too many, which a load sees through.
     (when watches (romacs-agent-mark (romacs-agent-id session) 'watches t))
     (if watches
-        (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-watch--encode watches)))
+        (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-watch--encode watches)) temporary)
       (when (file-exists-p file) (delete-file file)))
     (unless watches
       (with-demoted-errors "romacs_task_watch: clearing the watch mark: %S"
@@ -133,6 +134,22 @@ told TICKS times, ended after MAX-TICKS when that is non-nil."
 follows (`romacs-agent-watch-unit')."
   (if watches (puthash id watches romacs-agent-watch--watches) (remhash id romacs-agent-watch--watches))
   (romacs-agent--summary-stale id))
+
+(defun romacs-agent-watch--keep (session change)
+  "Make what CHANGE returns, given SESSION's watches, its watches, on disk
+first; return those it had.  Only making the temporary file can let another
+turn run, and CHANGE is asked again after it: none changes the watches
+between CHANGE and their new value."
+  (let* ((id (romacs-agent-id session)) (file (romacs-agent-watch--file session))
+         (temporary (and (funcall change (gethash id romacs-agent-watch--watches))
+                         (romacs-mcp-private-temporary file))))
+    (unwind-protect
+        (let* ((previous (gethash id romacs-agent-watch--watches))
+               (next (funcall change previous)))
+          (romacs-agent-watch--write session next temporary)
+          (romacs-agent-watch--put id next)
+          previous)
+      (when (and temporary (file-exists-p temporary)) (delete-file temporary)))))
 
 (provide 'romacs-agent-watch-state)
 ;;; romacs-agent-watch-state.el ends here

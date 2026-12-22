@@ -109,21 +109,32 @@ read here; empty marks when it is missing or unreadable."
       (clrhash shared)
       (maphash (lambda (key value) (puthash key value shared)) fresh)
       (plist-put marks :reviewed shared)))
-  (puthash file (cons (vc-change-marks--time file) marks) vc-change-marks--cache)
+  ;; Asking the time can let another turn publish newer marks: they stay.
+  (let ((entry (cons nil marks)))
+    (puthash file entry vc-change-marks--cache)
+    (setcar entry (vc-change-marks--time file)))
   (run-hook-with-args 'vc-change-marks-changed-functions file)
   marks)
 
-(defun vc-change-marks-write (file marks)
-  "Write MARKS to FILE whole: to a file beside it first, then renamed over
-it, so a reader never sees half of it."
+(defun vc-change-marks--replace (file function)
+  "Write the marks FUNCTION returns to FILE whole, publish and return them:
+to a file beside it first, then renamed over it, so a reader never sees
+half of it.  Making that file can let another turn run, so it comes before
+FUNCTION reads FILE: no other write falls between the two."
   (make-directory (file-name-directory file) t)
   (let ((temp (make-temp-file (expand-file-name ".reviewed-" (file-name-directory file))))
-        (coding-system-for-write 'utf-8-unix))
-    (condition-case err
-        (progn (write-region (vc-change-marks-print marks) nil temp nil 'silent)
+        (coding-system-for-write 'utf-8-unix)
+        marks)
+    (unwind-protect
+        (progn (setq marks (funcall function))
+               (write-region (vc-change-marks-print marks) nil temp nil 'silent)
                (rename-file temp file t))
-      (error (ignore-errors (delete-file temp)) (signal (car err) (cdr err)))))
-  (vc-change-marks--publish file marks))
+      (when (file-exists-p temp) (delete-file temp)))
+    (vc-change-marks--publish file marks)))
+
+(defun vc-change-marks-write (file marks)
+  "Write MARKS to FILE whole, publish and return them."
+  (vc-change-marks--replace file (lambda () marks)))
 
 (defun vc-change-marks--for-update (file)
   "Read FILE independently of any view.  Only a missing file starts empty."
@@ -141,9 +152,11 @@ it, so a reader never sees half of it."
   "Call FUNCTION with FILE's marks as they are on disk now, to change them,
 then write and return them.  Signal before calling FUNCTION if an
 existing file cannot be read in full."
-  (let ((marks (vc-change-marks--for-update file)))
-    (funcall function marks)
-    (vc-change-marks-write file marks)))
+  (vc-change-marks--replace
+   file (lambda ()
+          (let ((marks (vc-change-marks--for-update file)))
+            (funcall function marks)
+            marks))))
 
 (defun vc-change-marks-set (marks key reviewed)
   "Mark KEY reviewed in MARKS, or with REVIEWED nil take the mark away."

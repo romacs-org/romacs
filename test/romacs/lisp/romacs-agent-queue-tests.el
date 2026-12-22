@@ -852,13 +852,39 @@ error event raised on a session, newest first, and `sent' each line written."
       (write-region "{\"seq\":1,\"in\":{\"romacsQueued\":\"first\",\"romacsJoined\":[\"second\",\"third\"]}}\n"
                     nil (expand-file-name "journal.jsonl" dir) nil 'silent)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (path items)
+                 (lambda (path items &rest more)
                    (cl-incf writes)
-                   (funcall write-queue path items))))
+                   (apply write-queue path items more))))
         (romacs-agent--restore-queue session nil))
       (should-not (romacs-agent-queue session))
       (should-not (romacs-agent-store-queued id))
       (should (= writes 1)))))
+
+;; Making the temporary file can let another turn run: its change is kept.
+(ert-deftest romacs-agent-queue-keeps-a-change-made-during-its-write ()
+  (dolist (existing '(nil t))
+    (romacs-agent-test-with-store
+      (let* ((id "8a716a0b-0000-4000-8000-000000000002")
+             (make (symbol-function 'make-temp-file)) (nested nil)
+             (put (lambda (name n)
+                    (should (equal (romacs-agent-store-queued-put id (romacs-agent-item name :position n :id name))
+                                   '(ok t))))))
+        (when existing (funcall put "zero" 0))
+        (cl-letf (((symbol-function 'make-temp-file)
+                   (lambda (&rest args)
+                     (unless nested (setq nested t) (funcall put "peer" 2))
+                     (apply make args))))
+          (funcall put "first" 1))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id))
+                       (append (and existing '("zero")) '("first" "peer"))))))))
+
+(ert-deftest romacs-agent-queue-clearing-no-queue-makes-none ()
+  (romacs-agent-test-with-store
+    (let ((id "8a716a0b-0000-4000-8000-000000000003"))
+      (make-directory (romacs-agent--state-root) t)
+      (should (equal (romacs-agent-store-queued-clear id) '(ok t)))
+      (should (equal (romacs-agent-store-queued-delete id "gone") '(ok t)))
+      (should-not (file-exists-p (file-name-directory (romacs-agent-store--queued-file id)))))))
 
 (ert-deftest romacs-agent-queue-failed-recovery-keeps-the-mark ()
   (romacs-agent-test-with-store
@@ -872,7 +898,7 @@ error event raised on a session, newest first, and `sent' each line written."
       (write-region "{\"seq\":1,\"in\":{\"romacsQueued\":\"sent\"}}\n"
                     nil (expand-file-name "journal.jsonl" dir) nil 'silent)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (_path _items) (error "Disk full"))))
+                 (lambda (&rest _) (error "Disk full"))))
         (romacs-agent--restore-queue session nil))
       (should (file-exists-p mark))
       (should-not (romacs-agent-queue session))
@@ -895,7 +921,7 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "retry")
       (setf (romacs-agent-state session) 'idle)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (_path _items) (error "Disk full"))))
+                 (lambda (&rest _) (error "Disk full"))))
         (romacs-agent-queue-tests--writing sent
           (should-error (romacs-agent--dispatch session) :type 'user-error)))
       (should-not sent)

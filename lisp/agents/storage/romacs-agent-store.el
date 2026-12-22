@@ -225,13 +225,14 @@ from the bytes before alone, or nil."
                        :held (and (eq sending t) 'sending)
                        :id id :position position :kept t)))
 
-(defun romacs-agent-store--queued-write-file (file items)
-  "Atomically write ITEMS sorted by position to FILE (`DIR/queued.json')."
+(defun romacs-agent-store--queued-write-file (file items &optional temporary)
+  "Atomically write ITEMS sorted by position to FILE (`DIR/queued.json').
+TEMPORARY is as for `romacs-mcp-write-private'."
   (let ((sorted (sort (copy-sequence items)
                       (lambda (a b) (< (or (romacs-agent-item-position a) 0)
                                        (or (romacs-agent-item-position b) 0))))))
     (make-directory (file-name-directory file) t)
-    (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-store--item-object sorted)))))
+    (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-store--item-object sorted)) temporary)))
 
 (defun romacs-agent-store--queued-read-file (id file)
   "Read and decode session ID's queued items from FILE.
@@ -294,10 +295,21 @@ rows from `sessions.sqlite' once.  Signals `romacs-agent-store-unread' on error.
         (romacs-agent-store--queued-read-file id file)
       (romacs-agent-store--legacy-queued id file))))
 
+(defun romacs-agent-store--queued-change (id file fn)
+  "Write what FN makes of session ID's queued items in FILE.
+No other turn runs between the read and the write, so each change
+starts from the last one."
+  (make-directory (file-name-directory file) t)
+  (let ((temporary (romacs-mcp-private-temporary file)))
+    (unwind-protect
+        (romacs-agent-store--queued-write-file
+         file (funcall fn (and (file-exists-p file) (romacs-agent-store--queued-read-file id file))) temporary)
+      (when (file-exists-p temporary) (delete-file temporary)))))
+
 (defun romacs-agent-store--queued-mutate (id fn &optional done skip-when-missing)
   "Acquire `STATE-ROOT/owner.lock', load session ID's queued items under it,
 transform via FN, and write atomically.  When SKIP-WHEN-MISSING is non-nil
-and the state root does not exist yet, return `(ok t)' without creating it.
+and there is no queue yet, return `(ok t)' without creating one.
 Calls DONE with `(ok t)' or `(error ERR)'."
   (let ((answer
          (if (and skip-when-missing (not (file-directory-p (romacs-agent--state-root))))
@@ -305,11 +317,10 @@ Calls DONE with `(ok t)' or `(error ERR)'."
            (condition-case err
                (progn
                  (romacs-agent-store--require-owner)
-                 (let* ((file (romacs-agent-store--queued-file id))
-                        (items (romacs-agent-store-queued id))
-                        (next (funcall fn items file)))
-                   (unless (eq next :skip)
-                     (romacs-agent-store--queued-write-file file next))
+                 (let ((file (romacs-agent-store--queued-file id)))
+                   ;; This read migrates legacy rows into FILE.
+                   (when (or (romacs-agent-store-queued id) (not skip-when-missing) (file-exists-p file))
+                     (romacs-agent-store--queued-change id file fn))
                    '(ok t)))
              (error (list 'error err))))))
     (when done (funcall done answer))
@@ -319,7 +330,7 @@ Calls DONE with `(ok t)' or `(error ERR)'."
   "Keep ITEM, waiting in the queue of the session ID names, in `DIR/queued.json'."
   (romacs-agent-store--queued-mutate
    id
-   (lambda (items _file)
+   (lambda (items)
      (let ((item-id (romacs-agent-item-id item)))
        (append (cl-remove-if (lambda (row) (equal (romacs-agent-item-id row) item-id)) items)
                (list item))))
@@ -345,7 +356,7 @@ For equal positions the last edit comes first, as in a single edit."
 Signal a user error if any kept row is missing or cannot be saved."
   (when-let* ((kept (cl-remove-if-not #'romacs-agent-item-kept items)))
     (let ((answer (romacs-agent-store--queued-mutate
-                   id (lambda (rows _file) (romacs-agent-store--replace-queued rows kept)))))
+                   id (lambda (rows) (romacs-agent-store--replace-queued rows kept)))))
       (when (eq (car answer) 'error)
         (user-error "Message still queued unchanged: %s" (error-message-string (cadr answer)))))))
 
@@ -358,13 +369,11 @@ IDs.  Leave unrelated rows alone.  Call DONE with the write result."
     (dolist (key sent) (puthash key 'sent changes))
     (romacs-agent-store--queued-mutate
      id
-     (lambda (rows file)
-       (if (or rows (file-exists-p file))
-           (cl-loop for row in rows
-                    for change = (gethash (romacs-agent-item-id row) changes)
-                    when (numberp change) do (setf (romacs-agent-item-position row) change)
-                    unless (eq change 'sent) collect row)
-         :skip))
+     (lambda (rows)
+       (cl-loop for row in rows
+                for change = (gethash (romacs-agent-item-id row) changes)
+                when (numberp change) do (setf (romacs-agent-item-position row) change)
+                unless (eq change 'sent) collect row))
      done t)))
 
 (defun romacs-agent-store-queued-reorder (id items &optional sent)
@@ -381,8 +390,7 @@ Call DONE with the result of the single write."
 
 (defun romacs-agent-store-queued-clear (id)
   "Let go of every message kept for session ID in `DIR/queued.json'."
-  (romacs-agent-store--queued-mutate
-   id (lambda (items file) (if (or items (file-exists-p file)) nil :skip)) nil t))
+  (romacs-agent-store--queued-mutate id #'ignore nil t))
 
 (provide 'romacs-agent-store)
 ;;; romacs-agent-store.el ends here

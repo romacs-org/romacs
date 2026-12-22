@@ -235,7 +235,7 @@ socket, as a supervisor's does."
            (cold-dir (romacs-agent-marks-reap-tests--dir b))
            (session (romacs-agent--make :id a :harness 'claude :state 'idle :dir live-dir)))
       (puthash a session romacs-agent--sessions)
-      (romacs-agent-watch--set session (list (list :unit "check-x" :output nil :invocation nil)) t)
+      (romacs-agent-watch--change session (lambda (_) (list (list :unit "check-x" :output nil :invocation nil))))
       (should (romacs-agent-marks-reap-tests--marked-p a 'watches))
       (romacs-agent-settle session)
       (should-not (gethash a romacs-agent-watch--watches))
@@ -793,9 +793,8 @@ its watch's ticks.  It runs in `romacs-agent-marks-reap-tests--with'."
           (write-region "" nil (romacs-agent-host-socket session))
           (puthash a session romacs-agent--sessions)
           (process-put connection 'romacs-agent session)
-          (romacs-agent-watch--set session (list (romacs-agent-watch--interval "check" 900 "look again"
-                                                                              (float-time) 1 nil))
-                                   t)
+          (romacs-agent-watch--change
+           session (lambda (_) (list (romacs-agent-watch--interval "check" 900 "look again" (float-time) 1 nil))))
           (romacs-agent-tools--reap-sweep)
           (should (romacs-agent-reaped-p session))
           (cl-flet ((end () (delete-process connection) (romacs-agent--sentinel connection "killed")))

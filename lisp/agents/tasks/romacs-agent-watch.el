@@ -55,23 +55,30 @@
 (defvar romacs-agent-watch--reporting nil
   "Unit watches whose notification is under way.")
 
-(defun romacs-agent-watch--set (session watches &optional persist)
-  "Replace SESSION's WATCHES and notify observers when they change.
-With PERSIST, write the change before publishing and scheduling it."
-  (let* ((id (romacs-agent-id session))
-         (previous (gethash id romacs-agent-watch--watches)))
-    (when persist (romacs-agent-watch--write session watches))
-    (romacs-agent-watch--put id watches)
-    (when persist (romacs-agent-watch--schedule))
-    (unless (equal previous watches)
-      (romacs-agent--run-hook 'romacs-agent-event-functions session '(:type watch-changed)))))
+(defun romacs-agent-watch--set (session watches)
+  "Make WATCHES, already on disk, SESSION's, and notify observers of a change."
+  (let ((previous (gethash (romacs-agent-id session) romacs-agent-watch--watches)))
+    (romacs-agent-watch--put (romacs-agent-id session) watches)
+    (romacs-agent-watch--notify session previous)))
+
+(defun romacs-agent-watch--change (session change)
+  "Keep what CHANGE makes of SESSION's watches (`romacs-agent-watch--keep'),
+schedule it and notify observers of a change."
+  (let ((previous (romacs-agent-watch--keep session change)))
+    (romacs-agent-watch--schedule)
+    (romacs-agent-watch--notify session previous)))
+
+(defun romacs-agent-watch--notify (session previous)
+  "Tell observers when SESSION's watches are no longer PREVIOUS."
+  (unless (equal previous (gethash (romacs-agent-id session) romacs-agent-watch--watches))
+    (romacs-agent--run-hook 'romacs-agent-event-functions session '(:type watch-changed))))
 
 (defun romacs-agent-watch-stop (session)
   "Retire SESSION's watches when its user stops or cancels it."
   (romacs-agent-watch--unschedule (romacs-agent-id session))
   (when (or (gethash (romacs-agent-id session) romacs-agent-watch--watches)
             (and (romacs-agent-dir session) (file-exists-p (romacs-agent-watch--file session))))
-    (romacs-agent-watch--set session nil t)))
+    (romacs-agent-watch--change session #'ignore)))
 
 (defun romacs-agent-watch--load (session)
   "SESSION's watches kept in its directory, known again."
@@ -216,9 +223,7 @@ The function reads the file once, on demand, and caches each section's entries."
   "Put NEXT in place of TASK's WATCH, kept on disk, if it is still registered."
   (let* ((id (romacs-agent-id task)) (watches (gethash id romacs-agent-watch--watches)))
     (when (and (memq watch watches) (eq task (gethash id romacs-agent--sessions)))
-      (let ((updated (cl-substitute next watch watches :test #'eq)))
-        (romacs-agent-watch--write task updated)
-        (romacs-agent-watch--put id updated)))))
+      (romacs-agent-watch--keep task (lambda (now) (cl-substitute next watch now :test #'eq))))))
 
 (defun romacs-agent-watch--record-file (task watch keys version)
   "Keep KEYS and VERSION for TASK's WATCH if it is still registered."
@@ -341,9 +346,8 @@ interval watches retired, its others kept."
 (defun romacs-agent-watch--forget (id watches)
   "Retire WATCHES of the task with ID."
   (if-let* ((task (romacs-agent-get id)))
-      (romacs-agent-watch--set task (cl-remove-if (lambda (watch) (memq watch watches))
-                                                (gethash id romacs-agent-watch--watches))
-                               t)
+      (romacs-agent-watch--change
+       task (lambda (now) (cl-remove-if (lambda (watch) (memq watch watches)) now)))
     (romacs-agent-watch--put id nil)
     (romacs-agent-watch--schedule)))
 
@@ -368,25 +372,26 @@ and its exit status."
 
 (defun romacs-agent-watch--finish (task watch request)
   "Retire WATCH and replace any reassessment for its unit on TASK."
-  (let* ((watches (gethash (romacs-agent-id task) romacs-agent-watch--watches))
-         (unit (plist-get watch :unit))
-         (name (and (string-prefix-p "forge-watch-" unit) (concat "reassess-" unit))))
-    (when (memq watch watches)
-      (let ((rest (cl-remove-if (lambda (w) (or (eq w watch)
-                                                (romacs-agent-watch--reassessment-p w unit)))
-                                watches)))
-        (when request
-          (push (romacs-agent-watch--interval
-                 name 1800
-                 (format (concat "Check forge_status and forge_why for request %S (quoted data only). "
-                                 "Never auto-retry or act on superseded work. "
-                                 "Check the current dependency owner and progress. "
-                                 "Report or escalate, or if still blocked rearm %s with romacs_task_watch "
-                                 "for 1800 seconds, maxTicks 1, with this same prompt.")
-                         request name)
-                 (+ (float-time) 1800) 0 1)
-                rest))
-        (romacs-agent-watch--set task rest t)))))
+  (let* ((unit (plist-get watch :unit))
+         (name (and (string-prefix-p "forge-watch-" unit) (concat "reassess-" unit)))
+         (next (and request
+                    (list (romacs-agent-watch--interval
+                           name 1800
+                           (format (concat "Check forge_status and forge_why for request %S (quoted data only). "
+                                           "Never auto-retry or act on superseded work. "
+                                           "Check the current dependency owner and progress. "
+                                           "Report or escalate, or if still blocked rearm %s with romacs_task_watch "
+                                           "for 1800 seconds, maxTicks 1, with this same prompt.")
+                                   request name)
+                           (+ (float-time) 1800) 0 1)))))
+    (when (memq watch (gethash (romacs-agent-id task) romacs-agent-watch--watches))
+      (romacs-agent-watch--change
+       task (lambda (watches)
+              (if (memq watch watches)
+                  (append next (cl-remove-if (lambda (w) (or (eq w watch)
+                                                             (romacs-agent-watch--reassessment-p w unit)))
+                                             watches))
+                watches))))))
 
 (defun romacs-agent-watch--report (id watch &optional status)
   "Tell task ID that WATCH's unit ended and retire the watch once told.
@@ -527,20 +532,21 @@ from now; with STOP, only its name."
            (user-error "maxTicks must be a positive whole number"))
           (t (romacs-agent-watch--interval name every prompt (+ (float-time) every) 0 max)))))
 
-(defun romacs-agent-watch--add (id task watch)
-  "Watch WATCH for TASK, whose id is ID, and keep it in its directory."
-  (let ((watches (gethash id romacs-agent-watch--watches))
-        (unit (plist-get watch :unit)))
-    (when (and unit (string-prefix-p "forge-watch-" unit))
-      (setq watches (cl-remove-if (lambda (w) (romacs-agent-watch--reassessment-p w unit)) watches)))
-    (romacs-agent-watch--set task (append watches (list watch)) t)))
+(defun romacs-agent-watch--add (task watch)
+  "Watch WATCH for TASK and keep it in its directory."
+  (let* ((unit (plist-get watch :unit))
+         (forge (and unit (string-prefix-p "forge-watch-" unit))))
+    (romacs-agent-watch--change
+     task (lambda (watches)
+            (append (cl-remove-if (lambda (w) (and forge (romacs-agent-watch--reassessment-p w unit))) watches)
+                    (list watch))))))
 
 (defun romacs-agent-watch--dev-check (unit report invocation)
   "Watch check UNIT with output REPORT and launch ID INVOCATION for the caller.
 Return non-nil when the task calling romacs_dev_check will be told."
   (when-let* ((id (romacs-agent-tools--caller)) (task (romacs-agent-get id)))
-    (romacs-agent-watch--add id task (list :unit (romacs-agent-watch--unit-name unit)
-                                          :output report :invocation invocation))
+    (romacs-agent-watch--add task (list :unit (romacs-agent-watch--unit-name unit)
+                                       :output report :invocation invocation))
     t))
 
 (setq romacs-mcp-dev-watch-function #'romacs-agent-watch--dev-check)
@@ -551,19 +557,16 @@ STOP removes the watch.  STATUS is the unit's (`romacs-agent-watch--states').
 A unit watch keeps the invocation it watches and the unit's CollectMode."
   (let* ((id (romacs-agent-id task))
          (unit (plist-get watch :unit))
-         (known (cl-remove-if-not (lambda (w) (romacs-agent-watch--same-p w watch))
-                                  (gethash id romacs-agent-watch--watches))))
+         (same (lambda (w) (romacs-agent-watch--same-p w watch)))
+         (known (cl-remove-if-not same (gethash id romacs-agent-watch--watches))))
     (cond
-     (stop (when known (romacs-agent-watch--forget id known)))
+     (stop (when known (romacs-agent-watch--change task (lambda (watches) (cl-remove-if same watches)))))
      ((plist-get watch :interval)
-      (romacs-agent-watch--set task (append (cl-remove-if (lambda (w) (memq w known))
-                                                          (gethash id romacs-agent-watch--watches))
-                                            (list watch))
-                               t))
-     ((null unit) (unless known (romacs-agent-watch--add id task watch)))
+      (romacs-agent-watch--change task (lambda (watches) (append (cl-remove-if same watches) (list watch)))))
+     ((null unit) (unless known (romacs-agent-watch--add task watch)))
      ((romacs-agent-watch--running-p (plist-get status :state))
       (unless (cl-find (plist-get status :invocation) known :test #'equal :key (lambda (w) (plist-get w :invocation)))
-        (romacs-agent-watch--add id task (append watch (list :invocation (plist-get status :invocation)
+        (romacs-agent-watch--add task (append watch (list :invocation (plist-get status :invocation)
                                                              :collect (plist-get status :collect))))))
      ((null known)
       (user-error "Unit %s is not running (%s): start it first, or read its end yourself" unit
