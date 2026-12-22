@@ -2,7 +2,7 @@
 """Tier B real-compositor walk: GNU's mode-line engine, point-follows-scroll,
 and active/inactive mode lines across C-x o / C-x 2 / C-x 1.
 
-Same harness discipline as evidence/usable/live/run.py: launches the
+Launches the
 command (tools/romacs) on $ROMACS_LIVE_WORKSPACE of $ROMACS_LIVE_MONITOR without stealing
 the workspace, drives it with real Wayland key events (wtype), captures
 compositor pixels (grim) plus the GUI's own painted-glyph dump (--trace-scene),
