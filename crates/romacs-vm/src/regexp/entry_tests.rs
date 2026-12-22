@@ -366,7 +366,6 @@ fn a_declaration_table_store_keeps_the_places() {
 /// calls a search makes over pieces of the text counted. A backward search
 /// reads ahead over longer and longer pieces, at most four times in all.
 #[test]
-#[ignore = "the matcher that counts is not the default yet: ROMACS_REGEX_BOUNDED=on"]
 fn a_buffer_search_does_work_linear_in_its_text() -> crate::Result<()> {
     let mut vm = Vm::new();
     for pattern in ["a*a*a*;", r"\\(?:a\\|aa\\)*;", r"\\(\\(a*\\)*\\|b\\)*;", r"\\(?:a\\|[^;]\\)*?;", r"a\\{2,9\\}a\\{2,9\\};", ".*?.*;"] {

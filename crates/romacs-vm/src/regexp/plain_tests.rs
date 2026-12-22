@@ -122,14 +122,14 @@ fn file_name_handler_patterns_outlive_the_pattern_cache() {
     assert_eq!(super::plain::FILE_NAME_COMPILED.with(std::cell::Cell::get), compiled_after + 1, "mutated pattern compiled afresh");
 
     // A Lookup marker never counts as a cached Plain pattern, so an excluded
-    // operation still runs the ordinary matcher and signals matcher errors.
+    // operation still runs the ordinary matcher, for as long as it takes.
     eval(&mut vm, r"(put 'only-open 'operations '(open-file))");
     eval(&mut vm, r#"(setq file-name-handler-alist (list (cons "[ ]+\\b" 'only-open)))"#);
     assert_eq!(eval(&mut vm, r#"(find-file-name-handler "a" 'file-exists-p)"#), "nil");
     assert_eq!(
-        eval(&mut vm, r"(condition-case err (find-file-name-handler (make-string 400000 ?\s) 'file-exists-p) (error (car err)))"),
-        "error",
-        "excluded Lookup handler must still signal matcher stack overflow"
+        eval(&mut vm, r"(let ((before (match-data t))) (list (find-file-name-handler (make-string 400000 ?\s) 'file-exists-p) (equal before (match-data t))))"),
+        "(nil t)",
+        "GNU's stack overflows here"
     );
 
     // Distinct `directory-files` match filters stay on the ordinary regexp
