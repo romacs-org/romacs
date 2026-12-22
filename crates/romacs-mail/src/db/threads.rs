@@ -222,26 +222,6 @@ fn rebuild_thread_rollups_in(tx: &Connection) -> Result<(), MailError> {
     Ok(())
 }
 
-/// Refresh `threads` and `thread_tags` for a specific set of thread ids.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn refresh_threads(conn: &mut Connection, thread_ids: &[i64]) -> Result<(), MailError> {
-    if thread_ids.is_empty() {
-        return Ok(());
-    }
-    let mut unique: Vec<i64> = thread_ids.to_vec();
-    unique.sort_unstable();
-    unique.dedup();
-
-    let tx = conn.transaction()?;
-    for tid in unique {
-        refresh_one_thread(&tx, tid)?;
-    }
-    tx.commit()?;
-    Ok(())
-}
-
 /// Refresh a single thread inside an open transaction.
 ///
 /// # Errors
