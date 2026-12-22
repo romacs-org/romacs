@@ -1597,7 +1597,8 @@ wildcards, erases the buffer, and builds the subdir-alist anew
 	 (expand-file-name
 	  (if (consp dired-directory)
 	      (car dired-directory)
-	    dired-directory))))
+	    dired-directory)))
+        attributes)
     (save-excursion
       ;; This hook which may want to modify dired-actual-switches
       ;; based on dired-directory, e.g. with ange-ftp to a SysV host
@@ -1621,16 +1622,20 @@ wildcards, erases the buffer, and builds the subdir-alist anew
 	      (buffer-undo-list t)
               (files--dired-readin-buffer (current-buffer)))
 	  (erase-buffer)
+	  ;; A file made while `ls' runs may be missing from the listing: read
+	  ;; the directory's time before it, so that the listing is then stale.
+	  ;; Another turn can run here, and only the erased buffer is safe
+	  ;; from its changes.
+	  (setq attributes (file-attributes dirname))
 	  (dired-readin-insert))
 	(goto-char (point-min))
 	;; Must first make alist buffer local and set it to nil because
 	;; dired-build-subdir-alist will call dired-clear-alist first
 	(setq dired-subdir-alist nil)
 	(dired-build-subdir-alist))
-      (let ((attributes (file-attributes dirname)))
-	(if (eq (car attributes) t)
-	    (set-visited-file-modtime (file-attribute-modification-time
-                                       attributes))))
+      (if (eq (car attributes) t)
+	  (set-visited-file-modtime (file-attribute-modification-time
+                                     attributes)))
       (when dired-make-directory-clickable
         (dired--make-directory-clickable))
       (set-buffer-modified-p nil)
@@ -2251,14 +2256,41 @@ first character of the file name."
 
 ;;; Reverting a dired buffer
 
+(defvar-local dired--revert-state nil
+  "Non-nil while a `dired-revert' of this buffer runs.
+It is `again' once another turn has asked for one more.")
+
+(defvar dired--reverting nil
+  "The buffer the running turn reverts, bound by `dired-revert'.")
+
 (defun dired-revert (&optional _arg _noconfirm)
   "Reread the Dired buffer.
 Must also be called after `dired-actual-switches' have changed.
 Should not fail even on completely garbaged buffers.
 Preserves old cursor, marks/flags, hidden-p.
 
+Another turn can run while `ls' does, and would find the buffer empty,
+without its marks.  If it reverts the buffer too, that only makes the
+revert under way read the directory once more.
+
 Dired sets `revert-buffer-function' to this function.  The args
 ARG and NOCONFIRM, passed from `revert-buffer', are ignored."
+  (cond ((eq dired--reverting (current-buffer)) (dired--reread)) ; from a hook
+        (dired--revert-state (setq dired--revert-state 'again))
+        (t (let* ((buffer (current-buffer)) (dired--reverting buffer) (again t))
+             (while (and again (buffer-live-p buffer))
+               (setq again nil)
+               (with-current-buffer buffer
+                 (setq dired--revert-state t)
+                 (unwind-protect (dired--reread)
+                   ;; A hook can leave another buffer current, or kill this.
+                   (when (buffer-live-p buffer)
+                     (with-current-buffer buffer
+                       (setq again (eq dired--revert-state 'again)
+                             dired--revert-state nil))))))))))
+
+(defun dired--reread ()
+  "Read the Dired buffer's directory again, keeping what the user set."
   (widen)				; just in case user narrowed
   (let ((modflag (buffer-modified-p))
 	(positions (dired-save-positions))

@@ -32,9 +32,10 @@ impl CommandLoop<'_> {
         if queue(host).is_empty() && sender.input().is_empty() && !vm.unread_pending() {
             return self.idle(vm, retired);
         }
-        if unread_budget == 0 && vm.unread_pending() {
-            // An unread batch spent its budget: service ready process
-            // output and ripe non-idle timers without entering idle mode.
+        if (unread_budget == 0 && vm.unread_pending()) || vm.host_key_pending() {
+            // An unread batch spent its budget, or keys came during this
+            // one and may never stop: service ready process output and
+            // ripe non-idle timers without entering idle mode.
             let lent = self.view.lend();
             if let Some(end) = service_unread_yield(vm, host, lent, &mut self.waits, &mut self.trigger, &self.previous, sender)? {
                 return shutdown_editor(vm, sender, end).map(Some);
