@@ -206,7 +206,9 @@ frame, and if that is also nil, it searches the `initial-environment' list."
 				     (assq 'environment
 					   (frame-parameters frame))))))
     (if (and enable-multibyte-characters value)
-	(setq value (decode-coding-string value locale-coding-system)))
+        ;; What a visit was decoded by is not a lookup's to change.
+        (let ((last-coding-system-used nil))
+          (setq value (decode-coding-string value locale-coding-system))))
     (when (called-interactively-p 'interactive)
       (message "%s" (if value value "Not set")))
     value))
