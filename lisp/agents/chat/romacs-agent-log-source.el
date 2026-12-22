@@ -21,6 +21,7 @@
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-activity)
+(require 'romacs-agent-log-ring)
 
 (defvar romacs-agent-event-functions)
 (declare-function romacs-agent-get "romacs-agent-state" (id &optional row-only))
@@ -32,8 +33,7 @@
 (declare-function romacs-agent-replay-record "romacs-agent-state" (copy record))
 (declare-function romacs-agent--record-note-event "romacs-agent-record" (note))
 (declare-function romacs-agent--value "romacs-agent-record" (value))
-(declare-function romacs-agent-log-rest-cancel "romacs-agent-log-rest" ())
-(declare-function romacs-agent-log-fill-rest "romacs-agent-log-fill" (session))
+(declare-function romacs-agent-log--ring-earlier "romacs-agent-log-fill" (session))
 (declare-function romacs-agent-ask-open "romacs-agent-ask" (session id questions &optional place respond))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
@@ -55,8 +55,14 @@ line above them brings earlier ones."
   "Where the drawn records begin (a place, as `romacs-agent--journal-tail'
 gives it), or nil when they begin at the session's start; `transcript'
 when the harness transcript drawn above them has more above it
-\=(`romacs-agent-log--transcript'); `filling' when they are a live turn's
-last, the rest still to be drawn (romacs-agent-log-fill.el).")
+\=(`romacs-agent-log--transcript'); `ring' when the live host's ring has
+\=(`romacs-agent-log--ring').")
+(defvar-local romacs-agent-log--ring nil
+  "The earliest `romacs-agent-log-ring-window' drawn, of a ring with more
+before it; nil when none has, or its host is still to answer.")
+(defvar-local romacs-agent-log--awaited nil
+  "While a live host is still to answer what this chat asked it, a token
+of that ask: what comes meanwhile is in the answer, and not drawn.")
 (defvar-local romacs-agent-log--earlier-segments nil
   "Earlier segment-plan runs above the active transcript handle.")
 
@@ -88,7 +94,6 @@ act on its source's."
 (defun romacs-agent-log--clear ()
   "Empty the current chat's transcript, to draw its session afresh: what it
 drew forgotten, its markers let go, its composer kept."
-  (when romacs-agent-log--filling (romacs-agent-log-rest-cancel))
   ;; What streams is dropped, not faced: its text goes too.
   (romacs-agent-log--close-stream 'discard)
   (romacs-agent-log--close-transcript)
@@ -106,7 +111,8 @@ drew forgotten, its markers let go, its composer kept."
         romacs-agent-log--attributed nil romacs-agent-log--ended-asks nil
         romacs-agent-log--prompts nil romacs-agent-log--seq 0 romacs-agent-log--drawn-ahead nil
         romacs-agent-log--selections nil
-        romacs-agent-log--from nil romacs-agent-log--root-kind nil romacs-agent-log--offered nil
+        romacs-agent-log--from nil romacs-agent-log--ring nil romacs-agent-log--awaited nil
+        romacs-agent-log--root-kind nil romacs-agent-log--offered nil
         romacs-agent-log--thinking-overrides nil romacs-agent-log--earlier-segments nil))
 
 (cl-defmethod romacs-agent-log-source-directory ((_source romacs-agent-log-local-source) session)
@@ -466,36 +472,29 @@ trailing missing placeholder for the active live ring segment."
          (t (push seg out))))
       (nreverse out))))
 
-(defun romacs-agent-log--ring-replayer (session &optional after)
-  "A function that replays one ring record of SESSION into this chat, each
-called with it in turn; one that is an event (a `large' record's) is
-drawn as it is.  With AFTER, a record up to that seq is only read: what
-later ones say depends on it, and the chat shows it."
+(defun romacs-agent-log--replay-ring (session records &optional keep-stream window)
+  "Replay ring RECORDS into the current chat for SESSION; one that is an
+event (a `large' record's) is drawn as it is.
+When KEEP-STREAM is non-nil, leave any open streaming block unclosed.
+WINDOW, when given, says which of their events to draw."
   (let* ((scratch (romacs-agent-replay-copy session nil))
          (buffer (current-buffer))
-         (shown t)
-         (functions (list (lambda (_ event)
-                            (when shown
-                              (with-current-buffer buffer
-                                (let ((romacs-agent-log--replaying scratch))
-                                  (romacs-agent-log-draw session event))
-                                (when-let* ((seq (plist-get event :seq)))
-                                  (setq romacs-agent-log--seq (max romacs-agent-log--seq seq)))))))))
+         (draw (lambda (event)
+                 (let ((romacs-agent-log--replaying scratch))
+                   (romacs-agent-log-draw session event)))))
     (romacs-agent--clear-message scratch)
-    (lambda (record)
-      (if (hash-table-p record)
-          (let ((romacs-agent-event-functions functions))
-            (setq shown (or (null after) (> (gethash "seq" record 0) after)))
-            (romacs-agent-replay-record scratch record))
-        (romacs-agent-log--close-stream)
-        (romacs-agent-log-draw session record)))))
-
-(defun romacs-agent-log--replay-ring (session records &optional keep-stream after)
-  "Replay ring RECORDS into the current chat for SESSION, those past AFTER
-when given (`romacs-agent-log--ring-replayer').
-When KEEP-STREAM is non-nil, leave any open streaming block unclosed."
-  (mapc (romacs-agent-log--ring-replayer session after) records)
-  (unless keep-stream (romacs-agent-log--close-stream)))
+    (let ((romacs-agent-event-functions
+           (list (lambda (_ event)
+                   (with-current-buffer buffer
+                     (mapc draw (if window (romacs-agent-log-ring-take window event) (list event)))
+                     (when-let* ((seq (plist-get event :seq)))
+                       (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))))))))
+      (dolist (record records)
+        (if (hash-table-p record)
+            (romacs-agent-replay-record scratch record)
+          (romacs-agent-log--close-stream)
+          (romacs-agent-log-draw session record))))
+    (unless keep-stream (romacs-agent-log--close-stream))))
 
 (defun romacs-agent-log--sync-asks (session)
   "What SESSION waits on now is what its chat shows waiting, whatever its
@@ -523,7 +522,7 @@ records drew: a block no longer waited on settled, one waited on drawn."
 from the harness transcript above them."
   (let ((end romacs-agent-log--from))
     (cond ((null end) (user-error "This chat shows the session from its start"))
-          ((eq end 'filling) (romacs-agent-log-fill-rest session))
+          ((eq end 'ring) (romacs-agent-log--ring-earlier session))
           ((eq end 'transcript) (romacs-agent-log--transcript-earlier session))
           (t (romacs-agent-log--records-earlier session end)))))
 
@@ -552,46 +551,6 @@ Set to `romacs-agent-log-mode' when `romacs-agent-log' is loaded.")
               (gethash (gethash "uuid" entry) index)))
       index)))
 
-(defun romacs-agent-log--draw-logs (session meta)
-  "Draw the end of live SESSION's harness logs up to where its host's ring
-begins, by the ring's META: `logPath' read strictly up to its exact
-`logEnd', earlier segments whole."
-  (setq romacs-agent-log--selections (romacs-agent-log--selection-index meta))
-  (when-let* ((plan (romacs-agent-log--bound-plan
-                     (romacs-agent-history-segment-plan session t)
-                     (romacs-agent--value (gethash "logPath" meta))
-                     (romacs-agent--value (gethash "logEnd" meta))
-                     (romacs-agent-harness-session session))))
-    (romacs-agent-log--draw-segment-plan session plan)))
-
-(defun romacs-agent-log--ring-drawn (meta &optional last)
-  "The records of a ring of META are drawn in the current chat, up to seq
-LAST, all of them by default: what streams at their end goes on
-streaming while its turn runs."
-  (unless (member (gethash "state" meta) '("running" "ask")) (romacs-agent-log--close-stream))
-  (setq romacs-agent-log--seq (max romacs-agent-log--seq (or last (gethash "seq" meta) 0))))
-
-(defun romacs-agent-log--draw-once (session event)
-  "Draw SESSION's EVENT, live, unless its record is drawn already."
-  (let ((seq (plist-get event :seq)))
-    (when (or (null seq) (> seq romacs-agent-log--seq))
-      (romacs-agent-log-draw session event)
-      (when (and seq (plist-get event :last)) (setq romacs-agent-log--seq seq)))))
-
-(defun romacs-agent-log--page-setup (session width text-map)
-  "Make the current buffer, empty, one to draw SESSION's transcript in for
-a chat: its tables at WIDTH, its text with keys TEXT-MAP."
-  (if romacs-agent-log-page-init-function
-      (funcall romacs-agent-log-page-init-function)
-    (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
-                romacs-agent-log--thinking-applied nil))
-  (setq-local romacs-agent-log-tables--target width
-              romacs-agent-log--text-map text-map
-              romacs-agent-log--session session
-              romacs-agent-log--end (point-max-marker)
-              romacs-agent-log--input (point-max-marker))
-  (set-marker-insertion-type romacs-agent-log--end t))
-
 (defun romacs-agent-log--draw-above (session from draw)
   "Put above what the current chat shows the turns DRAW draws of SESSION,
 called in a chat of its own: the live end is untouched.  They begin at
@@ -599,7 +558,16 @@ FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-tables--width))
          (text-map romacs-agent-log--text-map)
          (text (with-temp-buffer
-                 (romacs-agent-log--page-setup session width text-map)
+                 (if romacs-agent-log-page-init-function
+                     (funcall romacs-agent-log-page-init-function)
+                   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
+                               romacs-agent-log--thinking-applied nil))
+                 (setq-local romacs-agent-log-tables--target width
+                             romacs-agent-log--text-map text-map
+                             romacs-agent-log--session session
+                             romacs-agent-log--end (point-max-marker)
+                             romacs-agent-log--input (point-max-marker))
+                 (set-marker-insertion-type romacs-agent-log--end t)
                  (funcall draw)
                  (romacs-agent-log--close-stream)
                  ;; No approval here offers its keys: one settled later

@@ -438,9 +438,10 @@ meta is its last line, FUNCTION gives its records
     (when (and meta (eq (gethash "ring" meta) t))
       (list :meta meta :next (romacs-agent--ring-reader (substring bytes 0 at))))))
 
-(defun romacs-agent--parse-ring-snapshot (bytes)
-  "Parse a host's ring reply BYTES into `(:meta HASH :records LIST)', or nil."
-  (when-let* ((reply (romacs-agent--ring-reply bytes)))
+(defun romacs-agent--ring-snapshot (reply)
+  "Read all of a host's ring REPLY (`romacs-agent--ring-reply'), nil for
+none, into `(:meta HASH :records LIST)'."
+  (when reply
     (list :meta (plist-get reply :meta)
           :records (cl-loop for record = (funcall (plist-get reply :next))
                             while record collect record))))
@@ -524,29 +525,7 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
           (while (and (process-live-p process) (< (float-time) deadline))
             (accept-process-output process 0.05 nil 1))
         (when (process-live-p process) (delete-process process)))
-      (romacs-agent--parse-ring-snapshot (apply #'concat (nreverse chunks))))))
-
-(defun romacs-agent--ring-first (meta)
-  "The seq of the first record a ring of META holds, or nil when it holds
-none."
-  (let ((first (gethash "firstSeq" meta))) (and (integerp first) first)))
-
-(defun romacs-agent--ring-ask-p (record)
-  "Whether ring RECORD is a harness's request to the user."
-  (when-let* (((hash-table-p record)) (out (gethash "out" record)) ((hash-table-p out)))
-    (or (equal (gethash "type" out) "control_request")
-        (and-let* ((method (gethash "method" out)) ((stringp method)))
-          (string-match-p "requestApproval\\|requestUserInput\\|request_permission" method)))))
-
-(defun romacs-agent--ring-covers-p (meta after record)
-  "Whether a ring of META holds every record past seq AFTER, RECORD the
-first of those it sent.  A host holds a request to the user until it is
-answered, long after the turn it came in: its first record such a one,
-only what follows the start of a turn that still runs is known held."
-  (let ((first (romacs-agent--ring-first meta)) (turn (gethash "turnSeq" meta)))
-    (and first (<= first (1+ after))
-         (or (not (romacs-agent--ring-ask-p record)) (/= (gethash "seq" record) first)
-             (and (integerp turn) (<= turn (1+ after)))))))
+      (romacs-agent--ring-snapshot (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))
 
 (defun romacs-agent--attachment-record-kind (record notes-only)
   "Classify RECORD received by an attachment.

@@ -22,7 +22,6 @@
 (require 'seq)
 (require 'romacs-attach)
 (require 'romacs-agent-glyphs)
-(require 'romacs-agent-log-core)
 
 (declare-function romacs-markdown--fontify "crates/romacs-vm/src/prims/markdown.rs"
                   (beg end faces &optional from hide-links))
@@ -124,7 +123,7 @@ backslash is text, not a link."
 (defun romacs-agent-log-images--width ()
   "The width images are laid out in, in the current chat, in pixels; nil
 while no window shows it."
-  (when-let* ((window (romacs-agent-log--window)))
+  (when-let* ((window (get-buffer-window nil t)))
     (max 1 (- (window-body-width window t) (* (1+ (length romacs-agent-log-images--indent))
                                               (frame-char-width (window-frame window)))))))
 

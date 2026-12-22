@@ -425,7 +425,7 @@ renderer's, else its name and a brief.  FAILED leaves the fallback mark off."
 
 (defun romacs-agent-log--row-limit (depth)
   "Columns for a tool row, leaving room for its indent and the window edge."
-  (let ((window (romacs-agent-log--window)))
+  (let ((window (get-buffer-window (current-buffer) t)))
     (max 12 (- (min 240 romacs-agent-log-row-width (if window (1- (window-body-width window)) 240))
                (length romacs-agent-log--tool-indent) (romacs-agent-log--indent-width depth)))))
 

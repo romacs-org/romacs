@@ -665,8 +665,9 @@ fn cold_refill_keeps_the_divider_at_its_native_prompt_after_later_turns() {
     assert_eq!(meta["logEnd"], log_size(Some(&log)));
     assert_eq!(meta["selections"], selections);
     assert_eq!(store.chat_snapshot().1, meta);
+    // A chat that paged the ring asks for them alone as it reaches the log.
+    assert_eq!(store.chat_snapshot_query(SnapshotQuery::MetaOnly).1["selections"], selections);
     for query in [
-        SnapshotQuery::MetaOnly,
         SnapshotQuery::Delta { after: 9, upto: 10 },
         SnapshotQuery::Full { upto: Some(3) },
     ] {
@@ -743,5 +744,66 @@ fn native_selections_keep_only_recent_dividers_in_order() {
     assert_eq!(selections[255]["note"]["to"]["model"], "1-199");
     store.set_log_path(dir.join("other.jsonl"));
     assert!(store.chat_snapshot().1.get("selections").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_claude_results_page_has_its_call() {
+    let dir = temp_dir("claude-calls");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    let call = |id: &str| json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"Bash"}]},"uuid":id});
+    let result = |id: &str| json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id}]},"uuid":format!("r-{id}")});
+    keep_one(&mut store, 1, "in", &json!({"type":"user","uuid":"u1"}));
+    keep_one(&mut store, 2, "out", &call("a"));
+    keep_one(&mut store, 3, "out", &call("b"));
+    keep_one(&mut store, 4, "out", &result("b"));
+    keep_one(&mut store, 5, "out", &call("c"));
+    keep_one(&mut store, 6, "out", &result("a"));
+    // The call still open is in every later page, one ended before it in none.
+    assert_eq!(delta(&mut store, 5, 6), [2, 5, 6]);
+    assert_eq!(delta(&mut store, 3, 4), [3, 4]);
+
+    // One message's calls: a page says which of them had ended before it.
+    let both = json!({"type":"assistant","message":{"content":[
+        {"type":"tool_use","id":"d","name":"Bash"},{"type":"tool_use","id":"e","name":"Bash"}]},"uuid":"de"});
+    keep_one(&mut store, 7, "out", &both);
+    keep_one(&mut store, 8, "out", &result("d"));
+    keep_one(&mut store, 9, "out", &json!({"type":"assistant","message":{"content":[]},"uuid":"f"}));
+    assert_eq!(delta(&mut store, 8, 9), [5, 7, 8, 9]);
+    keep_one(&mut store, 10, "out", &result("e"));
+    assert_eq!(delta(&mut store, 9, 10), [5, 7, 8, 10]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unanswered_ask_is_not_where_the_held_records_start() {
+    let dir = temp_dir("ask-outlives-turn");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    let user = json!({"type":"user","uuid":"u1"});
+    let answer = json!({"type":"assistant","uuid":"a1"});
+    keep_one(&mut store, 1, "in", &user);
+    keep_one(
+        &mut store,
+        2,
+        "out",
+        &json!({"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool"}}),
+    );
+    keep_one(&mut store, 3, "out", &answer);
+    let meta = |store: &mut RingStore| store.chat_snapshot_query(SnapshotQuery::MetaOnly).1;
+    assert_eq!(meta(&mut store)["heldSeq"], 1);
+    keep_one(&mut store, 4, "out", &json!({"type":"result"}));
+    append_log(&log, &user);
+    append_log(&log, &answer);
+    // Its turn is logged and let go: the ask alone is held.
+    let (page, idle) = store.chat_snapshot();
+    assert_eq!(seqs_of(&page), [2]);
+    assert_eq!(idle["firstSeq"], 2);
+    assert!(idle["heldSeq"].is_null());
+    keep_one(&mut store, 5, "in", &json!({"type":"user","uuid":"u2"}));
+    let next = meta(&mut store);
+    assert_eq!(next["firstSeq"], 2);
+    assert_eq!(next["heldSeq"], 5);
     std::fs::remove_dir_all(dir).unwrap();
 }

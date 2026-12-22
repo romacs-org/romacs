@@ -22,11 +22,9 @@
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-kept)
 (require 'romacs-agent-store)
+(require 'romacs-agent-ring)
 
 (declare-function romacs-agent--request-ring "romacs-agent-journal" (session query then))
-(declare-function romacs-agent--ring-first "romacs-agent-journal" (meta))
-(declare-function romacs-agent--ring-ask-p "romacs-agent-journal" (record))
-(declare-function romacs-agent--ring-covers-p "romacs-agent-journal" (meta after record))
 (declare-function romacs-agent-service--last-seq "romacs-agent-service-subscriptions" (session))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
@@ -405,25 +403,9 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
 sent it (`romacs-agent--request-ring'), or with nil when it sends none.
 An error in THEN is what RESPOND is given."
   (let ((then (lambda (snap)
-                (condition-case err (funcall then (romacs-agent-service-history--peek snap))
+                (condition-case err (funcall then snap)
                   (error (funcall respond (list 'error -32603 "internal" (error-message-string err))))))))
     (unless (romacs-agent--request-ring session query then) (funcall then nil))))
-
-(defun romacs-agent-service-history--ring-covers-p (snap after)
-  "Whether ring SNAP holds every record past AFTER."
-  (and snap (romacs-agent--ring-covers-p (plist-get snap :meta) after (plist-get snap :first))))
-
-(defun romacs-agent-service-history--peek (snap)
-  "Ring SNAP, its `:first' the first record it sent, its `:asks' whether
-it sent requests to the user and nothing else."
-  (when snap
-    (let* ((next (plist-get snap :next)) (record (funcall next)) (read nil))
-      (while (and record (romacs-agent--ring-ask-p record))
-        (push record read)
-        (setq record (funcall next)))
-      (let ((asks (and read (not record))) (left (nreverse (if record (cons record read) read))))
-        (list :meta (plist-get snap :meta) :first (car left) :asks asks
-              :next (lambda () (if left (pop left) (funcall next))))))))
 
 (defun romacs-agent-service-history--transcript-delta (rpc ops session upto after epoch)
   "Serve bounded delta `(AFTER, UPTO]' for ring-host or transcript SESSION."
@@ -438,7 +420,7 @@ it sent requests to the user and nothing else."
       (romacs-agent-service-history--ring-snapshot
        session (list :after after :upto upto) respond
        (lambda (snap)
-         (if (romacs-agent-service-history--ring-covers-p snap after)
+         (if (and snap (romacs-agent-ring-holds-p (plist-get snap :meta) (1+ after)))
              (romacs-agent-service-history--replay-reply
               rpc ops session (list :next (plist-get snap :next) :close #'ignore :reach upto)
               0 upto after epoch respond #'list)
@@ -470,52 +452,27 @@ at the logs' end: where its ring's records begin, by its META, if any."
     kept))
 
 (defun romacs-agent-service-history--logs-reach-p (session meta upto)
-  "Whether SESSION's harness logs, up to where its ring of META, if any,
-begins, end with its record at seq UPTO: it is the last there is, as an
-open says, or the one before the ring's first or its turn's.  Another
-that no ring holds now is in the logs too, where no seq tells it from
-those after it."
+  "Whether SESSION's harness logs, and its ring of META, if any, after them,
+end with its record at seq UPTO: it is the last there is, as an open
+says, or the ring holds those after it.  Another that no ring holds now
+is in the logs too, where no seq tells it from those after it."
   (or (>= upto (romacs-agent-service--last-seq session))
-      (and meta (memql (1+ upto) (list (gethash "firstSeq" meta) (gethash "turnSeq" meta))) t)))
+      (and meta (romacs-agent-ring-holds-p meta (1+ upto)))))
 
 (defun romacs-agent-service-history--ring-page (rpc ops session upto records epoch respond)
   "RESPOND with SESSION's last RECORDS up to UPTO as its live ring host holds
-them, after the end of its harness logs when those are all it holds."
-  (romacs-agent-service-history--ring-snapshot
-   session '(:meta-only t) respond
+them, after the end of its harness logs when those are all it holds;
+`reset' when the turn UPTO is of has ended, and is in the logs."
+  (romacs-agent-ring-page
+   (lambda (query then) (romacs-agent-service-history--ring-snapshot session query respond then))
+   upto records
    (lambda (snap)
-     (let* ((meta (plist-get snap :meta)) (first (and meta (romacs-agent--ring-first meta))))
+     (let ((after (plist-get snap :after)))
        (cond
-        ((null meta) (funcall respond (list 'error -32603 "internal" "The session's host did not answer")))
-        ((not (and first (<= first upto)))
-         (funcall respond (romacs-agent-service-history--log-reply rpc ops session meta upto epoch)))
-        ((> (- upto records) first)
-         (romacs-agent-service-history--ring-end rpc ops session upto (- upto records) first epoch respond))
-        (t (romacs-agent-service-history--ring-whole rpc ops session upto first epoch respond)))))))
-
-(defun romacs-agent-service-history--ring-end (rpc ops session upto after first epoch respond)
-  "RESPOND with SESSION's records past AFTER up to UPTO, its ring's first at
-FIRST, or with all when it may lack some of those: FIRST can be a request
-older than its turns."
-  (romacs-agent-service-history--ring-snapshot
-   session (list :after after :upto upto) respond
-   (lambda (snap)
-     (if (romacs-agent-service-history--ring-covers-p snap after)
-         (romacs-agent-service-history--ring-reply rpc ops session snap upto after epoch respond)
-       (romacs-agent-service-history--ring-whole rpc ops session upto first epoch respond)))))
-
-(defun romacs-agent-service-history--ring-whole (rpc ops session upto first epoch respond)
-  "RESPOND with the end of SESSION's harness logs and all its ring holds up
-to UPTO, its first record at FIRST; `reset' when the turn UPTO is of has
-ended, and is in the logs."
-  (romacs-agent-service-history--ring-snapshot
-   session (list :upto upto) respond
-   (lambda (snap)
-     (let* ((meta (plist-get snap :meta)) (now (and meta (romacs-agent--ring-first meta))))
-       (if (and now (<= now first)
-                (or (not (plist-get snap :asks)) (romacs-agent-service-history--logs-reach-p session meta upto)))
-           (romacs-agent-service-history--ring-reply rpc ops session snap upto nil epoch respond)
-         (funcall respond (romacs-agent-service-history--reply rpc ops session upto epoch nil t nil)))))))
+        ((null snap) (funcall respond (list 'error -32603 "internal" "The session's host did not answer")))
+        ((or after (romacs-agent-service-history--logs-reach-p session (plist-get snap :meta) upto))
+         (romacs-agent-service-history--ring-reply rpc ops session snap upto after epoch respond))
+        (t (funcall respond (romacs-agent-service-history--reply rpc ops session upto epoch nil t nil))))))))
 
 (defun romacs-agent-service-history--ring-reply (rpc ops session snap upto after epoch respond)
   "RESPOND with the units of ring SNAP's records up to UPTO, all past AFTER

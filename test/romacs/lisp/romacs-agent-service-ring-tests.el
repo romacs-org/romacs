@@ -34,8 +34,8 @@
   "Call FN with a function that reads a page (UPTO COUNT), or what follows
 a seq (UPTO COUNT AFTER), the reply given, of a session at seq LAST whose ring holds what the function RECORDS
 returns, one turn in its harness's log before that.  JOURNAL is the text
-of a journal it kept before it had a ring, TURN-SEQ where its turn
-begins."
+of a journal it kept before it had a ring, TURN-SEQ where what its ring
+says it holds begins."
   (let* ((root (make-temp-file "rsv-ring-" t)) (dir (expand-file-name "s1" root))
          (log (expand-file-name "native.jsonl" root)) (turn romacs-agent-service-ring-tests--log)
          (session (romacs-agent--make :id "s1" :dir dir :harness 'claude :provider "claude" :cwd root :seq last))
@@ -56,16 +56,19 @@ begins."
                      (romacs-agent-test-ring
                       (lambda (query)
                         (let ((held (funcall records)) (after (or (plist-get query :after) -1))
-                              (upto (or (plist-get query :upto) last)))
+                              (upto (or (plist-get query :upto) last))
+                              ;; Only requests come out of the harness here.
+                              (ask-p (lambda (r) (gethash "out" r))))
                           (unless (eq held 'mute)
                             (list :meta (romacs-mcp--object
                                          "ring" t "seq" last "firstSeq" (if held (gethash "seq" (car held)) :null)
-                                         "turnSeq" (or turn-seq :null) "logPath" log "logEnd" (string-bytes turn))
+                                         "heldSeq" (or turn-seq (if-let* ((turn (seq-remove ask-p held))) (gethash "seq" (car turn)) :null))
+                                         "logPath" log "logEnd" (string-bytes turn))
                                   :records (unless (plist-get query :meta-only)
                                              (cl-remove-if-not
                                               (lambda (r) (and (<= (gethash "seq" r) upto)
                                                                ;; Its open requests a host always sends.
-                                                               (or (< after (gethash "seq" r)) (romacs-agent--ring-ask-p r))))
+                                                               (or (< after (gethash "seq" r)) (funcall ask-p r))))
                                               held)))))))))
             (let ((romacs-agent-service-ring-tests--at (list :dir dir)))
               (funcall fn (lambda (upto count &optional after)

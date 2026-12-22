@@ -16,7 +16,6 @@
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-source)
-(require 'romacs-agent-log-rest)
 
 (declare-function romacs-agent--uuid "romacs-agent-rpc" ())
 (declare-function romacs-agent--per-turn-p "romacs-agent-drivers" (session))
@@ -112,13 +111,6 @@ send unanswered, `romacs-agent-remote--unconfirmed'), and how it goes."
   (romacs-agent-log--lock nil)
   (romacs-agent-log--separator t))
 
-(defun romacs-agent-log--draw-ahead (id text steer)
-  "Draw TEXT, the draft ID, accepted, before its record comes
-\=(`romacs-agent-log--drawn-ahead'); STEER as `romacs-agent-log--draw-sent'."
-  (let ((start (copy-marker romacs-agent-log--end)))
-    (romacs-agent-log--prompt-own (list :text text :steer steer))
-    (push (cons id (cons start (copy-marker romacs-agent-log--end))) romacs-agent-log--drawn-ahead)))
-
 (defun romacs-agent-log--draw-sent (answer slash-name steer)
   "Draw the draft ANSWER accepted as written, at once: its record, which
 names its draft id, comes once its supervisor keeps it, and is not drawn
@@ -130,9 +122,10 @@ turn under way."
     (unless (or (plist-get answer :queued) (plist-get answer :command) slash-name
                 (not (romacs-agent-log--commands-p)) (romacs-agent--per-turn-p session)
                 (and steer (romacs-agent--steer-deferred-p session)))
-      (let ((id (plist-get answer :draft-id)) (text (romacs-agent-log--draft)))
-        (romacs-agent-log--draw-ahead id text steer)
-        (romacs-agent-log-rest-note (list 'ahead id text steer))))))
+      (let ((start (copy-marker romacs-agent-log--end)))
+        (romacs-agent-log--prompt-own (list :text (romacs-agent-log--draft) :steer steer))
+        (push (cons (plist-get answer :draft-id) (cons start (copy-marker romacs-agent-log--end)))
+              romacs-agent-log--drawn-ahead)))))
 
 (defun romacs-agent-log--draft-answered (chat answer &optional slash-name steer)
   "CHAT's draft has ANSWER (`romacs-agent-submit'), when it is still the

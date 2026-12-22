@@ -66,8 +66,9 @@ says what the chat's session says after each."
         (romacs-agent-log--set-session session))
       (pcase (plist-get event :type)
         ('ring-reattach (romacs-agent-log-fill-gap session (or (plist-get event :host-seq) 0)))
-        (_ (unless (romacs-agent-log-rest-replayed-p session) (romacs-agent-log--draw-once session event))
-           (romacs-agent-log-rest-note event)))
+        (_ (unless romacs-agent-log--awaited
+             (romacs-agent-log-draw session event)
+             (when (and seq (plist-get event :last)) (setq romacs-agent-log--seq seq)))))
       (romacs-agent-composer-observe-event (current-buffer) session event)
       (romacs-agent-log--separator)
       (when (eq (car romacs-agent-log--state) 'working) (romacs-agent-log--tick-start)))
@@ -157,8 +158,10 @@ where the chat reads and acts on SESSION, this editor by default
       (when (eq romacs-agent-log--filled 'filling)
         (unwind-protect (romacs-agent-log--clear)
           (setq romacs-agent-log--filled nil))))
+    ;; Its stored children are found among every recorded session: its
+    ;; header lists them once they are, and the chat shows meanwhile.
     (when (romacs-agent-log--commands-p)
-      (romacs-agent-ui--summarize-children romacs-agent-log--session))
+      (romacs-agent-ui--children-changed romacs-agent-log--session))
     (romacs-agent-log--separator t)
     (romacs-agent-log--activity-refresh)
     (romacs-agent-log--header-show)

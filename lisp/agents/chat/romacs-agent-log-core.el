@@ -350,17 +350,6 @@ into: what the session waited on then, not now.")
 made on its first send, kept until it is accepted, so a retry is the same draft.")
 (defvar-local romacs-agent-log--sending nil
   "The draft id of the draft being sent, until its answer comes; nil when none is.")
-(defvar-local romacs-agent-log--filling nil
-  "The `romacs-agent-log-rest' drawing this chat's whole transcript behind
-it, or nil.")
-(defvar-local romacs-agent-log--page-of nil
-  "The chat this buffer draws a transcript for, or nil in a chat.")
-
-(defun romacs-agent-log--window (&optional frames)
-  "A window showing the current chat, or the chat this page is for, on
-FRAMES, all by default; nil when none does."
-  (get-buffer-window (or romacs-agent-log--page-of (current-buffer)) (or frames t)))
-
 (defvar-local romacs-agent-log--drawn-ahead nil
   "The prompts drawn as they were accepted, their records not come yet,
 \(DRAFT-ID START . END), START and END markers around each: drawn then,
