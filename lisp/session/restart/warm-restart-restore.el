@@ -256,7 +256,7 @@ until the layout, which the launch screen waits for, then every buffer's."
         (pcase-let* ((`(,form . ,blobs) (warm-restart--locally (warm-restart--read (warm-restart--claim image))))
                      (records (warm-restart--prepare form))
                      (`(,shown . ,unseen) (warm-restart--split form records)))
-          (romacs-startup-progress 'restore (if shown (format "Restoring windows 0/%d" (length shown)) "Restoring windows")
+          (romacs-startup-progress 'restore "Restoring windows"
                                    (list :status 'running :done 0 :of (length shown) :seconds 0))
           ;; Every part first: a reader that changes a mode's code does
           ;; so before a restored buffer takes the mode.
@@ -370,7 +370,8 @@ the report."
           :companions (cl-loop for record in records
                                for buffer = (gethash (plist-get record :id) buffers)
                                when (and (plist-get record :companion) (buffer-live-p buffer))
-                               collect (list :buffer (plist-get record :companion) :carried-in (buffer-name buffer)))
+                               collect (append (list :buffer (plist-get record :companion) :carried-in (buffer-name buffer))
+                                               (and (plist-get record :transcript-of) '(:transcript t))))
           :problems (append (plist-get state :problems) (nreverse warm-restart--problems)))))
 
 (defun warm-restart--accounted (report)
@@ -383,37 +384,49 @@ the report."
       (cl-some (lambda (p) (plist-get p :text)) (plist-get report :problems))
       (< (warm-restart--accounted report) (plist-get report :records))))
 
+(defun warm-restart--unrestored (report)
+  "Lines naming the user's text REPORT's image did not carry, or \"\"."
+  (let ((named (lambda (key words)
+                 (when-let* ((names (cl-loop for entry in (plist-get report :lost)
+                                             when (plist-get entry key) collect (format "%s" (plist-get entry :buffer)))))
+                   (format "\n%s: %s" words (string-join names ", "))))))
+    (concat (funcall named :unsaved "Unsaved text not restored")
+            (funcall named :failed "Not restored, could not be saved"))))
+
+(defun warm-restart--moved (report)
+  "Lines saying where the text REPORT's restore moved is, and which
+registers did not come back, or \"\".  A shell's transcript is one at
+every restart: only the report lists it."
+  (concat (cl-loop for c in (plist-get report :companions)
+                   unless (plist-get c :transcript)
+                   concat (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
+          (when-let* ((registers (cl-loop for entry in (plist-get report :lost)
+                                          when (plist-get entry :register)
+                                          collect (format "%s" (plist-get entry :register)))))
+            (format "\nRegisters not carried: %s" (string-join registers ", ")))))
+
 (defun warm-restart--announce (report)
-  "Say what REPORT's restore did; a failure is a warning, which shows.
-Either way it names each buffer whose unsaved text the image left out."
-  (let* ((lost (length (plist-get report :lost)))
-         (unsaved (cl-loop for entry in (plist-get report :lost)
-                           when (plist-get entry :unsaved) collect (plist-get entry :buffer)))
-         (unsaved (if unsaved (format "\nUnsaved text not carried: %s" (string-join unsaved ", ")) ""))
-         (failed (cl-loop for entry in (plist-get report :lost)
-                          when (plist-get entry :failed) collect (plist-get entry :buffer)))
-         (unsaved (concat unsaved
-                          (mapconcat (lambda (c) (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
-                                     (plist-get report :companions) "")
-                          (if failed (format "\nSome could not be saved: %s" (string-join failed ", ")) "")))
-         (problems (length (plist-get report :problems)))
-         ;; One of them: a toast's row has 39 columns.  Buffers are left out
-         ;; of most restarts; a problem is news.
-         (news (cond ((> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems))
-                     ((> lost 0) (format "%d not restored" lost))))
+  "Say what REPORT's restore did.  A failure, or text of the user's that is
+not back, is a warning, which stays; the rest is a message.  What is left
+out by design, at every restart, only the report lists."
+  (let* ((lost (warm-restart--unrestored report)) (moved (warm-restart--moved report))
+         (count (length (plist-get report :problems)))
+         (problems (and (> count 0) (format (ngettext "%d problem" "%d problems" count) count)))
          (report-key (substitute-command-keys "\\[warm-restart-report]"))
-         (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0)))
-    (if (warm-restart--keep-p report)
-        (display-warning 'warm-restart
-                         (format "Session %s: %s.\n%s%s%s"
-                                 (if (and error (= buffers 0)) "not restored" "restored in part")
-                                 (string-remove-suffix "." (or error news "not every buffer is back"))
-                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ") report-key unsaved))
-      ;; Unsaved text first: a toast shows two rows.
-      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
-               unsaved
-               ;; From ten not restored on, the colon does not fit the row.
-               (if news (concat "\n" news (if (length< news 15) ": " " ") report-key) "")))))
+         (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0))
+         (failed (and (warm-restart--keep-p report)
+                      (format "Session %s: %s.\n%s%s%s%s"
+                              (if (and error (= buffers 0)) "not restored" "restored in part")
+                              (string-remove-suffix "." (or error problems "not every buffer is back"))
+                              (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ")
+                              report-key lost moved))))
+    (when-let* ((text (or failed (and (not (string-empty-p lost)) (concat (substring lost 1) "\nSee " report-key)))))
+      (display-warning 'warm-restart text))
+    (unless failed
+      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers) moved
+               (cond (problems (concat "\n" problems ": " report-key))
+                     ((string-empty-p moved) "")
+                     (t (concat "\nSee " report-key)))))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
@@ -434,6 +447,9 @@ nothing: the restart's own messages come first.  The host calls this
         (when-let* ((problem (warm-restart--settle image state)))
           (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
       (setq warm-restart-last-report report)
+      ;; No buffer is being restored now: a size that came meanwhile counts,
+      ;; before a warning takes a window.
+      (with-demoted-errors "warm-restart: %S" (warm-restart--put-again))
       (warm-restart--announce report)
       report)))
 

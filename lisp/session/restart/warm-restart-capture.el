@@ -321,13 +321,16 @@ pointed to BUFFER points to it: \"NAME (LABEL)\" in `fundamental-mode',
 HEADER its header line, visiting no file, so any reader, an older one
 included, brings it back as plain text.  Text holding a secret goes as
 a starred copy (`warm-restart--starred-copy'); BUFFER itself is the blob
-otherwise.  The blob is taken in BLOBS once the record is whole."
+otherwise.  A shell's names its mode, as `warm-restart--inert-record'
+does.  The blob is taken in BLOBS once the record is whole."
   (let* ((secret (with-current-buffer buffer (warm-restart--buffer-secret-p)))
          (blob (if secret (warm-restart--starred-copy buffer) buffer))
          (record (with-current-buffer blob
                    (list :id (with-current-buffer buffer (warm-restart--buffer-id))
                          :name (format "%s (%s)" (buffer-name buffer) label) :companion (buffer-name buffer)
                          :strategy 'text :mode 'fundamental-mode
+                         :transcript-of (with-current-buffer buffer
+                                          (and (warm-restart--shell-mode-p major-mode) major-mode))
                          :directory (buffer-local-value 'default-directory buffer)
                          :point (with-current-buffer buffer (point))
                          :hash (buffer-hash) :size (buffer-size) :unibyte (not enable-multibyte-characters)

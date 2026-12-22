@@ -121,14 +121,18 @@ The kill ring's secrets (`warm-restart--secret-p') are left out."
           :yank-index (- (length kills) (length (seq-remove #'warm-restart--secret-p kill-ring-yank-pointer)))
           :registers (cl-remove-if-not #'cdr registers)
           :lost (cl-loop for (char . value) in registers unless value
-                         collect (list :register char :reason "not data")))))
+                         collect (list :register (if (characterp char) (single-key-description char) char) :reason "not data")))))
 
 (defun warm-restart--omissions (plan records globals)
-  "List what PLAN, RECORDS and GLOBALS leave out of the image."
+  "List what PLAN, RECORDS and GLOBALS leave out of the image, a buffer
+whose text is nowhere else marked `:unsaved'."
   (append (cl-loop for entry in (plist-get plan :buffers)
                    when (eq (plist-get entry :strategy) 'dropped)
                    collect (append (list :buffer (plist-get entry :name) :reason (plist-get entry :reason))
-                                   (and (plist-get entry :unsaved) (list :unsaved t))))
+                                   (and (or (plist-get entry :unsaved)
+                                            (and (buffer-live-p (plist-get entry :buffer))
+                                                 (with-current-buffer (plist-get entry :buffer) (warm-restart--file-gone-p))))
+                                        (list :unsaved t))))
           (cl-loop for record in records when (plist-member record :lost)
                    collect (append (list :buffer (plist-get record :lost) :reason (plist-get record :reason))
                                    (and (plist-get record :failed) (list :failed t))))

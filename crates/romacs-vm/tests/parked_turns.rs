@@ -9,6 +9,8 @@ mod saving;
 mod fifo_write;
 #[path = "parked_turns/prompt_waits.rs"]
 mod prompt_waits;
+#[path = "parked_turns/restore.rs"]
+mod restore;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[path = "support/own_test.rs"]
@@ -1017,6 +1019,23 @@ fn a_timer_turn_writing_a_held_buffer_waits_for_it() {
     assert_eq!(vm.take_handed_turns(), vec![(TurnId(10), a)]);
     assert_eq!(vm.resume_turn(TurnId(10), Woke::Claimed(a)).unwrap(), Step::Done);
     assert_eq!(text(&mut vm, "(with-current-buffer \"t-A\" (buffer-string))"), "\"!Txyz\"");
+}
+
+/// A timer has no window of its own: it began in the user's. With that one
+/// deleted while it waited it goes on in the one the user has now, as a
+/// timer that starts there does, its own buffer current.
+#[test]
+fn a_timer_whose_window_went_goes_on_in_the_user_s() {
+    let (mut vm, _keys, _signal) = host_in_a("(sleep-for 0)");
+    text(&mut vm, "(progn (setq t-b-window (split-window) t-timer nil)
+                     (set-window-buffer t-b-window (get-buffer-create \"t-B\"))
+                     (run-at-time 0 nil (lambda () (set-buffer (get-buffer-create \"t-C\")) (sleep-for 0.02)
+                                          (setq t-timer (list (buffer-name) (eq (selected-window) t-b-window))))))");
+    vm.enter_non_command_busy();
+    let step = vm.run_timer_turn(TurnId(10)).unwrap().unwrap();
+    text(&mut vm, "(delete-window)");
+    finish(&mut vm, TurnId(10), step);
+    assert_eq!(text(&mut vm, "(list t-timer (eq (selected-window) t-b-window))"), "((\"t-C\" t) t)");
 }
 
 /// A redisplay's window change functions run as a host turn: a hook that
