@@ -194,6 +194,17 @@ What the host reads before and after."
       (should (caar now))
       (should (string-prefix-p "Dropped 12 keys typed" (cdar now))))))
 
+(ert-deftest warm-restart-a-restore-says-its-progress-in-one-place ()
+  ;; The progress card has it, once the restore is slow; the echo area
+  ;; only how it ended.
+  (warm-restart-windows-tests--with-image image
+    (let (said)
+      (cl-letf (((symbol-function 'message) (lambda (&rest args) (when (car args) (push (apply #'format args) said)))))
+        (warm-restart-restore-image image t)
+        (warm-restart-windows-tests--restored))
+      (should-not (seq-filter (lambda (text) (string-match-p "Restoring" text)) said))
+      (should (seq-some (lambda (text) (string-prefix-p "Session restored" text)) said)))))
+
 ;;;; What the usage log says of a restore
 
 (defun warm-restart-windows-tests--logged (image)

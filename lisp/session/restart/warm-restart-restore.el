@@ -238,13 +238,11 @@ it to be shown; with none left, finish the restore."
 non-nil, say how far the restore begun at START is, and call NEXT with
 the count done and the problems."
   (let* ((begun (float-time))
-         (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems))
-         (message-log-max nil))
+         (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
     (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
     (romacs-startup-progress 'restore (format "Restoring buffers %d/%d" (1+ done) (length records))
                              (list :status 'running :done (1+ done) :of (length records)
                                    :name (plist-get record :name) :seconds (- (float-time) start)))
-    (message "Restoring session: %d/%d" (1+ done) (length records))
     (funcall next (1+ done) problems)))
 
 (defun warm-restart--stopped (file start records done err)

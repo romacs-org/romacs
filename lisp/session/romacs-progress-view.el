@@ -7,11 +7,12 @@
 ;; A start's long steps (a restore's buffers, the agent sessions loading)
 ;; report through `romacs-startup-progress', which keeps each one's latest
 ;; state in `romacs-progress-state'.  The launch screen shows them while it
-;; shows; past it, `romacs-startup-progress' calls
+;; shows.  `romacs-startup-progress' also calls
 ;; `romacs-progress-view-update', which shows the steps that have a state
-;; in a card in the frame's corner, a line and a bar per step.  The card
-;; goes once every step is done; a step that failed stays a while, and its
-;; error is in *Messages* too.
+;; in a card in the frame's corner, a line and a bar per step, once one has
+;; run for `romacs-progress-view-delay': a quick step shows nothing.  The
+;; card goes once every step is done; a step that failed shows at once and
+;; stays a while, and its error is in *Messages* too.
 
 ;;; Code:
 
@@ -36,6 +37,10 @@
 
 (defface romacs-progress-view-failed '((t :inherit error))
   "A step that failed.")
+
+(defcustom romacs-progress-view-delay 1
+  "Seconds a step runs before the card shows it."
+  :type 'number)
 
 (defcustom romacs-progress-view-linger 1.5
   "Seconds the card stays once every step is done."
@@ -121,8 +126,8 @@ loads here, not with this one, which a start may load early."
                                      (max 0 (- (frame-text-height root) (* (frame-char-height root) (+ (length lines) 4))))))
     (when romacs-progress-view--timer (cancel-timer romacs-progress-view--timer))
     (setq romacs-progress-view--timer
-          (and (not (seq-some (lambda (entry) (eq (plist-get (cdr entry) :status) 'running)) steps))
-               (run-at-time (if (seq-some (lambda (entry) (eq (plist-get (cdr entry) :status) 'failed)) steps)
+          (and (not (romacs-progress-view--any 'running))
+               (run-at-time (if (romacs-progress-view--any 'failed)
                                 romacs-progress-view-failed-linger
                               romacs-progress-view-linger)
                             nil #'romacs-progress-view--hide)))))
@@ -132,39 +137,43 @@ loads here, not with this one, which a start may load early."
   (setq romacs-progress-view--timer nil)
   (when (get-buffer romacs-progress-view--name) (romacs-popup-hide romacs-progress-view--name)))
 
-(defvar romacs-progress-view--handoff nil
-  "The timer that moves steps still going from the launch screen to the card.")
+(defvar romacs-progress-view--slow-timer nil
+  "The timer that shows the card once a step has run for a while.")
 
-(defun romacs-progress-view--handoff ()
-  "The launch screen gave way (timers run once the session's first frame
-is up): the steps still going go on in the card."
-  (setq romacs-progress-view--handoff nil)
-  (when (seq-some (lambda (entry) (eq (plist-get (cdr entry) :status) 'running)) (romacs-progress-view--steps))
-    (romacs-progress-view--card)))
+(defun romacs-progress-view--any (status)
+  "Whether a step is at STATUS."
+  (seq-some (lambda (entry) (eq (plist-get (cdr entry) :status) status)) (romacs-progress-view--steps)))
+
+(defun romacs-progress-view--slow ()
+  "Show the card for the steps still running."
+  (setq romacs-progress-view--slow-timer nil)
+  (when (romacs-progress-view--any 'running) (romacs-progress-view--card)))
 
 (defvar romacs-progress-view--told nil
   "The failures said in *Messages* already, as (STEP . ERROR).")
 
 (defun romacs-progress-view-update (&optional on-screen)
   "Show `romacs-progress-state' (`romacs-startup-progress' calls this when
-a step with a state reports): in the card past the launch screen; a step
-the screen shows (ON-SCREEN) that goes on moves to the card once the
-session's first frame is up.  Each failure is said in *Messages* once."
+a step with a state reports) in the card, once a step has run for
+`romacs-progress-view-delay', or failed past the launch screen
+\(ON-SCREEN while that shows it); a card already up follows its steps to
+the end.  Each failure is said in *Messages* once."
   (dolist (entry (romacs-progress-view--steps))
     (let ((told (cons (car entry) (plist-get (cdr entry) :error))))
       (when (and (eq (plist-get (cdr entry) :status) 'failed) (not (member told romacs-progress-view--told)))
         (push told romacs-progress-view--told)
         (message "%s failed: %s" (romacs-progress-view--words (car entry) (cdr entry)) (or (cdr told) "")))))
-  (cond (on-screen
-         (unless romacs-progress-view--handoff
-           (setq romacs-progress-view--handoff (run-at-time 0 nil #'romacs-progress-view--handoff))))
-        ((and (display-graphic-p) (not noninteractive)
-              ;; A card shows while a step goes on or failed; one already up
-              ;; follows its steps to the end.
-              (or (get-buffer-window romacs-progress-view--name 'visible)
-                  (seq-some (lambda (entry) (memq (plist-get (cdr entry) :status) '(running failed)))
-                            (romacs-progress-view--steps))))
-         (romacs-progress-view--card))))
+  (let ((running (romacs-progress-view--any 'running)))
+    (when (and romacs-progress-view--slow-timer (not running))
+      (cancel-timer romacs-progress-view--slow-timer)
+      (setq romacs-progress-view--slow-timer nil))
+    (when (and (display-graphic-p) (not noninteractive))
+      (cond ((or (get-buffer-window romacs-progress-view--name 'visible)
+                 (and (not on-screen) (romacs-progress-view--any 'failed)))
+             (romacs-progress-view--card))
+            ((and running (not romacs-progress-view--slow-timer))
+             (setq romacs-progress-view--slow-timer
+                   (run-at-time romacs-progress-view-delay nil #'romacs-progress-view--slow)))))))
 
 (provide 'romacs-progress-view)
 ;;; romacs-progress-view.el ends here
