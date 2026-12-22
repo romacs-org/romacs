@@ -2,17 +2,20 @@
 //!
 //! It tries alternatives in priority order, as GNU's does, and returns the
 //! first match. A search that has done more work than an ordinary one
-//! starts to record each (state, position) that has failed, and never tries
-//! one again. Without backreferences whether a state can match from a
-//! position does not depend on how it was reached, so the record holds for
-//! every later candidate of the search, in either direction, and all the
-//! candidates together cost at most states times text.
+//! starts to record each (state, position) that has failed, and does not try
+//! one again while the record holds it. Without backreferences whether a
+//! state can match from a position does not depend on how it was reached, so
+//! what is recorded holds for every later candidate of the search, in either
+//! direction. The record has a fixed size, and some states are not in it: a
+//! limit on work ends what it does not catch.
 //!
 //! A loop whose body can match empty enters its body once per position, as
 //! GNU's `CHECK_INFINITE_LOOP` has it. There a state can be reached again
 //! while its first visit is still being tried, so in such a program a state
 //! is recorded only when its visit has failed. Elsewhere it is recorded on
-//! arrival, which is the same thing and needs no stack.
+//! arrival, which is the same thing and needs no stack. In a counted loop
+//! such an entry can bar a later one with another count, and what fails for
+//! that is not recorded (`keep_private`).
 
 mod loops;
 

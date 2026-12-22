@@ -2,7 +2,7 @@
 
 | # | mechanism | GNU | romacs | why |
 |---|---|---|---|---|
-| RX1 | a regexp search that needs a great deal of backtracking | "Stack overflow in regexp matcher", or no answer for minutes and longer | the match, or nil, in time bounded by pattern times text; past a fixed limit on memory or, with a back reference, on tries, an error saying which | such a search is experienced as a frozen editor, and GNU's limit on failure points fails searches that have a cheap answer |  <!-- symbols: string-match, string-match-p, re-search-forward, re-search-backward, looking-at, looking-back, posix-search-forward, posix-search-backward, posix-looking-at, posix-string-match -->
+| RX1 | a regexp search that needs a great deal of backtracking | "Stack overflow in regexp matcher", or no answer for minutes and longer | GNU's answer, or an error that says why there is none, in bounded memory and with `C-g` heard throughout | such a search is experienced as a frozen editor, and GNU's limit on failure points fails searches that have a cheap answer |  <!-- symbols: string-match, string-match-p, re-search-forward, re-search-backward, looking-at, looking-back, posix-search-forward, posix-search-backward, posix-looking-at, posix-string-match -->
 
 ## RX1 — searches GNU overflows on or never finishes
 
@@ -17,19 +17,33 @@ bounds the paths tried below that depth: `a*a*a*b` is cubic in a run of
 registers are GNU's. Three things differ:
 
 - A search that has done much work for its text records the (state,
-  position) pairs that failed and never tries one twice. Its time is
-  bounded by the pattern's size times the text's, forward, backward and
-  POSIX, over all the starts together.
+  position) pairs that failed and does not try them again while the record
+  holds them. Most searches that take GNU forever then take time in
+  proportion to the text, over all the starts together.
 - A choice that can no longer matter is not kept, and the stack holds
-  1,048,576 entries, not 40,000 failure points. Searches that overflow in
-  GNU are answered.
+  1,048,576 entries, not 40,000 failure points. Most searches that overflow
+  in GNU are answered.
 - What is still too much is an error with its reason:
 
 | message | when |
 |---|---|
 | `Stack overflow in regexp matcher` | the choices to keep pass the stack's fixed size (GNU's wording, for the same event) |
 | `Regexp search gave up: its back reference takes too many tries on this text` | a pattern with a back reference, whose tries cannot be recorded by position, passes a fixed amount of work |
-| `Regexp search gave up: too much backtracking on this text` | the record, itself of fixed size, had to forget so much that work passed the bound |
+| `Regexp search gave up: too much backtracking on this text` | the record does not hold enough of what failed, and work passed 64 units for each state and byte of text |
+
+What is promised is no more than this: the right answer or an explicit
+error, in bounded memory, interruptible throughout. The record has gaps, and
+through each a search can still backtrack until its limit on work:
+
+- It holds 16 MB and drops what it knew of one stretch of a long text for
+  another.
+- An instruction inside counted loops is a state for each combination of
+  their counts. One with over 4,096 combinations, or past 16,384 states of
+  the whole pattern, is not recorded. So on 30 `a`s
+  `\(?:\(?:a\|aa\)\{1,K\}\)\{1,63\}b` is nil with K at 63 and gives up at 64.
+- What fails after a loop inside a counted one ended on an empty iteration
+  can hold for that path alone, and is not recorded.
+- A pattern with a back reference records nothing.
 
 `(string-match PATTERN (make-string N ?a))`, GNU 32.0.50 (45b0f7699df):
 
@@ -69,6 +83,7 @@ over `\W` or `\S_` that `\_<` follows (`mutually_exclusive_one`), so
 `condition-case` around a search to notice a hard pattern.
 
 **Tests**: `loops_test` (GNU's empty iterations, searches GNU gives up),
-`differential_test` (against a matcher that tries everything),
-`bound_test` (work and memory), `romacs-regex/tools/regex_oracle.py`
-(against live GNU), `test/romacs/lisp/regexp-host-tests.el`.
+`reference_test` (random patterns beside a plain second matcher),
+`bound_test` (work and memory), `romacs-regex/tools/regex_oracle.py` (chosen
+cases in live GNU) and `regex_random.py` (random ones, valid or not),
+`test/romacs/lisp/regexp-host-tests.el`.

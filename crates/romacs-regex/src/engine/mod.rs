@@ -1,4 +1,4 @@
-//! GNU Emacs regular expressions over a matcher that cannot blow up.
+//! GNU Emacs regular expressions over one matcher with limits.
 //!
 //! A pattern compiles ([`regex_compile`](crate::regex_compile)) to a flat
 //! program in a [`CompiledPattern`](crate::CompiledPattern). A search

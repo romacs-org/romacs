@@ -235,14 +235,16 @@ impl Fold<'_> {
     }
 }
 
-/// GNU `execute_charset`. Classes test the character before folding.
+/// GNU `execute_charset`. Classes test the folded character, except in ASCII,
+/// where a search skips to the syntax its text has (`Class::lead`).
 fn in_set(kind: &Kind, reader: &Reader<'_>, code: u32, d: usize) -> bool {
     let Kind::Set { bitmap, ranges, classes, .. } = kind else { return false };
     let raw = !reader.multibyte && emacs_char::char_byte8_p(code);
     let folded = if raw { code } else { re_tr(reader.translate, code) };
     let in_classes = || {
+        let tested = if code < 0x80 { code } else { folded };
         let mode = PosixClassCaseMode::from_translation(reader.translate);
-        *classes != 0 && posix_class_matches(code, *classes, Some(d), reader.syntax, mode)
+        *classes != 0 && posix_class_matches((tested, code), *classes, Some(d), reader.syntax, mode)
     };
     if let Some(b) = regex_char_to_unibyte(folded) {
         return bitmap[usize::from(b / 8)] >> (b % 8) & 1 != 0 || (b.is_ascii() && in_classes());

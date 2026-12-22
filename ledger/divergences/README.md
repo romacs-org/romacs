@@ -218,9 +218,11 @@ Reference: GNU Emacs 32.0.50, `src/regex-emacs.c` and `src/search.c` (the
 implementation, not the docstrings).
 
 **One, [RX1](RX1.md): searches GNU overflows on or never finishes.**
-Everything else the matcher returns is GNU's, its leftmost-first priority,
-registers and empty-loop rule included, and `tools/regex_oracle.py` checks it
-against live GNU (106 cases, fresh process each, byte-compiled).
+It also lists the few answers that differ for another reason. Everything else
+the matcher returns is GNU's, its leftmost-first priority, registers and
+empty-loop rule included. `tools/regex_oracle.py` checks that against live GNU
+on 106 chosen cases (fresh process each, byte-compiled) and
+`tools/regex_random.py` on as many random ones as asked.
 
 ## romacs-vm
 

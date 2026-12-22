@@ -1,4 +1,4 @@
-//! A search's work is bounded by its pattern times its text, counted (not
+//! A search's work grows with its pattern times its text, counted (not
 //! timed) through the entries the host calls, in both directions.
 use crate::engine::pattern::regex_compile;
 use crate::engine::run::{Recording, Stop};

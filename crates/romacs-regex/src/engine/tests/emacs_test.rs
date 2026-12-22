@@ -232,6 +232,35 @@ fn test_compile_errors_report_gnu_messages() {
     }
 }
 
+/// Folding case, a class asks the syntax table about the folded character,
+/// and `\w` about the one in the text.
+#[test]
+fn classes_read_the_syntax_of_the_folded_character() {
+    struct Accents;
+    impl SyntaxLookup for Accents {
+        fn char_syntax(&self, c: char) -> SyntaxClass {
+            if c == 'é' { SyntaxClass::Punctuation } else { crate::standard_syntax_class_for_char(c) }
+        }
+        fn char_has_category(&self, _: char, _: u8) -> bool { false }
+        fn position_dependent(&self) -> bool { false }
+    }
+    for (source, fold, upper) in [("[[:punct:]]", false, false), ("[[:punct:]]", true, true), ("[[:word:]]", false, true), ("[[:word:]]", true, false), ("\\w", true, true)] {
+        let pattern = regex_compile(source, false, fold).expect("compiles");
+        assert_eq!(re_match(&pattern, "É".as_bytes(), 0, 2, &Accents, 0).is_some(), upper, "{source} {fold}");
+    }
+}
+
+/// A category is named by a character, whatever its length. No character is
+/// in one beyond ASCII.
+#[test]
+fn a_category_is_a_whole_character() {
+    for (source, expected) in [("\\Cé$", Some(1)), ("\\cé", None), ("\\Cλ\\C]", Some(0)), ("\\C\u{80}\\'", Some(1))] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        let found = re_search(&pattern, b"xy", 0, 2, &DefaultSyntaxLookup, 0).map(|(at, _)| at);
+        assert_eq!(found, expected, "{source}");
+    }
+}
+
 #[test]
 fn test_multibyte_charset_matches_character_predicate_oracle() {
     let alphabet = [

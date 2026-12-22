@@ -247,11 +247,13 @@ pub fn char_class_bit(name: &str) -> Option<u32> {
 /// GNU `re_iswctype` over a set of class bits: the predicate a pattern's
 /// bracket expression uses, reading SYNTAX's table, not its text properties.
 pub fn char_in_classes(code: u32, bits: u32, syntax: &dyn SyntaxLookup) -> bool {
-    posix_class_matches(code, bits, None, syntax, PosixClassCaseMode::Sensitive)
+    posix_class_matches((code, code), bits, None, syntax, PosixClassCaseMode::Sensitive)
 }
 
+/// Whether a character, CODE once folded, is in one of the classes BITS.
+/// Only `[:upper:]` and `[:lower:]` ask about the ORIGINAL.
 pub(crate) fn posix_class_matches(
-    code: u32,
+    (code, original): (u32, u32),
     bits: u32,
     input_pos: Option<usize>,
     syntax: &dyn SyntaxLookup,
@@ -259,6 +261,7 @@ pub(crate) fn posix_class_matches(
 ) -> bool {
     let byte = regex_char_to_unibyte(code);
     let ch = regex_scalar_char(code);
+    let cased = regex_scalar_char(original);
     let emacs_ch = emacs_char::EmacsChar::from_code_unchecked(code);
     let char_syntax = || {
         input_pos.map_or_else(
@@ -289,7 +292,7 @@ pub(crate) fn posix_class_matches(
         || (bits & CHARSET_CLASS_BIT_CNTRL != 0 && code < 0x20)
         || (bits & CHARSET_CLASS_BIT_DIGIT != 0 && is_real_ascii && ch.is_ascii_digit())
         || (bits & CHARSET_CLASS_BIT_GRAPH != 0 && gnu_graphic(code))
-        || (bits & CHARSET_CLASS_BIT_LOWER != 0 && case_mode.matches_lower(ch))
+        || (bits & CHARSET_CLASS_BIT_LOWER != 0 && case_mode.matches_lower(cased))
         || (bits & CHARSET_CLASS_BIT_PRINT != 0 && gnu_printable(code))
         || (bits & CHARSET_CLASS_BIT_PUNCT != 0
             && if is_real_ascii {
@@ -298,7 +301,7 @@ pub(crate) fn posix_class_matches(
                 char_syntax() != SyntaxClass::Word
             })
         || (bits & CHARSET_CLASS_BIT_SPACE != 0 && char_syntax() == SyntaxClass::Whitespace)
-        || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(ch))
+        || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(cased))
         || (bits & CHARSET_CLASS_BIT_XDIGIT != 0 && is_real_ascii && ch.is_ascii_hexdigit())
         || (bits & CHARSET_CLASS_BIT_ASCII != 0 && is_real_ascii)
         || (bits & CHARSET_CLASS_BIT_WORD != 0 && char_syntax() == SyntaxClass::Word)

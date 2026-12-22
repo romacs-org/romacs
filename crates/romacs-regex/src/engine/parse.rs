@@ -241,7 +241,11 @@ impl Parser<'_> {
                 self.one(Kind::Syntax { class, negate: c == b'S' });
             }
             b'c' | b'C' => {
-                let category = self.take(PREMATURE)?;
+                let first = self.take(PREMATURE)?;
+                let (name, len) = if self.multibyte { emacs_char::string_char(&self.bytes[self.pos - 1..]) } else { (u32::from(first), 1) };
+                self.pos += len - 1;
+                // Categories are ASCII: no character is in another.
+                let category = u8::try_from(name).unwrap_or(u8::MAX);
                 self.one(Kind::Category { category, negate: c == b'C' });
             }
             b'1'..=b'9' => {
