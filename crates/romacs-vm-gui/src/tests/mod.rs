@@ -2,6 +2,8 @@
 mod editing_commands;
 mod find_file;
 mod install_command;
+mod terminal_loadup;
+mod terminal_mode;
 
 use romacs_vm::Vm;
 
