@@ -1,10 +1,12 @@
 use super::*;
 
+mod wire;
+
 fn viewport() -> Viewport { Viewport { width: 1280, height: 720, scale: 1.5 } }
 
-#[test]
-fn every_request_reads_back() {
-    let requests = [
+/// One or more of each request, every field its own value.
+fn requests() -> Vec<Request> {
+    vec![
         Request::Open { page: 1, url: "https://example.org/".into(), viewport: viewport(), hidden: true, load: 1 },
         Request::Navigate { page: 2, url: "about:blank".into(), load: 2 },
         Request::Go { page: 3, go: Go::Reload, load: 3 },
@@ -32,17 +34,21 @@ fn every_request_reads_back() {
         Request::PromptReply { prompt: 4, ok: false, values: vec![] },
         Request::Download { download: 7, action: DownloadAction::Cancel },
         Request::Download { download: 7, action: DownloadAction::Resume },
-    ];
-    for request in requests {
+    ]
+}
+
+#[test]
+fn every_request_reads_back() {
+    for request in requests() {
         let (kind, payload) = request.encode();
         assert_eq!(Request::decode(kind, &payload), Ok(Some(request)));
     }
 }
 
-#[test]
-fn every_push_reads_back() {
+/// One or more of each push, every field its own value.
+fn pushes() -> Vec<Push> {
     let state = PageState { url: "https://example.org/".into(), title: "Example".into(), loading: true, progress: 0.5, can_go_back: true, can_go_forward: false, editable_focus: true };
-    let pushes = [
+    vec![
         Push::Ready { cef: "158.0.6".into(), chromium: "158.0.8127.89".into(), api: 15100 },
         Push::State { page: 1, state },
         Push::Event { page: 1, event: PageEvent::LoadFinished, status: 200, load: 4 },
@@ -62,8 +68,12 @@ fn every_push_reads_back() {
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 3, url: "about:blank".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 4, url: "x".into(), disposition: PopupDisposition::NewWindow },
         Push::Mailto { page: 1, url: "mailto:a%2Bb@example.org?subject=x%20y".into() },
-    ];
-    for push in pushes {
+    ]
+}
+
+#[test]
+fn every_push_reads_back() {
+    for push in pushes() {
         let (kind, payload) = push.encode();
         assert_eq!(Push::decode(kind, &payload), Ok(Some(push)));
     }
