@@ -57,13 +57,11 @@ fn a_worlds_file_reads_are_asked_by_their_stat_first() {
     std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [record(hex(&sha256(b"(defmacro m () 2)")))]}).to_string()).unwrap();
     assert!(world.checked_manifest(true, None, true).is_ok());
     assert!(!entry().exists(), "a file changed within RACY_SECONDS is not vouched for");
-    // A probe is asked directly, once however often the build asked it:
-    // an absent file made since is a stale world.
+    // A probe is asked directly: an absent file made since is a stale world.
     let absent = store.join("absent.el");
     let probe = serde_json::json!({"kind": "probe", "probe": "IsFile", "path": absent.to_str().unwrap(), "result": false});
-    let site = |line: u32| { let mut p = probe.clone(); p["site"] = serde_json::json!({"line": line}); p };
     std::fs::write(&file, "(defmacro m () 1)").unwrap();
-    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [site(1), site(2)]}).to_string()).unwrap();
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [probe]}).to_string()).unwrap();
     assert!(world.checked_manifest(true, None, true).is_ok());
     std::fs::write(&absent, "").unwrap();
     assert!(world.checked_manifest(true, None, true).is_err_and(|why| why.get("stale").is_some()));
@@ -123,7 +121,7 @@ fn a_worlds_digest_asks_its_environment_records_of_the_given_environment() {
     let world = World { store: store.clone(), key: [0x5e; 32], recipe: vec![] };
     std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [
         {"kind": "file-read", "path": file.to_str().unwrap(), "result": {"len": 1, "sha256": hex(&sha256(b"x"))}},
-        {"kind": "env", "form": "initial", "name": name, "value": "compile", "site": "x.el:1"}]}).to_string()).unwrap();
+        {"kind": "env", "form": "initial", "name": name, "value": "compile"}]}).to_string()).unwrap();
     let roots = [store.clone()];
     let compile = [(OsString::from("LANG"), OsString::from("C.UTF-8")), (OsString::from(name), OsString::from("compile"))];
     assert!(world.lisp_files_digest(&roots, &compile).is_some(), "the compile environment's value holds");

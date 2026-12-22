@@ -61,13 +61,11 @@ fn may_exist(name: &str, listed: &HashSet<String>) -> bool { listed.contains(&na
 /// may open as another (one not ASCII, or any on Darwin).
 fn listing(dir: &str, names: usize) -> Option<HashSet<String>> {
     if cfg!(target_os = "macos") || names < FEWEST_NAMES { return None; }
-    let mut listed = HashSet::new();
-    for entry in host::read_dir(dir).ok()? {
-        let name = entry.ok()?.file_name().into_string().ok().filter(|name| name.is_ascii())?;
-        if listed.len() == names.saturating_mul(ENTRIES_A_NAME) { return None; }
-        listed.insert(name.to_ascii_lowercase());
-    }
-    Some(listed)
+    host::read_dir(dir).ok()?.enumerate().map(|(read, entry)| {
+        let mut name = entry.ok()?.file_name().into_string().ok()?;
+        name.make_ascii_lowercase();
+        (name.is_ascii() && read < names.saturating_mul(ENTRIES_A_NAME)).then_some(name)
+    }).collect()
 }
 
 #[cfg(all(test, target_os = "linux"))]

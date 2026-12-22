@@ -9,14 +9,15 @@ use std::time::SystemTime;
 fn names() -> impl Iterator<Item = String> { (0..20).map(|i| format!("lib{i}.el")) }
 
 /// A fresh tree for test NAME: `early` and `late` on a load-path, `shut`,
-/// one with no other record, `link` to `late`, and no `none` nor `gone`.
+/// one with no other record, `link` and `alias` to `late`, and no `none` nor
+/// `gone`. Only `link` is asked where it leads.
 fn tree(name: &str) -> PathBuf {
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-facts-{}-{name}", std::process::id()));
     remove(&root);
     for dir in ["early", "late", "other", "shut"] { std::fs::create_dir_all(root.join(dir)).unwrap(); }
     std::fs::write(root.join("late/found.el"), "(one)").unwrap();
     std::fs::write(root.join("other/found.el"), "(one)").unwrap();
-    symlink(root.join("late"), root.join("link")).unwrap();
+    for link in ["link", "alias"] { symlink(root.join("late"), root.join(link)).unwrap(); }
     root
 }
 
@@ -28,7 +29,7 @@ fn remove(root: &Path) {
 /// What a build that searches the tree at ROOT records, by the recorder.
 fn trace(root: &Path) -> Json {
     host::enter_build(host::Pinned { clock: SystemTime::UNIX_EPOCH, pid: 1, seed: [0; 4] });
-    for dir in ["early", "late", "shut", "none", "link"] {
+    for dir in ["early", "late", "shut", "none", "link", "alias"] {
         for name in names() { host::probe(host::Probe::IsFile, root.join(dir).join(name)); }
     }
     host::probe(host::Probe::IsFile, root.join("early/found.el"));
@@ -77,6 +78,7 @@ fn a_manifest_is_as_stale_as_its_records_asked_one_by_one() {
     let write = |path: PathBuf| std::fs::write(path, "").unwrap();
     let mode = |path: PathBuf, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     let crowd = |dir: PathBuf| (0..500).for_each(|i| std::fs::write(dir.join(format!("crowd{i}")), "").unwrap());
+    let retarget = |r: &Path, link: &str, to: &str| { std::fs::remove_file(r.join(link)).unwrap(); symlink(r.join(to), r.join(link)).unwrap(); };
     let changes: &[Change] = &[
         ("nothing", true, &|_| {}),
         ("a file read changed", false, &|r| std::fs::write(r.join("late/found.el"), "(changed)").unwrap()),
@@ -111,7 +113,14 @@ fn a_manifest_is_as_stale_as_its_records_asked_one_by_one() {
         ("a searched directory made unreadable", true, &|r| mode(r.join("shut"), 0o300)),
         ("one made in a directory made unreadable", false, &|r| { write(r.join("shut/lib3.el")); mode(r.join("shut"), 0o300); }),
         ("one made in a directory not searchable", true, &|r| { write(r.join("shut/lib3.el")); mode(r.join("shut"), 0o600); }),
-        ("a symlink's target changed", false, &|r| { std::fs::remove_file(r.join("link")).unwrap(); symlink(r.join("other"), r.join("link")).unwrap(); }),
+        ("a symlink's target changed", false, &|r| retarget(r, "link", "other")),
+        ("a searched symlink led to a directory with a file", false, &|r| {
+            std::fs::create_dir(r.join("fresh")).unwrap();
+            write(r.join("fresh/lib3.el"));
+            retarget(r, "alias", "fresh");
+        }),
+        ("a searched symlink led to one without", true, &|r| retarget(r, "alias", "other")),
+        ("a searched directory made a file", true, &|r| { std::fs::remove_dir(r.join("shut")).unwrap(); write(r.join("shut")); }),
         ("a listed directory's entry made", false, &|r| write(r.join("other/new.el"))),
     ];
     for (i, (what, holds, change)) in changes.iter().enumerate() {
@@ -135,7 +144,7 @@ fn a_manifest_keeps_each_fact_once_and_no_listing() {
     let world = publish(&root, &trace);
     let manifest = world.checked_manifest(true, None, true).unwrap();
     let absent = manifest["absent"].as_object().unwrap();
-    assert_eq!(absent.len(), 5, "{absent:?}");
+    assert_eq!(absent.len(), 6, "{absent:?}");
     assert_eq!(absent[root.join("early").to_str().unwrap()].as_array().unwrap().len(), 21, "each name once");
     let records = manifest["records"].as_array().unwrap();
     assert!(records.iter().all(|r| r.get("site").is_none()));
@@ -149,22 +158,43 @@ fn a_manifest_keeps_each_fact_once_and_no_listing() {
     remove(&root);
 }
 
+/// A file made during the build is recorded absent and then present: both
+/// facts are kept, so no state of the host satisfies them.
+#[test]
+fn facts_of_one_path_that_disagree_never_hold() {
+    let root = tree("disagree");
+    let file = root.join("shut/lib3.el");
+    let mut trace = trace(&root);
+    trace["records"].as_array_mut().unwrap().push(json!({"kind": "probe", "probe": "IsFile", "path": file, "result": true}));
+    let world = publish(&root, &trace);
+    for present in [false, true] {
+        if present { std::fs::write(&file, "").unwrap(); }
+        assert!(!each_record_holds(&trace));
+        let why = world.checked_manifest(true, None, true).unwrap_err();
+        assert_eq!((&why["stale"]["path"], &why["stale"]["result"]), (&json!(file), &json!(!present)), "{why}");
+    }
+    remove(&root);
+}
+
 /// A manifest of another format, or one whose absent files cannot be read,
-/// is no world, though every record it has holds.
+/// is no world, though every record it has holds. An installed launch, which
+/// asks only the identity records, refuses another format too.
 #[test]
 fn a_manifest_of_another_format_is_no_world() {
     let root = tree("format");
     let world = publish(&root, &trace(&root));
     let sound = world.checked_manifest(true, None, true).unwrap();
-    let why = |field: &str, value: Json| {
+    let why = |field: &str, value: Json, all: bool| {
         let mut other = sound.clone();
         other[field] = value;
         world.publish(".json", other.to_string().as_bytes()).unwrap();
-        world.checked_manifest(true, None, true).unwrap_err()
+        world.checked_manifest(all, None, all).unwrap_err()
     };
-    assert_eq!(why("format", json!("romacs-world 3")), json!({"format": "romacs-world 3"}));
-    assert_eq!(why("format", Json::Null), json!({"format": null}));
-    assert!(why("absent", Json::Null).get("manifest").is_some());
+    for all in [true, false] {
+        assert_eq!(why("format", json!("romacs-world 3"), all), json!({"format": "romacs-world 3"}));
+        assert_eq!(why("format", Json::Null, all), json!({"format": null}));
+    }
+    assert!(why("absent", Json::Null, true).get("manifest").is_some());
     remove(&root);
 }
 
@@ -182,6 +212,13 @@ fn a_listing_answers_only_where_it_is_cheaper_and_sure() {
     assert!(may_exist("lib3.el", &names) && may_exist("Lib3.EL", &names) && !may_exist("lib32.el", &names));
     std::fs::write(dir.join("one-more"), "").unwrap();
     assert!(listed(16).is_none() && listed(17).is_some(), "past two entries a name");
+    // Names that differ only in case are entries read all the same.
+    let cased = |bits: usize| "abcdef".char_indices().map(|(i, c)| if bits >> i & 1 == 1 { c.to_ascii_uppercase() } else { c }).collect::<String>();
+    (0..32).for_each(|bits| std::fs::write(root.join("early").join(cased(bits)), "").unwrap());
+    let early = |names| listing(root.join("early").to_str().unwrap(), names);
+    assert_eq!(early(16).unwrap().len(), 1);
+    std::fs::write(root.join("early").join(cased(32)), "").unwrap();
+    assert!(early(16).is_none(), "past two entries a name, in one case");
     // The Kelvin sign folds to `k'.
     std::fs::write(dir.join("\u{212a}.el"), "").unwrap();
     assert!(listed(100).is_none());
