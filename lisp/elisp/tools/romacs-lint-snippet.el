@@ -10,10 +10,12 @@
 (require 'cl-lib)
 (require 'romacs-lint)
 (require 'romacs-call)
-(require 'romacs-lint-place)
+(require 'romacs-lint-read)
 
 (defvar romacs-lint-snippet--site nil
-  "The form of the draft being judged, or nil when a finding is of the whole.")
+  "The draft form being judged as (FORM . UNKNOWN), or nil for a whole definition.
+UNKNOWN are the unknown functions around it: were one a macro, FORM might
+be no call.")
 
 (defun romacs-lint-snippet--definition (form)
   "Return (NAME . ARITY) for a plain defun FORM."
@@ -87,9 +89,9 @@ DECLARED is what the form's source declares dynamic, as returned by
     (dolist (event events)
       (setq romacs-lint-snippet--site
             (pcase event
-              (`(,(or 'site 'draft-call) ,site . ,_) site)
-              (`(unexpanded ,_ ,site . ,_) site)
-              (`(,(or 'call 'function) . ,_) romacs-lint-snippet--site)))
+              (`(site ,form ,unknown) (cons form unknown))
+              (`(unexpanded ,_ ,form . ,_) (list form))
+              (`(,(or 'call 'function 'draft-call) . ,_) romacs-lint-snippet--site)))
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('accumulator
@@ -223,18 +225,23 @@ LIVE maps the session's signatures, or is nil."
 (defun romacs-lint-snippet--file (file own targets live declared places)
   "What is wrong in FILE, a source read, in order, each (PLACE . FINDING).
 OWN, TARGETS, LIVE and DECLARED are as `romacs-lint-snippet--form' takes them.
-PLACE is what the table PLACES has for the form at fault, or nil."
-  (pcase-let ((`(,path ,line ,problem ,forms) file) (items nil))
+PLACE is (BEG END . UNKNOWN) of the form at fault, as the table PLACES and
+`romacs-lint-snippet--site' have it, or nil."
+  (pcase-let ((`(,path ,line ,problem ,forms ,start ,level) file) (items nil))
     (cl-flet ((emit (rule level name message)
                 (when (and path (equal rule "variable-as-function"))
                   (setq level "warning"
                         message "Variable bound in worker. Check for a separate function in dependencies."))
-                (push (cons (gethash romacs-lint-snippet--site places)
+                (push (cons (pcase-let* ((`(,form . ,unknown) romacs-lint-snippet--site)
+                                         (`(,beg . ,end) (gethash form places)))
+                              (and beg (cons beg (cons end unknown))))
                             (append (list :rule rule :level level :line line
                                           :symbol (symbol-name name) :message message)
                                     (and path (list :file path))))
                       items)))
-      (when problem (emit "read" "error" 'read problem))
+      (when problem
+        (emit "read" level 'read problem)
+        (when start (setcar (car items) (list start (1+ start)))))
       (dolist (entry forms)
         (setq line (car entry))
         (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit))
@@ -258,7 +265,7 @@ Return (COMPARISONS . ITEMS), each occurrence an item (PLACE . FINDING)."
   (unless (and (proper-list-p sources) (proper-list-p context)) (user-error "Expected a list of sources"))
   (save-match-data
     (let* ((places (make-hash-table :test #'eq))
-           (reader (romacs-lint-place-reader places))
+           (reader (romacs-lint-read-placed places))
            (files (mapcar (lambda (source) (romacs-lint-modules-source source reader)) sources))
            (explicit (mapcar #'romacs-lint-modules-source context))
            (auto (romacs-lint-modules-dependencies (append files explicit)))
@@ -298,9 +305,12 @@ line of their top-level form."
   "What is wrong in TEXT, the draft of the file PATH, for marking it there.
 A list of plists as in `romacs-lint-sources', each occurrence apart.  A
 finding about a call has :beg and :end, the positions of the function's
-name in a buffer holding TEXT from 1."
+name in a buffer holding TEXT from 1; one about a form that does not read
+has those of its first character.  :unknown lists the functions around it
+this machine does not know: if one is a macro, the finding may be wrong."
   (cl-loop for (place . finding) in (cdr (romacs-lint-snippet--check (list (cons path text)) nil nil))
-           collect (append finding (and place (list :beg (car place) :end (cdr place))))))
+           collect (append finding
+                           (pcase place (`(,beg ,end . ,unknown) (list :beg beg :end end :unknown unknown))))))
 
 (defun romacs-lint-code (code)
   "Check direct calls in Lisp CODE without running it.

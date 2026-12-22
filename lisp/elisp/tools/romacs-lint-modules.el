@@ -35,33 +35,18 @@
   (require 'romacs-lint-callback (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-complexity.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-complexity (and file (file-exists-p file) file)))
+(let ((file (and load-file-name (expand-file-name "romacs-lint-read.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-read (and file (file-exists-p file) file)))
 
 ;;;; Reading
 
-(defun romacs-lint-modules-read (text &optional on-error reader)
-  "TEXT's top-level forms as (FORMS . ERROR): each form (LINE . FORM),
-ERROR what stopped READER, default `read', short of the end, or nil.
-Call ON-ERROR with the starting line of any incomplete form."
-  (with-temp-buffer
-    (insert text)
-    (goto-char (point-min))
-    (let (forms problem line)
-      (condition-case err
-          (while (progn (while (progn (skip-chars-forward " \t\n\f\r") (eq (char-after) ?\;)) (forward-line))
-                        (not (eobp)))
-            (setq line (line-number-at-pos)
-                  problem (format "the form at line %d: " line))
-            (push (cons line (funcall (or reader #'read) (current-buffer))) forms)
-            (setq problem nil))
-        (end-of-file (setq problem (concat problem "the file ends inside it")))
-        (error (setq problem (concat problem (error-message-string err)))))
-      (when (and problem on-error) (funcall on-error line))
-      (cons (nreverse forms) problem))))
+;; A trusted comparison may run a previous romacs-lint.el.
+(defalias 'romacs-lint-modules-read #'romacs-lint-read)
 
 (defun romacs-lint-modules--file-forms (file)
-  "FILE's top-level forms as `romacs-lint-modules-read' gives them, those
+  "FILE's top-level forms as `romacs-lint-read' gives them, those
 before a form that does not read."
-  (car (romacs-lint-modules-read (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+  (car (romacs-lint-read (with-temp-buffer (insert-file-contents file) (buffer-string)))))
 
 ;;;; The tree's layout
 
@@ -173,33 +158,44 @@ FILE may be a base's copy outside ROOT, at its path under a lisp/."
          (setq body (cdr body)))
        (eq (car-safe (car body)) 'interactive)))))
 
-(defun romacs-lint-modules-source (source &optional reader)
-  "Read SOURCE by READER with label definitions and named escapes made invalid.
+(defun romacs-lint-modules--unlabelled (code)
+  "CODE with label definitions and named escapes made invalid, as long as it was.
 Let the reader distinguish active syntax from comments and literal text."
+  (let* ((case-fold-search nil)
+         (safe (if (string-match-p "#[0-9]+=" code)
+                   (replace-regexp-in-string
+                    "#[0-9]+=" (lambda (label) (concat "#<" (make-string (- (length label) 2) ?=))) code t t)
+                 code)))
+    (if (string-search "\\N{" safe) (string-replace "\\N{" "\\u{" safe) safe)))
+
+(defun romacs-lint-modules--unsupported-p (problem relabelled)
+  "Whether PROBLEM comes from syntax drafts may not use, RELABELLED or not."
+  (and problem
+       (or (and relabelled
+                (or (string-search "unsupported # reader syntax" problem)
+                    (string-search "invalid Unicode escape" problem)))
+           (string-search "undefined numbered reference" problem))))
+
+(defun romacs-lint-modules-source (source &optional reader)
+  "Read SOURCE, (PATH . CODE), by READER as (PATH LINE PROBLEM FORMS POS LEVEL).
+PROBLEM is what the first form that does not read is, LINE and POS where
+it starts and LEVEL what it amounts to.  The forms after it are read too."
   (unless (and (consp source) (or (null (car source)) (stringp (car source)))
                (stringp (cdr source)))
     (user-error "Expected (PATH . CODE) with string CODE and string or nil PATH"))
-  (let* ((code (cdr source))
-         (invalid (and (car source)
-                       (string-match-p (format "[^%c-%c]" 0 #x10ffff) code)))
-         (code (if invalid "" code))
-         (case-fold-search nil)
-         (safe (if (string-match-p "#[0-9]+=" code)
-                   (replace-regexp-in-string "#[0-9]+=" "#<=" code t t)
-                 code))
-         (safe (if (string-search "\\N{" safe) (string-replace "\\N{" "\\u{" safe) safe))
-         (line 1)
-         (parsed (romacs-lint-modules-read safe (lambda (n) (setq line n)) reader))
-         (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed))))
-    (when (and problem
-               (or (and (not (eq safe code))
-                        (or (string-search "unsupported # reader syntax" problem)
-                            (string-search "invalid Unicode escape" problem)))
-                   (string-search "undefined numbered reference" problem)))
-      (if (car source)
-          (setq problem "Reader labels and named character escapes are unsupported. Analysis stopped here.")
-        (user-error "Omit reader labels and named character escapes")))
-    (list (car source) line problem (romacs-lint-modules-flatten (car parsed)))))
+  (let* ((invalid (and (car source)
+                       (string-match-p (format "[^%c-%c]" 0 #x10ffff) (cdr source))))
+         (code (if invalid "" (cdr source)))
+         (safe (romacs-lint-modules--unlabelled code))
+         (line 1) (pos nil)
+         (parsed (romacs-lint-read safe reader (lambda (at start) (setq line at pos start)) t))
+         (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed)))
+         (unsupported (romacs-lint-modules--unsupported-p problem (not (eq safe code)))))
+    (when (and unsupported (null (car source)))
+      (user-error "Omit reader labels and named character escapes"))
+    (list (car source) line
+          (if unsupported "Reader labels and named character escapes are unsupported. This form was skipped." problem)
+          (romacs-lint-modules-flatten (car parsed)) pos (if unsupported "hint" "error"))))
 
 (defvar romacs-lint-modules--catalog nil
   "Current batch's declared commands, structures, pre-load commands and features.")

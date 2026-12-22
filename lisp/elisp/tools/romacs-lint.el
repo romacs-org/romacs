@@ -80,6 +80,9 @@ default `romacs-lint--binders'."
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
+(defvar romacs-lint--within nil
+  "Unknown functions around the draft form walked, which may be macros.")
+
 ;; A trusted comparison may load a previous romacs-lint-modules.el.
 (defalias 'romacs-lint--guards #'romacs-lint-modules-guards)
 
@@ -191,8 +194,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
 ENV maps lexical names to usage cells.  KNOWN holds guard facts and
 SPECIAL the file's special variables.  Report calls, references, free
 and unused names, state access and function entry and exit.  Draft
-events also carry original calls, the form a call or function name is
-in, as `site', and unexpanded macro sites."
+events also carry original calls, unexpanded macro sites and, as `site',
+the form a call or function name is in with the unknown functions
+around it."
   (pcase form
     ((or (pred keywordp) 'nil 't) nil)
     ((pred symbolp) (romacs-lint--variable form env known special emit))
@@ -212,7 +216,7 @@ in, as `site', and unexpanded macro sites."
        (romacs-lint--walk-lambda arglist body env known special emit)
        (funcall emit '(leave))))
     (`(function ,(and name (pred symbolp)))
-     (when romacs-lint--unexpanded (funcall emit (list 'site form)))
+     (when romacs-lint--unexpanded (funcall emit (list 'site form romacs-lint--within)))
      (funcall emit (list 'function name known)))
     (`(function . ,_) nil)
     (`(,(or 'let 'let*) ,_ . ,_) (romacs-lint--walk-let form env known special emit))
@@ -257,7 +261,7 @@ gives nil."
      (romacs-lint--direct-site (funcall romacs-lint--direct-site form env known special emit))
      ((eq local 'macro) (funcall emit (list 'unexpanded head)))
      ((or local (not romacs-lint--unexpanded))
-      (when local (funcall emit (list 'site form)))
+      (when local (funcall emit (list 'site form romacs-lint--within)))
       (romacs-lint--walk-call form env known special emit))
      ((and (cdr form) (memq head '(when unless)))
       (let ((test (if (eq head 'when) (cadr form) (list 'not (cadr form)))))
@@ -268,8 +272,10 @@ gives nil."
       (romacs-lint--walk-definition head (cddr form) env known special emit))
      ((romacs-lint-modules-walk-macro form env known special emit))
      ((macrop head) (funcall emit (list 'unexpanded head form known)))
-     (t (funcall emit (list 'draft-call form known))
-        (romacs-lint--walk-call form env known special emit)))))
+     (t (funcall emit (list 'site form romacs-lint--within))
+        (funcall emit (list 'draft-call form known))
+        (let ((romacs-lint--within (if (fboundp head) romacs-lint--within (cons head romacs-lint--within))))
+          (romacs-lint--walk-call form env known special emit))))))
 
 (defun romacs-lint--declared-variables (form into)
   "Put each variable FORM declares dynamic in table INTO.
@@ -675,7 +681,7 @@ revision its struct layouts are held to."
          (pins (append (romacs-lint--line-pins text root) (romacs-lint--key-hints text file root))))
     (if (not (string-suffix-p ".el" file))
         pins
-      (pcase-let* ((`(,forms . ,unread) (romacs-lint-modules-read text))
+      (pcase-let* ((`(,forms . ,unread) (romacs-lint-read text))
                    (cookie (romacs-lint--cookie text))
                    (special (make-hash-table :test #'eq))
                    (declarations (cl-loop for (line . form) in forms
@@ -698,7 +704,7 @@ revision its struct layouts are held to."
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
                    when untrue collect (list line 'error untrue))
-          (and base (romacs-lint--layout-changes (car (romacs-lint-modules-read base)) forms))
+          (and base (romacs-lint--layout-changes (car (romacs-lint-read base)) forms))
           (and (romacs-lint-modules-own-file-p file root)
                (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)))
           (unless (equal cookie "nil") (romacs-lint--code-findings forms special declared own)))

@@ -379,13 +379,37 @@
                   "(defvar xs nil)\n(defun f (ys)\n  (car ys)\n  (let ((xs nil))\n    (while ys (push (pop ys) xs))\n    xs))"))
     (should-not (and (equal rule "special-accumulator") marked))))
 
-(ert-deftest romacs-lint-place-reads-the-same-forms ()
+(ert-deftest romacs-lint-snippet-broken-form-hides-only-itself ()
+  "What does not read costs its own form's findings, not the rest's."
+  (dolist (broken '("(defun f (x)\n  (when x (car x))" "(defun f (x) (car x)))" "(defun f () #1=(a))"
+                    "(defun f () \"\\N{LATIN SMALL LETTER A}\")"))
+    (let ((found (romacs-lint-snippet-tests--places
+                  (concat "(defun a () (g 1))\n" broken "\n\n(defun g (x) x)\n(defun b () (g))\n"))))
+      (should (= 1 (cl-count "read" found :key #'car :test #'equal)))
+      (should (member (list "arity" (+ 5 (cl-count ?\n broken)) "g") found))
+      ;; `g' is defined after the broken form.
+      (should-not (cl-find "undefined" found :key #'car :test #'equal)))))
+
+(ert-deftest romacs-lint-snippet-unsupported-syntax-keeps-places ()
+  "A label made invalid does not move what follows, nor is it an error."
+  (let ((text ";; #1234=\n(defvar a '#12=(b))\n(car 1 2)"))
+    (should (equal '("hint" "error")
+                   (mapcar (lambda (item) (plist-get item :level)) (romacs-lint-places "draft.el" text))))
+    (should (equal '(("read" 2 "(") ("arity" 3 "car")) (romacs-lint-snippet-tests--places text)))))
+
+(ert-deftest romacs-lint-snippet-tells-what-may-be-a-macro ()
+  (let ((found (romacs-lint-places "draft.el" "(no-such-lint-with (car db 3) (list (cdr)))\n(car)")))
+    (should (equal '((no-such-lint-with) (no-such-lint-with) nil)
+                   (cl-loop for item in found when (equal (plist-get item :rule) "arity")
+                            collect (plist-get item :unknown))))))
+
+(ert-deftest romacs-lint-read-placed-reads-the-same-forms ()
   "Reading with places gives what `read' gives, and each place is its name's."
   (let* ((text "(a (b . c) #'d '(e) `(f ,g ,@(h)) [i (j)] \"k\" ?l #s(m n) (\"o\" p) (nil . q) () \\r\\ s)")
          (places (make-hash-table :test #'eq))
          (form (with-temp-buffer
                  (insert text) (goto-char (point-min))
-                 (funcall (romacs-lint-place-reader places) (current-buffer)))))
+                 (funcall (romacs-lint-read-placed places) (current-buffer)))))
     (should (equal form (read text)))
     ;; `g' follows a comma, `p' a string: only the comma is a prefix.
     (should (equal '("a" "b" "d" "e" "f" "g" "h")

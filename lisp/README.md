@@ -99,8 +99,9 @@ the positions of the function's name.
 An undefined warning means the inputs and worker lack a known definition.
 It never loads the targets or expands their macros. For definitions changed
 since the worker image, run the Lisp check above in the defining VM.
-Reader labels and named character escapes are unsupported. A file read
-finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
+Reader labels and named character escapes are unsupported: a form with
+one is skipped, with a hint. A form that does not read is reported, and
+checking goes on at the next line that starts with a paren. Trusted `tools/romacs-lint` loads
 and expands code for deeper checking.
 
 For a function you just evaluated, include `image` in a full-access request
