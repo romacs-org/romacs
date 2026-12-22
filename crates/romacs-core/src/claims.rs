@@ -129,14 +129,6 @@ impl Claims {
         self.held.get(&key).map(|claim| claim.holder)
     }
 
-    /// The keys TURN holds.
-    pub fn held_by(&self, turn: TurnId) -> impl Iterator<Item = ClaimKey> + '_ {
-        self.held_by
-            .range((turn, MIN_KEY)..)
-            .take_while(move |&&(holder, _)| holder == turn)
-            .map(|&(_, key)| key)
-    }
-
     /// Release what TURN holds, each key handed to its first queued turn.
     /// Gives the (key, turn) pairs handed on, to resume in that order.
     pub fn release(&mut self, turn: TurnId) -> Vec<(ClaimKey, TurnId)> {

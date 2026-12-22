@@ -274,7 +274,6 @@ impl Vm {
             return Err("a parked turn is in place".into());
         }
         self.mutator.turn_window = self.selection_now();
-        self.mutator.turn_chose = None;
         self.mutator.window_configs = 0;
         Ok(())
     }
@@ -294,23 +293,14 @@ impl Vm {
 
     /// Why the running turn may not park now, as its blocks are counted:
     /// `prompt`, a nested minibuffer or one not its own; `selected-window`,
-    /// one it chose for the user, even if it is in another for a while by
-    /// now; `held-claim`, a buffer, feature or file it holds in such a
-    /// window; `window-excursion`, a saved configuration.
-    /// Restoring one across another command could undo the windows it made.
-    /// The host can keep a single prompt's keys. A window selected for a
-    /// while (`with-selected-window`) is the turn's alone: the user waits in
-    /// the one it began in (`swap_out_selection`), its commands never behind
-    /// the turn: a menu opened again would queue for its buffer, and the
-    /// keys meant for it go to the user's.
+    /// one other than it began in, even for a while; `window-excursion`, a
+    /// saved configuration. Restoring one across another command could undo
+    /// the windows it made. The host can keep a single prompt's keys.
     pub(crate) fn turn_blocks_at(&self) -> Option<&'static str> {
         let level = self.minibuffer_level();
         if !(level == 1 && self.owns_prompt()) {
             if level > 1 || (level == 1 && self.parked_prompt().is_none()) { return Some("prompt"); }
-            if let Some(began) = self.window_left() {
-                if level != 0 || !self.selected_for_a_while(began) { return Some("selected-window"); }
-                if self.holds_claims() { return Some("held-claim"); }
-            }
+            if self.mutator.turn_window.is_some_and(|began| Some(began) != self.selection_now()) { return Some("selected-window"); }
         }
         (self.mutator.window_configs > 0).then_some("window-excursion")
     }
@@ -362,7 +352,7 @@ impl Vm {
         let busy = self.mutator.quit.busy_state();
         if busy != outer { self.restore_busy_state(outer); }
         let Some(parked) = &self.mutator_rest.parked_engine else {
-            self.swap_out_selection(self.mutator.turn_window, false);
+            self.swap_out_selection();
             self.owner_turns.take_blocks(id);
             self.turn_claims.end(id);
             return Ok(None);
@@ -371,12 +361,10 @@ impl Vm {
         let current = self.buffer_cell();
         let variables = self.turn_command_variables();
         let input = self.parked_input(id, record.site);
-        // In a prompt the user is with the turn, in its minibuffer.
-        let home = self.mutator.turn_window.filter(|_| self.minibuffer_level() == 0);
         let bindings = self.park_bindings(0)?;
         self.owner_turns.input_owner = input;
         let mut turn = self.take_turn(bindings, current, variables, Some(&record));
-        self.swap_out_selection(home, true);
+        self.swap_out_selection();
         // The process's signals stay with the state that runs: the one quit
         // signal, held by it alone (a second holder reads as a host sharing
         // it, `Vm::block`), and the OS signals it took. The turn gets the
@@ -394,16 +382,11 @@ impl Vm {
         self.turn_claims.park(id, owner);
         self.fresh_turn_context();
         self.owner_turns.waiting.insert(id, turn);
-        Ok(Some(host_wait(record, deadline)))
-    }
-}
-
-/// What the host waits on for a parked turn's RECORD, until DEADLINE.
-fn host_wait(record: crate::quit::WaitRecord, deadline: Option<std::time::Instant>) -> Wait {
-    match (record.claim, deadline) {
-        (Some(key), Some(deadline)) => Wait::ClaimUntil { key, deadline },
-        (Some(key), None) => Wait::Claim(key),
-        (None, deadline) => Wait::Poll { fds: record.fds, deadline },
+        Ok(Some(match (record.claim, deadline) {
+            (Some(key), Some(deadline)) => Wait::ClaimUntil { key, deadline },
+            (Some(key), None) => Wait::Claim(key),
+            (None, deadline) => Wait::Poll { fds: record.fds, deadline },
+        }))
     }
 }
 

@@ -386,7 +386,6 @@ impl Vm {
             self.set_marker_object(self.window(window)?.point, old_point, new_current)?;
         }
         if !self.window(window)?.live() { return Ok(None); }
-        self.note_window_choice(window);
         let slot = self.known_slot(crate::known::Known::SelectedFrame);
         self.set_var(slot, frame);
         self.set_frame_window_selection(frame, window)?;

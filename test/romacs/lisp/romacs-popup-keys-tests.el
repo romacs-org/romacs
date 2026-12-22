@@ -219,59 +219,17 @@ taking keys, and `home', the window the user was in."
       (should (eq romacs-floater--keys-buffer menu))
       (should (eq (cadr overriding-terminal-local-map) romacs-floater--keys-map)))))
 
-(ert-deftest romacs-popup-keys-a-command-s-own-keys-are-not-the-menu-s ()
-  ;; The menu's map stays where it lay, letting a key its running command
-  ;; reads through.  Another command, run while that one waits, is outside
-  ;; it, and finds the menu taking keys.
-  (let ((overriding-terminal-local-map nil) (outer (make-sparse-keymap)) (seen nil))
-    (define-key outer "a" #'forward-char)
+(ert-deftest romacs-popup-keys-restore-keeps-the-maps-below-the-menu ()
+  ;; A map active before the menu stays beneath it.
+  (let ((overriding-terminal-local-map nil) (outer (make-sparse-keymap)) (inner (make-sparse-keymap)))
     (internal-push-keymap outer 'overriding-terminal-local-map)
-    (romacs-popup-keys-tests--with
-      (let ((maps (copy-sequence overriding-terminal-local-map)))
-        (cl-letf (((symbol-function 'romacs-popup-keys-tests--down)
-                   (lambda () (interactive)
-                     (push (key-binding "a" t) seen)
-                     (let ((romacs-floater--running nil)) (push (key-binding "a" t) seen)))))
-          (romacs-floater--menu-key (kbd "n")))
-        (should (equal seen '(romacs-floater-menu-key forward-char)))
-        (should (equal overriding-terminal-local-map maps))
-        (should (eq (key-binding "a" t) #'romacs-floater-menu-key))))))
-
-(ert-deftest romacs-popup-keys-a-menu-closed-while-its-command-waits-stays-closed ()
-  (romacs-popup-keys-tests--with
-    (cl-letf (((symbol-function 'romacs-popup-keys-tests--down)
-               (lambda () (interactive)
-                 (let ((romacs-floater--running nil))
-                   (with-selected-window home (romacs-floater--menu-key (kbd "C-x")))))))
-      (let ((unread-command-events nil)) (romacs-floater--menu-key (kbd "n"))))
-    (should (equal hidden (list menu)))
-    (should (eq (selected-window) home))
-    (should-not romacs-floater--keys-buffer)
-    (should-not (memq romacs-floater--keys-map (cdr overriding-terminal-local-map)))))
-
-(ert-deftest romacs-popup-keys-a-menu-opened-while-a-command-waits-stays ()
-  ;; The first menu's command ends, showing a buffer outside: the menu the
-  ;; user opened meanwhile neither hides nor loses its keys.
-  (romacs-popup-keys-tests--with
-    (let* ((next (generate-new-buffer " *next*")) (shown (generate-new-buffer " *shown*"))
-           (over (split-window window)))
-      (unwind-protect
-          (progn
-            (set-window-buffer over next)
-            (cl-letf (((symbol-function 'romacs-popup-keys-tests--down)
-                       (lambda () (interactive)
-                         (let ((romacs-floater--running nil))
-                           (with-selected-window home (romacs-popup-take-keys next)))
-                         (display-buffer shown))))
-              (romacs-floater--menu-key (kbd "n")))
-            (should (equal hidden (list menu)))
-            (should (eq romacs-floater--keys-buffer next))
-            (should (eq (window-buffer home) shown))
-            (should (= (cl-count romacs-floater--keys-map (cdr overriding-terminal-local-map)) 1)))
-        (when romacs-floater--keys-exit (funcall romacs-floater--keys-exit))
-        (when (window-live-p over) (delete-window over))
-        (set-window-buffer home (other-buffer shown))
-        (kill-buffer next) (kill-buffer shown)))))
+    (internal-push-keymap inner 'overriding-terminal-local-map)
+    (romacs-floater--keys-restore outer)
+    (should (equal (cdr overriding-terminal-local-map)
+                   (list inner romacs-floater--keys-map outer 'add-keymap-witness)))
+    ;; Never twice.
+    (romacs-floater--keys-restore outer)
+    (should (= (cl-count romacs-floater--keys-map overriding-terminal-local-map) 1))))
 
 (ert-deftest romacs-popup-keys-a-successor-on-exit-opens-keeps-its-map ()
   (romacs-popup-keys-tests--with
@@ -288,11 +246,14 @@ taking keys, and `home', the window the user was in."
 
 (ert-deftest romacs-popup-keys-a-minibuffer-opened-over-the-menu-ends-it ()
   ;; A timer's prompt over the idle menu: the key typed there ends the
-  ;; menu, so the minibuffer reads it.  One a menu command reads keeps it.
+  ;; menu, so the minibuffer reads it.  One a menu command reads, its map
+  ;; set aside, keeps it.
   (romacs-popup-keys-tests--with
     (cl-letf (((symbol-function 'minibuffer-depth) (lambda () 1)))
-      (let ((this-command #'self-insert-command) (romacs-floater--running menu)) (run-hooks 'pre-command-hook))
+      (internal-pop-keymap romacs-floater--keys-map 'overriding-terminal-local-map)
+      (let ((this-command #'self-insert-command)) (run-hooks 'pre-command-hook))
       (should (eq romacs-floater--keys-buffer menu))
+      (internal-push-keymap romacs-floater--keys-map 'overriding-terminal-local-map)
       (let ((this-command #'romacs-floater-menu-key)) (run-hooks 'pre-command-hook))
       (should-not romacs-floater--keys-buffer)
       (should (equal hidden (list menu)))

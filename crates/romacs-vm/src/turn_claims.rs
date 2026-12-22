@@ -182,9 +182,7 @@ impl Vm {
         if self.turn_claims.take_cycle() {
             return Err(self.lock_cycle());
         }
-        // One in a window of its own for a while writes at once, a menu's
-        // command its menu: the user's next key may be for it.
-        if self.turn_claims.parks && self.may_park() && !self.in_temporary_window() && self.turn_blocks_at().is_none() {
+        if self.turn_claims.parks && self.may_park() && self.turn_blocks_at().is_none() {
             if !self.turn_claims.enqueue(ClaimKey::Buffer(buffer), turn) {
                 return Err(self.lock_cycle());
             }
@@ -231,24 +229,6 @@ impl Vm {
     /// of turns waiting on each other's buffers.
     fn lock_cycle(&mut self) -> Fault {
         Fault::Signal(self.known_symbol(crate::known::Known::BufferLockCycle), Value::NIL)
-    }
-
-    /// Whether the running turn holds anything another could queue for, but
-    /// the buffer its command was typed in, which every waiting command does
-    /// (`TurnClaims::park`).
-    pub(crate) fn holds_claims(&self) -> bool {
-        let own = self.owner_turns.owner.and_then(|buffer| self.busy_buffer_id(self.base_buffer(buffer)));
-        self.turn_claims.running.is_some_and(|turn| {
-            self.turn_claims.claims.held_by(turn).any(|key| own.is_none_or(|own| key != ClaimKey::Buffer(BufferId(own))))
-        })
-    }
-
-    /// BUFFER, or the one whose text it shares.
-    fn base_buffer(&self, buffer: Value) -> Value {
-        match self.object_if(buffer) {
-            Some(Object::Buffer(b)) if b.base != Value::NIL => b.base,
-            _ => buffer,
-        }
     }
 
     /// A quiet insertion cannot park. A callback borrowing a command's

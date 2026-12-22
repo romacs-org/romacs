@@ -53,9 +53,9 @@ LIMIT = 1
 # The part of a stall the stall record must put down to file calls.
 ATTRIBUTED = .9
 # Each scenario's one call, on FILE, a file under the mount, or DIR, its directory.
-# `directory-files' waits on a worker thread while its command parks.  `menu'
-# and `after-prompt' make the same call from a floating menu's command, and
-# after a prompt that itself waited.
+# `directory-files' waits on a worker thread while its command parks.
+# `after-prompt' makes the same call after a prompt that itself waited, and
+# `menu' from a floating menu's command, which waits in place.
 # `load' looks a file up and reads it as Lisp.
 SCENARIOS = {
     'find-file': '(find-file FILE)',
@@ -93,8 +93,13 @@ JOURNEYS = {
     # A timer moves the calendar and waits; the calendar still takes its keys.
     'menu-behind-timer': (None, [K('F9'), '(run-at-time .1 nil #\'calendar-goto-today)'], [C('f'), ['q']],
                           'finished', ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-a', None)),
-    # A menu whose command wrote nothing, reopened meanwhile: `b' is its own.
+    # A menu reopened while its command waits: `b' is its own.
     'menu-again': (None, [K('F8'), ['a']], [K('F8'), ['b']], 'finished', ('slow-a: ', 'slow-b: ', 'slow-c: b', 'slow-a', True)),
+    # A command waits in window C, then writes there or moves point.  The next
+    # one writes there too, over some seconds: a change it undoes takes only
+    # its own text back, and one it keeps stays together.
+    'change-undone': ('(slow-disk-windows t)', [K('F3')], [K('F2')], 'finished', ('slow-a: ', 'slow-b: ', 'slowx-c: ', 'slow-a', None)),
+    'point-kept': ('(slow-disk-windows t)', [K('F4')], [K('F1')], 'finished', ('slow-a: 3/5', 'slow-b: ', 'slow-c: 12', 'slow-a', None)),
 }
 # The call each waits in where it waits on the evaluator, as `blocked_by' names it.
 WAITS_IN = {'find-file': 'probe', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
@@ -105,7 +110,7 @@ EXPECTED_FAILURES = {
     (name, verdict): ON_EVALUATOR
     for name in ('find-file', 'file-exists-p', 'file-name-case-insensitive-p', 'insert-file-contents', 'load')
     for verdict in ('other-buffer', 'quit')
-}
+} | {('menu', verdict): "the command waits in the menu's window" for verdict in ('other-buffer', 'quit')}
 
 INIT = ''';; -*- lexical-binding: t -*-
 (setq inhibit-startup-screen t initial-scratch-message nil create-lockfiles nil auto-save-default nil)
@@ -147,10 +152,40 @@ INIT = ''';; -*- lexical-binding: t -*-
   (with-selected-window (get-buffer-window "slow-c") (slow-disk-command)))
 (global-set-key [f9] #'calendar)
 (global-set-key [f10] #'slow-disk-chosen)
-(defun slow-disk-windows ()
-  "Show buffers A, B and C in windows of their own, A's selected."
+(defun slow-disk-write ()
+  "Wait in window C, then write there."
+  (interactive)
+  (with-selected-window (get-buffer-window "slow-c") (slow-disk-command) (insert "x")))
+(defun slow-disk-change-undone ()
+  "Write in buffer C past the stall's end, then take it back."
+  (interactive)
+  (with-current-buffer "slow-c"
+    (ignore-errors (atomic-change-group (insert "y") (sleep-for 6) (error "Undo it"))))
+  (setq slow-disk-writes nil))
+(defun slow-disk-look ()
+  "Wait in window C, say in buffer A where its start and point are, move point."
+  (interactive)
+  (with-selected-window (get-buffer-window "slow-c")
+    (slow-disk-command)
+    (let ((seen (format "%d/%d" (window-start) (point)))) (with-current-buffer "slow-a" (insert seen)))
+    (goto-char (point-min))))
+(defun slow-disk-change-kept ()
+  "Write twice at the end of buffer C, past the stall's end between."
+  (interactive)
+  (with-current-buffer "slow-c" (goto-char (point-max)) (insert "1") (sleep-for 6) (insert "2"))
+  (setq slow-disk-writes nil))
+(global-set-key [f1] #'slow-disk-change-kept)
+(global-set-key [f2] #'slow-disk-change-undone)
+(global-set-key [f3] #'slow-disk-write)
+(global-set-key [f4] #'slow-disk-look)
+(defvar slow-disk-writes nil "Non-nil until the command that writes buffer C past the stall ends.")
+(defun slow-disk-windows (&optional writes)
+  "Show buffers A, B and C in windows of their own, A's selected.
+WRITES says that a command is to write buffer C past the stall's end."
+  (setq slow-disk-writes writes)
   (slow-disk-to-a)
-  (dolist (name '("slow-b" "slow-c")) (set-window-buffer (split-window) name)))
+  (dolist (name '("slow-b" "slow-c")) (set-window-buffer (split-window) name))
+  (let ((window (get-buffer-window "slow-c"))) (set-window-start window 3) (set-window-point window 5)))
 (defvar slow-disk-timer nil "Reads input for a moment, over and over, in a journey.")
 (defvar slow-disk-later nil "Seconds after the next move that a timer moves the calendar too, or nil.")
 (defun slow-disk-moved ()
@@ -177,7 +212,7 @@ INIT = ''';; -*- lexical-binding: t -*-
   (romacs-popup-dismiss)
   (delete-other-frames)
   (delete-other-windows)
-  (setq slow-disk-later nil)
+  (setq slow-disk-later nil slow-disk-writes nil)
   (remove-hook 'calendar-move-hook #'slow-disk-moved)
   (when slow-disk-timer (cancel-timer slow-disk-timer))
   (dolist (buffer (buffer-list)) (when (buffer-file-name buffer) (kill-buffer buffer)))
@@ -337,7 +372,7 @@ def journey(session, name):
         time.sleep(.2)
     wait(lambda: 'seconds' in request, 2 * STALL, 'the disk to come back', process)
     outcome, seconds, _ = session.finish()
-    wait(lambda: ask('(null (romacs-turn-waits))', timeout=4 * STALL), 20, 'the commands to end', process, .05)
+    wait(lambda: ask('(not (or (romacs-turn-waits) slow-disk-writes))', timeout=4 * STALL), 20, 'the commands to end', process, .05)
     time.sleep(.5)  # the keys typed behind them
     state = ask('(slow-disk-state)')
     result = {'state': state, 'command': outcome, 'command_s': round(seconds, 2), 'in_place': session.blocked(), 'disk_held_s': request.get('seconds')}

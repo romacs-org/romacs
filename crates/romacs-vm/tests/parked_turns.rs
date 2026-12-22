@@ -9,8 +9,8 @@ mod saving;
 mod fifo_write;
 #[path = "parked_turns/prompt_waits.rs"]
 mod prompt_waits;
-#[path = "parked_turns/temporary_window.rs"]
-mod temporary_window;
+#[path = "parked_turns/other_window.rs"]
+mod other_window;
 #[cfg(target_os = "linux")]
 #[path = "parked_turns/in_place.rs"]
 mod in_place;
