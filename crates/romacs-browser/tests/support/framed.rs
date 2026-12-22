@@ -63,12 +63,14 @@ impl Display {
                         }
                         _ => continue,
                     };
-                    match &mut *withheld.lock().expect("withheld") {
-                        Some(paints) => paints.push((paint.page, paint.seq)),
-                        None => ack(&stream, (paint.page, paint.seq)),
-                    }
+                    let named = (paint.page, paint.seq);
+                    // Counted first: one withheld is in the count.
                     if record.kind == frame::PAINT {
                         paints.lock().expect("paints").push((Instant::now(), paint));
+                    }
+                    match &mut *withheld.lock().expect("withheld") {
+                        Some(paints) => paints.push(named),
+                        None => ack(&stream, named),
                     }
                 }
             }
@@ -92,8 +94,6 @@ impl Display {
             assert!(Instant::now() < deadline, "no paint within {BOUND:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // It is counted right after it is withheld.
-        std::thread::sleep(Duration::from_millis(100));
     }
 
     fn count(&self) -> usize { self.paints.lock().expect("paints").len() }
