@@ -232,7 +232,7 @@ fn tree_rows_depths_snippets_and_single_message_show() {
 
     let one = romacs_mail::db::show::show_message(&conn, rows[2].id, &tmp.path().join("tmp")).expect("show");
     assert_eq!(one.len(), 1);
-    assert_eq!(one[0].id, rows[2].id);
+    assert_eq!((one[0].id, one[0].thread), (rows[2].id, thread));
 }
 
 #[test]

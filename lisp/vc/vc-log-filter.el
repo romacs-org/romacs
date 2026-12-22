@@ -25,7 +25,6 @@
 (defvar vc-log-graph--base-scope)
 
 (declare-function vc-log-graph-show "vc-log-graph" (root scope &optional title))
-(declare-function vc-log-graph-refresh "vc-log-graph" (&optional keep))
 
 (defconst vc-log-filter--keys
   '(:grep :author :pickaxe :diff-regexp :since :until
@@ -91,9 +90,9 @@ When VALUE is nil or an empty string, KEY is omitted from the result."
 ;;;; Interactive filter commands inside `vc-log-graph-mode'
 
 (defun vc-log-filter--apply (key value)
-  "Set filter KEY to VALUE in the current log graph and refresh it."
+  "Set filter KEY to VALUE in the current log graph and list it anew."
   (setq vc-log-graph--scope (vc-log-filter-set vc-log-graph--scope key value))
-  (vc-log-graph-refresh)
+  (vc-change-read-changed)
   (force-mode-line-update))
 
 (defun vc-log-filter--toggle (key)
@@ -177,7 +176,7 @@ When VALUE is nil or an empty string, KEY is omitted from the result."
   "Clear all search and filter criteria, restoring the log's base scope."
   (interactive nil vc-log-graph-mode)
   (setq vc-log-graph--scope (vc-log-filter-clear-scope vc-log-graph--base-scope))
-  (vc-log-graph-refresh)
+  (vc-change-read-changed)
   (force-mode-line-update))
 
 (keymap-popup-define vc-log-filter-map

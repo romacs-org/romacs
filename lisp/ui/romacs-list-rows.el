@@ -425,8 +425,10 @@ before ANCHOR matches."
 (defun romacs-list-rows-show (source &optional view keep)
   "Show SOURCE's rows in the current list, VIEW of them, from the first;
 with KEEP, each window on the row it is on now, found by its id among
-SOURCE's, as `romacs-list-rows-redraw' keeps them."
-  (let ((spots (and keep romacs-list-rows--ends (romacs-list-rows--window-spots))))
+SOURCE's, as `romacs-list-rows-redraw' keeps them.  KEEP a spot
+(`romacs-list-rows-spot'): on that row, or where it would be."
+  (let ((spots (cond ((consp keep) (mapcar (lambda (w) (cons w keep)) (or (romacs-list-windows (current-buffer)) '(nil))))
+                     ((and keep romacs-list-rows--ends) (romacs-list-rows--window-spots)))))
     (romacs-list-rows--leave)
     (romacs-list-rows--use source view)
     (if spots (romacs-list-rows--show-spots spots)
@@ -476,6 +478,11 @@ some sources give none, it is found as rows come."
         (list (get-text-property (pos-bol) 'romacs-list-id) key
               (if (and start (<= start (point))) (min (window-body-height window) (count-lines start (pos-bol))) 0)
               (current-column))))))
+
+(defun romacs-list-rows-spot ()
+  "The row at point as plain data, for `romacs-list-rows-show' to find it
+again in another session, or nil."
+  (romacs-list-rows--spot (get-buffer-window nil t)))
 
 (defun romacs-list-rows--key (row)
   "The KEY of ROW, point's, where the source gives one for any row."

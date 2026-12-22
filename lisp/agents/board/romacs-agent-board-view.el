@@ -21,6 +21,7 @@
 (require 'romacs-truncate)
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-board-store)
+(require 'romacs-desktop-view)
 (require 'romacs-list)
 (require 'romacs-popup)
 
@@ -718,6 +719,24 @@ Return `outdated' when a newer read was kept meanwhile."
         (mapcar (lambda (entry) (cons (car entry) (copy-sequence (cdr entry))))
                 romacs-agent-glyph-alist)))
 
+(defvar-local romacs-agent-board--wanted nil
+  "Where a restored board returns once the store is read, as (ID . AT):
+to the row ID, while point is still on the row AT, nil for none.")
+
+(defun romacs-agent-board--row-id ()
+  "The id of the row at point, or the one it is to return to."
+  (let ((id (plist-get (romacs-list-row) :id)))
+    (pcase romacs-agent-board--wanted
+      (`(,wanted . ,(pred (equal id))) wanted)
+      (_ id))))
+
+(defun romacs-agent-board--return (id)
+  "Go to the row ID here and in the windows; nil when it does not show."
+  (when-let* ((at (romacs-list-goto id)))
+    (romacs-desktop-view-goto at)
+    (romacs-list-highlight)
+    at))
+
 (defun romacs-agent-board--render (buffer &optional columns refresh)
   "Draw BUFFER's board COLUMNS wide, by default as wide as its windows.
 On REFRESH keep unchanged rows of the same source and layout."
@@ -726,6 +745,7 @@ On REFRESH keep unchanged rows of the same source and layout."
            (rows (romacs-agent-board--listing-rows (romacs-agent-board--listing source)
                                                    (romacs-agent-board--view)))
            (width (or columns (romacs-list-columns buffer)))
+           (at (romacs-agent-board--row-id))
            (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
                        (equal-including-properties glyphs romacs-agent-board--drawn-glyphs))))
@@ -738,6 +758,9 @@ On REFRESH keep unchanged rows of the same source and layout."
       (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
       (setq romacs-agent-board--drawn-source source
             header-line-format (romacs-agent-board--header width rows))
+      (when (and romacs-agent-board--wanted romacs-agent-board--unloaded)
+        (setq romacs-agent-board--wanted nil)
+        (romacs-agent-board--return at))
       (force-mode-line-update)
       (when (and romacs-agent-board--store-stale (romacs-list-windows buffer))
         (romacs-agent-board--refresh-soon buffer)))))
@@ -750,8 +773,9 @@ On REFRESH keep unchanged rows of the same source and layout."
       (plist-put (copy-sequence row) :summary summary))))
 
 (defun romacs-agent-board--shown ()
-  "The board's buffer, while it shows."
+  "The board's buffer, while it shows and is not a restored one to fill."
   (when-let* ((buffer (get-buffer romacs-agent-board--name))
+              ((not (with-current-buffer buffer (romacs-desktop-view-recipe))))
               ((romacs-list-windows buffer)))
     buffer))
 
@@ -763,13 +787,14 @@ store is read after a paint while shown, so what changed on disk shows."
       (with-current-buffer buffer
         (setq romacs-agent-board--listing nil)
         (romacs-agent-board--store-wanted))
-      (when shown (romacs-agent-board--render buffer nil t)))))
+      (when shown (with-current-buffer buffer (romacs-agent-board--redraw))))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when
-LISTING-CHANGED is non-nil."
+LISTING-CHANGED is non-nil.  A restored one not read yet stays as it is."
   (when listing-changed (setq romacs-agent-board--listing nil))
-  (romacs-agent-board--render (current-buffer) nil t))
+  (unless (romacs-desktop-view-recipe)
+    (romacs-agent-board--render (current-buffer) nil t)))
 
 (provide 'romacs-agent-board-view)
 ;;; romacs-agent-board-view.el ends here

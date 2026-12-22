@@ -497,6 +497,46 @@ Connects and queues the request if the handshake has not finished yet."
       (push (list method params callback) (romacs-mail--conn-queued conn))
       nil)))
 
+;;; Views of the index: what they ask, and whose numbers they have
+
+(defvar-local romacs-mail-view--asked nil
+  "The newest request of each method whose reply this view takes, an alist.
+A change of mode forgets them.")
+
+(defvar-local romacs-mail-view--conn nil
+  "The connection that gave this view the numbers it has for threads and
+messages.  Another's index can have given them to other mail.")
+
+(defun romacs-mail-view-forget (method)
+  "Take no reply to what this view last asked by METHOD."
+  (setf (alist-get method romacs-mail-view--asked nil t #'equal) nil))
+
+(defun romacs-mail-view-request (method params callback)
+  "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
+A reply to a request before the last, or to a mode before this, is dropped."
+  (let ((view (current-buffer)) (request (list method)))
+    (setf (alist-get method romacs-mail-view--asked nil nil #'equal) request)
+    (romacs-mail-request
+     method params
+     (lambda (result err)
+       (when (and (buffer-live-p view)
+                  (eq request (alist-get method (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
+         (with-current-buffer view (funcall callback result err)))))))
+
+(defun romacs-mail-view-take-numbers ()
+  "Note that this view has its numbers from the connection there is now."
+  (setq romacs-mail-view--conn (romacs-mail-connect)))
+
+(defun romacs-mail-view-numbered-p ()
+  "Whether the numbers this view has are those of the connection there is now."
+  (and romacs-mail-view--conn (eq romacs-mail-view--conn romacs-mail--conn)))
+
+(defun romacs-mail-view-connection (&optional conn)
+  "The connection there is now, or a `user-error' when this view's numbers,
+or those CONN gave, are another's."
+  (if (eq (or conn romacs-mail-view--conn 'none) romacs-mail--conn) romacs-mail--conn
+    (user-error "The mail daemon was away since this was read; it has to be read again first")))
+
 (defun romacs-mail--handle-hello (conn msg)
   "Process daemon welcome MSG on CONN, send `configure', and flush queued calls."
   (let ((index (gethash "index" msg))

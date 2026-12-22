@@ -887,7 +887,8 @@ and `fake-toasts'."
           (with-temp-file eml (insert "From: a@example.org\n\nBody\n"))
           (with-temp-buffer
             (romacs-mail-show-mode)
-            (let* ((m1 (romacs-agent-rpc-object
+            (let* ((romacs-mail--conn (setq romacs-mail-view--conn 'fake))
+                   (m1 (romacs-agent-rpc-object
                         "id" 1 "from" "Alice <a@example.org>" "to" "me@example.org"
                         "subject" "Reentry" "date" 1764900100 "tags" ["inbox"]
                         "path" "" "body" "First" "body_file" :null
@@ -905,8 +906,8 @@ and `fake-toasts'."
                            ;; Simulate `changed' event firing mid-EPG accept-process-output.
                            (romacs-mail-show--on-changed (romacs-agent-rpc-object "threads" [77]))
                            (list :text "Signed body" :sig-status 'good :sig-info "Good sig")))
-                        ((symbol-function 'romacs-mail-show--fetch)
-                         (lambda (tid _mr) (push tid deferred-called))))
+                        ((symbol-function 'romacs-mail-view-request)
+                         (lambda (_method params _callback) (push (gethash "thread" params) deferred-called))))
                 (romacs-mail-show--render)
                 ;; Both messages rendered cleanly without truncation!
                 (should (string-match-p "Alice" (buffer-string)))
@@ -2915,7 +2916,8 @@ search again, as for changed mail, keeps the row at point."
                        (if new-buffer (generate-new-buffer "*web*") (current-buffer)))))
             (with-temp-buffer
               (romacs-mail-show-mode)
-              (let ((msg (romacs-agent-rpc-object
+              (let ((romacs-mail--conn (setq romacs-mail-view--conn 'fake))
+                    (msg (romacs-agent-rpc-object
                           "id" 77 "from" "Alice <alice@example.org>" "to" "me@example.org"
                           "subject" "PGP HTML" "date" 1764900100 "tags" ["inbox"]
                           "path" eml "body" "" "body_file" :null
@@ -2994,8 +2996,7 @@ search again, as for changed mail, keeps the row at point."
                   (with-temp-file f3 (insert "<p>unread</p>"))
                   (with-current-buffer show-buf
                     (romacs-mail-show-mode)
-                    (setq romacs-mail-show--thread-id 60 romacs-mail-show--message-id nil
-                          romacs-mail-show--generation 2))
+                    (setq romacs-mail-show--thread-id 60 romacs-mail-show--message-id nil))
                   (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
                             ((symbol-function 'romacs-browser-open-url)
                              (lambda (_url &optional _new) (setq opened (1+ (or opened 0))) (generate-new-buffer "*web*"))))
@@ -3007,10 +3008,10 @@ search again, as for changed mail, keeps the row at point."
                       (list :buffer show-buf :window nil :valid-p (lambda () t))))
                     (should-not opened)
                     (should-not (file-exists-p f2))
-                    ;; Unread read-tag `changed' bumps generation while same thread stays shown -> still opens.
+                    ;; Unread read-tag `changed' asks for it again while same thread stays shown -> still opens.
                     (pop-to-buffer-same-window show-buf)
                     (let ((win (selected-window)))
-                      (with-current-buffer show-buf (setq romacs-mail-show--generation 3))
+                      (with-current-buffer show-buf (setf (alist-get "show" romacs-mail-view--asked) (list "show")))
                       (let ((b3 (romacs-mail-html--display-file
                                  f3 (romacs-agent-rpc-object "id" 60 "subject" "Unread")
                                  (romacs-mail-html-policy) nil 'same

@@ -16,6 +16,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct DbMsgRow {
     id: i64,
+    thread: i64,
     message_id: String,
     date: i64,
     from_addr: String,
@@ -69,6 +70,7 @@ fn show_rows(conn: &Connection, db_rows: Vec<DbMsgRow>, tmp_dir: &Path) -> Resul
         };
         out.push(ShowMessage {
             id: row.id,
+            thread: row.thread,
             message_id: row.message_id,
             date: row.date,
             from: row.from_addr,
@@ -252,20 +254,21 @@ fn spill_body_if_large(
 /// Messages whose `column` (`thread_id` or `id`) is `value`, oldest first.
 fn load_messages(conn: &Connection, column: &str, value: i64) -> Result<Vec<DbMsgRow>, MailError> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT id, message_id, date, from_addr, to_addr, cc_addr, subject, encrypted, signed
+        "SELECT id, thread_id, message_id, date, from_addr, to_addr, cc_addr, subject, encrypted, signed
          FROM messages WHERE {column} = ?1 ORDER BY date ASC, id ASC"
     ))?;
     let iter = stmt.query_map([value], |r| {
         Ok(DbMsgRow {
             id: r.get(0)?,
-            message_id: r.get(1)?,
-            date: r.get(2)?,
-            from_addr: r.get(3)?,
-            to_addr: r.get(4)?,
-            cc_addr: r.get(5)?,
-            subject: r.get(6)?,
-            encrypted: r.get::<_, i64>(7)? != 0,
-            signed: r.get::<_, i64>(8)? != 0,
+            thread: r.get(1)?,
+            message_id: r.get(2)?,
+            date: r.get(3)?,
+            from_addr: r.get(4)?,
+            to_addr: r.get(5)?,
+            cc_addr: r.get(6)?,
+            subject: r.get(7)?,
+            encrypted: r.get::<_, i64>(8)? != 0,
+            signed: r.get::<_, i64>(9)? != 0,
         })
     })?;
     let mut out = Vec::new();
@@ -350,6 +353,7 @@ mod tests {
     fn make_show_msg(id: i64, body: &str) -> ShowMessage {
         ShowMessage {
             id,
+            thread: 1,
             message_id: format!("m{id}@example.org"),
             date: id,
             from: "Ann <ann@example.org>".into(),
