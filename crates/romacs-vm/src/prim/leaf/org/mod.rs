@@ -23,7 +23,6 @@ use crate::buffer::bulk_runs::{ChunkControl, ChunkVisitError, for_each_text_chun
 use crate::coordinates::CharOffset;
 use crate::data;
 use crate::org::{self, FaceKind, FontifyOptions};
-use crate::store_val::store_key;
 
 pub(super) type R<T> = std::result::Result<T, Fault>;
 
@@ -69,6 +68,31 @@ pub(super) fn align_byte_ceil(text: &romacs_store::Text, pos: usize) -> usize {
     p
 }
 
+/// TEXT for [`org::Index`]'s scans: the bytes of any range, chunk by chunk,
+/// nothing after the first failure, which FAILED keeps.
+fn chunk_reader<'a>(
+    text: &'a romacs_store::Text,
+    stop: Option<&'a crate::quit::NativeStop>,
+    failed: &'a mut Option<ChunkVisitError>,
+) -> Box<org::ChunkReader<'a>> {
+    Box::new(move |range, visit| {
+        if failed.is_some() || range.start >= range.end {
+            return;
+        }
+        let aligned = align_byte_floor(text, range.start)..align_byte_ceil(text, range.end);
+        *failed = for_each_text_chunk(text, aligned, stop, |chunk_start, bytes| {
+            let s = range.start.saturating_sub(chunk_start).min(bytes.len());
+            let e = range.end.saturating_sub(chunk_start).min(bytes.len());
+            if s < e && !visit(&bytes[s..e]) {
+                ChunkControl::Stop
+            } else {
+                ChunkControl::Continue
+            }
+        })
+        .err();
+    })
+}
+
 impl Leaf<'_> {
     /// Sync `TextBody.org` on multibyte `buffer` using zero-copy chunk streaming,
     /// run `f(&index, body)`, and drain all pending unfontify damage.
@@ -106,26 +130,9 @@ impl Leaf<'_> {
             let was_built = index.built();
             let len_bytes = body.len_bytes();
             let text = body.store_text();
-            let mut quit_hit = false;
-            index.sync(len_bytes, &mut |range, visit| {
-                if quit_hit || range.start >= range.end {
-                    return;
-                }
-                let aligned = align_byte_floor(text, range.start)..align_byte_ceil(text, range.end);
-                let res = for_each_text_chunk(text, aligned, Some(&stop), |chunk_start, bytes| {
-                    let s = range.start.saturating_sub(chunk_start).min(bytes.len());
-                    let e = range.end.saturating_sub(chunk_start).min(bytes.len());
-                    if s < e && !visit(&bytes[s..e]) {
-                        ChunkControl::Stop
-                    } else {
-                        ChunkControl::Continue
-                    }
-                });
-                if res == Err(ChunkVisitError::Quit) {
-                    quit_hit = true;
-                }
-            });
-            if quit_hit {
+            let mut failed = None;
+            index.sync(len_bytes, &mut *chunk_reader(text, Some(&stop), &mut failed));
+            if failed == Some(ChunkVisitError::Quit) {
                 index.mark_sync_interrupted(was_built, len_bytes);
                 drop(index);
                 self.vm.native_poll()?;
@@ -135,48 +142,16 @@ impl Leaf<'_> {
             (res, index.drain_unfontify(retain_written.then_some(written)))
         };
         for range in damage {
-            self.org_unfontify(buffer, range)?;
+            self.vm.drop_fontified(buffer, range)?;
         }
         Ok(result)
-    }
-
-    /// Drop JIT Lock's `'fontified` mark over a byte range outside the window
-    /// currently being fontified (cache invalidation: no edit hooks, no undo).
-    fn org_unfontify(&mut self, buffer: Value, range: Range<usize>) -> R<()> {
-        if range.is_empty() {
-            return Ok(());
-        }
-        let Some(key) = self.vm.property_key("fontified") else {
-            return Ok(());
-        };
-        let data::Object::Buffer(body) = self.object_mut(buffer)? else {
-            return Ok(());
-        };
-        let len = body.len_bytes();
-        let clamped = range.start.min(len)..range.end.min(len);
-        if clamped.start < clamped.end && body.prop_remove(clamped, &[store_key(key)]) {
-            body.state.record_change(false);
-            body.state.modification.keep_unmodified();
-            self.vm.display_state.version += 1;
-        }
-        Ok(())
     }
 
     /// Require a live multibyte current buffer with modification hooks inhibited
     /// and undo disabled (as established by `with-silent-modifications`).
     pub(super) fn org_silent_buffer(&mut self) -> R<Value> {
-        let buffer = self.current_buffer()?;
-        match self.vm.object_if(buffer) {
-            Some(data::Object::Buffer(b)) if b.state.live => {}
-            Some(data::Object::Buffer(_)) => return Err(Fault::Error("Selecting deleted buffer".into())),
-            _ => return Err(Fault::Error("romacs-org: multibyte buffer required".into())),
-        }
-        let inhibit = self.intern("inhibit-modification-hooks");
-        if self.variable_value(inhibit)?.is_none_or(|v| v == Value::NIL) || self.vm.keeps_undo(buffer)? {
-            return Err(Fault::Error(
-                "romacs-org--fontify-region requires `with-silent-modifications'".into(),
-            ));
-        }
+        let buffer = self.org_multibyte_buffer()?;
+        self.vm.require_silent(buffer, "romacs-org--fontify-region")?;
         Ok(buffer)
     }
 

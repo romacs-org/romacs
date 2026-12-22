@@ -184,29 +184,15 @@ impl Leaf<'_> {
             drop(index);
             let written = result.as_ref().map_or(0..0, |(_, written)| written.clone());
             if was_built {
-                cx.markdown_unfontify(buffer, damage.start..damage.end.min(written.start))?;
-                cx.markdown_unfontify(buffer, damage.start.max(written.end)..damage.end)?;
+                for chars in [damage.start..damage.end.min(written.start), damage.start.max(written.end)..damage.end] {
+                    if chars.is_empty() { continue; }
+                    let bytes = byte_range(cx.markdown_body(buffer)?, &chars)?;
+                    cx.vm.drop_fontified(buffer, bytes.start.0..bytes.end.0)?;
+                }
             }
             if result.is_err() { cx.native_poll()?; }
             result.map(|(value, _)| value)
         })
-    }
-
-    /// Drop JIT Lock's derived mark, including outside a narrowed view.
-    /// This is cache invalidation; it runs no edit hooks and records no undo.
-    fn markdown_unfontify(&mut self, buffer: Value, range: std::ops::Range<usize>) -> R<()> {
-        if range.is_empty() { return Ok(()); }
-        let Some(key) = self.vm.property_key("fontified") else { return Ok(()) };
-        let crate::data::Object::Buffer(body) = self.object_mut(buffer)? else { unreachable!() };
-        let begin = body.byte_of_char(CharOffset(range.start)).map_err(Fault::Error)?;
-        let end = body.byte_of_char(CharOffset(range.end)).map_err(Fault::Error)?;
-        if body.prop_remove(begin.0..end.0, &[store_key(key)]) {
-            // All windows sharing this text must reconsider its cached rows.
-            body.state.record_change(false);
-            body.state.modification.keep_unmodified();
-            self.vm.display_state.version += 1;
-        }
-        Ok(())
     }
 
     /// The top-level block of the current buffer, a Markdown document,
@@ -259,10 +245,7 @@ impl Leaf<'_> {
     /// modification hooks inhibited and its undo off, else an error.
     pub(super) fn markdown_silent_buffer(&mut self) -> R<Value> {
         let buffer = self.current_buffer()?;
-        let inhibit = self.intern("inhibit-modification-hooks");
-        if self.variable_value(inhibit)?.is_none_or(|v| v == Value::NIL) || self.vm.keeps_undo(buffer)? {
-            return Err(Fault::Error("romacs-markdown writes faces silently: call it inside `with-silent-modifications'".into()));
-        }
+        self.vm.require_silent(buffer, "romacs-markdown")?;
         Ok(buffer)
     }
 
