@@ -108,7 +108,8 @@ When OVERRIDE is `off', return nil (for `input-method-deactivate-hook')."
                     cw ch border buf 1 (romacs-input--read-max-lines state)
                     :min-columns (romacs-input--read-min-columns state)
                     :max-columns (romacs-input--read-max-columns state)
-                    :header-lines 1))
+                    :header-lines 1
+                    :window (romacs-input--measuring-window (romacs-input--read-frame state) win)))
              (cols (plist-get geom :columns))
              (lines (plist-get geom :lines))
              (hdr (plist-get geom :header))
@@ -430,7 +431,7 @@ buffer's method.  DEFAULT follows GNU `read-string' (nil, string, or list)."
                               (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
                               (frame-char-width root) (frame-char-height root)
                               romacs-input--padding "" 1 max-lines
-                              :min-columns min-columns :max-columns max-columns :header-lines 1)
+                              :min-columns min-columns :max-columns max-columns :header-lines 1 :window win)
                              :too-small)))))
       (if too-small
           (romacs-input--read-fallback prompt initial history default inherit-input-method input-method)

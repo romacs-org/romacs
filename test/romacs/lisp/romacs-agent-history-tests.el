@@ -1019,6 +1019,50 @@ harness, else nil."
           (should (= 1 (with-current-buffer chat
                          (how-many "before-account-move" (point-min) romacs-agent-log--end)))))))))
 
+;; Codex 0.179 reads the plain rollout when a home holds both forms,
+;; whichever is newer.
+(ert-deftest romacs-agent-codex-account-move-carries-a-compressed-rollout ()
+  "A move carries the rollout Codex compressed, over an older plain copy."
+  (let* ((root (make-temp-file "codex-move-" t))
+         (id "01a29917-5b51-74f2-9fa6-d75c9f583f2e")
+         (plain (format "sessions/2026/12/20/rollout-x-%s.jsonl" id))
+         (packed (concat plain ".zst"))
+         (from (expand-file-name "first" root))
+         (to (expand-file-name "second" root))
+         (session (romacs-agent--make :id "move" :harness 'codex :config-dir from :harness-session id)))
+    (unwind-protect
+        (progn
+          (pcase-dolist (`(,home ,file ,text) `((,from ,packed "new") (,to ,plain "old")))
+            (make-directory (file-name-directory (expand-file-name file home)) t)
+            (write-region text nil (expand-file-name file home) nil 'silent))
+          (cl-letf (((symbol-function 'romacs-agent--configured)
+                     (lambda (_) (list :harness 'codex :config-dir to :enabled t)))
+                    ((symbol-function 'romacs-agent--check-move) #'ignore)
+                    ((symbol-function 'romacs-agent--changed) #'ignore))
+            (romacs-agent--move-conversation session "second"))
+          (should (equal (romacs-agent--codex-conversation-files to session) (list packed)))
+          (cl-flet ((bytes (home)
+                      (with-temp-buffer
+                        (insert-file-contents-literally (expand-file-name packed home))
+                        (buffer-string))))
+            (should (equal (bytes to) (bytes from))))
+          ;; An account whose sessions are the other's has it already.
+          (let ((shared (expand-file-name "shared" root)))
+            (make-directory shared)
+            (make-symbolic-link (expand-file-name "sessions" from) (expand-file-name "sessions" shared))
+            (setf (romacs-agent-config-dir session) from)
+            (cl-letf (((symbol-function 'romacs-agent--configured)
+                       (lambda (_) (list :harness 'codex :config-dir shared :enabled t)))
+                      ((symbol-function 'romacs-agent--check-move) #'ignore)
+                      ((symbol-function 'romacs-agent--changed) #'ignore))
+              (romacs-agent--move-conversation session "shared"))
+            (should (equal (romacs-agent-config-dir session) shared))
+            (should (file-exists-p (expand-file-name packed from))))
+          ;; A home with both holds the conversation in the plain one.
+          (write-region "resumed" nil (expand-file-name plain to) nil 'silent)
+          (should (equal (romacs-agent--codex-conversation-files to session) (list plain))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-history-stored-chat-keeps-turn-actions-and-denials ()
   ;; SP-04: stored paged chats preserve turn request ids (for rollback at point
   ;; and turn diff) and user denial reasons across pages via exact romacs.jsonl

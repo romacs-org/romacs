@@ -47,6 +47,13 @@
 its folder under `sessions'."
   (file-expand-wildcards (expand-file-name (format "sessions/%s/rollout-*-%s.jsonl" (or day "*/*/*") id) dir)))
 
+(defun romacs-agent-codex-history--files (dir id)
+  "The files under DIR that hold thread ID's rollout, as Codex reads it:
+the .jsonl.zst it made of one it had not written for a while only when
+no plain one is there."
+  (or (romacs-agent-codex-history--rollouts dir id)
+      (file-expand-wildcards (expand-file-name (format "sessions/*/*/*/rollout-*-%s.jsonl.zst" id) dir))))
+
 (defun romacs-agent-codex-history--day (id)
   "The folder of the day thread ID, a version 7 UUID, was made; else nil."
   (when (string-match "\\`\\([[:xdigit:]]\\{8\\}\\)-\\([[:xdigit:]]\\{4\\}\\)-7" id)

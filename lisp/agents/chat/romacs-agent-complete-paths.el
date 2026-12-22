@@ -9,6 +9,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'romacs-agent-core)
 (require 'seq)
 (require 'subr-x)
@@ -101,18 +102,41 @@
                   (push (list text "open file") files))))))))
     (nconc (and region (list region)) (nreverse modified) (nreverse files) (nreverse others))))
 
+(defun romacs-agent-complete-paths--literal (query table)
+  "The entries of TABLE that contain QUERY, in either case."
+  (let ((completion-ignore-case t)
+        (completion-regexp-list (list (regexp-quote query))))
+    (all-completions "" table)))
+
 (defun romacs-agent-complete-paths--matches (query table)
   "Find literal or abbreviated QUERY matches in TABLE."
   (if (string-empty-p query) table
-    (let ((completion-ignore-case t)
-          (completion-regexp-list (list (regexp-quote query))))
-      (or (all-completions "" table)
-          (romacs-agent-complete-flex query table)))))
+    (or (romacs-agent-complete-paths--literal query table)
+        (romacs-agent-complete-flex query table))))
+
+(defvar romacs-agent-complete-paths--last nil
+  "The last search of an index, (FILES QUERY LITERAL . MATCHES): its
+matches, containing QUERY when LITERAL, else abbreviated by it.")
+
+(defun romacs-agent-complete-paths--narrow (query files)
+  "As `romacs-agent-complete-paths--matches' of QUERY in the index FILES.
+What matches a longer query matched the one it goes on from: each key
+reads the last one's matches, not the index."
+  (if (string-empty-p query) files
+    (pcase-let* ((`(,index ,before ,literal . ,matches) romacs-agent-complete-paths--last)
+                 (on (and (eq index files) before (string-prefix-p before query)
+                          ;; What it escaped is another query's.
+                          (not (string-suffix-p "\\" before))))
+                 (found (unless (and on (not literal))
+                          (romacs-agent-complete-paths--literal query (if on matches files)))))
+      (cdddr (setq romacs-agent-complete-paths--last
+                   (cl-list* files query (and found t)
+                             (or found (romacs-agent-complete-flex query (if (and on (not literal)) matches files)))))))))
 
 (defun romacs-agent-complete-paths--top (name files)
   "Keep the exact NAME even beyond the first 80 matching FILES."
   (let* ((query (if (equal name "./region") "region" name))
-         (matches (romacs-agent-complete-paths--matches query files))
+         (matches (romacs-agent-complete-paths--narrow query files))
          (matches (if (string-suffix-p "/" query) (remove query matches) matches)))
     (seq-take (if (and (not (string-empty-p query)) (member query matches))
                   (cons query (remove query matches))
