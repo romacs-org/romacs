@@ -719,6 +719,98 @@ and `fake-toasts'."
           (should (save-excursion (goto-char (point-max)) (search-backward spool nil t))))
         (should (file-readable-p spool))))))
 
+(defun romacs-mail-tests--filter-status (thread)
+  "What the filter prompt of the tree of THREAD would show."
+  (with-temp-buffer
+    (let ((mb (current-buffer)))
+      (with-current-buffer (romacs-mail-tree--find-buffer thread)
+        (let ((romacs-mail-tree--reader mb)) (romacs-mail-tree--tell-reader)))
+      (string-trim (substring-no-properties
+                    (overlay-get romacs-mail-find--status 'before-string))))))
+
+;; A failed filter is not one without matches, nor one still asked.
+(ert-deftest romacs-mail-tree-failed-filter-says-so-and-is-asked-again ()
+  (let* ((romacs-mail-tests--capabilities
+          (vconcat romacs-mail-tests--capabilities ["tree" "filter"]))
+         (rows (romacs-mail-tests--tree-rows))
+         (all (length rows))
+         (fail t) (asked 0))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (pcase method
+            ("tree" (romacs-agent-rpc-result id (romacs-agent-rpc-object "rows" (vconcat rows))))
+            ("filter"
+             (setq asked (1+ asked))
+             (if fail (romacs-agent-rpc-error id -32000 "db" "disk I/O error")
+               (romacs-agent-rpc-result id (romacs-agent-rpc-object "matches" []))))
+            (_ (romacs-mail-tests--default-handler method params id))))
+      (save-window-excursion
+        (romacs-mail-connect)
+        (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
+        (romacs-mail-tree 7)
+        (should (romacs-mail-tests--wait (lambda () (= (length romacs-mail-tree--visible) all))))
+        (romacs-mail-tree-filter "nowhere")
+        (should (romacs-mail-tests--wait #'romacs-mail-tree--filter-failed-p))
+        (should (equal (car fake-toasts) '("Filter failed: disk I/O error" . error)))
+        (should (equal (romacs-mail-tests--filter-status 7) "failed"))
+        (should (string-match-p "nowhere failed" (romacs-mail-tree--header-filter)))
+        (should (= (length romacs-mail-tree--visible) all))
+        ;; Rows fetched again change none of that.
+        (romacs-mail-tree--redisplay 'keep)
+        (should (= (length romacs-mail-tree--visible) all))
+        ;; The same words ask again, and an answer of none is one.
+        (setq fail nil)
+        (romacs-mail-tree-filter "nowhere")
+        (should (equal (romacs-mail-tests--filter-status 7) "..."))
+        (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
+        (should (= asked 2))
+        (should (= (length romacs-mail-tree--visible) 0))
+        (should (string-match-p "0 matches\\|no match" (downcase (romacs-mail-tests--filter-status 7))))))))
+
+(ert-deftest romacs-mail-search-asks-again-why-threads-matched-after-an-error ()
+  (let ((romacs-mail-tests--capabilities (vconcat romacs-mail-tests--capabilities ["hits"]))
+        (fail t) (asked 0))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (equal method "hits")
+              (progn (setq asked (1+ asked))
+                     (if fail (romacs-agent-rpc-error id -32000 "db" "disk I/O error")
+                       (romacs-agent-rpc-result id (romacs-agent-rpc-object "hits" []))))
+            (romacs-mail-tests--default-handler method params id)))
+      (romacs-mail-connect)
+      (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
+      (with-temp-buffer
+        (setq romacs-mail-search--terms '("word") romacs-mail-search--query "word"
+              romacs-mail-search--hits (make-hash-table :test #'eql))
+        (let ((buf (current-buffer)) (hits romacs-mail-search--hits) (rows [[1]]))
+          (romacs-mail-search--want-hits buf rows)
+          (romacs-mail-search--want-hits buf rows)
+          (should (romacs-mail-tests--wait (lambda () (null (gethash 1 hits)))))
+          (should (= asked 1))
+          (setq fail nil)
+          (romacs-mail-search--want-hits buf rows)
+          (should (romacs-mail-tests--wait (lambda () (eq (gethash 1 hits) 'none))))
+          (romacs-mail-search--want-hits buf rows)
+          (should (= asked 2)))))))
+
+(ert-deftest romacs-mail-show-refits-its-own-windows-alone ()
+  (should-not (seq-some (lambda (f) (and (symbolp f) (string-prefix-p "romacs-mail" (symbol-name f))))
+                        (default-value 'window-size-change-functions)))
+  (let ((drawn 0) (width 80))
+    (cl-letf (((symbol-function 'romacs-mail-show--render)
+               (lambda (&rest _) (setq drawn (1+ drawn) romacs-mail-show--last-width width)))
+              ((symbol-function 'romacs-mail-show--window-width) (lambda () width)))
+      (save-window-excursion
+        (with-temp-buffer
+          (romacs-mail-show-mode)
+          (setq romacs-mail-show--messages (list (make-hash-table)) romacs-mail-show--last-width 80)
+          (set-window-buffer nil (current-buffer))
+          (run-hook-with-args 'window-size-change-functions (selected-window))
+          (should (= drawn 0))
+          (setq width 60)
+          (dotimes (_ 2) (run-hook-with-args 'window-size-change-functions (selected-window)))
+          (should (= drawn 1)))))))
+
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."
   (let ((search-calls nil))
