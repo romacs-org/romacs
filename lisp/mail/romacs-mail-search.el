@@ -322,14 +322,16 @@ those not asked yet; draw them again when it answers."
   "The ids of the rows whose date reads otherwise by now than when drawn.
 The newest are first: past the ages, a week back, the dates stay."
   (save-excursion
-    (goto-char (point-min))
-    (cl-loop for row = (romacs-list-row) while row
-             for cells = (plist-get row :cells)
-             for newest = (plist-get (aref cells 6) :newest)
-             for aged = (not (equal (aref cells 2) (romacs-mail-compact-date newest)))
-             while (or aged (not newest) (< (- (float-time) newest) (* 7 86400)))
-             when aged collect (plist-get row :id)
-             do (forward-line 1))))
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (cl-loop for row = (and (not (eobp)) (romacs-list-row)) while row
+               for cells = (plist-get row :cells)
+               for newest = (plist-get (aref cells 6) :newest)
+               for aged = (not (equal (aref cells 2) (romacs-mail-compact-date newest)))
+               while (or aged (not newest) (< (- (float-time) newest) (* 7 86400)))
+               when aged collect (plist-get row :id)
+               do (forward-line 1)))))
 
 (defun romacs-mail-search--apply-reply (result)
   "Show SQL search RESULT (`from', `where', `args') in the current buffer.

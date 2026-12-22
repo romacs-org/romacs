@@ -1092,6 +1092,11 @@ and `fake-toasts'."
                 (romacs-mail-search-refresh)
                 (romacs-list-rows--freshen t)
                 (should-not made)
+                ;; Narrowed to end where a row starts, all rows are still looked at.
+                (narrow-to-region (point-min) (pos-bol 2))
+                (should-not (romacs-mail-search--aged))
+                (should (= (count-lines (point-min) (point-max)) 1))
+                (widen)
                 (cl-incf now 90)
                 (romacs-mail-search-refresh)
                 (romacs-list-rows--freshen t)
