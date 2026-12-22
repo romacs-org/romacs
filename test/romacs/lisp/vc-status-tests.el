@@ -1015,6 +1015,33 @@ that holds the git whose command line has the word `hold' names, until
       (should (equal (refreshed) '(("dirty" clean 0 0))))
       (should (equal (hash-table-keys vc-status-worktrees--probes) (list dirty))))))
 
+(ert-deftest vc-status-kept-answers-hide-no-changed-worktree ()
+  "Worktrees known to be changed take no other's turn to be asked."
+  (vc-status-tests--with-repo
+    (let ((vc-status-worktree-limit 3) (vc-review-owner-functions nil) (status nil))
+      (cl-flet ((add (name time)
+                  (let ((process-environment (cons (format "GIT_COMMITTER_DATE=%d +0000" time) process-environment)))
+                    (vc-status-tests--git root "commit" "-q" "--allow-empty" "-m" name))
+                  (vc-status-tests--git root "worktree" "add" "-q" "-b" name (expand-file-name name scratch)))
+                (change (name) (vc-status-tests--write (expand-file-name name scratch) "b.txt" "changed\n"))
+                (shown ()
+                  (with-current-buffer status
+                    (vc-status-refresh)
+                    (vc-status-tests--settle)
+                    (mapcar #'car (vc-status-tests--worktree-rows)))))
+        (add "w1" 1700000001) (add "w2" 1700000002)
+        (change "w1") (change "w2")
+        (setq status (vc-status-tests--open root))
+        (should (equal (shown) '("w2" "w1")))
+        ;; Newer ones come, not the newest of them changed.
+        (add "w3" 1700000003) (add "w4" 1700000004)
+        (should (equal (shown) '("w2" "w1")))
+        (change "w3")
+        (should (equal (shown) '("w3" "w2" "w1")))
+        ;; As many changed as fit: a newer one still gets in.
+        (change "w4")
+        (should (equal (shown) '("w4" "w3" "w2")))))))
+
 (ert-deftest vc-status-refresh-replaces-detached-counts ()
   "A detached worktree's counts go once git cannot count, or it has a branch."
   (vc-status-tests--with-worktrees

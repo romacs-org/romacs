@@ -86,7 +86,9 @@ standing until the next one replaces it.")
   "Select and order WORKTREES for display in CURRENT-ROOT against TRUNK.
 OWNERS maps worktree paths to agent titles; PROBES maps paths to dirty
 and count state; MARKS holds reviewed counts; LIMIT caps non-agent rows.
-Return (:shown :probe :more :total :active :agents :trunk)."
+Return (:shown :probe :more :total :active :agents :trunk): :probe are
+the rows to ask, those shown and the ones the listing alone puts first.
+A state kept in PROBES takes no other worktree's turn to be asked."
   (let* ((linked (seq-remove (lambda (w)
                                (or (plist-get w :main)
                                    (plist-get w :prunable)
@@ -94,20 +96,16 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                              worktrees))
          (rows (mapcar (lambda (w) (vc-status-worktrees--decorate w owners probes marks)) linked))
          (owned (vc-status-worktrees--newest (seq-filter (lambda (r) (plist-get r :owner)) rows)))
-         (rest (seq-remove (lambda (r) (plist-get r :owner)) rows))
-         (active (vc-status-worktrees--newest
-                  (seq-filter (lambda (r)
-                                (or (memq (plist-get r :dirty) '(modified untracked))
-                                    (> (or (plist-get r :ahead) 0) 0)))
-                              rest)))
-         (settled (vc-status-worktrees--newest (seq-remove (lambda (r) (memq r active)) rest)))
-         (shown (cond ((or owned active)
-                       (append owned (seq-take active (max 0 (- limit (length owned))))))
-                      (t (seq-take settled (min 4 limit)))))
-         (probe-extra (seq-take (seq-remove (lambda (r) (memq r shown)) settled)
-                                (max 0 (- limit (length shown)))))
+         (rest (vc-status-worktrees--newest (seq-remove (lambda (r) (plist-get r :owner)) rows)))
+         (room (max 0 (- limit (length owned))))
+         (active (seq-remove (lambda (r) (plist-get r :settled)) rest))
+         (shown (if (or owned active)
+                    (append owned (seq-take active room))
+                  (seq-take rest (min 4 limit))))
+         (ahead (lambda (r) (and (plist-get r :branch) (> (or (plist-get r :ahead) 0) 0))))
+         (first (seq-take (append (seq-filter ahead rest) (seq-remove ahead rest)) room))
          (total (length rows)))
-    (list :shown shown :probe (append shown probe-extra)
+    (list :shown shown :probe (append shown (seq-remove (lambda (r) (memq r shown)) first))
           :more (max 0 (- total (length shown)))
           :total total :active (+ (length owned) (length active))
           :agents (length owned) :trunk trunk)))
