@@ -96,6 +96,27 @@ pub fn trim() {
     drop(locked);
 }
 
+/// Give back again the free runs the adopted image marks released, holes in
+/// its file, after its pages were all made the process's own
+/// (`restore::own_image`): how many bytes. Those runs stay free, as the
+/// image hands nothing out, and the lock is taken for one bin at a time.
+pub(super) fn discard_released() -> usize {
+    let mut given = 0;
+    for bin in 0..BINS {
+        let mut locked = Locked::take();
+        let Some(heap) = locked.heap(&IMAGE_ARENA) else { return given };
+        let mut at = heap.runs[bin];
+        while at != 0 {
+            let run = heap.run(at);
+            if run.released && run.pages > 1 {
+                given += release(heap.words(), at + PAGE, (run.pages - 1) * PAGE);
+            }
+            at = run.next;
+        }
+    }
+    given
+}
+
 /// Give back what the process's first arena holds free, after a VM drops
 /// (`gc_mark::ArenaSettle`): the whole pages its free small blocks span,
 /// the uncarved rest of its slabs, and its free runs shorter than
