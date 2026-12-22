@@ -391,21 +391,24 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should-not (romacs-agent-board--reading-p))))
 
 (ert-deftest romacs-agent-board-store-a-draw-that-waited-shows-the-view-as-it-is ()
-  "A draw waits for the turn that holds the board, which goes on filtering."
-  (romacs-agent-board-store-tests--with
-    (romacs-agent-board--show)
-    (let ((render (symbol-function 'romacs-list-render)) (held t))
-      (cl-letf (((symbol-function 'romacs-list-render)
-                 (lambda (&rest args)
-                   (when held
-                     (setq held nil romacs-agent-board--words '("live" "1"))
-                     (romacs-agent-board--redraw))
-                   (apply render args))))
-        (setq romacs-agent-board--words '("live"))
-        (romacs-agent-board--redraw)))
-    (should (string-search "/ live 1" header-line-format))
-    (should (equal (romacs-agent-board-store-tests--ids) '("live1")))
-    (should (= romacs-agent-board--finished-count 1))))
+  "A draw waits for the turn that holds the board, which goes on filtering:
+over a listing of each view's own, or one for every view as a remote's is."
+  (dolist (scoped '(t nil))
+    (romacs-agent-board-store-tests--with
+      (romacs-agent-board--show)
+      (let ((render (symbol-function 'romacs-list-render)) (scope (symbol-function 'romacs-agent-board--scope)) (held t))
+        (cl-letf (((symbol-function 'romacs-agent-board--scope) (lambda (source) (and scoped (funcall scope source))))
+                  ((symbol-function 'romacs-list-render)
+                   (lambda (&rest args)
+                     (when held
+                       (setq held nil romacs-agent-board--words '("live" "1"))
+                       (romacs-agent-board--redraw))
+                     (apply render args))))
+          (setq romacs-agent-board--words '("live"))
+          (romacs-agent-board--redraw)))
+      (should (string-search "/ live 1" header-line-format))
+      (should (equal (romacs-agent-board-store-tests--ids) '("live1")))
+      (should (= romacs-agent-board--finished-count 1)))))
 
 (ert-deftest romacs-agent-board-store-batch-reads-before-paint ()
   (romacs-agent-board-store-tests--with

@@ -462,9 +462,10 @@ On REFRESH keep unchanged rows of the same source and layout."
   (with-current-buffer buffer
     (let* ((source romacs-agent-board-source)
            (listing (romacs-agent-board--listing source))
+           (view (romacs-agent-board--view))
            (rows (romacs-agent-board--with-hues
                   (romacs-agent-board--in-order
-                   (romacs-agent-board--listing-rows listing (romacs-agent-board--view))
+                   (romacs-agent-board--listing-rows listing view)
                    (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project))))
            (width (or columns (romacs-list-columns buffer)))
            (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
@@ -478,7 +479,7 @@ On REFRESH keep unchanged rows of the same source and layout."
       (romacs-list-render buffer rows width reuse)
       ;; Another turn may have held the board, a filter being typed, and the
       ;; draw have waited for it: these ROWS are then of the view before.
-      (if (not (eq listing (cddr romacs-agent-board--listing)))
+      (if (not (and (eq listing (cddr romacs-agent-board--listing)) (equal view (romacs-agent-board--view))))
           (romacs-agent-board--render buffer columns)
         (romacs-agent-board--show-news rows)
         (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
