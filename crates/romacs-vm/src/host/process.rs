@@ -99,9 +99,6 @@ pub fn uid() -> u32 {
 /// never outlives the session.
 // HOST(escape): sets the kernel's death signal and may exit: a process attribute the host keeps
 pub fn die_with_parent(parent: u32) {
-    #[cfg(target_os = "linux")]
-    let armed = super::platform::parent_death_signal(rustix::process::Signal::TERM).map_err(io::Error::from);
-    #[cfg(target_os = "macos")]
     let armed = watch_parent(parent.cast_signed());
     if let Err(why) = bound_to(parent, armed, std::os::unix::process::parent_id()) {
         eprintln!("romacs: {why}");
@@ -116,15 +113,25 @@ fn bound_to(parent: u32, armed: io::Result<()>, now: u32) -> Result<(), String> 
     if now == parent { Ok(()) } else { Err(format!("the parent process {parent} is gone")) }
 }
 
-/// Send this process SIGTERM once PARENT ends, which macOS has no signal
-/// for: a thread waits for it. The caller checks after this that PARENT is
-/// still its parent.
+/// Have SIGTERM sent to this process once its parent ends: the kernel's
+/// death signal, which follows the thread that started this process. The
+/// caller checks after this that PARENT is still its parent, and decides
+/// what a failure means.
+///
+/// # Errors
+/// The `prctl` error.
+#[cfg(target_os = "linux")]
+pub(super) fn watch_parent(_parent: i32) -> io::Result<()> {
+    super::platform::parent_death_signal(rustix::process::Signal::TERM).map_err(os)
+}
+
+/// Linux's twin, where macOS has no death signal: a thread waits for PARENT,
+/// the process itself, to end.
 ///
 /// # Errors
 /// PARENT cannot be watched, or the thread cannot start.
-// HOST(escape): the thread signals this process, which may end it
 #[cfg(target_os = "macos")]
-pub(crate) fn watch_parent(parent: i32) -> io::Result<()> {
+pub(super) fn watch_parent(parent: i32) -> io::Result<()> {
     when_ended(pidfd_open(parent), || { let _ = kill(pid().cast_signed(), libc::SIGTERM); })
 }
 

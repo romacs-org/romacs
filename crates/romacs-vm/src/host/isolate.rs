@@ -239,8 +239,8 @@ pub(crate) fn passable_pidfd(pid: i32) -> Option<OwnedFd> {
     if cfg!(target_os = "linux") { super::pidfd_open(pid) } else { None }
 }
 
-/// Have SIGTERM sent to this process once PARENT ends: by the kernel's
-/// death signal, or on macOS by a thread that watches PARENT. False when
+/// Have SIGTERM sent to this process once PARENT ends, as a compile process
+/// has (`process::watch_parent`), for a caller that can refuse. False when
 /// PARENT is not, or by now no longer is, this process's parent, as in a
 /// world build, which has none.
 ///
@@ -249,10 +249,8 @@ pub(crate) fn passable_pidfd(pid: i32) -> Option<OwnedFd> {
 // HOST(escape): sets the kernel's death signal, or starts the thread that signals this process
 pub(crate) fn end_with_parent(parent: i32) -> io::Result<bool> {
     if parent_pid() != parent { return Ok(false); }
-    #[cfg(target_os = "linux")]
-    set_parent_death_signal(libc::SIGTERM)?;
-    #[cfg(target_os = "macos")]
-    super::watch_parent(parent)?;
+    gate(|| "pdeathsig".into())?;
+    super::process::watch_parent(parent)?;
     // It may have ended before the watch began.
     Ok(parent_pid() == parent)
 }

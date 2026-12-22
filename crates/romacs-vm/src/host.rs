@@ -104,7 +104,7 @@ pub use quit_wake::{QuitWake, forget_quit_wake, made_quit_wake, quit_wake};
 
 pub(crate) use process::message_writer;
 #[cfg(target_os = "macos")]
-pub(crate) use process::{descriptor_limit, watch_parent};
+pub(crate) use process::descriptor_limit;
 pub use process::{
     Priority, Processors, account_names, allocate_pty, catch_termination_signals, child, close_standard_stream, command,
     command_line_max, current_dir, current_exe, daemon, die_with_parent, egid, emergency_writer, error_text, euid, event_line, eventfd, foreign, gid,
