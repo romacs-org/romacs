@@ -324,6 +324,17 @@ class QuickTools(unittest.TestCase):
             'tools/tests/test_module_ert.py'])
 
 
+class Native(unittest.TestCase):
+    def test_what_a_mac_compiles_differently_is_native(self):
+        for name in ('crates/romacs-vm/src/host/darwin.rs', 'crates/romacs-browser/src/bin/romacs-browser/application.m',
+                     'crates/romacs-vm/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'tools/check-macos'):
+            with self.subTest(name=name):
+                self.assertRegex(name, impact.NATIVE)
+        for name in ('lisp/browser/romacs-browser.el', 'README.md', 'tools/dev-check', 'crates/romacs-vm/AGENTS.md'):
+            with self.subTest(name=name):
+                self.assertNotRegex(name, impact.NATIVE)
+
+
 class Select(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

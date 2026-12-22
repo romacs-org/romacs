@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""tools/check-macos: what it fetches, and what it asks of Cargo."""
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+LOADER = importlib.machinery.SourceFileLoader('check_macos', str(ROOT / 'tools/check-macos'))
+check = importlib.util.module_from_spec(importlib.util.spec_from_loader('check_macos', LOADER))
+LOADER.exec_module(check)
+
+
+def release(version):
+    """The bytes of a release archive of VERSION holding one library."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w:xz') as tar:
+        name = f'rust-std-{version}-{check.TARGET}/rust-std-{check.TARGET}/lib/rustlib/{check.TARGET}/lib/libstd-1.rlib'
+        info = tarfile.TarInfo(name)
+        info.size = 3
+        tar.addfile(info, io.BytesIO(b'std'))
+    return data.getvalue()
+
+
+class StandardLibrary(unittest.TestCase):
+    def test_the_pinned_toolchain_has_its_digest(self):
+        self.assertIn(check.pinned_version((ROOT / 'rust-toolchain.toml').read_text()), check.STD_SHA256)
+
+    def test_it_is_fetched_once(self):
+        with tempfile.TemporaryDirectory() as scratch, patch.dict(check.STD_SHA256, {'9.9.9': 'd'}):
+            asked = []
+            fetch = lambda version, digest: asked.append((version, digest)) or release(version)
+            homes = [check.standard_library('9.9.9', Path(scratch) / 'cache', fetch) for _ in range(2)]
+            self.assertEqual(asked, [('9.9.9', 'd')])
+            self.assertEqual(homes[0], homes[1])
+            self.assertEqual((homes[0] / f'lib/rustlib/{check.TARGET}/lib/libstd-1.rlib').read_bytes(), b'std')
+            self.assertEqual([path.name for path in homes[0].parent.iterdir()], [homes[0].name])
+
+    def test_an_unpinned_or_altered_one_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            with self.assertRaisesRegex(check.Unavailable, 'STD_SHA256'):
+                check.standard_library('0.0.0', Path(scratch), None)
+        data = release('9.9.9')
+        with patch.object(check.urllib.request, 'urlopen', side_effect=lambda *args, **kwargs: io.BytesIO(data)):
+            self.assertEqual(check.archive('9.9.9', hashlib.sha256(data).hexdigest()), data)
+            with self.assertRaisesRegex(check.Unavailable, 'not the pinned'):
+                check.archive('9.9.9', '0' * 64)
+
+
+class Cargo(unittest.TestCase):
+    def test_it_checks_the_tests_of_each_package_for_the_mac(self):
+        command = check.command(['romacs-browser', 'romacs-vm-gui'])
+        self.assertEqual(command[:6], ['cargo', 'check', '--locked', '--all-targets', '--target', check.TARGET])
+        self.assertEqual(command[-4:], ['-p', 'romacs-browser', '-p', 'romacs-vm-gui'])
+
+    def test_only_a_fetched_library_changes_the_flags(self):
+        flags = 'CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS'
+        self.assertNotIn(flags, check.environment({}, None, Path('/cc'), Path('/t')))
+        env = check.environment({'HOME': '/h'}, Path('/std'), Path('/cc'), Path('/t'))
+        self.assertEqual((env['HOME'], env[flags]), ('/h', f'-L /std/lib/rustlib/{check.TARGET}/lib'))
+
+
+if __name__ == '__main__':
+    unittest.main()
