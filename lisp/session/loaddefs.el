@@ -14659,16 +14659,6 @@ Optional arg BUFFER is ignored (for use in `format-alist').
 (register-definition-prefixes "iso8601" '("iso8601-"))
 
 
-;;; Generated autoloads from ../international/ja-dic-cnv.el
-
-(register-definition-prefixes "ja-dic-cnv" '("batch-skkdic-convert" "ja-dic-filename" "skkdic-"))
-
-
-;;; Generated autoloads from ../international/ja-dic-utl.el
-
-(register-definition-prefixes "ja-dic-utl" '("skkdic-"))
-
-
 ;;; Generated autoloads from ../international/locales/japan-util.el
 
 (autoload 'setup-japanese-environment-internal "japan-util")
@@ -14849,26 +14839,6 @@ the context of text formatting.
 
 (fn LINEBEG)")
 (register-definition-prefixes "kinsoku" '("kinsoku-"))
-
-
-;;; Generated autoloads from ../international/kkc.el
-
-(defvar kkc-after-update-conversion-functions nil
-"Functions to run after a conversion is selected in `japanese' input method.
-With this input method, a user can select a proper conversion from
-candidate list.  Each time he changes the selection, functions in this
-list are called with two arguments; starting and ending buffer
-positions that contains the current selection.")
-(autoload 'kkc-region "kkc"
-"Convert Kana string in the current region to Kanji-Kana mixed string.
-Users can select a desirable conversion interactively.
-When called from a program, expects two arguments,
-positions FROM and TO (integers or markers) specifying the target region.
-When it returns, the point is at the tail of the selected conversion,
-and the return value is the length of the conversion.
-
-(fn FROM TO)" t)
-(register-definition-prefixes "kkc" '("kkc-"))
 
 
 ;;; Generated autoloads from ../keys/kmacro.el
