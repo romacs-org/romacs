@@ -36,7 +36,8 @@ Romacs answers it by its policy, which draws that answer and who gave it.
 Live, in a chat no window shows, the echo area says so too."
   (unless (romacs-agent-log-source-answers-p romacs-agent-log--source session event)
     (romacs-agent-log--ask-block event)
-    (when (and (romacs-agent--live-p session) (not (get-buffer-window (current-buffer) 'visible)))
+    (when (and (romacs-agent--live-p session) (not romacs-agent-log--page-of)
+               (not (romacs-agent-log--window 'visible)))
       (message "%s %s waits on you: %s"
                (propertize (romacs-agent-glyph 'asks) 'face 'romacs-agent-log-ask) (romacs-agent-title session)
                (substitute-command-keys "\\[romacs-agents] shows it")))))

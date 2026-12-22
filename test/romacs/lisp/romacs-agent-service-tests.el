@@ -2430,7 +2430,7 @@ connected the way a machine is, and the one the board shows."
             (write-region (concat turn1 turn2) nil log-file nil 'silent))
           (romacs-agent--load dir)
           (let ((session (romacs-agent-get id))
-                (snap (list :meta (romacs-mcp--object "seq" 506 "state" "running"
+                (snap (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501 "state" "running"
                                                       "logPath" log-file "logEnd" (string-bytes turn1))
                             :records ring-records)))
             (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
@@ -2462,6 +2462,16 @@ connected the way a machine is, and the one the board shows."
       (romacs-agent-service-stop)
       (when (cdr romacs-agent-store--db) (ignore-errors (sqlite-close (cdr romacs-agent-store--db))))
       (delete-directory root t))))
+
+;; A history read answers at once or once its replay is done.
+(defun romacs-agent-service-tests--read (&rest args)
+  "The reply `romacs-agent-service-history-read' of ARGS gives."
+  (let ((reply (apply #'romacs-agent-service-history-read args)) (deadline (+ (float-time) 10)))
+    (if (not (functionp reply)) reply
+      (let ((answer nil))
+        (funcall reply (lambda (given) (setq answer given)))
+        (while (and (not answer) (< (float-time) deadline)) (accept-process-output nil 0.01))
+        answer))))
 
 (ert-deftest romacs-agent-service-history-bounds-ring-queries-and-skips-empty-polls ()
   ;; Empty delta polls and over-cap deltas never fetch the host ring; earlier
@@ -2514,23 +2524,23 @@ connected the way a machine is, and the one the board shows."
                                                          "logPath" log-file "logEnd" (string-bytes turn1))
                                :records ring-records))))))
             ;; 1. Empty poll makes zero ring fetches and does not reset.
-            (let ((empty (romacs-agent-service-history-read nil ops session 506 506 3 20000)))
+            (let ((empty (romacs-agent-service-tests--read nil ops session 506 506 3 20000)))
               (should-not queries)
               (should (eq (gethash "reset" empty) :false))
               (should (equal (gethash "units" empty) [])))
             ;; 2. Over-cap delta resets before fetching.
             (let ((romacs-agent-service--catch-up 5))
-              (let ((over (romacs-agent-service-history-read nil ops session 506 490 3 20000)))
+              (let ((over (romacs-agent-service-tests--read nil ops session 506 490 3 20000)))
                 (should-not queries)
                 (should (eq (gethash "reset" over) t))))
             ;; 3. Earlier transcript page requests :meta-only t and never replays ring records.
             (let* ((upto (- (string-bytes turn1) romacs-agent-service--transcript-zero 1))
-                   (earlier (romacs-agent-service-history-read nil ops session upto nil 3 20000)))
+                   (earlier (romacs-agent-service-tests--read nil ops session upto nil 3 20000)))
               (should (equal (car queries) '(:meta-only t)))
               (should (eq (gethash "reset" earlier) :false))
               (should (> (length (gethash "units" earlier)) 0)))
             ;; 4. Bounded delta right before whole assistant message deduplicates streamed text.
-            (let* ((delta (romacs-agent-service-history-read nil ops session 506 504 3 20000))
+            (let* ((delta (romacs-agent-service-tests--read nil ops session 506 504 3 20000))
                    (units (append (gethash "units" delta) nil))
                    (joined (mapconcat (lambda (u) (json-serialize (gethash "events" u))) units "\n")))
               (should (equal (car queries) '(:after 504 :upto 506)))
@@ -2539,7 +2549,7 @@ connected the way a machine is, and the one the board shows."
               (should-not (string-search "answer 2" (json-serialize (gethash "events" (car units)))))
               (should (string-search "done" joined)))
             ;; 5. Gap with empty records resets via meta firstSeq.
-            (let ((gap (romacs-agent-service-history-read nil ops session 506 400 3 20000)))
+            (let ((gap (romacs-agent-service-tests--read nil ops session 506 400 3 20000)))
               (should (equal (car queries) '(:after 400 :upto 506)))
               (should (eq (gethash "reset" gap) t)))))
       (delete-directory root t))))
@@ -2577,44 +2587,49 @@ connected the way a machine is, and the one the board shows."
          (r22 (funcall mk 23 "out" (romacs-mcp--object "method" "item/completed" "params" (romacs-mcp--object "item" (romacs-mcp--object "id" "am1" "type" "agentMessage" "text" "final reply")))))
          (r23 (funcall mk 24 "out" (romacs-mcp--object "method" "turn/completed" "params" (romacs-mcp--object "turn" (romacs-mcp--object "id" "t1" "status" "completed")))))
          (full (list r10 r11 r12 r13 r13b r14 r15 r16 r17 r18 r19 r20 r21 r22 r23))
-         (encode-units (lambda (units)
-                         (mapcar (lambda (u) (cons (car u) (json-serialize (cdr u)))) units))))
+         (replayed (lambda (records after upto)
+                     (let ((left records) (units nil) (done nil) (deadline (+ (float-time) 10)))
+                       (romacs-agent-service-history--replay-with
+                        nil ops session (list :next (lambda () (pop left)) :close #'ignore) 0 upto after
+                        (lambda (sent _) (setq units sent done t)) #'error)
+                       (while (and (not done) (< (float-time) deadline)) (accept-process-output nil 0.01))
+                       (mapcar (lambda (u) (cons (car u) (json-serialize (cdr u)))) units)))))
     (unwind-protect
         (progn
           ;; Multipart reasoning part transition at 14: single prior nonempty delta anchor (13) preserves `\n\n'.
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 13 14)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r11 r12 r13 r13b) 13 14))))
+          (let ((want (funcall replayed full 13 14))
+                (got (funcall replayed (list r11 r12 r13 r13b) 13 14)))
             (should (equal got want))
             (should (string-search "\\n\\nbeta" (cdar got))))
           ;; Reasoning completion at 15: delta with anchors (11, 12, 13, 14, 15) must not duplicate "alpha" or "beta".
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 14 15)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r11 r12 r13 r13b r14) 14 15))))
+          (let ((want (funcall replayed full 14 15))
+                (got (funcall replayed (list r11 r12 r13 r13b r14) 14 15)))
             (should (equal got want))
             (should-not (string-search "alpha" (or (cdar got) "")))
             (should-not (string-search "beta" (or (cdar got) ""))))
           ;; Resolved approval via `in' at 17: delta with anchors (11, 16, 17) emits `answered'.
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 16 17)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r11 r15 r16) 16 17))))
+          (let ((want (funcall replayed full 16 17))
+                (got (funcall replayed (list r11 r15 r16) 16 17)))
             (should (equal got want))
             (should (string-search "\"answered\"" (cdar got))))
           ;; Resolved approval via `serverRequest/resolved' at 19: delta with anchors (11, 18, 19) emits `answered'.
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 18 19)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r11 r17 r18) 18 19))))
+          (let ((want (funcall replayed full 18 19))
+                (got (funcall replayed (list r11 r17 r18) 18 19)))
             (should (equal got want))
             (should (string-search "\"answered\"" (cdar got))))
           ;; Mid-turn steer at 20: delta with anchors (10, 11, 20) preserves `steer: true'.
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 19 20)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r10 r11 r19) 19 20))))
+          (let ((want (funcall replayed full 19 20))
+                (got (funcall replayed (list r10 r11 r19) 19 20)))
             (should (equal got want))
             (should (string-search "\"steer\":true" (cdar got))))
           ;; Failed steer response at 21: delta with steer request anchor (11, 20, 21) preserves retry status.
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 20 21)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r11 r19 r20) 20 21))))
+          (let ((want (funcall replayed full 20 21))
+                (got (funcall replayed (list r11 r19 r20) 20 21)))
             (should (equal got want))
             (should (string-search "sent as a new turn" (cdar got))))
           ;; Turn completion at 24 right after item/completed at 23: delta with anchor (11, 23, 24) preserves done.text.
-          (let ((want (funcall encode-units (romacs-agent-service-history--ring-units ops session full 23 24)))
-                (got (funcall encode-units (romacs-agent-service-history--ring-units ops session (list r11 r22 r23) 23 24))))
+          (let ((want (funcall replayed full 23 24))
+                (got (funcall replayed (list r11 r22 r23) 23 24)))
             (should (equal got want))
             (should (string-search "final reply" (cdar got)))))
       (delete-directory root t))))

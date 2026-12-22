@@ -398,18 +398,52 @@ prompt a cold summary may not hold."
       (when (stringp failed) (setf (romacs-agent-failed session) failed))
       state)))
 
-(defun romacs-agent--parse-ring-snapshot (text)
-  "Parse a host's ring reply TEXT into `(:meta HASH :records LIST)', or nil."
-  (let ((parsed nil))
-    (dolist (line (split-string text "\n" t))
-      (when-let* ((obj (ignore-errors
-                         (json-parse-string line :object-type 'hash-table
-                                            :null-object :null :false-object :false)))
-                  ((hash-table-p obj)))
-        (push obj parsed)))
-    (let ((meta (car parsed)))
-      (when (and (hash-table-p meta) (eq (gethash "ring" meta) t))
-        (list :meta meta :records (nreverse (cdr parsed)))))))
+(defun romacs-agent--parse-ring-line (line)
+  "The record LINE, a line of a host's ring reply as bytes, holds, or nil."
+  (let ((record (ignore-errors
+                  (json-parse-string (decode-coding-string line 'utf-8 t) :object-type 'hash-table
+                                     :null-object :null :false-object :false))))
+    (and (hash-table-p record) record)))
+
+(defun romacs-agent--ring-reader (bytes)
+  "A function giving the next record of BYTES, lines of JSON, each parsed as
+it is asked for, and nil after the last."
+  (let ((at 0))
+    (lambda ()
+      (let ((record nil))
+        (while (and (null record) (< at (length bytes)))
+          (let ((end (or (string-search "\n" bytes at) (length bytes))))
+            (setq record (romacs-agent--parse-ring-line (substring bytes at end))
+                  at (1+ end))))
+        record))))
+
+(defun romacs-agent--ring-last-line (bytes)
+  "Where the last line of BYTES starts, looked for from its end."
+  (let ((end (length bytes)) (span 1024) (start nil))
+    (while (and (> end 0) (eq (aref bytes (1- end)) ?\n)) (setq end (1- end)))
+    (while (null start)
+      (let* ((from (max 0 (- end span)))
+             (last (car (last (split-string (substring bytes from end) "\n")))))
+        (setq span (* 8 span))
+        (when (or (zerop from) (< (length last) (- end from)))
+          (setq start (- end (length last))))))
+    start))
+
+(defun romacs-agent--ring-reply (bytes)
+  "A host's ring reply BYTES as `(:meta HASH :next FUNCTION)', or nil: the
+meta is its last line, FUNCTION gives its records
+\(`romacs-agent--ring-reader')."
+  (let* ((at (romacs-agent--ring-last-line bytes))
+         (meta (romacs-agent--parse-ring-line (substring bytes at))))
+    (when (and meta (eq (gethash "ring" meta) t))
+      (list :meta meta :next (romacs-agent--ring-reader (substring bytes 0 at))))))
+
+(defun romacs-agent--parse-ring-snapshot (bytes)
+  "Parse a host's ring reply BYTES into `(:meta HASH :records LIST)', or nil."
+  (when-let* ((reply (romacs-agent--ring-reply bytes)))
+    (list :meta (plist-get reply :meta)
+          :records (cl-loop for record = (funcall (plist-get reply :next))
+                            while record collect record))))
 
 (defun romacs-agent--ring-request (query)
   "Encode ring snapshot QUERY plist as a newline-terminated JSON line.
@@ -428,30 +462,58 @@ QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
       (puthash "upto" upto req)))
     (concat (json-serialize req) "\n")))
 
-(defun romacs-agent--fetch-ring (session &optional query)
-  "Request a read-only ring snapshot from SESSION's live ring host socket.
-Optional QUERY bounds the snapshot (`romacs-agent--ring-request').
-Sends nothing unless SESSION's `host.json' declares `\"ring\": true'.
-Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
+(defun romacs-agent--ask-ring (session query filter sentinel)
+  "Ask SESSION's live ring host for the snapshot QUERY bounds
+\(`romacs-agent--ring-request').  Return the process reading it, with
+FILTER and SENTINEL, which ends once the host has sent it all; or nil,
+nothing sent, unless SESSION's `host.json' declares `\"ring\": true'."
   (let ((socket (romacs-agent-host-socket session)))
     (when (and (romacs-agent--ring-host-p session) socket (file-exists-p socket))
       (condition-case nil
-          (let* ((chunks nil) (done nil)
-                 (proc (make-network-process
-                        :name "romacs-agent-ring" :family 'local :service socket
-                        :coding 'no-conversion :noquery t
-                        :filter (lambda (_p chunk) (push chunk chunks))
-                        :sentinel (lambda (_p _ev) (setq done t)))))
-            (unwind-protect
-                (progn
-                  (process-send-string proc (romacs-agent--ring-request query))
-                  (let ((deadline (+ (float-time) 2.0)))
-                    (while (and (not done) (process-live-p proc) (< (float-time) deadline))
-                      (accept-process-output proc 0.05 nil 1)))
-                  (romacs-agent--parse-ring-snapshot
-                   (decode-coding-string (apply #'concat (nreverse chunks)) 'utf-8)))
-              (when (process-live-p proc) (delete-process proc))))
+          (let ((process (make-network-process
+                          :name "romacs-agent-ring" :family 'local :service socket
+                          :coding 'no-conversion :noquery t :filter filter :sentinel sentinel)))
+            (process-send-string process (romacs-agent--ring-request query))
+            process)
         (error nil)))))
+
+(defun romacs-agent--request-ring (session query then)
+  "Read the ring snapshot QUERY bounds from SESSION's host, not waiting for
+it: THEN is called with it, `(:meta HASH :next FUNCTION)'
+\(`romacs-agent--ring-reply'), or with nil when the host gave none.
+Return the process reading it, or nil when there is no such host, THEN
+then never called; deleting the process calls THEN with nil."
+  (let ((chunks nil))
+    (romacs-agent--ask-ring
+     session query
+     (lambda (_process chunk) (push chunk chunks))
+     (lambda (process _event)
+       (unless (process-live-p process)
+         (funcall then (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))))
+
+(defun romacs-agent--fetch-ring (session &optional query)
+  "Request a read-only ring snapshot from SESSION's live ring host socket,
+waiting for it: only for a QUERY whose reply is small, or a ring known to
+be (`romacs-agent--request-ring' reads one of any size).
+Optional QUERY bounds the snapshot (`romacs-agent--ring-request').
+Sends nothing unless SESSION's `host.json' declares `\"ring\": true'.
+Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
+  (let ((chunks nil) (deadline (+ (float-time) 2.0)))
+    (when-let* ((process (romacs-agent--ask-ring session query (lambda (_process chunk) (push chunk chunks)) #'ignore)))
+      (unwind-protect
+          (while (and (process-live-p process) (< (float-time) deadline))
+            (accept-process-output process 0.05 nil 1))
+        (when (process-live-p process) (delete-process process)))
+      (romacs-agent--parse-ring-snapshot (apply #'concat (nreverse chunks))))))
+
+(defun romacs-agent--ring-span (session)
+  "The seqs SESSION's live ring host holds records of, (FIRST . LAST) by its
+meta, or nil when it holds none."
+  (when-let* ((meta (plist-get (romacs-agent--fetch-ring session '(:meta-only t)) :meta))
+              (first (gethash "firstSeq" meta))
+              (last (gethash "seq" meta))
+              ((and (integerp first) (integerp last) (<= first last))))
+    (cons first last)))
 
 (defun romacs-agent--attachment-record-kind (record notes-only)
   "Classify RECORD received by an attachment.

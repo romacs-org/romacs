@@ -266,6 +266,23 @@ comment and string syntax, its summaries made by one parse to the end."
   (setenv "XDG_STATE_HOME" (make-temp-file "scaling-state-" t))
   (require 'romacs-agent))
 
+;; The active turn of a live ring host: a call and what it found, over and over.
+(defun scaling--claude-ring (n)
+  "N ring records of one Claude Code turn, an even N ending in a result."
+  (let ((o #'romacs-mcp--object))
+    (cl-loop for seq from 1 to n
+             for id = (format "t%d" (/ (1+ seq) 2))
+             collect (funcall o "seq" seq "t" (+ 1.7e9 seq) "out"
+                              (if (cl-oddp seq)
+                                  (funcall o "type" "assistant" "message"
+                                           (funcall o "id" id "role" "assistant" "content"
+                                                    (vector (funcall o "type" "tool_use" "id" id "name" "Bash"
+                                                                     "input" (funcall o "command" "rg needle src")))))
+                                (funcall o "type" "user" "message"
+                                         (funcall o "role" "user" "content"
+                                                  (vector (funcall o "type" "tool_result" "tool_use_id" id
+                                                                   "content" (format "found %d\n" seq))))))))))
+
 ;; The agent board over N projects of one session each, and over N roots in one project.
 (defun scaling--agent-sessions (n project)
   (scaling--agent)
