@@ -502,16 +502,12 @@ watched file may be gone)."
 
 (defun romacs-agent-watch--add (task watch &optional wanted)
   "Watch WATCH for TASK and keep it in its directory.
-A unit watch replaces any earlier watch for the same unit on TASK, and
-drops its pending check unless WANTED is given: a function whose nil, once
-nothing more can wait, adds nothing, as for a task stopped meanwhile.  A
-file watched already stays as it is."
+A unit watch replaces TASK's earlier one for the unit; a file watched
+already stays.  Nothing is added once WANTED, a function, returns nil."
   (let ((unit (plist-get watch :unit)))
-    (when (and unit (not wanted))
-      (remhash (cons (romacs-agent-id task) unit) romacs-agent-watch--checking))
     (romacs-agent-watch--change
      task (lambda (watches)
-            (cond ((or (romacs-agent-watch--stopped-p task) (and wanted (not (funcall wanted)))) watches)
+            (cond ((and wanted (not (funcall wanted))) watches)
                   (unit (append (cl-remove-if (lambda (w) (or (equal (plist-get w :unit) unit)
                                                               (romacs-agent-watch--reassessment-p w unit)))
                                               watches)
@@ -523,9 +519,13 @@ file watched already stays as it is."
   "Watch check UNIT with output REPORT and launch ID INVOCATION for the caller.
 Return non-nil when the task calling romacs_dev_check will be told."
   (when-let* ((id (romacs-agent-tools--caller)) (task (romacs-agent-get id)))
-    (romacs-agent-watch--add task (list :unit (romacs-agent-watch--unit-name unit)
-                                       :output report :invocation invocation))
-    t))
+    (let ((name (romacs-agent-watch--unit-name unit)))
+      ;; It replaces one whose unit is still being checked.
+      (remhash (cons id name) romacs-agent-watch--checking)
+      (romacs-agent-watch--while-wanted
+       task (lambda (wanted)
+              (romacs-agent-watch--add task (list :unit name :output report :invocation invocation) wanted)
+              t)))))
 
 (setq romacs-mcp-dev-watch-function #'romacs-agent-watch--dev-check)
 
@@ -542,9 +542,9 @@ A unit watch keeps the invocation it watches and the unit's CollectMode."
      (stop (when known (romacs-agent-watch--change task (lambda (watches) (cl-remove-if same watches)))))
      ((plist-get watch :interval)
       (romacs-agent-watch--change
-       task (lambda (watches) (append (cl-remove-if same watches)
-                                      (unless (romacs-agent-watch--stopped-p task) (list watch))))))
-     ((null unit) (romacs-agent-watch--add task watch))
+       task (lambda (watches) (if (and wanted (not (funcall wanted))) watches
+                                (append (cl-remove-if same watches) (list watch))))))
+     ((null unit) (romacs-agent-watch--add task watch wanted))
      ((romacs-agent-watch--running-p (plist-get status :state))
       (when-let* ((next (romacs-agent-watch--unit-replacement watch known status)))
         (romacs-agent-watch--add task next wanted)))
@@ -624,15 +624,20 @@ delegated; a unit not running now is refused."
   (let* ((caller (romacs-agent-tools--caller))
          (task (romacs-agent-tools--known
                 (or (gethash "taskId" arguments) caller (user-error "taskId is required: you are no task"))))
-         (id (romacs-agent-id task))
-         (watch (progn (unless (equal id caller) (romacs-agent-tools--own task caller "watch for it"))
-                       (romacs-agent-watch--described arguments task)))
-         (stop (eq (gethash "stop" arguments) t)))
-    (when (and stop (plist-get watch :unit))
-      (remhash (cons id (plist-get watch :unit)) romacs-agent-watch--checking))
-    (if (and (plist-get watch :unit) (not stop))
-        (romacs-agent-watch--register-unit task caller watch)
-      (romacs-agent-watch--update task watch stop))))
+         (id (romacs-agent-id task)))
+    (unless (equal id caller) (romacs-agent-tools--own task caller "watch for it"))
+    (cond ((eq (gethash "stop" arguments) t)
+           (let ((watch (romacs-agent-watch--described arguments task)))
+             (when (plist-get watch :unit)
+               (remhash (cons id (plist-get watch :unit)) romacs-agent-watch--checking))
+             (romacs-agent-watch--update task watch t)))
+          ((gethash "unit" arguments)   ; Added later: it keeps its own token until then.
+           (romacs-agent-watch--register-unit task caller (romacs-agent-watch--described arguments task)))
+          ((romacs-agent-watch--while-wanted
+            ;; Describing a file reads it, which can wait as adding it can.
+            task (lambda (wanted) (romacs-agent-watch--update
+                                   task (romacs-agent-watch--described arguments task) nil nil wanted))))
+          (t (user-error "Task %s is stopped: it watches nothing new" id)))))
 
 (defun romacs-agent-watch--reply (id watch stop)
   "Describe the watches now kept for task ID after acting on WATCH.

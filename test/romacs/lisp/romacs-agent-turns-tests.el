@@ -73,21 +73,44 @@ the child's watch KEY NAME."
       (should (= 1 (length (gethash "child" romacs-agent-watch--watches)))))))
 
 (ert-deftest romacs-agent-turns-watch-a-task-stopped-while-adding-watches-nothing ()
-  (dolist (watch '((:unit "check.service" :invocation "one") (:file "notes") (:interval "o")))
-    (romacs-agent-watch-tests--with
-      (let ((make (symbol-function 'make-temp-file)) (nested nil))
-        (cl-letf (((symbol-function 'make-temp-file)
-                   (lambda (&rest args)
-                     (unless nested
-                       (setq nested t)
-                       (setf (romacs-agent-cancelled child) t)
-                       (romacs-agent-watch-stop child))
-                     (apply make args))))
-          (if (plist-get watch :unit) (romacs-agent-watch--add child watch)
-            (romacs-agent-watch--update child watch nil)))
-        (should nested))
-      (should-not (gethash "child" romacs-agent-watch--watches))
-      (should-not (file-exists-p (romacs-agent-watch--file child))))))
+  ;; Stopped during any of the calls that can wait, and resumed before it
+  ;; ends or not: nothing is added, and the caller is told so.
+  (dolist (resumed '(nil t))
+    (dolist (case '((make-temp-file unit) (make-temp-file file) (make-temp-file interval)
+                    (romacs-agent-watch--file-version file)))
+      (romacs-agent-watch-tests--with
+        (with-temp-file (expand-file-name "notes" root) (insert "one\n"))
+        (let* ((waits (car case)) (real (symbol-function waits)) (stopped nil))
+          (cl-letf (((symbol-function waits)
+                     (lambda (&rest args)
+                       (unless stopped
+                         (setq stopped t)
+                         (setf (romacs-agent-cancelled child) t)
+                         (romacs-agent-watch-stop child)
+                         (when resumed (setf (romacs-agent-cancelled child) nil)))
+                       (apply real args))))
+            (pcase (cadr case)
+              ('unit (setq caller "child")
+                     (should-not (romacs-agent-watch--dev-check "check" nil "one")))
+              ('file (should-error (romacs-agent-watch-tests--watch "taskId" "child" "file" "notes")
+                                   :type 'user-error))
+              ('interval (should-error (romacs-agent-watch-tests--watch
+                                        "taskId" "child" "interval" "o" "everySeconds" 600 "prompt" "p")
+                                       :type 'user-error))))
+          (should stopped))
+        (should-not (gethash "child" romacs-agent-watch--watches))
+        (should-not (file-exists-p (romacs-agent-watch--file child)))
+        (should (zerop (hash-table-count romacs-agent-watch--checking)))))))
+
+(ert-deftest romacs-agent-turns-watch-a-stopped-task-s-unit-can-be-watched-once-resumed ()
+  ;; Its registration is refused when systemd answers, and leaves no key.
+  (romacs-agent-watch-tests--with
+    (setf (romacs-agent-cancelled child) t)
+    (should-error (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check") :type 'user-error)
+    (should (zerop (hash-table-count romacs-agent-watch--checking)))
+    (setf (romacs-agent-cancelled child) nil)
+    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
+    (should (= 1 (length (gethash "child" romacs-agent-watch--watches))))))
 
 (ert-deftest romacs-agent-turns-watch-a-replaced-watch-reports-nothing ()
   ;; Reading the ended unit's output lets a turn watch its next run.
