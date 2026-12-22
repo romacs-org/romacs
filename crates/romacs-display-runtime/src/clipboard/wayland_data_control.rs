@@ -17,16 +17,16 @@
 //! device, takes the selection the compositor sends on creation, transfers
 //! it and destroys every object it was given.
 
-use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, selection_target_mime};
+use super::bounded_read::read_to_end_before;
+use super::image::{ClipboardOffer, ImageRead, ImageRequest, Transfer};
 use super::text_policy::{TextMime, TextRead};
 use crate::wayland_guest::Guest;
 
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_backend::client::WaylandError;
 use wayland_client::globals::{BindError, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat};
@@ -175,10 +175,7 @@ impl DataControlReader {
     pub(super) fn offer(&mut self) -> Result<ClipboardOffer, String> {
         self.with_selection(|_, selection| {
             let mimes = selection.map(offer_mimes).unwrap_or_default();
-            Ok(ClipboardOffer::from_names(
-                mimes.iter().map(String::as_str),
-                selection_target_mime,
-            ))
+            Ok(ClipboardOffer::from_targets(&mimes))
         })
     }
 
@@ -193,18 +190,9 @@ impl DataControlReader {
             let Some(offer) = selection else {
                 return Ok(ImageRead::NotOffered);
             };
-            // Ask with the owner's own spelling of the type.
-            let Some(mime) = offer_mimes(offer)
-                .into_iter()
-                .find(|mime| request.matches(mime))
-            else {
-                return Ok(ImageRead::NotOffered);
-            };
-            Ok(match reader.transfer(offer, &mime, request.limit(), deadline)? {
-                Some(bytes) => request.answer(&mime, bytes),
-                None => ImageRead::TooLarge {
-                    limit: request.limit(),
-                },
+            request.read_offered(offer_mimes(offer), |mime| {
+                let bytes = reader.transfer(offer, mime, request.limit(), deadline)?;
+                Ok(bytes.map_or(Transfer::TooLarge, Transfer::Complete))
             })
         })
     }
@@ -275,41 +263,3 @@ impl Drop for DataControlReader {
         let _ = self.guest.connection().flush();
     }
 }
-
-/// READER's bytes until EOF, or `None` once they pass LIMIT (the read stops
-/// there and the owner sees its pipe close).  Shared with `wl_paste`.
-pub(super) fn read_to_end_before(
-    reader: &mut (impl Read + AsFd),
-    deadline: Instant,
-    limit: usize,
-) -> Result<Option<Vec<u8>>, String> {
-    let mut bytes = BoundedBytes::new(limit);
-    let mut chunk = [0_u8; 8192];
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err("clipboard transfer timed out".to_owned());
-        }
-        let timeout = Timespec::try_from(remaining).map_err(|err| err.to_string())?;
-        let mut fds = [PollFd::new(reader, PollFlags::IN)];
-        match poll(&mut fds, Some(&timeout)) {
-            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
-            Ok(_) => {}
-            Err(err) => return Err(format!("clipboard transfer poll: {err}")),
-        }
-        match reader.read(&mut chunk) {
-            Ok(0) => return Ok(Some(bytes.into_bytes())),
-            Ok(n) => {
-                if bytes.extend(&chunk[..n]).is_err() {
-                    return Ok(None);
-                }
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => {}
-            Err(err) => return Err(format!("clipboard transfer read: {err}")),
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "tests/wayland_data_control_test.rs"]
-mod tests;

@@ -1,4 +1,5 @@
 use crate::thread_comm::Reply;
+use super::image::Transfer;
 use super::*;
 
 struct BlockingClipboard {
@@ -187,11 +188,7 @@ impl ClipboardBackend for MixedOfferClipboard {
         deadline: std::time::Instant,
     ) -> Result<ImageRead, String> {
         let _ = self.deadlines.send(deadline);
-        Ok(if request.matches("image/png") {
-            request.answer("image/png", self.png.clone())
-        } else {
-            ImageRead::NotOffered
-        })
+        request.read_offered(vec!["image/png".to_owned()], |_| Ok(Transfer::Complete(self.png.clone())))
     }
 }
 

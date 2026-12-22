@@ -11,6 +11,8 @@ mod text_policy;
 #[cfg(target_os = "macos")]
 mod appkit_pasteboard;
 #[cfg(target_os = "linux")]
+mod bounded_read;
+#[cfg(target_os = "linux")]
 mod wayland_data_control;
 #[cfg(target_os = "linux")]
 mod wl_paste;

@@ -8,7 +8,9 @@
 //! request is answered with the original PNG when one is offered, and else
 //! with the TIFF converted to PNG here, at the native edge.
 
-use super::image::{ClipboardOffer, ImageRead, ImageRequest, appkit_type_for_mime, appkit_type_mime};
+use super::image::{
+    ClipboardOffer, ImageRead, ImageRequest, Transfer, appkit_type_for_mime, appkit_type_mime,
+};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
@@ -46,32 +48,25 @@ pub(super) fn read_image(request: &ImageRequest) -> ImageRead {
 }
 
 fn read_image_in_pool(request: &ImageRequest) -> ImageRead {
-    let Some(uti) = appkit_type_for_mime(request.mime()) else {
-        return ImageRead::NotOffered;
-    };
     let pasteboard = NSPasteboard::generalPasteboard();
-    let data = pasteboard.dataForType(&NSString::from_str(uti));
-    let data = match data {
-        Some(data) => data,
-        None if uti == "public.png" => {
-            let Some(tiff) = pasteboard.dataForType(&NSString::from_str("public.tiff")) else {
-                return ImageRead::NotOffered;
-            };
-            match tiff_to_png(&tiff) {
-                Some(png) => png,
-                None => return ImageRead::NotOffered,
-            }
-        }
-        None => return ImageRead::NotOffered,
+    let transfer = match image_data(&pasteboard, request.mime()) {
+        // The pasteboard has already materialized DATA; checking its length
+        // first only avoids a second copy of an oversized image.
+        Some(data) if data.len() > request.limit() => Transfer::TooLarge,
+        Some(data) => Transfer::Complete(data.to_vec()),
+        None => Transfer::Refused,
     };
-    // The pasteboard has already materialized DATA; checking its length
-    // first only avoids a second copy of an oversized image.
-    if data.len() > request.limit() {
-        return ImageRead::TooLarge {
-            limit: request.limit(),
-        };
+    request.answer(request.mime(), transfer)
+}
+
+/// PASTEBOARD's data for MIME, a PNG converted from TIFF when it holds none.
+fn image_data(pasteboard: &NSPasteboard, mime: &str) -> Option<Retained<NSData>> {
+    let uti = appkit_type_for_mime(mime)?;
+    let data = pasteboard.dataForType(&NSString::from_str(uti));
+    if data.is_some() || uti != "public.png" {
+        return data;
     }
-    request.answer(request.mime(), data.to_vec())
+    tiff_to_png(&pasteboard.dataForType(&NSString::from_str("public.tiff"))?)
 }
 
 /// TIFF re-encoded as PNG, or `None` when `AppKit` cannot decode it.
