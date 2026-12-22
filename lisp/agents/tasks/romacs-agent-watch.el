@@ -336,10 +336,19 @@ interval watches retired, its others kept."
           (> (hash-table-count romacs-agent-watch--schedules) 0))
       (unless romacs-agent-watch--timer
         (setq romacs-agent-watch--timer
-              (run-at-time romacs-agent-watch-interval romacs-agent-watch-interval #'romacs-agent-watch--tick)))
+              (run-at-time romacs-agent-watch-interval nil #'romacs-agent-watch--poll)))
     (when romacs-agent-watch--timer
       (cancel-timer romacs-agent-watch--timer)
       (setq romacs-agent-watch--timer nil))))
+
+(defun romacs-agent-watch--poll ()
+  "Schedule the next poll even if this one is interrupted."
+  (let ((timer romacs-agent-watch--timer))
+    (unwind-protect
+        (romacs-agent-watch--tick)
+      (when (eq timer romacs-agent-watch--timer)
+        (setq romacs-agent-watch--timer nil)
+        (romacs-agent-watch--schedule)))))
 
 (defun romacs-agent-watch--forget (id watches)
   "Retire WATCHES of the task with ID."
