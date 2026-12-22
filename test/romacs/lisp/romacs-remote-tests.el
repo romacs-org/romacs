@@ -6,6 +6,8 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'dired)
+(require 'dired-aux)
 (require 'romacs-remote)
 (require 'romacs-remote-ui)
 (require 'tramp)
@@ -87,6 +89,68 @@
             (should (eq (plist-get probe :vc-kind) 'Git))
             (should (plist-get probe :readable))))
       (ignore-errors (delete-directory tmp t)))))
+
+(defun romacs-remote-test--dired-names ()
+  "The names this Dired buffer lists, in order."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((names nil))
+      (while (not (eobp))
+        (when-let* ((name (dired-get-filename 'verbatim t))) (push name names))
+        (forward-line 1))
+      (nreverse names))))
+
+(defmacro romacs-remote-test--with-listed-directory (dir &rest body)
+  "Run BODY with DIR a remote directory whose size, date and name orders differ."
+  (declare (indent 1) (debug t))
+  `(let* ((tmp (make-temp-file "romacs-remote-ls-" t))
+          (,dir (concat "/mock:local:" tmp "/")))
+     (unwind-protect
+         (progn
+           (pcase-dolist (`(,name ,size ,time) '((".a" 10 300) ("aaa" 20 100) ("bbb" 900000 200) ("ccc" 30 400)))
+             (let ((file (expand-file-name name tmp)))
+               (write-region (make-string size ?x) nil file nil 'silent)
+               (set-file-times file time)))
+           (make-directory (expand-file-name "sub" tmp))
+           (write-region "inner" nil (expand-file-name "sub/inner" tmp) nil 'silent)
+           (set-file-times (expand-file-name "sub" tmp) 50)
+           ,@body)
+       (dolist (buffer (dired-buffers-for-dir ,dir)) (kill-buffer buffer))
+       (delete-directory tmp t))))
+
+(ert-deftest romacs-remote-test-dired-follows-its-switches ()
+  "Sorting and choosing what Dired lists works on a remote directory."
+  (romacs-remote-test--with-listed-directory dir
+    (cl-flet ((names (switches)
+                (dired-sort-other switches)
+                (delete "." (delete ".." (romacs-remote-test--dired-names)))))
+      (with-current-buffer (dired-noselect dir "-al")
+        (should (equal (delete "." (delete ".." (romacs-remote-test--dired-names)))
+                       '(".a" "aaa" "bbb" "ccc" "sub")))
+        (dired-sort-toggle)
+        (should (equal (delete "." (delete ".." (romacs-remote-test--dired-names)))
+                       '("ccc" ".a" "bbb" "aaa" "sub")))
+        (should (equal (names "-l") '("aaa" "bbb" "ccc" "sub")))
+        (should (equal (names "-lr") '("sub" "ccc" "bbb" "aaa")))
+        (should (equal (names "-lrt") '("sub" "aaa" "bbb" "ccc")))
+        (should (equal (car (names "-lS")) "bbb"))
+        (should (equal (names "-l --group-directories-first") '("sub" "aaa" "bbb" "ccc")))
+        (should (equal (names "-lh") '("aaa" "bbb" "ccc" "sub")))
+        (should (string-match-p "879k" (buffer-string)))
+        (should (equal (names "-lR") '("aaa" "bbb" "ccc" "sub" "inner")))
+        (should (dired-goto-file (concat dir "sub/inner")))))))
+
+(ert-deftest romacs-remote-test-dired-lists-wildcards-and-single-files ()
+  "A wildcard lists its matches, and a new file is added by its own name."
+  (romacs-remote-test--with-listed-directory dir
+    (with-current-buffer (dired-noselect (concat dir "[ab]*") "-lt")
+      (should (equal (romacs-remote-test--dired-names) '("bbb" "aaa"))))
+    (with-current-buffer (dired-noselect (list dir "ccc" "aaa") "-l")
+      (should (equal (romacs-remote-test--dired-names) '("ccc" "aaa"))))
+    (with-current-buffer (dired-noselect dir "-l")
+      (write-region "new" nil (concat dir "new") nil 'silent)
+      (dired-add-file (concat dir "new"))
+      (should (dired-goto-file (concat dir "new"))))))
 
 ;; Copy and rename refusals
 
