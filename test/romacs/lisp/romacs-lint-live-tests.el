@@ -67,6 +67,13 @@
     (romacs-lint-live-tests--answer)
     (should (equal '((:error 2 "cdr")) (romacs-lint-live-tests--marks)))))
 
+(ert-deftest romacs-lint-live-names-the-function ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(cons 1)\n(car")
+    (romacs-lint-live-tests--answer)
+    (should (equal '("cons: Got 1 argument, expected 2." "the form at line 2: the file ends inside it")
+                   (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
+
 (ert-deftest romacs-lint-live-runs-nothing ()
   (romacs-lint-live-tests--here
     (romacs-lint-live-tests--start

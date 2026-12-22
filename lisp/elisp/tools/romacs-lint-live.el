@@ -60,6 +60,13 @@ LOADED says that the session has loaded the file, and so what it uses."
                           (or (not (consp arity)) (not (romacs-call-takes-p arity argc))))))
            (_ t)))))
 
+(defun romacs-lint-live--message (finding)
+  "What to say of FINDING where the reader sees no more of it than this."
+  (pcase (plist-get finding :rule)
+    ("read" (plist-get finding :message))
+    ("undefined" (format "%s: Not defined." (plist-get finding :symbol)))
+    (_ (format "%s: %s" (plist-get finding :symbol) (plist-get finding :message)))))
+
 ;;;; Where it is now
 
 (defun romacs-lint-live--common-suffix (old new limit)
@@ -105,9 +112,7 @@ It gives nil for one that the change from OLD to NEW touches or meets."
              collect (flymake-make-diagnostic
                       (current-buffer) (car range) (cadr range)
                       (if (equal (plist-get finding :level) "error") :error :warning)
-                      (if (equal (plist-get finding :rule) "undefined")
-                          (format "`%s' is not defined" (plist-get finding :symbol))
-                        (plist-get finding :message))))))
+                      (romacs-lint-live--message finding)))))
 
 (defun romacs-lint-live--start (check)
   "Have a worker lint this buffer's text for CHECK."

@@ -29,7 +29,7 @@ be no call.")
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
   (let ((args (unless local (romacs-call-parameters (indirect-function name))))
         (print-length nil) (print-level nil))
-    (format "Got %d arguments, expected %s%s." argc (romacs-call-range arity)
+    (format "Got %d argument%s, expected %s%s." argc (if (= argc 1) "" "s") (romacs-call-range arity)
             (if args (format " for %S" (cons name args)) ""))))
 
 (defun romacs-lint-snippet--guidance (name)
