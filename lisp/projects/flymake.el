@@ -718,21 +718,9 @@ arguments:
 * the remaining arguments are keyword-value pairs in the
   form (:KEY VALUE :KEY2 VALUE2...).
 
-Currently, Flymake may provide these keyword-value pairs:
-
-* `:recent-changes', a list of recent changes since the last time the
-  backend function was called for the buffer.  An empty list indicates
-  that no changes have been recorded.  If it is the first time that this
-  backend function is called for this activation of `flymake-mode', then
-  this argument isn't provided at all (i.e. it's not merely nil).
-
-  Each element is in the form (BEG END TEXT) where BEG and END are
-  buffer positions, and TEXT is a string containing the text contained
-  between those positions (if any) after the change was performed.
-
-* `:changes-start' and `:changes-end', the minimum and maximum buffer
-  positions touched by the recent changes.  These are only provided if
-  `:recent-changes' is also provided.
+GNU's Flymake may tell what changed since the last call by the keywords
+`:recent-changes', `:changes-start' and `:changes-end'.  This one never
+does, which means what it does there on a first call: check it all.
 
 Whenever Flymake or the user decides to re-check the buffer, backend
 functions are called as detailed above and are expected to initiate this
@@ -1123,10 +1111,8 @@ If it is running also stop it."
           (flymake--state-disabled state) explanation
           (flymake--state-reported-p state) t)))
 
-(defun flymake--run-backend (backend &optional args)
-  "Run the backend BACKEND, re-enabling if necessary.
-ARGS is a keyword-value plist passed to the backend along
-with a report function."
+(defun flymake--run-backend (backend)
+  "Run the backend BACKEND, re-enabling if necessary."
   (flymake-log :debug "Running backend %s" backend)
   (let ((run-token (gensym "backend-token")))
     (flymake--with-backend-state backend state
@@ -1135,8 +1121,7 @@ with a report function."
             (flymake--state-reported-p state) nil))
     (condition-case-unless-debug err
         (if (or (trusted-content-p) (function-get backend 'flymake-always-safe))
-            (apply backend (flymake-make-report-fn backend run-token)
-                   args)
+            (funcall backend (flymake-make-report-fn backend run-token))
           ;; FIXME: Use `bwrap' for untrusted content.
           ;; FIXME: We emit a message *and* signal an error, because by default
           ;; Flymake doesn't display the warning it puts into "*flymake log*".
@@ -1147,8 +1132,6 @@ with a report function."
       (error
        (flymake--disable-backend backend err)))))
 
-(defvar-local flymake--recent-changes nil
-  "Recent changes collected by `flymake-after-change-function'.")
 (defvar flymake-mode)
 
 (defun flymake-start (&optional deferred force)
@@ -1211,47 +1194,35 @@ Interactively, with a prefix arg, FORCE is t."
                (unless (flymake--suitably-fringed-p w)
                  (flymake--resize-margins)))
              (setq flymake-check-start-time (float-time))
-             (let ((backend-args
-                    (and
-                     flymake--recent-changes
-                     (list :recent-changes
-                           flymake--recent-changes
-                           :changes-start
-                           (cl-reduce
-                            #'min (mapcar #'car flymake--recent-changes))
-                           :changes-end
-                           (cl-reduce
-                            #'max (mapcar #'cadr flymake--recent-changes))))))
-               (setq flymake--recent-changes nil)
-               ;; Delete all overlays that didn't come from one of the
-               ;; current diagnostic functions.
-               ;; Sometimes diagnostic functions are removed from
-               ;; `flymake-diagnostic-functions' (e.g. by eglot).  This
-               ;; leaves overlays in the buffer which otherwise won't be
-               ;; cleaned up until `flymake-mode' is restarted.
-               ;; See bug#78862
-               (dolist (backend (romacs-problems-sources))
-                 (unless (memq backend flymake-diagnostic-functions)
-                   (romacs-problems-publish backend nil)))
-               (run-hook-wrapped
-                'flymake-diagnostic-functions
-                (lambda (backend)
-                  (flymake--with-backend-state backend state
-                    (setf (flymake--state-reported-p state) nil))))
-               (run-hook-wrapped
-                'flymake-diagnostic-functions
-                (lambda (backend)
-                  (cond
-                   ((and (not force)
-                         (flymake--with-backend-state backend state
-                           (flymake--state-disabled state)))
-                    (flymake-log :debug "Backend %s is disabled, not starting: %S"
-                                 backend
-                                 (flymake--with-backend-state backend state
-                                   (flymake--state-disabled state))))
-                   (t
-                    (flymake--run-backend backend backend-args)))
-                  nil))))))))
+             ;; Delete all overlays that didn't come from one of the
+             ;; current diagnostic functions.
+             ;; Sometimes diagnostic functions are removed from
+             ;; `flymake-diagnostic-functions' (e.g. by eglot).  This
+             ;; leaves overlays in the buffer which otherwise won't be
+             ;; cleaned up until `flymake-mode' is restarted.
+             ;; See bug#78862
+             (dolist (backend (romacs-problems-sources))
+               (unless (memq backend flymake-diagnostic-functions)
+                 (romacs-problems-publish backend nil)))
+             (run-hook-wrapped
+              'flymake-diagnostic-functions
+              (lambda (backend)
+                (flymake--with-backend-state backend state
+                  (setf (flymake--state-reported-p state) nil))))
+             (run-hook-wrapped
+              'flymake-diagnostic-functions
+              (lambda (backend)
+                (cond
+                 ((and (not force)
+                       (flymake--with-backend-state backend state
+                         (flymake--state-disabled state)))
+                  (flymake-log :debug "Backend %s is disabled, not starting: %S"
+                               backend
+                               (flymake--with-backend-state backend state
+                                 (flymake--state-disabled state))))
+                 (t
+                  (flymake--run-backend backend)))
+                nil)))))))
 
 (defvar flymake-mode-map
   (let ((map (make-sparse-keymap)))
@@ -1314,7 +1285,7 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (add-hook 'kill-buffer-hook 'flymake-kill-buffer-hook nil t)
     ;; A new major mode, as after a revert, forgets the marks but leaves them.
     (add-hook 'change-major-mode-hook 'flymake-kill-buffer-hook nil t)
-    (add-hook 'post-command-hook 'flymake--update-current-eol-overlay nil t)
+    (add-hook 'clone-indirect-buffer-hook 'flymake--check-clone nil t)
     ;; What is wrong at point matters more than the signature there.
     (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function -50 t)
 
@@ -1326,7 +1297,6 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     ;; in-transit requests from other backends if `flymake-mode' was
     ;; already active.  I.e. `flymake-mode' function should be as
     ;; idempotent as possible.  See bug#69809.
-    (setq flymake--recent-changes nil)
     (romacs-problems-show)
     (when flymake-start-on-flymake-mode (flymake-start t)))
 
@@ -1336,7 +1306,7 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (remove-hook 'after-save-hook 'flymake-after-save-hook t)
     (remove-hook 'kill-buffer-hook 'flymake-kill-buffer-hook t)
     (remove-hook 'change-major-mode-hook 'flymake-kill-buffer-hook t)
-    (remove-hook 'post-command-hook 'flymake--update-current-eol-overlay t)
+    (remove-hook 'clone-indirect-buffer-hook 'flymake--check-clone t)
     ;;+(remove-hook 'find-file-hook (function flymake-find-file-hook) t)
     (remove-hook 'eldoc-documentation-functions 'flymake-eldoc-function t)
 
@@ -1347,33 +1317,25 @@ special *Flymake log* buffer."  :group 'flymake :lighter
       (cancel-timer flymake-timer)
       (setq flymake-timer nil))
     (romacs-problems-hide)
+    (flymake--follow-annotations nil)
     (mapc #'delete-overlay (flymake--really-all-overlays))))
    ;; turning Flymake on or off has consequences for listings
    (flymake--update-diagnostics-listings (current-buffer)))
 
-(defun flymake--schedule-timer-maybe ()
-  "(Re)schedule an idle timer for checking the buffer.
-Do it only if `flymake-no-changes-timeout' is non-nil."
-  (when flymake-timer (cancel-timer flymake-timer))
-  (when flymake-no-changes-timeout
-    (setq
-     flymake-timer
-     (run-with-idle-timer
-      ;; This can use time-convert instead of seconds-to-time,
-      ;; once we can assume Emacs 27 or later.
-      (seconds-to-time flymake-no-changes-timeout)
-      nil
-      (lambda (buffer)
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer
-            (when (and flymake-mode
-                       flymake-no-changes-timeout)
-	      (flymake-log
-               :debug "starting syntax check after idle for %s seconds"
-               flymake-no-changes-timeout)
-	      (flymake-start t))
-            (setq flymake-timer nil))))
-      (current-buffer)))))
+(defun flymake--check-idle (buffer)
+  "Check BUFFER, whose editing paused, and wait for its next change."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq flymake-timer nil)
+      (when flymake-mode
+        (add-hook 'after-change-functions 'flymake-after-change-function nil t)
+        (when flymake-no-changes-timeout
+          (flymake-log :debug "starting syntax check after idle for %s seconds" flymake-no-changes-timeout)
+          (flymake-start t))))))
+
+(defun flymake--check-clone ()
+  "Check this buffer, an indirect clone, apart from its base."
+  (flymake-mode 1))
 
 ;;;###autoload
 (defun flymake-mode-on ()
@@ -1388,29 +1350,15 @@ Do it only if `flymake-no-changes-timeout' is non-nil."
 (make-obsolete 'flymake-mode-on 'flymake-mode "26.1")
 (make-obsolete 'flymake-mode-off 'flymake-mode "26.1")
 
-(defun flymake-after-change-function (start stop pre-change-len)
-  "Start syntax check for current buffer if it isn't already running.
-START and STOP and LEN are as in `after-change-functions'."
-  (let((new-text (buffer-substring start stop)))
-    (push (list start stop new-text) flymake--recent-changes)
-    (flymake--schedule-timer-maybe))
-  ;; Some special handling to prevent eol overlays from temporarily
-  ;; moving to wrong line
-  (when (and flymake-inline-diagnostics
-             (zerop pre-change-len))
-    (save-excursion
-      (goto-char start)
-      (when-let* ((probe (search-forward "\n" stop t))
-                  (eolovs (cl-remove-if-not
-                           (lambda (o)
-                             (let ((lbound
-                                    (cl-loop for s in (overlay-get o 'flymake-eol-source-overlays)
-                                             minimizing (overlay-start s))))
-                               (and lbound (< lbound (1- probe)))))
-                           (overlays-at (line-end-position)))))
-        (goto-char start)
-        (let ((newend (line-end-position)))
-          (dolist (ov eolovs) (move-overlay ov newend (1+ newend))))))))
+(defun flymake-after-change-function (&rest _)
+  "Check this buffer once editing pauses for `flymake-no-changes-timeout'.
+The first change asks for the check, which covers all that follow until
+it starts: the later ones call nothing."
+  (when flymake-no-changes-timeout
+    (remove-hook 'after-change-functions 'flymake-after-change-function t)
+    (unless flymake-timer
+      (setq flymake-timer (run-with-idle-timer flymake-no-changes-timeout nil
+                                               #'flymake--check-idle (current-buffer))))))
 
 (defun flymake-after-save-hook ()
   (when flymake-start-on-save-buffer
@@ -2152,6 +2100,7 @@ some of this variable's contents the diagnostic listings.")
     (widen)
     (remove-overlays (point-min) (point-max) 'flymake--eol-overlay t)
     (setq flymake--eol-current-overlay nil)
+    (flymake--follow-annotations flymake-inline-diagnostics)
     (when flymake-inline-diagnostics
       (let ((lines (make-hash-table)))
         (dolist (diag (flymake-diagnostics))
@@ -2168,6 +2117,29 @@ some of this variable's contents the diagnostic listings.")
     (overlay-put annotation 'flymake-eol-source-overlays marks)
     (overlay-put annotation 'evaporate (< end (point-max)))
     (overlay-put annotation 'display (flymake--eol-overlay-summary annotation))))
+
+(defun flymake--follow-annotations (follow)
+  "Keep annotations by their lines and point as either moves, if FOLLOW."
+  (let ((set (if follow #'add-hook #'remove-hook)))
+    (apply set 'after-change-functions 'flymake--keep-annotations (if follow '(nil t) '(t)))
+    (apply set 'post-command-hook 'flymake--update-current-eol-overlay (if follow '(nil t) '(t)))))
+
+(defun flymake--keep-annotations (start stop length)
+  "Keep annotations after their lines when a line is broken in two.
+START, STOP and LENGTH are as in `after-change-functions'."
+  (when (zerop length)
+    (save-excursion
+      (goto-char start)
+      (when-let* ((probe (search-forward "\n" stop t))
+                  (annotations (cl-remove-if-not
+                                (lambda (overlay)
+                                  (let ((first (cl-loop for mark in (overlay-get overlay 'flymake-eol-source-overlays)
+                                                        minimizing (overlay-start mark))))
+                                    (and first (< first (1- probe)))))
+                                (overlays-at (line-end-position)))))
+        (goto-char start)
+        (let ((end (line-end-position)))
+          (dolist (overlay annotations) (move-overlay overlay end (1+ end))))))))
 
 (defun flymake--eol-default-style ()
   (cond ((not (consp flymake-inline-diagnostics))
