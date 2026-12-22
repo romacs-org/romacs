@@ -189,6 +189,18 @@ end, replayed into a copy so the session is not touched."
      (propertize (concat (propertize text 'face 'romacs-agent-log-note) "\n")
                  'romacs-agent-log-earlier from 'romacs-agent-log-entry 'earlier))))
 
+(defun romacs-agent-log--begin-at (from)
+  "The current chat's transcript begins at FROM, nil at the session's start:
+its first line says so.  Return the position after that line."
+  (setq romacs-agent-log--from from)
+  (romacs-agent-log--writing
+    (save-excursion
+      (goto-char (point-min))
+      (when (get-text-property (point) 'romacs-agent-log-earlier)
+        (delete-region (point) (line-beginning-position 2)))
+      (when from (insert (romacs-agent-log--earlier-line from)))
+      (point))))
+
 (defun romacs-agent-log--read-imported (session imported)
   "Read for SESSION the end of the harness transcript IMPORTED names (:path,
 :size): a page of it where its harness reads it a page at a time
@@ -597,13 +609,10 @@ FROM, nil at the session's start."
       (narrow-to-region (point-min) (point-max))
       (romacs-agent-log--writing
         (save-excursion
-          (goto-char (point-min))
-          (let ((line-end (line-beginning-position 2)))
-            (when (get-text-property (point) 'romacs-agent-log-earlier) (delete-region (point) line-end)))
-          (insert (if from (romacs-agent-log--earlier-line from) "") text)
+          (goto-char (romacs-agent-log--begin-at from))
+          (insert text)
           ;; A rollback either side of the new page's start reaches over it.
-          (romacs-agent-log-turns--dim-above (point))))))
-  (setq romacs-agent-log--from from))
+          (romacs-agent-log-turns--dim-above (point)))))))
 
 (provide 'romacs-agent-log-source)
 ;;; romacs-agent-log-source.el ends here

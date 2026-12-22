@@ -10,7 +10,7 @@
 ;; way to input.  What the chat draws of its own while that goes on is
 ;; noted and drawn in the page last.  The page's text and state then take
 ;; the place of the chat's in one step, so nothing is drawn twice and the
-;; chat is never empty.
+;; chat is never empty.  A host too busy to send its ring is asked again.
 
 ;;; Code:
 
@@ -34,6 +34,13 @@ the record under way.")
   "How often, in seconds, a page all drawn looks whether its chat can take
 it (`romacs-agent-log-rest--held-p').")
 
+(defconst romacs-agent-log-rest-retry 1.0
+  "The seconds until a host that sent no snapshot is asked again.")
+
+(defconst romacs-agent-log-rest-tries 3
+  "How often a host is asked for a snapshot, but for while it replays its
+records to this editor and answers nothing else.")
+
 (cl-defstruct (romacs-agent-log-rest (:constructor romacs-agent-log-rest--make) (:copier nil))
   "A transcript being drawn behind its chat."
   (session nil :documentation "The chat's session.")
@@ -41,13 +48,19 @@ it (`romacs-agent-log-rest--held-p').")
   (anchor nil :documentation "What a position in the chat is kept by as
 the page takes its place (`romacs-agent-log--save-windows').")
   (process nil :documentation "Reads the snapshot from the host.")
+  (upto 0 :documentation "The seq the snapshot is to reach.")
+  (tries 0 :documentation "How often the host sent no such snapshot.")
   (timer nil :documentation "Draws the next spell.")
   (page nil :documentation "The buffer drawn in, nil before the first spell.")
   (meta nil :documentation "The snapshot's meta.")
   (next nil :documentation "Gives the snapshot's next record; nil once all are drawn.")
   (replay nil :documentation "Draws a record in the page.")
-  (since nil :documentation "What the chat drew since, the newest first:
-events, and prompts drawn as sent, (ahead ID TEXT STEER)."))
+  (since (list nil) :documentation "After its head, what the chat drew
+since, the oldest first: events, and prompts drawn as sent,
+\(ahead ID TEXT STEER).")
+  (drawn nil :documentation "The last cell of `since' whose item the page
+has, the head at first.")
+  (last nil :documentation "The last cell of `since'."))
 
 (defconst romacs-agent-log-rest--state
   '(romacs-agent-log--blocks romacs-agent-log--subagents romacs-agent-log--subagent-msgs
@@ -68,16 +81,31 @@ chat's with its text.  Its harness transcript's handle goes apart.")
 replaces once drawn, positions kept by ANCHOR.  Return nil when no live
 ring host has it."
   (let* ((before romacs-agent-log--filling)
+         (since (if before (romacs-agent-log-rest-since before) (list nil)))
          (rest (romacs-agent-log-rest--make :session session :chat (current-buffer) :anchor anchor
-                                            :since (and before (romacs-agent-log-rest-since before))))
-         (process (romacs-agent--request-ring
-                   session nil (lambda (snap) (romacs-agent-log-rest--arrived rest snap)))))
+                                            :since since :drawn since :last (last since))))
     (romacs-agent-log-rest-cancel)
-    (when process
-      (setf (romacs-agent-log-rest-process rest) process)
+    (when (romacs-agent-log-rest--ask rest)
       (add-hook 'kill-buffer-hook #'romacs-agent-log-rest-cancel nil t)
       (add-hook 'change-major-mode-hook #'romacs-agent-log-rest-cancel nil t)
       (setq romacs-agent-log--filling rest))))
+
+(defun romacs-agent-log-rest--ask (rest)
+  "Ask REST's host for its snapshot; nil when there is no such host."
+  (setf (romacs-agent-log-rest-process rest)
+        (romacs-agent--request-ring (romacs-agent-log-rest-session rest) nil
+                                    (lambda (snap) (romacs-agent-log-rest--arrived rest snap)))))
+
+(defun romacs-agent-log-rest-reach (rest last)
+  "REST's chat missed records up to seq LAST: its snapshot is to hold them,
+a new one if need be."
+  (setf (romacs-agent-log-rest-upto rest) (max last (romacs-agent-log-rest-upto rest)))
+  (when-let* ((meta (romacs-agent-log-rest-meta rest))
+              ((< (gethash "seq" meta 0) last)))
+    (with-current-buffer (romacs-agent-log-rest-chat rest)
+      (if-let* ((again (romacs-agent-log-rest-start (romacs-agent-log-rest-session rest) (romacs-agent-log-rest-anchor rest))))
+          (setf (romacs-agent-log-rest-upto again) last)
+        (romacs-agent-log--begin-at 'filling)))))
 
 (defun romacs-agent-log-rest--release (rest)
   "Let go of what REST holds: its host, its timer and its page."
@@ -97,9 +125,11 @@ ring host has it."
     (and (buffer-live-p chat) (eq rest (buffer-local-value 'romacs-agent-log--filling chat)))))
 
 (defun romacs-agent-log-rest--fail (rest why)
-  "REST ends for WHY; its chat keeps what it shows, and
-`romacs-agent-log-earlier' draws the rest again."
-  (with-current-buffer (romacs-agent-log-rest-chat rest) (romacs-agent-log-rest-cancel))
+  "REST ends for WHY; its chat keeps what it shows, which may lack records
+anywhere, and `romacs-agent-log-earlier' draws them all again."
+  (with-current-buffer (romacs-agent-log-rest-chat rest)
+    (romacs-agent-log-rest-cancel)
+    (romacs-agent-log--begin-at 'filling))
   (message "The rest of the chat was not drawn: %s" why))
 
 ;;; Drawing
@@ -109,12 +139,23 @@ ring host has it."
   (setf (romacs-agent-log-rest-timer rest) (run-at-time seconds nil #'romacs-agent-log-rest--spell rest)))
 
 (defun romacs-agent-log-rest--arrived (rest snap)
-  "REST's snapshot SNAP is read, or nil when its host sent none."
+  "REST's snapshot SNAP is read, or nil when its host sent none: the editor
+was too slow to read it, or the host replays its records."
   (when (romacs-agent-log-rest--live-p rest)
-    (if (null snap) (romacs-agent-log-rest--fail rest "its host sent no records")
-      (setf (romacs-agent-log-rest-meta rest) (plist-get snap :meta)
-            (romacs-agent-log-rest-next rest) (plist-get snap :next))
-      (romacs-agent-log-rest--schedule rest 0))))
+    (cond ((and snap (>= (gethash "seq" (plist-get snap :meta) 0) (romacs-agent-log-rest-upto rest)))
+           (setf (romacs-agent-log-rest-meta rest) (plist-get snap :meta)
+                 (romacs-agent-log-rest-next rest) (plist-get snap :next))
+           (romacs-agent-log-rest--schedule rest 0))
+          ((or (romacs-agent--replaying-p (romacs-agent-log-rest-session rest))
+               (< (cl-incf (romacs-agent-log-rest-tries rest)) romacs-agent-log-rest-tries))
+           (setf (romacs-agent-log-rest-timer rest)
+                 (run-at-time romacs-agent-log-rest-retry nil #'romacs-agent-log-rest--again rest)))
+          (t (romacs-agent-log-rest--fail rest "its host sent no records")))))
+
+(defun romacs-agent-log-rest--again (rest)
+  "Ask REST's host once more."
+  (when (and (romacs-agent-log-rest--live-p rest) (not (romacs-agent-log-rest--ask rest)))
+    (romacs-agent-log-rest--fail rest "its host is gone")))
 
 (defun romacs-agent-log-rest--spell (rest)
   "Draw some of REST, and put it in its chat's place once all is drawn."
@@ -138,10 +179,9 @@ ring host has it."
              (romacs-agent-log--ring-drawn (romacs-agent-log-rest-meta rest))
              (setf (romacs-agent-log-rest-next rest) nil)))
          t)
-        ((and (romacs-agent-log-rest-since rest) (not (romacs-agent-log-rest--behind-p rest)))
-         (let ((item (car (last (romacs-agent-log-rest-since rest)))))
-           (setf (romacs-agent-log-rest-since rest) (nbutlast (romacs-agent-log-rest-since rest)))
-           (romacs-agent-log-rest--draw-since rest item))
+        ((and (cdr (romacs-agent-log-rest-drawn rest)) (not (romacs-agent-log-rest--behind-p rest)))
+         (pop (romacs-agent-log-rest-drawn rest))
+         (romacs-agent-log-rest--draw-since rest (car (romacs-agent-log-rest-drawn rest)))
          t)))
 
 (defun romacs-agent-log-rest--open (rest)
@@ -171,17 +211,25 @@ snapshot held it."
 
 ;;; What the chat draws meanwhile
 
+(defun romacs-agent-log-rest-replayed-p (session)
+  "Whether the current chat, which shows none of SESSION's records yet, is
+sent all of them: they are drawn behind it."
+  (and romacs-agent-log--filling (zerop romacs-agent-log--seq) (romacs-agent--replaying-p session)))
+
 (defun romacs-agent-log-rest-note (item)
   "Note ITEM, which the current chat drew: an event, or a prompt drawn as it
 was sent."
   (when romacs-agent-log--filling
-    (push item (romacs-agent-log-rest-since romacs-agent-log--filling))))
+    (let ((cell (list item)))
+      (setcdr (romacs-agent-log-rest-last romacs-agent-log--filling) cell)
+      (setf (romacs-agent-log-rest-last romacs-agent-log--filling) cell))))
 
 (defun romacs-agent-log-rest--behind-p (rest)
-  "Whether a prompt REST's chat drew as it was sent may be in the snapshot,
-its record still to reach this editor."
+  "Whether what REST's page is to draw next is a prompt its chat drew as it
+was sent, which may be in the snapshot, its record still to reach this
+editor."
   (let ((session (romacs-agent-log-rest-session rest)))
-    (and (assq 'ahead (romacs-agent-log-rest-since rest))
+    (and (eq (car-safe (cadr (romacs-agent-log-rest-drawn rest))) 'ahead)
          (process-live-p (romacs-agent-connection session))
          (< (romacs-agent-seq session) (or (gethash "seq" (romacs-agent-log-rest-meta rest)) 0)))))
 

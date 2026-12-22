@@ -499,7 +499,10 @@ paging ever holds live delivery back.
 - *Reply.*  ={"cursor": {seq, epoch, adapter}, "units": [{seq, events}],
   "from", "reset", "more"}=, paged by units; =from=, for a read without
   =after=, is the seq its records begin at, =null= at the session's start.  Past 8 MiB of units it stops, its
-  cursor's seq where: the client asks on from there.  The epoch is read
+  cursor's seq where: the client asks on from there.  A page of a live
+  ring keeps its last units instead, =from= where they begin, so the
+  client has the turn's end and asks further back; once that turn has
+  ended, such a page is =reset=.  The epoch is read
   before and after the replay: moved, the reply is =reset=.  A client
   compares a reply's epoch and adapter with those its history was read
   under, and draws afresh on any other.  History is served from legacy

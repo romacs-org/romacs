@@ -77,13 +77,14 @@
                          found)))
                     ((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
                     ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
-                    ((symbol-function 'romacs-agent--fetch-ring)
-                     (lambda (_s &optional query)
+                    ((symbol-function 'romacs-agent--request-ring)
+                     (lambda (_s _query then)
                        (setq fetches (1+ fetches))
-                       (list :meta (romacs-mcp--object "ring" t "seq" 100 "firstSeq" 90
-                                                       "logPath" log
-                                                       "logEnd" (file-attribute-size (file-attributes log)))
-                             :records nil)))
+                       (funcall then (list :meta (romacs-mcp--object
+                                                  "ring" t "seq" 100 "firstSeq" 90 "logPath" log
+                                                  "logEnd" (file-attribute-size (file-attributes log)))
+                                           :next #'ignore))
+                       t))
                     ((symbol-function 'romacs-agent-history-segment-plan)
                      (lambda (_s &optional _live)
                        (list (list :kind 'paged :harness 'claude :paths (list log))))))

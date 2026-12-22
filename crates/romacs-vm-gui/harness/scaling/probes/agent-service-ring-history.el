@@ -20,7 +20,7 @@
                        (let ((left (plist-get it :records)))
                          (funcall then (list :meta meta :next (lambda () (pop left)))))))
                     ((symbol-function 'romacs-agent--fetch-ring)
-                     (lambda (_ &optional query)
+                     (lambda (_ &optional query _wait)
                        (list :meta meta :records (unless (plist-get query :meta-only) (plist-get it :records))))))
             (let ((reply (romacs-agent-service-history-read
                           nil (list :unit-budget 1000000 :live-peer-p (lambda (_) t) :epoch (lambda (_) 1)

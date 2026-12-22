@@ -11,6 +11,7 @@
   (require 'romacs-agent)
   (require 'romacs-agent-service)
   (require 'romacs-agent-client))
+(require 'romacs-agent-test-ring)
 (require 'romacs-agent-test-stored)
 ;; Remote file names, as the editor and the headless service have them.
 (require 'romacs-remote)
@@ -2435,7 +2436,8 @@ connected the way a machine is, and the one the board shows."
                             :records ring-records)))
             (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
                       ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
-                      ((symbol-function 'romacs-agent--fetch-ring) (lambda (_ &optional _query) snap))
+                      ((symbol-function 'romacs-agent--request-ring)
+                       (romacs-agent-test-ring (lambda (_query) snap)))
                       ((symbol-function 'romacs-agent-history-segment-plan)
                        (lambda (_s &optional _live) (list (list :kind 'paged :harness 'claude :paths (list log-file))))))
               (romacs-agent-service-start socket)
@@ -2462,16 +2464,6 @@ connected the way a machine is, and the one the board shows."
       (romacs-agent-service-stop)
       (when (cdr romacs-agent-store--db) (ignore-errors (sqlite-close (cdr romacs-agent-store--db))))
       (delete-directory root t))))
-
-;; A history read answers at once or once its replay is done.
-(defun romacs-agent-service-tests--read (&rest args)
-  "The reply `romacs-agent-service-history-read' of ARGS gives."
-  (let ((reply (apply #'romacs-agent-service-history-read args)) (deadline (+ (float-time) 10)))
-    (if (not (functionp reply)) reply
-      (let ((answer nil))
-        (funcall reply (lambda (given) (setq answer given)))
-        (while (and (not answer) (< (float-time) deadline)) (accept-process-output nil 0.01))
-        answer))))
 
 (ert-deftest romacs-agent-service-history-bounds-ring-queries-and-skips-empty-polls ()
   ;; Empty delta polls and over-cap deltas never fetch the host ring; earlier
@@ -2502,45 +2494,46 @@ connected the way a machine is, and the one the board shows."
                     ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
                     ((symbol-function 'romacs-agent-history-segment-plan)
                      (lambda (_s &optional _live) (list (list :kind 'paged :harness 'claude :paths (list log-file)))))
-                    ((symbol-function 'romacs-agent--fetch-ring)
-                     (lambda (_s &optional query)
-                       (push query queries)
-                       (cond
-                        ((plist-get query :meta-only)
-                         (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501
-                                                         "logPath" log-file "logEnd" (string-bytes turn1))
-                               :records nil))
-                        ((and (plist-get query :after) (< (1+ (plist-get query :after)) 501))
-                         ;; Gap: host returns zero records with firstSeq=501.
-                         (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501) :records nil))
-                        ((plist-get query :after)
-                         ;; Bounded delta: message_start (502) + first delta (503) + requested (505, 506).
-                         (let ((anchors-and-delta (list (nth 1 ring-records) (nth 2 ring-records)
-                                                        (nth 4 ring-records) (nth 5 ring-records))))
-                           (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501)
-                                 :records anchors-and-delta)))
-                        (t
-                         (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501
-                                                         "logPath" log-file "logEnd" (string-bytes turn1))
-                               :records ring-records))))))
+                    ((symbol-function 'romacs-agent--request-ring)
+                     (romacs-agent-test-ring
+                      (lambda (query)
+                        (push query queries)
+                        (cond
+                         ((plist-get query :meta-only)
+                          (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501
+                                                          "logPath" log-file "logEnd" (string-bytes turn1))
+                                :records nil))
+                         ((and (plist-get query :after) (< (1+ (plist-get query :after)) 501))
+                          ;; Gap: host returns zero records with firstSeq=501.
+                          (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501) :records nil))
+                         ((plist-get query :after)
+                          ;; Bounded delta: message_start (502) + first delta (503) + requested (505, 506).
+                          (let ((anchors-and-delta (list (nth 1 ring-records) (nth 2 ring-records)
+                                                         (nth 4 ring-records) (nth 5 ring-records))))
+                            (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501)
+                                  :records anchors-and-delta)))
+                         (t
+                          (list :meta (romacs-mcp--object "ring" t "seq" 506 "firstSeq" 501
+                                                          "logPath" log-file "logEnd" (string-bytes turn1))
+                                :records ring-records)))))))
             ;; 1. Empty poll makes zero ring fetches and does not reset.
-            (let ((empty (romacs-agent-service-tests--read nil ops session 506 506 3 20000)))
+            (let ((empty (romacs-agent-test-history-read nil ops session 506 506 3 20000)))
               (should-not queries)
               (should (eq (gethash "reset" empty) :false))
               (should (equal (gethash "units" empty) [])))
             ;; 2. Over-cap delta resets before fetching.
             (let ((romacs-agent-service--catch-up 5))
-              (let ((over (romacs-agent-service-tests--read nil ops session 506 490 3 20000)))
+              (let ((over (romacs-agent-test-history-read nil ops session 506 490 3 20000)))
                 (should-not queries)
                 (should (eq (gethash "reset" over) t))))
             ;; 3. Earlier transcript page requests :meta-only t and never replays ring records.
             (let* ((upto (- (string-bytes turn1) romacs-agent-service--transcript-zero 1))
-                   (earlier (romacs-agent-service-tests--read nil ops session upto nil 3 20000)))
+                   (earlier (romacs-agent-test-history-read nil ops session upto nil 3 20000)))
               (should (equal (car queries) '(:meta-only t)))
               (should (eq (gethash "reset" earlier) :false))
               (should (> (length (gethash "units" earlier)) 0)))
             ;; 4. Bounded delta right before whole assistant message deduplicates streamed text.
-            (let* ((delta (romacs-agent-service-tests--read nil ops session 506 504 3 20000))
+            (let* ((delta (romacs-agent-test-history-read nil ops session 506 504 3 20000))
                    (units (append (gethash "units" delta) nil))
                    (joined (mapconcat (lambda (u) (json-serialize (gethash "events" u))) units "\n")))
               (should (equal (car queries) '(:after 504 :upto 506)))
@@ -2549,7 +2542,7 @@ connected the way a machine is, and the one the board shows."
               (should-not (string-search "answer 2" (json-serialize (gethash "events" (car units)))))
               (should (string-search "done" joined)))
             ;; 5. Gap with empty records resets via meta firstSeq.
-            (let ((gap (romacs-agent-service-tests--read nil ops session 506 400 3 20000)))
+            (let ((gap (romacs-agent-test-history-read nil ops session 506 400 3 20000)))
               (should (equal (car queries) '(:after 400 :upto 506)))
               (should (eq (gethash "reset" gap) t)))))
       (delete-directory root t))))

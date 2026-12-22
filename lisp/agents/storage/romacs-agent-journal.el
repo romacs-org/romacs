@@ -462,43 +462,59 @@ QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
       (puthash "upto" upto req)))
     (concat (json-serialize req) "\n")))
 
+(defconst romacs-agent--ring-silence 5.0
+  "How long, in seconds, a host may send nothing of a ring reply before
+`romacs-agent--request-ring' takes it for one that sends none.")
+
 (defun romacs-agent--ask-ring (session query filter sentinel)
   "Ask SESSION's live ring host for the snapshot QUERY bounds
 \(`romacs-agent--ring-request').  Return the process reading it, with
 FILTER and SENTINEL, which ends once the host has sent it all; or nil,
-nothing sent, unless SESSION's `host.json' declares `\"ring\": true'."
-  (let ((socket (romacs-agent-host-socket session)))
+neither called, unless SESSION's `host.json' declares `\"ring\": true'."
+  (let ((socket (romacs-agent-host-socket session)) (process nil))
     (when (and (romacs-agent--ring-host-p session) socket (file-exists-p socket))
       (condition-case nil
-          (let ((process (make-network-process
-                          :name "romacs-agent-ring" :family 'local :service socket
-                          :coding 'no-conversion :noquery t :filter filter :sentinel sentinel)))
+          (progn
+            (setq process (make-network-process
+                           :name "romacs-agent-ring" :family 'local :service socket
+                           :coding 'no-conversion :noquery t :filter filter :sentinel #'ignore))
             (process-send-string process (romacs-agent--ring-request query))
+            (set-process-sentinel process sentinel)
             process)
-        (error nil)))))
+        (error (when process (delete-process process))
+               nil)))))
 
 (defun romacs-agent--request-ring (session query then)
   "Read the ring snapshot QUERY bounds from SESSION's host, not waiting for
-it: THEN is called with it, `(:meta HASH :next FUNCTION)'
-\(`romacs-agent--ring-reply'), or with nil when the host gave none.
-Return the process reading it, or nil when there is no such host, THEN
-then never called; deleting the process calls THEN with nil."
-  (let ((chunks nil))
-    (romacs-agent--ask-ring
-     session query
-     (lambda (_process chunk) (push chunk chunks))
-     (lambda (process _event)
-       (unless (process-live-p process)
-         (funcall then (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))))
+it: THEN is called once, with it, `(:meta HASH :next FUNCTION)'
+\(`romacs-agent--ring-reply'), or with nil when the host gave none, or
+nothing for `romacs-agent--ring-silence'.  Return the process reading
+it, or nil when there is no such host, THEN then never called; deleting
+the process calls THEN with nil."
+  (let* ((chunks nil) (heard nil) (watch nil)
+         (process (romacs-agent--ask-ring
+                   session query
+                   (lambda (_process chunk) (setq heard t) (push chunk chunks))
+                   (lambda (process _event)
+                     (unless (or (process-live-p process) (eq watch 'over))
+                       (when watch (cancel-timer watch))
+                       (setq watch 'over)
+                       (funcall then (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))))
+    (when process
+      (unless watch
+        (setq watch (run-at-time romacs-agent--ring-silence romacs-agent--ring-silence
+                                 (lambda () (if heard (setq heard nil) (delete-process process))))))
+      process)))
 
-(defun romacs-agent--fetch-ring (session &optional query)
+(defun romacs-agent--fetch-ring (session &optional query wait)
   "Request a read-only ring snapshot from SESSION's live ring host socket,
-waiting for it: only for a QUERY whose reply is small, or a ring known to
-be (`romacs-agent--request-ring' reads one of any size).
+waiting for it, WAIT seconds at most, 2 by default: only for a QUERY
+whose reply is small, or a ring known to be (`romacs-agent--request-ring'
+reads one of any size).
 Optional QUERY bounds the snapshot (`romacs-agent--ring-request').
 Sends nothing unless SESSION's `host.json' declares `\"ring\": true'.
 Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
-  (let ((chunks nil) (deadline (+ (float-time) 2.0)))
+  (let ((chunks nil) (deadline (+ (float-time) (or wait 2.0))))
     (when-let* ((process (romacs-agent--ask-ring session query (lambda (_process chunk) (push chunk chunks)) #'ignore)))
       (unwind-protect
           (while (and (process-live-p process) (< (float-time) deadline))
@@ -506,14 +522,10 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
         (when (process-live-p process) (delete-process process)))
       (romacs-agent--parse-ring-snapshot (apply #'concat (nreverse chunks))))))
 
-(defun romacs-agent--ring-span (session)
-  "The seqs SESSION's live ring host holds records of, (FIRST . LAST) by its
-meta, or nil when it holds none."
-  (when-let* ((meta (plist-get (romacs-agent--fetch-ring session '(:meta-only t)) :meta))
-              (first (gethash "firstSeq" meta))
-              (last (gethash "seq" meta))
-              ((and (integerp first) (integerp last) (<= first last))))
-    (cons first last)))
+(defun romacs-agent--ring-first (meta)
+  "The seq of the first record a ring of META holds, or nil when it holds
+none."
+  (let ((first (gethash "firstSeq" meta))) (and (integerp first) first)))
 
 (defun romacs-agent--attachment-record-kind (record notes-only)
   "Classify RECORD received by an attachment.

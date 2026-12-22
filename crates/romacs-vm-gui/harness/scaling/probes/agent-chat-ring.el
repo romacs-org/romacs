@@ -14,7 +14,7 @@
                   ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
                   ((symbol-function 'romacs-agent--request-ring) #'ignore)
                   ((symbol-function 'romacs-agent--fetch-ring)
-                   (lambda (_ &optional query)
+                   (lambda (_ &optional query _wait)
                      (list :meta (romacs-mcp--object "ring" t "state" "running" "seq" n "firstSeq" 1
                                                      "logPath" :null "logEnd" 0)
                            :records (unless (plist-get query :meta-only)
