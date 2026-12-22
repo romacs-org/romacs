@@ -88,7 +88,7 @@ polling only the buffer it cannot watch."
       (romacs--file-notify-dispatch)
     (while (read-event nil nil 0.05)))
   (let ((deadline (+ (float-time) 5)))
-    (while (and auto-revert-remaining-buffers (< (float-time) deadline))
+    (while (and (or auto-revert--queue-timer auto-revert-remaining-buffers) (< (float-time) deadline))
       (sleep-for 0.01))))
 
 (defmacro autorevert-notify-tests--with-files (count &rest body)
@@ -158,6 +158,57 @@ polling only the buffer it cannot watch."
       (auto-revert-buffers)
       (should (equal (autorevert-notify-tests--texts (list edited)) '("new\n")))
       (kill-buffer edited))))
+
+(ert-deftest autorevert-notify-tests-queued-buffers-survive-a-mode-change ()
+  "A queued buffer is reverted whatever its major mode did meanwhile."
+  (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))
+  (dolist (global '(nil t))
+    (autorevert-notify-tests--with-files 2
+      (let ((auto-revert--lockout-interval 0.05) (global-auto-revert-ignore-modes '(emacs-lisp-mode)))
+        (when global
+          (dolist (buffer buffers) (with-current-buffer buffer (auto-revert-mode -1)))
+          (global-auto-revert-mode 1))
+        (unwind-protect
+            (progn
+              (setq typing t)
+              (autorevert-notify-tests--write buffers "new\n")
+              (sleep-for 0.2)
+              (romacs--file-notify-dispatch)
+              (with-current-buffer (car buffers) (normal-mode))
+              (with-current-buffer (cadr buffers) (emacs-lisp-mode))
+              (should (equal (autorevert-notify-tests--texts buffers) '("old\n")))
+              (setq typing nil)
+              (autorevert-notify-tests--drain)
+              (should (equal (autorevert-notify-tests--texts buffers) '("new\n")))
+              ;; Later changes too, but for a mode the global mode ignores.
+              (sleep-for 0.2)
+              (autorevert-notify-tests--write buffers "newer\n")
+              (sleep-for 0.2)
+              (autorevert-notify-tests--drain)
+              (should (equal (autorevert-notify-tests--texts buffers)
+                             (if global '("newer\n" "new\n") '("newer\n")))))
+          (when global (global-auto-revert-mode -1)))))))
+
+(ert-deftest autorevert-notify-tests-selected-buffer-waits-for-no-input ()
+  "Waiting keys go to the new text of the selected window's buffer."
+  (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))
+  (autorevert-notify-tests--with-files 3
+    (save-window-excursion
+      (set-window-buffer (selected-window) (cadr buffers))
+      (setq typing t)
+      (autorevert-notify-tests--write buffers "new\n")
+      (sleep-for 0.2)
+      (romacs--file-notify-dispatch)
+      (should (equal reverted (list (cadr buffers))))
+      (should (equal (autorevert-notify-tests--texts buffers) '("old\n" "new\n")))
+      ;; One queued before it was selected goes next, input or not.
+      (set-window-buffer (selected-window) (car buffers))
+      (sleep-for 0.3)
+      (should (equal reverted (list (car buffers) (cadr buffers))))
+      (setq typing nil)
+      (autorevert-notify-tests--drain)
+      (should (= (length reverted) 3))
+      (should (equal (autorevert-notify-tests--texts buffers) '("new\n"))))))
 
 (ert-deftest autorevert-notify-tests-flurry-reverts-once-then-at-its-end ()
   "Changes during the lockout are reverted together once it ends."
