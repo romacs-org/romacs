@@ -1088,6 +1088,28 @@ decoration, left out of the entry's copy; none trails its message."
       (should (dim 2))
       (should-not romacs-agent-log-turns--rollbacks))))
 
+(ert-deftest romacs-agent-log-cleared-forgets-its-rollbacks ()
+  ;; Drawn afresh, a rollback the old transcript waited on dims nothing.
+  (romacs-agent-log-tests--with
+    (draw :type 'input :text "shown" :request 9)
+    (draw :type 'rolled-back :to 2 :turns 3 :prompt "long ago")
+    (let ((note (cdar romacs-agent-log-turns--rollbacks)))
+      (should (marker-buffer note))
+      (romacs-agent-log--clear)
+      (should-not romacs-agent-log-turns--rollbacks)
+      (should-not (marker-buffer note)))))
+
+(ert-deftest romacs-agent-log-output-after-a-call-that-goes-on-shows ()
+  ;; Its call ended in the background: what streams next has a place anew.
+  (romacs-agent-log-tests--with
+    (draw :type 'tool :state 'started :id "b" :name "Bash" :input (romacs-agent-log-tests--input "command" "make"))
+    (draw :type 'task :id "b" :state 'started :task "t1" :background t)
+    (draw :type 'tool-output :id "b" :text "one\n")
+    (draw :type 'tool :state 'completed :id "b" :output "in the background")
+    (draw :type 'tool-output :id "b" :text "two\n")
+    (should (string-search "in the background" (romacs-agent-log-tests--transcript)))
+    (should (string-search "two" (romacs-agent-log-tests--transcript)))))
+
 (ert-deftest romacs-agent-log-a-compaction-opens-whole ()
   (romacs-agent-log-tests--with
     (draw :type 'compacted :text (mapconcat #'number-to-string (number-sequence 1 30) "\n"))
