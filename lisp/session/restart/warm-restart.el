@@ -13,7 +13,8 @@
 ;; one, reads it after its own init and recreates that state; all code
 ;; comes from the new build.  Unsaved text always travels in the image, so
 ;; a restart never loses it: a restore that fails keeps the image and says
-;; where it is.
+;; where it is.  An image is made first and the session looked at again
+;; before it is written, so what other turns did meanwhile is in it.
 ;;
 ;; How a buffer behaves is not in it: the new session's init and mode hooks
 ;; decide that, so a restarted session is the one its init makes.  A file
