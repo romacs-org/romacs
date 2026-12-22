@@ -605,12 +605,14 @@ calls run again and says why, unless REQUEST ended meanwhile."
                                        (signal (car question) (cdr question)))))
           ((error quit) (setq failed err)))
       (warm-restart--resume-admission))
+    ;; Here, no restart came of it, whatever ended it or put it off.
+    (when-let* ((undo (plist-get request :undo))) (ignore-errors (funcall undo)))
     (cond ((not (eq request warm-restart--request)))
           (failed (warm-restart--request-fail request (error-message-string failed)))
           (t (warm-restart--request-schedule request)
              (warm-restart--request-defer request obstacles)))))
 
-(cl-defun warm-restart-request (&key ready target delay expiry force approved before failed fresh)
+(cl-defun warm-restart-request (&key ready target delay expiry force approved before undo failed fresh)
   "Restart once nothing is in the way, as an agent asks.
 Nothing BLOCKED, the editor between commands with no minibuffer open, no
 Romacs tool call in flight and READY (a function, when given, returning
@@ -622,9 +624,11 @@ build directory or binary to restart into (`warm-restart--target'), else
 in the background from now on (warm-restart-check.el): the request fails
 when that build cannot start, and waits while its world is built.  A
 process that would end counts as in the way unless FORCE or among
-APPROVED; nothing is asked.  BEFORE runs just before the restart; FAILED
-is called with the error when the restart fails (the session goes on),
-and without it the echo area says so.  FRESH, `buffers' or `unsaved',
+APPROVED; nothing is asked.  BEFORE runs just before the restart, and
+UNDO takes back what it did whenever none came of it: it failed, was
+cancelled or put off, when BEFORE runs again at the next try.  FAILED is
+called with the error when the restart fails (the session goes on), and
+without it the echo area says so.  FRESH, `buffers' or `unsaved',
 makes it a reset (`warm-restart-fresh').  A new request replaces a
 pending one.  Return `warm-restart-last-result'."
   (warm-restart--locally
@@ -634,7 +638,7 @@ pending one.  Return `warm-restart-last-result'."
     ;; cons a new head the timer's copy never sees.
     (let ((request (list :timer nil :since nil :since-request (float-time) :ready ready :target target :force force
                          :side (romacs-restart--side) :check nil
-                         :approved approved :before before :failed failed :fresh fresh
+                         :approved approved :before before :undo undo :failed failed :fresh fresh
                          :delay (or delay warm-restart-request-delay)
                          :deadline (+ (float-time) (or expiry warm-restart-request-expiry)))))
       (warm-restart--request-target-check request)
