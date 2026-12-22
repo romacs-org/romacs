@@ -34,27 +34,41 @@ def quick_runs(*paths):
 
 
 class BootstrapReaders(unittest.TestCase):
+    def test_frontier_checks_cover_the_failed_batch(self):
+        for path in (SUBR, FILES):
+            flags, rule = quick_runs(path)['romacs-vm']
+            for name in ('custom_bootstrap', 'ert_require_chain', 'real_ert_load'):
+                self.assertIn(name, flags)
+                self.assertIn('romacs-vm::' + name, rule)
+            self.assertNotIn('all', flags)
+        self.assertIn('bootstrap_descriptors', quick_runs(SUBR)['romacs-vm'][0])
+
+    def test_instruction_inventories(self):
+        for path, suite in [('test/romacs/lisp/foo.el', 'ert'), ('tools/lib/nonincremental_ert.txt', 'ert'),
+                            ('crates/romacs-vm-gui/harness/agent_live.py', 'harnesses')]:
+            self.assertIn(f'tools/tests/test_nonincremental_{suite}.py', impact.python_files([path], quick=True))
+
     def test_bootstrap_lisp_runs_its_named_readers_alone(self):
         for path in (SUBR, FILES):
             with self.subTest(path=path):
-                wanted = {}
+                wanted = {'romacs-vm': []}
                 for package, test in impact.BOOTSTRAP_READERS[path]:
                     wanted.setdefault(package, []).append(test)
                 runs = quick_runs(path)
                 self.assertEqual(runs.keys(), wanted.keys())
                 for package, (flags, rule) in runs.items():
-                    self.assertEqual(flags, ['--lib'])
+                    self.assertEqual('--lib' in flags, bool(wanted[package]))
                     self.assertEqual(sorted(re.findall(r'test\(=([^)]+)\)', rule)), sorted(wanted[package]))
                     self.assertNotIn('kind(', rule)
 
     def test_a_reader_joins_the_other_runs_of_its_package(self):
         test = 'crates/romacs-vm/tests/quit_async.rs'
         flags, rule = quick_runs(SUBR, test)['romacs-vm']
-        self.assertEqual(flags, ['--lib', '--test', 'all'])
+        self.assertTrue({'--lib', '--test', 'all'} <= set(flags))
         self.assertIn('test(=', rule)
         self.assertIn('quit_async', rule)
         # The whole unit target already holds the reader.
-        self.assertEqual(quick_runs(SUBR, VM_SOURCE)['romacs-vm'], quick_runs(VM_SOURCE)['romacs-vm'])
+        self.assertNotIn('test(=', quick_runs(SUBR, VM_SOURCE)['romacs-vm'][1])
 
     def test_each_reader_is_a_test_of_its_package(self):
         for path, readers in impact.BOOTSTRAP_READERS.items():

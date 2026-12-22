@@ -251,6 +251,9 @@ QUICK_TOOLS = {
 }
 # Python suites that judge the tree's layout, and the paths they judge, for the edit loop.
 QUICK_LAYOUT = (
+    (re.compile(r'^(?:test/.*\.el|tools/lib/nonincremental_ert\.txt)$'), 'test_nonincremental_ert'),
+    (re.compile(r'^(?:crates/romacs-vm-gui/harness/.*_live\.py|tools/lib/nonincremental_harnesses\.txt)$'),
+     'test_nonincremental_harnesses'),
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
     (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
@@ -265,6 +268,7 @@ QUICK_INVENTORIES = {
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
 # runs them for that file alone. Integration tests that only use the file as a
 # sample (syntax_corpus, isolates_gnu, compiled_lisp_world_key) wait for the gate.
+FRONTIERS = ('custom_bootstrap', 'ert_require_chain', 'real_ert_load')
 WORKSPACE_FORMS = ('romacs-vm-gui', 'startup::tests::runtime_tree::a_workspace_runs_the_lisp_of_the_tree_it_was_given')
 BOOTSTRAP_READERS = {
     'lisp/elisp/subr.el': (
@@ -700,7 +704,8 @@ def quick_files(root, package, targets, names):
     homes = {}
     for name in sorted(names):
         if name in folded or name in live:
-            target = name if f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
+            standalone = package == 'romacs-vm' and name in (*FRONTIERS, 'bootstrap_descriptors')
+            target = name if standalone or f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
             homes.setdefault(target, []).append(name)
     flags, terms = [], []
     for target, held in sorted(homes.items()):
@@ -720,6 +725,10 @@ def quick_runs(paths, root, metadata):
         return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
     readers, files = {}, {}
+    if BOOTSTRAP_READERS.keys() & set(paths):
+        files['romacs-vm'] = set(FRONTIERS)
+        if 'lisp/elisp/subr.el' in paths:
+            files['romacs-vm'].add('bootstrap_descriptors')
     for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
         readers.setdefault(package, []).append(test)
     rules = [rule for rule in SOURCE_RULES if rule.split('::')[0] in answer['packages']]
