@@ -64,7 +64,8 @@ fn image_data(pasteboard: &NSPasteboard, mime: &str) -> Option<Retained<NSData>>
     if data.is_some() || uti != "public.png" {
         return data;
     }
-    tiff_to_png(&pasteboard.dataForType(&NSString::from_str("public.tiff"))?)
+    let tiff = pasteboard.dataForType(&NSString::from_str("public.tiff"))?;
+    tiff_to_png(&tiff)
 }
 
 /// TIFF re-encoded as PNG, or `None` when `AppKit` cannot decode it.
