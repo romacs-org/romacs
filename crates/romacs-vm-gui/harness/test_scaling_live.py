@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 
 import scaling_live as s
@@ -90,6 +91,27 @@ class Verdict(unittest.TestCase):
 
     def test_overall_needs_rows(self):
         self.assertEqual(s.overall([]), 'FAIL')
+
+
+class BatchSessions(unittest.TestCase):
+    PROBE = {'name': 'a', 'n': 100, 'k': 4, 'budget': 1.25, 'gui': False, 'steps': 1}
+
+    def test_a_probe_s_sessions_run_side_by_side_and_each_size_keeps_its_median(self):
+        together = threading.Barrier(2 * len(s.HEAP_OFFSETS), timeout=30)
+
+        def session(probe, n, offset):
+            together.wait()  # broken unless every session of the one probe is under way at once
+            return {'instructions': n * 100_000 + (offset == 1000)}
+        rows = s.run_batch_probes(session, [self.PROBE], 2 * len(s.HEAP_OFFSETS))
+        self.assertEqual((rows['a']['work_n'], rows['a']['work_kn'], rows['a']['status']), (10_000_000, 40_000_000, 'PASS'))
+
+    def test_a_refused_session_fails_its_probe_alone(self):
+        def session(probe, n, offset):
+            if probe['name'] == 'a' and offset == 5000:
+                raise s.Refused('hung')
+            return {'instructions': n * 100_000}
+        rows = s.run_batch_probes(session, [self.PROBE, {**self.PROBE, 'name': 'b'}], 2)
+        self.assertEqual((rows['a']['status'], rows['a']['reason'], rows['b']['status']), ('FAIL', 'hung', 'PASS'))
 
 
 class Parsing(unittest.TestCase):

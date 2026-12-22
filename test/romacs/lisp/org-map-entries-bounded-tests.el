@@ -303,8 +303,8 @@ Return `(RESULT . BUFFER-STRING)' after widening."
     (should (equal (org-map-entries-bounded--with-engine t text action)
                    (org-map-entries-bounded--with-engine nil text action)))))
 
-(ert-deftest org-map-entries-bounded-mid-map-fallback ()
-  "Mid-map zeroth-drawer insertion falls back cleanly and matches GNU."
+(ert-deftest org-map-entries-bounded-mid-map-file-drawer ()
+  "A file property drawer inserted mid-map leaves the map as GNU's."
   (let* ((text "* First\n* Second\n* Third\n")
          (drawer-action
           (lambda ()

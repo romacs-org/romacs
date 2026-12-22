@@ -209,21 +209,6 @@ and the keys that fit."
                   (romacs-agent-composer--hints room editing (cdddr slash)))))
     (romacs-input-format-header left (and right (concat right "   ")) width)))
 
-(defun romacs-agent-composer--attach-lines (buffer columns)
-  "Visual text rows occupied by BUFFER's attachment chip tray at COLUMNS.
-Thumbnail chips use a 2-em + 2px-margin image (~2.2 text rows per wrapped
-row); non-image file chips occupy 1 text row per wrapped line."
-  (if (not (buffer-live-p buffer))
-      0
-    (with-current-buffer buffer
-      (if-let* ((items (bound-and-true-p romacs-attach-items)))
-          (let* ((thumbs (cl-count-if (lambda (item) (plist-get item :pixels)) items))
-                 (tray (and (fboundp 'romacs-attach-tray-string) (romacs-attach-tray-string)))
-                 (width (string-width (string-chop-newline (or tray ""))))
-                 (rows (ceiling (+ 1 width (* 4 thumbs)) (max 1 columns))))
-            (if (zerop thumbs) rows (1+ (* rows 2))))
-        0))))
-
 (defvar-local romacs-agent-composer-resume-hint
   " · type or \\<romacs-agent-log-transcript-map>\\[romacs-agent-log-composer] to resume "
   "A chat's draft pill hint: a `romacs-key-hint' template saying how the
@@ -613,7 +598,6 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
                   :header-fn (lambda (w) (romacs-agent-composer-refresh-header chat w))
                   :rim-fn (lambda () (romacs-agent-composer--session-rim chat))
                   :pill-fn (lambda () (romacs-agent-composer--session-pill chat))
-                  :extra-lines-fn #'romacs-agent-composer--attach-lines
                   :on-pill-click (lambda (_s win) (romacs-agent-composer-open chat win)))))
     (with-current-buffer chat
       (setq romacs-agent-composer--session session))
