@@ -102,6 +102,7 @@ fn a_click_over_the_tab_bar_names_its_column() {
 #[test]
 fn the_session_has_the_stock_theme_s_own_faces() {
     let mut vm = workspace();
+    vm.eval_source("(require 'org-faces)").unwrap();
     let attribute = |vm: &mut romacs_vm::Vm, face: &str, key: &str| {
         vm.eval_source(&format!("(internal-get-lisp-face-attribute '{face} {key})")).unwrap().display().unwrap()
     };
