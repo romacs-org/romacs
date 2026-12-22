@@ -377,13 +377,9 @@ fn is_icon(ch: char) -> bool {
 /// the codepoint still rules both.
 fn resolve_icon<'r>(resolver: &'r mut FontResolver, request: &FontRequest, ch: char)
                     -> Result<&'r romacs_font::CharResolution, romacs_font::FontResolveError> {
-    if request.family != romacs_icon_font::FAMILY {
-        let own = FontRequest { family: romacs_icon_font::FAMILY.to_owned(), ..request.clone() };
-        if resolver.resolve_sole(&own, ch).is_ok_and(|found| found.font.family == romacs_icon_font::FAMILY) {
-            return resolver.resolve_sole(&own, ch);
-        }
-    }
-    resolver.resolve_sole(request, ch)
+    let own = romacs_icon_font::FAMILY;
+    let drawn = resolver.resolve_sole(own, request, ch).is_ok_and(|found| found.font.family == own);
+    resolver.resolve_sole(if drawn { own } else { &request.family }, request, ch)
 }
 
 fn validate_runs(slice: &TextSlice, face_count: usize) -> Result<(), String> {
