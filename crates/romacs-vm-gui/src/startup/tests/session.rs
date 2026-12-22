@@ -142,7 +142,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
         private_home(&mut vm, "shared-chain");
         let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
-        let loadup = started.loadup.as_ref().unwrap();
+        let loadup = &started.loadup;
         let rows: Vec<String> = loadup.rows.iter().map(|r| r.site.name.clone()).collect();
         // A nested file of the Lisp tree is named from its directory, as a row is.
         let nested: Vec<&str> = loadup.rows.iter().flat_map(|r| &r.nested).map(|n| n.0.as_str()).collect();
@@ -293,7 +293,7 @@ fn loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock() {
         let subr = std::fs::read_to_string(lisp_dir().join(super::tree_file("subr"))).unwrap();
         let lines: Vec<&str> = subr.lines().take(2000).collect();
         let dir = scratch_lisp("jit-lock-visit", &[("sample.el", &(lines.join("\n") + "\n"))]);
-        visit_files(&mut vm, &[dir.join("sample.el")]).unwrap();
+        vm.eval_source(&format!("(find-file {})", lisp_string(dir.join("sample.el").to_str().unwrap()))).unwrap();
         vm.eval_source("(progn (setq romacs-jit-log nil)
                 (advice-add 'jit-lock-function :before (lambda (pos) (setq romacs-jit-log (cons pos romacs-jit-log)))))").unwrap();
         let shown = "(with-current-buffer \"sample.el\" (list major-mode font-lock-mode (and (memq 'jit-lock-function fontification-functions) t) (next-single-property-change 1 'face)))";

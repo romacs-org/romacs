@@ -24,22 +24,16 @@ fn a_row_the_bottom_cuts_answers_as_in_a_taller_window() {
                (make-string 70 ?x) "\n"))"#),
         ("replaced", r#"(dotimes (i 40) (insert (format "line %d " i) (propertize "gone" 'display (if (= (% i 3) 0) "a\nb" "shown")) "end\n"))"#),
     ];
+    let mut h = hosted();
+    let (line, _) = h.vm.canonical_cell();
     let mut wrong = vec![];
     for (name, insert) in cases {
         let mut answers: Vec<Vec<String>> = vec![];
         let mut body = 0;
         for extra in [0, 400] {
-            let (line, column) = { let h = hosted(); (h.height / 20, h.width / 60) };
-            let mut h = hosted_with(Some((column * 60, line * 13 + 9 + extra)));
-            if name == "image" {
-                h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
-                assert!(h.vm.open_display());
-            }
-            h.eval(&format!("(progn (setq auto-hscroll-mode nil truncate-partial-width-windows nil truncate-lines nil buffer-invisibility-spec t) (mapc #'delete-overlay (overlays-in 1 (point-max))) (erase-buffer) {insert} (goto-char 1) (set-window-start nil 1))"));
-            h.paint();
-            if name == "image" { assert_eq!(h.eval("(cdr (image-size (get-text-property (1- (search-forward \"pic\")) 'display) t))"), "70"); h.eval("(goto-char 1)"); }
-            if extra == 0 { body = h.eval("(window-body-height nil t)").parse().unwrap(); }
-            answers.push((1..2600).map(|pos| h.eval(&format!("(and (<= {pos} (point-max)) (pos-visible-in-window-p {pos} nil t))"))).collect());
+            let (height, visible) = answers_at_height(&mut h, name, insert, line * 13 + 9 + extra);
+            if extra == 0 { body = height; }
+            answers.push(visible);
         }
         let place = |answer: &str| -> Option<(i64, i64)> {
             let mut fields = answer.trim_matches(['(', ')']).split(' ').map(|n| n.parse::<i64>().ok());
@@ -59,6 +53,25 @@ fn a_row_the_bottom_cuts_answers_as_in_a_taller_window() {
         if cut == 0 { wrong.push(format!("{name}: no position is in the cut row")); }
     }
     assert!(wrong.is_empty(), "{}", wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+fn answers_at_height(h: &mut Hosted, name: &str, insert: &str, height: u32) -> (i64, Vec<String>) {
+    let (line, column) = h.vm.canonical_cell();
+    h.height = height;
+    h.vm.set_frame_geometry(h.width, height, line, column).unwrap();
+    if name == "image" {
+        h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+        assert!(h.vm.open_display());
+    }
+    h.eval(&format!("(progn (setq auto-hscroll-mode nil truncate-partial-width-windows nil truncate-lines nil buffer-invisibility-spec t) (mapc #'delete-overlay (overlays-in 1 (point-max))) (erase-buffer) {insert} (goto-char 1) (set-window-start nil 1))"));
+    h.paint();
+    if name == "image" {
+        assert_eq!(h.eval("(cdr (image-size (get-text-property (1- (search-forward \"pic\")) 'display) t))"), "70");
+        h.eval("(goto-char 1)");
+    }
+    let body = h.eval("(window-body-height nil t)").parse().unwrap();
+    let answers = (1..2600).map(|pos| h.eval(&format!("(and (<= {pos} (point-max)) (pos-visible-in-window-p {pos} nil t))"))).collect();
+    (body, answers)
 }
 
 /// A line longer than a measurement's batch is measured in parts, but

@@ -22,7 +22,7 @@ do that job, wherever the code first came from.
 | Start, configure or restore the editor | [session](session/) and [config](config/) |
 | Use the OS, external services or the network | [system](system/), [services](services/) and [network](network/) |
 
-For example, [dired.el](files/dired.el) and [romacs-dired.el](files/romacs-dired.el)
+For example, [dired.el](files/dired.el) and [romacs-dired-media.el](files/romacs-dired-media.el)
 both live in [files](files/). Use `M-x find-library` to open a library by name.
 
 Two directories have special loading rules. [packages](packages/) holds

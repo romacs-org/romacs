@@ -1,3 +1,4 @@
+use crate::test_world::{Boot, editor, session};
 use super::*;
 
 fn root_key(emacs_frame_id: u64, ch: char) -> InputEvent {
@@ -332,9 +333,7 @@ fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
 
 #[test]
 fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
-    let mut vm = romacs_vm::Vm::new();
-    vm.set_frame_geometry(830, 590, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
+    let (mut vm, started) = session((830, 590, 20, 10), "prompt");
     let mut shared = Shared {
         server: Some(ServerWindow { state: ServerState::Starting { frame: true }, size: (830, 590), title: "romacs".into() }),
         presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default()
@@ -345,7 +344,8 @@ fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
         ends: Rc::default(), presentation: 7, tab_bar: vec![],
     };
     crate::render::record_painted(&mut shared, scene(&mut vm));
-    vm.eval_source(r#"(switch-to-buffer "*Romacs*")"#).unwrap();
+    crate::startup::finish_loadup(&mut vm, &started).unwrap();
+    assert_eq!(vm.eval_source("(buffer-name (window-buffer))").unwrap().display().unwrap(), "\"*Romacs*\"");
     let initial = scene(&mut vm);
     let (send, ready) = crossbeam_channel::bounded(1);
     shared.open_server(1, ready);
@@ -558,9 +558,7 @@ fn focus_changes_reach_a_lisp_read() {
 /// does submit.
 #[test]
 fn the_loops_unchanged_frame_is_not_repainted() {
-    let mut vm = romacs_vm::Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
+    let mut vm = editor(Boot::LOADUP.frame, "prompt");
     let painted = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
     let selected = painted.selected.unwrap();
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
@@ -580,9 +578,7 @@ fn the_loops_unchanged_frame_is_not_repainted() {
 /// read; no prompt redisplay takes it for unchanged.
 #[test]
 fn a_paint_with_none_selected_stays_on_screen() {
-    let mut vm = romacs_vm::Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
+    let mut vm = editor(Boot::LOADUP.frame, "prompt");
     let mut painted = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
     let selected = painted.selected.take().unwrap();
     let again = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
@@ -705,9 +701,7 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
     use romacs_display_runtime::thread_comm::{
         PointerAction as DisplayPointerAction, PointerPosition, PointerTarget, PositionedPointerInput,
     };
-    let mut vm = romacs_vm::Vm::new();
-    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
+    let mut vm = editor((800, 600, 20, 10), "prompt");
     let mut painted = crate::render::frame(&mut vm, false, 800, 600).unwrap();
     Rc::make_mut(&mut painted.snapshot).id = 2;
     let shared = RefCell::new(Shared::default());
@@ -740,9 +734,7 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
 /// `pointer` follows the active on-screen frame's id.
 #[test]
 fn pointer_follows_the_painted_root_including_on_a_server() {
-    let mut vm = romacs_vm::Vm::new();
-    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
+    let mut vm = editor((800, 600, 20, 10), "prompt");
     let mut shared = Shared::default();
     assert!(shared.window_shown());
     assert_eq!(pointer_at(&shared, Some((1, (10, 20)))), Some((10, 20)));

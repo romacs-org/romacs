@@ -343,12 +343,12 @@ terminal that has exited, first start a new one in
 
 ;;;; Keys, popup and mode line
 
-;; Vectors and `define-key': the workspace loads this before `keymap-set'.
+;; Vectors and `define-key': a chain that stopped short has no `keymap-set'.
 (define-key romacs-term-mode-map [3 16] 'romacs-term-previous-prompt) ; C-c C-p
 (define-key romacs-term-mode-map [3 14] 'romacs-term-next-prompt)     ; C-c C-n
 (define-key romacs-term-mode-map [3 15] 'romacs-term-copy-last-output) ; C-c C-o
 (setq romacs-term--mode-line-cue-function #'romacs-term--status-cue)
-(when (fboundp 'with-eval-after-load) ; Not before subr.el: the workspace's load.
+(when (fboundp 'with-eval-after-load) ; Not where subr.el did not load.
   (with-eval-after-load 'romacs-mode-menu
     (keymap-popup-attach romacs-term-mode-map
                          '(:group "Program" romacs-term-interrupt "Interrupt"

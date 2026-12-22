@@ -17,7 +17,7 @@ impl Fixture {
         Self { root }
     }
     pub(super) fn vm(&self) -> Vm {
-        let mut vm = super::editing::workspace();
+        let mut vm = crate::test_world::editor((1000, 700, 20, 10), "find-file");
         vm.eval_source(&format!(
             "(setq default-directory {})",
             quoted(&format!("{}/", self.root.display()))
