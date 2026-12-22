@@ -431,6 +431,9 @@ nothing: the restart's own messages come first.  The host calls this
         (when-let* ((problem (warm-restart--settle image state)))
           (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
       (setq warm-restart-last-report report)
+      ;; No buffer is being restored now: a size that came meanwhile counts,
+      ;; before a warning takes a window.
+      (with-demoted-errors "warm-restart: %S" (warm-restart--put-again))
       (warm-restart--announce report)
       report)))
 
