@@ -525,9 +525,13 @@ fn write_locked(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
         Ok(pair) => pair,
         Err(fault) => return write_complete(cx, r, Err(fault)),
     };
-    let park = cx.can_park_file_io() && auto_saving(cx)?.is_none();
-    if (park || cx.vm_mut().has_outputs()) && let Some(key) = super::write_pipe::pipe_key(&file) {
+    let user = auto_saving(cx)?.is_none();
+    let park = user && cx.can_park_file_io();
+    let refused = user && !park && cx.vm_mut().host_parks();
+    if (park || refused || cx.vm_mut().has_outputs()) && let Some(key) = super::write_pipe::pipe_key(&file) {
         if park { return super::write_pipe::start(cx, r, file, prepared, key); }
+        // A regular file's write never parks, so only a pipe's is refused one.
+        if refused { cx.parks_file_io("write-region"); }
         if let Err(fault) = cx.vm_mut().wait_for_output(key, false) {
             drop(file);
             return write_complete(cx, r, Err(fault));

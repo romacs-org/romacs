@@ -49,9 +49,9 @@
 (defconst romacs-agent-board--name "*romacs-agents*")
 
 (defcustom romacs-agent-board-window-limit 64
-  "Unloaded root sessions read on initial unfiltered board paint.
-Set nil to read every session on disk at open."
-  :type '(choice (const :tag "Read all" nil) integer)
+  "Unloaded root sessions the unfiltered board lists at first.
+It lists more as you scroll.  Set nil to list every one."
+  :type '(choice (const :tag "All" nil) integer)
   :group 'romacs-agent)
 
 (defcustom romacs-agent-board-display 'drawer
@@ -84,7 +84,7 @@ always takes precedence."
 (defvar-local romacs-agent-board--words nil "Filter terms every thread shown matches, or nil.")
 (defvar-local romacs-agent-board--all-history nil "Every transcript shows in Settled, not only the newest slice.")
 (defvar-local romacs-agent-board--window-size nil "Current unloaded root window size, growing as the user scrolls.")
-(defvar-local romacs-agent-board--more-sessions 0 "Unscanned older sessions beyond the current board window.")
+(defvar-local romacs-agent-board--more-sessions nil "Non-nil when older sessions lie beyond the current board window.")
 (defvar-local romacs-agent-board--finished-count 0 "Number of finished threads on the drawn board.")
 (defvar-local romacs-agent-board--drawn-source nil
   "The source whose sessions the board shows, drawn whole; `drawing' mid-draw.")
@@ -121,9 +121,7 @@ always takes precedence."
 
 (cl-defmethod romacs-agent-board-source-history ((_source romacs-agent-log-local-source))
   (when romacs-agent-board--settled
-    (romacs-agent-history-items
-     (unless (eq romacs-agent-summary--unloaded-rows :unbound)
-       romacs-agent-summary--unloaded-rows))))
+    (romacs-agent-history-items)))
 
 ;;; Rows
 
@@ -191,10 +189,6 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
             (if (= x y)
                 (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))
               (< x y))))))
-
-(defun romacs-agent-board--parent-filter-p (words)
-  "Whether filter WORDS include an explicit `parent:ID' drill-down."
-  (and (cl-some (lambda (word) (string-prefix-p "parent:" word)) words) t))
 
 (defun romacs-agent-board--child-keys (session children keys)
   "Unsettled state keys of SESSION's direct delegated children."
@@ -282,7 +276,7 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                (words (plist-get view :words))
                (settled-view (and (plist-get view :settled) t))
                (only (plist-get view :project))
-               (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))
+               (pool (if (romacs-agent-board--parents words) sessions roots))
                (threads (cl-loop for session in pool
                                  when (and (eq (eq (gethash session keys) 'settled) settled-view)
                                            (or (null only)
@@ -374,105 +368,41 @@ then a quiet one; the footer names the commands."
           (propertize (if romacs-agent-board--settled "No settled sessions" "No active sessions") 'face 'romacs-agent-dim)))
 
 (defvar-local romacs-agent-board--listing nil
-  "The board's prepared listing as (SOURCE LOADED-LIMIT . DATA).")
+  "The board's prepared listing as (SOURCE SCOPE . DATA), SCOPE the
+sessions it is of (`romacs-agent-board--scope').")
 
 (defun romacs-agent-board--full-needed-p (source)
-  "Whether the current board view requires reading every session on disk."
+  "Whether the current board view lists more of SOURCE than its window."
   (or romacs-agent-board--words
       romacs-agent-board--project
       romacs-agent-board--settled
       (null romacs-agent-board-window-limit)
       (not (romacs-agent-log-local-source-p source))))
 
-(defun romacs-agent-board--window-listing (source target)
-  "SOURCE's windowed listing of TARGET unloaded roots as (LOADED-LIMIT . DATA).
-LOADED-LIMIT is never nil: it holds no history or settled rows, so a
-filter or Settled reads in full."
-  (pcase-let* ((`(,_ ,limit ,more . ,rows) (romacs-agent-board--window-rows source target)))
-    (setq romacs-agent-board--more-sessions more)
-    (cons (if (and (> limit 0) (zerop more)) most-positive-fixnum limit)
-          (romacs-agent-board--prepare (romacs-agent-summary nil source (cons 'rows rows)) nil))))
+(defun romacs-agent-board--scope (source)
+  "What the current view lists of SOURCE, as (LIMIT GROUP PARENTS) for
+`romacs-agent-board--sessions', or nil for all another machine has."
+  (cond ((not (romacs-agent-log-local-source-p source)) nil)
+        ((romacs-agent-board--full-needed-p source)
+         (list nil 'roots (romacs-agent-board--parents romacs-agent-board--words)))
+        (t (list (or romacs-agent-board--window-size romacs-agent-board-window-limit) nil nil))))
 
-(defun romacs-agent-board--full-listing (source)
-  "SOURCE's every session, read now, as (nil . DATA)."
-  (let* ((romacs-agent-summary--unloaded-rows nil)
-         (summaries (romacs-agent-summary nil source)))
-    (setq romacs-agent-board--more-sessions 0)
-    (cons nil (romacs-agent-board--prepare summaries (romacs-agent-board-source-history source)))))
+(defun romacs-agent-board--list (source scope)
+  "SOURCE's sessions of SCOPE, prepared (`romacs-agent-board--prepare')."
+  (let* ((romacs-agent-index-held (romacs-agent-board--now-p))
+         (listed (if scope (apply #'romacs-agent-board--sessions scope)
+                   (list :summaries (romacs-agent-summary nil source)))))
+    (setq romacs-agent-board--more-sessions (plist-get listed :more)
+          romacs-agent-board--unread (plist-get listed :unread))
+    (romacs-agent-board--prepare (plist-get listed :summaries)
+                                 (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source)))))
 
 (defun romacs-agent-board--listing (source)
-  "Return the current listing from SOURCE, made once after a change.
-Unfiltered local opens list `romacs-agent-board--window-size' (default
-`romacs-agent-board-window-limit') roots; filtering or Settled reads all."
-  (let* ((full (romacs-agent-board--full-needed-p source))
-         (target (unless full (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
-         (cached romacs-agent-board--listing)
-         (loaded (and cached (cadr cached)))
-         (usable (and cached (eq (car cached) source)
-                      (or (null loaded) (and (not full) (<= target loaded))))))
-    (unless usable
-      (setq romacs-agent-board--listing
-            (cons source (if full (romacs-agent-board--full-listing source)
-                           (romacs-agent-board--window-listing source target)))))
+  "Return the current listing from SOURCE, made once after a change."
+  (let ((scope (romacs-agent-board--scope source)) (cached romacs-agent-board--listing))
+    (unless (and cached (eq (car cached) source) (equal (cadr cached) scope))
+      (setq romacs-agent-board--listing (cl-list* source scope (romacs-agent-board--list source scope))))
     (cddr romacs-agent-board--listing)))
-
-;;; Reading the store after paint
-
-(defun romacs-agent-board--refresh-soon (buffer)
-  "Read BUFFER's store window once the board has painted: one read pending.
-A full view (filter, Settled) has read everything already."
-  (with-current-buffer buffer
-    (when (and (romacs-agent-board--after-paint-p)
-               (not (romacs-agent-board--full-needed-p romacs-agent-board-source)))
-      (pcase romacs-agent-board--store-timer
-        ('nil (setq romacs-agent-board--store-timer
-                    (run-with-idle-timer 0 nil #'romacs-agent-board--store-refresh buffer)))
-        ;; Asked while a read runs: read once more after it.
-        ('reading (setq romacs-agent-board--store-timer 'again))))))
-
-(defun romacs-agent-board--store-refresh (buffer)
-  "Know new sessions, read BUFFER's store window and draw what it changed.
-The read may wait: no other starts meanwhile, and one another read or
-source outdated is dropped.  One asked for meanwhile, or dropped as
-outdated, reads again after it, so new sessions are still found."
-  (when (romacs-agent-board--store-buffer-p buffer)
-    (with-current-buffer buffer (setq romacs-agent-board--store-timer 'reading))
-    (let ((outcome nil))
-      (unwind-protect (setq outcome (romacs-agent-board--store-read-now buffer))
-        (when (romacs-agent-board--store-buffer-p buffer)
-          (with-current-buffer buffer
-            (let ((again (or (eq romacs-agent-board--store-timer 'again) (eq outcome 'outdated))))
-              (setq romacs-agent-board--store-timer nil)
-              (when again (romacs-agent-board--refresh-soon buffer)))))))))
-
-(defun romacs-agent-board--store-buffer-p (buffer)
-  "Whether BUFFER is live and a board still, whose store read may go on."
-  (and (buffer-live-p buffer)
-       (eq (buffer-local-value 'romacs-list-redraw-function buffer) #'romacs-agent-board--redraw)))
-
-(defun romacs-agent-board--store-read-now (buffer)
-  "Know new sessions, then read BUFFER's store window and keep it if current.
-Return `outdated' when a newer read was kept meanwhile."
-  (romacs-agent-know-sessions)
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (let ((source romacs-agent-board-source)
-            (epoch romacs-agent-board--store-epoch)
-            (target (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
-        (when (and (not (romacs-agent-board--full-needed-p source)) (integerp target))
-          (let ((read (romacs-agent-board--store-rows source target)))
-            (when (and (romacs-agent-board--store-buffer-p buffer)
-                       (eq source (buffer-local-value 'romacs-agent-board-source buffer)))
-              (with-current-buffer buffer
-                (cond ((not (eql epoch romacs-agent-board--store-epoch)) 'outdated)
-                      ((romacs-agent-board--store-read read)
-                       (romacs-agent-board--store-changed source)))))))))))
-
-(defun romacs-agent-board--store-changed (source)
-  "Make the listing again from SOURCE's new store read; draw it if shown."
-  (setq romacs-agent-board--listing nil)
-  (when (and (romacs-list-windows (current-buffer)) (not (romacs-agent-board--full-needed-p source)))
-    (romacs-agent-board--draw-soon)))
 
 (defun romacs-agent-board--draw-soon ()
   "Draw this board for what threads did: paced, but at once from a new source."
@@ -522,8 +452,13 @@ On REFRESH keep unchanged rows of the same source and layout."
       (setq romacs-agent-board--drawn-source source
             header-line-format (romacs-agent-board--header width rows))
       (force-mode-line-update)
-      (when (and romacs-agent-board--store-stale (romacs-list-windows buffer))
-        (romacs-agent-board--refresh-soon buffer)))))
+      (when romacs-agent-board--unread (romacs-agent-board--catch-up)))))
+
+(defun romacs-agent-board--catch-up ()
+  "Know what others recorded once the current board has painted, and draw it."
+  (romacs-agent-board--know-soon (lambda ()
+                                   (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
+                                   (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw)))))
 
 (defun romacs-agent-board--fresh (row)
   "ROW of its session's summary read again, for its live cells."
@@ -539,14 +474,14 @@ On REFRESH keep unchanged rows of the same source and layout."
     buffer))
 
 (defun romacs-agent-board--refresh ()
-  "Invalidate the listing and draw it again while the board shows; the
-store is read after a paint while shown, so what changed on disk shows."
+  "Invalidate the listing and draw it again while the board shows."
   (let ((shown (romacs-agent-board--shown)))
     (when-let* ((buffer (or shown (get-buffer romacs-agent-board--name))))
       (with-current-buffer buffer
         (setq romacs-agent-board--listing nil)
-        (romacs-agent-board--store-wanted))
-      (when shown (with-current-buffer buffer (romacs-agent-board--draw-soon))))))
+        (when shown
+          (romacs-agent-board--draw-soon)
+          (romacs-agent-board--catch-up))))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when

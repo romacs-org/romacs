@@ -668,19 +668,28 @@ in the `project-current' call, the timeout is determined by
             (project--set-cached dir 'project-vc (or res 'none))
             res)))))
 
+(defun project--listed-markers (dir regexp)
+  "The names in DIR's listing that match REGEXP, nil when DIR is missing."
+  (condition-case nil
+      (directory-files dir nil regexp t)
+    (file-missing nil)))
+
 (defun project--matching-markers (dir literals regexp)
   "Find root markers in DIR by name for LITERALS, otherwise by REGEXP."
   (if (and literals
            (not (find-file-name-handler dir 'directory-files))
            (file-readable-p dir)
-           (file-accessible-directory-p dir)
-           (not (file-name-case-insensitive-p dir)))
+           (file-accessible-directory-p dir))
       ;; Like a directory listing, count dangling symlinks too.
-      (cl-remove-if-not (lambda (name) (file-attributes (expand-file-name name dir)))
-                        literals)
-    (condition-case nil
-        (directory-files dir nil regexp t)
-      (file-missing nil))))
+      (let ((found (cl-remove-if-not
+                    (lambda (name) (file-attributes (expand-file-name name dir)))
+                    literals)))
+        ;; A file system that ignores case also finds a marker spelled in
+        ;; another case; only the listing tells.
+        (if (and found (file-name-case-insensitive-p dir))
+            (project--listed-markers dir regexp)
+          found))
+    (project--listed-markers dir regexp)))
 
 (defun project-try-vc--search (dir timeout)
   (let* ((backend-markers

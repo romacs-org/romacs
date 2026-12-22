@@ -115,8 +115,13 @@ completion went to its parent: not news to the user."
 (defun romacs-agent-ui--shown-key (key parent done failed)
   "A session's state KEY (`romacs-agent-ui--state-key') as every view shows
 it: a delegated one whose PARENT is known and whose turn ended well
-\(DONE past 0, not FAILED) is done, where its parent's user reads it."
-  (if (and (eq key 'idle) parent (> done 0) (not failed)) 'completed key))
+\(DONE past 0, not FAILED) is done, where its parent's user reads it.
+PARENT is `settled' when nothing is left to read there: what ended with no
+failure is settled with it."
+  (cond ((or failed (null parent)) key)
+        ((and (eq parent 'settled) (memq key '(idle completed ended))) 'settled)
+        ((and (eq key 'idle) (> done 0)) 'completed)
+        (t key)))
 
 (defun romacs-agent-ui--status-key (word)
   "A task's status WORD, as `romacs-agent-tools--status' or a harness

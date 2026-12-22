@@ -210,15 +210,21 @@ turns, and its journal's file; a state root of its own."
 
 (ert-deftest romacs-agent-events-turns-count-both-parts ()
   ;; An old chat resumed, loaded from its tail: its turns are SQLite's
-  ;; and its journal's past them.
+  ;; and its journal's past them, a Codex subagent's none of either's.
   (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
   (require 'romacs-agent-tools)
-  (let ((romacs-agent-store--db nil))
+  (let ((romacs-agent-store--db nil)
+        (ended (lambda (seq id)
+                 (romacs-agent-events-tests--line
+                  seq "out" (romacs-mcp--object
+                             "method" "turn/completed"
+                             "params" (romacs-mcp--object "turn" (romacs-mcp--object "id" id "rootTurnId" "t1")))))))
     (romacs-agent-events-tests--with-session
-     3
+     2
      (lambda (session journal)
+       (write-region (concat (funcall ended 8 "t2") (funcall ended 9 "t1")) nil journal t 'silent)
        (should (romacs-agent-test-import session))
-       (write-region (romacs-agent-events-tests--turn 4 11) nil journal nil 'silent)
+       (write-region (concat (romacs-agent-events-tests--turn 4 11) (funcall ended 14 "t3")) nil journal nil 'silent)
        (let ((dir (romacs-agent-dir session)))
          (clrhash romacs-agent--sessions)
          (let ((loaded (romacs-agent--load dir)))
@@ -479,6 +485,28 @@ its answer long, so a few turns fill a tail."
       (romacs-agent--raise copy '(:type done :seq 1 :error t :limit t)))
     (should (equal (plist-get (car seen) :type) 'done))
     (should (= (romacs-agent-done-seq copy) 1))))
+
+(ert-deftest romacs-agent-journal-notes-reads-the-notes-of-a-type ()
+  "Only a note of the type is one, wherever its journal says the same, its
+text as it was written; END and FROM are bytes."
+  (let* ((dir (make-temp-file "romacs-notes-" t)) (coding-system-for-write 'utf-8-unix)
+         (session (romacs-agent--make :id "n" :harness 'agy :dir dir))
+         (cwd (lambda (seq path) (format "{\"seq\":%d,\"note\":{\"type\":\"cwd\",\"cwd\":\"%s\"}}\n" seq path)))
+         (first (funcall cwd 1 "/tmp/α β"))
+         (rest (concat "{\"seq\":2,\"out\":{\"type\":\"cwd\",\"text\":\"é\"}}\n"
+                       "{\"seq\":3,\"note\":{\"TYPE\":\"cwd\",\"type\":\"run\"}}\n"
+                       "{\"seq\":4,\"note\":{\"type\":\"cwd\"\n"))
+         (last (funcall cwd 5 "/tmp/γ"))
+         (read (lambda (&rest bounds)
+                 (mapcar (lambda (note) (gethash "cwd" note))
+                         (apply #'romacs-agent--journal-file-notes session "cwd" bounds)))))
+    (unwind-protect
+        (progn
+          (write-region (concat first rest last) nil (expand-file-name "journal.jsonl" dir) nil 'silent)
+          (should (equal (funcall read) '("/tmp/α β" "/tmp/γ")))
+          (should (equal (funcall read (string-bytes first)) '("/tmp/α β")))
+          (should (equal (funcall read nil (string-bytes first)) '("/tmp/γ"))))
+      (delete-directory dir t))))
 
 ;;; romacs-agent-events-tests.el ends here
 

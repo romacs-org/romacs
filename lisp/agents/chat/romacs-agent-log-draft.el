@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent-composer)
+(require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-render)
@@ -122,10 +123,9 @@ turn under way."
     (unless (or (plist-get answer :queued) (plist-get answer :command) slash-name
                 (not (romacs-agent-log--commands-p)) (romacs-agent--per-turn-p session)
                 (and steer (romacs-agent--steer-deferred-p session)))
-      (let ((start (copy-marker romacs-agent-log--end)))
-        (romacs-agent-log--prompt-own (list :text (romacs-agent-log--draft) :steer steer))
-        (push (cons (plist-get answer :draft-id) (cons start (copy-marker romacs-agent-log--end)))
-              romacs-agent-log--drawn-ahead)))))
+      (let ((text (romacs-agent-log--draft)))
+        (romacs-agent-log-ahead-draw (plist-get answer :draft-id) text
+                                     (lambda () (romacs-agent-log--prompt-own (list :text text :steer steer))))))))
 
 (defun romacs-agent-log--draft-answered (chat answer &optional slash-name steer)
   "CHAT's draft has ANSWER (`romacs-agent-submit'), when it is still the

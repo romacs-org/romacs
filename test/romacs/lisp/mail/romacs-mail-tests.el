@@ -3121,5 +3121,28 @@ multi-message threads and explicit tree commands still open tree view."
         (romacs-mail--handle-event "error" params)))
     (should (equal seen '(("Mail spam-train failed: busy" error))))))
 
+;; A daemon the session kept as its process would end with the session.
+(ert-deftest romacs-mail-daemon-outlives-the-session-without-setsid ()
+  (let* ((dir (make-temp-file "mail-daemon-" t))
+         (program (expand-file-name "daemon" dir))
+         (before (process-list))
+         pid)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mail--program) (lambda () program))
+                  ((symbol-function 'executable-find) #'ignore))
+          (with-temp-file program
+            (insert "#!/bin/sh\ncd \"${0%/*}\"\necho \"$1 $$\" > new\nmv new started\nexec sleep 60\n"))
+          (set-file-modes program #o700)
+          (should (romacs-mail--spawn-daemon))
+          (should (equal (process-list) before))
+          (with-timeout (10 (ert-fail "The daemon did not start"))
+            (while (not (file-exists-p (expand-file-name "started" dir))) (sleep-for 0.05)))
+          (with-temp-buffer
+            (insert-file-contents (expand-file-name "started" dir))
+            (should (looking-at "serve \\([0-9]+\\)"))
+            (setq pid (string-to-number (match-string 1)))))
+      (when pid (signal-process pid 'TERM))
+      (delete-directory dir t))))
+
 (provide 'romacs-mail-tests)
 ;;; romacs-mail-tests.el ends here

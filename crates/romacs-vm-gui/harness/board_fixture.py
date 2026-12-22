@@ -259,14 +259,15 @@ PREPARE = '''(progn
                     (setq scoreboard--scanned-files (1+ scoreboard--scanned-files)))
                   res)
                 '((name . scoreboard--scanned))))
-  (when (fboundp 'romacs--agent-rows-all)
-    (advice-add 'romacs--agent-rows-all :filter-return
-                (lambda (res)
-                  (let ((rows (if (keywordp (car-safe res)) (plist-get res :rows) res)))
-                    (when (listp rows)
-                      (setq scoreboard--scanned-files (+ scoreboard--scanned-files (length rows)))))
-                  res)
-                '((name . scoreboard--scanned-all))))
+  (dolist (listing '(romacs--agent-rows-all romacs--agent-rows-window))
+    (when (fboundp listing)
+      (advice-add listing :filter-return
+                  (lambda (res)
+                    (let ((rows (if (keywordp (car-safe res)) (plist-get res :rows) res)))
+                      (when (listp rows)
+                        (setq scoreboard--scanned-files (+ scoreboard--scanned-files (length rows)))))
+                    res)
+                  '((name . scoreboard--scanned-all)))))
   (romacs-usage-log-flush)
   t)'''
 

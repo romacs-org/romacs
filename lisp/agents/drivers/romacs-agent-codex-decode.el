@@ -51,7 +51,7 @@
            (romacs-agent--codex-answer state (plist-get context :model) (plist-get context :interrupted)
                                        id line (plist-get context :mode)))
           (id (romacs-agent--codex-asked state id method params))
-          ((romacs-agent--codex-other-thread-p (plist-get context :thread) params)
+          ((romacs-agent--codex-other-thread-p (plist-get context :thread) method params)
            (when-let* ((thread (gethash "threadId" params))
                        ((not (equal thread (plist-get context :candidate)))))
              (romacs-agent--codex-child-progress thread method params)))
@@ -82,13 +82,16 @@
          (romacs-agent-driver-paid (plist-get state :owed)
                                   (lambda (owed) (and (eq (car owed) :reply) (equal (cadr owed) id)))))))))
 
-(defun romacs-agent--codex-other-thread-p (own params)
-  "Whether PARAMS identifies a thread other than the session's OWN."
+(defun romacs-agent--codex-other-thread-p (own method params)
+  "Whether METHOD's PARAMS are of a thread other than the session's OWN.
+A request settled is the session's, whichever thread asked: its user is
+asked for a subagent too."
   (let ((thread (and (hash-table-p params)
                      (or (gethash "threadId" params)
                          (when-let* ((nested (gethash "thread" params)) ((hash-table-p nested)))
                            (gethash "id" nested))))))
-    (and own (stringp thread) (not (equal own thread)))))
+    (and own (stringp thread) (not (equal own thread))
+         (not (equal method "serverRequest/resolved")))))
 
 ;;; Messages and approvals
 

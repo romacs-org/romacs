@@ -12,17 +12,14 @@
 
 (defconst romacs-agent-shell--names '("sh" "bash" "dash" "zsh" "ksh"))
 
-(defconst romacs-agent-shell--wrapper
+(defconst romacs-agent-shell--opening
   (rx string-start (optional (or "/bin/" "/usr/bin/")) (group (+ alpha))
-      (+ blank) (or "-c" "-lc") (+ blank)
-      (or (seq "'" (group (* (or (not "'") "'\\''" "'\"'\"'"))) "'")
-          (seq "\"" (group (* (not (any "\"$\\`")))) "\"")
-          (group (+ (any alnum "_./-"))))
-      string-end)
-  "One shell invocation whose script is a single literal word.")
+      (+ blank) (or "-c" "-lc") (+ blank))
+  "The start of a shell invocation, up to its script.")
 
 (defconst romacs-agent-shell--setup
-  (rx (or "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"
+  (rx string-start
+      (or "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"
           (seq "set " (or "-e" "-eo pipefail" "-euo pipefail"))
           (seq (+ (any alnum "_")) "=" (+ xdigit))
           (seq (or (seq "export " (+ (any alnum "_")) "=") "cd ")
@@ -35,26 +32,53 @@
 
 (defun romacs-agent-shell--skip-setup (script)
   "Return the action after recognized setup in SCRIPT, keeping setup alone."
-  (let ((pos 0))
-    (while (and (eq (string-match romacs-agent-shell--setup script pos) pos)
-                (< (match-end 0) (length script)))
-      (setq pos (match-end 0)))
-    (substring script pos)))
+  (while (and (string-match romacs-agent-shell--setup script)
+              (< (match-end 0) (length script)))
+    (setq script (substring script (match-end 0))))
+  script)
+
+(defun romacs-agent-shell--quote-end (text at)
+  "Where the quote a single-quoted word holds at AT in TEXT ends, or nil when
+the one at AT closes the word."
+  (let ((head (substring text at (min (length text) (+ at 5)))))
+    (cond ((string-prefix-p "'\\''" head) (+ at 4))
+          ((equal "'\"'\"'" head) (+ at 5)))))
+
+(defun romacs-agent-shell--quoted (text from)
+  "The value of the single-quoted word whose content starts at FROM in TEXT,
+or nil when the word does not close at TEXT's end."
+  (let ((parts nil) (at (string-search "'" text from)) next)
+    (while (and at (setq next (romacs-agent-shell--quote-end text at)))
+      (push (substring text from at) parts)
+      (push "'" parts)
+      (setq from next at (string-search "'" text from)))
+    (when (and at (= (1+ at) (length text)))
+      (apply #'concat (nreverse (cons (substring text from at) parts))))))
+
+(defun romacs-agent-shell--word (text from)
+  "The value of the single literal word TEXT is from FROM on, or nil when it
+is not one."
+  (when (< from (length text))
+    (pcase (aref text from)
+      (?\' (romacs-agent-shell--quoted text (1+ from)))
+      (?\" (let ((end (string-match-p (rx (any "\"$\\`")) text (1+ from))))
+             (when (and end (= end (1- (length text))) (eq (aref text end) ?\"))
+               (substring text (1+ from) end))))
+      (_ (unless (string-match-p (rx (not (any alnum "_./-"))) text from)
+           (substring text from))))))
 
 (defun romacs-agent-shell--unwrap (text)
   "Return the script of a recognized shell invocation, else TEXT."
-  (cond
-   ((and (string-match romacs-agent-shell--wrapper text)
-         (member (match-string 1 text) romacs-agent-shell--names))
-    (or (match-string 4 text) (match-string 3 text)
-        (replace-regexp-in-string (rx (or "'\\''" "'\"'\"'")) "'" (match-string 2 text) t t)))
-   ((and (string-match (rx string-start (optional (or "/bin/" "/usr/bin/"))
-                           (group (+ alpha)) (+ blank) (or "-c" "-lc") (+ blank)
-                           (any "'\"") (group (or "export " "unset " "# "))) text)
-         (member (match-string 1 text) romacs-agent-shell--names)
-         (memq (aref text (1- (length text))) '(?\' ?\")))
-    (substring text (match-beginning 2) -1))
-   (t text)))
+  (if (not (and (string-match romacs-agent-shell--opening text)
+                (member (match-string 1 text) romacs-agent-shell--names)))
+      text
+    (let ((from (match-end 0)))
+      (or (romacs-agent-shell--word text from)
+          (and (string-match-p (rx string-start (any "'\"") (or "export " "unset " "# "))
+                               (substring text from (min (length text) (+ from 8))))
+               (memq (aref text (1- (length text))) '(?\' ?\"))
+               (substring text (1+ from) -1))
+          text))))
 
 (defun romacs-agent-shell--script (text)
   "Remove a recognized shell wrapper and setup from TEXT for display."

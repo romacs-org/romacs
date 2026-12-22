@@ -59,21 +59,33 @@ pub enum Since {
     Take,
 }
 
-/// The tallies by API and class, since the span began and since the take.
-static BY: Mutex<[Vec<Tally>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
+/// One API and class's ended calls and their nanoseconds, by [`Since`].
+struct Row {
+    api: &'static str,
+    class: &'static str,
+    since: [(u64, u64); 2],
+}
 
-fn by_slot() -> std::sync::MutexGuard<'static, [Vec<Tally>; 2]> {
+/// The rows of every API and class met, kept when a take empties them.
+static BY: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+
+fn by_slot() -> std::sync::MutexGuard<'static, Vec<Row>> {
     BY.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// API and CLASS's call of NANOS added to TALLIES.
-fn add(tallies: &mut Vec<Tally>, api: &'static str, class: &'static str, nanos: u64) {
-    match tallies.iter_mut().find(|t| t.api == api && t.class == class) {
-        Some(tally) => {
-            tally.calls += 1;
-            tally.nanos = tally.nanos.saturating_add(nanos);
-        }
-        None => tallies.push(Tally { api, class, calls: 1, nanos }),
+/// API and CLASS's call of NANOS added to its row.  A call site's names are
+/// the same constants each time, so their addresses find it; the text does
+/// for a site whose copies the compiler kept apart.
+fn add(rows: &mut Vec<Row>, api: &'static str, class: &'static str, nanos: u64) {
+    let at = rows.iter().position(|r| std::ptr::eq(r.api, api) && std::ptr::eq(r.class, class))
+        .or_else(|| rows.iter().position(|r| r.api == api && r.class == class))
+        .unwrap_or_else(|| {
+            rows.push(Row { api, class, since: [(0, 0); 2] });
+            rows.len() - 1
+        });
+    for (calls, spent) in &mut rows[at].since {
+        *calls += 1;
+        *spent = spent.saturating_add(nanos);
     }
 }
 
@@ -82,7 +94,10 @@ fn add(tallies: &mut Vec<Tally>, api: &'static str, class: &'static str, nanos: 
 // HOST(pure): drains this process's blocking-call tallies: no host access
 #[must_use]
 pub fn take_blocked_by(since: Since) -> Vec<Tally> {
-    std::mem::take(&mut by_slot()[since as usize])
+    by_slot().iter_mut().filter_map(|row| {
+        let (calls, nanos) = std::mem::take(&mut row.since[since as usize]);
+        (calls > 0).then_some(Tally { api: row.api, class: row.class, calls, nanos })
+    }).collect()
 }
 
 fn now_slot() -> std::sync::MutexGuard<'static, Option<Blocking>> {
@@ -104,6 +119,14 @@ pub(super) fn evaluator_here() -> bool {
 // HOST(pure): meters CALL on the evaluator thread; CALL itself carries its own class
 pub fn blocking<T>(api: &'static str, class: &'static str, call: impl FnOnce() -> T) -> T {
     metered(evaluator_here(), api, class, call)
+}
+
+/// CALL, one host.rs makes itself: counted by name wherever it runs
+/// (`romacs--host-calls`), and metered as [`blocking`] meters it.  Every file
+/// system call host.rs makes goes through here, a stat too: `pure` says a
+/// call changes nothing, and it still waits for the disk to answer.
+pub(super) fn host_call<T>(api: &'static str, class: &'static str, call: impl FnOnce() -> T) -> T {
+    crate::host_calls::counted(api, || blocking(api, class, call))
 }
 
 /// CALL, metered as API and CLASS when EVALUATOR (`blocking`).
@@ -141,7 +164,7 @@ impl Drop for Ended {
         let nanos = u64::try_from(self.since.elapsed().as_nanos()).unwrap_or(u64::MAX);
         CALLS.fetch_add(1, Relaxed);
         NANOS.fetch_add(nanos, Relaxed);
-        for tallies in by_slot().iter_mut() { add(tallies, self.api, self.class, nanos); }
+        add(&mut by_slot(), self.api, self.class, nanos);
     }
 }
 
