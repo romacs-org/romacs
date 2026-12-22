@@ -200,7 +200,7 @@ reported, not restored empty."
 
 (defun warm-restart--restore-text (record blobs)
   "Recreate RECORD's buffer from its carried text and return it."
-  (with-current-buffer (get-buffer-create (plist-get record :name))
+  (with-current-buffer (or (warm-restart--made-buffer record) (generate-new-buffer (plist-get record :name)))
     (setq default-directory (plist-get record :directory))
     (warm-restart--put-coding record)
     (let ((text (warm-restart--carried-text record blobs))
@@ -265,9 +265,10 @@ or nil when there is neither."
       (current-buffer))))
 
 (defun warm-restart--made-buffer (record)
-  "The buffer RECORD's restore makes or reuses, if it exists."
+  "The buffer RECORD's restore makes or reuses: its file's, or a fileless namesake."
   (or (and (plist-get record :file) (find-buffer-visiting (plist-get record :file)))
-      (get-buffer (plist-get record :name))))
+      (and (not (eq (plist-get record :strategy) 'file))
+           (cl-find-if-not #'buffer-file-name (ensure-list (get-buffer (plist-get record :name)))))))
 
 (defun warm-restart--discard (buffer)
   "Kill BUFFER, half made by a failed restore, without asking."
@@ -385,7 +386,9 @@ when it fails, a buffer the attempt made is replaced by the rescue."
                       ('indirect (warm-restart--restore-indirect record buffers))
                       ('handler (warm-restart--restore-handler record buffers)))))
         (when buffer
-          (with-current-buffer buffer (warm-restart--take-id (plist-get record :id))))
+          (with-current-buffer buffer
+            (setq warm-restart--held nil) ; what it had before is no more
+            (warm-restart--take-id (plist-get record :id))))
         buffer)
     (error (let ((made (warm-restart--made-buffer record)))
              (when (and made (not (eq made existing))) (warm-restart--discard made)))
@@ -410,7 +413,8 @@ edited here first keeps its edits."
       (puthash (plist-get record :id) buffer buffers)
       ;; Shown already (a window took its name meanwhile): its modes now.
       (when (get-buffer-window buffer t) (warm-restart--wake buffer)))
-    (warm-restart--prove record blobs buffer
+    ;; One edited here is another's, though it may read the same.
+    (warm-restart--prove record blobs (and (or (not edited) (warm-restart--has-id-p (plist-get record :id) existing)) buffer)
                          (if edited (format "edited in %s before its turn in the restore, which kept the edits" (buffer-name existing))
                            "it did not come back as it was"))))
 

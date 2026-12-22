@@ -190,13 +190,12 @@ four times.  Signal an error then, naming the buffers that kept changing."
 `warm-restart-blocked' during restore or when a buffer is blocked."
   (when (eq warm-restart--operation 'restore)
     (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
-  (let ((file (or file (warm-restart--image-name))))
-    (unless (let ((ticket (warm-restart--write-true file (lambda () (warm-restart--fresh-plan (or plan (warm-restart-plan)))))))
-              (condition-case nil (romacs-checkpoint--landed ticket t) (quit nil)))
-      ;; Late, it would be a restart's nobody made.
-      (romacs--session-image-remove file)
-      (error "The disk has not taken the session image, given up: %s" file))
-    file))
+  (let* ((file (or file (warm-restart--image-name))) (landed nil)
+         (ticket (warm-restart--write-true file (lambda () (warm-restart--fresh-plan (or plan (warm-restart-plan)))))))
+    ;; Late, after a C-g or the time-out, it would be a restart's nobody made.
+    (unwind-protect (setq landed (romacs-checkpoint--landed ticket t))
+      (unless landed (romacs--session-image-remove file)))
+    (if landed file (error "The disk has not taken the session image: %s" file))))
 
 ;;;; Immediate restore
 

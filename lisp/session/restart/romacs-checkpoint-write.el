@@ -98,6 +98,7 @@ or a session adopting its image, starts afresh (`romacs-checkpoint--own').")
   "What is on its way to the disk, (TICKET FILE SIGNATURE IDS), or nil: what
 the three above say once it is there, and not before.  A removal's are nil.")
 
+(defvar romacs-checkpoint--failure nil "The failure said last, nil once the disk took a checkpoint.")
 (defvar romacs-checkpoint--timer nil "The idle timer writing checkpoints.")
 
 (defvar romacs-checkpoint--exit-confirmed nil
@@ -386,23 +387,27 @@ nil while it is on its way.  Say when it, or what it REMOVED, may not last."
                (cdr landed)))
     landed))
 
+(defun romacs-checkpoint--say-failure (what err)
+  "Say that the checkpoint was not WHAT for ERR, unless just said; `failed'."
+  (let ((failure (format "Checkpoint not %s: %s" what (error-message-string err))))
+    (unless (equal failure romacs-checkpoint--failure) (message "%s" (setq romacs-checkpoint--failure failure)))
+    'failed))
+
 (defun romacs-checkpoint--collect (&optional wait)
-  "Take what became of the checkpoint on its way, and say what went wrong:
-the one place that does, so whoever asks first tells the user, once.
-With WAIT, wait for it (`romacs-checkpoint--settled').  Non-nil when none
-is on its way any more.  One the disk did not take leaves the one before
-it this session's, and one that may not last holds no buffer."
+  "Take what became of the checkpoint on its way, waiting for it with WAIT
+\(`romacs-checkpoint--settled'), and say what went wrong.  Nil while it is
+on its way, `failed' when the disk did not take it, which leaves the one
+before it this session's, else t.  One that may not last holds no buffer."
   (or (null romacs-checkpoint--writing)
       (pcase-let ((`(,ticket ,file ,signature ,ids) romacs-checkpoint--writing))
         (condition-case err
             (when-let* ((landed (romacs-checkpoint--landed ticket wait (null file))))
-              (setq romacs-checkpoint--writing nil romacs-checkpoint--file file
+              (setq romacs-checkpoint--writing nil romacs-checkpoint--file file romacs-checkpoint--failure nil
                     romacs-checkpoint--last-signature signature
                     romacs-checkpoint--last-ids (and (not (cdr landed)) ids))
               t)
           (error (setq romacs-checkpoint--writing nil)
-                 (message "Checkpoint not %s: %s" (if file "written" "removed") (error-message-string err))
-                 t)))))
+                 (romacs-checkpoint--say-failure (if file "written" "removed") err))))))
 
 (defun romacs-checkpoint--log (format &rest args)
   "Say FORMAT with ARGS where a log keeps it after the session's end."
@@ -473,8 +478,8 @@ is not waited for."
   "Collect the checkpoint on its way; when none is and WRITE is non-nil,
 start the next.  Look again in a second while one is.  After a failure
 the next idle time tries again."
-  (with-demoted-errors "Checkpoint not written: %S"
-    (when (and (romacs-checkpoint--collect) write) (romacs-checkpoint-now t)))
+  (condition-case err (when (and (eq (romacs-checkpoint--collect) t) write) (romacs-checkpoint-now t))
+    (error (romacs-checkpoint--say-failure "written" err)))
   (when romacs-checkpoint--writing
     (cancel-function-timers #'romacs-checkpoint--follow)
     (run-with-timer 1 nil #'romacs-checkpoint--follow)))

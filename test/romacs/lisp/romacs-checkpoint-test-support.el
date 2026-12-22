@@ -24,7 +24,7 @@ checkpoint, and every buffer BODY made killed afterwards."
           (romacs-checkpoint-directory (expand-file-name "checkpoints/" rct-root))
           (romacs-checkpoint--owner-pid nil) (romacs-checkpoint--token nil)
           (romacs-checkpoint--file nil) (romacs-checkpoint--last-signature nil)
-          (romacs-checkpoint--last-ids nil) (romacs-checkpoint--writing nil)
+          (romacs-checkpoint--last-ids nil) (romacs-checkpoint--writing nil) (romacs-checkpoint--failure nil)
           (after-save-hook (default-value 'after-save-hook))
           (kill-emacs-hook (default-value 'kill-emacs-hook))
           (romacs-checkpoint--inhibit-recovery nil) (romacs-checkpoint-last-report nil)

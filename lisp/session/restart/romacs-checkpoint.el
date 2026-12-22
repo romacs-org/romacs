@@ -25,9 +25,10 @@
 ;; A planned restart's image is claimed the same way by the session
 ;; restoring it (warm-restart-restore.el), so one that dies before its own
 ;; checkpoint holds the text leaves a stale claim.  Only its unsaved text
-;; is recovered here.  Stale files are read newest first.  A text a buffer
-;; here holds already, from whichever image, is not brought back again; an
-;; older text of the same buffer is another text, and comes back beside it.
+;; is recovered here.  Stale files are read newest first.  A text that came
+;; back into a buffer here, or is that of the buffer with its id, is not
+;; brought back again.  Any other is another text, though a buffer here may
+;; read the same: twice does no harm, and not at all does.
 ;;
 ;; No image is let go of on trust (`romacs-checkpoint--let-go').  One that
 ;; an older build wrote may hold a view's data nobody can prove is here: it
@@ -419,9 +420,7 @@ NAMES the unsaved buffers it never held."
                                       (list :buffer (plist-get record :name) :action 'here)
                                     (romacs-checkpoint--recover-record record blobs buffers)))
                                 records))
-               (brought (cl-loop for record in records for result in results
-                                 unless (eq (plist-get result :action) 'here) collect record))
-               (why (if-let* ((problem (car (warm-restart--verify brought buffers t))))
+               (why (if-let* ((problem (car (warm-restart--verify records buffers t))))
                         (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason))
                       (romacs-checkpoint--let-go image records))))
     (list :file (or (romacs-checkpoint--image-file image) claim) :records results :ok (not why) :error why
@@ -449,11 +448,11 @@ no image on its way to replace it."
 
 (defun romacs-checkpoint--hold (buffers)
   "Non-nil once this session's own checkpoint holds the text of BUFFERS
-\(`romacs-checkpoint--covers-p'), written now, with its hooks on even when
-the mode is off.  One that may not last is written again."
+\(`romacs-checkpoint--covers-p'), written now, its hooks on, the mode or not."
   (or (null buffers)
       (progn (romacs-checkpoint--hooks t)
-             (unless romacs-checkpoint--last-ids (setq romacs-checkpoint--last-signature nil))
+             ;; It may hold a buffer killed since, of the same id and tick.
+             (setq romacs-checkpoint--last-signature nil)
              (romacs-checkpoint-now)
              (romacs-checkpoint--covers-p buffers))))
 

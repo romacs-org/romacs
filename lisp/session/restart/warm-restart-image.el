@@ -100,6 +100,10 @@ what the image did not carry (:lost), problems, and timings.")
 (defvar warm-restart--id-owners (make-hash-table :test #'equal :weakness 'value)
   "The buffer each id was last given to (`warm-restart--take-id').")
 
+(defun warm-restart--has-id-p (id buffer)
+  "Whether BUFFER is live and ID its own, no clone's copy."
+  (and (buffer-live-p buffer) (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer))))
+
 (defun warm-restart--buffer-id ()
   "The current buffer's id, made on first use."
   (unless (eq (cdr-safe warm-restart-buffer-id) (current-buffer))
@@ -109,10 +113,9 @@ what the image did not carry (:lost), problems, and timings.")
 (defun warm-restart--take-id (id)
   "Give the current buffer, which holds the text of image record ID, that
 ID, unless a live buffer has it: a later image then names it the same."
-  (let ((owner (gethash id warm-restart--id-owners)))
-    (unless (and (buffer-live-p owner) (equal (buffer-local-value 'warm-restart-buffer-id owner) (cons id owner)))
-      (puthash id (current-buffer) warm-restart--id-owners)
-      (setq warm-restart-buffer-id (cons id (current-buffer))))))
+  (unless (warm-restart--has-id-p id (gethash id warm-restart--id-owners))
+    (puthash id (current-buffer) warm-restart--id-owners)
+    (setq warm-restart-buffer-id (cons id (current-buffer)))))
 
 (defconst warm-restart--shell-modes
   '(eshell-mode comint-mode term-mode inferior-emacs-lisp-mode)

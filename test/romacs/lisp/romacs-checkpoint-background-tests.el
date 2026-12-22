@@ -25,7 +25,7 @@ its checkpoint directory its own."
           (romacs-checkpoint-directory (expand-file-name "checkpoints/" root))
           (romacs-checkpoint--owner-pid nil) (romacs-checkpoint--token nil)
           (romacs-checkpoint--file nil) (romacs-checkpoint--last-signature nil)
-          (romacs-checkpoint--last-ids nil) (romacs-checkpoint--writing nil)
+          (romacs-checkpoint--last-ids nil) (romacs-checkpoint--writing nil) (romacs-checkpoint--failure nil)
           (romacs-checkpoint--exit-confirmed nil) (noninteractive nil)
           (rcb-draft (generate-new-buffer "rcb-draft")))
      (unwind-protect
@@ -136,6 +136,43 @@ its checkpoint directory its own."
     (let ((romacs-checkpoint--exit-confirmed t)) (romacs-checkpoint--at-exit))
     (should-not (rcb--files))
     (should-not romacs-checkpoint--writing)))
+
+(defun rcb--idle ()
+  "Be idle once, long enough for the disk to answer and a while after, the
+timer that follows an image on its way running early."
+  (romacs-checkpoint--on-idle)
+  (dotimes (_ 10) (sleep-for 0.01) (when romacs-checkpoint--writing (romacs-checkpoint--follow))))
+
+(ert-deftest romacs-checkpoint-background-a-disk-that-refuses-is-asked-once-an-idle-time ()
+  (skip-unless (/= (user-uid) 0))
+  (dolist (what '(written removed))
+    (rcb--with
+      (romacs-checkpoint-now)
+      (if (eq what 'written) (rcb--type "second") (with-current-buffer rcb-draft (set-buffer-modified-p nil)))
+      (let* ((said nil) (asked 0) (count (lambda (&rest _) (cl-incf asked))))
+        (advice-add 'romacs--session-image-write :before count)
+        (advice-add 'romacs--session-image-remove :before count)
+        (unwind-protect
+            (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 60 0 0))))
+              (rcb--saying said
+                (set-file-modes romacs-checkpoint-directory #o500)
+                (dotimes (idle 3)
+                  (rcb--idle)
+                  (should (= asked (1+ idle)))
+                  (while romacs-checkpoint--writing (sleep-for 0.01) (romacs-checkpoint--follow)))
+                ;; The same failure, said once; again after one that did not fail.
+                (should (= 1 (length said)))
+                (set-file-modes romacs-checkpoint-directory #o700)
+                (rcb--idle)
+                (while (not (romacs-checkpoint--collect)) (sleep-for 0.01))
+                (set-file-modes romacs-checkpoint-directory #o500)
+                (rcb--type "third")
+                (rcb--idle)
+                (while (not (romacs-checkpoint--collect)) (sleep-for 0.01))
+                (should (= 2 (length said)))))
+          (set-file-modes romacs-checkpoint-directory #o700)
+          (advice-remove 'romacs--session-image-write count)
+          (advice-remove 'romacs--session-image-remove count))))))
 
 (ert-deftest romacs-checkpoint-background-a-removal-that-fails-is-tried-again ()
   (skip-unless (/= (user-uid) 0))
