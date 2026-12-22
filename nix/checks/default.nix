@@ -46,7 +46,7 @@ let
         # VM2's CLI is independent of the graphical desktop entrypoint.
         test -x ${checkedPackage}/bin/romacs-vm
         # Helpers the editor runs from beside its own binary.
-        for helper in romacs-keeper romacs-mcp romacs-agent-host romacs-mail romacs-media romacs-remote romacs-relay romacs-attach-tool; do
+        for helper in ${toString package.helperPrograms}; do
           test -x ${checkedPackage}/bin/$helper
         done
         test -z "$(find ${checkedPackage}/bin -name 'romacs-keeper-test-*')"
