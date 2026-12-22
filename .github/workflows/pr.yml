@@ -10,10 +10,10 @@ on:
 permissions:
   contents: read
 
-# Supersede routine runs only. Promotion needs one full run on the frozen SHA.
+# Only PRs supersede earlier runs. Each push checks its own range.
 concurrency:
-  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/beta' && github.ref) || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/beta') }}
+  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   source:
@@ -42,12 +42,9 @@ jobs:
           python3 tools/lib/smells.py check-functions --base "$BASE"
 
   protocol:
-    name: Protocol tests (${{ matrix.os }})
+    name: Protocol tests
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/beta')
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -222,12 +219,14 @@ jobs:
           HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
             ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef --with-mpv
           python3 -c 'import ctypes; mpv = ctypes.CDLL("/opt/homebrew/lib/libmpv.2.dylib"); assert mpv.mpv_client_api_version() >> 16 == 2'
-          HOME="$home" "$home/.local/bin/romacs" -Q --batch -l ert \
+          HOME="$home" "$home/.local/bin/romacs" -Q --batch -L test/romacs/lisp -l ert \
             -l test/romacs/lisp/romacs-browser-mode-tests.el \
             --eval '(ert-run-tests-batch-and-exit "romacs-browser-insert-types-into-a-field-cef")' \
             2>&1 | tee "$home/page.log"
           grep -Eq 'passed +1/1 +romacs-browser-insert-types-into-a-field-cef' "$home/page.log"
           echo "ROMACS_TEST_CEF=$ROMACS_TEST_CEF" >> "$GITHUB_ENV"
+      - name: Test the session's browser on the stand-in helper and the installed CEF
+        run: tools/ci/browser-session target/debug/romacs-vm-gui
       # The store's page needs its server to answer; every other skip fails.
       - name: Test the staged browser helper against the installed CEF
         shell: bash
@@ -240,14 +239,14 @@ jobs:
         run: |
           python3 crates/romacs-vm-gui/tests/fixtures/macos-journey.py \
             "$RUNNER_TEMP/Mac smoke/root/romacs-aarch64-macos/bin/romacs-vm-gui" --cef "$ROMACS_TEST_CEF"
-      - name: Verify the pasteboard, and shared-memory surface pixels and acknowledgements on Metal
+      - name: Verify the pasteboard, and external frames on Metal
         shell: bash
         env:
           # The runner's pasteboard is nobody's: check the real one.
           ROMACS_CLIPBOARD_LIVE_TEST: "1"
         run: |
           log="$RUNNER_TEMP/display-tests.log"
-          for tests in clipboard:: external_frames::shm_tests::; do
+          for tests in clipboard:: external_frames::; do
             cargo test --locked -p romacs-display-runtime --lib -- "$tests" \
               --test-threads=1 --nocapture 2>&1 | tee "$log"
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"

@@ -1034,6 +1034,78 @@ and `fake-toasts'."
                     (car (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
                    "1 message"))))
 
+(ert-deftest romacs-mail-tree-formats-only-the-rows-shown ()
+  "Opened on a message far down, and when some of its snippets come."
+  (let ((rows (vconcat (cl-loop for i from 1 to 600
+                                collect (romacs-mail-tests--tree-row
+                                         i (and (> i 1) 1) (if (= i 1) 0 1) "Ann <a@x>" (if (= i 590) '("inbox" "unread") '("inbox"))
+                                         (format "Row %d" i) "Topic" nil))))
+        (made nil))
+    (with-temp-buffer
+      (romacs-mail-tree-mode)
+      (setq romacs-mail-tree--thread-id 7)
+      (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
+                 ((symbol-function 'romacs-mail-tree--format-row)
+                  (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
+        (save-window-excursion
+          (set-window-buffer nil (current-buffer))
+          (romacs-mail-tree--apply rows t)
+          (should (eql (romacs-mail-tree--id-at-point) 590))
+          (should (< (length made) 200))
+          (setq made nil)
+          (romacs-mail-tree--on-snippets
+           (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "589" "come late" "3" "far away")))
+          (romacs-list-rows--freshen t)
+          (should (equal (sort made #'<) '(3 589)))
+          (should (string-search "come late" (buffer-string)))
+          (romacs-mail-tree--goto 3 t)
+          (should (string-search "far away" (buffer-string))))))))
+
+(ert-deftest romacs-mail-search-shown-again-dates-its-rows-by-now ()
+  "The same rows answered again: only those whose date moved on are written."
+  (let* ((db (sqlite-open)) (start 1798000000.0) (now start) (made nil)
+         (clock (symbol-function 'float-time))
+         (format-row (symbol-function 'romacs-mail-search--format-row))
+         (reply (romacs-agent-rpc-object "from" "threads" "where" "" "args" [] "terms" []))
+         (dates (lambda () (mapcar (lambda (row) (substring-no-properties (aref (plist-get row :cells) 2)))
+                                   (romacs-list-shown-rows)))))
+    (unwind-protect
+        (with-temp-buffer
+          (sqlite-execute db "create table threads (id integer primary key, newest integer, subject text, authors text, total integer, unread integer, tags text, attach integer)")
+          (cl-loop for ago in (list 30 7200 (- (* 7 86400) 60) (* 30 86400) (* 40 86400)) for id from 1
+                   do (sqlite-execute db "insert into threads values (?, ?, 'Topic', 'Ann', 1, 0, 'inbox', 0)"
+                                      (list id (truncate (- start ago)))))
+          (romacs-mail-search-mode)
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (if time (funcall clock time) now)))
+                    ((symbol-function 'romacs-mail-index-db) (lambda () db))
+                    ((symbol-function 'romacs-mail-request)
+                     (lambda (method _params then &rest _) (when (equal method "search") (funcall then reply nil))))
+                    ((symbol-function 'romacs-mail-search--format-row)
+                     (lambda (raw &rest more) (push (car raw) made) (apply format-row raw more))))
+            (save-window-excursion
+              (set-window-buffer nil (current-buffer))
+              (setq romacs-mail-search--base-query "*")
+              (romacs-mail-search-refresh)
+              (let ((old (nthcdr 3 (funcall dates))))
+                (should (equal (take 3 (funcall dates)) '("now" "2h" "6d")))
+                (setq made nil)
+                (romacs-mail-search-refresh)
+                (romacs-list-rows--freshen t)
+                (should-not made)
+                ;; Narrowed to end where a row starts, all rows are still looked at.
+                (narrow-to-region (point-min) (pos-bol 2))
+                (should-not (romacs-mail-search--aged))
+                (should (= (count-lines (point-min) (point-max)) 1))
+                (widen)
+                (cl-incf now 90)
+                (romacs-mail-search-refresh)
+                (romacs-list-rows--freshen t)
+                (should (equal (sort made #'<) '(1 3)))
+                (should (equal (take 2 (funcall dates)) '("2m" "2h")))
+                (should-not (equal (nth 2 (funcall dates)) "6d"))
+                (should (equal (nthcdr 3 (funcall dates)) old))))))
+      (sqlite-close db))))
+
 (ert-deftest romacs-mail-tree-topology-lanes-and-path ()
   "Forks take a lane right of their parent's, whose rail runs down to its
 last reply; a selected row lights the rails and branches up to its root."

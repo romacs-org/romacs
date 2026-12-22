@@ -8,9 +8,10 @@
 //!   pages, and calls the browser's debugging protocol (CDP) on them. The helper pushes each
 //!   page's state, coalesced, and answers calls by request id. Nothing here
 //!   carries pixels.
-//! - **frames** (class [`FRAME_CLASS`]): the helper sends each accelerated
-//!   paint as DMA-BUF planes, their descriptors beside the record, and waits
-//!   for the frame's ack, bounded. The display runtime reads this socket; the
+//! - **frames**: the helper sends each paint and waits for its ack, bounded.
+//!   A Linux display that imports DMA-BUFs gets their planes (class
+//!   [`FRAME_CLASS`]), descriptors beside the record, any other display
+//!   pictures in shared memory (`surface-frames`). The display runtime reads this socket; the
 //!   VM never does. Only a page a surface shows ([`Request::Watched`]) sends.
 //!
 //! A page is named by the id the session gave it when it opened it, or,

@@ -13,14 +13,14 @@ and drives its pages over one control socket; Chromium runs it again as each sub
 ## Contracts
 - `romacs-browser --control-fd N --profile DIR` and `--headless` or `--frames-fd M`; the rest is CEF's. Exits: `romacs_browser_proto::exit`.
   Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:`
-  (no `Display` or `SoftwareDisplay`), `display-failed:`, `frames-closed:`.
+  (no `Display` or `SoftwareDisplay`), `display-failed:`, `frames-closed:`, `frame-too-large:` (once per page and software view size).
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
 - A `mailto:` navigation never loads: a followed one is a `Push::Mailto`.
 - A page's pending state is pushed before each of its events, changed
   state at most once per loop turn. Requests wait in one queue: a start
   (not `chrome-error:`) serves the oldest, a failure the one of its URL
-  else the oldest, a fragment move the oldest of its URL; each end echoes
+  else the oldest, a fragment move the oldest of its URL. History without a start ends at CEF's target once loading stops. Each end echoes
   that serial. An error page ends as its failed load, or nothing once a
   newer request came; a replaced request's abort ends nothing. With none
   waiting, the state before the end says loading ended.

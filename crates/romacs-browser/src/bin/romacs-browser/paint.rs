@@ -147,6 +147,10 @@ fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
     }
     let due = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
+        if let Outcome::TooLarge { width, height } = outcome && entry.oversized.insert((width, height)) {
+            let limit = romacs_record::surface::MAX_REGION >> 20;
+            eprintln!("frame-too-large: page {page}, {width}x{height} BGRA exceeds the {limit} MiB software frame limit, resize the view");
+        }
         let (upkeep, due) = entry.upkeep.after(element, &outcome);
         entry.upkeep = upkeep;
         Some(due)

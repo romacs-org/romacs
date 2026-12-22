@@ -5,8 +5,9 @@
 //! first paint, or to a deadline (`requests.rs`'s `HOLD_MS`) armed while
 //! the page is shown; a hidden page's wait until it is shown, which arms
 //! a fresh deadline. While anything waits, every later input and
-//! navigation waits behind it, so the page gets them in the order the
-//! session sent them; a drain carries them out in that order, in place.
+//! navigation waits behind it, and a drain hands them to Chromium in the
+//! order the session sent them, in place. Chromium itself may let a move
+//! within the document overtake input it has not delivered yet.
 
 use std::collections::VecDeque;
 

@@ -118,7 +118,7 @@ fn perform(request: Request) {
             }
             let handled = state::with(|helper| helper.go_requested(page, go, load)).unwrap_or(false);
             if !handled {
-                go_to(page, go);
+                go_to(page, go, load);
             }
         }
         Request::Resize { page, viewport } => resize(page, viewport),
@@ -366,13 +366,31 @@ pub fn make_windowless(window: &mut WindowInfo, settings: &mut BrowserSettings, 
     }
 }
 
-fn go_to(page: u64, go: Go) {
+// CEF's current history entry already names the pending destination
+// after go_back/go_forward. The visible entry still names the old page.
+wrap_navigation_entry_visitor! {
+    struct Destination { page: u64, load: u32 }
+    impl NavigationEntryVisitor {
+        fn visit(&self, entry: Option<&mut NavigationEntry>, _current: i32, _index: i32, _total: i32) -> i32 {
+            if let Some(entry) = entry {
+                let url = CefString::from(&entry.url()).to_string();
+                state::with(|helper| helper.history_destination(self.page, self.load, url));
+            }
+            0
+        }
+    }
+}
+
+fn go_to(page: u64, go: Go, load: u32) {
     let Some(browser) = browser(page) else { return };
     match go {
         Go::Back => browser.go_back(),
         Go::Forward => browser.go_forward(),
         Go::Reload => browser.reload(),
         Go::Stop => browser.stop_load(),
+    }
+    if matches!(go, Go::Back | Go::Forward) && let Some(host) = browser.host() {
+        host.navigation_entries(Some(&mut Destination::new(page, load)), 1);
     }
 }
 

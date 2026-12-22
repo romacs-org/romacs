@@ -305,10 +305,6 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     exit::install();
     let display = DisplaySelection::from_env(session.socket.as_deref().map(std::ffi::OsStr::new))?;
     if serving && !live { return Err("--serve needs a live session".into()); }
-    // A server runs GNU's server.el and its own Lisp on GNU's (romacs-server.el).
-    if serving && session.launch == startup::Launch::Workspace {
-        return Err("--serve needs GNU's Lisp: --loadup or --gnu-lisp".into());
-    }
     let title = if live { "romacs — VM" } else { "VM G1a" };
     let input_epoch = Instant::now();
     let (mut host, sender) = PaintHost::new(&display, width, height, title.into(), serving)?;

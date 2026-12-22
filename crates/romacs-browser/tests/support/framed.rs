@@ -14,37 +14,28 @@ use std::time::{Duration, Instant};
 use romacs_browser_proto::stage::Runtime;
 use romacs_browser_proto::{Button, FRAME_CLASS, Mouse, Push, Request, exit, frame};
 use romacs_infra::display::DisplaySession;
-use romacs_record::{Decoder, Hello};
+use romacs_record::Decoder;
 
 use super::formats;
+use super::paint::{self, animation, open};
 use super::processes::cpu;
 use super::runtime::cef;
 use super::session::{BOUND, Launch, Session, evaluate_call, fixture, scratch, shut, spawn_with, staged, value_of, viewport, wait};
 use super::POPUP;
 
-/// The paints not acked, by page and sequence number, while acks are
-/// withheld.
-type Withheld = Option<Vec<(u64, u64)>>;
-
-/// The test's side of a frame socket: it plays the display runtime, keeps
-/// each paint and when it came, and acks them unless they are withheld.
-struct Display {
-    stream: UnixStream,
-    paints: Arc<Mutex<Vec<(Instant, frame::Paint)>>>,
-    /// Descriptors that came beside the paints.
-    fds: Arc<Mutex<usize>>,
-    withheld: Arc<Mutex<Withheld>>,
-    /// Paints of popup widgets, acked as the page's are.
-    popups: Arc<AtomicUsize>,
+#[derive(Default)]
+struct Pictures {
+    paints: Mutex<Vec<(Instant, frame::Paint)>>,
+    fds: Mutex<usize>,
+    popups: AtomicUsize,
 }
 
+type Display = paint::Display<Pictures>;
+
 impl Display {
-    fn play(stream: UnixStream) -> Self {
-        let display = Self { stream: stream.try_clone().expect("clone"), paints: Arc::default(), fds: Arc::default(), withheld: Arc::default(), popups: Arc::default() };
-        let (paints, fds, withheld, popups) = (display.paints.clone(), display.fds.clone(), display.withheld.clone(), display.popups.clone());
-        let mut bytes = Vec::new();
-        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::frame_class()] }.record().encode_into(&mut bytes);
-        (&stream).write_all(&bytes).expect("the display's hello");
+    fn play(stream: UnixStream) -> Arc<Self> {
+        let display = Self::new(&stream, romacs_browser_proto::frame_class(), Pictures::default());
+        let receiver = Arc::clone(&display);
         std::thread::spawn(move || {
             let (mut decoder, mut buffer) = (Decoder::default(), vec![0u8; 16 << 10]);
             loop {
@@ -53,89 +44,44 @@ impl Display {
                     Ok(0) | Err(_) => return,
                     Ok(count) => decoder.push(&buffer[..count]),
                 }
-                *fds.lock().expect("fds") += arrived.len();
+                *receiver.kept.fds.lock().expect("fds") += arrived.len();
                 while let Some(record) = decoder.pop().expect("well-formed frames") {
                     let paint = match (record.class, record.kind) {
                         (FRAME_CLASS, frame::PAINT) => frame::Paint::decode(&record.payload).expect("a paint"),
                         (FRAME_CLASS, frame::POPUP_PAINT) => {
-                            popups.fetch_add(1, Ordering::SeqCst);
+                            receiver.kept.popups.fetch_add(1, Ordering::SeqCst);
                             frame::PopupPaint::decode(&record.payload).expect("a popup's paint").paint
                         }
                         _ => continue,
                     };
-                    let named = (paint.page, paint.seq);
-                    // Counted first: one withheld is in the count.
-                    if record.kind == frame::PAINT {
-                        paints.lock().expect("paints").push((Instant::now(), paint));
+                    let mut ack = Vec::new();
+                    romacs_record::record::encode(paint.seq, FRAME_CLASS, frame::ACK, &frame::ack(paint.page, paint.seq), &mut ack);
+                    let view = record.kind == frame::PAINT;
+                    if view {
+                        receiver.kept.paints.lock().expect("paints").push((Instant::now(), paint));
                     }
-                    match &mut *withheld.lock().expect("withheld") {
-                        Some(paints) => paints.push(named),
-                        None => ack(&stream, named),
-                    }
+                    receiver.received(view, &ack);
                 }
             }
         });
         display
     }
 
-    /// Ack no paint from now on.
-    fn withhold(&self) { *self.withheld.lock().expect("withheld") = Some(Vec::new()); }
-
-    /// Ack what was withheld, and every paint from now on.
-    fn release(&self) {
-        let mut withheld = self.withheld.lock().expect("withheld");
-        withheld.take().into_iter().flatten().for_each(|paint| ack(&self.stream, paint));
-    }
-
-    /// Wait, within the bound, for a paint while acks are withheld.
-    fn owes_an_ack(&self) {
-        let deadline = Instant::now() + BOUND;
-        while self.withheld.lock().expect("withheld").as_ref().is_none_or(Vec::is_empty) {
-            assert!(Instant::now() < deadline, "no paint within {BOUND:?}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn count(&self) -> usize { self.paints.lock().expect("paints").len() }
-
-    /// The paints that came over the next SPAN.
-    fn over(&self, span: Duration) -> u32 {
-        let before = self.count();
-        std::thread::sleep(span);
-        u32::try_from(self.count() - before).unwrap_or(u32::MAX)
-    }
-
-    /// Wait, within the bound, for a paint after the COUNT-th.
-    fn after(&self, count: usize) {
-        let deadline = Instant::now() + BOUND;
-        while self.count() <= count {
-            assert!(Instant::now() < deadline, "no paint within {BOUND:?}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
     /// Say what the paints were, and check each is a DMA-BUF with an
     /// explicit modifier in a fourcc the display named.
     fn check(&self, formats: &[(u32, u64)]) {
-        let paints = self.paints.lock().expect("paints");
+        let paints = self.kept.paints.lock().expect("paints");
         let first = &paints.first().expect("a paint").1;
         let fourcc = String::from_utf8_lossy(&first.format.to_le_bytes()).into_owned();
         println!("paint: {}x{} {fourcc} modifier {:#018x} planes {:?}", first.width, first.height, first.modifier, first.planes);
         let planes: usize = paints.iter().map(|(_, paint)| paint.planes.len()).sum();
-        assert_eq!(*self.fds.lock().expect("fds"), planes, "a descriptor beside each plane");
+        assert_eq!(*self.kept.fds.lock().expect("fds"), planes, "a descriptor beside each plane");
         for (_, paint) in paints.iter() {
             assert_ne!(paint.modifier, formats::MOD_INVALID, "{paint:?}");
             assert!(formats.contains(&(paint.format, paint.modifier)), "a format the display did not name: {paint:?}");
             assert!(!paint.planes.is_empty() && paint.width > 0 && paint.height > 0, "{paint:?}");
         }
     }
-}
-
-/// Ack a paint, by its page and sequence number.
-fn ack(mut stream: &UnixStream, (page, seq): (u64, u64)) {
-    let mut bytes = Vec::new();
-    romacs_record::record::encode(seq, FRAME_CLASS, frame::ACK, &frame::ack(page, seq), &mut bytes);
-    let _ = stream.write_all(&bytes);
 }
 
 /// The GPU the display side names, or a visible skip.
@@ -147,20 +93,9 @@ fn gpu() -> Option<(u64, Vec<(u32, u64)>)> {
     found
 }
 
-/// A page whose square slides back and forth while its URL ends in `#anim`.
-fn animation(dir: &Path) -> String {
-    let path = dir.join("anim.html");
-    let html = "<!doctype html><title>Animation</title><style>body{margin:0;background:white}\
-                #anim{position:absolute;left:20px;top:20px;width:80px;height:80px;background:#004080}\
-                #anim:target{animation:slide 1s linear infinite alternate}@keyframes slide{to{transform:translateX(400px)}}</style>\
-                <div id=anim></div>";
-    std::fs::write(&path, html).expect("fixture");
-    format!("file://{}#anim", path.display())
-}
-
 /// A framed helper staged in DIR, its display told of NODE and FORMATS, and
 /// ready; X is the X display it is left beside, if any.
-fn framed(dir: &Path, runtime: &Runtime, (node, formats): &(u64, Vec<(u32, u64)>), x: Option<&DisplaySession>) -> (Child, Session, Display) {
+fn framed(dir: &Path, runtime: &Runtime, (node, formats): &(u64, Vec<(u32, u64)>), x: Option<&DisplaySession>) -> (Child, Session, Arc<Display>) {
     let staged = staged(runtime, &dir.join("staged"));
     let mut display = x.map(|x| x.env().to_vec()).unwrap_or_default();
     if x.is_some() {
@@ -171,15 +106,6 @@ fn framed(dir: &Path, runtime: &Runtime, (node, formats): &(u64, Vec<(u32, u64)>
     session.send(&Request::Display { render_node: *node, formats: formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     (child, session, display)
-}
-
-/// Open page 1 at URL, shown, and WATCHED when a surface shows it, as the
-/// session tells it right after the open.
-fn open(session: &mut Session, url: String, watched: bool) {
-    session.send(&Request::Open { page: 1, url, viewport: viewport(), hidden: false, load: 1 });
-    if watched {
-        session.send(&Request::Watched { page: 1, watched });
-    }
 }
 
 /// Click page 1 at (X, Y).
@@ -259,70 +185,39 @@ fn a_page_answers_while_its_display_acks_nothing_and_paints_once_it_does() {
     assert!(dropped(&stderr) > 1, "paints behind the unacked ones were skipped: {stderr}");
 }
 
-/// The last change of a page that then stays still is painted again,
-/// whether its first paint was late or skipped: nothing but the helper asks
-/// for another.
 #[test]
 fn a_still_page_paints_again_what_was_late_or_skipped() {
     let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
     let dir = scratch("framed-skipped");
-    let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
-    open(&mut session, fixture(&dir, "still.html", "Still"), true);
-    session.wait_for_load(1, 1);
-    display.after(0);
-    for (call, colours) in [(11, &["red"][..]), (21, &["green", "blue"])] {
-        while display.over(Duration::from_millis(500)) > 0 {}
-        display.withhold();
-        let before = display.count();
-        for (nth, colour) in (0..).zip(colours) {
-            assert!(session.evaluate(call + nth, &format!("document.body.style.background = '{colour}'")).is_some());
-            display.after(before);
-        }
-        assert_eq!(display.over(Duration::from_millis(500)), 0, "a paint behind an unacked one");
-        let unacked = display.count();
-        display.release();
-        display.after(unacked);
-    }
-    shut(child, session);
+    paint::make_up(&dir, framed(&dir, &runtime, &gpu, None));
 }
 
-#[test]
-fn a_broken_frame_socket_hangs_up_and_still_honours_shutdown() { hangs_up("framed-broken", |_, _| {}); }
-
-/// Nothing paints once the page is hidden, but its last paint was late.
 #[test]
 fn a_frame_socket_that_breaks_behind_a_hidden_page_hangs_up() {
-    hangs_up("framed-broken-hidden", |session, display| {
-        display.withhold();
-        display.owes_an_ack();
-        session.send(&Request::Hidden { page: 1, hidden: true });
-        std::thread::sleep(Duration::from_secs(1));
-    });
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-broken-hidden");
+    paint::hangs_up(&dir, framed(&dir, &runtime, &gpu, None), paint::break_hidden);
 }
 
-/// A frame socket that breaks after BEFORE, which has the session and the
-/// display of an animated page, ends the helper by way of its session, which
-/// reads the control socket's end and asks for it.
-fn hangs_up(what: &str, before: impl FnOnce(&mut Session, &Display)) {
+#[test]
+fn an_unwatched_page_paints_once_watched_again() {
     let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
-    let dir = scratch(what);
-    let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, None);
-    open(&mut session, animation(&dir), true);
-    session.wait_for_load(1, 1);
-    display.after(0);
-    before(&mut session, &display);
-    display.stream.shutdown(std::net::Shutdown::Both).expect("the display ends");
-    let deadline = Instant::now() + BOUND;
-    while let Some(record) = session.record(deadline) {
-        let push = Push::decode(record.kind, &record.payload).expect("a push");
-        assert!(!matches!(push, Some(Push::Closed { .. })), "the session keeps the page, dead");
-    }
-    assert_eq!(child.try_wait().expect("wait"), None, "the helper waits to be asked");
-    session.send(&Request::Shutdown);
-    let (code, stderr) = wait(&mut child);
-    println!("exit {code:?}: {stderr}");
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(stderr.matches("frames-closed:").count(), 1, "{stderr}");
+    let dir = scratch("framed-rewatch");
+    paint::watch_again(&dir, framed(&dir, &runtime, &gpu, None));
+}
+
+#[test]
+fn a_page_opened_hidden_paints_once_watched_and_shown() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-show");
+    paint::show_hidden(&dir, framed(&dir, &runtime, &gpu, None));
+}
+
+#[test]
+fn a_broken_frame_socket_hangs_up_and_still_honours_shutdown() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-broken");
+    paint::hangs_up(&dir, framed(&dir, &runtime, &gpu, None), |_, _| {});
 }
 
 #[test]
@@ -375,7 +270,7 @@ fn a_framed_popup_paints_once_shown() {
     session.until("the popup", |push| matches!(push, Push::PopupOpened { page: POPUP, .. }));
     session.wait_for_load(POPUP, 1);
     std::thread::sleep(Duration::from_millis(500));
-    let popup_paints = || display.paints.lock().expect("paints").iter().filter(|(_, paint)| paint.page == POPUP).count();
+    let popup_paints = || display.kept.paints.lock().expect("paints").iter().filter(|(_, paint)| paint.page == POPUP).count();
     let before = popup_paints();
     session.send(&Request::Watched { page: POPUP, watched: true });
     session.send(&Request::Hidden { page: POPUP, hidden: false });
@@ -498,12 +393,12 @@ fn a_still_page_and_its_popup_widget_paint_once_watched() {
     session.send(&Request::Watched { page: 1, watched: false });
     click(&mut session, (100, 30));
     std::thread::sleep(Duration::from_secs(1));
-    let (before, popups) = (display.count(), display.popups.load(Ordering::SeqCst));
+    let (before, popups) = (display.count(), display.kept.popups.load(Ordering::SeqCst));
     assert_eq!(popups, 0, "an unwatched page's popup widget was sent");
     session.send(&Request::Watched { page: 1, watched: true });
     display.after(before);
     let deadline = Instant::now() + BOUND;
-    while display.popups.load(Ordering::SeqCst) == 0 {
+    while display.kept.popups.load(Ordering::SeqCst) == 0 {
         assert!(Instant::now() < deadline, "the open popup widget never painted");
         std::thread::sleep(Duration::from_millis(10));
     }

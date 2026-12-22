@@ -50,7 +50,7 @@ def judge(runs):
         if any(word == 'never got a runner' for _, word in found.values()):
             lines.append(f'  ; fix: gh run rerun {run["id"]} --failed')
     if not runs:
-        lines = [f'no full run tested this commit; dispatch {WORKFLOW} or push the candidate to ci/full']
+        lines = ['no full run tested this commit; push the checked SHA to refs/heads/ci/full on GitHub']
     return FAILED if FAILED in states else INCOMPLETE, lines
 
 
