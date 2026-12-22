@@ -35,6 +35,7 @@ was told."
   `(let* ((target (file-name-as-directory (file-truename (make-temp-file "wr-check-" t))))
           (process-environment (append '("ROMACS_WORLD" "ROMACS_RESTART_COMMAND") process-environment))
           (warm-restart-directory (expand-file-name "images" target))
+          (romacs-checkpoint-directory (expand-file-name "checkpoints" target))
           (warm-restart-request-interval 0.05)
           (warm-restart-obstacle-functions nil)
           (warm-restart--request nil) (warm-restart-last-result nil)
@@ -48,7 +49,9 @@ was told."
          (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 100 0 0)))
                    ((symbol-function 'warm-restart-plan)
                     (lambda () (list :processes (warm-restart--processes))))
-                   ((symbol-function 'warm-restart-write) (lambda (&rest _) "image"))
+                   ;; A session that is no server claims its image: a real file.
+                   ((symbol-function 'warm-restart-write)
+                    (lambda (&rest _) (warm-restart-check-test--image target)))
                    ((symbol-function 'romacs-restart--start)
                     (lambda (command &rest _)
                       (setq restarted command launched-in process-environment)
@@ -56,6 +59,12 @@ was told."
            ,@body)
        (warm-restart-cancel)
        (delete-directory target t))))
+
+(defun warm-restart-check-test--image (target)
+  "Write an empty image in TARGET, private to this user; its name."
+  (let ((image (expand-file-name "image" target)))
+    (with-file-modes #o600 (write-region "" nil image nil 'silent))
+    image))
 
 (defun warm-restart-check-test--write (target script)
   (let ((program (expand-file-name "romacs-vm-gui" target)))
@@ -256,7 +265,7 @@ esac\n"
                (lambda (&rest _)
                  (delete-file (expand-file-name "romacs-vm-gui" target))
                  (warm-restart-check-test--write target warm-restart-check-test--broken)
-                 "image")))
+                 (warm-restart-check-test--image target))))
       (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
       (warm-restart-check-test--until (lambda () told)))
     (should-not restarted)
@@ -272,7 +281,7 @@ esac\n"
                  (lambda (&rest _)
                    (delete-file (car romacs-restart-command))
                    (warm-restart-check-test--write target warm-restart-check-test--broken)
-                   "image")))
+                   (warm-restart-check-test--image target))))
         (should (string-match-p "replaced" (cadr (should-error (romacs-restart t) :type 'user-error)))))
       (should-not (or restarted warm-restart--request)))))
 
