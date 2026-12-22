@@ -182,3 +182,75 @@ fn flags_from_the_server_replace_no_other_mail_and_hold_up_no_sync() {
         assert_eq!(world.rows(), (vec![row(1, "one", "S"), row(2, "three", "S")], 2));
     }
 }
+
+/// Two files with one base: which of them the row is of cannot be told, so
+/// neither they nor the server's mail change until one is left.
+#[test]
+fn files_with_one_base_change_nothing_until_one_is_left() {
+    for (agreed, other, server) in [("", "S", ""), ("S", "", "S"), ("", "S", "S"), ("FS", "S", "F")] {
+        let (one, two) = (format!("Inbox/cur/one:2,{agreed}"), format!("Inbox/cur/one:2,{other}"));
+        let mut world = World::new(SyncMode::TwoWay, &[(&one, "one")], &[(1, "one", agreed)]);
+        assert_eq!(world.pass(), NOTHING);
+        world.copy(&one, &two);
+        let files = world.files();
+        world.server.insert(1, ("one", server));
+        for _ in 0..2 {
+            assert_eq!(world.pass(), NOTHING, "{agreed} {other} {server}");
+            assert_eq!(world.files(), files, "{agreed} {other} {server}");
+            assert_eq!(world.rows(), (vec![row(1, "one", agreed)], 1));
+        }
+        world.remove(&two);
+        assert_eq!(world.pass(), NOTHING, "{agreed} {other} {server}");
+        assert_eq!(world.rows(), (vec![row(1, "one", server)], 1));
+        assert_eq!(world.files(), [(format!("Inbox/one:2,{server}"), "one".to_owned())]);
+    }
+}
+
+/// The mail goes from the server, or its files go, while there are two.
+#[test]
+fn a_row_of_files_with_one_base_goes_only_with_the_last() {
+    let mut world = World::new(SyncMode::TwoWay, &[("Inbox/cur/one:2,", "one")], &[(1, "one", ""), (2, "two", "")]);
+    world.server.remove(&2);
+    world.pass();
+    world.copy("Inbox/cur/one:2,", "Inbox/cur/one:2,S");
+    world.server.remove(&1);
+    assert_eq!(world.pass(), NOTHING);
+    assert_eq!(world.rows().0, [row(1, "one", "")], "expunged");
+    world.remove("Inbox/cur/one:2,S");
+    assert_eq!(world.pass(), NOTHING);
+    assert_eq!(world.rows().0, [row(0, "one", "")]);
+    world.copy("Inbox/cur/one:2,", "Inbox/cur/one:2,S");
+    world.remove("Inbox/cur/one:2,");
+    world.remove("Inbox/cur/one:2,S");
+    assert_eq!(world.pass(), NOTHING);
+    assert_eq!(world.rows().0, []);
+}
+
+/// Nor is one of them uploaded.
+#[test]
+fn files_with_one_base_are_not_uploaded_until_one_is_left() {
+    let world = World::new(SyncMode::PullPush, &[("Inbox/cur/one:2,", "one"), ("Inbox/cur/one:2,S", "two")], &[]);
+    assert_eq!(world.pass(), NOTHING);
+    assert_eq!(world.rows().0, []);
+}
+
+/// A folder adopted with two such files: a row would be of either's mail, so
+/// there is none, and what one is does not go to the other's.
+#[test]
+fn files_with_one_base_are_not_adopted() {
+    for left in ["", "S"] {
+        let world = World::new(
+            SyncMode::TwoWay,
+            &[("Inbox/cur/one:2,", "one"), ("Inbox/cur/one:2,S", "two")],
+            &[(1, "one", ""), (2, "two", "S")],
+        );
+        assert_eq!(world.pass(), ["UID FETCH 1 (BODY.PEEK[])", "UID FETCH 2 (BODY.PEEK[])"]);
+        assert_eq!(world.pass(), NOTHING);
+        world.remove(&format!("Inbox/cur/one:2,{}", if left.is_empty() { "S" } else { "" }));
+        for _ in 0..2 {
+            assert_eq!(world.pass(), NOTHING);
+            assert!(world.path(&format!("Inbox/cur/one:2,{left}")).is_file());
+            assert!(world.rows().0.iter().all(|row| row.1 != "one"));
+        }
+    }
+}

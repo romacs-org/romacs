@@ -10,7 +10,7 @@ use super::local::{
 };
 use super::mbsync::parse_mbsync_state;
 use super::plan::{
-    Adoption, FlagSync, FolderState, NewMsg, Pair, Plan, PlanCounts, RemoteMsg, adopt_fresh,
+    Adoption, FlagSync, FolderState, NewMsg, Pair, Plan, PlanCounts, RemoteMsg, adopt_fresh, alone,
     adopt_from_mbsync, adopted_mark, check_uidvalidity, match_by_message_id, plan_folder,
 };
 use super::store::{FlagPull, SyncCommit, load_folder};
@@ -276,14 +276,8 @@ fn complete_adoption<S: Read + Write>(
             ));
         }
     }
-    let leftovers: Vec<_> = adoption
-        .leftovers
-        .into_iter()
-        .map(|f| {
-            let id = file_message_id(&f.path);
-            (f, id)
-        })
-        .collect();
+    // A row has only a base to name its file by.
+    let leftovers: Vec<_> = alone(&adoption.leftovers).map(|f| (f.clone(), file_message_id(&f.path))).collect();
     let matched = match_by_message_id(&leftovers, &server_ids);
     counts.by_message_id = matched.len();
     adoption.state.pairs.extend(matched);

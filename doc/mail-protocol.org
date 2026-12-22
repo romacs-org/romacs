@@ -257,7 +257,8 @@ the files; two-way sync takes S, F and R to IMAP, never T (=\Deleted=: Gmail
 would expunge the message).  A rename never replaces another file: when the
 new name is taken the request fails (=io=, naming both files) and changes no
 mail, in the index or on disk.  Flags sync brings in for such a file wait
-until the name is free.
+until the name is free, and while several files of a folder differ only in
+their flags sync changes none of them, nor their mail on the server.
 
 ** send ={path, from}=
 → ={"message_id":S}= once the server accepted it.  =path= is an RFC 5322
