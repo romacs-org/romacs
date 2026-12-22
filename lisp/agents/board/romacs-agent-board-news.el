@@ -36,6 +36,18 @@
                        (not (eq (romacs-agent-ui--chip-kind before) (romacs-agent-ui--chip-kind key))))))
               rows))
 
+(defface romacs-agent-board-wash '((t :inherit romacs-ui-flash))
+  "The colour a card is washed in: its state's, halfway to the background.")
+
+(defun romacs-agent-board--wash-face (key)
+  "`romacs-agent-board-wash' in the colour of state KEY, or its own face."
+  (let* ((face (nth 2 (assq (romacs-agent-ui--chip-kind key) romacs-agent-ui--marks)))
+         (colour (romacs-color-hex (face-foreground face nil t)))
+         (bg (romacs-color-hex (face-background 'default nil t))))
+    (if (not (and colour bg)) face
+      (set-face-foreground 'romacs-agent-board-wash (romacs-color-mix colour bg 0.5))
+      'romacs-agent-board-wash)))
+
 (defvar-local romacs-agent-board--washed nil
   "The thread whose card is washed and the marker of its title, (ID . MARKER).")
 
@@ -53,7 +65,7 @@
     (romacs-ui-flash marker (save-excursion (goto-char title) (pos-eol 2)) :duration-ms 700
                      :cols (- (1+ romacs-list-drawn-width)
                               (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
-                     :face (nth 2 (assq (romacs-agent-ui--chip-kind key) romacs-agent-ui--marks)))))
+                     :face (romacs-agent-board--wash-face key))))
 
 (defun romacs-agent-board--show-news (rows)
   "Wash the card of what is new in ROWS, drawn, since this board's last draw.

@@ -169,8 +169,11 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
   (romacs-agent-board--right-cell (romacs-agent-board-time row) 4))
 
 (defun romacs-agent-board--project-face (row)
-  "The face of ROW's project: its hue, when it has one, over the common face."
-  (if-let* ((hue (plist-get row :hue))) (list hue 'romacs-agent-board-project) 'romacs-agent-board-project))
+  "The face of ROW's project: its hue, quiet at rest, over the common face."
+  (if-let* ((hue (plist-get row :hue)))
+      (list (if (memq (plist-get row :key) '(nil idle ended detached settled)) (romacs-ui-hue-quiet hue) hue)
+            'romacs-agent-board-project)
+    'romacs-agent-board-project))
 
 (defun romacs-agent-board-project (row)
   "ROW's project in its hue, its directory on hover."
@@ -205,7 +208,8 @@ mark is wide in some fonts) and its project's rail."
   "STATE, then ROW's rail in its project's hue, up to the text column."
   (let* ((column (1- (romacs-agent-board--text-column)))
          (gutter (if romacs-list-selection-bar 1 0))
-         (cell (if (> (string-width state) (1- column)) (romacs-truncate state (1- column)) state)))
+         ;; A mark two columns wide takes the space after it.
+         (cell (if (> (string-width state) column) (romacs-truncate state (1- column)) state)))
     (concat (romacs-agent-board--align-pad cell column (+ gutter column))
             (romacs-ui-rail (romacs-agent-board--project-face row)))))
 

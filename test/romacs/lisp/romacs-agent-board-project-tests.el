@@ -88,4 +88,16 @@
           (should (equal (ids) '("a" "b" "c")))
           (should (equal (plist-get (romacs-list-row) :id) "c")))))))
 
+(ert-deftest romacs-agent-board-project-is-quiet-at-rest ()
+  (cl-flet ((face (key) (romacs-agent-board--project-face (list :hue 'romacs-ui-hue-3 :key key))))
+    (should (eq (car (face 'working)) 'romacs-ui-hue-3))
+    (should (eq (car (face 'completed)) 'romacs-ui-hue-3))
+    (should (eq (car (face 'idle)) 'romacs-ui-hue-3-quiet))
+    (should (facep 'romacs-ui-hue-3-quiet))))
+
+(ert-deftest romacs-agent-board-project-lead-keeps-a-wide-mark ()
+  (let ((romacs-agent-glyphs t) (mark (romacs-agent-glyph 'limited)))
+    (should (= (string-width mark) 2))
+    (should (string-prefix-p mark (romacs-agent-board--lead mark '(:key limited))))))
+
 ;;; romacs-agent-board-project-tests.el ends here

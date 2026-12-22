@@ -61,8 +61,11 @@ They stay as long again after each key in the board.  0 moves them at once."
                      when row collect row and append (reverse (gethash id after))))))
 
 (defun romacs-agent-board--picking-p ()
-  "Whether the user pressed a key in this board just now."
-  (< (- (float-time) romacs-agent-board--key-at) romacs-agent-board-still-seconds))
+  "Whether the user pressed a key in this board just now, a prefix too."
+  (or (< (- (float-time) romacs-agent-board--key-at) romacs-agent-board-still-seconds)
+      (and (eq (window-buffer (selected-window)) (current-buffer))
+           (when-let* ((idle (current-idle-time)))
+             (< (float-time idle) romacs-agent-board-still-seconds)))))
 
 (defun romacs-agent-board--key-pressed ()
   "Note a command run in this board: its rows stay put a while longer."
