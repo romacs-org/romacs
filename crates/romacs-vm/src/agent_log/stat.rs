@@ -1,8 +1,6 @@
 //! What the agent rows ask of the system: file metadata without opening a
 //! file, statx on Linux, asking only for the fields named, and fstatat on
-//! macOS, which has no statx and answers every field at once; and whether a
-//! host process still runs, read from /proc on Linux and from the process
-//! table on macOS.
+//! macOS, which has no statx and answers every field at once.
 use std::os::fd::AsFd;
 
 /// The fields a caller reads.
@@ -76,41 +74,9 @@ pub(super) fn watchable<P: rustix::path::Arg + Copy>(dir: impl AsFd + Copy, path
     at(dir, path, Want::Meta).map(|meta| (meta, false))
 }
 
-/// Whether PID runs, neither a zombie nor dead, and started at START
-/// (/proc's starttime, in clock ticks since boot) when that is given.
-#[cfg(target_os = "linux")]
-pub(super) fn process_alive(pid: u32, start: Option<u64>) -> bool {
-    // HOST(std::fs, pure): check supervisor liveness and start time in /proc
-    let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let Some((state, start_ticks)) = parse_proc_stat(&text) else {
-        return false;
-    };
-    !matches!(state, b'Z' | b'X') && start.is_none_or(|expected| start_ticks == expected)
-}
-
-/// Whether PID runs, neither a zombie nor dead, as macOS's process table
-/// says. A start time is not compared: the agent host records one only
-/// from Linux's /proc, in its clock ticks.
-#[cfg(target_os = "macos")]
-pub(super) fn process_alive(pid: u32, _start: Option<u64>) -> bool {
-    i32::try_from(pid).ok().and_then(crate::host::process_state).is_some_and(|(state, _)| state != Some(b'Z'))
-}
-
-/// Parse Linux `/proc/<pid>/stat` into `(state_byte, starttime_ticks)`.
-#[cfg(target_os = "linux")]
-pub(super) fn parse_proc_stat(text: &str) -> Option<(u8, u64)> {
-    let after = text.rsplit_once(')')?.1;
-    let mut fields = after.split_whitespace();
-    let state = fields.next()?.as_bytes().first().copied()?;
-    let start_ticks = fields.nth(18)?.parse().ok()?;
-    Some((state, start_ticks))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::process_alive;
+    use crate::host::process_alive;
 
     #[test]
     fn this_process_runs_and_an_unused_pid_does_not() {

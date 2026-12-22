@@ -28,7 +28,7 @@
                    :at (+ 1700000000 (random 12))
                    :seen (romacs-agent-index-window-tests--any nil 0 4 6) :done (romacs-agent-index-window-tests--any 0 4 6)
                    :input 5 :settled (romacs-agent-index-window-tests--any nil nil -1 3 6)
-                   :failed (zerop (random 8))
+                   :failed (zerop (random 8)) :project (romacs-agent-index-window-tests--any "same" "same" "same-two")
                    :parent (and (> n 2) (zerop (random 2))
                                 ;; Some deeper; now and then one no store has.
                                 (romacs-agent-test-index-id (if (zerop (random 9)) 999 (random (min n (if (zerop (random 2)) 3 12))))))
@@ -61,13 +61,18 @@ the plain active list reads no quiet child."
            collect (list (plist-get row :id) (plist-get row :key)
                          (and quiet (sort (copy-sequence (plist-get row :children)) #'string<)))))
 
+(defun romacs-agent-index-window-tests--view (settled words)
+  "The view of SETTLED and WORDS, one of which may be a list of a project."
+  (list :settled settled :words (seq-filter #'stringp words) :project (car (seq-find #'consp words))))
+
 (defun romacs-agent-index-window-tests--drawn (limit settled words)
   "The board's threads in the view of SETTLED and WORDS, listing LIMIT
 unloaded roots, or with nil every one; the number left out is the cdr."
   (with-temp-buffer
     (romacs-agent-board-mode)
-    (let ((romacs-agent-board-window-limit limit))
-      (setq romacs-agent-board--settled settled romacs-agent-board--words words
+    (let ((romacs-agent-board-window-limit limit) (view (romacs-agent-index-window-tests--view settled words)))
+      (setq romacs-agent-board--settled settled romacs-agent-board--words (plist-get view :words)
+            romacs-agent-board--project (plist-get view :project)
             romacs-agent-board--history-stale nil)
       (romacs-agent-board--redraw t)
       (cons (romacs-agent-index-window-tests--threads (romacs-list-shown-rows) (or settled words))
@@ -99,7 +104,7 @@ loaded, and those that wait on the user or a worker with all above them."
 (defconst romacs-agent-index-window-tests--views
   (cl-loop for settled in '(nil t) append
            (mapcar (lambda (words) (cons settled words))
-                   `(nil ("fix") ("κόσμος") ("κόσμοσ") ("φωσ") ("φως") ("φως.old") ("Parent:tips") ("FIX" "codex")
+                   `(nil ("fix") ("κόσμος") ("κόσμοσ") ("φωσ") ("φως") ("φως.old") ("Parent:tips") ("FIX" "codex") (("/work/same")) (("/work/same-two") "fix")
                          ("parent:none") (,(concat "parent:" (romacs-agent-test-index-id 1)) "fix")
                          ,@(cl-loop for n below 6 collect (list (concat "parent:" (romacs-agent-test-index-id n)))))))
   "The views compared, as (SETTLED . WORDS).")
@@ -122,7 +127,7 @@ loaded, and those that wait on the user or a worker with all above them."
             (pcase-dolist (`((,settled . ,words) . ,drawn) pages)
               (ert-info ((format "settled %s, words %S" settled words))
                 (let ((full (romacs-agent-index-window-tests--threads
-                             (romacs-agent-board-rows every nil (list :settled settled :words words)) (or settled words))))
+                             (romacs-agent-board-rows every nil (romacs-agent-index-window-tests--view settled words)) (or settled words))))
                   (dolist (limit '(nil 99)) (should (equal (alist-get limit drawn) (cons full 0))))
                   (dolist (limit '(0 1 3))
                     (let ((page (romacs-agent-index-window-tests--page full always limit)))

@@ -113,7 +113,25 @@ fn attention_comes_with_its_ancestors_beside_the_window() {
     assert_eq!(listed(busy("gone").rows).join(" "), "open3 asks mid top");
 }
 
-/// As `downcase': Unicode's rule has no word end before a dot and a letter.
+#[test]
+fn one_directory_s_sessions_are_told_by_its_whole_name() {
+    let sessions = Sessions::new();
+    for (n, cwd) in ["/work/proj/", "/work/proj", "/work/proj-two", "/work"].into_iter().enumerate() {
+        sessions.write(&format!("s{n}"), 9 - i64::try_from(n).unwrap(), &json!({"cwd": cwd}));
+    }
+    let store = sessions.store();
+    let of = |name, limit, word: &str| {
+        let words = [Term::directory(name), Term::from(word)];
+        let window = store.index().unwrap().window(Group::Open, limit, &words, &Beside::default());
+        (listed(window.rows).join(" "), window.more)
+    };
+    assert_eq!(of("/work/proj", 9, "title"), is("s0 s1", 0));
+    assert_eq!(of("/work/proj/", 1, "title"), is("s0", 1));
+    assert_eq!(of("/work/proj", 9, "s1"), is("s1", 0));
+    assert_eq!(of("/", 9, "title"), is("", 0));
+}
+
+/// As `downcase`: Unicode's rule has no word end before a dot and a letter.
 #[test]
 fn a_capital_sigma_is_lowered_by_the_word_it_ends() {
     for (text, lowered) in [("ΦΆΚΕΛΟΣ.old", "φάκελος.old"), ("ΟΣ_Σ ΣΟΣ", "ος_σ σος"), ("ΣΣ1 ΑΣ", "σσ1 ας"), ("PLAIN Ä", "plain ä")] {

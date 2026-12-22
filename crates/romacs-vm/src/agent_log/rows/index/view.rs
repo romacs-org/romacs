@@ -3,7 +3,7 @@
 //! rows shown are drawn by. It costs what it lists, but for a filter, which
 //! looks at the words of every session of its group.
 use super::super::SessionRow;
-use super::{Group, Index, groups, sort_newest, time_key};
+use super::{Entry, Group, Index, groups, sort_newest, time_key};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +14,16 @@ pub(crate) enum Term {
     Parent(String),
     /// What the title, project, provider or model holds, in any case.
     Text(String),
+    /// The directory it works in, written without the slash at its end.
+    Directory(String),
 }
+
+impl Term {
+    pub(crate) fn directory(name: &str) -> Self { Self::Directory(bare(name).to_owned()) }
+}
+
+/// Directory NAME without the slash at its end.
+fn bare(name: &str) -> &str { if name.len() > 1 { name.strip_suffix('/').unwrap_or(name) } else { name } }
 
 impl From<&str> for Term {
     fn from(word: &str) -> Self {
@@ -89,12 +98,16 @@ pub(super) fn urgency(row: &SessionRow, known: bool) -> u8 {
     }
 }
 
-/// Whether TEXT, a session of PARENT's, has every one of WORDS.
-fn says(text: &str, parent: Option<&str>, words: &[Term]) -> bool {
-    words.iter().all(|word| match word {
-        Term::Parent(id) => parent == Some(id),
-        Term::Text(word) => memchr::memmem::find(text.as_bytes(), word.as_bytes()).is_some(),
-    })
+impl Entry {
+    /// Whether every one of WORDS is said of it.
+    fn says(&self, words: &[Term]) -> bool {
+        let row = self.read.row.as_ref();
+        words.iter().all(|word| match word {
+            Term::Parent(id) => row.is_some_and(|row| row.parent.as_ref() == Some(id)),
+            Term::Text(word) => memchr::memmem::find(self.text.as_bytes(), word.as_bytes()).is_some(),
+            Term::Directory(name) => row.and_then(|row| row.cwd.as_deref()).is_some_and(|cwd| bare(cwd) == name),
+        })
+    }
 }
 
 impl Index {
@@ -151,14 +164,14 @@ impl Index {
     /// with a parent among WORDS, its children by how urgent they are.
     fn matching<'a>(&'a self, group: Group, words: &'a [Term], beside: &'a Beside) -> Box<dyn Iterator<Item = (&'a str, &'a SessionRow)> + 'a> {
         let Some(parent) = words.iter().find_map(|word| if let Term::Parent(id) = word { Some(id) } else { None }) else {
-            return Box::new(self.newest(group).filter(move |(id, row)| !beside.loaded.contains(*id)
-                && (words.is_empty() || says(&self.entries[*id].text, row.parent.as_deref(), words))));
+            return Box::new(self.newest(group).filter(move |(id, _)| !beside.loaded.contains(*id)
+                && (words.is_empty() || self.entries[*id].says(words))));
         };
         let known = self.row(parent).is_some() || beside.loaded.contains(parent);
         let settled = self.settled(parent, beside);
         let mut found: Vec<(&str, &SessionRow)> = self.children.get(parent).into_iter().flatten()
             .filter(|id| !beside.loaded.contains(*id)).filter_map(|id| self.keyed(id))
-            .filter(|(id, row)| beside.done(id, row, settled) == (group == Group::Settled) && says(&self.entries[*id].text, Some(parent), words))
+            .filter(|(id, row)| beside.done(id, row, settled) == (group == Group::Settled) && self.entries[*id].says(words))
             .collect();
         found.sort_by_key(|(id, row)| {
             let urgent = if group == Group::Open { urgency(row, known) } else { 0 };
@@ -173,7 +186,7 @@ impl Index {
         let Some(row) = &entry.read.row else { return false };
         let listed = if words.iter().any(|word| matches!(word, Term::Parent(_))) { self.settled(id, beside) == (group == Group::Settled) }
             else { groups(row).any(|of| of == group) };
-        listed && says(&entry.text, row.parent.as_deref(), words)
+        listed && entry.says(words)
     }
 
     /// Whether nothing is left to see to in ID (`SessionRow::done`), which

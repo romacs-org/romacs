@@ -257,6 +257,8 @@ parent's children (a task id, exact or a prefix), else the caller's
 tasks, or with all every delegated task."
   (let* ((caller (romacs-agent-tools--caller))
          (all (eq (gethash "all" arguments) t))
+         ;; Independent sessions are the tasks of no caller.
+         (caller (unless (eq (gethash "independent" arguments) t) caller))
          (parent (let ((parent (gethash "parent" arguments)))
                    (and (stringp parent) (romacs-agent-tools--resolve parent))))
          (keep (romacs-agent-tools--list-filter arguments))

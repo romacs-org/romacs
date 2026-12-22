@@ -69,7 +69,8 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
 // every session waiting on the user or busy, and those above it, too. WORDS,
 // strings, are what GROUP's sessions must each hold in their title, directory,
 // provider or model, in any case; `parent:ID' there lists ID's children
-// instead of roots. The settled, and those WORDS choose, come with what is
+// instead of roots. One that is a list (DIRECTORY) is held by the sessions of
+// that very directory. The settled, and those WORDS choose, come with what is
 // open under them. MORE is how many were left out, N how many GROUP has
 // besides LOADED, whatever the WORDS. With NOW, get t rather than wait, unless
 // NOW is `held': then the answer is as the store was last read, STALE being

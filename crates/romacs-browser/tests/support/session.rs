@@ -38,7 +38,7 @@ pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
 
 pub(crate) fn staged(runtime: &Runtime, root: &Path) -> PathBuf {
     let _guard = SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    stage::stage(runtime, helper(), root).expect("staged")
+    stage::stage(runtime, helper(), root).expect("staged").to_path_buf()
 }
 
 /// How a test starts the helper: headless by default.

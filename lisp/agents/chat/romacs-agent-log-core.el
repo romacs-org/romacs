@@ -173,6 +173,7 @@ SHORTCUT names the command in a `romacs-key-hint' template."
                           " (" (romacs-key-hint shortcut) ")"))
     (copy-sequence chip)))
 
+(defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
 (defvar-local romacs-agent-log--session nil "The session this chat shows.")
 (defvar-local romacs-agent-log--session-id nil
   "The id of the session this chat shows: what its views read of it is

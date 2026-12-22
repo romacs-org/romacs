@@ -69,6 +69,8 @@ pub(crate) struct Helper {
     pub(crate) stderr_done: crossbeam_channel::Receiver<()>,
     /// Diagnostic log sink shared across launch, stderr and exit.
     pub(crate) log: BrowserLog,
+    /// The directory it runs from, kept while it runs.
+    pub(crate) staged: Arc<stage::Staged>,
 }
 
 /// Why one runtime's helper did not start.
@@ -122,6 +124,16 @@ pub(crate) struct Start<'a> {
     pub(crate) log: &'a BrowserLog,
 }
 
+/// Where helpers are staged: under the user's runtime directory, else the
+/// cache. A temporary directory is a last resort: macOS removes from its own
+/// what no one read for some days, under a running helper too.
+pub(crate) fn stage_root() -> PathBuf {
+    let get = |name: &str| std::env::var_os(name);
+    let base = get("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("romacs"))
+        .or_else(|| crate::startup::cache_dir(get)).unwrap_or_else(|| std::env::temp_dir().join("romacs"));
+    base.join("browser/stage")
+}
+
 /// A ready helper, from the first runtime in START's path that gives one.
 ///
 /// # Errors
@@ -152,12 +164,12 @@ pub(crate) fn start(start: &Start<'_>) -> Result<Helper, String> {
 /// one when that is locked.
 fn try_runtime(start: &Start<'_>, runtime: &stage::Runtime) -> Result<Helper, String> {
     let staged = stage::stage(runtime, start.helper, start.stage_root).map_err(|e| format!("cannot stage the helper: {e}"))?;
-    let program = staged.join(stage::HELPER);
-    match attempt(start, &program, start.profile, start.temporary_profile, runtime.library_dir()) {
+    let staged = Arc::new(staged);
+    match attempt(start, &staged, start.profile, start.temporary_profile, runtime.library_dir()) {
         Ok(helper) => Ok(helper),
         Err(Failure::Locked(why)) => {
             let profile = (start.temporary)().map_err(|e| format!("{why}; no temporary profile: {e}"))?;
-            let mut helper = attempt(start, &program, &profile, true, runtime.library_dir()).map_err(|f| match f { Failure::Locked(w) | Failure::Other(w) => w })?;
+            let mut helper = attempt(start, &staged, &profile, true, runtime.library_dir()).map_err(|f| match f { Failure::Locked(w) | Failure::Other(w) => w })?;
             helper.note = Some(format!("The profile {} is in use by another session: this one uses a temporary profile.", start.profile.display()));
             Ok(helper)
         }
@@ -200,9 +212,10 @@ pub(crate) fn classify(status: Option<Status>, stderr: &str) -> Failure {
 
 /// The helper PROGRAM started with PROFILE for START's presentation target,
 /// ready; a framed one's frame socket is handed to its display.
-fn attempt(start: &Start<'_>, program: &Path, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
+fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
     let presentation = start.target.presentation();
-    let mut child = spawn_helper(program, profile, &presentation).map_err(|e| {
+    let program = staged.join(stage::HELPER);
+    let mut child = spawn_helper(&program, profile, &presentation).map_err(|e| {
         start.log.write("start", &format!("spawn-failed helper={} cef={} error={e}", start.helper.display(), cef_dir.display()));
         Failure::Other(format!("cannot start {}: {e}", program.display()))
     })?;
@@ -228,6 +241,7 @@ fn attempt(start: &Start<'_>, program: &Path, profile: &Path, is_temporary: bool
         Ok((decoder, cef_version)) => Ok(Helper {
             child, stream, decoder, cef_dir: cef_dir.to_path_buf(), cef_version, note: None,
             headless: None, profile: profile.to_path_buf(), stderr_done, log: start.log.clone(),
+            staged: staged.clone(),
         }),
         Err(error) => {
             drop(stream);

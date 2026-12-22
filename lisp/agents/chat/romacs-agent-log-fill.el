@@ -338,6 +338,15 @@ replayed: draw in the current chat those it missed."
         romacs-agent-log--earlier-segments (romacs-agent-log--ring-plan session meta))
   (and romacs-agent-log--earlier-segments 'transcript))
 
+(cl-defmethod romacs-agent-log-source-earlier ((_source romacs-agent-log-local-source) session)
+  "Draw SESSION's turns before those the chat shows from its records, or
+from the harness transcript above them."
+  (let ((end romacs-agent-log--from))
+    (cond ((null end) (user-error "This chat shows the session from its start"))
+          ((eq end 'ring) (romacs-agent-log--ring-earlier session))
+          ((eq end 'transcript) (romacs-agent-log--transcript-earlier session))
+          (t (romacs-agent-log--records-earlier session end)))))
+
 (defun romacs-agent-log--ring-earlier (session)
   "Draw the page of SESSION's ring before what the chat shows.  When the
 host no longer holds what the chat drew, its logs do: draw it afresh."

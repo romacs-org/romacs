@@ -34,7 +34,6 @@
 (declare-function romacs-agent-replay-record "romacs-agent-state" (copy record))
 (declare-function romacs-agent--record-note-event "romacs-agent-record" (note))
 (declare-function romacs-agent--value "romacs-agent-record" (value))
-(declare-function romacs-agent-log--ring-earlier "romacs-agent-log-fill" (session))
 (declare-function romacs-agent-ask-open "romacs-agent-ask" (session id questions &optional place respond))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
@@ -51,7 +50,6 @@ line above them brings earlier ones."
 
 (defvar-local romacs-agent-log--selections nil
   "Undrawn selection events by prompt UUID for this ring snapshot.")
-(defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
 (defvar-local romacs-agent-log--from nil
   "Where the drawn records begin (a place, as `romacs-agent--journal-tail'
 gives it), or nil when they begin at the session's start; `transcript'
@@ -516,15 +514,6 @@ records drew: a block no longer waited on settled, one waited on drawn."
   "Show the turns before those this chat shows, above them."
   (interactive nil romacs-agent-log-mode)
   (romacs-agent-log-source-earlier romacs-agent-log--source romacs-agent-log--session))
-
-(cl-defmethod romacs-agent-log-source-earlier ((_source romacs-agent-log-local-source) session)
-  "Draw SESSION's turns before those the chat shows from its records, or
-from the harness transcript above them."
-  (let ((end romacs-agent-log--from))
-    (cond ((null end) (user-error "This chat shows the session from its start"))
-          ((eq end 'ring) (romacs-agent-log--ring-earlier session))
-          ((eq end 'transcript) (romacs-agent-log--transcript-earlier session))
-          (t (romacs-agent-log--records-earlier session end)))))
 
 (defun romacs-agent-log--records-earlier (session end)
   "Draw SESSION's turns from its records before END above what the chat

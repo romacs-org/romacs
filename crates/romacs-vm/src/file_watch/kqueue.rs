@@ -1,10 +1,12 @@
 //! A vnode reports changes to itself, without child names. Keep an ordered
 //! directory listing for moves and replacements, open event-only descriptors
 //! for children within descriptor budgets, and fall back to bounded fair
-//! sampling when a directory is wide or descriptors are scarce.
+//! sampling when a directory is wide or descriptors are scarce. All of them
+//! together, files watched by name too, hold at most half of what the process
+//! may open ([`Queue`]): the rest is for its files, shells and workers.
 use super::sample::{
     CHILD_LIMIT, CoverPlan, RefreshRetry, RefreshRetryOutcome, SAMPLE_BATCH_LIMIT, Sample, cover_plan,
-    is_fd_pressure, probe_batch,
+    is_fd_pressure, probe_batch, share,
 };
 use super::snapshot::{Changes, Listing};
 use super::table::{IN_ATTRIB, IN_DELETE_SELF, IN_MODIFY, IN_UNMOUNT, Spec, Table, Target};
@@ -22,8 +24,36 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// The watcher's kqueue and the descriptors open for it.
+struct Queue {
+    fd: Arc<OwnedFd>,
+    /// One reference besides this for each [`Watched`].
+    held: Arc<()>,
+}
+
+/// A vnode descriptor counted against its queue's share while it is open.
+struct Watched {
+    file: File,
+    _held: Arc<()>,
+}
+
+impl Queue {
+    /// Watch PATH. Past the share this is refused as the system refuses a
+    /// descriptor over its limit, so both take the one way out of pressure.
+    fn watch(&self, path: &Path, wd: i32, token: u32) -> io::Result<Watched> {
+        if Arc::strong_count(&self.held) > share(host::descriptor_limit()) {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        }
+        Ok(Watched { file: vnode::watch(&self.fd, path, wd, token)?, _held: Arc::clone(&self.held) })
+    }
+
+    fn timer(&self, wd: i32, on: bool) -> io::Result<()> {
+        vnode::timer(&self.fd, wd, on)
+    }
+}
+
 pub(super) struct Backend {
-    queue: Arc<OwnedFd>,
+    queue: Queue,
     dirs: HashMap<i32, Directory>,
     next: i32,
     sample_gen: u64,
@@ -31,9 +61,9 @@ pub(super) struct Backend {
 
 struct Directory {
     path: PathBuf,
-    file: File,
+    file: Watched,
     listing: Listing,
-    children: HashMap<Vec<u8>, (u32, File)>,
+    children: HashMap<Vec<u8>, (u32, Watched)>,
     names: HashMap<u32, Vec<u8>>,
     deferred_files: BTreeSet<Vec<u8>>,
     serial: u32,
@@ -45,7 +75,7 @@ struct Directory {
 impl Backend {
     pub(super) fn start(control: &File) -> io::Result<(Self, Arc<OwnedFd>)> {
         let queue = Arc::new(vnode::queue(control)?);
-        Ok((Self { queue: Arc::clone(&queue), dirs: HashMap::new(), next: 1, sample_gen: 1 }, queue))
+        Ok((Self { queue: Queue { fd: Arc::clone(&queue), held: Arc::default() }, dirs: HashMap::new(), next: 1, sample_gen: 1 }, queue))
     }
 
     pub(super) fn add(&mut self, table: &Table, spec: &Spec) -> io::Result<(i32, u32)> {
@@ -59,7 +89,7 @@ impl Backend {
         let next = wd.checked_add(1).ok_or_else(|| io::Error::other("watch IDs exhausted"))?;
         let path = PathBuf::from(OsStr::from_bytes(bytes));
         let file = self.watch_with_shed(table, &path, wd, 0)?;
-        let device = host::file_metadata(&file)?.dev();
+        let device = host::file_metadata(&file.file)?.dev();
         let listing = self.list_with_shed(table, &path, device)?;
         let dir = Directory {
             path,
@@ -76,20 +106,24 @@ impl Backend {
         self.next = next;
         self.dirs.insert(wd, dir);
         if let Err(err) = self.subscribe_target(wd, &spec.target, table) {
-            self.remove(wd);
+            self.close(wd);
             return Err(err);
         }
         Ok((wd, mask))
     }
 
-    pub(super) fn remove(&mut self, wd: i32) {
+    fn close(&mut self, wd: i32) {
         if self.dirs.remove(&wd).is_some_and(|dir| dir.timer_active) {
-            let _ = vnode::timer(&self.queue, wd, false);
+            let _ = self.queue.timer(wd, false);
         }
     }
 
-    pub(super) fn prune(&mut self, wd: i32, table: &Table) {
-        if let Some(dir) = self.dirs.get_mut(&wd) {
+    /// Keep the descriptors, sampling and timer TABLE's watches on WD still
+    /// need, none once it has no watch there.
+    pub(super) fn release(&mut self, wd: i32, table: &Table) {
+        if !table.has_dir(wd) {
+            self.close(wd);
+        } else if let Some(dir) = self.dirs.get_mut(&wd) {
             dir.deferred_files.retain(|name| table.watches_file(wd, name));
             let need_sample = table.watches_directory(wd) || !dir.deferred_files.is_empty();
             if !need_sample {
@@ -178,11 +212,11 @@ impl Backend {
         freed
     }
 
-    fn watch_with_shed(&mut self, table: &Table, path: &Path, wd: i32, token: u32) -> io::Result<File> {
-        match vnode::watch(&self.queue, path, wd, token) {
+    fn watch_with_shed(&mut self, table: &Table, path: &Path, wd: i32, token: u32) -> io::Result<Watched> {
+        match self.queue.watch(path, wd, token) {
             Ok(file) => Ok(file),
             Err(e) if is_fd_pressure(&e) && self.shed_directory_children(table) => {
-                vnode::watch(&self.queue, path, wd, token)
+                self.queue.watch(path, wd, token)
             }
             Err(e) => Err(e),
         }
@@ -199,7 +233,7 @@ impl Backend {
     fn refresh_dir(&mut self, wd: i32, table: &Table, changes: &mut Changes) -> io::Result<()> {
         let (path, device) = {
             let Some(dir) = self.dirs.get(&wd) else { return Ok(()) };
-            (dir.path.clone(), host::file_metadata(&dir.file)?.dev())
+            (dir.path.clone(), host::file_metadata(&dir.file.file)?.dev())
         };
         let next = self.list_with_shed(table, &path, device)?;
         let explicit: Vec<Vec<u8>> = {
@@ -259,17 +293,17 @@ impl Directory {
         before
     }
 
-    fn sync_timer(&mut self, queue: &OwnedFd, wd: i32) -> io::Result<()> {
+    fn sync_timer(&mut self, queue: &Queue, wd: i32) -> io::Result<()> {
         let want = self.sample.is_some() || self.refresh_retry.is_pending();
         if want == self.timer_active {
             return Ok(());
         }
-        vnode::timer(queue, wd, want)?;
+        queue.timer(wd, want)?;
         self.timer_active = want;
         Ok(())
     }
 
-    fn note_refresh_pressure(&mut self, queue: &OwnedFd, wd: i32, from_timer: bool) -> RefreshRetryOutcome {
+    fn note_refresh_pressure(&mut self, queue: &Queue, wd: i32, from_timer: bool) -> RefreshRetryOutcome {
         let outcome = self.refresh_retry.on_pressure(from_timer);
         if outcome == RefreshRetryOutcome::Scheduled && self.sync_timer(queue, wd).is_err() {
             self.refresh_retry.clear();
@@ -278,14 +312,14 @@ impl Directory {
         outcome
     }
 
-    fn clear_refresh_retry(&mut self, queue: &OwnedFd, wd: i32) {
+    fn clear_refresh_retry(&mut self, queue: &Queue, wd: i32) {
         if self.refresh_retry.is_pending() {
             self.refresh_retry.clear();
             let _ = self.sync_timer(queue, wd);
         }
     }
 
-    fn enable_sampling(&mut self, queue: &OwnedFd, wd: i32, next_gen: &mut u64) -> io::Result<()> {
+    fn enable_sampling(&mut self, queue: &Queue, wd: i32, next_gen: &mut u64) -> io::Result<()> {
         if self.sample.is_some() {
             return Ok(());
         }
@@ -301,7 +335,7 @@ impl Directory {
 
     fn cover_directory(
         &mut self,
-        queue: &OwnedFd,
+        queue: &Queue,
         wd: i32,
         table: &Table,
         global_dir_children: usize,
@@ -330,7 +364,7 @@ impl Directory {
         self.enable_sampling(queue, wd, next_gen)
     }
 
-    fn open_child(&mut self, queue: &OwnedFd, wd: i32, name: &[u8]) -> io::Result<()> {
+    fn open_child(&mut self, queue: &Queue, wd: i32, name: &[u8]) -> io::Result<()> {
         if self.children.contains_key(name) {
             return Ok(());
         }
@@ -347,7 +381,7 @@ impl Directory {
             .filter(|&n| n != vnode::TIMER)
             .ok_or_else(|| io::Error::other("vnode registration tokens exhausted"))?;
         self.serial = token;
-        match vnode::watch(queue, &path, wd, token) {
+        match queue.watch(&path, wd, token) {
             Ok(file) => {
                 self.names.insert(token, name.to_vec());
                 self.children.insert(name.to_vec(), (token, file));
@@ -403,23 +437,13 @@ fn sample_directory(state: &State, wd: i32) {
     }
 }
 
-pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) {
+pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) -> io::Result<()> {
     while !state.stop.load(Ordering::Acquire) {
-        let events = vnode::wait(queue);
+        let events = vnode::wait(queue)?;
         if state.stop.load(Ordering::Acquire) {
-            return;
+            return Ok(());
         }
         let mut shared = state.lock();
-        let Ok(events) = events else {
-            state.stop.store(true, Ordering::Release);
-            let mut out = Vec::new();
-            let mut rm = Vec::new();
-            for (wd, _, _) in shared.table.dir_probes() {
-                shared.table.invalidate_dir(wd, true, &mut out, &mut rm);
-            }
-            deliver(&mut shared, state, out, rm);
-            return;
-        };
         if events.iter().any(|e| e.0 == 0) {
             drain_eventfd(control);
         }
@@ -427,13 +451,14 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) {
         drop(shared);
         for &(wd, token, _) in &events {
             if state.stop.load(Ordering::Acquire) {
-                return;
+                return Ok(());
             }
             if token == vnode::TIMER {
                 sample_directory(state, wd);
             }
         }
     }
+    Ok(())
 }
 
 fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
@@ -476,8 +501,10 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
     let mut out = Vec::new();
     let mut rm = Vec::new();
     shared.table.route(&records, host::monotonic(), &mut out, &mut rm);
+    // A file stops on its own only when its directory changed, and a refresh
+    // may have opened the last file that was sampled.
     for wd in dirty {
-        shared.backend.prune(wd, &shared.table);
+        shared.release(wd);
     }
     deliver(shared, state, out, rm);
 }
@@ -522,239 +549,4 @@ fn observe(dir: &Directory, wd: i32, token: u32, notes: u32, records: &mut Vec<R
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::file_watch::{Action, Client, FileWatch};
-    use std::fs;
-    use std::os::unix::net::UnixListener;
-    use std::time::{Duration, Instant};
-
-    fn subscribe(watch: &mut FileWatch, path: &Path, name: Option<&[u8]>) -> u64 {
-        let dir = path.as_os_str().as_bytes().to_vec();
-        let target = match name {
-            Some(name) => Target::File { dir, name: name.to_vec() },
-            None => Target::Directory(dir),
-        };
-        watch.add(Spec { target, change: true, attributes: true, client: Client::Callback }).unwrap()
-    }
-
-    fn expect_event(watch: &mut FileWatch, id: u64, action: Action, path: &Path) {
-        let limit = Instant::now() + Duration::from_secs(5);
-        loop {
-            let deliveries = watch.take_deliveries();
-            if deliveries.iter().any(|d| d.id == id && d.action == action && d.file == path.as_os_str().as_bytes()) {
-                return;
-            }
-            assert!(watch.valid(id) && Instant::now() < limit, "missing {action:?} for {path:?}: {deliveries:?}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    #[test]
-    fn fifo_and_socket_do_not_block_or_stop_regular_watches() {
-        let tmp = tempfile::tempdir_in("/tmp").unwrap();
-        let dir = tmp.path();
-        assert!(std::process::Command::new("mkfifo").arg(dir.join("pipe")).status().unwrap().success());
-        let _socket = UnixListener::bind(dir.join("sock")).unwrap();
-        let (send, receive) = std::sync::mpsc::channel();
-        let path = dir.to_owned();
-        std::thread::spawn(move || {
-            let mut watch = FileWatch::default();
-            let id = subscribe(&mut watch, &path, None);
-            send.send((watch, id)).unwrap();
-        });
-        let (mut watch, id) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
-        let file = dir.join("child");
-        fs::write(&file, "first").unwrap();
-        expect_event(&mut watch, id, Action::Created, &file);
-        let _later = UnixListener::bind(dir.join("second")).unwrap();
-        expect_event(&mut watch, id, Action::Created, &dir.join("second"));
-        fs::write(&file, "second").unwrap();
-        expect_event(&mut watch, id, Action::Changed, &file);
-        watch.remove(id);
-        assert!(watch.is_empty());
-    }
-
-    #[test]
-    fn thousand_children_under_256_descriptors_keep_explicit_watches() {
-        use rustix::process::{Resource, getrlimit, setrlimit};
-        if !crate::alone_tests::in_child() {
-            return;
-        }
-        let mut limit = getrlimit(Resource::Nofile);
-        limit.current = Some(256);
-        setrlimit(Resource::Nofile, limit).unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        for i in 0..1000 {
-            fs::write(dir.join(i.to_string()), "x").unwrap();
-        }
-        let mut watch = FileWatch::default();
-        let id = subscribe(&mut watch, dir, None);
-        let explicit = subscribe(&mut watch, dir, Some(b"0"));
-        fs::write(dir.join("999"), "updated").unwrap();
-        expect_event(&mut watch, id, Action::Changed, &dir.join("999"));
-        fs::rename(dir.join("999"), dir.join("moved")).unwrap();
-        expect_event(&mut watch, id, Action::Renamed, &dir.join("999"));
-        watch.remove(id);
-        fs::write(dir.join("0"), "new").unwrap();
-        expect_event(&mut watch, explicit, Action::Changed, &dir.join("0"));
-        watch.remove(explicit);
-        assert!(watch.is_empty());
-    }
-
-    #[test]
-    fn descriptor_pressure_bounds_small_dirs_and_delivers_explicit_samples() {
-        use rustix::process::{Resource, getrlimit, setrlimit};
-        if !crate::alone_tests::in_child() {
-            return;
-        }
-        let mut limit = getrlimit(Resource::Nofile);
-        limit.current = Some(96);
-        setrlimit(Resource::Nofile, limit).unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let mut dirs = Vec::new();
-        for d in 0..8 {
-            let sub = tmp.path().join(format!("d{d}"));
-            fs::create_dir(&sub).unwrap();
-            for f in 0..16 {
-                fs::write(sub.join(format!("f{f}")), "x").unwrap();
-            }
-            dirs.push(sub);
-        }
-        let mut watch = FileWatch::default();
-        let mut ids = Vec::new();
-        for sub in &dirs {
-            ids.push(subscribe(&mut watch, sub, None));
-        }
-        let sampled = dirs[7].join("f14");
-        let target = dirs[7].join("f15");
-        let explicit = subscribe(&mut watch, &dirs[7], Some(b"f15"));
-        fs::write(&sampled, "dir-updated").unwrap();
-        expect_event(&mut watch, ids[7], Action::Changed, &sampled);
-        fs::write(&target, "explicit-updated").unwrap();
-        expect_event(&mut watch, explicit, Action::Changed, &target);
-        watch.remove(explicit);
-        for id in ids {
-            watch.remove(id);
-        }
-        assert!(watch.is_empty());
-    }
-
-    #[test]
-    fn refresh_retries_after_temporary_descriptor_pressure_and_delivers_changes() {
-        use rustix::process::{Resource, getrlimit, setrlimit};
-        if !crate::alone_tests::in_child() {
-            return;
-        }
-        let mut limit = getrlimit(Resource::Nofile);
-        limit.current = Some(64);
-        setrlimit(Resource::Nofile, limit).unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        let before = dir.join("before");
-        let after = dir.join("after");
-        fs::write(&before, "x").unwrap();
-
-        let mut watch = FileWatch::default();
-        let dir_id = subscribe(&mut watch, dir, None);
-        // Keep an explicit watch on "before" so shedding opportunistic directory
-        // children frees zero descriptors, forcing refresh_dir to hit EMFILE.
-        let file_id = subscribe(&mut watch, dir, Some(b"before"));
-
-        let mut held = Vec::new();
-        loop {
-            match File::open("/dev/null") {
-                Ok(file) => held.push(file),
-                Err(err) if is_fd_pressure(&err) => break,
-                Err(err) => panic!("unexpected open error while exhausting descriptors: {err}"),
-            }
-        }
-
-        // rename(2) opens no file descriptor while triggering kqueue NOTE_WRITE on dir.
-        fs::rename(&before, &after).unwrap();
-
-        let wait_limit = Instant::now() + Duration::from_secs(3);
-        loop {
-            let pending = {
-                let shared = watch.worker.as_ref().unwrap().state.lock();
-                let wd = shared.table.directory_of(dir_id).unwrap();
-                let entry = &shared.backend.dirs[&wd];
-                entry.refresh_retry.is_pending() && entry.timer_active
-            };
-            if pending {
-                break;
-            }
-            assert!(Instant::now() < wait_limit, "expected refresh_retry to arm under EMFILE");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-
-        // Release pressure with no further filesystem events; timer retry must deliver the rename.
-        drop(held);
-        expect_event(&mut watch, dir_id, Action::Renamed, &before);
-        assert!(watch.valid(dir_id));
-        assert!(!watch.valid(file_id));
-        {
-            let shared = watch.worker.as_ref().unwrap().state.lock();
-            let wd = shared.table.directory_of(dir_id).unwrap();
-            let entry = &shared.backend.dirs[&wd];
-            assert!(!entry.refresh_retry.is_pending());
-            assert!(!entry.timer_active);
-        }
-        watch.remove(dir_id);
-        assert!(watch.is_empty());
-    }
-
-    #[test]
-    fn old_registration_and_parent_link_count_do_not_notify() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path();
-        fs::write(path.join("a"), "x").unwrap();
-        fs::write(path.join("b"), "x").unwrap();
-        let mut watch = FileWatch::default();
-        let keep = subscribe(&mut watch, path, Some(b"a"));
-        let old = subscribe(&mut watch, path, Some(b"b"));
-        let token = {
-            let shared = watch.worker.as_ref().unwrap().state.lock();
-            let wd = shared.table.directory_of(old).unwrap();
-            shared.backend.dirs[&wd].children[b"b".as_slice()].0
-        };
-        watch.remove(old);
-        let new = subscribe(&mut watch, path, Some(b"b"));
-        let shared = watch.worker.as_ref().unwrap().state.lock();
-        let wd = shared.table.directory_of(keep).unwrap();
-        assert_eq!(shared.table.directory_of(new), Some(wd));
-        let dir = &shared.backend.dirs[&wd];
-        assert_ne!(dir.children[b"b".as_slice()].0, token);
-        let mut out = Vec::new();
-        let mut dirty = HashSet::new();
-        observe(dir, wd, token, libc::NOTE_WRITE, &mut out, &mut dirty);
-        observe(dir, wd, 0, libc::NOTE_LINK, &mut out, &mut dirty);
-        assert!(out.is_empty() && dirty.is_empty());
-    }
-
-    #[test]
-    fn directory_revoke_stops_without_delete_and_preserves_delete_or_rename() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path();
-        let mut watch = FileWatch::default();
-        let id = subscribe(&mut watch, path, None);
-        let shared = watch.worker.as_ref().unwrap().state.lock();
-        let wd = shared.table.directory_of(id).unwrap();
-        let dir = &shared.backend.dirs[&wd];
-
-        for (notes, expected) in [
-            (libc::NOTE_REVOKE, IN_UNMOUNT),
-            (libc::NOTE_REVOKE | libc::NOTE_ATTRIB | libc::NOTE_WRITE, IN_UNMOUNT),
-            (libc::NOTE_DELETE | libc::NOTE_REVOKE, IN_DELETE_SELF),
-            (libc::NOTE_RENAME | libc::NOTE_REVOKE, IN_DELETE_SELF),
-        ] {
-            let mut records = Vec::new();
-            let mut dirty = HashSet::new();
-            observe(dir, wd, 0, notes, &mut records, &mut dirty);
-            assert!(dirty.is_empty());
-            assert_eq!(records.len(), 1);
-            assert_eq!(records[0].mask, expected);
-        }
-    }
-}
+mod tests;

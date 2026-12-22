@@ -73,16 +73,10 @@ struct Worker {
 }
 
 impl Worker {
-    /// Send it SIGNAL, through its pidfd when it has one. Gone already is
+    /// Send it SIGNAL (`host::signal_worker`). Gone already is
     /// no error for a forked worker, which its zygote reaps.
     fn signal(&self, signal: i32) -> std::io::Result<()> {
-        let sent = match &self.pidfd {
-            Some(pidfd) if cfg!(target_os = "linux") => crate::host::pidfd_send_signal(pidfd.as_fd(), signal, false),
-            // Darwin's kqueue observes exit only. We own this child and
-            // have not reaped it, so its pid cannot be reused.
-            _ => crate::host::kill(self.pid, signal),
-        };
-        match sent {
+        match crate::host::signal_worker(self.pid, self.pidfd.as_ref().map(AsFd::as_fd), signal) {
             Err(e) if e.raw_os_error() == Some(libc::ESRCH) && self.zygote.is_some() => Ok(()),
             other => other,
         }
@@ -91,9 +85,9 @@ impl Worker {
     /// It ended as EXIT: published as one Died frame.
     fn die(&mut self, exit: Exit) {
         self.status = Some(exit);
-        // All final packets were drained before publishing death. Darwin
-        // datagrams have no EOF and can keep reporting a hangup.
-        if cfg!(target_os = "macos") { self.peer.closed = true; }
+        // All final packets were drained before publishing death. A socket
+        // that never reads its end can keep reporting a hangup.
+        if !crate::host::worker_sockets_end() { self.peer.closed = true; }
         let payload = match exit { Exit::Status(status) => Payload::Status(status), Exit::Unknown => Payload::None };
         self.peer.inbox.push_back(Frame { kind: Kind::Died, generation: 0, payload });
     }
@@ -162,7 +156,7 @@ pub(crate) fn hello(boot: &str) -> String {
 
 /// Why this worker cannot fork now, or None.
 pub(crate) fn fork_refusal() -> Option<String> {
-    if cfg!(target_os = "macos") { return Some("Darwin workers must be spawned".into()); }
+    if !crate::host::forks_possible() { return Some("Darwin workers must be spawned".into()); }
     match crate::host::other_threads() {
         Ok(others) if others.is_empty() => None,
         Ok(others) => Some(format!("Threads {others:?} run beside the zygote's evaluator")),
@@ -584,22 +578,9 @@ impl Vm {
     }
 }
 
-/// Watch the parent even during loadup or a blocked primitive. As with
-/// `PR_SET_PDEATHSIG`, check the parent's identity after arming the watch.
-#[cfg(target_os = "macos")]
-fn watch_parent() -> Result<()> {
-    let parent = crate::host::parent_pid();
-    let watch = crate::host::pidfd_open(parent).ok_or("Cannot watch isolate parent")?;
-    // HOST(pure): starts the worker's own parent monitor thread
-    std::thread::Builder::new().name("isolate-parent".into()).spawn(move || {
-        let _ = crate::subprocess::poll_retrying(&[(watch.as_raw_fd(), libc::POLLIN)], None, || false);
-        let _ = crate::host::kill(crate::host::pid().cast_signed(), libc::SIGTERM);
-    }).map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-/// Arm parent death notification, check the parent, install the worker
-/// signals and take descriptor FD as the control socket.
+/// Bind this worker's end to its parent's (`host::end_with_parent`), install
+/// the worker signals and take descriptor FD as the control socket. PARENT
+/// is the spawner's pid, or None for whichever process is the parent now.
 ///
 /// # Errors
 ///
@@ -608,12 +589,9 @@ pub fn worker_socket(fd: i32, parent: Option<i32>) -> std::result::Result<OwnedF
     // Before any VM: a zygote must hold no thread, and an isolate inherits
     // whatever asks for them.
     crate::gc_mark::forbid_threads();
-    #[cfg(target_os = "macos")]
-    watch_parent()?;
-    #[cfg(target_os = "linux")]
+    let parent = parent.unwrap_or_else(crate::host::parent_pid);
     // HOST(thread): the isolate worker's own startup, before its VM serves
-    crate::host::set_parent_death_signal(libc::SIGTERM).map_err(|e| e.to_string())?;
-    if let Some(parent) = parent && crate::host::parent_pid() != parent {
+    if !crate::host::end_with_parent(parent).map_err(|e| format!("Cannot watch isolate parent: {e}"))? {
         return Err(format!("isolate worker: parent {parent} is gone"));
     }
     // HOST(thread): the isolate worker's own startup, before its VM serves

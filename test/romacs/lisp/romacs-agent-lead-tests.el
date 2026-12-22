@@ -674,7 +674,8 @@ last active at TIME; with UNLOADED, store it alone."
 
 (ert-deftest romacs-agent-lead-root-send-only-suggests-an-answer-to-that-session ()
   (romacs-agent-lead-tests--with
-    (let* ((sender (romacs-agent-get (romacs-agent-tools--caller)))
+    (let* ((romacs-agent-contact nil)
+           (sender (romacs-agent-get (romacs-agent-tools--caller)))
            (target (romacs-agent-lead-tests--child sender (file-name-directory (romacs-agent-dir sender))))
            (target-id (romacs-agent-id target))
            (other "m-aaaaaaaa-0000-4000-8000-000000000001")

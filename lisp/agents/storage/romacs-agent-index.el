@@ -70,7 +70,8 @@ others `settled', `roots', settled or not, `delegated', `active', those at
 work or asking, or `all'.  Of roots, ROWS has those waiting on the user or
 on a worker (`romacs-agent-ui--unloaded-waiting') and the sessions above
 them besides.  WORDS are a filter's, each to be matched
-\(`romacs-agent-board-filter'); the settled, and those WORDS choose, come
+\(`romacs-agent-board-filter'), or a list of the one directory whose
+sessions are asked for; the settled, and those WORDS choose, come
 with what is open under them.  MORE is how many were left out and N how
 many GROUP has, whatever the WORDS.  STALE, when held
 \(`romacs-agent-index-held'), is `reading' while the store is read again

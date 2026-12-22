@@ -2348,6 +2348,7 @@ The value includes abbreviation according to `directory-abbrev-alist'.")
 An entry of `directory-abbrev-alist' renames what the next one matches,
 so only the home directory is looked at, and any entry counts as yes."
   (or directory-abbrev-alist
+      (find-file-name-handler filename 'expand-file-name)
       (null abbreviated-home-dir)
       (string-match-case-matters-p (list abbreviated-home-dir) filename)))
 
@@ -3576,6 +3577,11 @@ extra checks should be done."
   (if buffer-file-name
       (let ((name buffer-file-name)
             (remote-id (file-remote-p buffer-file-name))
+            ;; Expansion is observable by handlers, even when case is immaterial.
+            (case-insensitive-p
+             (if (find-file-name-handler buffer-file-name 'expand-file-name)
+                 (file-name-case-insensitive-p buffer-file-name)
+               (lambda () (file-name-case-insensitive-p buffer-file-name))))
             was-set)
         ;; Remove backup-suffixes from file name.
         (setq name (file-name-sans-versions name))
@@ -3584,9 +3590,7 @@ extra checks should be done."
                    (string-match (regexp-quote remote-id) name))
           (setq name (substring name (match-end 0))))
         (dolist (mode (set-auto-mode--matching-alist-modes
-                       alist name
-                       ;; Asking the file system can wait for the disk.
-                       (lambda () (file-name-case-insensitive-p buffer-file-name))))
+                       alist name case-insensitive-p))
           (if (and dir-local
                    (not (set-auto-mode--dir-local-valid-p mode)))
               (message "Ignoring invalid mode `%S'" mode)
