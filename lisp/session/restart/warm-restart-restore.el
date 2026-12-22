@@ -166,35 +166,16 @@ anywhere else, as a supervisor's rollback copy, is never renamed or deleted."
   (member (file-name-directory (expand-file-name file))
           (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
 
-;; An image from its claim to its end.  Where it is is read from the disk,
-;; never inferred from a name: a quit may land just after the rename.
-(cl-defstruct (warm-restart--image (:constructor warm-restart--image (source)))
-  "A session image under restore, or one that was.
-SOURCE is the name it was asked for by, CLAIM the name this process
-renames it to, nil until then, and CLAIMED non-nil once it did."
-  source claim claimed)
-
-(defun warm-restart--image-file (image)
-  "The file IMAGE is in now; nil once it is settled and gone."
-  (let ((source (warm-restart--image-source image)) (claim (warm-restart--image-claim image)))
-    (seq-find #'file-exists-p (cond ((warm-restart--image-claimed image) (list claim))
-                                    (claim (list source claim))
-                                    (t (list source))))))
-
 (defun warm-restart--claim (image)
   "Claim IMAGE for this process, then remove the pending record naming it;
 the file to restore.  In that order: until the claim is made the record
 leads the next start to the image, and after it the claim is found once
 this process is gone (`romacs-checkpoint-stale').  An IMAGE kept
 elsewhere, or that cannot be claimed, stays where it is, its record too."
-  (let ((source (warm-restart--image-source image)))
-    (when (warm-restart--own-image-p source)
-      (let ((claim (romacs-checkpoint--claim-name source)))
-        (setf (warm-restart--image-claim image) claim)
-        (when (romacs-checkpoint--claim source claim)
-          (setf (warm-restart--image-claimed image) t)
-          (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending source)))))
-    (or (warm-restart--image-file image) source)))
+  (let ((source (romacs-checkpoint--image-source image)))
+    (when (and (warm-restart--own-image-p source) (romacs-checkpoint--claim image))
+      (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending source)))
+    (or (romacs-checkpoint--image-file image) source)))
 
 (defun warm-restart--copies (file)
   "The image and claims that are copies of image FILE, by name and digest:
@@ -233,10 +214,10 @@ package's again: no checkpoint carries it."
                               collect buffer)))
         (unless (romacs-checkpoint--hold unsaved)
           (error "This session's checkpoint does not hold its unsaved text"))
-        (warm-restart--discard-image (warm-restart--image-file image))
+        (warm-restart--discard-image (romacs-checkpoint--image-file image))
         nil)
     ;; Cut short once the image was gone, it had settled.
-    ((error quit) (when-let* ((file (warm-restart--image-file image)))
+    ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))
                     (list :image file :text t :reason (error-message-string err))))))
 
 ;;;; Startup restore
@@ -248,7 +229,7 @@ freezes the session.  The buffers its windows show come first, then its
 windows are laid out, then the rest come back while no key waits, their
 modes waiting for each to be shown (`warm-restart--defer').  Its progress
 is the `restore' stage of `romacs-startup-progress'."
-  (let ((start (float-time)) (image (warm-restart--image file)))
+  (let ((start (float-time)) (image (romacs-checkpoint--image file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
         (pcase-let* ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image)))
@@ -402,7 +383,7 @@ Either way it names each buffer whose unsaved text the image left out."
 
 (defun warm-restart--report (image start state)
   "Finish STATE's restore of IMAGE begun at START; return the report."
-  (let ((report (append (list :file (or (warm-restart--image-file image) (warm-restart--image-source image)))
+  (let ((report (append (list :file (or (romacs-checkpoint--image-file image) (romacs-checkpoint--image-source image)))
                         (if (plist-get state :error) state
                           (condition-case err (warm-restart--finish state)
                             ((error quit) (list :error (error-message-string err))))))))
