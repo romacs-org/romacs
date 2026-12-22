@@ -621,7 +621,7 @@ pub(crate) fn accept(listener: BorrowedFd<'_>) -> io::Result<(OwnedFd, Option<Ad
 }
 
 /// `SO_ERROR` of the socket FD: how its nonblocking connect ended.
-fn socket_error(fd: BorrowedFd<'_>) -> i32 {
+pub(crate) fn socket_error(fd: BorrowedFd<'_>) -> i32 {
     // HOST(take): reads and clears SO_ERROR: a nonblocking connect's outcome, consumed
     match rustix::net::sockopt::socket_error(fd) {
         Ok(Ok(())) => 0,

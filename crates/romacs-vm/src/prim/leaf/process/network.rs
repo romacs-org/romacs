@@ -3,13 +3,13 @@ use super::{Channel, Fault, Leaf, Out, Slot, Value, sp};
 use super::super::job_wait::Parked;
 use crate::host;
 use crate::prim::{Next, Step};
-use crate::quit::{Quit, WaitRecord};
 use crate::subprocess::Address;
 use crate::worker_jobs::{JobTickets, Pool, Stop};
 use std::io;
 // HOST(use-host): Only the address values returned by the host's resolvers.
 use std::net::{IpAddr, SocketAddr};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::time::Duration;
 
 /// What make-network-process listens on or connects to.
 pub(crate) enum Target {
@@ -20,7 +20,7 @@ pub(crate) enum Target {
 }
 
 /// A listening or connected socket, or one still connecting to its peer.
-struct Socket {
+pub(crate) struct Socket {
     fd: OwnedFd,
     remote: Option<Address>,
     /// The peer's other addresses in reverse order, for
@@ -28,7 +28,7 @@ struct Socket {
     connecting: Option<Vec<SocketAddr>>,
 }
 
-enum OpenError {
+pub(crate) enum OpenError {
     Name(String),
     Bind(io::Error),
     Unresolved,
@@ -36,10 +36,15 @@ enum OpenError {
 }
 
 /// What the C library's resolver found, on a worker while the turn that
-/// asked parks: DNS can take as long as its servers' timeouts.
+/// asked parks: DNS can take as long as its servers' timeouts, and a peer
+/// as long to answer.
 pub(crate) enum Resolved {
-    /// `make-network-process`'s addresses, none when it found no such name.
+    /// The addresses for a server or a `:nowait` client, none when it found
+    /// no such name.
     Peers(Vec<SocketAddr>),
+    /// A client's connection, no process's yet: no other turn can see it
+    /// half made, and one nobody wants any more closes.
+    Connected(Result<Socket, OpenError>),
     /// `network-lookup-address-info`'s NAME and its addresses, or why not.
     Hosts(String, Result<Vec<IpAddr>, String>),
     Failed,
@@ -55,6 +60,7 @@ impl Parked for Resolved {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         match self {
             Self::Peers(peers) => cx.network_open(args, |server, _| inet_socket(peers, server)),
+            Self::Connected(socket) => cx.network_open(args, |_, _| socket),
             Self::Hosts(name, found) => Ok(cx.hosts_found(&name, found)),
             Self::Failed => Err(Fault::Error(format!("{}: the resolver failed", Self::WAITING))),
         }
@@ -76,6 +82,32 @@ fn inet_socket(mut addrs: Vec<SocketAddr>, server: bool) -> Result<Socket, OpenE
     Err(last)
 }
 
+/// Connect to the first of ADDRS that answers, until STOP gives up.
+fn connect(addrs: Vec<SocketAddr>, stop: &mut dyn FnMut() -> bool) -> Result<Socket, OpenError> {
+    let mut last = OpenError::Unresolved;
+    for addr in addrs {
+        if stop() { break; }
+        match connect_one(addr, stop) {
+            Ok(fd) => return Ok(Socket { fd, remote: Some(Address::Inet(addr)), connecting: None }),
+            Err(error) => last = OpenError::Failed(error),
+        }
+    }
+    Err(last)
+}
+
+fn connect_one(addr: SocketAddr, stop: &mut dyn FnMut() -> bool) -> io::Result<OwnedFd> {
+    /// How soon a wait for the peer sees that it was given up.
+    const SLICE: Duration = Duration::from_millis(50);
+    let fd = host::connect_nonblocking(addr)?;
+    while sp::poll_retrying(&[(fd.as_raw_fd(), libc::POLLOUT)], Some(SLICE), || false)? == [0] {
+        if stop() { return Err(io::ErrorKind::Interrupted.into()); }
+    }
+    match sp::socket_error(fd.as_fd()) {
+        0 => Ok(fd),
+        errno => Err(io::Error::from_raw_os_error(errno)),
+    }
+}
+
 fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, OpenError> {
     use crate::host::LOCAL_SOCKET_PATH_MAX;
     use std::os::unix::ffi::OsStrExt;
@@ -92,32 +124,25 @@ fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, Ope
     Ok(Socket { fd: fd.map_err(OpenError::Failed)?, remote: Some(Address::Local(path)), connecting: nowait.then(Vec::new) })
 }
 
-const DELETED: &str = "Process deleted while connecting";
-
-/// The wait for PROC's connection woke, SAVED its process and contact.
-fn connect_polled(cx: &mut Leaf<'_>, woke: Value, saved: &[Value]) -> Next {
-    crate::park::woke_events(cx, woke)
-        .map_err(|errno| cx.file_errno("Failed select", &io::Error::from_raw_os_error(errno)))?;
-    cx.connect_wait(saved[0], saved[1])
-}
-
 impl Leaf<'_> {
     /// The network half of make-network-process for a stream socket: listen
     /// on or connect to TARGET. ARGS are PROC, SERVER, NOWAIT and CONTACT.
     /// Returns (LOCAL REMOTE PORT), the addresses as `process-contact`
     /// holds them and the port a server got, or (failed . ERROR) for a
     /// :nowait connection that failed at once, ERROR the file error's data
-    /// (GNU's status); signals GNU's file-error with CONTACT. The turn
-    /// parks while a name resolves and, without NOWAIT, while it connects.
+    /// (GNU's status); signals GNU's file-error with CONTACT when it cannot
+    /// connect. The turn parks while a name resolves and, without NOWAIT,
+    /// while it connects.
     pub(crate) fn process_network(&mut self, target: Target, args: [Value; 4]) -> Next {
         match target {
             Target::Local(path) => self.network_open(&args, |server, nowait| local_socket(path, server, nowait)),
             Target::Inet { host, port, family } => {
-                let numeric = host.parse::<IpAddr>().is_ok();
-                self.resolve(host, numeric, &args, move |host| {
+                let connects = args[1] == Value::NIL && args[2] == Value::NIL;
+                let quick = !connects && host.parse::<IpAddr>().is_ok();
+                self.resolve(host, quick, &args, move |host, stop| {
                     let mut peers = host::resolve(host, port).unwrap_or_default();
                     if let Some(v6) = family { peers.retain(|a| a.is_ipv6() == v6); }
-                    Resolved::Peers(peers)
+                    if connects { Resolved::Connected(connect(peers, stop)) } else { Resolved::Peers(peers) }
                 })
             }
         }
@@ -125,27 +150,31 @@ impl Leaf<'_> {
 
     /// `network-lookup-address-info` of NAME, numeric only with NUMERIC.
     pub(crate) fn lookup_hosts(&mut self, name: String, family: i32, numeric: bool) -> Next {
-        self.resolve(name, numeric, &[], move |name| Resolved::Hosts(name.to_owned(), host::lookup_addresses(name, family, numeric)))
+        self.resolve(name, numeric, &[], move |name, _| Resolved::Hosts(name.to_owned(), host::lookup_addresses(name, family, numeric)))
     }
 
     /// LOOKUP's answer for NAME finished with ARGS. It runs in place where
-    /// it asks no server (NUMERIC), where a build's recorder has to see it,
-    /// and in an isolate worker, which must hold no thread.
-    fn resolve(&mut self, name: String, numeric: bool, args: &[Value],
-               lookup: impl FnOnce(&str) -> Resolved + Send + 'static) -> Next {
-        // A lookup given up holds its thread until the resolver returns.
+    /// it waits for no other host (QUICK), where a build's recorder has to
+    /// see it, and in an isolate worker, which must hold no thread.
+    fn resolve(&mut self, name: String, quick: bool, args: &[Value],
+               lookup: impl FnOnce(&str, &mut dyn FnMut() -> bool) -> Resolved + Send + 'static) -> Next {
+        // A lookup given up holds its thread until the resolver returns, and
+        // a connection holds one until its peer answers.
         static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
-        if numeric || self.vm.isolate_has_parent() || host::mode() != host::Mode::Off {
-            return lookup(&name).finish(self, args);
+        if quick || self.vm.isolate_has_parent() || host::mode() != host::Mode::Off {
+            let mut quit = None;
+            let found = lookup(&name, &mut || {
+                if quit.is_none() { quit = self.vm.worker_quit().or_else(|| self.job_look().err()); }
+                quit.is_some()
+            });
+            return match quit { Some(quit) => Err(quit), None => found.finish(self, args) };
         }
         let work = move |stop: Stop<'_>| {
             #[cfg(test)]
             tests::hold(&name, stop);
-            #[cfg(not(test))]
-            let _ = stop;
-            lookup(&name)
+            lookup(&name, &mut || stop())
         };
-        self.file_job(POOL.get_or_init(|| Pool::new("resolver", 4)).as_ref(), work, || Resolved::Failed, args)
+        self.file_job(POOL.get_or_init(|| Pool::new("resolver", 8)).as_ref(), work, || Resolved::Failed, args)
     }
 
     fn hosts_found(&mut self, name: &str, found: Result<Vec<IpAddr>, String>) -> Step {
@@ -167,19 +196,17 @@ impl Leaf<'_> {
     fn network_open(&mut self, args: &[Value], open: impl FnOnce(bool, bool) -> Result<Socket, OpenError>) -> Next {
         let &[proc, server, nowait, contact] = args else { unreachable!("process_network's arguments") };
         let (server, nowait) = (server != Value::NIL, nowait != Value::NIL);
-        // A turn that ran while the name resolved can have deleted it.
-        if self.process(proc)?.get(Slot::Status) != self.intern("run") { return Err(Fault::Error(DELETED.into())); }
+        // A turn that ran during the wait can have deleted it.
+        if self.process(proc)?.get(Slot::Status) != self.intern("run") { return Err(Fault::Error("Process deleted while connecting".into())); }
         let Socket { fd, remote, connecting } = match open(server, nowait) {
             Ok(socket) => socket,
             Err(error) => return self.network_failed(error, server, nowait, contact).map(Step::Done),
         };
         let (mut channel, local) = Channel::socket(fd).map_err(|e| self.file_errno("Setting socket", &e))?;
         let filter = self.process(proc)?.get(Slot::Filter);
-        let waits = connecting.is_some() && !nowait;
         channel.reading = server || (filter != Value::TRUE && !nowait);
         channel.connecting = connecting;
         self.attach_channel(proc, channel);
-        if waits { return self.connect_wait(proc, contact); }
         let port = match local { Some(Address::Inet(addr)) => Value::expect_fixnum(addr.port()), _ => Value::NIL };
         let local = self.address_lisp(local);
         let remote = self.address_lisp(remote);
@@ -206,34 +233,6 @@ impl Leaf<'_> {
                 }
                 fault => Err(fault),
             },
-        }
-    }
-
-    /// Park until PROC's connection ends, retrying at its other addresses:
-    /// `process_network`'s answer, or its error with CONTACT. The parked
-    /// turn reserves the channel, so no peer's wait takes the connection's
-    /// end; a quit leaves PROC to its caller, which removes it.
-    fn connect_wait(&mut self, proc: Value, contact: Value) -> Next {
-        loop {
-            if let Some(quit) = self.vm.worker_quit() { return Err(quit); }
-            let active = self.job_look()?;
-            let Some(fd) = self.process_read_fd(proc) else {
-                return Err(Fault::Error(DELETED.into()));
-            };
-            let fds = vec![(fd, libc::POLLOUT)];
-            let ended = sp::poll_now(&fds).map_err(|e| self.file_errno("Failed select", &e))?;
-            if ended == [0] {
-                let quit = if active { Quit::Due } else { Quit::Never };
-                let wait = WaitRecord::child(fds, None, quit, active).at("connect").selecting(Some(fd), true);
-                return Ok(Step::Park { wait: Box::new(wait), then: connect_polled, saved: self.step_vec(&[proc, contact]) });
-            }
-            let Some((errno, remote, local)) = self.channel_mut(proc).and_then(Channel::connect_poll) else { continue };
-            if errno != 0 {
-                return Err(self.file_errno_data("make client process failed", &io::Error::from_raw_os_error(errno), contact));
-            }
-            let local = self.address_lisp(local);
-            let remote = self.address_lisp(remote);
-            return Ok(Step::Done(self.list(&[local, remote, Value::NIL])));
         }
     }
 
@@ -363,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_name_parks_its_turn_and_keeps_gnu_s_error() {
+    fn a_slow_name_parks_its_turn_and_keeps_its_error() {
         let dir = tempfile::TempDir::new().unwrap();
         let name = dir.path().join("name");
         let host = name.to_str().unwrap();
@@ -413,22 +412,85 @@ mod tests {
         }
     }
 
+    /// LISTENER answers: its queue leaves room for the client's retry.
+    #[cfg(target_os = "linux")]
+    fn answer(listener: &std::net::TcpListener, queued: Vec<std::os::fd::OwnedFd>) {
+        drop(queued);
+        listener.set_nonblocking(true).unwrap();
+        while listener.accept().is_ok() {}
+    }
+
+    #[cfg(target_os = "linux")]
+    fn client(port: u16) -> String {
+        format!("(process-contact (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port} :noquery t) :remote)")
+    }
+
     // Linux's: macOS's accept queue never fills, so the connect never waits.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_slow_connect_parks_its_turn_until_the_peer_answers_or_a_quit() {
-        let (listener, mut queued, port) = saturated();
+        let (listener, queued, port) = saturated();
         let mut vm = vm();
-        let form = format!("(process-contact (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port} :noquery t) :remote)");
-        parked(&mut vm, &form);
+        parked(&mut vm, &client(port));
         assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
         assert_eq!(text(&mut vm, "(list r (process-list))"), "((quit) nil)");
-        let step = parked(&mut vm, &form);
-        // The unanswered one and the queue leave room for the client's retry.
-        queued.clear();
-        listener.set_nonblocking(true).unwrap();
-        while listener.accept().is_ok() {}
+        let step = parked(&mut vm, &client(port));
+        answer(&listener, queued);
         resumed(&mut vm, step);
         assert_eq!(text(&mut vm, "(list r (process-status \"c\"))"), format!("([127 0 0 1 {port}] open)"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_peer_waiting_for_the_process_leaves_its_connection_to_the_creator() {
+        let (listener, queued, port) = saturated();
+        let mut vm = vm();
+        let step = parked(&mut vm, &client(port));
+        let wait = "(setq peer (condition-case nil (accept-process-output (get-process \"c\") 60) (quit 'quit)))";
+        let peer = vm.run_turn(TurnId(2), wait).unwrap();
+        let (Step::Waiting(Wait::Poll { fds, .. }), Step::Waiting(Wait::Poll { fds: peers, .. })) = (&step, &peer) else {
+            panic!("a wait blocked the VM: {step:?} {peer:?}")
+        };
+        answer(&listener, queued);
+        assert_ne!(sp::poll(fds, Some(BOUND)).unwrap(), [0], "the connect never ended");
+        // The peer goes first, with whatever the connection's end woke of it.
+        let woke = sp::poll_now(peers).unwrap();
+        assert!(matches!(vm.resume_turn(TurnId(2), Woke::Polled(woke)).unwrap(), Step::Waiting(Wait::Poll { .. })));
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (process-status \"c\"))"), format!("([127 0 0 1 {port}] open)"));
+        assert_eq!(vm.resume_turn(TurnId(2), Woke::Quit).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "peer"), "quit");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_connect_outlives_its_deleted_process_apart_from_a_new_listener() {
+        let (listener, queued, port) = saturated();
+        let mut vm = vm();
+        let step = parked(&mut vm, &client(port));
+        text(&mut vm, "(delete-process \"c\")");
+        text(&mut vm, "(make-network-process :name \"s\" :server t :host \"127.0.0.1\" :service t :noquery t)");
+        answer(&listener, queued);
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (mapcar #'process-name (process-list)) (process-status \"s\"))"),
+                   r#"((error "Process deleted while connecting") ("s") listen)"#);
+    }
+
+    #[test]
+    fn four_slow_hosts_leave_threads_for_another() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let slow = dir.path().join("never");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut vm = vm();
+        for id in 2..6 {
+            let step = vm.run_turn(TurnId(id), &format!("(network-lookup-address-info {:?})", slow.to_str().unwrap())).unwrap();
+            assert!(matches!(step, Step::Waiting(Wait::Poll { .. })));
+        }
+        let began = Instant::now();
+        let step = vm.run_turn(TurnId(1), &format!("(setq r (process-status (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port})))")).unwrap();
+        resumed(&mut vm, step);
+        assert!(began.elapsed() < BOUND / 2, "it waited for a slow host's thread");
+        assert_eq!(text(&mut vm, "r"), "open");
     }
 }
