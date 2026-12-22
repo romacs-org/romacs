@@ -82,6 +82,7 @@ impl Vm {
             agent_logs: prim::AgentLogs::default(),
             directory_jobs: crate::worker_jobs::JobTickets::default(),
             temp_file_jobs: crate::worker_jobs::JobTickets::default(),
+            agent_draft_jobs: crate::worker_jobs::JobTickets::default(),
             scan_ids: crate::syntax_index::ScanIds::default(),
             variable_redirects: Vec::new(),
             forwarded: forwarded::Forwarded::default(),

@@ -32,10 +32,8 @@ pub(crate) struct AgentLogs {
     romacs_indices: RomacsIndexCache,
 }
 
-/// What the one worker for sessions' files leaves: a scan's answer, or
-/// whether a draft was kept (`agent_draft.rs`).
+/// A rows scan's answer, as its worker leaves it.
 pub(crate) enum Scanned {
-    Kept(std::io::Result<bool>),
     Since(std::io::Result<(Vec<String>, SincePlace)>),
     Candidates(std::io::Result<rows::CandidatesResult>),
     All(std::io::Result<Vec<SessionRow>>),
@@ -52,8 +50,6 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         let failed = |e: std::io::Error| Fault::Error(format!("Agent rows: {e}"));
         match self {
-            Scanned::Kept(kept) => kept.map(Value::from_bool)
-                .map_err(|e| Fault::Error(format!("Agent draft: {e}"))),
             Scanned::Requested(rows) => cx.agent_requested_value(&rows.map_err(failed)?, args[0]),
             Scanned::All(rows) => cx.agent_rows_list(&rows.map_err(failed)?),
             Scanned::Since(since) => cx.agent_rows_since_value(since.map_err(failed)?),
@@ -62,7 +58,7 @@ impl super::job_wait::Parked for Scanned {
     }
 }
 
-/// One worker for all row scans and drafts, the drafts so written in order. The service coalesces its timer requests.
+/// One worker for all row scans. The service coalesces its timer requests.
 fn scans() -> Option<&'static crate::worker_jobs::Pool> {
     static POOL: std::sync::OnceLock<Option<crate::worker_jobs::Pool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-rows", 1)).as_ref()
@@ -77,7 +73,7 @@ fn fault(error: &Error) -> Fault {
 }
 
 /// Reading harness logs is an effect a world build does not perform.
-pub(super) fn gated() -> Result<()> {
+fn gated() -> Result<()> {
     crate::host::agent_log_gate().map_err(|error| Fault::Error(format!("Agent log: {error}")))
 }
 
@@ -289,7 +285,7 @@ impl Leaf<'_> {
 
     /// Hand off the scan, except in an isolate where no thread is available.
     /// Never fall back to a blocking scan on the editor after a pool error.
-    pub(super) fn agent_rows_scan(&mut self, args: &[Value], scan: impl FnOnce(crate::worker_jobs::Stop<'_>) -> Scanned + Send + 'static) -> Next {
+    fn agent_rows_scan(&mut self, args: &[Value], scan: impl FnOnce(crate::worker_jobs::Stop<'_>) -> Scanned + Send + 'static) -> Next {
         if self.vm.isolate_has_parent() {
             return super::job_wait::Parked::finish(scan(&|| false), self, args);
         }
