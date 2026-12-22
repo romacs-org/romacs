@@ -175,6 +175,12 @@ fn is_blocking_request(op: &Request) -> bool {
 }
 
 fn dispatch_request(ctx: Arc<SessionCtx>, id: u64, op: Request) {
+    let op = match op {
+        Request::ProcInput { proc_id, data, eof } if !is_persistent_id(proc_id) => {
+            return ctx.procs.send_input(id, proc_id, data, eof);
+        }
+        other => other,
+    };
     let cancelled = Arc::new(AtomicBool::new(false));
     if is_blocking_request(&op) {
         lock(&ctx.in_flight).insert(id, Arc::clone(&cancelled));
@@ -202,17 +208,18 @@ fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Resp
         Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr } => {
             ctx.procs.spawn_async(&program, &args, &cwd, &env, pty, separate_stderr)
         }
-        Request::ProcInput { proc_id, .. }
-        | Request::ProcResize { proc_id, .. }
-        | Request::ProcSignal { proc_id, .. }
-            if is_persistent_id(proc_id) =>
-        {
+        Request::ProcResize { proc_id, .. } | Request::ProcSignal { proc_id, .. } if is_persistent_id(proc_id) => {
             handle_pty_request(ctx, op)
         }
-        Request::ProcInput { proc_id, data, eof } => ctx.procs.send_input(proc_id, &data, eof),
         Request::ProcResize { proc_id, cols, rows } => ctx.procs.resize(proc_id, cols, rows),
-        Request::ProcSignal { proc_id, signal } => ctx.procs.signal(proc_id, signal),
-        Request::PtyOpen { .. }
+        Request::ProcSignal { proc_id, signal } => Ok(ctx.procs.signal(proc_id, signal)),
+        Request::ProcAck { proc_id, bytes } => {
+            ctx.procs.acknowledge(proc_id, bytes);
+            Ok(Response::Ok)
+        }
+        // Dispatch sends every other process its own input.
+        Request::ProcInput { .. }
+        | Request::PtyOpen { .. }
         | Request::PtyList
         | Request::PtyAttach { .. }
         | Request::PtyDetach { .. }
@@ -247,20 +254,19 @@ fn handle_pty_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcErro
     }
 }
 
-fn watch_parent_for_cache(ctx: &SessionCtx, path: &Path) {
-    let Some(ref w) = ctx.watcher else { return };
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        w.watch_dir_for_cache(parent);
-    }
+/// Watch the directory naming PATH, and say whether one now does.
+fn watch_parent_for_cache(ctx: &SessionCtx, path: &Path) -> bool {
+    ctx.watcher
+        .as_ref()
+        .zip(path.parent().filter(|parent| !parent.as_os_str().is_empty()))
+        .is_some_and(|(watcher, parent)| watcher.watch_dir_for_cache(parent))
 }
 
 fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError> {
     match op {
         Request::Stat { path, follow_links } => {
-            watch_parent_for_cache(ctx, Path::new(&path));
-            fs::stat_path(Path::new(&path), follow_links).map(Response::Stat)
+            let watched = watch_parent_for_cache(ctx, Path::new(&path));
+            fs::stat_path(Path::new(&path), follow_links).map(|attr| Response::Stat { attr, watched })
         }
         Request::Access { path, mode } => Ok(Response::Bool(fs::access_path(Path::new(&path), mode))),
         Request::Truename { path } => Ok(Response::Text(fs::truename(Path::new(&path)))),
@@ -268,13 +274,13 @@ fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError
             std::fs::read_link(&path).ok().map(|p| p.to_string_lossy().into_owned()),
         )),
         Request::OpenProbe { path, find_vc } => {
-            watch_parent_for_cache(ctx, Path::new(&path));
-            fs::open_probe(Path::new(&path), find_vc).map(Response::OpenProbe)
+            let watched = watch_parent_for_cache(ctx, Path::new(&path));
+            fs::open_probe(Path::new(&path), find_vc).map(|probe| Response::OpenProbe { probe, watched })
         }
         Request::ReadDir { path, with_attrs, watch } => handle_read_dir(ctx, &path, with_attrs, watch),
         Request::ReadFile { path, offset, max_bytes, if_hash_differs } => {
-            watch_parent_for_cache(ctx, Path::new(&path));
-            fs::read_file(Path::new(&path), offset, max_bytes, if_hash_differs.as_deref())
+            let watched = watch_parent_for_cache(ctx, Path::new(&path));
+            fs::read_file(Path::new(&path), offset, max_bytes, if_hash_differs.as_deref(), watched)
         }
         Request::StatVfs { path } => fs::statvfs(Path::new(&path)),
         Request::ResolveExecPath { extra_paths } => Ok(Response::TextList(fs::resolve_exec_path(&extra_paths))),

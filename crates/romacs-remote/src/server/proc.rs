@@ -9,20 +9,67 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Sender, unbounded};
 use romacs_keeper::spawn::{self, End, Pidfd, Spec, Status};
-use romacs_remote_proto::msg::{ErrorCode, Event, ExecResult, Frame, Response, RpcError};
+use romacs_remote_proto::msg::{ErrorCode, Event, ExecResult, Frame, PROC_WINDOW, Response, RpcError};
 use rustix::termios::{Winsize, tcsetwinsize};
+
+use crate::lock;
 
 struct ManagedProc {
     pid: i32,
     pidfd: Pidfd,
-    stdin: Option<File>,
     pty_master: Option<OwnedFd>,
-    is_pty: bool,
+    input: Sender<Input>,
+    window: Arc<Window>,
+}
+
+/// One `ProcInput`, and the call to answer once the process took it.
+struct Input {
+    id: u64,
+    data: Vec<u8>,
+    eof: bool,
+}
+
+/// How much of a process's output the client has yet to acknowledge. Its
+/// pumps stop reading at `PROC_WINDOW`, so neither the session's queue nor
+/// the client's grows past that, and the process waits on its own pipe.
+struct Window {
+    owed: Mutex<Option<usize>>,
+    changed: Condvar,
+}
+
+impl Window {
+    fn new() -> Self {
+        Self { owed: Mutex::new(Some(0)), changed: Condvar::new() }
+    }
+
+    /// Wait for room. False once the session ended.
+    fn wait(&self) -> bool {
+        let full = |owed: &mut Option<usize>| owed.is_some_and(|bytes| bytes >= PROC_WINDOW);
+        self.changed.wait_while(lock(&self.owed), full).unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
+    fn sent(&self, bytes: usize) {
+        if let Some(owed) = lock(&self.owed).as_mut() {
+            *owed += bytes;
+        }
+    }
+
+    fn acknowledged(&self, bytes: u64) {
+        if let Some(owed) = lock(&self.owed).as_mut() {
+            *owed = owed.saturating_sub(usize::try_from(bytes).unwrap_or(usize::MAX));
+        }
+        self.changed.notify_all();
+    }
+
+    fn close(&self) {
+        *lock(&self.owed) = None;
+        self.changed.notify_all();
+    }
 }
 
 pub struct ProcManager {
@@ -49,53 +96,39 @@ impl ProcManager {
         let mut child = spawn::spawn(&spec).map_err(|e| RpcError::from_io(&e))?;
         let proc_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let pid = child.pid;
-        let is_pty = pty.is_some();
 
-        let (stdin_file, pty_master, readers) = split_child_fds(&mut child.fds, is_pty, separate_stderr)?;
+        let (stdin, pty_master, readers) = split_child_fds(&mut child.fds, pty.is_some(), separate_stderr)?;
         let tty_name = pty_master.as_ref().and_then(pts_name);
+        let window = Arc::new(Window::new());
+        let input = spawn_input_writer(proc_id, stdin, pty.is_some(), self.tx.clone());
+        let managed = ManagedProc { pid, pidfd: child.pidfd, pty_master, input, window: Arc::clone(&window) };
+        lock(&self.procs).insert(proc_id, managed);
 
-        let managed = ManagedProc {
-            pid,
-            pidfd: child.pidfd,
-            stdin: stdin_file,
-            pty_master,
-            is_pty,
-        };
-        self.procs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(proc_id, managed);
-
-        spawn_io_pumps(proc_id, readers, Arc::clone(&self.procs), self.tx.clone());
+        spawn_io_pumps(proc_id, readers, &window, Arc::clone(&self.procs), self.tx.clone());
         Ok(Response::ProcSpawned { proc_id, pid: pid.cast_unsigned(), tty_name })
     }
 
-    pub fn send_input(&self, proc_id: u64, data: &[u8], eof: bool) -> Result<Response, RpcError> {
-        let mut guard = self.procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(proc_entry) = guard.get_mut(&proc_id) else {
-            return Err(RpcError::new(ErrorCode::NotFound, format!("Unknown remote process {proc_id}")));
-        };
-        if !data.is_empty() {
-            if let Some(ref mut writer) = proc_entry.stdin {
-                writer.write_all(data).map_err(|e| RpcError::from_io(&e))?;
-                let _ = writer.flush();
-            } else {
-                return Err(RpcError::new(ErrorCode::Io, "Process stdin already closed"));
-            }
+    /// Queue DATA, then end of file if EOF, for the process, whose own writer
+    /// answers call ID. The client leaves few unanswered, so the queue stays
+    /// short, and a process that reads nothing holds up nobody else.
+    pub fn send_input(&self, id: u64, proc_id: u64, data: Vec<u8>, eof: bool) {
+        let input = lock(&self.procs).get(&proc_id).map(|proc_entry| proc_entry.input.clone());
+        let queued = input.is_some_and(|input| input.send(Input { id, data, eof }).is_ok());
+        if !queued {
+            let error = RpcError::new(ErrorCode::NotFound, format!("Remote process {proc_id} takes no input"));
+            let _ = self.tx.send(Frame::Response { id, res: Response::Error(error) });
         }
-        if eof && !proc_entry.is_pty {
-            proc_entry.stdin = None;
-        } else if eof && proc_entry.is_pty
-            && let Some(ref mut writer) = proc_entry.stdin
-        {
-            let _ = writer.write_all(&[0x04]);
-            let _ = writer.flush();
+    }
+
+    /// The client has room for BYTES more of the process's output.
+    pub fn acknowledge(&self, proc_id: u64, bytes: u64) {
+        if let Some(proc_entry) = lock(&self.procs).get(&proc_id) {
+            proc_entry.window.acknowledged(bytes);
         }
-        Ok(Response::Ok)
     }
 
     pub fn resize(&self, proc_id: u64, cols: u16, rows: u16) -> Result<Response, RpcError> {
-        let guard = self.procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.procs);
         let Some(proc_entry) = guard.get(&proc_id) else {
             return Err(RpcError::new(ErrorCode::NotFound, format!("Unknown remote process {proc_id}")));
         };
@@ -106,21 +139,44 @@ impl ProcManager {
         Ok(Response::Ok)
     }
 
-    pub fn signal(&self, proc_id: u64, sig: i32) -> Result<Response, RpcError> {
-        let guard = self.procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(proc_entry) = guard.get(&proc_id) else {
-            return Ok(Response::Ok);
-        };
-        let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), sig);
-        Ok(Response::Ok)
+    pub fn signal(&self, proc_id: u64, sig: i32) -> Response {
+        if let Some(proc_entry) = lock(&self.procs).get(&proc_id) {
+            let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), sig);
+        }
+        Response::Ok
     }
 
+    /// The session ended: stop every process, and the pumps that would wait
+    /// for its client.
     pub fn kill_all(&self) {
-        let guard = self.procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for proc_entry in guard.values() {
+        for proc_entry in lock(&self.procs).values() {
+            proc_entry.window.close();
             let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), 15);
         }
     }
+}
+
+/// Write what is queued for process `PROC_ID` to STDIN on a thread of its own,
+/// until end of file, a failed write, or the process is forgotten. A PTY
+/// gets its end-of-file character and stays open.
+fn spawn_input_writer(proc_id: u64, mut stdin: File, is_pty: bool, tx: Sender<Frame>) -> Sender<Input> {
+    let (input, queue) = unbounded::<Input>();
+    // Without the thread the queue has no reader, and input is refused.
+    let _ = thread::Builder::new().name(format!("romacs-rpin-{proc_id}")).spawn(move || {
+        for Input { id, mut data, eof } in queue {
+            if eof && is_pty {
+                data.push(0x04);
+            }
+            let written = stdin.write_all(&data);
+            let more = written.is_ok() && (is_pty || !eof);
+            let res = written.map_or_else(|e| Response::Error(RpcError::from_io(&e)), |()| Response::Ok);
+            let _ = tx.send(Frame::Response { id, res });
+            if !more {
+                break;
+            }
+        }
+    });
+    input
 }
 
 /// A session-leading child on a fresh PTY: its pid, pidfd and master.
@@ -171,7 +227,7 @@ fn child_spec(
 }
 
 type ReaderStream = (File, bool);
-type SplitFds = (Option<File>, Option<OwnedFd>, Vec<ReaderStream>);
+type SplitFds = (File, Option<OwnedFd>, Vec<ReaderStream>);
 
 fn split_child_fds(
     fds: &mut Vec<OwnedFd>,
@@ -182,7 +238,7 @@ fn split_child_fds(
         let master = fds.pop().ok_or_else(|| RpcError::new(ErrorCode::Io, "Missing PTY master fd"))?;
         let reader_fd = master.try_clone().map_err(|e| RpcError::from_io(&e))?;
         let writer_fd = master.try_clone().map_err(|e| RpcError::from_io(&e))?;
-        return Ok((Some(File::from(writer_fd)), Some(master), vec![(File::from(reader_fd), false)]));
+        return Ok((File::from(writer_fd), Some(master), vec![(File::from(reader_fd), false)]));
     }
     let mut drain = fds.drain(..);
     let stdin_fd = drain.next().ok_or_else(|| RpcError::new(ErrorCode::Io, "Missing stdin fd"))?;
@@ -192,39 +248,39 @@ fn split_child_fds(
     if let Some(err_fd) = stderr_fd {
         readers.push((File::from(err_fd), separate_stderr));
     }
-    Ok((Some(File::from(stdin_fd)), None, readers))
+    Ok((File::from(stdin_fd), None, readers))
+}
+
+/// Send what FILE yields as process `PROC_ID`'s output, as fast as WINDOW lets.
+fn pump(proc_id: u64, mut file: File, stderr: bool, window: &Window, tx: &Sender<Frame>) {
+    let mut buf = [0u8; 16_384];
+    while window.wait() {
+        let n = match file.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        window.sent(n);
+        let output = Event::ProcOutput { proc_id, stderr, data: buf[..n].to_vec() };
+        if tx.send(Frame::Event(output)).is_err() {
+            break;
+        }
+    }
 }
 
 fn spawn_io_pumps(
     proc_id: u64,
     readers: Vec<ReaderStream>,
+    window: &Arc<Window>,
     procs: Arc<Mutex<HashMap<u64, ManagedProc>>>,
     tx: Sender<Frame>,
 ) {
     let handles: Vec<_> = readers
         .into_iter()
-        .map(|(mut file, is_stderr)| {
-            let tx_c = tx.clone();
+        .map(|(file, is_stderr)| {
+            let (window, tx) = (Arc::clone(window), tx.clone());
             thread::Builder::new()
                 .name(format!("romacs-rproc-{proc_id}"))
-                .spawn(move || {
-                    let mut buf = [0u8; 16_384];
-                    loop {
-                        match file.read(&mut buf) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => {
-                                let ev = Event::ProcOutput {
-                                    proc_id,
-                                    stderr: is_stderr,
-                                    data: buf[..n].to_vec(),
-                                };
-                                if tx_c.send(Frame::Event(ev)).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                })
+                .spawn(move || pump(proc_id, file, is_stderr, &window, &tx))
                 .ok()
         })
         .collect();

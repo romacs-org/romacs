@@ -1,12 +1,13 @@
-# Zero-dependency Python 3 fallback remote agent speaking RMTR v1 (Codec::Json).
-import base64, errno, fcntl, grp, hashlib, json, os, platform, pty, pwd
+# Zero-dependency Python 3 fallback remote agent speaking RMTR v2 (Codec::Json).
+import base64, errno, fcntl, grp, hashlib, json, os, platform, pty, pwd, queue
 import shutil, signal, socket, stat, struct, subprocess, sys, termios, threading, time, zlib
 
 MAGIC = b"RMTR"
-PROTO_VER = 1
+PROTO_VER = 2
 CODEC_JSON = 1
 FLAG_DEFLATE = 1
 MAX_FRAME = 16 * 1024 * 1024
+PROC_WINDOW = 1024 * 1024
 COMPRESS_THRESH = 65536
 VC_MARKERS = ((".git", "Git"), (".hg", "Hg"), (".svn", "SVN"), (".bzr", "Bzr"))
 
@@ -210,6 +211,7 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
             "mtime_nsec": int(st.st_mtime_ns % 1_000_000_000),
             "sha256": base64.b64encode(digest).decode("ascii"),
             "unchanged": unchanged,
+            "watched": False,
         }
     }
 
@@ -307,6 +309,64 @@ def _handle_exec(p, cancel_ev):
     }
 
 
+class _Window:
+    """How much of a process's output the client has yet to acknowledge."""
+
+    def __init__(self):
+        self._owed = 0
+        self._changed = threading.Condition()
+
+    def wait(self):
+        with self._changed:
+            self._changed.wait_for(lambda: self._owed < PROC_WINDOW)
+
+    def add(self, count):
+        with self._changed:
+            self._owed = max(0, self._owed + count)
+            self._changed.notify_all()
+
+
+def _write_input(out, entry):
+    """Write a process's queued input, answering each call once it is taken."""
+    master, stdin = entry["master"], entry["proc"].stdin
+    while True:
+        item = entry["input"].get()
+        if item is None:
+            # The process ended. Nothing else writes here, so the number of a
+            # closed descriptor cannot come to mean another.
+            try:
+                stdin.close() if master is None else os.close(master)
+            except OSError:
+                pass
+            return
+        rid, data, eof = item
+        try:
+            if master is None:
+                stdin.write(data)
+                stdin.flush()
+                if eof:
+                    stdin.close()
+            else:
+                data += b"\x04" if eof else b""
+                while data:
+                    data = data[os.write(master, data):]
+            res = "Ok"
+        except ValueError:
+            res = _error("Io", "Process stdin already closed")
+        except OSError as e:
+            res = _err_from_os(e)
+        _send_frame(out, {"Response": {"id": rid, "res": res}})
+
+
+def _queue_input(out, rid, p):
+    with _procs_lock:
+        entry = _procs.get(p["proc_id"])
+        if entry:
+            entry["input"].put((rid, base64.b64decode(p["data"]), p["eof"]))
+            return
+    _send_frame(out, {"Response": {"id": rid, "res": _error("NotFound", "Unknown remote process")}})
+
+
 def _handle_proc_spawn(out, p):
     global _next_proc_id
     env = os.environ.copy()
@@ -350,14 +410,19 @@ def _handle_proc_spawn(out, p):
     with _procs_lock:
         pid_id = _next_proc_id
         _next_proc_id += 1
-        _procs[pid_id] = {"proc": proc, "master": master_fd}
+        entry = {"proc": proc, "master": master_fd, "input": queue.Queue(), "window": _Window()}
+        _procs[pid_id] = entry
+    window = entry["window"]
+    threading.Thread(target=_write_input, args=(out, entry), daemon=True).start()
 
     def _pump_fd(fd, is_err):
         try:
             while True:
+                window.wait()
                 data = os.read(fd, 16384)
                 if not data:
                     break
+                window.add(len(data))
                 _send_frame(out, {"Event": {"ProcOutput": {"proc_id": pid_id, "stderr": is_err, "data": base64.b64encode(data).decode("ascii")}}})
         except OSError:
             pass
@@ -382,12 +447,8 @@ def _handle_proc_spawn(out, p):
             t.join()
         rc = proc.wait()
         with _procs_lock:
-            entry = _procs.pop(pid_id, None)
-        if entry and entry["master"] is not None:
-            try:
-                os.close(entry["master"])
-            except OSError:
-                pass
+            del _procs[pid_id]
+            entry["input"].put(None)
         _send_frame(out, {"Event": {"ProcExit": {"proc_id": pid_id, "exit_code": rc if rc >= 0 else None, "signal": -rc if rc < 0 else None}}})
 
     threading.Thread(target=_reaper, daemon=True).start()
@@ -457,7 +518,7 @@ def _dispatch(out, op, cancel_ev):
                 "capabilities": 1 | 8 | 16, "daemon_epoch": 1, "backend": "python3-fallback",
             }}
         if kind == "Stat":
-            return {"Stat": _stat_attr(p["path"], p["follow_links"])}
+            return {"Stat": {"attr": _stat_attr(p["path"], p["follow_links"]), "watched": False}}
         if kind == "Access":
             m = p["mode"]
             flags = os.F_OK | (os.R_OK if m & 4 else 0) | (os.W_OK if m & 2 else 0) | (os.X_OK if m & 1 else 0)
@@ -476,7 +537,8 @@ def _dispatch(out, op, cancel_ev):
             readable = os.access(path, os.R_OK)
             writable = os.access(path, os.W_OK) if attr is not None else os.access(os.path.dirname(path) or "/", os.W_OK)
             vc_root, vc_kind = _find_vc(canon) if p["find_vc"] else (None, None)
-            return {"OpenProbe": {"attr": attr, "truename": canon, "readable": readable, "writable": writable, "vc_root": vc_root, "vc_kind": vc_kind}}
+            probe = {"attr": attr, "truename": canon, "readable": readable, "writable": writable, "vc_root": vc_root, "vc_kind": vc_kind}
+            return {"OpenProbe": {"probe": probe, "watched": False}}
         if kind == "ReadDir":
             return _handle_read_dir(p["path"], p["with_attrs"])
         if kind == "ReadFile":
@@ -541,21 +603,11 @@ def _dispatch(out, op, cancel_ev):
             return _handle_exec(p, cancel_ev)
         if kind == "ProcSpawn":
             return _handle_proc_spawn(out, p)
-        if kind == "ProcInput":
+        if kind == "ProcAck":
             with _procs_lock:
                 entry = _procs.get(p["proc_id"])
-            if not entry:
-                return _error("NotFound", "Unknown remote process")
-            data = base64.b64decode(p["data"])
-            if entry["master"] is not None:
-                if data: os.write(entry["master"], data)
-                if p["eof"]: os.write(entry["master"], b"\x04")
-            elif entry["proc"].stdin:
-                if data:
-                    entry["proc"].stdin.write(data)
-                    entry["proc"].stdin.flush()
-                if p["eof"]:
-                    entry["proc"].stdin.close()
+            if entry:
+                entry["window"].add(-p["bytes"])
             return "Ok"
         if kind == "ProcResize":
             with _procs_lock:
@@ -614,6 +666,9 @@ def main():
             continue
         rid = req["id"]
         op = req["op"]
+        if isinstance(op, dict) and "ProcInput" in op:
+            _queue_input(out, rid, op["ProcInput"])
+            continue
         blocking = isinstance(op, dict) and next(iter(op.keys())) in ("Exec", "Grep", "ProjectFiles", "ReadFile", "WriteFile")
         if blocking:
             ev = threading.Event()

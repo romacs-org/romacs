@@ -69,7 +69,7 @@ pub(crate) struct Channel {
     pub tls: Option<Box<crate::tls::Session>>,
     /// `gnutls-deinit` stage while no session is attached.
     pub tls_stage: u8,
-    pub remote_proc: Option<(String, u64)>,
+    pub remote_proc: Option<romacs_remote::client::RemoteProcess>,
 }
 
 impl Channel {

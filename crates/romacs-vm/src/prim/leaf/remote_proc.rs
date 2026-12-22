@@ -6,6 +6,7 @@
 #![expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "validated positive PTY dimensions and watch IDs")]
 use std::os::fd::AsFd;
 
+use romacs_remote::client::{Exit, Launch, RemoteProcBridge};
 use romacs_remote_proto::msg::WatchEventKind;
 
 use crate::subprocess::{self as sp, Channel, Slot};
@@ -77,11 +78,18 @@ impl Leaf<'_> {
             (Some(c), Some(r)) if c > 0 && r > 0 => Some((c as u16, r as u16)),
             _ => None,
         };
-        let separate_stderr = stderrproc != Value::NIL;
+        let launch = Launch {
+            program: program.clone(),
+            args: rest.to_vec(),
+            cwd: String::new(),
+            env: env_vec,
+            pty,
+            separate_stderr: stderrproc != Value::NIL,
+        };
         let bridge = self
             .vm
             .remote
-            .spawn_process(&rp, program.clone(), rest.to_vec(), env_vec, pty, separate_stderr)
+            .spawn_process(&rp, launch)
             .map_err(|e| self.rpc_fault("Starting remote process", &rp.format(), e))?;
         self.attach_remote_bridge(proc, bridge, pty.is_some(), stderrproc)
     }
@@ -89,7 +97,7 @@ impl Leaf<'_> {
     fn attach_remote_bridge(
         &mut self,
         proc: Value,
-        bridge: romacs_remote::client::RemoteProcBridge,
+        bridge: RemoteProcBridge,
         is_pty: bool,
         stderrproc: Value,
     ) -> Out {
@@ -102,7 +110,7 @@ impl Leaf<'_> {
         let mut channel = Channel {
             infd: Some(bridge.stdout_read),
             outfd: Some(bridge.stdin_write),
-            remote_proc: Some((bridge.conn_key, bridge.proc_id)),
+            remote_proc: Some(bridge.process),
             ..Channel::default()
         };
         let run = self.intern("run");
@@ -124,12 +132,12 @@ impl Leaf<'_> {
     }
 
     pub(super) fn remote_finish_if_eof(&mut self, proc: Value) {
-        let Some((key, id)) = self.channel(proc).and_then(|c| c.remote_proc.as_ref()) else { return };
-        let status_info = self.vm.remote.take_proc_exit(key, *id);
-        let (sym_name, code) = match status_info {
-            Some((Some(ec), _)) => ("exit", i64::from(ec)),
-            Some((None, Some(sig))) => ("signal", i64::from(sig)),
-            _ => ("exit", 0),
+        let Some(remote) = self.channel(proc).and_then(|c| c.remote_proc.as_ref()) else { return };
+        let (sym_name, code) = match remote.exit() {
+            Some(Exit::Code(code)) => ("exit", i64::from(code)),
+            Some(Exit::Signal(signal)) => ("signal", i64::from(signal)),
+            // As ssh exits when its connection fails: never as a success.
+            Some(Exit::Lost) | None => ("exit", 255),
         };
         let sym = self.intern(sym_name);
         let status = self.list(&[sym, fixnum(code)]);
@@ -141,13 +149,11 @@ impl Leaf<'_> {
 
     /// None for a local process. A failed bridge send still belongs to the bridge.
     pub(crate) fn remote_try_signal(&self, proc: Value, signo: i32) -> Option<bool> {
-        let (key, id) = self.channel(proc)?.remote_proc.as_ref()?;
-        Some(self.vm.remote.signal_process(key, *id, signo).is_ok())
+        Some(self.channel(proc)?.remote_proc.as_ref()?.signal(signo).is_ok())
     }
 
     pub(super) fn remote_try_window_size(&self, proc: Value, width: u16, height: u16) -> Option<Value> {
-        let (key, id) = self.channel(proc)?.remote_proc.as_ref()?;
-        Some(Value::from_bool(self.vm.remote.resize_process(key, *id, width, height).is_ok()))
+        Some(Value::from_bool(self.channel(proc)?.remote_proc.as_ref()?.resize(width, height).is_ok()))
     }
 
     pub(crate) fn remote_watch_add(&mut self, filename: Value, watch_attributes: bool) -> Out {
@@ -265,7 +271,7 @@ mod tests {
         let remote = process(cx, "bridge");
         let (stdout_read, stdin_write) = crate::host::pipe()?;
         let bridge = romacs_remote::client::RemoteProcBridge {
-            conn_key: "fixture".into(), proc_id: 1, remote_pid,
+            process: romacs_remote::client::RemoteProcess::default(), remote_pid,
             tty_name: None, stdout_read, stdin_write, stderr_read: None,
         };
         assert!(cx.attach_remote_bridge(remote, bridge, false, Value::NIL).is_ok());
@@ -304,7 +310,8 @@ mod tests {
         assert_eq!(cx.process_numeric(remote, "raw-status-new").ok(), Some(Value::NIL));
         assert!(cx.process_read_done(remote, 0, 0).is_ok());
         assert_eq!(cx.process_numeric(remote, "alive").ok(), Some(Value::NIL));
-        assert_eq!(cx.process_exit_status(remote).ok(), Some(Value::expect_fixnum(0)));
+        // Nobody told how it ended, so it did not end well.
+        assert_eq!(cx.process_exit_status(remote).ok(), Some(Value::expect_fixnum(255)));
         assert!(cx.channel(remote).is_none());
         Ok(())
     }

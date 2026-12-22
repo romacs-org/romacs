@@ -2,7 +2,7 @@
 //! ends. A `RemoteManager` would hide a lost connection by opening another,
 //! so these hold a single `RemoteConn`, to the native agent over a socket
 //! pair and to the Python one over a child's standard streams.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -13,9 +13,10 @@ use std::{fs, thread};
 use romacs_remote::FALLBACK_PYTHON_AGENT;
 use romacs_remote::client::conn::RemoteConn;
 use romacs_remote::client::link::Link;
+use romacs_remote::client::{Exit, Launch, RemoteProcess};
 use romacs_remote::server::serve_stream;
 use romacs_remote_proto::frame::MAX_FRAME_LEN;
-use romacs_remote_proto::msg::{Request, Response, RpcError};
+use romacs_remote_proto::msg::{PROC_WINDOW, Request, Response, RpcError};
 
 const TTL: Duration = Duration::from_secs(5);
 /// Well under the 30 s a call waits for an answer that never comes.
@@ -124,4 +125,94 @@ fn a_call_made_as_the_agent_dies_fails_at_once() {
     assert!(conn.call(sleep).is_err());
     assert!(conn.call(Request::Ping).is_err());
     assert!(start.elapsed() < PROMPT);
+}
+
+fn launch(program: &str, args: &[&str]) -> Launch {
+    let args = args.iter().map(|&arg| arg.to_owned()).collect();
+    Launch { program: program.into(), args, cwd: "/".into(), env: Vec::new(), pty: None, separate_stderr: false }
+}
+
+fn exit_of(process: &RemoteProcess) -> Exit {
+    let end = Instant::now() + PROMPT;
+    loop {
+        if let Some(exit) = process.exit() {
+            return exit;
+        }
+        assert!(Instant::now() < end, "the process never ended");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A process whose output nobody reads delays no call, and none of its
+/// output is lost once somebody does.
+fn unread_output_delays_nobody(conn: &Arc<RemoteConn>) {
+    let bridge = conn.spawn_process(launch("seq", &["1", "1000000"])).expect("seq");
+    thread::sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
+    assert!(start.elapsed() < PROMPT);
+    assert_eq!(bridge.process.exit(), None, "its output is still to come");
+    let mut text = String::new();
+    fs::File::from(bridge.stdout_read).read_to_string(&mut text).expect("output");
+    assert!(text.lines().map(|line| line.parse().ok()).eq((1..=1_000_000).map(Some)), "each line once, in order");
+    assert_eq!(bridge.process.exit(), Some(Exit::Code(0)));
+}
+
+/// A process that reads no input delays no call, and a signal reaches it.
+fn unread_input_delays_nobody(conn: &Arc<RemoteConn>) {
+    let bridge = conn.spawn_process(launch("sleep", &["100"])).expect("sleep");
+    let mut stdin = fs::File::from(bridge.stdin_write);
+    let writer = thread::spawn(move || while stdin.write_all(&[b'x'; 64 * 1024]).is_ok() {});
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
+    assert!(!writer.is_finished(), "the input waits instead of being dropped");
+    bridge.process.signal(9).expect("signal");
+    assert_eq!(exit_of(&bridge.process), Exit::Signal(9));
+    writer.join().expect("a dead process closes its input");
+}
+
+/// More than both windows, there and back.
+fn input_and_output_beyond_their_windows_arrive_whole(conn: &Arc<RemoteConn>) {
+    let sent: Vec<u8> = (0..3 * PROC_WINDOW).map(|i| (i % 251) as u8).collect();
+    let bridge = conn.spawn_process(launch("cat", &[])).expect("cat");
+    let (mut stdin, input) = (fs::File::from(bridge.stdin_write), sent.clone());
+    thread::spawn(move || stdin.write_all(&input));
+    let mut got = Vec::new();
+    fs::File::from(bridge.stdout_read).read_to_end(&mut got).expect("output");
+    assert!(got == sent, "{} of {} bytes", got.len(), sent.len());
+    assert_eq!(bridge.process.exit(), Some(Exit::Code(0)));
+}
+
+#[test]
+fn a_process_holds_up_only_itself() {
+    let conn = native();
+    unread_output_delays_nobody(&conn);
+    unread_input_delays_nobody(&conn);
+    input_and_output_beyond_their_windows_arrive_whole(&conn);
+}
+
+#[test]
+fn a_process_of_the_python_agent_holds_up_only_itself() {
+    let conn = python();
+    unread_output_delays_nobody(&conn);
+    unread_input_delays_nobody(&conn);
+    input_and_output_beyond_their_windows_arrive_whole(&conn);
+}
+
+/// Each agent counts its processes from 1, so only the connection tells an
+/// old one from a new.
+#[test]
+fn a_lost_connection_fails_its_processes_and_spares_later_ones() {
+    let (first, second) = (native(), native());
+    let old = first.spawn_process(launch("cat", &[])).expect("cat");
+    first.close();
+    let mut text = String::new();
+    fs::File::from(old.stdout_read).read_to_string(&mut text).expect("end of file");
+    assert_eq!(old.process.exit(), Some(Exit::Lost));
+    let new = second.spawn_process(launch("cat", &[])).expect("cat");
+    assert!(old.process.signal(9).is_err());
+    fs::File::from(new.stdin_write).write_all(b"alive").expect("input");
+    fs::File::from(new.stdout_read).read_to_string(&mut text).expect("output");
+    assert_eq!(text, "alive");
+    assert_eq!(new.process.exit(), Some(Exit::Code(0)));
 }

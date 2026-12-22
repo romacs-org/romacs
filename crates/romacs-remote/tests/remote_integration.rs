@@ -8,11 +8,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use romacs_remote::FALLBACK_PYTHON_AGENT;
-use romacs_remote::client::RemoteManager;
+use romacs_remote::client::{Launch, RemoteManager};
 use romacs_remote::client::conn::RemoteConn;
 use romacs_remote::client::link::Link;
 use romacs_remote_proto::msg::{Request, Response};
 use romacs_remote_proto::path::parse_remote_path;
+
+fn launch(program: &str, args: &[&str], pty: Option<(u16, u16)>) -> Launch {
+    let args = args.iter().map(|&arg| arg.to_owned()).collect();
+    Launch { program: program.into(), args, cwd: String::new(), env: Vec::new(), pty, separate_stderr: false }
+}
 
 #[test]
 fn mock_native_fs_cache_exec_and_pty_roundtrip() {
@@ -69,7 +74,7 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
 
     // 5. Multiplexed async process over local pipe bridge
     let bridge = mgr
-        .spawn_process(&dir_remote, "cat".into(), vec![], vec![], None, false)
+        .spawn_process(&dir_remote, launch("cat", &[], None))
         .expect("spawn cat");
     {
         let mut stdin_f = File::from(bridge.stdin_write);
@@ -82,14 +87,7 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
 
     // 6. Multiplexed PTY process
     let pty_bridge = mgr
-        .spawn_process(
-            &dir_remote,
-            "/bin/sh".into(),
-            vec!["-c".into(), "stty size; echo PTY_OK".into()],
-            vec![],
-            Some((120, 40)),
-            false,
-        )
+        .spawn_process(&dir_remote, launch("/bin/sh", &["-c", "stty size; echo PTY_OK"], Some((120, 40))))
         .expect("spawn pty");
     assert!(pty_bridge.tty_name.is_some());
     drop(pty_bridge.stdin_write);

@@ -16,7 +16,8 @@ use thiserror::Error;
 use crate::msg::Frame;
 
 pub const HANDSHAKE_MAGIC: &[u8; 4] = b"RMTR";
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Both ends must speak the same one: neither codec skips unknown fields.
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
 const MAX_BANNER_SKIP: usize = 8 * 1024;
 const COMPRESS_THRESHOLD: usize = 2048;
@@ -47,7 +48,7 @@ pub enum FrameError {
     Io(#[from] io::Error),
     #[error("protocol handshake magic not found within banner limit")]
     MissingHandshake,
-    #[error("unsupported protocol version {0}")]
+    #[error("the peer's romacs-remote speaks protocol version {0}, not {PROTOCOL_VERSION}: install the same release on both hosts")]
     UnsupportedVersion(u16),
     #[error("unknown wire codec {0}")]
     UnknownCodec(u8),
@@ -228,6 +229,7 @@ mod tests {
                     mtime_nsec: 42,
                     sha256: vec![1; 32],
                     unchanged: false,
+                    watched: false,
                 },
             };
             write_frame(&mut buf, &small, codec).expect("write small");

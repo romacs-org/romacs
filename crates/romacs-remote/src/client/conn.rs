@@ -15,6 +15,7 @@ use romacs_remote_proto::msg::{ErrorCode, Event, Frame, HelloOk, Request, Respon
 
 use super::cache::RemoteCache;
 use super::link::Link;
+use super::procs::Procs;
 use crate::lock;
 
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -58,6 +59,21 @@ impl Calls {
     }
 }
 
+/// What ends with the connection, whichever of its threads finds out first.
+pub(super) struct Live {
+    calls: Calls,
+    pub(super) procs: Procs,
+    link: Link,
+}
+
+impl Live {
+    fn close(&self) {
+        self.calls.close();
+        self.procs.close();
+        self.link.close();
+    }
+}
+
 pub struct RemoteConn {
     pub key: String,
     pub transport_kind: String,
@@ -65,8 +81,7 @@ pub struct RemoteConn {
     pub codec: Codec,
     next_id: AtomicU64,
     tx: Sender<Frame>,
-    calls: Arc<Calls>,
-    link: Arc<Link>,
+    pub(super) live: Arc<Live>,
     pub cache: Arc<Mutex<RemoteCache>>,
     pub last_rtt_us: AtomicU64,
     pub rpcs_sent: AtomicU64,
@@ -100,8 +115,7 @@ impl RemoteConn {
             codec,
             next_id: AtomicU64::new(1),
             tx,
-            calls: Arc::new(Calls::new()),
-            link: Arc::new(link),
+            live: Arc::new(Live { calls: Calls::new(), procs: Procs::default(), link }),
             cache: Arc::new(Mutex::new(RemoteCache::new(cache_ttl))),
             last_rtt_us: AtomicU64::new(rtt_us),
             rpcs_sent: AtomicU64::new(0),
@@ -117,7 +131,7 @@ impl RemoteConn {
     where
         W: Write + Send + 'static,
     {
-        let (codec, calls, link) = (self.codec, Arc::clone(&self.calls), Arc::clone(&self.link));
+        let (codec, live) = (self.codec, Arc::clone(&self.live));
         spawn("romacs-rc-tx", move || {
             while let Ok(frame) = rx.recv() {
                 match write_frame_with_hint(&mut writer, &frame, codec, compress, compress) {
@@ -125,7 +139,7 @@ impl RemoteConn {
                     Err(FrameError::Io(_)) => break,
                     Err(unsent) => {
                         if let Frame::Request { id, .. } = frame {
-                            calls.finish(id, Response::Error(RpcError::new(ErrorCode::Io, unsent.to_string())));
+                            live.calls.finish(id, Response::Error(RpcError::new(ErrorCode::Io, unsent.to_string())));
                         }
                     }
                 }
@@ -133,7 +147,7 @@ impl RemoteConn {
                     break;
                 }
             }
-            link.close();
+            live.close();
         })
     }
 
@@ -142,29 +156,35 @@ impl RemoteConn {
     where
         R: Read + Send + 'static,
     {
-        let (codec, calls, link) = (self.codec, Arc::clone(&self.calls), Arc::clone(&self.link));
+        let (codec, live) = (self.codec, Arc::clone(&self.live));
         let cache = Arc::clone(&self.cache);
         spawn("romacs-rc-rx", move || {
             while let Ok(frame) = read_frame(&mut reader, codec) {
                 match frame {
-                    Frame::Response { id, res } => calls.finish(id, res),
-                    Frame::Event(Event::CacheInvalidate { paths }) => {
-                        let mut c = lock(&cache);
-                        for p in &paths {
-                            c.invalidate_path(p);
+                    Frame::Response { id, res } => live.calls.finish(id, res),
+                    Frame::Event(Event::CacheInvalidate { paths }) => lock(&cache).pushed_changes(&paths),
+                    Frame::Event(Event::CacheUnwatched { dirs }) => lock(&cache).pushed_unwatched(&dirs),
+                    Frame::Event(ev) => {
+                        if let Some(ev) = live.procs.deliver(ev) {
+                            event_sink(ev);
                         }
                     }
-                    Frame::Event(ev) => (event_sink)(ev),
                     Frame::Request { .. } | Frame::Cancel { .. } => {}
                 }
             }
-            calls.close();
-            link.close();
+            live.close();
         })
     }
 
     pub fn is_alive(&self) -> bool {
-        self.calls.is_open()
+        self.live.calls.is_open()
+    }
+
+    /// What GET finds in the cache, and the time of asking to pass to
+    /// [`RemoteCache::promised`] with the answer to a call.
+    pub(super) fn recall<T>(&self, get: impl FnOnce(&RemoteCache) -> T) -> (T, u64) {
+        let cache = lock(&self.cache);
+        (get(&cache), cache.pushes())
     }
 
     /// Issue a synchronous RPC with timeout (default 30s).
@@ -178,10 +198,7 @@ impl RemoteConn {
     where
         F: FnMut() -> bool,
     {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let resp_rx = self.calls.await_reply(id).ok_or_else(closed)?;
-        self.rpcs_sent.fetch_add(1, Ordering::Relaxed);
-        self.tx.send(Frame::Request { id, op }).map_err(|_| closed())?;
+        let (id, resp_rx) = self.request(op)?;
         let start = Instant::now();
         let step = Duration::from_millis(15);
         loop {
@@ -196,12 +213,12 @@ impl RemoteConn {
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     if poll_quit() {
                         let _ = self.tx.send(Frame::Cancel { id });
-                        self.calls.forget(id);
+                        self.live.calls.forget(id);
                         return Err(RpcError::new(ErrorCode::Cancelled, "quit"));
                     }
                     if start.elapsed() >= timeout {
                         let _ = self.tx.send(Frame::Cancel { id });
-                        self.calls.forget(id);
+                        self.live.calls.forget(id);
                         return Err(RpcError::new(ErrorCode::Io, "remote RPC timed out"));
                     }
                 }
@@ -214,6 +231,20 @@ impl RemoteConn {
 
     pub fn call_with_timeout(&self, op: Request, timeout: Duration) -> Result<Response, RpcError> {
         self.call_quittable(op, timeout, || false)
+    }
+
+    /// Send OP; its answer arrives on the receiver, which the end of the
+    /// connection closes.
+    pub(super) fn start(&self, op: Request) -> Result<Receiver<Response>, RpcError> {
+        self.request(op).map(|(_, answer)| answer)
+    }
+
+    fn request(&self, op: Request) -> Result<(u64, Receiver<Response>), RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let answer = self.live.calls.await_reply(id).ok_or_else(closed)?;
+        self.rpcs_sent.fetch_add(1, Ordering::Relaxed);
+        self.tx.send(Frame::Request { id, op }).map_err(|_| closed())?;
+        Ok((id, answer))
     }
 
     pub fn fire_and_forget(&self, op: Request) -> Result<(), RpcError> {
@@ -235,10 +266,9 @@ impl RemoteConn {
         Ok(us)
     }
 
-    /// Fail the waiting calls and end the transport; the reader does the rest.
+    /// End the connection: its calls fail and its processes are lost.
     pub fn close(&self) {
-        self.calls.close();
-        self.link.close();
+        self.live.close();
     }
 }
 
@@ -248,7 +278,7 @@ impl Drop for RemoteConn {
     }
 }
 
-fn closed() -> RpcError {
+pub(super) fn closed() -> RpcError {
     RpcError::new(ErrorCode::Io, "remote connection closed")
 }
 

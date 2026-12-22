@@ -235,6 +235,7 @@ pub fn read_file(
     offset: u64,
     max_bytes: Option<u64>,
     if_hash_differs: Option<&[u8]>,
+    watched: bool,
 ) -> Result<Response, RpcError> {
     let mut file = File::open(path).map_err(|e| RpcError::from_io(&e))?;
     let meta = file.metadata().map_err(|e| RpcError::from_io(&e))?;
@@ -256,17 +257,11 @@ pub fn read_file(
         return Err(RpcError::new(ErrorCode::Io, error));
     }
     let sha256 = Sha256::digest(&data).to_vec();
-    if if_hash_differs.is_some_and(|h| h == sha256.as_slice()) {
-        return Ok(Response::FileData {
-            data: Vec::new(),
-            total_size,
-            mtime_sec,
-            mtime_nsec,
-            sha256,
-            unchanged: true,
-        });
+    let unchanged = if_hash_differs.is_some_and(|h| h == sha256.as_slice());
+    if unchanged {
+        data = Vec::new();
     }
-    Ok(Response::FileData { data, total_size, mtime_sec, mtime_nsec, sha256, unchanged: false })
+    Ok(Response::FileData { data, total_size, mtime_sec, mtime_nsec, sha256, unchanged, watched })
 }
 
 pub fn write_file(
