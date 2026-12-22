@@ -38,9 +38,9 @@
 
 ;;;; Reading
 
-(defun romacs-lint-modules-read (text &optional on-error)
+(defun romacs-lint-modules-read (text &optional on-error reader)
   "TEXT's top-level forms as (FORMS . ERROR): each form (LINE . FORM),
-ERROR what stopped the reader short of the end, or nil.
+ERROR what stopped READER, default `read', short of the end, or nil.
 Call ON-ERROR with the starting line of any incomplete form."
   (with-temp-buffer
     (insert text)
@@ -51,7 +51,7 @@ Call ON-ERROR with the starting line of any incomplete form."
                         (not (eobp)))
             (setq line (line-number-at-pos)
                   problem (format "the form at line %d: " line))
-            (push (cons line (read (current-buffer))) forms)
+            (push (cons line (funcall (or reader #'read) (current-buffer))) forms)
             (setq problem nil))
         (end-of-file (setq problem (concat problem "the file ends inside it")))
         (error (setq problem (concat problem (error-message-string err)))))
@@ -173,8 +173,8 @@ FILE may be a base's copy outside ROOT, at its path under a lisp/."
          (setq body (cdr body)))
        (eq (car-safe (car body)) 'interactive)))))
 
-(defun romacs-lint-modules-source (source)
-  "Read SOURCE with label definitions and named escapes made invalid.
+(defun romacs-lint-modules-source (source &optional reader)
+  "Read SOURCE by READER with label definitions and named escapes made invalid.
 Let the reader distinguish active syntax from comments and literal text."
   (unless (and (consp source) (or (null (car source)) (stringp (car source)))
                (stringp (cdr source)))
@@ -189,7 +189,7 @@ Let the reader distinguish active syntax from comments and literal text."
                  code))
          (safe (if (string-search "\\N{" safe) (string-replace "\\N{" "\\u{" safe) safe))
          (line 1)
-         (parsed (romacs-lint-modules-read safe (lambda (n) (setq line n))))
+         (parsed (romacs-lint-modules-read safe (lambda (n) (setq line n)) reader))
          (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed))))
     (when (and problem
                (or (and (not (eq safe code))

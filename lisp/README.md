@@ -44,8 +44,8 @@ The command reads local UTF-8 files as data. It never visits the files,
 loads the package or expands its macros. It uses `romacs-lint-sources`,
 including the direct dependency lookup described below.
 
-Each diagnostic gives the path and starting line of the enclosing
-top-level form. Repeated advice lists additional lines. Unknown calls
+Each diagnostic gives the path and the line of the call it is about, or
+the starting line of the enclosing top-level form. Repeated advice lists additional lines. Unknown calls
 with specific guidance, such as `make-thread`, get that guidance in full.
 The summary counts other undefined references and unexpanded macro uses
 separately. Either can leave code unchecked.
@@ -93,6 +93,9 @@ defaults, specializers and arbitrary macro bodies can escape inspection.
 Generic methods can accept different arguments, so a generic declaration
 alone imposes no arity. A bound variable can also have a function in a
 separate library. File reviews flag this ambiguity as a warning.
+A finding about a call gives the line of that call, any other the line of
+its top-level form. From Lisp, `(romacs-lint-places PATH TEXT)` also gives
+the positions of the function's name.
 An undefined warning means the inputs and worker lack a known definition.
 It never loads the targets or expands their macros. For definitions changed
 since the worker image, run the Lisp check above in the defining VM.

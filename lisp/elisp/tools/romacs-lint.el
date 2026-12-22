@@ -191,7 +191,8 @@ A global may be declared SPECIAL or KNOWN from a guard."
 ENV maps lexical names to usage cells.  KNOWN holds guard facts and
 SPECIAL the file's special variables.  Report calls, references, free
 and unused names, state access and function entry and exit.  Draft
-events also carry original calls and unexpanded macro sites."
+events also carry original calls, the form a call or function name is
+in, as `site', and unexpanded macro sites."
   (pcase form
     ((or (pred keywordp) 'nil 't) nil)
     ((pred symbolp) (romacs-lint--variable form env known special emit))
@@ -210,7 +211,9 @@ events also carry original calls and unexpanded macro sites."
        (funcall emit '(enter))
        (romacs-lint--walk-lambda arglist body env known special emit)
        (funcall emit '(leave))))
-    (`(function ,(and name (pred symbolp))) (funcall emit (list 'function name known)))
+    (`(function ,(and name (pred symbolp)))
+     (when romacs-lint--unexpanded (funcall emit (list 'site form)))
+     (funcall emit (list 'function name known)))
     (`(function . ,_) nil)
     (`(,(or 'let 'let*) ,_ . ,_) (romacs-lint--walk-let form env known special emit))
     (`(setq . ,pairs)
@@ -253,7 +256,9 @@ gives nil."
     (cond
      (romacs-lint--direct-site (funcall romacs-lint--direct-site form env known special emit))
      ((eq local 'macro) (funcall emit (list 'unexpanded head)))
-     ((or local (not romacs-lint--unexpanded)) (romacs-lint--walk-call form env known special emit))
+     ((or local (not romacs-lint--unexpanded))
+      (when local (funcall emit (list 'site form)))
+      (romacs-lint--walk-call form env known special emit))
      ((and (cdr form) (memq head '(when unless)))
       (let ((test (if (eq head 'when) (cadr form) (list 'not (cadr form)))))
         (romacs-lint--walk-call (list 'cond (cons test (cddr form))) env known special emit)))
