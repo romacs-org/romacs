@@ -4,6 +4,7 @@
 
 ;;; Commentary:
 ;; The journal and the native transcript share user and assistant messages.
+;; Every control request Romacs writes to Claude Code has one shape.
 
 ;;; Code:
 
@@ -13,6 +14,12 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-transcript)
 (require 'romacs-agent-transport)
+(require 'romacs-mcp)
+
+(defun romacs-agent--claude-request (id subtype &rest fields)
+  "Build a control request with ID and SUBTYPE.  FIELDS alternate keys and values."
+  (romacs-mcp--object "type" "control_request" "request_id" id
+                      "request" (apply #'romacs-mcp--object "subtype" subtype fields)))
 
 (defconst romacs-agent--claude-peer-open
   "\\`[ \t\n]*<cross-session-message\\(\\(?: [^>\n]*\\)?\\)>\n?"
