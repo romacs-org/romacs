@@ -84,122 +84,61 @@
 ;;;; Planning and writing a session
 
 ;;;###autoload
-(defun warm-restart-plan ()
-  "What a session image made now would carry, as a plist.
+(defun warm-restart-plan (&optional buffers)
+  "What a session image made now would carry, of BUFFERS or all, as a plist.
 :buffers lists (:name NAME :strategy STRATEGY :reason REASON :modified
 FLAG :unsaved FLAG) per buffer, internal ones aside, :unsaved when it
 holds unsaved typed text (`warm-restart-unsaved-p'); :processes lists the
 live processes."
-  (list :buffers (cl-loop for buffer in (buffer-list)
-                          for entry = (with-current-buffer buffer (warm-restart--classify))
-                          when entry
-                          collect (list :name (buffer-name buffer) :strategy (car entry) :reason (cdr entry)
-                                        :modified (and (buffer-modified-p buffer) t)
-                                        :unsaved (with-current-buffer buffer (warm-restart-unsaved-p))
-                                        :buffer buffer))
+  (list :buffers (delq nil (mapcar #'warm-restart--entry (or buffers (buffer-list))))
         :processes (warm-restart--processes)))
 
-(defun warm-restart--register (value)
-  "Register VALUE as data: a position becomes (file-query FILE POS) in a
-file's buffer or (warm-restart-position ID POS) in another carried one.
-nil when it cannot be carried, or is a secret."
-  (cond ((warm-restart--secret-p value) nil)
-        ((markerp value)
-         (let ((buffer (marker-buffer value)))
-           (cond ((null buffer) nil)
-                 ((buffer-file-name buffer) (list 'file-query (buffer-file-name buffer) (marker-position value)))
-                 (t (list 'warm-restart-position (with-current-buffer buffer (warm-restart--buffer-id))
-                          (marker-position value))))))
-        (t (let ((value (warm-restart--strip value))) (and (warm-restart--portable-p value) value)))))
-
-(defun warm-restart--globals ()
-  "The session-wide part of an image, and what of it is lost.
-The kill ring's secrets (`warm-restart--secret-p') are left out."
-  (let ((registers (mapcar (lambda (cell) (cons (car cell) (warm-restart--register (cdr cell)))) register-alist))
-        (kills (seq-remove #'warm-restart--secret-p kill-ring)))
-    (list :kill-ring (mapcar #'substring-no-properties kills)
-          :yank-index (- (length kills) (length (seq-remove #'warm-restart--secret-p kill-ring-yank-pointer)))
-          :registers (cl-remove-if-not #'cdr registers)
-          :lost (cl-loop for (char . value) in registers unless value
-                         collect (list :register char :reason "not data")))))
-
-(defun warm-restart--omissions (plan records globals)
-  "List what PLAN, RECORDS and GLOBALS leave out of the image."
-  (append (cl-loop for entry in (plist-get plan :buffers)
-                   when (eq (plist-get entry :strategy) 'dropped)
-                   collect (append (list :buffer (plist-get entry :name) :reason (plist-get entry :reason))
-                                   (and (plist-get entry :unsaved) (list :unsaved t))))
-          (cl-loop for record in records when (plist-member record :lost)
-                   collect (append (list :buffer (plist-get record :lost) :reason (plist-get record :reason))
-                                   (and (plist-get record :failed) (list :failed t))))
-          (mapcar (lambda (process) (append process (list :reason "ends with this process")))
-                  (plist-get plan :processes))
-          (plist-get globals :lost)))
-
-(defun warm-restart--session-form (plan records renames)
-  "Build PLAN's session image form from RECORDS and their window RENAMES."
-  (let ((globals (unless warm-restart-fresh (warm-restart--globals))))
-    (append (list :schema warm-restart--schema :pid (emacs-pid) :created (format-time-string "%FT%T%z")
-                  :transcripts t :emacs-version emacs-version
-                  :buffers (cl-remove-if (lambda (r) (plist-member r :lost)) records)
-                  :frames (and (not (eq warm-restart-fresh 'unsaved))
-                               (warm-restart--renamed-in (warm-restart--frames) renames))
-                  :parts (and (not warm-restart-fresh) (warm-restart--parts))
-                  :lost (warm-restart--omissions plan records globals))
-            (cl-loop for (key value) on globals by #'cddr
-                     unless (eq key :lost) append (list key value)))))
-
-(defun warm-restart--session-record (entry blobs)
-  "Plan ENTRY's record in a session image.  An edited file's says which
-file on disk its buffer read, as a checkpoint's does."
-  (let ((record (warm-restart--record-or-companion entry blobs)))
-    (if (plist-get record :blob)
-        (with-current-buffer (plist-get entry :buffer) (romacs-checkpoint--disk-meta record))
-      record)))
+(defun warm-restart--carried (plan)
+  "PLAN's entries of the buffers an image holds."
+  (cl-remove-if (lambda (e) (memq (plist-get e :strategy) '(blocked dropped))) (plist-get plan :buffers)))
 
 ;;;###autoload
 (defun warm-restart-write (&optional plan file)
-  "Write a session image of PLAN (default: `warm-restart-plan') to FILE.
-Return FILE.  Signal `warm-restart-blocked' during restore or when a
-buffer is blocked."
+  "Write a session image of PLAN (default: `warm-restart-plan') to FILE,
+by default this session's (`romacs-checkpoint--own-file').
+Return FILE once it is on the disk.  Signal `warm-restart-blocked' during
+restore or when a buffer is blocked.  This session's own goes with it: a
+confirmed end deletes it, and the next idle time replaces it."
   (when (eq warm-restart--operation 'restore)
     (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
-  (let* ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan))))
-         (blocked (warm-restart--entries plan 'blocked))
-         (file (or file (warm-restart--image-name))))
-    (when blocked
-      (signal 'warm-restart-blocked
-              (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked)))
-    (warm-restart--write-records
-     file (cl-remove-if (lambda (e) (memq (plist-get e :strategy) '(blocked dropped))) (plist-get plan :buffers))
-     #'warm-restart--session-record
-     (lambda (records renames) (warm-restart--session-form plan records renames)))
+  (let ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan)))) (theirs file)
+        (file (or file (progn (romacs-checkpoint--own) (romacs-checkpoint--collect) (romacs-checkpoint--own-file)))))
+    (let* ((head (warm-restart--head)) (session (warm-restart--session plan))
+           (image (warm-restart--image session (warm-restart--captures plan)
+                                       (lambda (buffer) (car (warm-restart--captures (warm-restart-plan (list buffer))))))))
+      (unless (if theirs (romacs-checkpoint--landed (warm-restart--write-image file image head) t)
+                ;; No buffer has the mark `restart': replaced when next idle.
+                (eq (plist-get (romacs-checkpoint--write-image file image head '(restart)) :status) 'written))
+        (error "The disk does not take the session image: %s" file)))
     file))
+
+(defun warm-restart--captures (plan)
+  "PLAN's buffers captured (`warm-restart--capture'); signal
+`warm-restart-blocked' when one is blocked."
+  (when-let* ((blocked (warm-restart--entries plan 'blocked)))
+    (signal 'warm-restart-blocked
+            (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked)))
+  (mapcar #'warm-restart--capture (warm-restart--carried plan)))
 
 ;;;; Immediate restore
 
-(defcustom warm-restart-part-wait 30
-  "Seconds to wait for image part readers in an interactive restore.
-On timeout the restore stops before applying buffers and keeps the image."
-  :group 'warm-restart
-  :type 'number)
-
 (defun warm-restart--restore-parts-now (form)
-  "The problems of FORM's parts, waiting for their readers here, at most
-`warm-restart-part-wait' seconds: a restore asked of a running session.
-The wait pumps what readers wait on, processes, timers and worker VMs'
-answers, never the keyboard; past it the restore stops before any buffer
-comes back, the image kept."
-  (let ((result :pending) (deadline (+ (float-time) warm-restart-part-wait)))
+  "The problems of FORM's parts, waiting for their readers here: a restore
+asked of a running session.  The wait pumps what readers wait on,
+processes, timers and worker VMs' answers, never the keyboard."
+  (let ((result :pending))
     (warm-restart--restore-parts form (lambda (problems) (setq result problems)))
-    (while (and (eq result :pending) (< (float-time) deadline))
+    (while (eq result :pending)
       ;; Subprocesses, then worker VMs, then timers: a reader may be told
       ;; it is through by any of them.
       (accept-process-output nil 0.02)
       (when (fboundp 'romacs--isolate-pump) (romacs--isolate-pump 0.02))
       (when (fboundp 'romacs--timer-check) (romacs--timer-check)))
-    (when (eq result :pending)
-      (error "A part of the image was not through in %s s: no buffer restored" warm-restart-part-wait))
     result))
 
 (defun warm-restart--apply (form blobs)
@@ -224,28 +163,35 @@ started by someone else (a launcher) before the restart's successor."
   "Restore the session image FILE over this session; return the report.
 Under STARTUP, as `--restore' passes it, the restore begins once the
 session serves, a record a turn of the command loop
-\=(`warm-restart--restore-later'), and the value is nil.  An image a
-restart wrote is claimed first, by a rename, and deleted once its text is
-back and this session's own checkpoint holds what is unsaved of it; it
-stays, and the report's :file names it, when any may not have arrived."
+\=(`warm-restart--restore-later'), and the value is nil.  STARTUP `found'
+means nobody told this session to go on from FILE, which it looked for: a
+crash's, or a restart's that never came to its successor.  Its text is
+checked against the disk then, and what only a restart hands over stays
+out (`warm-restart--found').  An image of ours is claimed first
+\(`romacs-checkpoint--claim'), and let go of by the one rule
+\(`romacs-checkpoint--let-go'); the report's :file names one that stays."
   (interactive (list (read-file-name "Session image: " (warm-restart--directory) nil t)))
   (warm-restart--begin 'restore)
   (let (scheduled)
     (unwind-protect
         (if startup
             (progn
-              (run-at-time 0 nil #'warm-restart--restore-later file)
-              (setq warm-restart-windows-awaited t)
+              (run-at-time 0 nil #'warm-restart--restore-later file (eq startup 'found))
+              ;; A crashed session's image was found, not handed over: what is
+              ;; typed at this start is meant for it.
+              (setq warm-restart-windows-awaited (not (eq startup 'found)))
               (setq scheduled t)
               nil)
           (warm-restart--restore-now file))
       (unless scheduled (setq warm-restart--operation nil)))))
 
+(setq romacs-checkpoint-restore-function #'warm-restart-restore-image)
+
 (defun warm-restart--restore-now (file)
   "Apply FILE synchronously and return its restore report."
   (let* ((start (float-time)) (image (romacs-checkpoint--image file))
          (state (condition-case err
-                    (pcase-let ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image))))
+                    (pcase-let ((`(,form . ,blobs) (warm-restart--read (or (romacs-checkpoint--claim image) file))))
                       (warm-restart--apply form blobs))
                   ((error quit) (list :error (error-message-string err))))))
     (warm-restart--report image start state)))
@@ -350,15 +296,6 @@ prevents restart.  See `romacs-restart-command' for running a newer build."
           (warm-restart--handover force))
       (setq warm-restart--operation nil))))
 
-(defun warm-restart--claim-own (image)
-  "Claim IMAGE, just written by this session, which is no server; the claim.
-No record leads to such an image: as a claim it is found once this process
-is gone.  Refuse the restart when it cannot be one, no copy left behind."
-  (condition-case err (romacs-checkpoint--take image)
-    (error (delete-file image)
-           (user-error "Not restarting, no later session would find this one's image: %s"
-                       (error-message-string err)))))
-
 (defun warm-restart--handover (force)
   "Hand this session to the supervisor, skipping process questions if FORCE."
   (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))) plan)
@@ -373,21 +310,21 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
     (while (let ((before asked))
              (setq plan (warm-restart-plan) asked (warm-restart--confirm plan force asked))
              (not (eq asked before))))
-    (let* ((server (bound-and-true-p romacs-server-name))
-           (written (warm-restart-write plan))
-           (image (if server written (warm-restart--claim-own written))))
-      ;; Before anything closes the endpoint: whoever starts this server
-      ;; next restores the image, the successor or a server a launcher
-      ;; started first (`warm-restart-adopt-pending').
-      (when server (warm-restart--publish-pending image server))
-      ;; The successor's start first: its supervisor waits for this
-      ;; session's end, and ends it past a deadline, so from here nothing
-      ;; a hook does can hold the restart.
+    (let ((server (bound-and-true-p romacs-server-name))
+          (image (warm-restart-write plan)))
       (condition-case err
-          (romacs-restart--spawn image)
-        (error (if server (warm-restart--withdraw-pending image server)
-                 (rename-file image written t))
-               (user-error "Restart failed, this session goes on: %s (image %s)" (error-message-string err) written)))
+          (progn
+            ;; Before anything closes the endpoint: whoever starts this
+            ;; server next restores the image, the successor or a server a
+            ;; launcher started first (`warm-restart-adopt-pending').
+            (when server (warm-restart--publish-pending image server))
+            ;; The successor's start first: its supervisor waits for this
+            ;; session's end, and ends it past a deadline, so from here
+            ;; nothing a hook does can hold the restart.
+            (romacs-restart--spawn image))
+        ((error quit)
+         (warm-restart--withdraw-pending image)
+         (user-error "Restart failed, this session goes on: %s (image %s)" (error-message-string err) image)))
       ;; A restart, not a quit: what the keeper holds for this session
       ;; stays for the successor (romacs-keeper.el).  Each hook alone, and
       ;; asking nothing, since nobody may be there to answer: one that

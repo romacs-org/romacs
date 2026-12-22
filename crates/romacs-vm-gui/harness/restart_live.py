@@ -19,6 +19,14 @@ still hold their original text.
           and `romacs-restart-command' names --romacs: the new process is
           the newer build with its own runtime.
 
+Then the new process ends twice more, each time with text typed since, and
+is started again as from a launcher, with no image named: killed with
+SIGKILL once its idle image holds the text, and ended by SIGTERM right
+after the typing, as a reboot ends it.  Each time the session must come
+back as before: buffers, unsaved text, windows; not the kill ring, which
+only a restart hands over.  It is then started on a file, at a line,
+and last with --clean, which brings back unsaved text alone.
+
 ROMACS_HARNESS_WLR_ENV (KEY=VALUE ...) puts the compositor on the real
 GPU; Romacs then draws with the host's Vulkan.  Each workflow saves a
 capture of the frame before the restart and after the restore (grim).
@@ -39,7 +47,8 @@ import parity_live
 from parity_live import C, K, M, T, Engine, lisp_string, plist, prepare_world, private_tree, wait
 
 INIT = ''';; -*- lexical-binding: t -*-
-(setq inhibit-startup-screen t initial-scratch-message nil)
+(setq inhibit-startup-screen t initial-scratch-message nil romacs-checkpoint-idle-delay 1)
+(romacs-checkpoint-mode 1)
 {extra}
 (load {probe} nil t)
 (with-temp-file (expand-file-name "pid" parity-probe-dir) (insert (number-to-string (emacs-pid))))
@@ -147,7 +156,9 @@ def start(args, base, name):
 def visit(engine, path):
     engine.keys(C('x'), C('f'))
     ready(engine, '(minibufferp)', 'find-file prompt')
-    engine.keys(C('a'), C('k'), T(str(path)), K('Return'))
+    # After the default directory: `//' starts over from the root. C-a and
+    # C-k act on the row shown, and a long directory wraps.
+    engine.keys(T(str(path)), K('Return'))
     ready(engine, f'(equal (buffer-file-name) {lisp_string(str(path))})', f'{path.name} visited')
 
 
@@ -187,18 +198,99 @@ def restart(engine):
     return engine.process.returncode, pressed, asking
 
 
-def successor(engine, pressed):
-    """Point ENGINE at the process that took over, once it has restored."""
+RESTORED = '(bound-and-true-p warm-restart-last-report)'
+
+
+def successor(engine, pressed, restored=RESTORED):
+    """Point ENGINE at the process that took over, once it has RESTORED."""
     wait(lambda: (engine.probe_dir / 'alive').exists(), engine.timeout * 2, 'the new process init')
     pid = int((engine.probe_dir / 'pid').read_text())
     engine.process = Pid(pid)
     engine.processes.append(engine.process)
-    holds(engine, 'warm-restart-last-report', 'the restore')
+    holds(engine, restored, 'the restore')
     holds(engine, '(eq (frame-focus-state) t)', 'focus in the new process')
     seconds = round(time.time() - pressed, 3)
     # What follows observes a settled session.
     ready(engine, 't', 'the restored session at rest')
     return pid, seconds
+
+
+def relaunch(engine, romacs, *arguments, restored=RESTORED):
+    """Start ROMACS again in ENGINE's compositor, as a launcher does, with
+    ARGUMENTS, and wait until it has RESTORED."""
+    (engine.probe_dir / 'alive').unlink()
+    engine.env = {k: v for k, v in engine.env.items() if k not in ('ROMACS_RUNTIME_ROOT', 'ROMACS_LISP_DIR')} \
+        if romacs != engine.argv[0] else engine.env
+    with (engine.root / 'engine.log').open('a') as log:
+        started = subprocess.Popen([romacs, '--loadup', *arguments], env=engine.env, cwd=engine.root / 'work',
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    engine.processes.append(started)
+    return successor(engine, time.time(), restored)
+
+
+def image_names(engine):
+    return [p.name for p in (engine.root / 'home/.local/state/romacs/warm-restart').rglob('*.image')]
+
+
+def end_and_return(engine, romacs, how):
+    """Type, end the session by signal HOW, start it again: what came back."""
+    typed = f'before {how.name} '
+    holds(engine, '(get-buffer-window "a.txt")', 'a window on a.txt')
+    engine.ask('(progn (select-window (get-buffer-window "a.txt")) 1)')
+    engine.keys(M('<'), T(typed))
+    ready(engine, f'(string-prefix-p {lisp_string(typed)} (buffer-string))', 'the text typed')
+    if how == signal.SIGKILL:
+        holds(engine, '(romacs-checkpoint--covers-p (list (get-buffer "a.txt")))', 'the idle image')
+    before = plist(engine.ask(OBSERVE))
+    os.kill(engine.process.pid, how)
+    wait(lambda: engine.process.poll() is not None, engine.timeout, f'the end by {how.name}')
+    _pid, seconds = relaunch(engine, romacs)
+    after = plist(engine.ask(OBSERVE))
+    images = image_names(engine)
+    checks = {
+        'buffers: text, modified, point, mode': before['buffers'] == after['buffers'],
+        'windows: buffer, point, start, selected': [w[:4] for w in before['windows']] == [w[:4] for w in after['windows']],
+        'no kill ring from the image': after['kill'] != before['kill'] or before['kill'] is None,
+        'one image, its own': len(images) == 1 and images[0].startswith('checkpoint-'),
+    }
+    return {'before': before, 'after': after, 'images': images, 'seconds': seconds}, \
+        {f'{how.name}: {what}': held for what, held in checks.items()}
+
+
+def end_and_open(engine, romacs):
+    """End the session by SIGTERM and start it on a file: that is shown, at
+    the line asked for, and the old buffers are there behind it."""
+    (engine.root / 'work/asked.txt').write_text('one\ntwo\nthree\n')
+    os.kill(engine.process.pid, signal.SIGTERM)
+    wait(lambda: engine.process.poll() is not None, engine.timeout, 'the end by SIGTERM')
+    relaunch(engine, romacs, '+3', 'asked.txt')
+    shown = engine.ask('(list (buffer-name (window-buffer)) (line-number-at-pos (window-point))'
+                       ' (length (delq nil (list (get-buffer "a.txt")))))')
+    return shown, {'a file asked for is shown over the old session': shown == ['asked.txt', 3, 1]}
+
+
+def end_and_clean(engine, romacs):
+    """Kill the session with text unsaved and start it with --clean: the
+    text is back, held by the new session's own image, and no more is."""
+    engine.ask('(progn (switch-to-buffer "a.txt") 1)')
+    engine.keys(M('<'), T('before clean '))
+    ready(engine, '(string-prefix-p "before clean " (buffer-string))', 'the text typed')
+    holds(engine, '(romacs-checkpoint--covers-p (list (get-buffer "a.txt")))', 'the idle image')
+    typed = engine.ask('(with-current-buffer "a.txt" (buffer-string))')
+    os.kill(engine.process.pid, signal.SIGKILL)
+    wait(lambda: engine.process.poll() is not None, engine.timeout, 'the end by SIGKILL')
+    relaunch(engine, romacs, '--clean', restored='(and (get-buffer "a.txt") (get-buffer "b.el"))')
+    holds(engine, '(romacs-checkpoint--covers-p (list (get-buffer "a.txt") (get-buffer "b.el")))', 'an image of its own')
+    text, modified, workspace, windows = engine.ask(
+        '(list (with-current-buffer "a.txt" (buffer-string)) (if (buffer-modified-p (get-buffer "a.txt")) 1 0)'
+        ' (if (or (get-buffer "asked.txt") warm-restart-last-report) 1 0) (length (window-list)))')
+    images = image_names(engine)
+    checks = {
+        'unsaved text is back, unsaved': text == typed and modified == 1,
+        'no saved buffer, no windows': (workspace, windows) == (0, 1),
+        'one image, its own': len(images) == 1 and images[0].startswith('checkpoint-'),
+    }
+    return {'text': text, 'images': images, 'windows': windows}, {f'--clean: {what}': held for what, held in checks.items()}
 
 
 def run(args, base, name, output):
@@ -247,6 +339,13 @@ def run(args, base, name, output):
         }
         if name == 'newer':
             checks['the older build wrote it'] = before['exe'] in (args.older, str(Path(args.older).resolve()))
+        for how in (signal.SIGKILL, signal.SIGTERM):
+            entry[how.name], held = end_and_return(engine, expected_exe, how)
+            checks.update(held)
+        entry['asked'], held = end_and_open(engine, expected_exe)
+        checks.update(held)
+        entry['clean'], held = end_and_clean(engine, expected_exe)
+        checks.update(held)
         entry['checks'] = checks
         entry['status'] = 'PASS' if all(checks.values()) else 'FAIL'
     finally:

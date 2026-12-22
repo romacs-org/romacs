@@ -212,7 +212,7 @@ known: a harness not asked yet in this run is asked in the background."
 
 (declare-function warm-restart-request "warm-restart")
 (declare-function warm-restart-request-state "warm-restart" ())
-(declare-function romacs-session-reset-target "romacs-live" ())
+(declare-function romacs-restart-clean-target "romacs-live" ())
 
 (defun romacs-agent-tools--restart-wake-file (session)
   (expand-file-name "restart-wake" (romacs-agent-dir session)))
@@ -228,7 +228,7 @@ editor is between commands; tell the calling session its verdict."
   (let* ((id (romacs-agent-tools--caller))
          (session (and id (romacs-agent-get id)))
          (target (or (gethash "target" arguments)
-                     (and (eq (gethash "fresh" arguments) t) (romacs-session-reset-target)))))
+                     (and (eq (gethash "fresh" arguments) t) (romacs-restart-clean-target)))))
     (warm-restart-request
      :target target
      :fresh (and (eq (gethash "fresh" arguments) t)
@@ -704,7 +704,7 @@ or failed. failure is null unless the check failed: its step, exit (null: it did
 histories and recent files as savehist-mode and recentf-mode save them) and its agent sessions: after an install, the \
 new build runs, without the live Lisp files. target is a build \
 directory (one holding romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
-command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
+command or its own binary. fresh true makes it a clean restart (romacs-restart-clean): onto the installed build \
 when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \
 keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is \
 BLOCKED (unsaved work that cannot be carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \

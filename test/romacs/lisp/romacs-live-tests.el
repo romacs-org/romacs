@@ -620,7 +620,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
           (should (eq (plist-get (car (plist-get fresh :records)) :action) 'deleted)))
         (let ((report (romacs-live-apply plan)))
           (should (eq (plist-get (romacs-live-tests--row report path) :action) 'deleted))
-          (should (string-match-p "romacs-session-reset" (romacs-live-summary report)))
+          (should (string-match-p "romacs-restart-clean" (romacs-live-summary report)))
           (should (= (funcall 'rlt-late-f) 2))
           (should-not romacs-live-ledger))))))
 
@@ -928,7 +928,7 @@ reader, then what waits for its buffers; the report."
         (should-not (romacs-live--entry "lisp/rlt-del.el"))
         (should-not (member dir load-path))
         (should (= (funcall 'rlt-del-f) 2))
-        (should (string-match-p "effects may remain.*romacs-session-reset" (car (plist-get row :warnings)))))
+        (should (string-match-p "effects may remain.*romacs-restart-clean" (car (plist-get row :warnings)))))
       (should (= 3 (length (plist-get (cdr before) :entries))))
       (let ((ledger (cdr (romacs-live--image-part))))
         (should (equal (plist-get ledger :entries) (list (romacs-live--entry "lisp/rlt-keep.el"))))
@@ -978,7 +978,7 @@ reader, then what waits for its buffers; the report."
       (should (equal asked '(rlt-offer-f)))
       (should-not (plist-get report :unbound))
       (should (= (funcall 'rlt-offer-f) 2))
-      (should (string-match-p "romacs-session-reset" (romacs-live-summary report)))
+      (should (string-match-p "romacs-restart-clean" (romacs-live-summary report)))
       (should-not romacs-live-mode-line)
       (should-not romacs-live--touch-timer)
       (with-temp-buffer
@@ -998,7 +998,7 @@ reader, then what waits for its buffers; the report."
            (row (romacs-live-tests--row report "lisp/rlt-broken.el")))
       (should (= (symbol-value 'rlt-broken-var) 2))
       (should (eq (plist-get row :action) 'unstage))
-      (should (string-match-p "effects may remain.*romacs-session-reset" (car (plist-get row :warnings))))
+      (should (string-match-p "effects may remain.*romacs-restart-clean" (car (plist-get row :warnings))))
       (should-not romacs-live-ledger))))
 
 (ert-deftest romacs-live-a-pruned-retired-file-needs-restart-before-reload ()
@@ -1204,10 +1204,10 @@ build's own PATHS, as a restart onto a newer build does."
         (cl-letf (((symbol-function 'warm-restart-request) (lambda (&rest args) (setq asked args)))
                   ;; The store's pruning has a test of its own, on a store of its own.
                   ((symbol-function 'romacs-live-prune-store) #'ignore))
-          (romacs-session-reset)
+          (romacs-restart-clean)
           (should (equal (plist-get asked :fresh) 'unsaved))
           (should (equal (plist-get asked :target) installed))
-          (romacs-session-reset t)
+          (romacs-restart-clean t)
           (should (equal (plist-get asked :fresh) 'buffers))
           ;; No watched build: this executable, with its runtime, even
           ;; when the runtime root holds another one.
@@ -1215,7 +1215,7 @@ build's own PATHS, as a restart onto a newer build does."
             (cl-letf (((symbol-function 'romacs-live--runtime-root) (lambda () installed)))
               (with-temp-file (expand-file-name "romacs-vm-gui" installed) (insert "#!/bin/sh\n"))
               (set-file-modes (expand-file-name "romacs-vm-gui" installed) #o755)
-              (romacs-session-reset)
+              (romacs-restart-clean)
               (should (equal (plist-get asked :target) (expand-file-name invocation-name invocation-directory))))))
       (delete-directory installed t))))
 

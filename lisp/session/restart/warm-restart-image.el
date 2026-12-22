@@ -42,12 +42,26 @@ it is through, at once or later from a timer or a worker's answer, and no
 buffer comes back before every reader is: what a package carries of the
 session that is no buffer (romacs-live.el's ledger of live files).")
 
+(defvar warm-restart-part-left nil
+  "Non-nil while a part's reader is called for a session that ended by
+itself, which what it carries may have brought about: the reader says
+what it had and takes none of it.")
+
+(defvar warm-restart--operation nil
+  "The session handover in progress, `restore' or `restart', across turns.")
+
 (defvar warm-restart-fresh nil
-  "Non-nil while a reset writes its image (`romacs-session-reset'):
+  "Non-nil while a clean restart writes its image (`romacs-restart-clean'):
 `buffers' carries the file buffers and their windows, `unsaved' only
 the buffers holding unsaved text; neither carries the kill ring,
 registers or any image part.  A buffer a package restores (an agent's
 chat) is carried either way: what it shows lives outside the session.")
+
+(defvar warm-restart-unattended nil
+  "Non-nil while an image nobody asked for is made: an idle session's, or
+one at an end nobody confirmed.  No file name handler is asked and no
+other process waited for: what a package's `desktop-save-buffer' would
+ask one, it answers from what it knows.")
 
 (defvar warm-restart-blocker-functions nil
   "Abnormal hook naming why the current buffer cannot be handed over now.
@@ -147,6 +161,24 @@ one over the transcript."
 (defun warm-restart--transcript-name-p (name)
   "Whether NAME is a transcript's (`warm-restart--transcript-name')."
   (string-match-p " (transcript)\\(<[0-9]+>\\)?\\'" name))
+
+(defun warm-restart--unplanned-p (form)
+  "Whether no session handed over the image of FORM to this one: it was
+written while idle or as its session was ended, or it was only found
+\(`warm-restart--found')."
+  (and (plist-member form :left-parts) t))
+
+(defun warm-restart--found (form)
+  "FORM, an image nobody told this session to go on from, without what only
+a restart hands over: its parts are left ones, and its kill ring and
+registers go.  What wrote it cannot tell: a restart may never have come
+to its successor."
+  (if (warm-restart--unplanned-p form)
+      form
+    (cl-loop for (key value) on form by #'cddr
+             unless (memq key '(:kill-ring :yank-index :registers))
+             append (list (if (eq key :parts) :left-parts key) value) into left
+             finally return (if (plist-member left :left-parts) left (append left '(:left-parts nil))))))
 
 ;;;; What of a buffer is data
 

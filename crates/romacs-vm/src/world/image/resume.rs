@@ -21,7 +21,7 @@ pub fn capture(vm: &Vm, file: std::fs::File, key: [u8; 32], budget: Duration, mu
     if !vm.rooted.is_empty() || !vm.terminal_bindings.is_empty() || !vm.subprocesses.is_empty()
         || !vm.ui.detached() || !vm.process_jobs.is_idle() || !vm.isolates.is_empty()
         || vm.keeper.is_some() || vm.inotify.is_some() || !vm.file_watch.is_empty()
-        || !crate::treesit::early_idle()
+        || !crate::treesit::early_idle() || !crate::session_writer::SESSION.idle()
         || vm.objects.iter().any(|o| matches!(o, crate::data::Object::Buffer(b) if b.treesit.early.is_some()))
     {
         return Err("fixture holds external state".into());

@@ -7,6 +7,10 @@
 ;;; Commentary:
 ;; The old process publishes an image for a named server.  The new
 ;; process claims the image when it starts, then removes the pending file.
+;; Two others read the file: a server a launcher started before the
+;; supervisor did (`warm-restart-adopt-pending'), for the image's name, and
+;; an agent's relay (crates/romacs-mcp/src/reconnect.rs), which holds calls
+;; back while the file exists.
 
 ;;; Code:
 
@@ -41,11 +45,6 @@ image records each buffer's own directory, so none is bound."
         (with-file-modes #o700 (make-directory dir t)))
       dir)))
 
-(defun warm-restart--image-name ()
-  "A new image's file name."
-  (expand-file-name (format "%s-%d.image" (format-time-string "%Y%m%dT%H%M%S") (emacs-pid))
-                    (warm-restart--directory)))
-
 (defun warm-restart--pending-path (server &optional directory)
   "Return SERVER's pending image pointer in DIRECTORY without creating it."
   (expand-file-name (format "pending-%s" server)
@@ -65,24 +64,15 @@ claimed, its text is its claim's, which crash recovery finds."
         (and (file-regular-p image) image)))))
 
 (defun warm-restart--publish-pending (image server)
-  "Name IMAGE as what the next server SERVER restores.  Beside IMAGE,
-its .server file names SERVER, so its restore removes just this record."
-  (with-temp-file (concat (file-name-sans-extension image) ".server") (insert server))
+  "Name IMAGE as what the next server SERVER restores."
   (with-temp-file (warm-restart-pending-file server) (insert (expand-file-name image))))
 
-(defun warm-restart--withdraw-pending (image server)
-  (dolist (file (list (warm-restart-pending-file server) (concat (file-name-sans-extension image) ".server")))
-    (ignore-errors (delete-file file))))
-
-(defun warm-restart--claim-pending (file)
-  "Remove the pending record naming image FILE, which this process claimed."
-  (let ((sidecar (concat (file-name-sans-extension file) ".server")))
-    (when (file-readable-p sidecar)
-      (let ((record (warm-restart-pending-file (with-temp-buffer (insert-file-contents sidecar) (buffer-string)))))
-        (when (equal (ignore-errors (with-temp-buffer (insert-file-contents record) (buffer-string)))
-                     (expand-file-name file))
-          (delete-file record)))
-      (delete-file sidecar))))
+(defun warm-restart--withdraw-pending (image)
+  "Remove the pending record naming IMAGE, if one does."
+  (dolist (record (file-expand-wildcards (warm-restart--pending-path "*")))
+    (when (equal (ignore-errors (with-temp-buffer (insert-file-contents record) (buffer-string)))
+                 (expand-file-name image))
+      (delete-file record))))
 
 (provide 'warm-restart-paths)
 ;;; warm-restart-paths.el ends here

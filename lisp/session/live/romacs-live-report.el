@@ -63,7 +63,7 @@ is its error colour."
 (defun romacs-live--retirement-warning (loaded)
   "How to clear effects after a LOADED or merely staged file was deleted."
   (concat (if loaded "Retired from replay. Runtime " "If loading was attempted, runtime ")
-          "effects may remain. Run romacs-session-reset to return to the installed build."))
+          "effects may remain. Run romacs-restart-clean to return to the installed build."))
 
 ;;;; Summary
 

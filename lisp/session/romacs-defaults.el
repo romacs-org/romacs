@@ -13,8 +13,8 @@
 ;; grammars Romacs ships, built-in Org presentation, Org links
 ;; that open documents and web pages in Romacs's own viewers, backups kept
 ;; out of the directories being edited and no lock files written there,
-;; unsaved buffers checkpointed while idle in place of auto-save files
-;; and recovered after a crash (romacs-checkpoint.el), VC logs of the
+;; the session's image written while idle in place of auto-save files
+;; and gone on from after a crash (romacs-checkpoint.el), VC logs of the
 ;; whole history, which C-g stops while they arrive, secrets from the password store, and a
 ;; notmuch hello refreshed on demand only.
 ;; `romacs-defaults-settings' lists them.  ledger/divergences VM2-OOB-DEFAULTS.
@@ -184,9 +184,9 @@ there stops it from merging what another session saved.")
     (auto-save-file-name-transforms
      (append (eval (car (car (get 'auto-save-file-name-transforms 'romacs-defaults-gnu))) t)
              (list (list ".*" (expand-file-name "auto-save/" user-emacs-directory) t))))
-    ;; No `#NAME#' auto-save files: an idle session checkpoints its unsaved
-    ;; buffers in one private file instead, deleted once they are saved and
-    ;; recovered after a crash (lisp/session/restart/romacs-checkpoint.el).  A
+    ;; No `#NAME#' auto-save files: an idle session writes its image to one
+    ;; private file instead, deleted at a confirmed end and gone on from
+    ;; after any other (lisp/session/restart/romacs-checkpoint.el).  A
     ;; buffer that turns `auto-save-mode' on saves into auto-save/, made
     ;; then (`romacs-defaults--auto-save-directory').
     (auto-save-default nil)

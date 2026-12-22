@@ -2416,7 +2416,9 @@ none when dropped.")
                         (should (eq (car (warm-restart--classify)) 'handler))))
                     (let* ((entries (plist-get (warm-restart-plan) :buffers))
                            (chats (cl-remove-if-not (lambda (e) (memq (plist-get e :buffer) all)) entries))
-                           (image (warm-restart-write (list :buffers chats)))
+                           ;; The session before's: this one's own has another name.
+                           (image (warm-restart-write (list :buffers chats)
+                                                      (expand-file-name "before.image" warm-restart-directory)))
                            (warm-restart--problems nil))
                       ;; A crash in that restore gives back the draft, and no other chat.
                       (should (equal (mapcar (lambda (r) (plist-get r :unsaved))
