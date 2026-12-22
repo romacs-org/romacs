@@ -162,6 +162,46 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (should (string-match-p "^\\+-" (transcript)))
       (should (equal (buffer-substring-no-properties held (+ held 3)) "low")))))
 
+(defun romacs-agent-log-tables-tests--long (rows)
+  "A table of ROWS rows of sentences, each with a word of its own."
+  (concat "| Finding | Why it matters | Fix |\n|---|---|---|\n"
+          (mapconcat (lambda (i) (format "| Row%dx reads the repository again whenever a file is saved | It blocks typing for a while with many files open | Ask only for the paths%dx that changed |\n" i i))
+                     (number-sequence 1 rows) "")))
+
+(ert-deftest romacs-agent-log-tables-places-in-a-long-table-follow-their-words ()
+  ;; As it is drawn, refitted, and put back as Markdown.  A row's words
+  ;; repeat in every other: only its own say where a place went.
+  (let ((source (romacs-agent-log-tables-tests--long 40)))
+    (with-temp-buffer
+      (insert "before\n" source "after")
+      (let ((beg 8) (end (+ 8 (length source))) (places nil) (overlays nil))
+        (dolist (word '("Row1x" "Row7x" "paths20x" "Row40x" "paths40x"))
+          (goto-char (point-min))
+          (search-forward word)
+          (push (cons word (copy-marker (match-beginning 0))) places)
+          (push (make-overlay (match-beginning 0) (match-end 0)) overlays))
+        (goto-char (point-min))
+        (dolist (text (list (romacs-agent-log-tables--grid source 100) (romacs-agent-log-tables--grid source 60)
+                            (romacs-agent-log-tables--grid source 120) source))
+          (setq end (+ beg (romacs-agent-log-tables--put beg end text)))
+          (should (equal (buffer-substring-no-properties beg end) (substring-no-properties text)))
+          (pcase-dolist (`(,word . ,place) places)
+            (should (equal (buffer-substring-no-properties place (+ place (length word))) word)))
+          (dolist (overlay overlays)
+            (should (member (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
+                            (mapcar #'car places)))))))))
+
+(ert-deftest romacs-agent-log-tables-rows-end-alike-in-source-and-grid ()
+  (dolist (source (list romacs-agent-log-tables-tests--table "| a | b |\n|---|---|" "| a |\n|---|\n| + | \n| +-x |"
+                        (romacs-agent-log-tables-tests--long 3)))
+    (let* ((grid (romacs-agent-log-tables--grid source 40))
+           (rows (lambda (text) (let ((at 0)) (mapcar (lambda (end) (prog1 (substring text at end) (setq at end)))
+                                                      (romacs-agent-log-tables--row-ends text)))))
+           (drawn (funcall rows grid)))
+      (should (equal (apply #'concat (funcall rows source)) source))
+      (should (equal-including-properties (apply #'concat drawn) grid))
+      (should (= (length drawn) (length (funcall rows source)))))))
+
 (ert-deftest romacs-agent-log-tables-places-around-a-table-stay-around-it ()
   (dolist (held '(nil t))
     (with-temp-buffer

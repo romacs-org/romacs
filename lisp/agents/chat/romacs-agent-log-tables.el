@@ -53,24 +53,54 @@ LABELS, and LINKS on `romacs-agent-log-table'."
   '(face invisible display fontified composition romacs-agent-log-table romacs-markdown-link-target)
   "What a table's text carries of its drawing, not of the transcript.")
 
-(defconst romacs-agent-log-tables--diff-cost 256
-  "How far a table is compared with its grid (`replace-region-contents'):
-unbounded, that grows with the square of the table.")
+(defconst romacs-agent-log-tables--diff-cost 2048
+  "How far a table's row is compared with its grid (`replace-region-contents').
+Unbounded, that grows with the square of the row.")
 
-(defun romacs-agent-log-tables--replace (beg end grid)
-  "Replace BEG..END with GRID, its properties and no others.
-Point and the markers within follow the words they are at, where the
-comparison finds them again.  With none there, as in a reply just drawn,
-nothing is compared."
-  (if (not (romacs--position-held-p beg end))
-      (replace-region-contents beg end grid 0)
-    (replace-region-contents beg end grid nil romacs-agent-log-tables--diff-cost)
+(defun romacs-agent-log-tables--held-p (beg end)
+  "Whether point, a marker or an overlay's edge lies between BEG and END."
+  (or (romacs--position-held-p beg end) (< (next-overlay-change beg) end)))
+
+(defun romacs-agent-log-tables--row-ends (text)
+  "Where each row of TEXT ends, a table's Markdown or its grid, in order.
+The header's row holds the rule under it, a grid's rows each the rule that
+ends them."
+  (let ((drawn (string-prefix-p "+-" text)) (at 0) (ends nil))
+    (while (< at (length text))
+      (let ((next (if-let* ((newline (string-search "\n" text at))) (1+ newline) (length text))))
+        (when (and (> at 0) (or (not drawn) (eq (aref text at) ?+)))
+          (push next ends))
+        (setq at next)))
+    (nreverse ends)))
+
+(defun romacs-agent-log-tables--replace-row (beg end row)
+  "Replace BEG..END with ROW, its properties and no others.
+Point, the markers and the overlays within follow the words they are at."
+  (if (not (romacs-agent-log-tables--held-p beg end))
+      (replace-region-contents beg end row 0)
+    (replace-region-contents beg end row nil romacs-agent-log-tables--diff-cost)
     ;; The characters that matched kept their old properties.
     (let ((at 0))
-      (while (< at (length grid))
-        (let ((next (next-property-change at grid (length grid))))
-          (set-text-properties (+ beg at) (+ beg next) (text-properties-at at grid))
+      (while (< at (length row))
+        (let ((next (next-property-change at row (length row))))
+          (set-text-properties (+ beg at) (+ beg next) (text-properties-at at row))
           (setq at next))))))
+
+(defun romacs-agent-log-tables--replace (beg end grid)
+  "Replace the table BEG..END with GRID, another drawing of it, row by row.
+Only a row that holds someone's place is compared with its new text.  A grid
+in panels has each row several times: the table is then one row."
+  (let ((old (and (romacs-agent-log-tables--held-p beg end)
+                  (romacs-agent-log-tables--row-ends (buffer-substring-no-properties beg end))))
+        (new (romacs-agent-log-tables--row-ends grid)))
+    (if (or (null old) (/= (length old) (length new)))
+        (romacs-agent-log-tables--replace-row beg end grid)
+      ;; From the last, so the places of those before stay.
+      (cl-loop for (old-end old-start) on (nreverse (cons 0 old))
+               for (new-end new-start) on (nreverse (cons 0 new))
+               while old-start
+               do (romacs-agent-log-tables--replace-row (+ beg old-start) (+ beg old-end)
+                                                        (substring grid new-start new-end))))))
 
 (defun romacs-agent-log-tables--put (beg end grid)
   "Put GRID, or the source it is drawn from, in place of BEG..END, with

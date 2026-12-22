@@ -5,8 +5,8 @@ fn mark_marker(cx) { cx.editor_mark_marker() }}
 
 // (romacs--position-held-p BEG END): whether point or a marker lies between
 // BEG and END, at neither. The points and starts of windows and what
-// `save-excursion' saved are markers: replacing text that holds none moves
-// no one's place.
+// `save-excursion' saved are markers. Overlays and the places of indirect
+// buffers are not seen.
 defsubr! { name = "romacs--position-held-p", gnu = "romacs:marker", effect = Reads,
 fn position_held_p(cx, beg: Value, end: Value) { Ok(Value::from_bool(cx.position_held(beg, end)?)) }}
 
