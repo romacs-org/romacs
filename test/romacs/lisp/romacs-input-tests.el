@@ -58,16 +58,15 @@
       (should (= (plist-get g :lines) 4))
       (should-not (plist-get g :fits)))))
 
-(ert-deftest romacs-input-geometry-honours-display-overlay-and-extra-lines ()
-  "String `display' overlays and :extra-lines-fn affect buffer row count cleanly."
+(ert-deftest romacs-input-geometry-honours-overlay-display-and-strings ()
+  "A `display' overlay and the lines a chip tray shows before the text count."
   (with-temp-buffer
     (insert "hello " (make-string 300 ?x) " world")
     (let ((ov (make-overlay 7 307)))
       (overlay-put ov 'display "[img]")
-      (let ((g (romacs-input-geometry 800 400 10 20 10 (current-buffer) 1 10
-                                      :header-lines 1
-                                      :extra-lines-fn (lambda (_buf _cols) 2))))
-        ;; "hello [img] world" fits on 1 row + 2 extra rows = 3 body rows.
+      (overlay-put (make-overlay 1 1) 'before-string "one.png\ntwo.png\n")
+      (let ((g (romacs-input-geometry 800 400 10 20 10 (current-buffer) 1 10 :header-lines 1)))
+        ;; "hello [img] world" fits on 1 row + the tray's 2 = 3 body rows.
         (should (= (plist-get g :body) 3))
         (should (= (plist-get g :lines) 4))
         (should (plist-get g :fits))))))
@@ -782,6 +781,28 @@ layer it was asked from is anchored to."
           (select-window input)
           (should (eq (romacs-input--default-anchor-window) home)))
       (select-window home) (delete-window input))))
+
+(ert-deftest romacs-input-follow-writes-no-pill-of-a-hidden-owner ()
+  "A window change costs nothing for the drafts of owners no window shows."
+  (let* ((owner (generate-new-buffer " *test-input-hidden*"))
+         (comp (generate-new-buffer " *test-input-hidden-comp*"))
+         (written 0)
+         (romacs-input--sessions nil)
+         (session (romacs-input-create :owner owner :buffer comp
+                                       :pill-fn (lambda () (setq written (1+ written)) "draft"))))
+    (unwind-protect
+        (progn
+          (setf (romacs-input-session-pending-pill-p session) t)
+          (romacs-input--follow)
+          (should (= written 0))
+          (should (romacs-input-session-pending-pill-p session))
+          (save-window-excursion
+            (switch-to-buffer owner)
+            (romacs-input--follow)
+            (should (> written 0))))
+      (romacs-input-destroy session)
+      (kill-buffer owner)
+      (kill-buffer comp))))
 
 (provide 'romacs-input-tests)
 ;;; romacs-input-tests.el ends here

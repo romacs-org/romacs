@@ -136,107 +136,27 @@ When REQUIRE-GLASS is non-nil, also requires `romacs-layer-glass'."
        (or (not require-glass) romacs-layer-glass)
        t))
 
-(defun romacs-input--wrap-char (state ch cols tab)
-  "Advance word-wrap STATE [X CARRY ROWS BLANK WRAP-X] by character CH.
-Matches `row_break' in crates/romacs-layout/src/wrap.rs across plain text,
-buffers, and string `display' overlays without materializing the line."
-  (if (eq ch ?\n)
-      (progn
-        (aset state 0 0) (aset state 1 0) (aset state 2 (1+ (aref state 2)))
-        (aset state 3 nil) (aset state 4 nil))
-    (let* ((x (aref state 0)) (carry (aref state 1))
-           (blank (aref state 3)) (white (memq ch '(?\s ?\t)))
-           (adv (if (eq ch ?\t) (- tab (% (+ carry x) tab)) (char-width ch))))
-      (when (and blank (not white)) (aset state 4 x))
-      (aset state 3 white)
-      (if (and (> x 0) (> (+ x adv) cols))
-          (let ((wx (aref state 4)))
-            (if wx
-                (let* ((ncarry (+ carry wx))
-                       (word (- x wx))
-                       (nadv (if (eq ch ?\t) (- tab (% (+ ncarry word) tab)) adv)))
-                  (aset state 2 (1+ (aref state 2)))
-                  (aset state 4 nil)
-                  (if (and (> word 0) (> (+ word nadv) cols))
-                      (let ((c2 (+ ncarry (if (eq ch ?\t) cols word))))
-                        (aset state 1 c2)
-                        (aset state 2 (1+ (aref state 2)))
-                        (aset state 0 (if (eq ch ?\t) (- tab (% c2 tab)) adv)))
-                    (aset state 1 ncarry)
-                    (aset state 0 (+ word nadv))))
-              (let ((ncarry (+ carry (if (eq ch ?\t) cols x))))
-                (aset state 1 ncarry)
-                (aset state 2 (1+ (aref state 2)))
-                (aset state 4 nil)
-                (aset state 0 (if (eq ch ?\t) (- tab (% ncarry tab)) adv)))))
-        (aset state 0 (+ x adv))))))
-
-(defun romacs-input--line-rows (text columns &optional limit)
-  "Visual rows TEXT (one line without newlines) occupies wrapped to COLUMNS.
-Stops once LIMIT rows are reached; honours tabs and word-wrap breaks."
-  (let ((cols (max 1 columns)) (len (length text))
-        (tab (if (and (integerp tab-width) (> tab-width 0)) tab-width 8))
-        (state (vector 0 0 1 nil nil)) (i 0))
-    (while (and (< i len) (or (not limit) (< (aref state 2) limit)))
-      (romacs-input--wrap-char state (aref text i) cols tab)
-      (setq i (1+ i)))
-    (if limit (min (aref state 2) limit) (aref state 2))))
-
-(defun romacs-input--wrapped-lines (text columns &optional limit)
-  "Total visual rows string TEXT occupies wrapped to COLUMNS, capped at LIMIT."
-  (let ((total 0))
-    (cl-loop for line in (split-string (or text "") "\n")
-             while (or (not limit) (< total limit))
-             do (setq total (+ total (romacs-input--line-rows
-                                      line columns (and limit (- limit total))))))
-    (max 1 total)))
-
-(defun romacs-input--buffer-line-rows (pos cols limit)
-  "Count visual rows from POS to end of current logical line in COLS up to LIMIT.
-Returns (ROWS . NEXT-POS) without materializing the full logical line."
-  (let* ((tab (if (and (integerp tab-width) (> tab-width 0)) tab-width 8))
-         (state (vector 0 0 1 nil nil))
-         (done nil))
-    (while (and (not done) (< pos (point-max)) (< (aref state 2) limit))
-      (pcase-let ((`(,disp . ,ov) (get-char-property-and-overlay pos 'display)))
-        (cond
-         ((stringp disp)
-          (let ((end (if ov (overlay-end ov) (next-single-char-property-change pos 'display)))
-                (i 0) (len (length disp)))
-            (while (and (< i len) (< (aref state 2) limit))
-              (romacs-input--wrap-char state (aref disp i) cols tab)
-              (setq i (1+ i)))
-            (setq pos end)))
-         ((eq (char-after pos) ?\n)
-          (setq done t))
-         (t
-          (romacs-input--wrap-char state (char-after pos) cols tab)
-          (setq pos (1+ pos))))))
-    (cons (min (aref state 2) limit)
-          (if (and (< pos (point-max)) (eq (char-after pos) ?\n)) (1+ pos) pos))))
-
-(defun romacs-input--buffer-lines (buffer columns limit &optional extra-lines-fn)
-  "Visual row count of BUFFER wrapped to COLUMNS, stopping at LIMIT."
-  (with-current-buffer buffer
-    (save-restriction
-      (widen)
-      (let ((total (if extra-lines-fn (or (funcall extra-lines-fn buffer columns) 0) 0))
-            (pos (point-min)))
-        (when (zerop (buffer-size))
-          (setq total (max 1 (1+ total))))
-        (while (and (< pos (point-max)) (< total limit))
-          (pcase-let ((`(,rows . ,next)
-                       (romacs-input--buffer-line-rows pos columns (- limit total))))
-            (setq total (+ total rows) pos next)))
-        (when (and (> (buffer-size) 0) (< total limit) (eq (char-before (point-max)) ?\n))
-          (setq total (1+ total)))
-        (max 1 (min total limit))))))
+(defun romacs-input--text-rows (text columns limit &optional window)
+  "The rows TEXT, a buffer or a string, takes wrapped to COLUMNS, at most LIMIT:
+as WINDOW's frame lays it out, overlays, images and all."
+  (if (stringp text)
+      (with-temp-buffer (insert text) (romacs-input--text-rows (current-buffer) columns limit window))
+    (with-current-buffer text
+      (save-restriction
+        (widen)
+        (let* ((window (or window (selected-window)))
+               (frame (window-frame window))
+               (line (frame-char-height frame))
+               (size (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))
+               ;; It does not count the empty line after a last newline.
+               (rows (+ (ceiling (cdr size) (float line)) (if (eq (char-before (point-max)) ?\n) 1 0))))
+          (max 1 (min rows limit)))))))
 
 (cl-defun romacs-input-geometry
     (window-width window-height char-width char-height border text min-lines max-lines
                   &key min-columns max-columns (side-inset 16) (bottom-inset 22)
-                  (top-inset 12) (header-lines 0) extra-lines-fn)
-  "Compute window-clamped floating input geometry for TEXT in a window.
+                  (top-inset 12) (header-lines 0) window)
+  "Compute window-clamped floating input geometry for TEXT over WINDOW.
 Returns a plist (:columns COLS :lines TOTAL :body BODY :header HEADER
 :fits FITS :too-small SMALL).  Fits both width and height inside
 WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
@@ -257,9 +177,7 @@ WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
              (eff-min (min (max 1 min-lines) eff-max))
              (wrap-cols (max 1 (- cols 3)))
              (limit (1+ eff-max))
-             (wrapped (if (bufferp text)
-                          (romacs-input--buffer-lines text wrap-cols limit extra-lines-fn)
-                        (romacs-input--wrapped-lines text wrap-cols limit)))
+             (wrapped (romacs-input--text-rows (or text "") wrap-cols limit window))
              (body (max eff-min (min eff-max wrapped))))
         (list :columns cols :lines (+ hdr body) :body body :header hdr
               :fits (<= wrapped eff-max) :too-small nil)))))
