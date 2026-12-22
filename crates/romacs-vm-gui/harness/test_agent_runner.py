@@ -105,8 +105,11 @@ def agent_results(folder, expected):
 
 
 class Run(unittest.TestCase):
-    def run_all(self, names, jobs):
-        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+    def new_out(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+
+    def run_all(self, names, jobs, out=None):
+        out = out or self.new_out()
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             status = agent_runner.run(names, workflow, sweep, types.SimpleNamespace(jobs=jobs), out)
@@ -166,17 +169,18 @@ class Run(unittest.TestCase):
 
     def test_a_workflow_starting_while_another_is_cleaned_up(self):
         # The first to end is held in its cleanup, unreaped, while the next
-        # starts in the freed place; both end cleanly, nothing left.
-        real, held = agent_runner.end_group, []
+        # starts in the freed place; both end cleanly, nothing left.  Held until
+        # that start, however long a loaded host takes to make the process.
+        real, held, out = agent_runner.end_group, [], self.new_out()
 
         def end_group(pgid):
             if not held:
                 held.append(time.time())
-                time.sleep(1.5)
+                until((out / 'slow-b' / 'ran').exists)
                 held.append(time.time())
             return real(pgid)
         with mock.patch.object(agent_runner, 'end_group', end_group):
-            status, out, summary = self.run_all(['good', 'slow-a', 'slow-b'], 2)
+            status, out, summary = self.run_all(['good', 'slow-a', 'slow-b'], 2, out)
         self.assertEqual(status, 0)
         self.assertTrue(all(row['ok'] and 'outlived' not in row for row in summary.values()), summary)
         # good ends first; slow-b starts once slow-a's place frees, within good's cleanup.
