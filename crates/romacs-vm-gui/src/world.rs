@@ -79,9 +79,13 @@ pub(super) fn boot(store: cli::Store) -> Boot {
     Boot { restored, isolate_world, store_problem, writable: world }
 }
 
-pub(super) fn prune(current: World) {
+/// What a session does with its world once its first frame shows: keep the
+/// image in memory, then prune the store it can write.
+pub(super) fn settle(writable: Option<World>) {
     std::thread::spawn(move || {
-        if let Ok(deleted) = current.prune() && !deleted.is_empty() {
+        let _ = romacs_vm::world::arena::own_image();
+        if let Some(current) = writable
+            && let Ok(deleted) = current.prune() && !deleted.is_empty() {
             romacs_vm::host::event_line("romacs-world", &json!({"event": "pruned", "worlds": deleted}));
         }
     });

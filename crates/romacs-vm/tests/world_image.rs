@@ -698,9 +698,24 @@ fn image_frees(store: &Path) {
         return;
     };
     let census = arena::image_census().unwrap();
+    // Owned, every page of the image is the process's but those of the free
+    // runs it gave back, which stay holes.
+    let (held, len) = (arena::own_image(), arena::mapped_image().unwrap().len);
+    let owned = held + census.runs_released == len && census.runs_released > 0
+        && image_private_pages() * page() == held;
     drop(vm);
     let after = arena::image_census().unwrap();
-    println!("WORLD-IMAGE {}", json!({"linked": (after.small_free, after.runs_kept) != (census.small_free, census.runs_kept)}));
+    println!("WORLD-IMAGE {}", json!({"owned": owned, "linked": (after.small_free, after.runs_kept) != (census.small_free, census.runs_kept)}));
+}
+
+/// How many whole kernel pages of the image's mappings are this process's.
+fn image_private_pages() -> usize {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    maps.lines().filter(|line| line.contains(".rwi")).map(|line| {
+        let (start, end) = line.split(' ').next().unwrap().split_once('-').unwrap();
+        let (start, end) = (usize::from_str_radix(start, 16).unwrap(), usize::from_str_radix(end, 16).unwrap());
+        private_pages(start, end - start)
+    }).sum()
 }
 
 /// The kernel's page: what a discard drops whole, and what
@@ -1164,7 +1179,7 @@ fn a_restored_images_frees_link_nothing_and_dirty_no_image_page() {
     let scratch = scratch(IMAGE_FREES);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "launch", &store)), restored());
-    assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-frees", &store)), json!({"linked": false}).to_string());
+    assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-frees", &store)), json!({"owned": true, "linked": false}).to_string());
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-blocks", &store)),
                json!({"written": true, "freed_released": true, "tail_released": true, "kept": true, "linked": false}).to_string());
     let _ = std::fs::remove_dir_all(&scratch);

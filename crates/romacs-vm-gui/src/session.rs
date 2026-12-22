@@ -161,7 +161,7 @@ impl<'a> Session<'a> {
         // A windowless daemon listens immediately. The oracle transport
         // has already waited for presentation activation.
         let keyboard = live && (self.options.server.name.is_none() || self.options.server.frame);
-        host.borrow_mut().on_launch(keyboard.then_some(self.sender), writable.map(|current| move || world::prune(current)))?;
+        host.borrow_mut().on_launch(keyboard.then_some(self.sender), (live || writable.is_some()).then_some(move || world::settle(writable)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
