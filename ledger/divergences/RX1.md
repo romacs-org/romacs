@@ -39,9 +39,10 @@ registers are GNU's. Three things differ:
 | `a*a*a*b` | 400,000 | overflow in 0.013 s | nil |
 | `\(a*\)*b` | 40 | no answer in 20 s | nil |
 
-**Compilation.** GNU refuses a pattern whose code needs a jump over more
-than 32,767 bytes ("Regular expression too big"). Here one that needs no
-such jump itself, as 70,000 literal characters do not, compiles.
+**Compilation.** GNU refuses a pattern whose compiled code passes 32,768
+bytes ("Regular expression too big"). Here the limit is 32,768 instructions
+within one repeated or alternated part, so more patterns compile: 70,000
+literal characters do.
 
 **Captures.** The odd rule for a loop whose body matches empty (one empty
 iteration runs and keeps its registers) is reproduced, and no pattern is
@@ -52,8 +53,11 @@ answers do differ, for what the host tells it:
   scripts (`a\>` does not match in "aλ").
 - A character above 127 in a multibyte pattern does not match its Latin-1
   byte in a unibyte buffer.
-- `[[:word:]]` always holds the ASCII letters and digits. GNU decides them
-  as it compiles, from the syntax table some earlier search left behind.
+- `[[:word:]]` always holds the ASCII letters and digits. GNU asks the
+  current buffer's syntax table: where `b` is punctuation and case is not
+  folded, `[[:word:]]+` stops before the `b` of "aab" there and not here.
+- `[[:word:]]` and `[[:space:]]` read `syntax-table` text properties when
+  `parse-sexp-lookup-properties` is set. GNU's classes never do.
 
 **Observable?** By code that expects the overflow error, or that relies on
 `condition-case` around a search to notice a hard pattern.

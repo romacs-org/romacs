@@ -333,8 +333,9 @@ impl Parser<'_> {
         self.arms.any_empty |= self.arms.empty;
     }
 
-    /// GNU cannot jump over more than 2^15 bytes of its code. The same
-    /// limit here keeps what a pattern of loops within loops moves small.
+    /// GNU's compiled pattern may not pass 2^15 bytes. The same number of
+    /// instructions as the limit of one repeated or alternated part keeps
+    /// what a pattern of loops within loops moves small.
     fn check_size(&self, start: usize) -> Result<(), RegexCompileError> {
         if self.here() - start < 1 << 15 { Ok(()) } else { Err(RegexCompileError::too_big()) }
     }

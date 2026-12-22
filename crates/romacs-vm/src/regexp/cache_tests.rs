@@ -55,6 +55,19 @@ fn kept_and_recompiled_patterns_match_by_the_table_as_modified() {
     assert!(same(compiled(&vm, "\\sw+").as_ref(), &kept), "the match-time pattern was not compiled again");
 }
 
+/// A kept pattern also answers by the table of the buffer it now searches.
+#[test]
+fn a_kept_pattern_matches_by_another_table() {
+    let mut vm = Vm::new();
+    let end = r#"(progn (string-match "\\sw+" "a_b") (match-end 0))"#;
+    eval(&mut vm, &format!("(setq probe-plain {NEW_TABLE} probe-word {NEW_TABLE})"));
+    eval(&mut vm, r#"(modify-syntax-entry ?_ "w" probe-word)"#);
+    for (table, expected) in [("probe-plain", "1"), ("probe-word", "3"), ("probe-plain", "1")] {
+        eval(&mut vm, &format!("(set-syntax-table {table})"));
+        assert_eq!(eval(&mut vm, end), expected, "{table}");
+    }
+}
+
 /// A completion translation folds by the canon table's effective ranges, its
 /// parents' included, and a syntax table may be one of those parents: an edit
 /// to that syntax table changes how completion folds case.

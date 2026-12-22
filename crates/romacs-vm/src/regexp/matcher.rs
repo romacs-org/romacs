@@ -293,6 +293,8 @@ impl Vm {
             let mut position = search::string_positions(input, (at_byte, at));
             let syntax = syntax::VmSyntax::new(vm, source);
             let found = regex::re_match(compiled, input.bytes, at_byte, input.bytes.len(), &syntax, usize::MAX);
+            // As in GNU, a match given up is no composition, not an error.
+            let _ = regex::take_matcher_error();
             Ok(found.map(|(end, _)| position(end)))
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
