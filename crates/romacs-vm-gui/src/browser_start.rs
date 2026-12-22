@@ -206,7 +206,7 @@ pub(crate) fn classify(status: Option<Status>, stderr: &str) -> Failure {
     }
 }
 
-/// The helper PROGRAM on PROFILE and CEF_DIR, spawned, while the session
+/// The helper PROGRAM on PROFILE and `CEF_DIR`, spawned, while the session
 /// still wants START.
 fn launch(start: &Start<'_>, program: &Path, profile: &Path, presentation: &Presentation, cef_dir: &Path) -> Result<spawn::Child, Failure> {
     let child = spawn_helper(program, profile, presentation).map_err(|e| {

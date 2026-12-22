@@ -512,11 +512,11 @@ popup gets its buffer."
 
 (defun romacs-browser-tests--kill-renderers ()
   "Kill this session's helper's renderers a second from now, as a crash
-does.  Headless CEF ignores `Page.crash' and chrome://crash; a renderer
-is a fork of the sandboxed zygote's own fork, so they are its
-grandchildren."
+does.  Headless CEF ignores `Page.crash' and chrome://crash.  On Linux a
+renderer is a fork of the sandboxed zygote's own fork, so they are its
+grandchildren; macOS has no zygote, so they are the helper's children."
   (start-process "kill-renderers" nil "sh" "-c"
-                 (format "sleep 1; h=$(pgrep -P %d -x romacs-browser); for z in $(pgrep -P $h -f -- '--type=zygote --enable'); do for c in $(pgrep -P $z); do kill -9 $(pgrep -P $c); done; done"
+                 (format "sleep 1; h=$(pgrep -P %d -x romacs-browser); pkill -9 -P $h -f -- --type=renderer; for z in $(pgrep -P $h -f -- '--type=zygote --enable'); do for c in $(pgrep -P $z); do kill -9 $(pgrep -P $c); done; done"
                          (emacs-pid))))
 
 (ert-deftest romacs-browser-crash-fails-its-calls ()
