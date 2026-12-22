@@ -27,10 +27,10 @@ use romacs_display_protocol::types::{FaceId, Point, SurfaceId};
 use romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage;
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use romacs_scene::draw::{DrawList, Source};
-use romacs_scene::layout::{self, Measure, Measured};
+use romacs_scene::layout::{self, Measure};
 use romacs_scene::lower::{self, Resolve};
 use romacs_scene::motion::Policy;
-use romacs_scene::node::{Font, ImageSource, NodeId, SceneId, TextNode};
+use romacs_scene::node::{ImageSource, NodeId, SceneId};
 use romacs_scene::scene::Scene;
 
 /// Surfaces page scenes own come from here up, far above the ids the
@@ -244,7 +244,7 @@ impl PageScene {
                 }
             }
         }
-        let solved = layout::solve(&self.scene, geometry.placement.size(), &BTreeMap::new(), &mut NoText);
+        let solved = layout::solve(&self.scene, geometry.placement.size(), &BTreeMap::new(), &mut NoImages);
         let list = lower::lower(&self.scene, &solved, &mut Marks(self.surfaces.mark));
         if self.uniforms != Some(uniforms) || self.drawn.as_ref() != Some(&list) {
             self.pending = Some(list);
@@ -382,18 +382,10 @@ fn seconds(moved: f64) -> Duration {
     Duration::from_secs_f64(moved.max(0.0))
 }
 
-/// Page scenes hold no text, so nothing measures.
-struct NoText;
+/// Page scenes hold no images, so nothing measures.
+struct NoImages;
 
-impl Measure for NoText {
-    fn text(&mut self, _: &TextNode, _: Option<f64>) -> Measured {
-        Measured::default()
-    }
-
-    fn cell(&mut self, _: &Font) -> Size {
-        Size::ZERO
-    }
-
+impl Measure for NoImages {
     fn image(&mut self, _: &ImageSource) -> Option<Size> {
         None
     }
