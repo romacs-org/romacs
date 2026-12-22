@@ -29,7 +29,6 @@
 (autoload 'romacs-agent-load-session "romacs-agent-fold")
 
 (declare-function romacs-agent-skills-invalidate "romacs-agent-skills" (session))
-(declare-function romacs-agent-tools--woken "romacs-agent-ends" (session))
 
 ;;; Upper-layer dispatch seams
 
@@ -52,6 +51,9 @@
 
 (defvar romacs-agent--forget-ask-function nil
   "Function called with (SESSION REQUEST-ID) to forget a parent approval notice.")
+
+(defvar romacs-agent--delivered-seq-function (lambda (_session) 0)
+  "Function called with (SESSION) for the seq of its last end its parent got.")
 
 ;;; Held-observer release and change notifications
 
@@ -255,7 +257,7 @@ cut in, that run's end told already: known here, or, by an editor before
 this one, given to its parent."
   (and (plist-get event :interrupted) (romacs-agent-interrupted session)
        (> (max (romacs-agent-done-seq session)
-               (if (romacs-agent--live-p session) (romacs-agent-tools--woken session) 0))
+               (if (romacs-agent--live-p session) (funcall romacs-agent--delivered-seq-function session) 0))
           (or (romacs-agent-input-seq session) 0))))
 
 (defun romacs-agent--complete-turn (session event)
