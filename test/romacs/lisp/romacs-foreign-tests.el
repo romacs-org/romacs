@@ -73,6 +73,15 @@
     (dolist (endless (list value vector))
       (should-error (foreign-call '(nil . "abs") :int [:int] endless))
       (should-error (foreign-read endless :int))))
+  ;; A list without an end, in each place one is read.
+  (let ((spine (list :int)))
+    (setcdr spine spine)
+    (dolist (read (list (lambda () (foreign-size (cons :struct spine)))
+                        (lambda () (foreign-call '(nil . "abs") :int spine 1))
+                        (lambda () (foreign-call '(nil . "abs") :int [:int] spine))
+                        (lambda () (foreign-call (cons spine "abs") :int [:int] 1))))
+      (should (string-search "circular, too deep or too large"
+                             (error-message-string (should-error (funcall read)))))))
   ;; Forty levels, each twice the one below: few conses, 2^40 items.
   (let ((type :int) (value 1))
     (dotimes (_ 40) (setq type (list :struct type type) value (list value value)))

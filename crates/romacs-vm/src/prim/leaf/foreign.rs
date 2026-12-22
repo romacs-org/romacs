@@ -24,9 +24,9 @@ impl Room {
         Self { depth: DEPTH, items: ITEMS }
     }
 
-    /// Go one level down, into COUNT items; the caller comes back up.
-    fn enter(&mut self, count: usize) -> Result<()> {
-        let left = self.depth.checked_sub(1).zip(self.items.checked_sub(count));
+    /// Go DEPTH levels down, into ITEMS more; the caller comes back up.
+    fn take(&mut self, depth: usize, items: usize) -> Result<()> {
+        let left = self.depth.checked_sub(depth).zip(self.items.checked_sub(items));
         (self.depth, self.items) = left.ok_or_else(|| error("A foreign type or value is circular, too deep or too large"))?;
         Ok(())
     }
@@ -52,7 +52,7 @@ impl Leaf<'_> {
         let libraries = match (library, self.is_string(library)) {
             (Value::NIL, _) => vec![],
             (one, true) => vec![self.string_bytes(one)?],
-            (list, false) => self.foreign_items(list)?.into_iter().map(|name| self.string_bytes(name)).collect::<Result<_>>()?,
+            (list, false) => self.foreign_items(list, &mut Room::new())?.into_iter().map(|name| self.string_bytes(name)).collect::<Result<_>>()?,
         };
         let name = self.string_bytes(name)?;
         foreign_effect(&name, || native::symbol(&libraries, &name))
@@ -67,6 +67,7 @@ impl Leaf<'_> {
     pub(crate) fn foreign_call(&mut self, function: Value, result: Value, types: Value, arguments: &[Value]) -> Result<(Value, Value)> {
         let signature = self.foreign_signature(result, types)?;
         let mut room = Room::new();
+        room.take(0, arguments.len())?;
         let arguments = arguments.iter().map(|&v| self.foreign_datum(v, &mut room)).collect::<Result<Vec<_>>>()?;
         let address = self.foreign_address(function)?;
         let (value, errno) = foreign_effect(b"call", || native::call(address, &signature, &arguments))?;
@@ -119,11 +120,16 @@ impl Leaf<'_> {
         at.checked_add_signed(offset).ok_or_else(|| error("A foreign address out of range"))
     }
 
-    fn foreign_items(&mut self, list: Value) -> Result<Vec<Value>> {
-        if self.is_vector(list) { return self.vector_values(list); }
+    /// The items of LIST, or a vector, each taken from ROOM before it is
+    /// kept: a circular list ends there.
+    fn foreign_items(&mut self, list: Value, room: &mut Room) -> Result<Vec<Value>> {
+        if self.is_vector(list) {
+            room.take(0, self.vector_len(list)?)?;
+            return self.vector_values(list);
+        }
         let (mut items, mut rest) = (vec![], list);
         while let Some((item, next)) = self.pair(rest) {
-            if items.len() > self.list_limit() { return Err(Fault::Wrong("proper-list-p", list)); }
+            room.take(0, 1)?;
             items.push(item);
             rest = next;
         }
@@ -132,8 +138,8 @@ impl Leaf<'_> {
 
     /// What READ makes of each item of LIST, one level down in ROOM.
     fn foreign_each<T>(&mut self, list: Value, room: &mut Room, read: fn(&mut Self, Value, &mut Room) -> Result<T>) -> Result<Vec<T>> {
-        let items = self.foreign_items(list)?;
-        room.enter(items.len())?;
+        room.take(1, 0)?;
+        let items = self.foreign_items(list, room)?;
         let made = items.into_iter().map(|item| read(self, item, room)).collect();
         room.depth += 1;
         made
@@ -151,9 +157,9 @@ impl Leaf<'_> {
 
     fn foreign_signature(&mut self, result: Value, types: Value) -> Result<Signature> {
         let rest = self.intern("&rest");
-        let items = self.foreign_items(types)?;
-        let fixed = items.iter().position(|&item| item == rest);
         let mut room = Room::new();
+        let items = self.foreign_items(types, &mut room)?;
+        let fixed = items.iter().position(|&item| item == rest);
         let arguments = items.into_iter().filter(|&item| item != rest)
             .map(|item| self.foreign_type(item, &mut room)).collect::<Result<Vec<_>>>()?;
         Ok(Signature { result: self.foreign_type(result, &mut room)?, arguments, fixed })
