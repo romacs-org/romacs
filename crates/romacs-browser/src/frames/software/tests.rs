@@ -183,6 +183,12 @@ fn nearly_full(room: usize) -> (Frames, Display) {
     (frames, display)
 }
 
+/// Whether FRAMES' region is known to its display, as FRAMES has it.
+fn mapped(frames: &Frames) -> bool {
+    let Frames { mode: super::super::Mode::Software(software), .. } = frames else { panic!("software") };
+    software.region.as_ref().expect("a region").mapped
+}
+
 #[test]
 fn an_unacked_region_is_never_overwritten() {
     let (red, green, blue) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0, 0xff, 0, 0xff]), solid(2, 2, [0xff, 0, 0, 0xff]));
@@ -214,6 +220,7 @@ fn a_map_that_went_without_its_paint_is_not_sent_again() {
     let (red, blue) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0xff, 0, 0, 0xff]));
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
     assert_eq!(frames.counts.sent, 0);
+    assert!(mapped(&frames), "the map took the last room");
     frames.link.stream.set_nonblocking(false).expect("blocking");
     // The region holds one picture exactly: the unsent one's place is free.
     assert_eq!(crosses(&mut frames, &mut display, &blue), blue);
@@ -227,6 +234,7 @@ fn a_map_that_did_not_go_is_sent_with_the_next_paint() {
     let (mut frames, mut display) = nearly_full(0);
     let red = solid(2, 2, [0, 0, 0xff, 0xff]);
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
+    assert!(!mapped(&frames));
     frames.link.stream.set_nonblocking(false).expect("blocking");
     assert_eq!(crosses(&mut frames, &mut display, &red), red);
     assert_eq!(display.maps, 1);
