@@ -131,9 +131,11 @@
       (accept-process-output nil 0.02))
     (should (funcall pred))))
 
-(defun romacs-agent-index-tests--wait-state (id state)
-  "Wait until session ID's own host has written its status and its row says STATE.
-A session seeded idle says so before its host has said anything."
+(defun romacs-agent-index-tests--wait-row (id pred)
+  "Wait until session ID's own host has written its status and PRED holds of
+its row.  A session seeded idle says so before its host has said anything,
+and the file is there a moment before its change is told: only the row says
+what the index knows."
   (let ((dir (expand-file-name id (romacs-agent--state-root))))
     (romacs-agent-index-tests--wait
      (lambda ()
@@ -141,7 +143,16 @@ A session seeded idle says so before its host has said anything."
              (status (romacs-agent--read-json (expand-file-name "status.json" dir))))
          (and host status (stringp (gethash "hostRun" host))
               (equal (gethash "hostRun" host) (gethash "hostRun" status))
-              (eq state (romacs-agent-state (romacs-agent-index-session id)))))))))
+              (funcall pred (romacs-agent-index-session id))))))))
+
+(defun romacs-agent-index-tests--wait-state (id state)
+  "Wait until session ID's own host says STATE (`romacs-agent-index-tests--wait-row')."
+  (romacs-agent-index-tests--wait-row id (lambda (row) (eq state (romacs-agent-state row)))))
+
+(defun romacs-agent-index-tests--wait-turn (id)
+  "Wait until session ID's turn is over: nothing but notes follows it, so its
+row and its journal, read one after the other, are of the same moment."
+  (romacs-agent-index-tests--wait-row id (lambda (row) (> (or (romacs-agent-done-seq row) 0) 0))))
 
 (defun romacs-agent-index-tests--start-real-host (dir socket script)
   "Launch real `romacs-agent-host' (non-ring) for DIR and SOCKET running python SCRIPT."
@@ -889,27 +900,21 @@ as a board of every session recorded would."
                              ('codex-plan-mode
                               (romacs-agent-index-tests--wait-state id 'idle)
                               (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
-                              (romacs-agent-index-tests--wait
-                               ;; Its host may not have written the file yet.
-                               (lambda () (when-let* ((status (romacs-agent--read-json (expand-file-name "status.json" dir))))
-                                            (integerp (gethash "planOffer" status)))))
+                              (romacs-agent-index-tests--wait-turn id)
+                              (should (romacs-agent-plan-offer (romacs-agent-get id t)))
                               (let ((live (romacs-agent-get id t))
                                     (romacs-agent--held-notes (make-hash-table :test #'equal)))
                                 (setf (romacs-agent-connection live) client)
                                 (romacs-agent-set-mode live "untrusted readOnly user")
                                 (romacs-agent-set-plan live t)
-                                (romacs-agent-index-tests--wait
-                                 (lambda () (not (gethash "planOffer" (romacs-agent--read-json (expand-file-name "status.json" dir))))))
+                                (romacs-agent-index-tests--wait-row id (lambda (row) (not (romacs-agent-plan-offer row))))
                                 (romacs-agent-index-tests--assert-parity id dir name)))
                              (_
                               (romacs-agent-index-tests--wait-state id 'idle)
                               (if (eq harness 'codex)
                                   (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                                 (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:3" "prompt" []))
-                              (romacs-agent-index-tests--wait
-                               ;; Its host may not have written the file yet.
-                               (lambda () (when-let* ((status (romacs-agent--read-json (expand-file-name "status.json" dir))))
-                                            (> (or (gethash "doneSeq" status) 0) 0))))
+                              (romacs-agent-index-tests--wait-turn id)
                               (romacs-agent-index-tests--assert-parity id dir name)))))
                       (dolist (p (list client host)) (when (process-live-p p) (delete-process p)))))))))
 
