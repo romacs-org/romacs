@@ -29,6 +29,8 @@
 (defvar romacs-mail--status)
 (defvar romacs-mail--conn)
 (declare-function romacs-mail--program "romacs-mail" ())
+(declare-function romacs-mail--error "romacs-mail" (kind message))
+(declare-function romacs-mail-unsaved-dir "romacs-mail" ())
 (declare-function romacs-mail-connect "romacs-mail" ())
 (declare-function romacs-mail-connected-p "romacs-mail" ())
 (declare-function romacs-mail-disconnect "romacs-mail" ())
@@ -377,6 +379,69 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
                   (should ok8)
                   (should (eql (gethash "total" cnt) 1)))))))
       (delete-directory mail-root t))))
+
+;;; What the agent hears of a send
+
+(defmacro romacs-agent-mail-tests--sending (result err &rest body)
+  "Send a transient message the daemon answers with RESULT and ERR, then run BODY.
+BODY sees `spool', its `buffer', and `answer', what the agent got."
+  (declare (indent 2) (debug t))
+  `(let* ((dir (make-temp-file "rmail-agent-sent-" t))
+          (process-environment (cons (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
+                                     process-environment))
+          (spool (expand-file-name "msg.eml" dir))
+          (buffer (generate-new-buffer "agent draft"))
+          (answer nil) (inhibit-message t))
+     (unwind-protect
+         (progn
+           (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+           (cl-letf (((symbol-function 'romacs-mail-request)
+                      (lambda (_method _params callback) (funcall callback ,result ,err))))
+             (romacs-agent-mail--send-encoded
+              (list :spool spool :from "me@example.org" :replied-id "<a@example.org>"
+                    :summary (romacs-mcp--object "draft" "agent draft"))
+              nil buffer nil
+              (lambda (value) (push (cons 'sent value) answer))
+              (lambda (why) (push (cons 'failed why) answer))))
+           (should (= (length answer) 1))
+           (setq answer (car answer))
+           ,@body)
+       (when (buffer-live-p buffer) (kill-buffer buffer))
+       (delete-directory dir t))))
+
+(ert-deftest romacs-agent-mail-send-tells-of-a-missing-sent-copy ()
+  (require 'romacs-mail-send)
+  (cl-letf (((symbol-function 'romacs-mail-tag-message) #'ignore))
+    (romacs-agent-mail-tests--sending
+        (romacs-mcp--object "message_id" "<s@example.org>" "sent_copy_error" "No space") nil
+      (should (eq (car answer) 'sent))
+      (should (equal (gethash "status" (cdr answer)) "sent"))
+      (should (equal (gethash "sent_copy_error" (cdr answer)) "No space"))
+      (let ((file (gethash "message_file" (cdr answer))))
+        (should (string-prefix-p (romacs-mail-unsaved-dir) file))
+        (should (file-readable-p file)))
+      (should-not (buffer-live-p buffer)))))
+
+(ert-deftest romacs-agent-mail-sent-stays-sent-when-what-follows-fails ()
+  (require 'romacs-mail-send)
+  (dolist (failure '(error quit))
+    (cl-letf (((symbol-function 'romacs-mail-tag-message)
+               (lambda (&rest _) (signal failure '("no tag")))))
+      (romacs-agent-mail-tests--sending (romacs-mcp--object "message_id" "<s@example.org>") nil
+        (should (eq (car answer) 'sent))
+        (should-not (gethash "sent_copy_error" (cdr answer)))
+        (should (file-exists-p spool))
+        (should-not (buffer-live-p buffer))))))
+
+(ert-deftest romacs-agent-mail-send-tells-unconfirmed-from-failed ()
+  (require 'romacs-mail-send)
+  (pcase-dolist (`(,kind ,unsure) '(("unconfirmed" t) ("disconnected" t) ("unavailable" nil) ("smtp" nil)))
+    (romacs-agent-mail-tests--sending nil (romacs-mail--error kind "why")
+      (should (eq (car answer) 'failed))
+      (should (eq unsure (and (string-match-p "may have been sent" (cdr answer)) t)))
+      (should (eq unsure (and (string-match-p (regexp-quote spool) (cdr answer)) t)))
+      (should (eq unsure (file-exists-p spool)))
+      (should-not (buffer-live-p buffer)))))
 
 (ert-deftest romacs-agent-mail-e2e-draft-send-dry-run-and-allowlist ()
   (let ((mail-root (make-temp-file "rmail-agent-send-" t)))

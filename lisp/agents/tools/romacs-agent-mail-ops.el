@@ -22,6 +22,8 @@
 (declare-function romacs-mail-index-db "romacs-mail" ())
 (declare-function romacs-mail-tag-message "romacs-mail" (message-id add remove))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
+(declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool copy-error))
+(declare-function romacs-mail-send-unconfirmed "romacs-mail-send" (err))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
 (declare-function romacs-mail-known-folders "romacs-mail-bridge" ())
@@ -452,39 +454,68 @@ Never loads `romacs-mail' when it is not already loaded."
               (romacs-agent-mail--fetch-target-message arguments #'finish reject))))))
       (_ (user-error "Unknown mail_draft action %S; expected create, list, get, update, or discard" action)))))
 
+(defun romacs-agent-mail--kill-draft (buf)
+  "Kill the compose buffer BUF, if it lives, without asking."
+  (when (buffer-live-p buf)
+    (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
+
+(defun romacs-agent-mail--sent (result encoded buf resolve)
+  "Answer RESOLVE that the server took ENCODED, as the daemon's RESULT says.
+Then tag the message replied to and kill the compose buffer BUF: neither
+can make the mail unsent, so what fails there is only told."
+  (let* ((summary (plist-get encoded :summary))
+         (replied-id (plist-get encoded :replied-id))
+         (copy-error (gethash "sent_copy_error" result)))
+    (remhash "draft" summary)
+    (puthash "status" "sent" summary)
+    (puthash "message_id" (or (gethash "message_id" result) "") summary)
+    (when copy-error
+      (puthash "sent_copy_error" copy-error summary)
+      (puthash "message_file" (romacs-mail-send-keep-unsaved (plist-get encoded :spool) copy-error) summary))
+    (funcall resolve summary)
+    (dolist (step (list (lambda ()
+                          (when (and (stringp replied-id) (not (string-empty-p replied-id)))
+                            (romacs-mail-tag-message replied-id '("replied") nil)))
+                        (lambda () (romacs-agent-mail--kill-draft buf))))
+      (condition-case failure
+          (funcall step)
+        ((error quit) (message "Mail sent, but then: %s" (error-message-string failure)))))))
+
+(defun romacs-agent-mail--send-failed (err encoded owned-buf reject)
+  "Answer REJECT that ENCODED was not sent, or may have been, as ERR says.
+The transient compose buffer OWNED-BUF goes, with its spool file unless
+the server may have the message."
+  (let ((spool (plist-get encoded :spool))
+        (unconfirmed (romacs-mail-send-unconfirmed err)))
+    (funcall reject (if unconfirmed (format "%s (the message is in %s)" unconfirmed spool)
+                      (romacs-agent-mail--err-text err)))
+    (when owned-buf
+      (unless unconfirmed (ignore-errors (delete-file spool)))
+      (romacs-agent-mail--kill-draft owned-buf))))
+
 (defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject)
   "Send ENCODED plist via daemon (or return dry-run) and clean up buffers.
 DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
   (let ((spool (plist-get encoded :spool))
         (from (plist-get encoded :from))
-        (replied-id (plist-get encoded :replied-id))
         (summary (plist-get encoded :summary)))
     (if dry-run
         (progn
           (ignore-errors (delete-file spool))
-          (when (and owned-buf (buffer-live-p owned-buf))
-            (let ((kill-buffer-query-functions nil)) (kill-buffer owned-buf))
+          (when (buffer-live-p owned-buf)
+            (romacs-agent-mail--kill-draft owned-buf)
             (remhash "draft" summary))
           (puthash "status" "dry_run" summary)
           (puthash "size_bytes" (plist-get encoded :size) summary)
           (puthash "recipient_policy" (plist-get encoded :policy) summary)
           (funcall resolve summary))
-      (romacs-agent-mail--rpc
+      ;; Not `romacs-agent-mail--rpc': a failure once it is sent is no rejection.
+      (romacs-mail-request
        "send" (romacs-agent-rpc-object "path" spool "from" from)
-       (lambda (res)
-         (when (and (stringp replied-id) (not (string-empty-p replied-id)))
-           (romacs-mail-tag-message replied-id '("replied") nil))
-         (when (buffer-live-p (or owned-buf draft-buf))
-           (let ((kill-buffer-query-functions nil)) (kill-buffer (or owned-buf draft-buf))))
-         (remhash "draft" summary)
-         (puthash "status" "sent" summary)
-         (puthash "message_id" (or (and (hash-table-p res) (gethash "message_id" res)) "") summary)
-         (funcall resolve summary))
-       (lambda (err)
-         (when (and owned-buf (buffer-live-p owned-buf))
-           (ignore-errors (delete-file spool))
-           (let ((kill-buffer-query-functions nil)) (kill-buffer owned-buf)))
-         (funcall reject err))))))
+       (lambda (result err)
+         (if err
+             (romacs-agent-mail--send-failed err encoded owned-buf reject)
+           (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))))))
 
 (defun romacs-agent-mail--send (arguments)
   "Send a draft buffer or compose/reply/forward and send through `romacs-mail'."

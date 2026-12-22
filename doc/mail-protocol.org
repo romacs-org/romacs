@@ -271,8 +271,10 @@ it syncs that folder at once to pull the server's copy.  It deletes =path=
 on success and keeps it on failure.  Once the server accepted the message
 the reply is never an error: when the sent copy cannot be written it adds
 ="sent_copy_error":S= and =path= stays, as the only copy, not to be sent
-again.  Errors: =kind= =refused= (recipient
-allowlist, below), =auth=, =network=, =smtp=.
+again; Lisp moves it to =$XDG_DATA_HOME/romacs/mail/unsaved=.  Errors: =kind= =refused= (recipient
+allowlist, below), =auth=, =network=, =smtp=, and =unconfirmed= when the
+whole message went out and no answer came: it may have been sent, as it may
+when the socket closes before the reply.
 
 ** sync ={account, dry_run}=
 → ={}= at once; the sync runs in the background.  No =account=: all.

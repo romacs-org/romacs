@@ -33,6 +33,8 @@ pub enum ErrorKind {
     Auth,
     Network,
     Smtp,
+    /// The message went out whole, and no answer says whether it was taken.
+    Unconfirmed,
     Imap,
     Config,
 }
@@ -46,6 +48,7 @@ impl ErrorKind {
             Self::Auth => "auth",
             Self::Network => "network",
             Self::Smtp => "smtp",
+            Self::Unconfirmed => "unconfirmed",
             Self::Imap => "imap",
             Self::Config => "config",
         }

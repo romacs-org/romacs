@@ -108,6 +108,7 @@ fn decode_rpc_error(err: &Value) -> MailError {
         "auth" => MailError::Auth(message),
         "network" => MailError::Network(message),
         "smtp" => MailError::Smtp(message),
+        "unconfirmed" => MailError::Unconfirmed(message),
         _ => MailError::Internal(message),
     }
 }

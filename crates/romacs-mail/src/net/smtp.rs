@@ -183,7 +183,8 @@ impl<S: Read + Write> SmtpClient<S> {
     ///
     /// # Errors
     ///
-    /// Returns `Network`, `Auth`, or `Smtp` errors if the server rejects the transaction.
+    /// Returns `Network`, `Auth`, or `Smtp` errors if the server rejects the
+    /// transaction, `Unconfirmed` when it does not answer the whole message.
     pub fn submit(
         &mut self,
         sender: &str,
@@ -199,7 +200,10 @@ impl<S: Read + Write> SmtpClient<S> {
         let data_reply = self.command("DATA")?;
         expect_code(&data_reply, &[354], ErrorKind::Smtp, "DATA")?;
         self.write_all_bytes(dot_stuffed_crlf)?;
-        let done_reply = self.read_reply()?;
+        let done_reply = self.read_reply().map_err(|e| {
+            let why = format!("no answer to the message, which may have been sent: {}", e.message);
+            NetError::new(ErrorKind::Unconfirmed, why)
+        })?;
         expect_code(&done_reply, &[250], ErrorKind::Smtp, "DATA end")?;
         Ok(())
     }
@@ -451,6 +455,30 @@ mod tests {
         client.quit();
         let received = server.join().expect("server thread");
         assert!(received.iter().all(|l| !l.contains("Bcc:")));
+    }
+
+    /// Only a server that answers says that it did not take the message.
+    #[test]
+    fn a_message_without_an_answer_is_unconfirmed_not_refused() {
+        for (answer, kind) in [("", ErrorKind::Unconfirmed), ("25", ErrorKind::Unconfirmed), ("554 no\r\n", ErrorKind::Smtp)] {
+            let (port, server) = spawn_mock_smtp(vec![
+                (None, "220 mock.example.org ESMTP\r\n"),
+                (Some("EHLO "), "250 mock.example.org\r\n"),
+                (Some("MAIL FROM:"), "250 OK\r\n"),
+                (Some("RCPT TO:"), "250 OK\r\n"),
+                (Some("DATA"), "354 go on\r\n"),
+                (Some("Subject: s"), ""),
+                (Some(""), ""),
+                (Some("body"), ""),
+                (Some("."), answer),
+            ]);
+            let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            let mut client = SmtpClient::from_connected_stream(stream).expect("greeting");
+            let wire = prepare_smtp_data(b"Subject: s\n\nbody\n");
+            let err = client.submit("a@example.org", &["b@example.net".into()], &wire).unwrap_err();
+            assert_eq!(err.kind, kind, "{answer:?}: {}", err.message);
+            server.join().expect("server");
+        }
     }
 
     #[test]

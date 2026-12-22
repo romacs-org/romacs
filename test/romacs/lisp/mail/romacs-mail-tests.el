@@ -353,7 +353,9 @@ and `fake-toasts'."
           (fake-peer nil)
           (fake-toasts nil)
           (fake-server nil)
-          (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+          (process-environment (append (list (concat "XDG_RUNTIME_DIR=" runtime)
+                                             (concat "XDG_DATA_HOME=" (expand-file-name "data" runtime)))
+                                       process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
                                    :imap "imap.example.org" :smtp "smtp.example.org:587")))
           (romacs-mail--status nil)
@@ -702,8 +704,9 @@ and `fake-toasts'."
              id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>"
                                          "sent_copy_error" "Not a directory"))
           (romacs-mail-tests--default-handler method params id)))
-    (let ((spool (romacs-mail-send--spool-path))
-          (inhibit-message t))
+    (let* ((spool (romacs-mail-send--spool-path))
+           (kept (expand-file-name (file-name-nondirectory spool) (romacs-mail-unsaved-dir)))
+           (inhibit-message t))
       (with-temp-file spool (insert "Subject: s\n\nbody\n"))
       ;; As when this is the retry of an earlier failure.
       (setq romacs-mail-send--last-failed (list :spool spool :from "me@example.org"))
@@ -716,8 +719,56 @@ and `fake-toasts'."
                              (buffer-list)))
         (should-error (romacs-mail-resend) :type 'user-error)
         (with-current-buffer (messages-buffer)
-          (should (save-excursion (goto-char (point-max)) (search-backward spool nil t))))
-        (should (file-readable-p spool))))))
+          (should (save-excursion (goto-char (point-max)) (search-backward kept nil t))))
+        ;; The outbox goes with the login; the only copy does not.
+        (should (string-prefix-p (getenv "XDG_DATA_HOME") kept))
+        (should-not (file-exists-p spool))
+        (should (equal (with-temp-buffer (insert-file-contents kept) (buffer-string))
+                       "Subject: s\n\nbody\n"))
+        (should (= (file-modes (romacs-mail-unsaved-dir)) #o700))))))
+
+(ert-deftest romacs-mail-send-names-the-outbox-when-it-cannot-move-the-message ()
+  (let* ((dir (make-temp-file "rmail-unsaved-" t))
+         (spool (expand-file-name "msg.eml" dir))
+         (blocked (expand-file-name "file" dir))
+         (process-environment (cons (concat "XDG_DATA_HOME=" blocked) process-environment)))
+    (unwind-protect
+        (progn
+          (dolist (file (list spool blocked)) (with-temp-file file (insert "x")))
+          (should (equal (romacs-mail-send-keep-unsaved spool "no space") spool))
+          (should (file-exists-p spool)))
+      (delete-directory dir t))))
+
+;; No answer is no refusal: the message may be with its reader.
+(ert-deftest romacs-mail-send-without-an-answer-may-have-been-sent ()
+  (dolist (how '(unconfirmed closed))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (cond ((not (equal method "send")) (romacs-mail-tests--default-handler method params id))
+                ((eq how 'closed) (romacs-agent-rpc-close fake-peer) nil)
+                (t (romacs-agent-rpc-error id -32002 "unconfirmed" "no answer to the message"))))
+      (let ((spool (romacs-mail-send--spool-path)) (inhibit-message t))
+        (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+        (save-window-excursion
+          (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\ndraft")
+          (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
+          (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
+          (with-current-buffer "*romacs-mail-failed-draft*"
+            (should (string-match-p "May have been sent" header-line-format))
+            (should-not (string-match-p "Send failed" header-line-format))
+            (should (string-match-p "draft" (buffer-string))))
+          (should (file-exists-p spool)))))))
+
+;; A request that never left has not been done.
+(ert-deftest romacs-mail-disconnect-tells-pending-from-queued ()
+  (let* ((conn (romacs-mail--conn-make)) (kinds nil)
+         (hear (lambda (name)
+                 (lambda (_result err)
+                   (push (cons name (and (romacs-mail-send-unconfirmed err) t)) kinds)))))
+    (puthash 1 (funcall hear 'pending) (romacs-mail--conn-pending conn))
+    (push (list "send" nil (funcall hear 'queued)) (romacs-mail--conn-queued conn))
+    (romacs-mail--teardown conn nil)
+    (should (equal (reverse kinds) '((pending . t) (queued))))))
 
 (defun romacs-mail-tests--filter-status (thread)
   "What the filter prompt of the tree of THREAD would show."
