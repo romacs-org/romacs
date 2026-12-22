@@ -107,8 +107,9 @@ open answers, whatever the editor has folded so far."
    ((romacs-agent-events-p session)
     (1- (romacs-agent--journal-end session)))
    ((and-let* ((journaled (romacs-agent-service--journal-seq session)))
-      ;; A ring host's records go on from its journal's, which ends there.
-      (if (romacs-agent--ring-host-p session)
+      ;; A ring host's records go on from its journal's, and are read
+      ;; while it lives; its journal is after (`romacs-agent-service-history-read').
+      (if (and (romacs-agent--live-host-p session) (romacs-agent--ring-host-p session))
           (max journaled (romacs-agent-service--said-seq session))
         journaled)))
    (t (romacs-agent-service--said-seq session))))

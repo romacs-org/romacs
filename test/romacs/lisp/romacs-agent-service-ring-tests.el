@@ -112,8 +112,8 @@ chat is to be drawn afresh, never shown its end twice."
 (ert-deftest romacs-agent-service-ring-after-a-journal ()
   "A session journaled before it had a ring opens on its ring's last record,
 and one its service has not heard all of opens all the same."
-  (let ((journal (mapconcat (lambda (seq) (concat (json-serialize (romacs-mcp--object "note" "old" "seq" seq "t" seq)) "\n"))
-                            (number-sequence 1 20) "")))
+  (let ((journal (mapconcat (lambda (record) (concat (json-serialize record) "\n"))
+                            (romacs-agent-service-ring-tests--records 1 20) "")))
     (romacs-agent-service-ring-tests--with
      (lambda () (romacs-agent-service-ring-tests--records 24 85)) 85
      (lambda (read)
@@ -122,6 +122,12 @@ and one its service has not heard all of opens all the same."
          (setf (romacs-agent-seq session) 0)
          (should (= (romacs-agent-service--last-seq session) 20)))
        (should (= 62 (length (cl-remove-if-not #'cl-plusp (romacs-agent-service-ring-tests--seqs (funcall read 85 4000))))))
+       ;; Its host gone, the journal is what is read.
+       (cl-letf (((symbol-function 'romacs-agent--live-host-p) #'ignore))
+         (let* ((session (romacs-agent--make :id "s1" :dir (plist-get romacs-agent-service-ring-tests--at :dir) :seq 4266))
+                (last (romacs-agent-service--last-seq session)))
+           (should (= last 20))
+           (should (equal (romacs-agent-service-ring-tests--seqs (funcall read last 4000)) (number-sequence 1 20)))))
        ;; An open's own seq, behind the ring's first, is never reset.
        (cl-letf (((symbol-function 'romacs-agent-service--last-seq) (lambda (_) 20)))
          (should (eq (gethash "reset" (funcall read 20 4000)) :false))))
@@ -149,6 +155,18 @@ turn, or after the request, is reset."
          (should (string-search "reply 1" (json-serialize reply)))))
      (should (eq (gethash "reset" (funcall read 76 4000)) t))
      (should (eq (gethash "reset" (funcall read 90 4000 50)) t))))
+  ;; The next turn has begun: that before it is in the log.
+  (romacs-agent-service-ring-tests--with
+   (lambda () (cons (romacs-agent-service-ring-tests--ask 36) (romacs-agent-service-ring-tests--records 80 90))) 90
+   (lambda (read)
+     (let ((reply (funcall read 90 20)))
+       (should (eq (gethash "reset" reply) :false))
+       (should (string-search "reply 1" (json-serialize reply)))
+       (should (string-search "ring 90" (json-serialize reply))))
+     (should (equal (romacs-agent-service-ring-tests--seqs (funcall read 90 5)) '(86 87 88 89 90)))
+     (should (eq (gethash "reset" (funcall read 70 20)) t))
+     (should (eq (gethash "reset" (funcall read 90 4000 50)) t)))
+   nil 80)
   ;; In a turn that runs, it is all there is.
   (romacs-agent-service-ring-tests--with
    (lambda () (list (romacs-agent-service-ring-tests--ask 90))) 90

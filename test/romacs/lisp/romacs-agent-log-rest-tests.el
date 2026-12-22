@@ -407,10 +407,9 @@ records its host replays, asks again, and then holds the whole turn."
           (romacs-agent-log-rest-tests--says ctx "long" (funcall (plist-get ctx :steps) 20 0))
           (romacs-agent-ring-tests--wait (lambda () (> (romacs-agent-seq session) 100)) 10 "turn")
           (cl-letf (((symbol-function 'romacs-agent--request-ring)
-                     (lambda (&rest args)
-                       (let ((process (apply request args)))
-                         (when (< (cl-incf asked) romacs-agent-log-rest-tries) (run-at-time 0 nil #'delete-process process))
-                         process))))
+                     (lambda (session query then)
+                       (let ((lost (< (cl-incf asked) romacs-agent-log-rest-tries)))
+                         (funcall request session query (lambda (snap) (funcall then (and (not lost) snap))))))))
             (cl-letf (((symbol-function 'romacs-agent--fetch-ring) #'ignore))
               (setq chat (romacs-agent-ring-tests--board-open id)))
             (with-current-buffer chat

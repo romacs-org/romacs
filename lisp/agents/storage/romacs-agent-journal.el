@@ -538,14 +538,15 @@ none."
         (and-let* ((method (gethash "method" out)) ((stringp method)))
           (string-match-p "requestApproval\\|requestUserInput\\|request_permission" method)))))
 
-(defun romacs-agent--ring-covers-p (meta after asks)
-  "Whether a ring of META holds every record past seq AFTER; ASKS, whether
-what it sent of them is requests to the user only.  A host holds such a
-request until it is answered, long after the turn it came in: it says
-nothing of the records after it, but in a turn that still runs."
+(defun romacs-agent--ring-covers-p (meta after record)
+  "Whether a ring of META holds every record past seq AFTER, RECORD the
+first of those it sent.  A host holds a request to the user until it is
+answered, long after the turn it came in: its first record such a one,
+only what follows the start of a turn that still runs is known held."
   (let ((first (romacs-agent--ring-first meta)) (turn (gethash "turnSeq" meta)))
     (and first (<= first (1+ after))
-         (or (not asks) (and (integerp turn) (<= turn (1+ after)))))))
+         (or (not (romacs-agent--ring-ask-p record)) (/= (gethash "seq" record) first)
+             (and (integerp turn) (<= turn (1+ after)))))))
 
 (defun romacs-agent--attachment-record-kind (record notes-only)
   "Classify RECORD received by an attachment.
