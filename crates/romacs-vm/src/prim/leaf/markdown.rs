@@ -35,11 +35,6 @@ impl TextSlice {
         // A placeholder reads as a letter of its width, never as the
         // character it borrows (a space or a symbol to the parser).
         let text = body.slice_standing_in(bytes.clone(), &crate::text::LETTER_STAND_INS).map_err(Fault::Error)?.into_owned();
-        Self::of(&bytes, &chars, text)
-    }
-
-    /// TEXT, a buffer's over BYTES, which are CHARS.
-    fn of(bytes: &Range<ByteOffset>, chars: &Range<usize>, text: String) -> R<Self> {
         if text.len() != bytes.end.0 - bytes.start.0 {
             return Err(Fault::Error("romacs-markdown: byte length mismatch".into()));
         }
@@ -49,11 +44,11 @@ impl TextSlice {
 }
 
 /// What `markdown_synced`'s reader answers from: the index, the buffer's
-/// text, the blocks the sync parsed, if any, and the quit probe.
+/// text, the blocks the sync parsed and where they lie, and the quit probe.
 struct Synced<'a> {
     index: &'a markdown::Index,
     body: &'a TextBody,
-    parsed: Option<markdown::Slice>,
+    parsed: Option<(markdown::Slice, SliceMap)>,
     stop: &'a NativeStop,
 }
 
@@ -69,8 +64,8 @@ impl Synced<'_> {
     /// Text and its parse over BLOCKS at least: the sync's own when it read
     /// them.
     fn blocks(&mut self, blocks: Range<usize>) -> R<(TextSlice, markdown::Parsed)> {
-        match self.parsed.take_if(|read| read.chars.start <= blocks.start && blocks.end <= read.chars.end) {
-            Some(read) => Ok((TextSlice::of(&byte_range(self.body, &read.chars)?, &read.chars, read.text)?, read.parsed)),
+        match self.parsed.take_if(|(read, _)| read.chars.start <= blocks.start && blocks.end <= read.chars.end) {
+            Some((read, map)) => Ok((TextSlice { text: read.text, map }, read.parsed)),
             None => self.parse(blocks.clone(), blocks.start == 0),
         }
     }
@@ -173,13 +168,15 @@ impl Leaf<'_> {
             let body = cx.markdown_body(buffer)?;
             let mut index = body.markdown.borrow_mut();
             let was_built = index.built();
-            let mut read = |chars| TextSlice::read(body, chars).map(|slice| slice.text).unwrap_or_default();
+            // Where the last text read lies: the one whose parse is handed on.
+            let mut map = None;
+            let mut read = |chars| TextSlice::read(body, chars).map(|slice| { map = Some(slice.map); slice.text }).unwrap_or_default();
             let Ok(synced) = index.sync(body.len_chars(), &mut read, &stop) else {
                 drop(index);
                 cx.native_poll()?;
                 return Err(interrupted());
             };
-            let (damage, parsed) = synced.map_or((0..0, None), |synced| (synced.damage, synced.parsed));
+            let (damage, parsed) = synced.map_or((0..0, None), |synced| (synced.damage, synced.parsed.zip(map)));
             let result = f(Synced { index: &index, body, parsed, stop: &stop });
             drop(index);
             let written = result.as_ref().map_or(0..0, |(_, written)| written.clone());
