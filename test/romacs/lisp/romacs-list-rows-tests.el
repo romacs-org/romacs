@@ -447,6 +447,16 @@ off its row."
       (should (romacs-list-rows-find 900 900))
       (should (= (plist-get (romacs-list-row) :id) 900)))))
 
+(ert-deftest romacs-list-rows-find-moves-no-other-window-where-growth-stops ()
+  "A list with undo on does not grow: a row past its text is not gone to."
+  (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 3000))
+    (let ((two (split-window-below)))
+      (set-window-buffer two (current-buffer))
+      (set-window-point two (romacs-list--find 3))
+      (buffer-enable-undo)
+      (should-not (romacs-list-rows-find 2900 2900))
+      (should (= (get-text-property (window-point two) 'romacs-list-id) 3)))))
+
 (ert-deftest romacs-list-rows-finds-no-row-a-narrowing-leaves-out ()
   (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 3000))
     (narrow-to-region (point-min) (pos-bol 4))

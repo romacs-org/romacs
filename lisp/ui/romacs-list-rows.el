@@ -749,10 +749,10 @@ and put the mark on it, so the pop goes there."
 
 (defun romacs-list-rows-find (id key)
   "Move to the row named ID, of the source's KEY; return its start, or nil.
-No text yet, its page is shown: grown to, where other windows show the list."
+No text yet, its page is shown; with more windows, it is grown to if it can."
   (let ((there (lambda () (romacs-list-goto id))) (windows (romacs-list-windows (current-buffer))))
     (cond ((or (funcall there) (and (cdr windows) (romacs-list-rows--grow-until there nil))))
-          ((not (buffer-narrowed-p))
+          ((not (or (buffer-narrowed-p) (and (cdr windows) (< (plist-get romacs-list-rows--ends :rows) romacs-list-rows-limit))))
            (romacs-list-rows--show-spots
             `((,(car windows) ,id ,key ,(if windows (/ (window-body-height (car windows)) 2) 0) 0)
               ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots))) t)
