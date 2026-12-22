@@ -69,3 +69,50 @@ fn a_gui_probe_error_ends_its_session_at_once() {
     assert_eq!((output.status.code(), written.as_str()), (Some(1), r#"{"error":"Setup broke at 3"}"#),
         "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 }
+
+/// A GUI probe with `:setup-ready' waits for its setup redisplay and
+/// predicate to settle before marking start or running step 0.
+#[test]
+fn a_gui_probe_waits_for_setup_ready_before_starting_steps() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scaling-setup-ready-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("probes")).unwrap();
+    std::fs::write(
+        dir.join("probes/gated.el"),
+        "(defvar scaling--gate-polls 0)\n\
+         (defvar scaling--gate-ran nil)\n\
+         (scaling-probe gated :gui t :n 1 :steps 1\n\
+           :setup (setq scaling--gate-polls 0 scaling--gate-ran nil)\n\
+           :setup-ready (progn (setq scaling--gate-polls (1+ scaling--gate-polls))\n\
+                               (>= scaling--gate-polls 3))\n\
+           :body (setq scaling--gate-ran scaling--gate-polls))\n",
+    ).unwrap();
+    let out = dir.join("out.json");
+    let form = format!(
+        "(let ((scaling--probe-directory {:?}) (marks 0) (next nil))\n\
+           (cl-letf (((symbol-function 'romacs--redisplay-since-mark)\n\
+                      (lambda (&optional mark) (if mark (progn (setq marks (1+ marks)) nil) (> marks 0))))\n\
+                     ((symbol-function 'run-with-timer)\n\
+                      (lambda (_secs _rep fn &rest args) (setq next (cons fn args))))\n\
+                     ((symbol-function 'kill-emacs)\n\
+                      (lambda (&optional code) (princ (format \"CODE=%s POLLS=%s RAN=%s\" code scaling--gate-polls scaling--gate-ran)))))\n\
+             (timer-event-handler (scaling-gui-start 'gated 1 {:?}))\n\
+             (dotimes (_ 8)\n\
+               (when next\n\
+                 (let ((cur next)) (setq next nil) (apply (car cur) (cdr cur)))))))",
+        dir.join("probes"),
+        out
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+        .arg("-Q").arg("--batch")
+        .arg("-l").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling/probes.el"))
+        .args(["--eval", &form])
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("CODE=0 POLLS=3 RAN=3"), "stdout={stdout}\nstderr={stderr}");
+}
