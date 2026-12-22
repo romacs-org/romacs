@@ -54,7 +54,12 @@ impl CommandLoop<'_> {
         prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
         let awaited = vm.variable_non_nil("warm-restart-windows-awaited") == Some(true);
         let now = observe_platform_now();
+        let screen = host.borrow().screen_waits();
         if host.borrow_mut().layout_awaited(awaited, now) { self.view.presentation.changed(); }
+        // The steps the launch screen showed go on in the card.
+        if screen && !host.borrow().screen_waits() {
+            vm.eval_source("(if (fboundp 'romacs-gui-loadup--progress-view) (romacs-gui-loadup--progress-view nil))")?;
+        }
         let paint = (self.view.presentation.in_flight().is_none(), self.view.presentation.pending());
         let dropped = host.borrow_mut().layout_shown(paint, now).unwrap_or(0);
         if dropped > 0 { vm.eval_source(&format!("(warm-restart-typed-dropped {dropped})"))?; }

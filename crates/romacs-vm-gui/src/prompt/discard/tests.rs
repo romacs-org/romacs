@@ -125,9 +125,31 @@ fn a_prompt_takes_only_what_is_typed_once_it_shows() {
 }
 
 #[test]
-fn a_prompt_gets_the_window() {
+fn the_launch_screen_stays_until_the_layout_for_ten_seconds_at_most() {
     let mut restart = Restart::new();
+    for ms in [0, 1000, 4600, 9999] {
+        assert!(!restart.shared.layout_awaited(true, restart.at(ms)), "at {ms} ms");
+        assert!(restart.shared.screen_waits(), "at {ms} ms");
+    }
+    assert_eq!(restart.shared.discard.as_ref().unwrap().wait(restart.at(9999)), Some(MS));
+    assert!(restart.shared.layout_awaited(true, restart.at(10_000)));
+    assert!(restart.shared.can_paint());
+    // What is typed at the empty editor still does nothing.
+    restart.typed(10_100, "a");
+    assert_eq!(restart.pass(true, 10_200), None);
+    assert_eq!(queued(&restart.shared), "");
+}
+
+#[test]
+fn a_prompt_and_a_failed_restore_get_the_window_at_once() {
+    let mut restart = Restart::new();
+    restart.pass(true, 0);
     restart.shared.yield_screen();
+    assert!(restart.shared.can_paint());
+    // Lisp says a failed restore as it says a layout: nothing is awaited.
+    let mut restart = Restart::new();
+    restart.pass(true, 0);
+    assert!(restart.shared.layout_awaited(false, restart.at(2000)));
     assert!(restart.shared.can_paint());
 }
 
@@ -167,17 +189,36 @@ fn typing_that_starts_at_the_layout_acts_at_once() {
 }
 
 #[test]
-fn a_quit_always_passes_and_gives_up_on_a_restore_that_hangs() {
+fn a_quit_always_passes_and_gives_up_the_wait() {
+    // On the launch screen, and past it.
+    for quits in [2000, 11_000] {
+        let mut restart = Restart::new();
+        // The launch screen's own paints were the first ones.
+        restart.shared.presentation = 7;
+        restart.pass(true, 0);
+        restart.pass(true, quits - 1);
+        restart.quit();
+        assert_eq!(restart.shared.pending.len(), 1);
+        assert!(restart.shared.layout_awaited(true, restart.at(quits)));
+        assert!(restart.shared.can_paint());
+        // Its paint is still to come: nothing typed yet was aimed at it.
+        assert_eq!(restart.shared.layout_shown((true, true), restart.at(quits)), None);
+        restart.typed(quits + 10, "a");
+        assert_eq!(queued(&restart.shared), "");
+        restart.shared.presentation += 1;
+        assert_eq!(restart.pass(true, quits + 20), None);
+        assert_eq!(restart.pass(true, quits + 400), Some(1));
+    }
+}
+
+#[test]
+fn a_quit_at_a_prompt_leaves_the_wait_alone() {
     let mut restart = Restart::new();
+    restart.shared.asks(Some(1));
     restart.quit();
-    assert_eq!(restart.shared.pending.len(), 1);
-    assert!(!restart.shared.layout_awaited(true, restart.at(0)), "the launch screen stays");
-    assert_eq!(restart.shared.discard.as_ref().unwrap().wait(restart.at(0)), Some(SCREEN));
-    assert!(restart.shared.layout_awaited(true, restart.at(1000)));
-    restart.typed(1100, "a");
-    restart.quit();
-    assert_eq!(restart.pass(true, 1200), None);
-    assert_eq!(restart.pass(true, 1500), Some(1));
+    assert_eq!(restart.shared.pending.pop_front().map(|event| crate::quit::is_quit_char(&event)), Some(true), "the prompt reads it");
+    restart.shared.asks(None);
+    assert!(!restart.shared.layout_awaited(true, restart.at(10)));
 }
 
 #[test]

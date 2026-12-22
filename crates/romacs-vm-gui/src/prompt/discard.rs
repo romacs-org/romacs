@@ -10,8 +10,9 @@ use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
 use romacs_display_runtime::thread_comm::{InputEvent, is_discardable_user_input};
 use std::time::Duration;
 
-/// How long the launch screen waits for the layout.
-const SCREEN: Duration = Duration::from_secs(1);
+/// How long the launch screen waits for the layout at most: what shows
+/// after it is an empty editor that takes no typing yet.
+const SCREEN: Duration = Duration::from_secs(10);
 /// A burst ends with this long without a key,
 const PAUSE: Duration = Duration::from_millis(300);
 /// and is let through past this long after the layout appeared.
@@ -44,6 +45,8 @@ pub(crate) struct Discard {
     /// window until `yielded`.
     since: Option<EventTime>,
     yielded: bool,
+    /// C-g gave up the wait for the layout.
+    given_up: bool,
     prompt: Prompt,
     /// The last key dropped, and how many were.
     last: Option<EventTime>,
@@ -64,8 +67,8 @@ impl Discard {
         if !is_discardable_user_input(event) { return true; }
         let at = typed_at(event);
         if quit::is_quit_char(event) {
-            // Past the launch screen it also gives up on a restore that hangs.
-            if self.yielded && self.prompt.id.is_none() && self.layout == Layout::Awaited { self.layout = Layout::Ready(0); }
+            // It also gives up on a restore that is slow or hangs.
+            self.given_up |= self.prompt.id.is_none();
             return true;
         }
         let key = crate::native::translate(event.clone()).is_some();
@@ -139,12 +142,13 @@ impl Shared {
         }
     }
 
-    /// Lisp's word on whether the layout is AWAITED still. Whether the
-    /// session has something new to show.
+    /// Lisp's word on whether the layout is AWAITED still, which C-g
+    /// overrides. Whether the session has something new to show.
     pub(crate) fn layout_awaited(&mut self, awaited: bool, now: EventTime) -> bool {
         let Some(discard) = &mut self.discard else { return false };
-        let ready = !awaited && discard.layout == Layout::Awaited;
-        let gave_way = discard.yields(!awaited, now);
+        let ended = !awaited || discard.given_up;
+        let ready = ended && discard.layout == Layout::Awaited;
+        let gave_way = discard.yields(ended, now);
         if gave_way { self.end_loading(); }
         if ready && let Some(discard) = &mut self.discard { discard.layout = Layout::Ready(self.presentation); }
         ready || gave_way

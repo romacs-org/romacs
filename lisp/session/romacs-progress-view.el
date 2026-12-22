@@ -24,6 +24,7 @@
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame-or-window))
 
 (defvar romacs-progress-state)
+(defvar warm-restart-windows-awaited)
 
 (defgroup romacs-progress-view nil
   "A start's long steps, shown as they go."
@@ -157,13 +158,16 @@ loads here, not with this one, which a start may load early."
 a step with a state reports) in the card, once a step has run for
 `romacs-progress-view-delay', or failed past the launch screen
 \(ON-SCREEN while that shows it); a card already up follows its steps to
-the end.  Each failure is said in *Messages* once."
+the end.  Each failure is said in *Messages* once.  A planned restart's
+launch screen stays until the windows are back, so the delay begins
+there: the host calls this without ON-SCREEN as the screen goes."
   (dolist (entry (romacs-progress-view--steps))
     (let ((told (cons (car entry) (plist-get (cdr entry) :error))))
       (when (and (eq (plist-get (cdr entry) :status) 'failed) (not (member told romacs-progress-view--told)))
         (push told romacs-progress-view--told)
         (message "%s failed: %s" (romacs-progress-view--words (car entry) (cdr entry)) (or (cdr told) "")))))
-  (let ((running (romacs-progress-view--any 'running)))
+  (let ((running (and (romacs-progress-view--any 'running)
+                      (not (and on-screen (bound-and-true-p warm-restart-windows-awaited))))))
     (when (and romacs-progress-view--slow-timer (not running))
       (cancel-timer romacs-progress-view--slow-timer)
       (setq romacs-progress-view--slow-timer nil))

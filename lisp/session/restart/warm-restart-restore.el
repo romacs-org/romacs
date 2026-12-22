@@ -30,7 +30,7 @@
 (defvar warm-restart-windows-awaited nil
   "Non-nil from a start's `--restore' until its windows are laid out or the
 restore ends.  The host (romacs-vm-gui prompt/discard.rs) keeps the launch
-screen meanwhile, up to a second, and drops what is typed.")
+screen meanwhile, up to ten seconds, and drops what is typed.")
 
 (defun warm-restart--obstacle ()
   "Return the reason another handover must wait, or nil."
