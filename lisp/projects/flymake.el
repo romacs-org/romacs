@@ -1677,7 +1677,8 @@ START and STOP and LEN are as in `after-change-functions'."
                     (_ 'note)))
             (face (flymake--lookup-type-property (flymake-diagnostic-type diag) 'echo-face 'flymake-error-echo))
             (glyph (and (fboundp 'romacs-icon) (romacs-icon name face))))
-       (concat glyph (and glyph " ") (string-trim-left (flymake--format-diagnostic diag destination nil)))))
+       (propertize (concat glyph (and glyph " ") (string-trim-left (flymake--format-diagnostic diag destination nil)))
+                   'wrap-prefix (and glyph (make-string (1+ (string-width glyph)) ?\s)))))
    diags "\n"))
 
 (defun flymake-eldoc-function (report-doc &rest _)

@@ -106,19 +106,21 @@ Nil where neither TEXT nor this session tells."
       (when-let* (((fboundp name)) (arguments (help-function-arglist name t)) ((listp arguments)))
         (list arguments)))))
 
-(defun romacs-lint-live--message (finding text)
-  "What to say of FINDING in TEXT where the reader sees no more of it than this."
-  (let ((symbol (plist-get finding :symbol)) (argc (plist-get finding :argc)))
-    (pcase (plist-get finding :rule)
-      ("read" (concat "Does not read: "
-                      (string-remove-prefix (format "the form at line %d: " (plist-get finding :line))
-                                            (plist-get finding :message))
-                      "."))
-      ("undefined" (format "%s: No such function." symbol))
-      ((and "arity" (guard argc) (let `(,arguments) (romacs-lint-live--arguments finding text)))
-       (format "%s: Got %d argument%s, takes %s." symbol argc (if (= argc 1) "" "s")
-               (if arguments (format "%S" (cdr (help--make-usage symbol arguments))) "none")))
-      (_ (format "%s: %s" symbol (plist-get finding :message))))))
+(defun romacs-lint-live--message (finding text name)
+  "What to say of FINDING in TEXT, marked at NAME, where the reader sees no
+more of it than this."
+  (let ((argc (plist-get finding :argc)) (said (plist-get finding :message)))
+    (concat
+     (propertize name 'face 'bold)
+     (pcase (plist-get finding :rule)
+       ("read"
+        (let ((why (string-remove-prefix (format "the form at line %d: " (plist-get finding :line)) said)))
+          (if (equal why "the file ends inside it") " is not closed." (format " does not read: %s." why))))
+       ("undefined" " is not defined.")
+       ((and "arity" (guard argc) (let `(,arguments) (romacs-lint-live--arguments finding text)))
+        (format " takes %s, got %d."
+                (if arguments (format "%S" (cdr (help--make-usage name arguments))) "no arguments") argc))
+       (_ (concat ": " said))))))
 
 ;;;; Where it is now
 
@@ -150,13 +152,14 @@ It gives nil for one that the change from OLD to NEW touches or meets."
 ;;;; Checking
 
 (defun romacs-lint-live--head (beg)
-  "The range (BEG END) of the first name in the form at BEG, as calls are marked."
+  "The range (BEG END) to mark of the form at BEG: the name it defines, else
+its first name, as calls are marked."
   (save-excursion
     (goto-char beg)
-    (skip-chars-forward "(")
-    (let ((start (point)))
-      (skip-syntax-forward "w_")
-      (if (< start (point)) (list start (point)) (list beg (1+ beg))))))
+    (if (or (looking-at "(+[a-z-]*def[a-z-]*[ \t\n]+'?\\(\\(?:\\sw\\|\\s_\\)+\\)")
+            (looking-at "(*\\(\\(?:\\sw\\|\\s_\\)+\\)"))
+        (list (match-beginning 1) (match-end 1))
+      (list beg (1+ beg)))))
 
 (defun romacs-lint-live--text ()
   "The whole text of this buffer."
@@ -171,7 +174,8 @@ MOVE gives where a range of TEXT is now."
       (setq range (romacs-lint-live--head (car range))))
     (flymake-make-diagnostic (current-buffer) (car range) (cadr range)
                              (if (equal (plist-get finding :level) "error") :error :warning)
-                             (romacs-lint-live--message finding text))))
+                             (romacs-lint-live--message
+                              finding text (buffer-substring-no-properties (car range) (cadr range))))))
 
 (defun romacs-lint-live--problems (findings text)
   "This buffer's Flymake diagnostics for FINDINGS, a worker's on TEXT."

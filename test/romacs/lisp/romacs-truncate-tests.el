@@ -33,6 +33,12 @@
       (dolist (row (split-string (romacs-layer--toast-text "Wrote /long/file.txt\nsecond\nthird" columns) "\n"))
         (should (<= (string-width row) columns))))))
 
+(ert-deftest romacs-truncate-a-toast-hangs-under-its-text ()
+  (let ((romacs-layer-toast-lines 3) (line (propertize "! one two three" 'wrap-prefix "  ")))
+    (should (equal "! one two three" (romacs-layer--toast-text line 15)))
+    (should (equal "! one\n  two\n  three" (romacs-layer--toast-text line 8)))
+    (should (equal "! one two\nthree" (romacs-layer--toast-text (substring-no-properties line) 10)))))
+
 (ert-deftest romacs-truncate-toast-shortens-the-first-widest-path ()
   (let ((truncate-string-ellipsis "..."))
     (dolist (pair '(("a /long/dir/a /long/dir/b" "a /.../a /long/dir/b")
