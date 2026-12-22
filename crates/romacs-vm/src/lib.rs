@@ -86,7 +86,6 @@ mod terminal;
 mod browser_host;
 mod browser_keys;
 mod process_jobs;
-mod session_writer;
 mod subprocess;
 mod file_watch;
 mod framing;

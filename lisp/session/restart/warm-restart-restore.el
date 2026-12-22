@@ -19,11 +19,15 @@
 (require 'warm-restart-windows)
 (require 'romacs-checkpoint)
 
+(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))
 
 (declare-function romacs-usage-log-event "romacs-usage-log" (event))
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
+
+(defvar warm-restart--operation nil
+  "The session handover in progress, `restore' or `restart', across turns.")
 
 (defvar warm-restart-windows-awaited nil
   "Non-nil from a start's `--restore' until its windows are laid out or the
@@ -60,12 +64,6 @@ restore from the command loop runs."
             warm-restart--steps)
       (setq warm-restart--step-end now))))
 
-(defcustom warm-restart-part-wait 30
-  "Seconds the reader of an image's part may take.
-Past them the restore goes on without it and names it."
-  :group 'warm-restart
-  :type 'number)
-
 (defun warm-restart--log-event (event)
   "Put EVENT of a restore from the command loop on the usage log's record."
   (when (fboundp 'romacs-usage-log-event) (romacs-usage-log-event event)))
@@ -73,26 +71,21 @@ Past them the restore goes on without it and names it."
 (defun warm-restart--restore-parts (form then)
   "Hand each part of FORM to its reader, one after another, and call THEN
 with the problems once every reader is through: one a reader that is
-undefined, signalled or never said so (`warm-restart-part-wait').  Those
-of a session that ended by itself, FORM's `:left-parts', are named and not
-taken (`warm-restart-part-left')."
-  (let* ((left (plist-get form :left-parts)) (parts (or (plist-get form :parts) left)) (problems nil))
+undefined or signalled."
+  (let ((parts (plist-get form :parts)) (problems nil))
     (cl-labels ((next ()
                   (if (null parts)
                       (funcall then (nreverse problems))
-                    (pcase-let ((`(,reader . ,data) (pop parts)) (called nil) (start (float-time)) (timer nil))
-                      (cl-flet ((through (&optional problem)
+                    (pcase-let ((`(,reader . ,data) (pop parts)) (called nil) (start (float-time)))
+                      (cl-flet ((through ()
                                   (unless called
                                     (setq called t)
-                                    (when timer (cancel-timer timer))
-                                    (when problem (push (list :part reader :reason problem) problems))
                                     (warm-restart--timed (list :part reader) start)
                                     (next))))
-                        (setq timer (run-at-time warm-restart-part-wait nil #'through
-                                                 (format "not through in %s s" warm-restart-part-wait)))
                         (condition-case err
-                            (let ((warm-restart-part-left (and left t))) (funcall reader data #'through))
-                          (error (through (error-message-string err)))))))))
+                            (funcall reader data #'through)
+                          (error (push (list :part reader :reason (error-message-string err)) problems)
+                                 (through))))))))
       (next))))
 
 (defun warm-restart--restore-globals (form buffers &optional part)
@@ -171,40 +164,85 @@ windows and all but its registers were already (`warm-restart--lay-out')."
 BUFFERS, first in the buffer list, and its kill ring; its registers wait
 for every buffer.  A terminal or a view shown takes up its work now, not
 after the buffers no window shows.  The problems: an error or a quit here
-is one, which keeps the image, and the other buffers still come back.  A
-file this session was started to visit stays shown, at the line asked
-for, over a workspace nobody handed over."
-  (let* ((warm-restart--problems nil)
-         (asked (and (warm-restart--unplanned-p form) (window-buffer)))
-         (line (and asked (window-point))))
+is one, which keeps the image, and the other buffers still come back."
+  (let ((warm-restart--problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (condition-case err
         (progn
           (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
           (warm-restart--show-windows form records buffers)
-          (when (and asked (buffer-file-name asked))
-            (select-window (or (get-buffer-window asked) (selected-window)))
-            (switch-to-buffer asked nil t)
-            (when (> line 1) (goto-char line)))
           (setq warm-restart-windows-awaited nil)
           (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems)))
       ((error quit) (push (list :activate 'windows :text t :reason (error-message-string err)) warm-restart--problems)))
     (setq warm-restart-windows-awaited nil)
     warm-restart--problems))
 
-;;;; Letting go of the image
+;;;; Claiming the image
+
+(defun warm-restart--own-image-p (file)
+  "Non-nil when FILE is in one of Romacs's two image directories.  One kept
+anywhere else, as a supervisor's rollback copy, is never renamed or deleted."
+  (member (file-name-directory (expand-file-name file))
+          (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
+
+(defun warm-restart--claim (image)
+  "Claim IMAGE for this process, then remove the pending record naming it;
+the file to restore.  In that order: until the claim is made the record
+leads the next start to the image, and after it the claim is found once
+this process is gone (`romacs-checkpoint-stale').  An IMAGE kept
+elsewhere, or that cannot be claimed, stays where it is, its record too."
+  (let ((source (romacs-checkpoint--image-source image)))
+    (when (and (warm-restart--own-image-p source) (romacs-checkpoint--claim image))
+      (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending source)))
+    (or (romacs-checkpoint--image-file image) source)))
+
+(defun warm-restart--copies (file)
+  "The image and claims that are copies of image FILE, by name and digest:
+what an attempt at the same restart that ended left."
+  (let* ((name (romacs-checkpoint--original-name (file-name-nondirectory file)))
+         (directory (romacs-checkpoint--directory))
+         (digest (lambda (image) (ignore-errors (nth 3 (romacs-checkpoint--read-header image)))))
+         (own (funcall digest file)))
+    (seq-filter (lambda (copy) (and own (equal own (funcall digest copy))))
+                (cons (expand-file-name name (warm-restart--base-directory))
+                      (seq-filter (lambda (claim) (memq (romacs-checkpoint--file-status claim) '(self dead)))
+                                  (and (file-directory-p directory)
+                                       (directory-files directory t (format "\\`claiming-.*-%s\\'" (regexp-quote name)))))))))
+
+(defun warm-restart--discard-image (file)
+  "Delete image FILE, unless it is kept elsewhere (`warm-restart--own-image-p'),
+its copies (`warm-restart--copies'), and a record left naming none."
+  (let ((image (expand-file-name (romacs-checkpoint--original-name (file-name-nondirectory file))
+                                 (warm-restart--base-directory))))
+    (dolist (copy (append (warm-restart--copies file) (and (warm-restart--own-image-p file) (list file))))
+      (ignore-error file-missing (delete-file copy)))
+    (unless (file-exists-p image) (warm-restart--claim-pending image))))
 
 (defun warm-restart--settle (image state)
-  "Let go of IMAGE, which STATE restored whole (`romacs-checkpoint--let-go');
-a problem saying why it stays, else nil."
-  (when-let* ((why (romacs-checkpoint--let-go image (plist-get state :records) (plist-get state :buffers))))
-    (list :image (romacs-checkpoint--image-file image) :text t :reason why)))
+  "Delete IMAGE, which STATE restored whole, once this session's own
+checkpoint holds its unsaved text (`romacs-checkpoint--hold'); a problem
+saying why it stays, else nil.  A view's own data (a chat's draft) is its
+package's again: no checkpoint carries it."
+  (condition-case err
+      (let ((unsaved (cl-loop for record in (plist-get state :records)
+                              for buffer = (gethash (plist-get record :id) (plist-get state :buffers))
+                              when (and (not (eq (plist-get record :strategy) 'handler))
+                                        (romacs-checkpoint--unsaved-record-p record)
+                                        (buffer-live-p buffer)
+                                        (with-current-buffer buffer (warm-restart-unsaved-p)))
+                              collect buffer)))
+        (unless (romacs-checkpoint--hold unsaved)
+          (error "This session's checkpoint does not hold its unsaved text"))
+        (warm-restart--discard-image (romacs-checkpoint--image-file image))
+        nil)
+    ;; Cut short once the image was gone, it had settled.
+    ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))
+                    (list :image file :text t :reason (error-message-string err))))))
 
 ;;;; Startup restore
 
-(defun warm-restart--restore-later (file &optional found)
-  "Restore image FILE, only FOUND when that is non-nil
-\(`warm-restart--found'), from the command loop, a record a turn: a session's
+(defun warm-restart--restore-later (file)
+  "Restore image FILE from the command loop, a record a turn: a session's
 socket and window come first, and no large buffer holds them back or
 freezes the session.  The buffers its windows show come first, then its
 windows are laid out, then the rest come back while no key waits, their
@@ -213,8 +251,7 @@ is the `restore' stage of `romacs-startup-progress'."
   (let ((start (float-time)) (image (romacs-checkpoint--image file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (warm-restart--read (or (romacs-checkpoint--claim image) file)))
-                     (form (if found (warm-restart--found form) form))
+        (pcase-let* ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image)))
                      (records (warm-restart--prepare form)))
           (romacs-startup-progress 'restore (format "Restoring buffers 0/%d" (length records))
                                    (list :status 'running :done 0 :of (length records) :seconds 0))
@@ -290,10 +327,7 @@ the count done and the problems."
                                        :error (plist-get report :error) :warned t :seconds (plist-get report :seconds)))
         (warm-restart--log-event (if (plist-get report :error) "restore-failed" "restored"))
         report)
-    (setq warm-restart--operation nil warm-restart-windows-awaited nil)
-    ;; Other gone sessions' unsaved text, and that of a build this restore
-    ;; rolled back.
-    (when (bound-and-true-p romacs-checkpoint-mode) (run-at-time 0 nil #'romacs-checkpoint--recover-rest))))
+    (setq warm-restart--operation nil warm-restart-windows-awaited nil)))
 
 ;;;; Activation and reporting
 
@@ -317,20 +351,17 @@ the report."
     ;; The adopters have claimed what they restore.  What the previous
     ;; session left in the keeper and nobody claimed ends here, as it
     ;; would have ended with that session; what is marked kept stays, and
-    ;; all of it when a quit kept an adopter from its claim.  An image
-    ;; nobody handed over may be older than some of them.
-    (cond ((warm-restart--unplanned-p form)
-           (when (fboundp 'romacs-term-adopt-orphans) (ignore-errors (romacs-term-adopt-orphans))))
-          ((and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p)
-                (cl-notany (lambda (problem) (and (plist-get problem :activate) (plist-get problem :text)))
-                           (append warm-restart--problems (plist-get state :problems))))
-           (ignore-errors (romacs-keeper-close-orphans))))
+    ;; all of it when a quit kept an adopter from its claim.
+    (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p)
+               (cl-notany (lambda (problem) (and (plist-get problem :activate) (plist-get problem :text)))
+                          (append warm-restart--problems (plist-get state :problems))))
+      (ignore-errors (romacs-keeper-close-orphans)))
     (let ((modified (cl-loop for buffer being the hash-values of buffers
                              if (null buffer) do (cl-incf skipped)
                              else if (buffer-modified-p buffer) collect buffer)))
       (run-at-time 0 nil #'warm-restart--lock modified))
     (list :buffers (- (hash-table-count buffers) skipped) :skipped skipped
-          :records (length records) :unplanned (warm-restart--unplanned-p form) :lost (plist-get form :lost)
+          :records (length records) :lost (plist-get form :lost)
           :companions (cl-loop for record in records
                                for buffer = (gethash (plist-get record :id) buffers)
                                when (and (plist-get record :companion) (buffer-live-p buffer))
@@ -366,9 +397,7 @@ Either way it names each buffer whose unsaved text the image left out."
                          (format "Session restore incomplete: %s; the image stays at %s (M-x warm-restart-report)%s"
                                  (or (plist-get report :error) (format "%d problems" problems))
                                  (plist-get report :file) unsaved))
-      (message "%s: %d buffers in %.2f s%s%s%s%s"
-               (if (plist-get report :unplanned) "The last session is back (M-x romacs-restart-clean starts without it)"
-                 "Session restored")
+      (message "Session restored: %d buffers in %.2f s%s%s%s%s"
                (plist-get report :buffers) (plist-get report :seconds) unsaved
                (if (> lost 0) (format "; %d not carried" lost) "")
                (if (> problems 0) (format "; %d problems" problems) "")
@@ -390,9 +419,7 @@ nothing: the restart's own messages come first.  The host calls this
     (setq warm-restart--steps nil warm-restart--step-end nil)
     (unless (warm-restart--keep-p report)
       (when-let* ((problem (warm-restart--settle image state)))
-        (setq report (thread-first report
-                                   (plist-put :file (plist-get problem :image))
-                                   (plist-put :problems (cons problem (plist-get report :problems)))))))
+        (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
     (setq warm-restart-last-report report)
     (warm-restart--announce report)
     report))

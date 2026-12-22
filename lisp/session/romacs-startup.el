@@ -109,10 +109,9 @@ keep it when ANSWER is non-nil and that buffer is current."
 (defun romacs-gui-quit-confirmed ()
   "End the session at the GUI's next turn, its unsaved text let go: the
 crash checkpoint holding it goes too (romacs-checkpoint-write.el), as
-this end runs no `kill-emacs-hook'.  C-g, with a disk that does not
-answer, ends the wait for that, not the quit."
-  (unwind-protect (when (fboundp 'romacs-checkpoint--clear) (romacs-checkpoint--clear))
-    (setq romacs-gui-quit-requested t)))
+this end runs no `kill-emacs-hook'."
+  (when (fboundp 'romacs-checkpoint--clear) (romacs-checkpoint--clear))
+  (setq romacs-gui-quit-requested t))
 (defun romacs-gui-application-quit ()
   "Answer a native quit before the interrupted key read continues."
   (when romacs-gui-pending (romacs-gui-answer-no))

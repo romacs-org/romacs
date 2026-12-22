@@ -224,7 +224,7 @@ file or of a buffer without one."
     (let ((image (expand-file-name "older.image" dir)) (stage (get-buffer-create " wr-older-stage"))
           (minibuffer-history '("new")) (warm-restart-records-tests--setting "new"))
       (with-current-buffer stage (insert "text"))
-      (romacs--session-image-settle (romacs--session-image-write
+      (romacs--session-image-write
        image
        (warm-restart--print
         (list :schema warm-restart--schema :transcripts t
@@ -234,7 +234,7 @@ file or of a buffer without one."
                                    :minor-modes '(visual-line-mode) :locals '((fill-column . 99) (truncate-lines . t)
                                                                             (buffer-file-coding-system . utf-8-dos))))
               :histories '((minibuffer-history "old")) :globals '((warm-restart-records-tests--setting . "old"))))
-       (list stage)) 30)
+       (list stage))
       (kill-buffer stage)
       (should-not (plist-get (warm-restart-restore-image image) :problems))
       (should (equal minibuffer-history '("new")))

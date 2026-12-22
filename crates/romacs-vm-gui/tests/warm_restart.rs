@@ -7,8 +7,8 @@
 //! savehist's and recentf's own files, saved as the old process ends.
 //! What is not carried is named in the image; a blocked buffer refuses
 //! the image; a damaged image or a buffer that cannot come back keeps the
-//! image and never loses its text. A session's idle image
-//! (lisp/session/restart/romacs-checkpoint.el) comes back in the
+//! image and never loses its text. A session's idle checkpoint of its
+//! unsaved buffers (lisp/session/restart/romacs-checkpoint.el) comes back in the
 //! next session after a SIGKILL, never while that session lives, beside a
 //! file changed on disk since, and is gone after a clean exit.
 #[path = "support/installed.rs"]
@@ -455,21 +455,16 @@ fn an_unconfirmed_exit_keeps_the_latest_text() {
 
 /// Session A edits a file and a buffer of notes, and hands them to server
 /// `srv`'s next process, as a planned restart does.
-const EDIT_AND_HAND_OVER: &str = "(setq romacs-server-name \"srv\")
-    (with-current-buffer (find-file-noselect \"files/a.txt\") (goto-char (point-max)) (insert \"typed\\n\"))
+const EDIT_AND_HAND_OVER: &str = "(with-current-buffer (find-file-noselect \"files/a.txt\") (goto-char (point-max)) (insert \"typed\\n\"))
     (with-current-buffer (get-buffer-create \"*notes*\") (text-mode) (insert \"notes typed\"))
     (warm-restart--publish-pending (warm-restart-write) \"srv\")";
 
 /// What a start of server `srv` does with what it finds: the image a restart
-/// left, else the last session's, then what others now gone left unsaved.
-/// Says what it holds then.
+/// left, else what sessions now gone left. Says what it holds then.
 const START: &str = "(require 'romacs-checkpoint)
     (setq romacs-server-name \"srv\")
     (warm-restart-adopt-pending \"srv\")
-    (romacs-checkpoint-mode 1)
     (romacs-checkpoint--startup-check)
-    (while (bound-and-true-p warm-restart--operation) (sleep-for 0.02))
-    (sleep-for 0.05)
     (wrt-print \"HELD\" (sort (cl-loop for b in (buffer-list) when (string-match-p \"a.txt\\\\|notes\" (buffer-name b))
                                       collect (with-current-buffer b (list (buffer-name) (buffer-string) (buffer-modified-p))))
                               (lambda (a b) (string< (car a) (car b)))))
@@ -518,11 +513,11 @@ fn killed(dir: &Path, source: &str) {
 fn a_kill_at_any_step_of_a_restore_leaves_the_text_to_the_next_start() {
     for (step, function, when) in [
         ("before the claim", "romacs-checkpoint--claim", ":before"),
-        ("claimed, its record still there", "warm-restart--withdraw-pending", ":before"),
+        ("claimed, its record still there", "warm-restart--claim-pending", ":before"),
         ("claimed", "warm-restart--read", ":before"),
         ("restored, not checkpointed", "romacs-checkpoint-now", ":before"),
         ("checkpointed, the claim still there", "romacs-checkpoint-now", ":after"),
-        ("the claim deleted", "warm-restart--settle", ":after"),
+        ("the claim deleted", "warm-restart--discard-image", ":after"),
     ] {
         let dir = dir("steps");
         std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
@@ -544,8 +539,8 @@ fn a_successor_that_never_starts_leaves_the_text_to_the_next_start() {
     std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
     batch(&dir, &format!("(setq romacs-server-name nil)
         {} (cl-letf (((symbol-function 'romacs-restart--spawn) #'ignore)) (romacs-restart t))",
-        EDIT_AND_HAND_OVER.split_once('\n').unwrap().1.split("\n    (warm-restart--publish").next().unwrap()));
-    let out = batch(&dir, &START.replace("(setq romacs-server-name \"srv\")", ""));
+        EDIT_AND_HAND_OVER.split("\n    (warm-restart--publish").next().unwrap()));
+    let out = batch(&dir, START);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(tagged(&out, "HELD"), HELD);
     assert_eq!(tagged(&out, "STALE"), "0");
@@ -556,11 +551,10 @@ fn a_successor_that_never_starts_leaves_the_text_to_the_next_start() {
 #[test]
 fn an_incomplete_restore_keeps_its_claim_and_comes_back_once() {
     let dir = dir("incomplete");
-    batch(&dir, "(setq romacs-server-name \"srv\")
-        (define-derived-mode wrt-broken-mode text-mode \"Broken\")
+    batch(&dir, "(define-derived-mode wrt-broken-mode text-mode \"Broken\")
         (with-current-buffer (get-buffer-create \"*notes*\") (wrt-broken-mode) (insert \"notes typed\"))
         (warm-restart--publish-pending (warm-restart-write) \"srv\")");
-    let kept = batch(&dir, "(require 'romacs-checkpoint) (setq romacs-server-name \"srv\")
+    let kept = batch(&dir, "(require 'romacs-checkpoint)
         (define-derived-mode wrt-broken-mode text-mode \"Broken\" (error \"mode refuses\"))
         (warm-restart-adopt-pending \"srv\")
         (romacs-checkpoint-now)
@@ -574,8 +568,7 @@ fn an_incomplete_restore_keeps_its_claim_and_comes_back_once() {
 }
 
 /// The target dies in its restore, and the supervisor starts the old build
-/// on the copy it kept: that copy stays, and what the target left goes, once
-/// the copy's text is back.
+/// on the copy it kept: that copy stays, and what the target left goes.
 #[test]
 fn a_rollback_restores_the_kept_copy_and_clears_what_the_target_left() {
     for (step, function) in [("before its claim", "romacs-checkpoint--claim"), ("in its restore", "warm-restart--read")] {
@@ -588,8 +581,7 @@ fn a_rollback_restores_the_kept_copy_and_clears_what_the_target_left() {
         killed(&dir, &die(function, ":before"));
         let keep = std::fs::read_dir(dir.join("restarts")).unwrap().next().unwrap().unwrap().path();
         let bytes = std::fs::read(&keep).unwrap();
-        batch(&dir, &format!("(setq romacs-server-name \"srv\") (warm-restart-restore-image {})
-            (romacs-checkpoint--recover-rest)", lisp(&keep)));
+        batch(&dir, &format!("(warm-restart-restore-image {})", lisp(&keep)));
         assert!(std::fs::read(&keep).unwrap() == bytes, "{step}: the kept copy is as it was");
         let left: Vec<_> = std::fs::read_dir(dir.join("state/romacs/warm-restart")).unwrap()
             .map(|e| e.unwrap().file_name()).filter(|name| name != "checkpoints").collect();

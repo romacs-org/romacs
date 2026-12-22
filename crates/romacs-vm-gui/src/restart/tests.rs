@@ -79,25 +79,6 @@ fn what_up_waits_for_is_noted_each_time_it_changes() {
     assert!(waiting("no answer: no answer within 30s", Duration::from_secs(30), None).get("health").is_none());
 }
 
-/// A failed restore stays failed, so its verdict does not wait for the
-/// deadline.
-#[test]
-fn a_failed_restore_is_judged_at_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let exe = dir.path().join("romacs-vm-gui");
-    let health = json!({"pid": 9, "exe": exe, "window": true, "init": true, "restore": "failed", "restoreError": "Not a session image"});
-    std::fs::write(&exe, format!("#!/bin/sh\ncat <<'END'\n{:?}\nEND\n", health.to_string())).unwrap();
-    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let side = Side { exe, flags: vec![], set: vec![], unset: vec![] };
-    let mut plan = plan(&example()).unwrap();
-    plan.ready = Duration::from_mins(1);
-    let mut record = Record::begin(dir.path().join("record.json"), example());
-    let begun = Instant::now();
-    let verdict = judge(&plan, &side, Path::new("/i/a.image"), "target", &mut record);
-    assert_eq!(verdict, (Some("restore: failed: Not a session image".into()), Some(9)));
-    assert!(begun.elapsed() < Duration::from_secs(20), "took {:?}", begun.elapsed());
-}
-
 /// A failed target's inspect reply, read: a fresh one names its stack;
 /// a busy one says its snapshot is older; none says why.
 #[test]

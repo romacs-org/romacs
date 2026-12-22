@@ -145,8 +145,8 @@ An older image has it among the locals, but for a file's."
       (unless (buffer-live-p buffer) (error "Buffer killed while restoring its modes")))))
 
 (declare-function romacs-checkpoint--local-p "romacs-checkpoint-write" (file))
-(declare-function romacs-checkpoint--visited-attributes "romacs-checkpoint-write" (file))
-(declare-function romacs-checkpoint--unchanged-p "romacs-checkpoint" (attributes record))
+(declare-function romacs-checkpoint--disk-state "romacs-checkpoint" (file))
+(declare-function romacs-checkpoint--unchanged-p "romacs-checkpoint" (disk-state record))
 
 (defun warm-restart--replaced-p (record)
   "Non-nil when RECORD's local file is not the one its buffer read, though
@@ -157,8 +157,8 @@ disk for the one read.  An older image's record does not say."
   (when-let* ((file (plist-get record :file))
               ((plist-member record :disk-meta))
               ((romacs-checkpoint--local-p file)))
-    (let ((attributes (romacs-checkpoint--visited-attributes file)))
-      (not (and attributes (romacs-checkpoint--unchanged-p attributes record))))))
+    (let ((state (romacs-checkpoint--disk-state file)))
+      (not (and state (romacs-checkpoint--unchanged-p state record))))))
 
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer.
@@ -254,8 +254,6 @@ or nil when there is neither."
     (with-current-buffer (generate-new-buffer (plist-get record :name))
       (warm-restart--put-text text (plist-get record :unibyte))
       (warm-restart--take-id (plist-get record :id))
-      ;; What a view had unsaved is only printed in it (`warm-restart--prove').
-      (unless (plist-get record :unsaved) (warm-restart--hold record))
       (when (and (plist-get record :file) (plist-get record :blob)) (setq buffer-file-name (plist-get record :file)))
       (set-buffer-modified-p t)
       (setq default-directory (plist-get record :directory))
@@ -274,49 +272,20 @@ or nil when there is neither."
   (with-current-buffer buffer (set-buffer-modified-p nil))
   (let ((kill-buffer-query-functions nil) (kill-buffer-hook nil)) (kill-buffer buffer)))
 
-(defun warm-restart--beside (record blobs why)
-  "Put the text RECORD carries, from BLOBS, in a new buffer, as WHY says."
-  (with-current-buffer (generate-new-buffer (format "%s (restored)" (plist-get record :name)))
-    (warm-restart--put-text (or (plist-get record :unsaved) (warm-restart--carried-text record blobs))
-                            (plist-get record :unibyte))
-    (warm-restart--take-id (plist-get record :id))
-    (warm-restart--hold record)
-    (setq default-directory (or (plist-get record :directory) default-directory))
-    (setq-local buffer-offer-save t)
-    (set-buffer-modified-p t)
-    (push (list :buffer (plist-get record :name) :reason (format "%s; the carried text is in %s" why (buffer-name)))
-          warm-restart--problems)))
-
-(defun warm-restart--prove (record blobs buffer why)
-  "Note that BUFFER, which RECORD came back as if any did, holds the text
-RECORD carries; when it does not, put that beside it, as WHY says.  Of an
-older image's view nobody can tell (`warm-restart--unproven-p')."
-  (cond ((null (warm-restart--text-of record)))
-        ((and (buffer-live-p buffer) (with-current-buffer buffer (warm-restart--holds-p record)))
-         (with-current-buffer buffer
-           (warm-restart--hold record)
-           (when (and (plist-get record :blob) (plist-get record :modified)) (set-buffer-modified-p t))))
-        ((or (warm-restart--unproven-p record) (warm-restart--holder record)))
-        (t (warm-restart--beside record blobs why))))
-
-(defun warm-restart--restore-crashed (record blobs buffers)
-  "Restore RECORD, unsaved text of a session that ended by itself, as crash
-recovery does (`romacs-checkpoint--recover-record'), which never lets it
-replace what its file holds since: beside it then, and the file as it is
-when the text was saved."
-  (let* ((record (plist-put (copy-sequence record) :crashed nil))
-         (result (romacs-checkpoint--recover-record record blobs buffers)))
-    (dolist (reason (plist-get result :problems))
-      (push (list :buffer (plist-get record :name) :reason reason) warm-restart--problems))
-    (pcase (plist-get result :action)
-      ('already-saved
-       (warm-restart--restore-buffer
-        (cl-loop for (key value) on record by #'cddr
-                 unless (memq key '(:blob :undo :modified)) append (list key value))
-        blobs buffers))
-      ((or 'beside 'conflict-beside)
-       (push (list :buffer (plist-get record :name) :reason (format "its unsaved text is in %s" (plist-get result :into)))
-             warm-restart--problems)))))
+(defun warm-restart--beside (record blobs existing)
+  "EXISTING, a buffer edited here before RECORD's turn in the restore came,
+which keeps its edits; RECORD's carried text goes in a new buffer beside
+it, and the problem names both."
+  (when-let* ((text (warm-restart--carried-text record blobs)))
+    (with-current-buffer (generate-new-buffer (format "%s (restored)" (plist-get record :name)))
+      (warm-restart--put-text text (plist-get record :unibyte))
+      (warm-restart--take-id (plist-get record :id))
+      (setq default-directory (plist-get record :directory))
+      (push (list :buffer (plist-get record :name) :text t
+                  :reason (format "edited in %s before its turn in the restore, which kept the edits; the carried text is in %s"
+                                  (buffer-name existing) (buffer-name)))
+            warm-restart--problems)))
+  existing)
 
 ;;;; Transcripts in older images
 
@@ -329,18 +298,12 @@ carried as transcripts (no `:transcripts') may name a shell's mode for a
 file, text or indirect buffer: each such record carries `:legacy-names',
 a table of the image's names shared by them all, for
 `warm-restart--legacy-destination' to choose its buffer's name from at
-its own turn, before its buffer is made.  A record of unsaved text no
-session handed over is `:crashed': its file may have changed since
-\(`warm-restart--restore-crashed')."
-  (let* ((unplanned (warm-restart--unplanned-p form))
-         (records (mapcar (lambda (record)
-                            (cond ((and unplanned (not (eq (plist-get record :strategy) 'handler))
-                                        (romacs-checkpoint--unsaved-record-p record))
-                                   (append (list :crashed t :modified t) record))
-                                  ((and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
-                                   (plist-put (copy-sequence record) :modified t))
-                                  (t record)))
-                          (plist-get form :buffers))))
+its own turn, before its buffer is made."
+  (let ((records (mapcar (lambda (record)
+                           (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
+                               (plist-put (copy-sequence record) :modified t)
+                             record))
+                         (plist-get form :buffers))))
     (if (plist-get form :transcripts)
         records
       (let ((names (make-hash-table :test #'equal)))
@@ -400,44 +363,40 @@ every parent are then defined.  May signal, as a load may."
 
 ;;;; Restoring one record
 
-(defun warm-restart--remake (record blobs buffers existing)
-  "The buffer RECORD's strategy makes, or EXISTING, which it would reuse;
-when it fails, a buffer the attempt made is replaced by the rescue."
-  (condition-case condition
-      (let ((buffer (pcase (plist-get record :strategy)
-                      ('file (warm-restart--restore-file record blobs))
-                      ('text (warm-restart--restore-text record blobs))
-                      ('indirect (warm-restart--restore-indirect record buffers))
-                      ('handler (warm-restart--restore-handler record buffers)))))
-        (when buffer
-          (with-current-buffer buffer (setq warm-restart-buffer-id (cons (plist-get record :id) buffer))))
-        buffer)
-    (error (let ((made (warm-restart--made-buffer record)))
-             (when (and made (not (eq made existing))) (warm-restart--discard made)))
-           (or (warm-restart--rescue record blobs condition)
-               (progn (push (list :buffer (plist-get record :name) :reason (error-message-string condition))
-                            warm-restart--problems)
-                      nil)))))
-
 (defun warm-restart--restore-buffer (record blobs buffers)
-  "Restore RECORD; record its buffer under its id in BUFFERS, and prove its
-text is here (`warm-restart--prove').  A buffer it would reuse that was
-edited here first keeps its edits."
+  "Restore RECORD; record its buffer under its id in BUFFERS.
+When it fails, a buffer the attempt made is replaced by the rescue.  A
+buffer it would reuse that was edited here first is left as it is
+\(`warm-restart--beside')."
   (let* ((record (warm-restart--legacy-destination record))
          (existing (warm-restart--made-buffer record))
          ;; One made here meanwhile keeps the modes it has, and a modified
          ;; file, which a save may write, has its own at once: no deferral.
          (warm-restart--defer (and warm-restart--defer (not (buffer-live-p existing))
                                    (not (and (eq (plist-get record :strategy) 'file) (plist-get record :modified)))))
-         (edited (and (buffer-live-p existing) (buffer-modified-p existing) (memq (plist-get record :strategy) '(file text))))
-         (buffer (if edited existing (warm-restart--remake record blobs buffers existing))))
+         (buffer
+         (if (and (buffer-live-p existing) (buffer-modified-p existing)
+                  (memq (plist-get record :strategy) '(file text)))
+             (warm-restart--beside record blobs existing)
+         (condition-case condition
+             (let ((buffer (pcase (plist-get record :strategy)
+                             ('file (warm-restart--restore-file record blobs))
+                             ('text (warm-restart--restore-text record blobs))
+                             ('indirect (warm-restart--restore-indirect record buffers))
+                             ('handler (warm-restart--restore-handler record buffers)))))
+               (when buffer
+                 (with-current-buffer buffer (setq warm-restart-buffer-id (cons (plist-get record :id) buffer))))
+               buffer)
+           (error (let ((made (warm-restart--made-buffer record)))
+                    (when (and made (not (eq made existing))) (warm-restart--discard made)))
+                  (or (warm-restart--rescue record blobs condition)
+                      (progn (push (list :buffer (plist-get record :name) :reason (error-message-string condition))
+                                   warm-restart--problems)
+                             nil)))))))
     (when buffer
       (puthash (plist-get record :id) buffer buffers)
       ;; Shown already (a window took its name meanwhile): its modes now.
-      (when (get-buffer-window buffer t) (warm-restart--wake buffer)))
-    (warm-restart--prove record blobs buffer
-                         (if edited (format "edited in %s before its turn in the restore, which kept the edits" (buffer-name existing))
-                           "it did not come back as it was"))))
+      (when (get-buffer-window buffer t) (warm-restart--wake buffer)))))
 
 (defun warm-restart--restore-one (record blobs buffers)
   "Restore RECORD with BLOBS into BUFFERS: passively, locking nothing, and
@@ -448,10 +407,7 @@ opened: recentf's list stays.  Its problems."
         (warm-restart-passive t) (create-lockfiles nil) (inhibit-interaction t)
         (vc-follow-symlinks (warm-restart--follow-symlinks)) (warm-restart--problems nil))
     ;; Whatever fails in one record, the next ones are restored.
-    (condition-case err
-        (if (plist-get record :crashed)
-            (warm-restart--restore-crashed record blobs buffers)
-          (warm-restart--restore-buffer record blobs buffers))
+    (condition-case err (warm-restart--restore-buffer record blobs buffers)
       (error (push (list :buffer (plist-get record :name) :reason (format "not restored: %s" (error-message-string err)))
                    warm-restart--problems)))
     warm-restart--problems))

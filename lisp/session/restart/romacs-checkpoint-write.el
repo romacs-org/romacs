@@ -1,32 +1,27 @@
-;;; romacs-checkpoint-write.el --- The session's image, written while idle  -*- lexical-binding: t -*-
+;;; romacs-checkpoint-write.el --- Unsaved buffers written to a checkpoint  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
 ;; While `romacs-checkpoint-mode' (romacs-checkpoint.el) is on, an idle
-;; session writes its session image (warm-restart.el's records, written by
-;; `romacs--session-image-write', whole or not at all): the one file, under
-;; the warm-restart directory's checkpoints/, that a restart, a crash and a
-;; reboot all go on from.  Its `:checkpoint' plist names the process that
-;; wrote it.  It replaces auto-save files.  A confirmed quit deletes it.
-;; An end nobody confirmed (a signal, a logout) writes it afresh and keeps
-;; it, as GNU auto-saves then.
+;; session writes the buffers holding unsaved typed text to a checkpoint
+;; of its own: a schema-1 session image (warm-restart.el's records,
+;; written by `romacs--session-image-write', whole or not at all), with a
+;; `:checkpoint' plist naming the process that wrote it.  It replaces
+;; auto-save files: one private file per session, under the warm-restart
+;; directory's checkpoints/, rewritten only when a buffer's text changed,
+;; and deleted when no unsaved text is left, when the mode is turned off,
+;; and when the session ends with its text saved, let go when asked, or
+;; carried by a planned restart.  An end nobody confirmed (a signal, a
+;; logout) writes it afresh and keeps it, as GNU auto-saves then.
 ;;
-;; An idle image costs what changed since the last one: a buffer is captured
-;; again only once it did (`romacs-checkpoint--capture').  Changed text is
-;; written at the next idle time, a moved point or window only every
-;; `romacs-checkpoint-view-interval' seconds.  Between two buffers a waiting
-;; key ends the round, and the disk is not waited for: the image counts as
-;; written only once it is there (`romacs-checkpoint--collect').  Whoever
-;; relies on one (a recovery about to delete another, the session's end)
-;; waits for it.
-;;
-;; What warm restart leaves out never reaches it: decrypted and memory-only
-;; text (warm-restart-kept-out.el), buffers a `warm-restart-blocker-functions'
-;; entry blocks (an unsaved password-store entry), and secrets, which are
-;; starred.  Nor, but in a planned restart's, do the kill ring and registers.
-;; No file name handler (a remote file's) is asked anything.  An image is
-;; written only into a private directory of this user's.
+;; What warm restart leaves out never reaches a checkpoint: decrypted and
+;; memory-only text (warm-restart-kept-out.el), buffers a
+;; `warm-restart-blocker-functions' entry blocks (an unsaved
+;; password-store entry), and secrets, which are starred.  The scan asks
+;; no file name handler (a remote file's) anything; warm-restart.el loads
+;; only once a buffer may hold unsaved text.  A checkpoint is written only
+;; into a private directory of this user's.
 ;; ledger/divergences VM2-SESSION-IMAGE.
 
 ;;; Code:
@@ -36,53 +31,37 @@
 (require 'warm-restart-kept-out)
 (require 'warm-restart-paths)
 
+(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function warm-restart--blocker "warm-restart-capture" ())
-(declare-function warm-restart--processes "warm-restart-capture" ())
-(declare-function warm-restart--capture "warm-restart-capture" (entry))
-(declare-function warm-restart--captured-record "warm-restart-capture" (captured) t)
-(declare-function warm-restart--captured-blob "warm-restart-capture" (captured) t)
-(declare-function warm-restart--image "warm-restart-capture" (session captured again))
-(declare-function warm-restart--write-image "warm-restart-capture" (file image head))
-(declare-function warm-restart--entry "warm-restart-capture" (buffer))
-(declare-function warm-restart--session "warm-restart-capture" (plan))
-(declare-function warm-restart--file-gone-p "warm-restart-capture" ())
-(declare-function warm-restart--head "warm-restart-capture" ())
-(declare-function romacs--session-image-remove "session_image.rs" (file))
-(declare-function romacs--session-image-settle "session_image.rs" (ticket &optional seconds))
+(declare-function warm-restart--classify "warm-restart-capture" ())
+(declare-function warm-restart--buffer-id "warm-restart-image" ())
+(declare-function warm-restart--record-or-companion "warm-restart-capture" (entry blobs))
+(declare-function warm-restart--write-records "warm-restart-capture" (file entries capture assemble))
 (defvar warm-restart-exclude-reason)
-(defvar warm-restart-left-out)
-(defvar desktop-save-buffer)
-(defvar warm-restart-unattended)
+(defvar warm-restart-blocker-functions)
+(defvar warm-restart--schema)
 (defvar romacs-server-name)
 (defvar romacs-keeper-restarting)
-(defvar warm-restart--operation)
 
 ;;;; Options
 
 (defgroup romacs-checkpoint nil
-  "The session's image: written while idle, and gone on from after its end."
+  "Unsaved buffers checkpointed while idle, and recovered after a crash."
   :group 'environment)
 
 (defcustom romacs-checkpoint-idle-delay 15
-  "Seconds of idleness after which the session's image is written.
+  "Seconds of idleness after which the unsaved buffers are checkpointed.
 Takes effect when `romacs-checkpoint-mode' is next turned on."
   :type 'number)
 
-(defcustom romacs-checkpoint-view-interval 300
-  "Seconds between checkpoints while only the view changes: where point
-is, the windows, a saved buffer's mode.  Changed work is checkpointed at
-the next idle time, and all of it when the session ends."
-  :type 'number)
-
 (defcustom romacs-checkpoint-directory nil
-  "Directory of session images.
-nil means checkpoints/ in the warm-restart directory."
+  "Directory of checkpoints; nil means checkpoints/ in the warm-restart directory."
   :type '(choice (const nil) directory))
 
 (defcustom romacs-checkpoint-auto-recover t
-  "Non-nil means a starting session goes on from the last one's image, and
-recovers what others left unsaved.  nil means it only says that there is
-unsaved text, and which commands recover or discard it."
+  "Non-nil means a starting session recovers stale checkpoints itself.
+nil means it only says that there are some, and which commands recover
+or discard them."
   :type 'boolean)
 
 (defcustom romacs-checkpoint-undo-limit 2000
@@ -98,17 +77,14 @@ or a session adopting its image, starts afresh (`romacs-checkpoint--own').")
 (defvar romacs-checkpoint--token nil
   "What tells this process from an earlier one with its pid: its start time.")
 
-(defvar romacs-checkpoint--written nil
-  "This session's image on the disk, or nil: (:file FILE :marks MARKS :ids
-IDS :text TEXT :time TIME), MARKS each `romacs-checkpoint--mark' of a
-buffer captured for it, IDS those of the buffers in it, TEXT all of it but
-the buffers' own text and its date, and TIME when it was last found true.
-Nobody relies on one that is `:uncertain', which may not outlive a power
-cut.")
+(defvar romacs-checkpoint--file nil
+  "This session's checkpoint, while it has one on disk.")
 
-(defvar romacs-checkpoint--writing nil
-  "The image on its way to the disk, (TICKET . WRITTEN), or nil: WRITTEN is
-what `romacs-checkpoint--written' says once it is there, and not before.")
+(defvar romacs-checkpoint--last-signature nil
+  "The signature (`romacs-checkpoint--signature') of the last checkpoint.")
+
+(defvar romacs-checkpoint--last-ids nil
+  "The ids of the buffers the last checkpoint holds, as written.")
 
 (defvar romacs-checkpoint--timer nil "The idle timer writing checkpoints.")
 
@@ -120,6 +96,25 @@ which runs no `kill-emacs-hook', deletes the checkpoint itself
 \(`romacs-gui-quit-confirmed').")
 
 ;;;; Pure decisions
+
+(defun romacs-checkpoint--signature (keys)
+  "KEYS, each (ID TICK FILE NAME) of a buffer, sorted by ID."
+  (sort (copy-sequence keys) (lambda (a b) (string< (car a) (car b)))))
+
+(defun romacs-checkpoint--decide (entries last-signature file-exists)
+  "What a checkpoint of ENTRIES, a signature, should do: `skip', `clear' or
+`write'.  LAST-SIGNATURE is the last checkpoint's; FILE-EXISTS non-nil
+when this session has a checkpoint on disk."
+  (cond ((null entries) (if (or last-signature file-exists) 'clear 'skip))
+        ((and file-exists (equal entries last-signature)) 'skip)
+        (t 'write)))
+
+(defun romacs-checkpoint--exit-action (unsaved confirmed restarting)
+  "What a session's end does with its checkpoint: `clear' when no UNSAVED
+text is left, the user CONFIRMED the exit, or a planned restart
+\(RESTARTING) carries the text in its image; else `keep', as after a
+signal, a logout or a bare `kill-emacs'."
+  (if (or (not unsaved) confirmed restarting) 'clear 'keep))
 
 (defun romacs-checkpoint--bounded-undo (list limit)
   "LIST's first LIMIT entries, as (ENTRIES . CUT), CUT non-nil when some
@@ -185,8 +180,9 @@ writing or deleting it, and takes a token of its own."
     (setq romacs-checkpoint--owner-pid (emacs-pid)
           romacs-checkpoint--token (or (romacs-checkpoint--proc-start (emacs-pid))
                                        (format "t%sr%d" (format-time-string "%s") (random 1000000)))
-          romacs-checkpoint--written nil
-          romacs-checkpoint--writing nil)))
+          romacs-checkpoint--file nil
+          romacs-checkpoint--last-signature nil
+          romacs-checkpoint--last-ids nil)))
 
 (defun romacs-checkpoint--meta ()
   "The `:checkpoint' plist naming this process."
@@ -222,7 +218,7 @@ Signal an error when it is not this user's private one."
   (let ((directory (romacs-checkpoint--directory)))
     (unless (file-exists-p directory) (with-file-modes #o700 (make-directory directory t)))
     (unless (romacs-checkpoint--trusted-dir-p directory)
-      (user-error "Not writing a checkpoint: %s is not a private directory of yours" directory))
+      (error "Not writing a checkpoint: %s is not a private directory of yours" directory))
     directory))
 
 (defun romacs-checkpoint--own-file ()
@@ -232,42 +228,75 @@ Signal an error when it is not this user's private one."
 
 ;;;; Which buffers
 
+(defun romacs-checkpoint--candidate-p (buffer)
+  "Non-nil when BUFFER may hold unsaved typed text, checked in memory only:
+modified, not internal, and visiting a file or writable."
+  (and (buffer-modified-p buffer)
+       (not (string-prefix-p " " (buffer-name buffer)))
+       (or (buffer-local-value 'buffer-file-name buffer)
+           (not (buffer-local-value 'buffer-read-only buffer)))))
+
+(defun romacs-checkpoint--blocked (buffer)
+  "Why a `warm-restart-blocker-functions' entry blocks BUFFER, or nil."
+  (with-current-buffer buffer
+    (condition-case err (warm-restart--blocker)
+      (error (format "its blocker failed: %s" (error-message-string err))))))
+
 (defun romacs-checkpoint--kept-out (buffer)
   "Why BUFFER's own text stays out of every checkpoint, or nil: no image
 holds it (`warm-restart-kept-out-reason'), `warm-restart-exclude-reason'
-says why, it edits a password-store entry, or a
-`warm-restart-blocker-functions' entry blocks it."
+says why, or it edits a password-store entry."
   (with-current-buffer buffer
     (or (warm-restart-kept-out-reason)
         (and (bound-and-true-p warm-restart-exclude-reason) (format "%s" warm-restart-exclude-reason))
-        (and (derived-mode-p 'romacs-pass-edit-mode) "an unsaved password-store entry")
-        (warm-restart--blocker))))
+        (and (derived-mode-p 'romacs-pass-edit-mode) "an unsaved password-store entry"))))
 
-(defun romacs-checkpoint--entry (buffer)
-  "BUFFER's entry (`warm-restart--entry') in this session's own image, one
-kept out of it (`romacs-checkpoint--kept-out', itself or its base buffer)
-left out and named.  A buffer that fails is left out alone."
-  (condition-case err
-      (when-let* ((entry (warm-restart--entry buffer)))
-        (if-let* ((why (or (romacs-checkpoint--kept-out buffer)
-                           (and-let* ((base (buffer-base-buffer buffer))) (romacs-checkpoint--kept-out base)))))
-            (append (list :strategy 'dropped :reason why) entry)
-          entry))
-    (error (list :name (buffer-name buffer) :strategy 'dropped :buffer buffer
-                 :reason (format "it cannot be told what it holds: %s" (error-message-string err))
-                 :unsaved (buffer-modified-p buffer)))))
+(defun romacs-checkpoint--excluded (buffer)
+  "Why BUFFER's text never goes in a checkpoint, or nil: it or its base
+buffer is kept out (`romacs-checkpoint--kept-out') or blocked."
+  (let ((base (or (buffer-base-buffer buffer) buffer)))
+    (or (romacs-checkpoint--kept-out buffer)
+        (romacs-checkpoint--blocked buffer)
+        (and (not (eq base buffer))
+             (or (romacs-checkpoint--kept-out base) (romacs-checkpoint--blocked base))))))
 
-(defun romacs-checkpoint--mark (captured)
-  "What in the current buffer, CAPTURED for an image, a change of the
-user's work changes: its id, text, names, what is unsaved of it and
-whether the image has its text, as when its file goes.  A view its package
-restores changes its text by itself; what counts of it is what the user
-typed there."
-  (let ((record (warm-restart--captured-record captured)))
-    (append (list (plist-get record :id) (buffer-name) buffer-file-name (and (warm-restart--captured-blob captured) t))
-            (if (eq (plist-get record :strategy) 'handler)
-                (list (plist-get record :unsaved))
-              (list (buffer-modified-p) (buffer-chars-modified-tick))))))
+(defun romacs-checkpoint--assess (buffer)
+  "BUFFER's part in a checkpoint: (entry . PLAN-ENTRY), carried as
+`warm-restart-plan' lays an entry out; (lost . NOTE), an unsaved buffer
+it leaves out; or nil."
+  (when (with-current-buffer buffer (warm-restart-unsaved-p))
+    (let ((why (romacs-checkpoint--excluded buffer))
+          (class (with-current-buffer buffer (warm-restart--classify))))
+      (cond (why (cons 'lost (list :buffer (buffer-name buffer) :reason why :unsaved t)))
+            ((memq (car class) '(file text))
+             (cons 'entry (list :name (buffer-name buffer) :strategy (car class) :reason (cdr class)
+                                :modified t :unsaved t :buffer buffer)))
+            ;; Its base buffer carries its text.
+            ((eq (car class) 'indirect) nil)
+            (class (cons 'lost (list :buffer (buffer-name buffer) :reason (cdr class) :unsaved t)))))))
+
+(defun romacs-checkpoint--scan ()
+  "The unsaved buffers, as (:entries PLAN-ENTRIES :lost NOTES).
+warm-restart.el loads only when a buffer may hold unsaved text."
+  (let ((candidates (seq-filter #'romacs-checkpoint--candidate-p (buffer-list))) entries lost)
+    (when candidates
+      (require 'warm-restart)
+      (dolist (buffer candidates)
+        (pcase (romacs-checkpoint--assess buffer)
+          (`(entry . ,entry) (push entry entries))
+          (`(lost . ,note) (push note lost)))))
+    (list :entries (nreverse entries) :lost (nreverse lost))))
+
+(defun romacs-checkpoint--keys (entries)
+  "The signature of plan ENTRIES: each buffer's id, text tick, file and name."
+  (romacs-checkpoint--signature
+   (mapcar (lambda (entry)
+             (with-current-buffer (plist-get entry :buffer)
+               (list (warm-restart--buffer-id) (buffer-chars-modified-tick)
+                     buffer-file-name (buffer-name))))
+           entries)))
+
+;;;; Writing
 
 (defun romacs-checkpoint--local-p (file)
   "Non-nil when no file name handler serves FILE's attributes (a remote
@@ -297,241 +326,93 @@ check the inode and device against `buffer-file-number'."
                     (list :size (file-attribute-size attributes)
                           :inode (file-attribute-inode-number attributes))))))
 
-(cl-defstruct (romacs-checkpoint--seen (:constructor romacs-checkpoint--seen (key entry captured mark)))
-  "A buffer as an image found it: its ENTRY (`romacs-checkpoint--entry', nil
-for an internal one), CAPTURED unless it is left out
-\(`warm-restart--capture'), and its MARK (`romacs-checkpoint--mark'), all
-true while its KEY (`romacs-checkpoint--key') is."
-  key entry captured mark)
+(defun romacs-checkpoint--record (entry blobs)
+  "Plan ENTRY's image record (`warm-restart--record-or-companion'), its undo
+kept to `romacs-checkpoint-undo-limit', `:undo-cut' when it was cut, and
+its file's `romacs-checkpoint--disk-meta'."
+  (with-current-buffer (plist-get entry :buffer)
+    (pcase-let ((`(,undo . ,cut) (romacs-checkpoint--bounded-undo buffer-undo-list romacs-checkpoint-undo-limit)))
+      (let ((record (let ((buffer-undo-list undo)) (warm-restart--record-or-companion entry blobs))))
+        (if (plist-member record :lost)
+            record
+          (romacs-checkpoint--disk-meta (if cut (plist-put record :undo-cut t) record)))))))
 
-(defvar romacs-checkpoint--captured (make-hash-table :test #'eq)
-  "The `romacs-checkpoint--seen' of each buffer that need not be looked at
-again until its key changes.")
+(defun romacs-checkpoint--form (records lost meta)
+  "A schema-1 image form of RECORDS, naming the buffers LOST left out and
+the process META describes: no window, no global, no part."
+  (list :schema warm-restart--schema :pid (emacs-pid) :created (format-time-string "%FT%T%z")
+        :transcripts t :emacs-version emacs-version :checkpoint meta
+        :buffers (cl-remove-if (lambda (r) (plist-member r :lost)) records)
+        :frames nil :parts nil
+        :lost (append lost (cl-loop for r in records when (plist-member r :lost)
+                                    collect (list :buffer (plist-get r :lost) :reason (plist-get r :reason))))))
 
-(defun romacs-checkpoint--key ()
-  "What an image's idea of the current buffer was made from."
-  (list (buffer-modified-tick) (buffer-modified-p) (buffer-name) buffer-file-name major-mode buffer-read-only
-        default-directory buffer-file-coding-system (visited-file-modtime) (point) (mark t) mark-active
-        (point-min) (point-max) (get-buffer-process (current-buffer)) desktop-save-buffer warm-restart-left-out
-        (bound-and-true-p warm-restart-exclude-reason) (warm-restart--file-gone-p)))
-
-(defun romacs-checkpoint--lasting-p (entry)
-  "Whether a buffer's ENTRY and what is captured by it hold until its key
-changes.  Not where they come from elsewhere: a view's package keeps its
-data itself, and what keeps unsaved text out may end."
-  (pcase (plist-get entry :strategy)
-    ('handler nil)
-    ('dropped (not (plist-get entry :unsaved)))
-    (_ t)))
-
-(defun romacs-checkpoint--look (buffer)
-  "BUFFER's `romacs-checkpoint--seen', the one kept while its key is true."
-  (with-current-buffer buffer
-    (let ((key (romacs-checkpoint--key)) (seen (gethash buffer romacs-checkpoint--captured)))
-      (if (and seen (equal (romacs-checkpoint--seen-key seen) key))
-          seen
-        (let* ((entry (romacs-checkpoint--entry buffer))
-               (captured (and entry (not (eq (plist-get entry :strategy) 'dropped)) (warm-restart--capture entry)))
-               (seen (romacs-checkpoint--seen
-                      key entry captured
-                      (and captured (romacs-checkpoint--mark captured)))))
-          (if (romacs-checkpoint--lasting-p entry)
-              (puthash buffer seen romacs-checkpoint--captured)
-            (remhash buffer romacs-checkpoint--captured))
-          seen)))))
-
-(defun romacs-checkpoint--view (patient)
-  "Each buffer's `romacs-checkpoint--seen', or `interrupted' when a key
-waits and PATIENT is nil: what was captured by then is kept."
-  (catch 'key
-    (maphash (lambda (buffer _) (unless (buffer-live-p buffer) (remhash buffer romacs-checkpoint--captured)))
-             romacs-checkpoint--captured)
-    (cl-flet ((yield () (when (and (not patient) (input-pending-p)) (throw 'key 'interrupted))))
-      (prog1 (mapcar (lambda (buffer) (yield) (romacs-checkpoint--look buffer)) (buffer-list))
-        (yield)))))
-
-(defun romacs-checkpoint--image-of (view)
-  "VIEW (`romacs-checkpoint--view') as an image (`warm-restart--image')."
-  (let ((plan (list :buffers (delq nil (mapcar #'romacs-checkpoint--seen-entry view))
-                    :processes (warm-restart--processes))))
-    (warm-restart--image (warm-restart--session plan) (delq nil (mapcar #'romacs-checkpoint--seen-captured view))
-                         (lambda (buffer) (romacs-checkpoint--seen-captured (romacs-checkpoint--look buffer))))))
-
-;;;; Writing
-
-(defconst romacs-checkpoint--patience 30
-  "Seconds anything waits for the disk at most.")
-
-(defun romacs-checkpoint--settled (ticket)
-  "Wait for TICKET (`romacs--session-image-settle'); what became of it, or
-nil when the disk still had not taken it after `romacs-checkpoint--patience'
-seconds.  A wait of over a second is said, and from then on C-g ends it,
-also at the session's end, where quits are inhibited."
-  (or (romacs--session-image-settle ticket 1)
-      (let ((inhibit-quit nil))
-        (setq quit-flag nil)
-        (message "The disk has not taken the session image yet; C-g stops waiting")
-        (redisplay)
-        (romacs--session-image-settle ticket (1- romacs-checkpoint--patience)))))
-
-(defun romacs-checkpoint--landed (ticket wait)
-  "What became of TICKET, waited for with WAIT (`romacs-checkpoint--settled');
-nil while it is on its way.  Say when it may not last."
-  (let ((landed (if wait (romacs-checkpoint--settled ticket) (romacs--session-image-settle ticket))))
-    (when (cdr landed)
-      (message "Session image written, but it may not outlive a power cut: %s" (cdr landed)))
-    landed))
-
-(defun romacs-checkpoint--collect (&optional wait)
-  "Take what became of the checkpoint on its way, and say what went wrong:
-the one place that does, so whoever asks first tells the user, once.
-With WAIT, wait for it (`romacs-checkpoint--settled').  Non-nil when
-none is on its way any more.  One the disk did not take leaves the one
-before it this session's."
-  (or (null romacs-checkpoint--writing)
-      (pcase-let ((`(,ticket . ,written) romacs-checkpoint--writing))
-        (condition-case err
-            (when-let* ((landed (romacs-checkpoint--landed ticket wait)))
-              (setq romacs-checkpoint--writing nil
-                    romacs-checkpoint--written (append (and (cdr landed) '(:uncertain t)) written))
-              t)
-          (error (setq romacs-checkpoint--writing nil)
-                 (message "Checkpoint not written: %s" (error-message-string err))
-                 t)))))
-
-(defun romacs-checkpoint--remove (file)
-  "Remove the image FILE behind what is on its way to the disk, so no late
-write undoes it, waiting for the disk as `romacs-checkpoint--settled' does;
-nil when that has not removed it yet."
-  (romacs-checkpoint--settled (romacs--session-image-remove file)))
-
-(defun romacs-checkpoint--handed-over-p ()
-  "Non-nil once this session's image is its successor's."
-  (bound-and-true-p romacs-keeper-restarting))
-
-(defun romacs-checkpoint--log (format &rest args)
-  "Say FORMAT with ARGS where a log keeps it after the session's end."
-  (princ (concat "romacs: " (apply #'format format args) "\n") #'external-debugging-output))
+(defun romacs-checkpoint--write-image (file scan)
+  "Write SCAN's buffers to FILE, whole or not at all; the ids of the
+buffers it holds."
+  (let ((form (warm-restart--write-records
+               file (plist-get scan :entries) #'romacs-checkpoint--record
+               (lambda (records _renames)
+                 (romacs-checkpoint--form records (plist-get scan :lost) (romacs-checkpoint--meta))))))
+    (mapcar (lambda (record) (plist-get record :id)) (plist-get form :buffers))))
 
 (defun romacs-checkpoint--clear ()
-  "Delete this session's image, if it has one, also one on its way, and
-stop following it: nothing writes it again but the next idle time.  One
-the disk does not remove stays this session's, and is named."
+  "Delete this session's checkpoint, if it has one."
   (warm-restart--locally
     (romacs-checkpoint--own)
-    (cancel-function-timers #'romacs-checkpoint--follow)
-    (unless (romacs-checkpoint--handed-over-p)
-      (let ((files (list (plist-get romacs-checkpoint--written :file) (plist-get (cdr romacs-checkpoint--writing) :file))))
-        (setq romacs-checkpoint--writing nil romacs-checkpoint--written nil)
-        (dolist (file (delete-dups (delq nil files)))
-          (let ((removed (condition-case nil (romacs-checkpoint--remove file) ((error quit) nil))))
-            (cond ((null removed)
-                   (setq romacs-checkpoint--written (list :file file :time 0))
-                   (romacs-checkpoint--log "the disk has not removed the session image, which the next session may go on from: %s" file))
-                  ((cdr removed)
-                   (romacs-checkpoint--log "the session image is removed, but a power cut may bring it back: %s (%s)" file (cdr removed)))))))
-      (clrhash romacs-checkpoint--captured))))
-
-(defun romacs-checkpoint--due (marks last interval)
-  "How far a session whose buffers have MARKS is from LAST, what
-`romacs-checkpoint--written' says of its image on the disk: `work' when
-there is none or the user's work changed, `view' when INTERVAL seconds
-have gone, in which anything else may have, as where point is, else nil."
-  (cond ((or (null last) (not (seq-set-equal-p marks (plist-get last :marks)))) 'work)
-        ((>= (- (float-time) (plist-get last :time)) interval) 'view)))
+    (when romacs-checkpoint--file
+      (ignore-error file-missing (delete-file romacs-checkpoint--file))
+      (setq romacs-checkpoint--file nil))
+    (setq romacs-checkpoint--last-signature nil romacs-checkpoint--last-ids nil)))
 
 ;;;###autoload
-(defun romacs-checkpoint-now (&optional background)
-  "Write this session's image now, unless nothing changed.
-Return (:status STATUS :file FILE :buffers COUNT), COUNT those the image
-holds.  STATUS is `written', `skipped', `failed', which was said, or
-`writing' when the disk has not taken it yet.  From Lisp, with BACKGROUND,
-neither the user nor the disk is waited for: the status is then `writing',
-`skipped' also when only the view changed less than
-`romacs-checkpoint-view-interval' ago, or `interrupted' by a key."
+(defun romacs-checkpoint-now ()
+  "Checkpoint the buffers holding unsaved text now, unless nothing changed.
+Write this session's checkpoint when an unsaved buffer's text changed
+since the last one, delete it when none is left, and do nothing
+otherwise.  Return (:status written, cleared or skipped :file FILE
+:buffers COUNT :ids IDS), IDS those of the buffers the checkpoint on
+disk holds."
   (interactive)
   (warm-restart--locally
-    (require 'warm-restart)
     (romacs-checkpoint--own)
-    (let ((warm-restart-unattended t))
-      (cond ((romacs-checkpoint--handed-over-p) (list :status 'handed-over))
-            ;; One that failed is no loss: this one is written in its place.
-            ;; One the disk does not take leaves none a chance.
-            ((not (romacs-checkpoint--collect (not background))) (list :status 'writing))
-            (t (romacs-checkpoint--write-view background))))))
-
-(defun romacs-checkpoint--write-view (background)
-  "Look at this session and write its image if due: `romacs-checkpoint-now'."
-  (let* ((view (romacs-checkpoint--view (not background))) (last romacs-checkpoint--written)
-         (marks (and (listp view) (delq nil (mapcar #'romacs-checkpoint--seen-mark view))))
-         (due (and (listp view) (romacs-checkpoint--due marks last (if background romacs-checkpoint-view-interval 0))))
-         (file (and due (romacs-checkpoint--own-file))) (head (and due (warm-restart--head)))
-         (image (and due (romacs-checkpoint--image-of view))))
-    (cond ((eq view 'interrupted) (list :status 'interrupted))
-          ((and image (or (eq due 'work) (not (equal (car image) (plist-get last :text)))))
-           (romacs-checkpoint--write-image file image head marks background))
-          (t (when image (plist-put romacs-checkpoint--written :time (float-time)))
-             (list :status 'skipped :file (plist-get last :file) :buffers (length (plist-get last :ids)))))))
-
-(defun romacs-checkpoint--write-image (file image head marks &optional background)
-  "Write IMAGE, of buffers with MARKS, and its HEAD to FILE as this
-session's; what `romacs-checkpoint-now' returns."
-  (let* ((ids (mapcar (lambda (record) (plist-get record :id)) (nth 2 image)))
-         (written (list :file file :marks marks :ids ids :text (car image) :time (float-time)))
-         (before romacs-checkpoint--written))
-    (setq romacs-checkpoint--writing (cons (warm-restart--write-image file image head) written))
-    (list :status (cond ((or background (not (romacs-checkpoint--collect t))) 'writing)
-                        ((eq romacs-checkpoint--written before) 'failed)
-                        (t 'written))
-          :file file :buffers (length ids))))
-
-(defun romacs-checkpoint--step (write)
-  "Collect the checkpoint on its way; when none is and WRITE is non-nil,
-start the next.  Look again in a second while one is.  After a failure
-the next idle time tries again."
-  (with-demoted-errors "Checkpoint not written: %S"
-    (when (and (romacs-checkpoint--collect) write) (romacs-checkpoint-now t)))
-  (when romacs-checkpoint--writing
-    (cancel-function-timers #'romacs-checkpoint--follow)
-    (run-with-timer 1 nil #'romacs-checkpoint--follow)))
-
-(defun romacs-checkpoint--busy-p ()
-  "Non-nil when a key, a prompt or a recursive edit waits, or while a
-session is handed over: its image is a successor's, or not yet all here."
-  (or (input-pending-p) (> (minibuffer-depth) 0) (> (recursion-depth) 0) (bound-and-true-p warm-restart--operation)))
+    (let* ((scan (romacs-checkpoint--scan))
+           (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))
+           (action (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
+                                              (and romacs-checkpoint--file t)))
+           (count (length (plist-get scan :entries))))
+      (pcase action
+        ('clear (romacs-checkpoint--clear) (list :status 'cleared :file nil :buffers 0 :ids nil))
+        ('skip (list :status 'skipped :file romacs-checkpoint--file :buffers count :ids romacs-checkpoint--last-ids))
+        (_ (let* ((file (romacs-checkpoint--own-file)) (ids (romacs-checkpoint--write-image file scan)))
+             (setq romacs-checkpoint--file file romacs-checkpoint--last-signature signature
+                   romacs-checkpoint--last-ids ids)
+             (list :status 'written :file file :buffers count :ids ids)))))))
 
 (defun romacs-checkpoint--on-idle ()
-  "Checkpoint from the idle timer, in the background."
-  (unless noninteractive (romacs-checkpoint--step (not (romacs-checkpoint--busy-p)))))
-
-(defun romacs-checkpoint--follow ()
-  "Look what became of the checkpoint on its way.  Text typed since, when
-the session is idle again, may have found it still there."
-  (romacs-checkpoint--step (and (not (romacs-checkpoint--busy-p)) (current-idle-time)
-                                (>= (float-time (current-idle-time)) romacs-checkpoint-idle-delay))))
+  "Checkpoint from the idle timer, unless a key, a prompt or a recursive
+edit waits."
+  (unless (or noninteractive (input-pending-p) (> (minibuffer-depth) 0) (> (recursion-depth) 0))
+    (with-demoted-errors "Checkpoint not written: %S" (romacs-checkpoint-now))))
 
 (defun romacs-checkpoint--at-exit ()
-  "On `kill-emacs-hook': delete this session's image when the user
-confirmed the end, else write it afresh and keep it for the next session:
-no C-g cuts that short, but where the disk does not answer
-\(`romacs-checkpoint--settled'); the session then ends all the same, its
-last image kept, and says so.  A planned restart's is the successor's."
-  (let ((inhibit-quit t))
-    (condition-case err
-        (if romacs-checkpoint--exit-confirmed
-            (romacs-checkpoint--clear)
-          (clrhash romacs-checkpoint--captured)
-          (when (memq (plist-get (romacs-checkpoint-now) :status) '(writing failed)) (romacs-checkpoint--say-lost)))
-      ((error quit) (message "Checkpoint at exit: %s" (error-message-string err))
-                    (unless romacs-checkpoint--exit-confirmed (romacs-checkpoint--say-lost))))))
+  "On `kill-emacs-hook': delete this session's checkpoint when its text is
+saved, let go or carried (`romacs-checkpoint--exit-action'); else write
+it afresh and keep it for the next session to recover."
+  (romacs-checkpoint--own)
+  (with-demoted-errors "Checkpoint at exit: %S"
+    (pcase (romacs-checkpoint--exit-action (plist-get (romacs-checkpoint--scan) :entries)
+                                           romacs-checkpoint--exit-confirmed
+                                           (bound-and-true-p romacs-keeper-restarting))
+      ('clear (romacs-checkpoint--clear))
+      (_ (romacs-checkpoint-now)))))
 
-(defun romacs-checkpoint--say-lost ()
-  "Say, where a log keeps it too, that this session ends without its text."
-  (let ((last romacs-checkpoint--written))
-    (romacs-checkpoint--log "ending without the newest unsaved text: %s"
-                            (if last (format "%s is from %s" (plist-get last :file)
-                                             (format-time-string "%F %T" (plist-get last :time)))
-                              "no session image was written"))))
+(defun romacs-checkpoint--after-save ()
+  "Delete this session's checkpoint once a save leaves no unsaved buffer."
+  (romacs-checkpoint--own)
+  (when (and romacs-checkpoint--file
+             (null (plist-get (romacs-checkpoint--scan) :entries)))
+    (romacs-checkpoint--clear)))
 
 (provide 'romacs-checkpoint-write)
 ;;; romacs-checkpoint-write.el ends here

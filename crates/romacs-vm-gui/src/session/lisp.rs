@@ -30,11 +30,7 @@ pub(super) fn initialize(
     }
     let flags: Vec<_> = options.restart.flags.iter().map(|arg| startup::lisp_string(arg)).collect();
     vm.eval_source(&format!("(setq romacs--restart-flags '({}))", flags.join(" ")))?;
-    match options.restart.workspace {
-        cli::Workspace::Last => {}
-        cli::Workspace::Given => { vm.eval_source("(setq romacs-checkpoint--start-with 'restore)")?; }
-        cli::Workspace::Clean => { vm.eval_source("(setq romacs-checkpoint--start-with 'clean)")?; }
-    }
+    if options.restart.restoring { vm.eval_source("(setq romacs-checkpoint--inhibit-recovery t)")?; }
     startup::before_init(vm, launch, options.init == cli::Init::Quick)?;
     // The user's settings, packages, init and what runs after it are
     // Lisp that may not end: C-g quits it, as GNU's startup lets it

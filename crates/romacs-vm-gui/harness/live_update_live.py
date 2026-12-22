@@ -25,7 +25,7 @@ line shows its mark.
 Then M-x romacs-live-test runs the fixture's suite from the source and
 it passes.  Then M-x romacs-restart: the successor puts the ledger's files back from
 its image before the buffers (the same blobs, the new key, the probe, the
-mark).  Then M-x romacs-restart-clean onto this build (its executable,
+mark).  Then M-x romacs-session-reset onto this build (its executable,
 its runtime kept): no ledger, the build's code and key, no mark,
 no kill ring, the unsaved file buffer carried and the saved one not.
 
@@ -331,10 +331,10 @@ def restart_and_reset(engine, root, blobs, entry):
     (engine.probe_dir / 'alive').unlink()
     engine.keys(M('x'))
     ready(engine, '(minibufferp)', 'M-x prompt')
-    engine.keys(T('romacs-restart-clean'))
-    ready(engine, '(equal (minibuffer-contents-no-properties) "romacs-restart-clean")', 'the reset typed')
+    engine.keys(T('romacs-session-reset'))
+    ready(engine, '(equal (minibuffer-contents-no-properties) "romacs-session-reset")', 'the reset typed')
     engine.keys(K('Return'))
-    ready(engine, '(string-match-p "Restart clean onto" (or (minibuffer-prompt) ""))', 'the reset question')
+    ready(engine, '(string-match-p "Reset onto" (or (minibuffer-prompt) ""))', 'the reset question')
     engine.keys(T('yes'), K('Return'))
     pressed = time.time()
     wait(lambda: engine.process.poll() is not None, engine.timeout, 'the session to exit for the reset')

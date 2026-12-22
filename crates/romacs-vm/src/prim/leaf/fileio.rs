@@ -120,7 +120,7 @@ impl Leaf<'_> {
     }
 
     /// `DECODE_FILE` keeps ASCII unibyte and preserves invalid bytes as raw characters.
-    pub(crate) fn file_name_value<'a>(&mut self, bytes: impl Into<std::borrow::Cow<'a, [u8]>>) -> Value {
+    pub(in crate::prim) fn file_name_value<'a>(&mut self, bytes: impl Into<std::borrow::Cow<'a, [u8]>>) -> Value {
         let bytes = bytes.into();
         if bytes.is_ascii() {
             return self.make_string(bytes.into_owned(), false);

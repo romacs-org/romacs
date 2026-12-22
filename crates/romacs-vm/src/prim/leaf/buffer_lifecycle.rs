@@ -148,13 +148,8 @@ impl Leaf<'_> {
     pub fn lifecycle_live_p(&self, value: Value) -> bool {
         self.vm.live_buffer_value(value)
     }
-    /// BUFFER's whole text as it stands, for another thread to read.
-    pub(crate) fn frozen_buffer_text(&self, buffer: Value) -> std::result::Result<crate::text::FrozenText, Fault> {
-        let text = self.vm.text(buffer).map_err(|_| Fault::Wrong("bufferp", buffer))?;
-        Ok(crate::text::FrozenText::of(text.store_text()))
-    }
     /// F of BUFFER's whole text in GNU's internal form and whether it is
-    /// multibyte.
+    /// multibyte (a session image's blob, `prims/session_image.rs`).
     pub fn with_buffer_text<T>(&self, buffer: Value, f: impl FnOnce(&[u8], bool) -> T) -> std::result::Result<T, Fault> {
         let text = self
             .vm

@@ -656,8 +656,8 @@ file a file, anything else a branch or commit of REPOSITORY."
 ;;;; Back to the build
 
 ;;;###autoload
-(defun romacs-restart-clean-target ()
-  "The installed build a clean restart goes to: the one the server watches
+(defun romacs-session-reset-target ()
+  "The installed build a reset goes to: the one the server watches
 \(`romacs-server-build-watch'), else this session's own executable with
 its runtime (`warm-restart--target'): never another build, one a restart
 command names or one beside the runtime."
@@ -667,12 +667,11 @@ command names or one beside the runtime."
       (expand-file-name invocation-name invocation-directory))))
 
 ;;;###autoload
-(defun romacs-restart-clean (&optional keep-buffers)
-  "Restart onto the installed build with a clean session: its init as
-usual, without this session's workspace, live files
-\(`romacs-live-ledger'), kill ring or registers; histories and recent files
-are savehist's and recentf's, and stay.  The content store loses what no
-session needs (`romacs-live-prune-store').
+(defun romacs-session-reset (&optional keep-buffers)
+  "Restart onto the installed build with a fresh session: its image and
+init only, no live files (`romacs-live-ledger'), kill ring or registers;
+histories and recent files are savehist's and recentf's, and stay.  The
+content store loses what no session needs (`romacs-live-prune-store').
 Unsaved text is carried, as every restart carries it, and so are agent
 sessions and the keeper's terminals, the user's work outside the session.
 With a prefix argument, KEEP-BUFFERS: the file buffers and their windows
@@ -680,20 +679,17 @@ too.  The same supervised restart as
 `romacs-restart', once the editor is idle (`warm-restart-request')."
   (interactive (list current-prefix-arg))
   (require 'warm-restart)
-  (let ((target (romacs-restart-clean-target))
+  (let ((target (romacs-session-reset-target))
         (live (length (plist-get romacs-live-ledger :entries))))
     (when (or (not (called-interactively-p 'any))
-              (yes-or-no-p (format "Restart clean onto %s%s, dropping the kill ring and registers%s? "
+              (yes-or-no-p (format "Reset onto %s%s, dropping the kill ring and registers%s? "
                                    (abbreviate-file-name target)
                                    (if (> live 0) (format " without its %d live files" live) "")
                                    (if keep-buffers "" " and every buffer but unsaved ones"))))
       (warm-restart-request :target target :fresh (if keep-buffers 'buffers 'unsaved))
-      ;; What no session needs goes from the store with this one's.
+      ;; What no session needs goes from the store with the reset.
       (romacs-live-prune-store)
-      (message "Restarting clean once the editor is idle"))))
-
-;;;###autoload
-(define-obsolete-function-alias 'romacs-session-reset #'romacs-restart-clean "2026-12")
+      (message "Resetting once the editor is idle"))))
 
 ;;;; Interactive updates
 

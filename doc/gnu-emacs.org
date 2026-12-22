@@ -114,10 +114,8 @@ package directory and history.
   on disk. A kill preserves the previous clipboard contents and avoids
   duplicate entries to keep pasted text within reach.
 - To keep working directories clean, backups go under =backups/=
-  beside the init, and idle [[file:../lisp/session/restart/romacs-checkpoint.el][checkpoints]] keep the session, unsaved
-  text included, so the next start goes on from it after a crash or a
-  reboot. =romacs --clean= starts without the old buffers and windows, and
-  still brings back unsaved text. By default Romacs creates neither per-file =#name#=
+  beside the init, and idle [[file:../lisp/session/restart/romacs-checkpoint.el][checkpoints]] collect unsaved buffers for
+  crash recovery. By default Romacs creates neither per-file =#name#=
   auto-saves nor =.#name= locks. Another editor may have no warning
   that you're editing the same file. Set =(setq create-lockfiles t)=
   if you rely on those warnings.

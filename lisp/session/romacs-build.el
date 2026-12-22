@@ -22,12 +22,6 @@ Keep nonempty strings for the commit, tree and binary digest."
         (when (and (stringp value) (> (length value) 0))
           (setq result (plist-put result field value)))))))
 
-(defun romacs-build-executable (path)
-  "The file the program PATH is now, as its number and time, or nil when
-there is none: another file once the program is replaced."
-  (when-let* ((file (file-attributes (file-truename path))))
-    (list (file-attribute-file-identifier file) (file-attribute-modification-time file))))
-
 (defun romacs-build-label (path)
   "Return up to eight commit characters for a build directory or executable PATH."
   (let* ((root (if (file-directory-p path) path (file-name-directory path)))

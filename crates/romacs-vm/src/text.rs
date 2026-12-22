@@ -231,17 +231,9 @@ pub(crate) fn store_chunk_before(text: &romacs_store::Text, end: usize) -> (&[u8
 pub(crate) struct FrozenText(romacs_store::Text);
 
 impl FrozenText {
-    pub(crate) fn of(text: &romacs_store::Text) -> Self { Self(text.clone()) }
     /// Underlying store text.
     pub(crate) fn store_text(&self) -> &romacs_store::Text {
         &self.0
-    }
-    pub(crate) fn multibyte(&self) -> bool { self.0.is_multibyte() }
-    /// The whole text in GNU's internal form, a unibyte one's as it is, a
-    /// block at a time.
-    pub(crate) fn internal_blocks(&self) -> impl Iterator<Item = std::borrow::Cow<'_, [u8]>> {
-        const BLOCK: usize = 64 * 1024;
-        (0..self.0.len_bytes()).step_by(BLOCK).map(|start| self.0.bytes(start..start + BLOCK))
     }
 }
 

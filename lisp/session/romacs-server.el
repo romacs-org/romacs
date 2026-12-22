@@ -469,7 +469,7 @@ last told of a newer one.")
 
 ;;; Lifecycle
 
-(defvar romacs-checkpoint--start-with)
+(defvar romacs-checkpoint--inhibit-recovery)
 
 (defun romacs-server-window-closed ()
   "The server's window was closed: non-nil when the session should end."
@@ -481,13 +481,13 @@ last told of a newer one.")
 
 (defun romacs-server--adopt-restart (name)
   "Restore here, once, the session a restart of server NAME carries, when a
-launcher started this server while it was under way, and not to start
-clean."
-  (if (or (eq (bound-and-true-p romacs-checkpoint--start-with) 'clean) (not (warm-restart--pending-image name)))
-      ;; Left, the record would tell agents' relays that a restart is
-      ;; still coming.
+launcher started this server while it was under way."
+  (if (not (warm-restart--pending-image name))
+      ;; The record of an image already claimed: left, it would tell
+      ;; agents' relays that a restart is still coming.
       (ignore-errors (delete-file (warm-restart--pending-path name)))
-    (setq romacs-checkpoint--start-with 'restore)
+    ;; Not a crash's session: no crash checkpoint is recovered over it.
+    (setq romacs-checkpoint--inhibit-recovery t)
     (run-at-time 0 nil (lambda () (require 'warm-restart) (warm-restart-adopt-pending name)))))
 
 ;;;###autoload

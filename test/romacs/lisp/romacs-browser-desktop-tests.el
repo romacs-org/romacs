@@ -14,7 +14,7 @@
   (let ((entry (seq-find (lambda (item) (eq buffer (plist-get item :buffer)))
                          (plist-get (warm-restart-plan) :buffers))))
     (should (eq (plist-get entry :strategy) 'handler))
-    (warm-restart--record entry)))
+    (warm-restart--record entry (list 0))))
 
 (defun romacs-browser-desktop-tests--restore (record)
   "Apply RECORD passively and return its buffer, or nil on an explicit decline."
