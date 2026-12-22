@@ -136,13 +136,12 @@ fn wants_attention(row: &SessionRow) -> bool {
 }
 
 /// ROW's place among sessions that need no attention, as the board ranks
-/// their states (`romacs-agent-ui--states`): at its limit, completed, idle,
-/// then those with nothing to go on with.  A root is completed until seen;
+/// their states (`romacs-agent-ui--states`): completed, idle, then those
+/// with nothing to go on with.  A root is completed until seen;
 /// a child whose parent is KNOWN stays so, but not once it ended.
 fn urgency(row: &SessionRow, known: bool) -> u8 {
     let news = row.parent.is_none() && row.seen_seq.is_some_and(|seen| row.done_seq > seen);
     match row.state.as_str() {
-        _ if row.resume_time.is_some() => 0,
         "detached" => 3,
         "unstarted" => 4,
         _ if news => 1,

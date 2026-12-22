@@ -33,6 +33,8 @@
                                  ;; Now and then one no store has.
                                  (romacs-agent-test-index-id (if (zerop (random 9)) 999 (random 3))))
                     :title (romacs-agent-index-window-tests--any "Fix parser" "fix ΚΌΣΜΟΣ" "κόσμος φωσφόρος" "ΦΩΣ parent:tips" "Other"))))
+      ;; Its file may still say when it was to resume.
+      (when (zerop (random 6)) (romacs-agent--manifest-put session "resumeAt" 1700009999.0))
       (when (zerop (random 5))
         (puthash (romacs-agent-id session) session romacs-agent--sessions)))))
 
