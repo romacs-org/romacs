@@ -77,6 +77,7 @@ const CASES: &str = r#"
 (progn (put 'wv-fc 'defalias-fset-function (lambda (_s _d) (throw 'out 'thrown))) (list (catch 'out (defalias 'wv-fc 'car "Doc fc.")) (get 'wv-fc 'function-documentation)))
 (progn (defvar wv-gc nil) (setq log nil) (add-variable-watcher 'wv-gc (lambda (s n o w) (garbage-collect) (setq log (cons (list s n o) log)))) (list (set 'wv-gc (list 1 2 3)) (makunbound 'wv-gc) (nreverse log) (boundp 'wv-gc)))
 (progn (add-variable-watcher 'gc-cons-threshold (lambda (&rest _) nil)) (list (condition-case e (set 'gc-cons-threshold "x") (error e)) (integerp gc-cons-threshold)))
+(progn (set 'wv-al0 1) (put 'wv-al0 'variable-documentation "The end.") (let ((i 0)) (while (< i 60) (defvaralias (intern (format "wv-al%d" (1+ i))) (intern (format "wv-al%d" i))) (setq i (1+ i)))) (add-variable-watcher 'wv-al60 'wv-end) (list (indirect-variable 'wv-al60) (get-variable-watchers 'wv-al0) (documentation-property 'wv-al60 'variable-documentation t) (mapcar #'indirect-variable (list nil t :kw 5 "s" [1])) (let ((symbols-with-pos-enabled t)) (mapcar (lambda (s) (symbol-with-pos-p (indirect-variable (position-symbol s 7)))) '(wv-al0 wv-al60))) (condition-case e (add-variable-watcher 5 'ignore) (error e)) (condition-case e (remove-variable-watcher "s" 'ignore) (error e))))
 "#;
 
 /// Writes GNU's C makes by assignment (`Vname = value`), which no watcher

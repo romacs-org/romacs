@@ -2,19 +2,7 @@
 //! get-variable-watchers. Watchers are a list on the base variable's
 //! `watchers` property; the VM traps writes while it is non-empty and calls
 //! them through `notify_variable_watchers` (watchers.rs).
-use super::{Fault, Leaf, Out, Value, leaf};
-
-fn base_variable(cx: &mut Leaf<'_>, symbol: Value) -> Out {
-    if cx.kind(symbol) != leaf::Kind::Symbol { return Err(Fault::Wrong("symbolp", symbol)); }
-    let mut base = symbol;
-    let mut seen = Vec::new();
-    while let Some(next) = cx.variable_alias(base)? {
-        if seen.contains(&next) { break; }
-        seen.push(next);
-        base = next;
-    }
-    Ok(base)
-}
+use super::{Fault, Leaf, Out, Value};
 
 fn watchers(cx: &mut Leaf<'_>, symbol: Value) -> Out {
     let property = cx.intern("watchers");
@@ -31,7 +19,7 @@ fn member(cx: &mut Leaf<'_>, watch_function: Value, mut tail: Value) -> std::res
 
 /// data.c `set_symbol_trapped_write` refuses a constant.
 fn trappable(cx: &mut Leaf<'_>, symbol: Value) -> std::result::Result<Value, Fault> {
-    let symbol = base_variable(cx, symbol)?;
+    let symbol = cx.indirect_variable_symbol(symbol)?;
     if cx.variable_constant(symbol)? {
         let data = cx.cons(symbol, Value::NIL);
         return Err(Fault::Signal(cx.intern("trapping-constant"), data));
@@ -73,7 +61,7 @@ fn remove_variable_watcher(cx, symbol: Value, watch_function: Value) {
 
 defsubr! { name = "get-variable-watchers", gnu = "data.c:1904", effect = Reads,
 fn get_variable_watchers(cx, symbol: Value) {
-    let symbol = base_variable(cx, symbol)?;
+    let symbol = cx.indirect_variable_symbol(symbol)?;
     if cx.variable_constant(symbol)? || !cx.trapped_variable(symbol)? { return Ok(Value::NIL); }
     let property = cx.intern("watchers");
     cx.face_property(symbol, property)
