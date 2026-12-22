@@ -330,9 +330,6 @@ derived by `romacs-theme-rules'."
     (compilation-error :inherit error)
     (compilation-warning :inherit warning)
     (compilation-info :inherit success)
-    (flymake-error :underline (wave error))
-    (flymake-warning :underline (wave warning))
-    (flymake-note :underline (wave info))
     ;; A misspelling is no error: amber, as jinx's, apart from red links.
     (flyspell-incorrect :underline (wave warning))
     (which-key-key-face :foreground (text accent))

@@ -327,6 +327,17 @@ a warning amber on every theme, never an error's red nor a grey."
     ('muted (or (plist-get colours :muted) (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.45)))
     (_ (or (plist-get colours (intern (format ":%s" tone))) (plist-get colours :accent)))))
 
+(defun romacs-ui-faces--problems (colours)
+  "The faces of an error, a warning and a note in the buffer from COLOURS:
+the wave under each, and the glyph beside its text."
+  (let ((bg (plist-get colours :bg)) (glass (plist-get colours :glass)))
+    (cl-loop for (wave echo tone) in '((flymake-error flymake-error-echo error)
+                                       (flymake-warning flymake-warning-echo warning)
+                                       (flymake-note flymake-note-echo info))
+             for colour = (romacs-ui-faces--tone colours tone)
+             collect `(,wave :underline (:style wave :color ,(romacs-ui-faces--on colour (list bg) 3.0)))
+             collect `(,echo :foreground ,(romacs-ui-faces--on colour (list bg glass) 4.5)))))
+
 (defun romacs-ui-faces--rules (colours)
   "The rule faces' attributes from COLOURS."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
@@ -530,7 +541,7 @@ it is drawn on."
       (append (romacs-ui-faces--rules colours) (romacs-ui-faces--pills colours)
               (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours) (romacs-ui-faces--quiet-hues colours)
               (romacs-ui-faces--callouts colours) (romacs-ui-faces--structure colours)
-              (romacs-ui-faces--tables colours)))))
+              (romacs-ui-faces--tables colours) (romacs-ui-faces--problems colours)))))
 
 ;;;; The theme's colours
 
@@ -568,6 +579,7 @@ a display without colours (batch) keeps their inherited specs."
 (add-hook 'romacs-chrome-faces-functions #'romacs-ui-faces-refresh)
 ;; `hl-line' is defined as a list first highlights a row.
 (with-eval-after-load 'hl-line (romacs-ui-faces-refresh))
+(with-eval-after-load 'flymake (romacs-ui-faces-refresh))
 (romacs-ui-faces-refresh)
 
 (provide 'romacs-ui-faces)
