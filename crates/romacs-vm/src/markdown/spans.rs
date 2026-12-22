@@ -1,5 +1,6 @@
 //! pulldown-cmark's events as spans by [`Kind`].
 use super::{FrontMatter, Kind};
+use crate::quit::{NativeStop, Steps, Stopped};
 use pulldown_cmark::{BrokenLink, CodeBlockKind, CowStr, Event, HeadingLevel, LinkType, Options, Parser, Tag};
 use std::ops::Range;
 
@@ -74,6 +75,12 @@ enum Suffix {
     BracketedLink,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The parses this thread made.
+    pub(crate) static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// TEXT's spans and top-level block starts.
 pub(crate) fn spans(text: &str) -> Parsed {
     spans_with(text, true, &|_| false)
@@ -82,6 +89,16 @@ pub(crate) fn spans(text: &str) -> Parsed {
 /// TEXT's spans, a reference to a label KNOWN says is defined (elsewhere
 /// in the document TEXT is part of) taken as a link.
 pub(crate) fn spans_with(text: &str, document_start: bool, known: &dyn Fn(&str) -> bool) -> Parsed {
+    spans_until(text, document_start, known, &NativeStop::never()).unwrap_or_default()
+}
+
+/// [`spans_with`], unless STOP says to stop between two events. The parser
+/// finds the blocks as it is made, before the first event, in one pass no
+/// probe reaches.
+pub(crate) fn spans_until(text: &str, document_start: bool, known: &dyn Fn(&str) -> bool, stop: &NativeStop) -> Result<Parsed, Stopped> {
+    if stop.due() { return Err(Stopped); }
+    #[cfg(test)]
+    PARSES.with(|parses| parses.set(parses.get() + 1));
     let front = if document_start { FrontMatter::read(text) } else { FrontMatter::Absent };
     let offset = front.end();
     let mut out = Parsed { body_start: Some(offset), ..Parsed::default() };
@@ -98,7 +115,9 @@ pub(crate) fn spans_with(text: &str, document_start: bool, known: &dyn Fn(&str) 
     let mut open = Vec::new();
     let resolve = |link: BrokenLink<'_>| known(&label_key(&link.reference)).then_some((CowStr::Borrowed(""), CowStr::Borrowed("")));
     let mut parser = Parser::new_with_broken_link_callback(&text[offset..], options(), Some(resolve)).into_offset_iter();
+    let mut steps = Steps::default();
     for (event, range) in parser.by_ref() {
+        if steps.tick() && stop.due() { return Err(Stopped); }
         let range = offset + range.start..offset + range.end;
         record_event(text, event, range, &mut open, &mut out);
     }
@@ -110,7 +129,7 @@ pub(crate) fn spans_with(text: &str, document_start: bool, known: &dyn Fn(&str) 
     out.tops.dedup();
     out.labels.sort();
     normalize_ranges(&mut out.link_hide);
-    out
+    Ok(out)
 }
 
 fn record_event(text: &str, event: Event<'_>, range: Range<usize>, open: &mut Vec<Frame>, out: &mut Parsed) {

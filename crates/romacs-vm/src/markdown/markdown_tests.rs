@@ -188,13 +188,13 @@ fn closing_front_matter_after_several_blocks_updates_the_index() {
     let mut text = "---\nname: test\n\n# Note\n\nMore.\n\nStill more.\n\nLast.\n".to_owned();
     let mut index = Index::default();
     let before = text.len();
-    index.sync(before, &mut |r| text[r].to_owned());
+    index.synced(before, &mut |r| text[r].to_owned());
     for (append, closed) in [("---\n", true), ("", false)] {
         let old_end = text.len();
         text.truncate(before);
         text.push_str(append);
         index.edit(before, old_end, append.len());
-        let damaged = index.sync(text.len(), &mut |r| text[r].to_owned()).unwrap();
+        let damaged = index.synced(text.len(), &mut |r| text[r].to_owned()).unwrap();
         assert_eq!(damaged.start, 0);
         assert_eq!(index.starts(), spans(&text).tops);
         assert_eq!(index.body_start(), if closed { text.len() } else { 0 });
@@ -376,16 +376,16 @@ fn index_follows_edits() {
     for i in 0..1500 {
         let len = text.chars().count();
         let current = text.clone();
-        index.sync(len, &mut |r| current.chars().skip(r.start).take(r.end - r.start).collect());
+        index.synced(len, &mut |r| current.chars().skip(r.start).take(r.end - r.start).collect());
         let start = next(len + 1);
         let (end, insert) = if next(3) == 0 { ((start + 1 + next(12)).min(len), "") } else { (start, snippets[next(snippets.len())]) };
         replace_chars(&mut text, start, end, insert);
         index.edit(start, end, insert.chars().count());
         let len = text.chars().count();
         let current = text.clone();
-        index.sync(len, &mut |r| current.chars().skip(r.start).take(r.end - r.start).collect());
+        index.synced(len, &mut |r| current.chars().skip(r.start).take(r.end - r.start).collect());
         let mut fresh = Index::default();
-        fresh.sync(len, &mut |r| current.chars().skip(r.start).take(r.end - r.start).collect());
+        fresh.synced(len, &mut |r| current.chars().skip(r.start).take(r.end - r.start).collect());
         assert_eq!(index.starts(), fresh.starts(), "edit {i}: {start}..{end} -> {insert:?} in\n{text}");
     }
 }
@@ -394,7 +394,7 @@ fn index_follows_edits() {
 fn index_blocks_hold_a_region() {
     let text = "a\n\nb\n\nc\n";
     let mut index = Index::default();
-    index.sync(text.len(), &mut |r| text[r].to_owned());
+    index.synced(text.len(), &mut |r| text[r].to_owned());
     assert_eq!(index.blocks(4, 4), 3..6);
     assert_eq!(index.blocks(0, 4), 0..6);
     assert_eq!(index.blocks(6, 8), 6..8);
@@ -407,22 +407,22 @@ fn index_follows_definitions() {
     let mut text = String::from("[go][r]\n\nOther.\n\n[r]: /u\n");
     let mut index = Index::default();
     let read = |t: &String| { let t = t.clone(); move |r: std::ops::Range<usize>| t[r].to_owned() };
-    index.sync(text.len(), &mut read(&text));
+    index.synced(text.len(), &mut read(&text));
     assert!(index.defines("r"));
     let start = text.find("[r]:").unwrap();
     let end = text.len();
     text.truncate(start);
     index.edit(start, end, 0);
-    assert_eq!(index.sync(text.len(), &mut read(&text)), Some(0..text.len()));
+    assert_eq!(index.synced(text.len(), &mut read(&text)), Some(0..text.len()));
     assert!(!index.defines("r"));
     // An edit elsewhere keeps what is defined, and its span local.
     let mut text = String::from("[r]: /u\n\nOne.\n\nTwo.\n\nThree.\n");
     let mut index = Index::default();
-    index.sync(text.len(), &mut read(&text));
+    index.synced(text.len(), &mut read(&text));
     let at = text.find("Three").unwrap();
     text.insert(at, 'x');
     index.edit(at, at, 1);
-    let span = index.sync(text.len(), &mut read(&text)).unwrap();
+    let span = index.synced(text.len(), &mut read(&text)).unwrap();
     assert!(span.start > 0 && index.defines("r"), "{span:?}");
 }
 
@@ -431,7 +431,7 @@ fn index_follows_definitions() {
 fn references_resolve_outside_the_slice() {
     let text = "[go][r]\n\nOther.\n\n[R]:  https://example.org/r\n";
     let mut index = Index::default();
-    index.sync(text.len(), &mut |r| text[r].to_owned());
+    index.synced(text.len(), &mut |r| text[r].to_owned());
     assert!(index.defines("r"));
     let parsed = spans_with("[go][r]\n", false, &|label| index.defines(label));
     assert_eq!(parsed.links.len(), 1, "{:?}", parsed.links);
@@ -445,20 +445,20 @@ fn index_keeps_repeated_definitions_once() {
     let mut text = String::from("[r]: /one\n\nA.\n\nB.\n\nC.\n\nD.\n\n[r]: /two\n\nE.\n");
     let mut index = Index::default();
     let read = |t: &String| { let t = t.clone(); move |r: std::ops::Range<usize>| t[r].to_owned() };
-    index.sync(text.len(), &mut read(&text));
+    index.synced(text.len(), &mut read(&text));
     let end = text.find("\n\nA.").unwrap() + 2;
     text.replace_range(0..end, "");
     index.edit(0, end, 0);
-    index.sync(text.len(), &mut read(&text));
+    index.synced(text.len(), &mut read(&text));
     assert!(index.defines("r"));
     for _ in 0..5 {
         let at = text.find("C.").unwrap();
         text.insert(at, 'x');
         index.edit(at, at, 1);
-        index.sync(text.len(), &mut read(&text));
+        index.synced(text.len(), &mut read(&text));
     }
     let mut fresh = Index::default();
-    fresh.sync(text.len(), &mut read(&text));
+    fresh.synced(text.len(), &mut read(&text));
     assert_eq!(index.defs(), fresh.defs());
 }
 

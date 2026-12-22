@@ -5,15 +5,18 @@
 //! into the region's text.
 mod markdown_links;
 mod marks;
+#[cfg(test)]
+mod fontify_tests;
 
 use markdown_links::{SliceMap, clipped_ranges, for_each_prop_run, min_opt};
 use super::{Fault, Leaf};
 use crate::buffer::PropertyEdit;
-use crate::coordinates::CharOffset;
-use crate::data;
+use crate::coordinates::{ByteOffset, CharOffset};
 use crate::markdown::{self, BlockKind, Kind, RunSet};
 use crate::properties::Key;
+use crate::quit::{NativeStop, Stopped};
 use crate::store_val::store_key;
+use crate::text::TextBody;
 use crate::Value;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -25,27 +28,79 @@ struct TextSlice {
     map: SliceMap,
 }
 
+impl TextSlice {
+    /// BODY's text over CHARS.
+    fn read(body: &TextBody, chars: Range<usize>) -> R<Self> {
+        let bytes = byte_range(body, &chars)?;
+        // A placeholder reads as a letter of its width, never as the
+        // character it borrows (a space or a symbol to the parser).
+        let text = body.slice_standing_in(bytes.clone(), &crate::text::LETTER_STAND_INS).map_err(Fault::Error)?.into_owned();
+        Self::of(&bytes, &chars, text)
+    }
+
+    /// TEXT, a buffer's over BYTES, which are CHARS.
+    fn of(bytes: &Range<ByteOffset>, chars: &Range<usize>, text: String) -> R<Self> {
+        if text.len() != bytes.end.0 - bytes.start.0 {
+            return Err(Fault::Error("romacs-markdown: byte length mismatch".into()));
+        }
+        let base = CharOffset(chars.start).checked_position().ok_or_else(out_of_range)?;
+        Ok(Self { map: SliceMap { base, base_byte: bytes.start.0, is_ascii: text.len() == chars.len() }, text })
+    }
+}
+
+/// What `markdown_synced`'s reader answers from: the index, the buffer's
+/// text, the blocks the sync parsed, if any, and the quit probe.
+struct Synced<'a> {
+    index: &'a markdown::Index,
+    body: &'a TextBody,
+    parsed: Option<markdown::Slice>,
+    stop: &'a NativeStop,
+}
+
+impl Synced<'_> {
+    /// CHARS as text and its parse, a reference to a label the document
+    /// defines elsewhere resolved.
+    fn parse(&self, chars: Range<usize>, document_start: bool) -> R<(TextSlice, markdown::Parsed)> {
+        let slice = TextSlice::read(self.body, chars)?;
+        let parsed = markdown::spans_until(&slice.text, document_start, &|label| self.index.defines(label), self.stop).map_err(|Stopped| interrupted())?;
+        Ok((slice, parsed))
+    }
+
+    /// Text and its parse over BLOCKS at least: the sync's own when it read
+    /// them.
+    fn blocks(&mut self, blocks: Range<usize>) -> R<(TextSlice, markdown::Parsed)> {
+        match self.parsed.take_if(|read| read.chars.start <= blocks.start && blocks.end <= read.chars.end) {
+            Some(read) => Ok((TextSlice::of(&byte_range(self.body, &read.chars)?, &read.chars, read.text)?, read.parsed)),
+            None => self.parse(blocks.clone(), blocks.start == 0),
+        }
+    }
+}
+
+fn interrupted() -> Fault {
+    Fault::Error("romacs-markdown: interrupted".into())
+}
+
+fn out_of_range() -> Fault {
+    Fault::Error("position out of range".into())
+}
+
+/// The character offset of position P.
+fn offset(p: i64) -> R<usize> {
+    CharOffset::from_position(p).map(|at| at.0).ok_or_else(out_of_range)
+}
+
+/// The bytes of BODY's CHARS.
+fn byte_range(body: &TextBody, chars: &Range<usize>) -> R<Range<ByteOffset>> {
+    let byte = |at| body.byte_of_char(CharOffset(at)).map_err(Fault::Error);
+    Ok(byte(chars.start)?..byte(chars.end)?)
+}
+
 impl Leaf<'_> {
     /// The current buffer's text from character position BEG to END, with
     /// its starting buffer byte offset and ASCII flag.
     fn markdown_text_slice(&mut self, beg: i64, end: i64) -> R<TextSlice> {
         let buffer = self.current_buffer()?;
-        let char_offset = |p: i64| usize::try_from(p - 1).map(CharOffset).map_err(|_| Fault::Error("position out of range".into()));
-        match self.vm.object_if(buffer) {
-            Some(data::Object::Buffer(text)) => {
-                let a = text.byte_of_char(char_offset(beg)?).map_err(Fault::Error)?;
-                let b = text.byte_of_char(char_offset(end)?).map_err(Fault::Error)?;
-                // A placeholder reads as a letter of its width, never as the
-                // character it borrows (a space or a symbol to the parser).
-                let out = text.slice_standing_in(a..b, &crate::text::LETTER_STAND_INS).map_err(Fault::Error)?.into_owned();
-                if out.len() != b.0 - a.0 {
-                    return Err(Fault::Error("romacs-markdown: byte length mismatch".into()));
-                }
-                let chars = usize::try_from(end - beg).unwrap_or(usize::MAX);
-                Ok(TextSlice { text: out, map: SliceMap { base: beg, base_byte: a.0, is_ascii: b.0 - a.0 == chars } })
-            }
-            _ => Err(Fault::Error("romacs-markdown: not a multibyte buffer".into())),
-        }
+        TextSlice::read(self.markdown_body(buffer)?, offset(beg)?..offset(end)?)
     }
 
     /// The current buffer's text from character position BEG to END.
@@ -68,7 +123,7 @@ impl Leaf<'_> {
         let slice = self.markdown_text_slice(beg, end)?;
         let parsed = markdown::spans(&slice.text);
         let kept = match from.integer_value() {
-            Some(position) if position > beg => Some(byte_of_char_fast(&slice.text, usize::try_from(position.min(end) - beg).unwrap_or(0), slice.map.is_ascii)),
+            Some(position) if position > beg => Some(self.vm.byte_position(buffer, position.min(end))?.0 - slice.map.base_byte),
             _ => None,
         };
         let restart = if parsed.body_start.is_none() { 0 } else { markdown::restart(&slice.text, &parsed.tops, kept.unwrap_or(0)) };
@@ -90,60 +145,51 @@ impl Leaf<'_> {
         let (beg, end) = self.validate_region(beg, end)?;
         let buffer = self.markdown_silent_buffer()?;
         let shape = self.buffer_shape()?;
-        let to_offset = |p: i64| usize::try_from(p - 1).unwrap_or(0);
-        let (blocks, text, base_byte, byte_len, parsed) = self.markdown_synced(buffer, |index, body, read| {
-            let blocks = index.blocks(to_offset(beg), to_offset(end));
-            let text = read(blocks.clone());
-            let base_byte = body.byte_of_char(CharOffset(blocks.start)).map_or(0, |b| b.0);
-            let end_byte = body.byte_of_char(CharOffset(blocks.end)).map_or(base_byte, |b| b.0);
-            let parsed = markdown::spans_with(&text, blocks.start == 0, &|label| index.defines(label));
-            let written = blocks.start.max(to_offset(shape.begv))..blocks.end.min(to_offset(shape.zv));
-            ((blocks, text, base_byte, end_byte.saturating_sub(base_byte), parsed), written)
-        })?;
-        if text.len() != byte_len {
-            return Err(Fault::Error("romacs-markdown: byte length mismatch".into()));
-        }
-        let lo = i64::try_from(blocks.start).map_err(|_| Fault::Error("position out of range".into()))? + 1;
-        let hi = i64::try_from(blocks.end).map_err(|_| Fault::Error("position out of range".into()))? + 1;
-        let is_ascii = byte_len == blocks.end - blocks.start;
-        let slice = TextSlice { text, map: SliceMap { base: lo, base_byte, is_ascii } };
+        let asked = offset(beg)?..offset(end)?;
         // Narrowed, only the accessible text is written.
-        let write_from = byte_of_char_fast(&slice.text, usize::try_from((shape.begv - lo).max(0)).unwrap_or(0), is_ascii);
-        let write_to = byte_of_char_fast(&slice.text, usize::try_from((shape.zv.min(hi) - lo).max(0)).unwrap_or(0), is_ascii);
-        let write = Write { range: write_from..write_to.max(write_from), kept: None, mark_links: true };
-        let recoloured = recoloured_before(&parsed, &write, byte_of_char_fast(&slice.text, usize::try_from(beg - lo).unwrap_or(0), is_ascii));
+        let accessible = offset(shape.begv)?..offset(shape.zv)?;
+        let (slice, parsed, write, recoloured, stop_at) = self.markdown_synced(buffer, |mut synced| {
+            let blocks = synced.index.blocks(asked.start, asked.end);
+            let written = blocks.start.max(accessible.start)..blocks.end.min(accessible.end);
+            let (slice, parsed) = synced.blocks(blocks)?;
+            let byte = |at: usize| synced.body.byte_of_char(CharOffset(at)).map(|byte| byte.0 - slice.map.base_byte).map_err(Fault::Error);
+            let write = Write { range: byte(written.start)?..byte(written.end)?, kept: None, mark_links: true };
+            let recoloured = recoloured_before(&parsed, &write, byte(asked.start)?);
+            Ok(((slice, parsed, write, recoloured, written.end), written))
+        })?;
         let Written { start, changed, codes } = self.markdown_write_runs(&slice, &parsed, write, faces, buffer)?;
         let start = bounds_start(beg, start, changed, recoloured)?;
-        let end_value = Value::integer(hi.min(shape.zv)).map_err(Fault::Error)?;
-        let tail = self.cons(end_value, codes);
+        let tail = self.cons(at(1, stop_at)?, codes);
         Ok(self.cons(start, tail))
     }
 
     /// Sync the block index, then invalidate the damaged text except what F
     /// is already fontifying. A navigation query can discover damage too.
-    fn markdown_synced<T>(&mut self, buffer: Value, f: impl FnOnce(&markdown::Index, &crate::text::TextBody, &dyn Fn(Range<usize>) -> String)
-        -> (T, Range<usize>)) -> R<T> {
-        let Some(data::Object::Buffer(body)) = self.vm.object_if(buffer) else {
-            return Err(Fault::Error("romacs-markdown: not a multibyte buffer".into()));
-        };
-        let read = |r: Range<usize>| -> String {
-            let a = body.byte_of_char(CharOffset(r.start));
-            let b = body.byte_of_char(CharOffset(r.end));
-            match (a, b) {
-                (Ok(a), Ok(b)) => body.slice_standing_in(a..b, &crate::text::LETTER_STAND_INS).map(std::borrow::Cow::into_owned).unwrap_or_default(),
-                _ => String::new(),
+    /// A C-g stops the sync, which the next takes up again, or F, whose
+    /// text then loses its marks with the rest.
+    fn markdown_synced<T>(&mut self, buffer: Value, f: impl FnOnce(Synced<'_>) -> R<(T, Range<usize>)>) -> R<T> {
+        self.quittable(|cx| {
+            let stop = cx.native_stop();
+            let body = cx.markdown_body(buffer)?;
+            let mut index = body.markdown.borrow_mut();
+            let was_built = index.built();
+            let mut read = |chars| TextSlice::read(body, chars).map(|slice| slice.text).unwrap_or_default();
+            let Ok(synced) = index.sync(body.len_chars(), &mut read, &stop) else {
+                drop(index);
+                cx.native_poll()?;
+                return Err(interrupted());
+            };
+            let (damage, parsed) = synced.map_or((0..0, None), |synced| (synced.damage, synced.parsed));
+            let result = f(Synced { index: &index, body, parsed, stop: &stop });
+            drop(index);
+            let written = result.as_ref().map_or(0..0, |(_, written)| written.clone());
+            if was_built {
+                cx.markdown_unfontify(buffer, damage.start..damage.end.min(written.start))?;
+                cx.markdown_unfontify(buffer, damage.start.max(written.end)..damage.end)?;
             }
-        };
-        let mut index = body.markdown.borrow_mut();
-        let was_built = index.built();
-        let changed = index.sync(body.len_chars(), &mut |r| read(r)).filter(|_| was_built);
-        let (result, written) = f(&index, body, &read);
-        drop(index);
-        if let Some(d) = changed {
-            self.markdown_unfontify(buffer, d.start..d.end.min(written.start))?;
-            self.markdown_unfontify(buffer, d.start.max(written.end)..d.end)?;
-        }
-        Ok(result)
+            if result.is_err() { cx.native_poll()?; }
+            result.map(|(value, _)| value)
+        })
     }
 
     /// Drop JIT Lock's derived mark, including outside a narrowed view.
@@ -151,10 +197,10 @@ impl Leaf<'_> {
     fn markdown_unfontify(&mut self, buffer: Value, range: std::ops::Range<usize>) -> R<()> {
         if range.is_empty() { return Ok(()); }
         let Some(key) = self.vm.property_key("fontified") else { return Ok(()) };
-        let data::Object::Buffer(body) = self.object_mut(buffer)? else { unreachable!() };
-        let begin = body.byte_of_char(crate::coordinates::CharOffset(range.start)).map_err(Fault::Error)?;
-        let end = body.byte_of_char(crate::coordinates::CharOffset(range.end)).map_err(Fault::Error)?;
-        if body.prop_remove(begin.0..end.0, &[crate::store_val::store_key(key)]) {
+        let crate::data::Object::Buffer(body) = self.object_mut(buffer)? else { unreachable!() };
+        let begin = body.byte_of_char(CharOffset(range.start)).map_err(Fault::Error)?;
+        let end = body.byte_of_char(CharOffset(range.end)).map_err(Fault::Error)?;
+        if body.prop_remove(begin.0..end.0, &[store_key(key)]) {
             // All windows sharing this text must reconsider its cached rows.
             body.state.record_change(false);
             body.state.modification.keep_unmodified();
@@ -169,7 +215,7 @@ impl Leaf<'_> {
         let pos = pos.integer_value().ok_or_else(|| Fault::Wrong("integer-or-marker-p", pos))?;
         let buffer = self.current_buffer()?;
         let offset = usize::try_from(pos - 1).unwrap_or(0);
-        let blocks = self.markdown_synced(buffer, |index, _, _| (index.blocks(offset, offset), 0..0))?;
+        let blocks = self.markdown_synced(buffer, |synced| Ok((synced.index.blocks(offset, offset), 0..0)))?;
         let (a, b) = (at(1, blocks.start)?, at(1, blocks.end)?);
         Ok(self.cons(a, b))
     }
@@ -181,15 +227,12 @@ impl Leaf<'_> {
     pub(crate) fn markdown_links(&mut self, beg: Value, end: Value) -> R<Value> {
         let (beg, end) = self.validate_region(beg, end)?;
         let buffer = self.current_buffer()?;
-        let range = usize::try_from(beg - 1).unwrap_or(0)..usize::try_from(end - 1).unwrap_or(0);
-        let (text, parsed, start) = self.markdown_synced(buffer, |index, _, read| {
-            let start = range.start.max(index.body_start()).min(range.end);
-            let text = read(start..range.end);
-            let parsed = markdown::spans_with(&text, false, &|label| index.defines(label));
-            ((text, parsed, start), 0..0)
+        let range = offset(beg)?..offset(end)?;
+        let (slice, parsed) = self.markdown_synced(buffer, |synced| {
+            let start = range.start.max(synced.index.body_start()).min(range.end);
+            Ok((synced.parse(start..range.end, false)?, 0..0))
         })?;
-        let base = i64::try_from(start + 1).map_err(|_| Fault::Error("position out of range".into()))?;
-        let positions = Positions::new(&text, parsed.links.iter().flat_map(|(r, _)| [r.start, r.end]).collect(), base);
+        let positions = Positions::new(&slice.text, parsed.links.iter().flat_map(|(r, _)| [r.start, r.end]).collect(), slice.map.base);
         let mut list = Value::NIL;
         for (range, dest) in parsed.links.iter().rev() {
             let dest = self.make_string(dest.clone().into_bytes(), true);
@@ -338,9 +381,7 @@ impl Leaf<'_> {
     /// if any has. WANTED becomes the last value there that is it, so that
     /// what is put beside it is one run.
     fn markdown_unlike(&self, wanted: &mut Value, bytes: Range<usize>, code_block: Value, map: SliceMap, buffer: Value) -> R<Option<Unlike>> {
-        let Some(data::Object::Buffer(body)) = self.vm.object_if(buffer) else {
-            return Err(Fault::Error("romacs-markdown: not a multibyte buffer".into()));
-        };
+        let body = self.markdown_body(buffer)?;
         let sk = store_key(Key::FACE);
         if !body.store().props().has_prop_key(sk) {
             if *wanted == Value::NIL {
@@ -515,7 +556,7 @@ impl Leaf<'_> {
             return Ok(Value::NIL);
         };
         let offsets: Vec<usize> = grid.runs.iter().flat_map(|r| [r.start, r.end]).collect();
-        let chars = char_offsets(&grid.text, &offsets);
+        let chars = markdown::char_starts(&grid.text, &offsets, 0);
         let string = self.make_string(grid.text.into_bytes(), true);
         let table = self.markdown_face_table(faces);
         let face = self.intern("face");
@@ -717,7 +758,7 @@ impl Positions {
         }
         offsets.sort_unstable();
         offsets.dedup();
-        let chars = char_offsets(text, &offsets);
+        let chars = markdown::char_starts(text, &offsets, 0);
         Positions { offsets, chars, base, ascii: false }
     }
 
@@ -732,27 +773,6 @@ impl Positions {
 
 /// The position CHARS characters after BEG.
 fn at(beg: i64, chars: usize) -> R<Value> {
-    let chars = i64::try_from(chars).map_err(|_| Fault::Error("position out of range".into()))?;
+    let chars = i64::try_from(chars).map_err(|_| out_of_range())?;
     Value::integer(beg + chars).map_err(Fault::Error)
-}
-
-/// The byte offset of character CHARS in TEXT, O(1) when TEXT is ASCII.
-fn byte_of_char_fast(text: &str, chars: usize, is_ascii: bool) -> usize {
-    if is_ascii {
-        return chars.min(text.len());
-    }
-    text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i)
-}
-
-/// The character offset of each of OFFSETS (bytes, ascending) in TEXT.
-fn char_offsets(text: &str, offsets: &[usize]) -> Vec<usize> {
-    if text.is_ascii() {
-        return offsets.to_vec();
-    }
-    let (mut byte, mut chars) = (0, 0);
-    offsets.iter().map(|&offset| {
-        chars += text[byte..offset].chars().count();
-        byte = offset;
-        chars
-    }).collect()
 }
