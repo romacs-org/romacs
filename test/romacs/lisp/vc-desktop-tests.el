@@ -408,9 +408,14 @@ restored, unseen."
   "The worktrees come before the status, and their probes after it."
   (vc-desktop-tests--with-repo
     (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root)))
-          (probes nil) (start (symbol-function 'vc-status-worktrees--start-probe)))
+          (probes nil) (start (symbol-function 'vc-status-worktrees--start-probe))
+          (call (symbol-function 'vc-call-backend)))
+      ;; Each probe counts as started, its question held.
       (cl-letf (((symbol-function 'vc-status-worktrees--start-probe)
-                 (lambda (gen path run) (funcall start gen path (lambda () (push run probes) nil)))))
+                 (lambda (&rest probe)
+                   (cl-letf (((symbol-function 'vc-call-backend)
+                              (lambda (&rest question) (push (lambda () (apply call question)) probes) nil)))
+                     (apply start probe)))))
         (vc-desktop-tests--after-status 'vc-status--arrived
           (vc-desktop-tests--show view)
           (while (or (null held) (null probes)) (accept-process-output nil 0.02))
