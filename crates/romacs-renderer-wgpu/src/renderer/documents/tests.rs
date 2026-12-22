@@ -132,28 +132,65 @@ fn a_document_tint_blends_over_the_page() {
     r.document_free(4);
 }
 
-/// A scrolled view's redraws put their quads in the frame's vertex arena:
-/// one buffer, made by the first, holds them all, and two views drawn in one
-/// frame each keep their own.
-#[test]
-fn document_redraws_share_the_frames_vertex_buffer() {
-    let Some(mut r) = try_renderer() else {
-        eprintln!("SKIP: no GPU adapter");
-        return;
-    };
+/// Surfaces 3 and 4, each with a red page to draw.
+fn two_documents(r: &mut WgpuRenderer) {
     let red = solid_page(4, 2, [255, 0, 0, 255]);
     for id in [3, 4] {
         r.document_target(id, (8, 4), 1.0).unwrap();
         r.document_page_upload(id, KEY, 4, 2, &red).unwrap();
     }
-    for _ in 0..20 {
-        r.arenas.begin_frame();
-        r.document_draw(3, &page_draw(BLUE, [0.0, 0.0, 4.0, 4.0], vec![])).unwrap();
-        r.document_draw(4, &page_draw(BLUE, [4.0, 0.0, 8.0, 4.0], vec![])).unwrap();
+}
+
+/// Draw surface 3's page on its left half and surface 4's on its right.
+fn draw_both(r: &mut WgpuRenderer) {
+    r.document_draw(3, &page_draw(BLUE, [0.0, 0.0, 4.0, 4.0], vec![])).unwrap();
+    r.document_draw(4, &page_draw(BLUE, [4.0, 0.0, 8.0, 4.0], vec![])).unwrap();
+}
+
+fn assert_both_drawn(r: &WgpuRenderer) {
+    assert_eq!([pixel(r, 3, 1, 1), pixel(r, 3, 6, 1)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+    assert_eq!([pixel(r, 4, 1, 1), pixel(r, 4, 6, 1)], [[0, 0, 255, 255], [255, 0, 0, 255]]);
+}
+
+/// Views redraw on every wake of the loop, whether or not a frame follows
+/// (none does while the windows are occluded): the redraws keep to the one
+/// buffer the first of them made.
+#[test]
+fn document_redraws_without_a_frame_share_one_vertex_buffer() {
+    let Some(mut r) = try_renderer() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    two_documents(&mut r);
+    draw_both(&mut r);
+    let first = r.arenas.glyph.allocated_bytes();
+    for _ in 0..100 {
+        draw_both(&mut r);
     }
+    assert_eq!(r.arenas.glyph.allocated_bytes(), first);
     assert_eq!(r.arenas.glyph.buffers_created(), 1);
-    assert_eq!([pixel(&r, 3, 1, 1), pixel(&r, 3, 6, 1)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
-    assert_eq!([pixel(&r, 4, 1, 1), pixel(&r, 4, 6, 1)], [[0, 0, 255, 255], [255, 0, 0, 255]]);
+    assert_both_drawn(&r);
+    r.document_free(3);
+    r.document_free(4);
+}
+
+/// Inside an open frame a draw leaves what the frame uploaded before it:
+/// the next upload lands after both views' quads.
+#[test]
+fn documents_drawn_in_one_frame_each_keep_their_vertices() {
+    let Some(mut r) = try_renderer() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    two_documents(&mut r);
+    r.begin_frame_submission();
+    draw_both(&mut r);
+    let next = quad([0.0; 4], (8, 4), [0.0; 4]);
+    let next = r.arenas.glyph.upload(&r.device, &r.queue, &next).unwrap();
+    r.finish_frame_submission();
+    let one = std::mem::size_of::<[GlyphVertex; 6]>() as wgpu::BufferAddress;
+    assert_eq!(next.byte_range(), 2 * one..3 * one);
+    assert_both_drawn(&r);
     r.document_free(3);
     r.document_free(4);
 }

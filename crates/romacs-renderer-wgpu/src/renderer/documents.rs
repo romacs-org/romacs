@@ -192,9 +192,9 @@ fn page_refusal(width: u32, height: u32, len: usize, max_edge: u32) -> Option<St
         .then(|| format!("document page {width}x{height} has {len} bytes, not RGBA8"))
 }
 
-/// Draw `batch` into `view`, cleared to `background`, in one pass, its
-/// vertices in `arena`: the frame resets it, never a document, so a view
-/// drawn before another in the same frame keeps its own.
+/// Draw `batch` into `view`, cleared to `background`, in one pass submitted
+/// here, its vertices in `arena` after those already there. Resetting the
+/// arena is the caller's, and only outside an open frame.
 fn encode_draw(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -399,6 +399,10 @@ impl DocumentGpuHost for WgpuRenderer {
             .as_ref()
             .ok_or("document pipelines missing")?;
         let batch = batch(draw, &surface.pages, surface.size_px)?;
+        // Views redraw with no frame to follow while the windows are occluded.
+        if self.may_reset_arenas() {
+            self.arenas.glyph.begin_frame();
+        }
         encode_draw(
             &self.device,
             &self.queue,
