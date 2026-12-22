@@ -271,8 +271,7 @@ the new ones come."
   (let ((generation (cl-incf vc-review--generation))
         (buffer (current-buffer)))
     (setq vc-review--loading t
-          vc-review--queue nil
-          vc-ops-stale nil)
+          vc-review--queue nil)
     (unless vc-review--probes (setq vc-review--probes (make-hash-table :test #'equal)))
     (vc-review--draw)
     (vc-review--with-trunk
@@ -563,11 +562,12 @@ it no longer has the row's branch and commit out."
   "s" ("Status" vc-review-status))
 
 (defun vc-review--repository-changed (key)
-  "An operation ended in the repository KEY names: read its lists anew, once shown."
+  "An operation ended in the repository KEY names: read its lists anew.
+Hidden ones too: the change views opened from a list act on its rows."
   (dolist (buffer (buffer-list))
     (when (and (eq (buffer-local-value 'major-mode buffer) 'vc-review-mode)
                (equal (vc-ops-repository (buffer-local-value 'vc-review--root buffer)) key))
-      (vc-ops-view-changed buffer))))
+      (with-current-buffer buffer (vc-review-refresh)))))
 
 (add-hook 'vc-ops-changed-functions #'vc-review--repository-changed)
 
@@ -691,7 +691,6 @@ the next work to review.
               romacs-list-live-function #'vc-review--live-p
               vc-review--timers (cons nil nil)
               header-line-format '((:eval (vc-review--header))))
-  (vc-ops-refresh-when-shown #'vc-review-refresh)
   (add-hook 'window-scroll-functions #'vc-review--scrolled nil t)
   (add-hook 'keymap-popup-open-hook #'vc-review--note-row nil t)
   (add-hook 'kill-buffer-hook #'vc-review--stop nil t))

@@ -855,6 +855,47 @@ come from the backend as the prompt shows, hold it."
         (with-current-buffer list
           (should (equal (plist-get (romacs-list-row) :id) (plist-get (buffer-local-value 'vc-review--origin next) :id))))))))
 
+(defun vc-ops-tests--next (view)
+  "Go on from VIEW to the next work to review; return its view, listed."
+  (let ((next nil) (show (symbol-function 'vc-change-show)) (deadline (+ (float-time) 20)))
+    (cl-letf (((symbol-function 'vc-change-show) (lambda (&rest args) (setq next (apply show args)))))
+      (with-current-buffer view (vc-review-next))
+      (while (and (not next) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+    (with-current-buffer next
+      (while (and (vc-change-busy-p) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+    next))
+
+(defun vc-ops-tests--done-then-next (command)
+  "COMMAND, run on one of two works from its view, leaves only the other next.
+The view is the only window: the review list it acts on is hidden."
+  (vc-ops-tests--with-repo
+    (let ((a (expand-file-name "a" scratch)) (b (expand-file-name "b" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat-a" a)
+      (vc-ops-tests--commit a "b.txt" "b\n" "work a")
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat-b" b)
+      (vc-ops-tests--commit b "c.txt" "c\n" "work b")
+      (let* ((list (vc-ops-tests--reviewing root))
+             (view (vc-ops-tests--open-row list (list 'worktree a))))
+        (delete-other-windows)
+        (set-window-buffer (selected-window) view)
+        (should-not (get-buffer-window list t))
+        (with-current-buffer view (should-not (vc-ops-tests--do t command)))
+        (let ((deadline (+ (float-time) 20)))
+          (while (and (buffer-local-value 'vc-review--loading list) (< (float-time) deadline))
+            (accept-process-output nil 0.05)))
+        (let ((next (vc-ops-tests--next view)))
+          (should (equal (plist-get (buffer-local-value 'vc-review--origin next) :id) (list 'worktree b)))
+          (delete-other-windows)
+          (set-window-buffer (selected-window) next)
+          (with-current-buffer next
+            (should (equal (cadr (should-error (vc-review-next) :type 'user-error)) "Nothing else to review"))))))))
+
+(ert-deftest vc-ops-review-lands-then-goes-on-with-its-list-hidden ()
+  (vc-ops-tests--done-then-next #'vc-review-change-land))
+
+(ert-deftest vc-ops-review-drops-then-goes-on-with-its-list-hidden ()
+  (vc-ops-tests--done-then-next #'vc-review-change-drop))
+
 ;;;; Views refresh after an operation
 
 (ert-deftest vc-ops-refresh-the-repository-s-status-and-log ()
@@ -915,7 +956,7 @@ READ is the backend function reading it."
          (settle (lambda ()
                    (let ((deadline (+ (float-time) 20)))
                      (with-current-buffer view
-                       (while (and (or vc-reflog--stop vc-review--loading) (< (float-time) deadline))
+                       (while (and vc-reflog--stop (< (float-time) deadline))
                          (accept-process-output nil 0.02)))))))
     (funcall settle)
     (delete-other-windows)
@@ -939,10 +980,6 @@ READ is the backend function reading it."
 (ert-deftest vc-ops-hidden-reflogs-are-read-once-shown ()
   (vc-ops-tests--with-repo
     (vc-ops-tests--read-once-shown (vc-reflog-show root "HEAD") 'vc-git-reflog)))
-
-(ert-deftest vc-ops-hidden-reviews-are-read-once-shown ()
-  (vc-ops-tests--with-repo
-    (vc-ops-tests--read-once-shown (vc-ops-tests--review root) 'vc-git-review-work)))
 
 (ert-deftest vc-ops-view-changed-ignores-a-buffer-that-is-no-view ()
   (save-window-excursion
