@@ -136,18 +136,6 @@ when it is omitted or empty."
                 (and expected invocation (not (equal expected invocation)))))))
    watches))
 
-(defun romacs-agent-watch--exit-text (record)
-  "Describe the unit's exit from RECORD, or say there is no record."
-  (pcase record
-    ('nil "no exit record")
-    (`(,_ "unloaded" ,_ ,_)
-     "succeeded or was stopped (no exit record: systemd unloaded the unit, as it does only for one that did not fail)")
-    (`(,result nil ,_ ,_) (format "%s (systemd's result; no main process exited)" result))
-    (`(,_ ,(and code (or "killed" "dumped")) ,status ,_)
-     (format "%s, signal=%s" code status))
-    (`(,result ,code ,status ,_)
-     (format "%s, status=%s (%s)" code status result))))
-
 (defun romacs-agent-watch--tail (file)
   "FILE's last `romacs-agent-watch--lines' lines, or why there are none.
 A byte that is not UTF-8 (a character cut by the tail too) reads U+FFFD."
