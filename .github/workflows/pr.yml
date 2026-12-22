@@ -222,14 +222,14 @@ jobs:
         run: |
           python3 crates/romacs-vm-gui/tests/fixtures/macos-journey.py \
             "$RUNNER_TEMP/Mac smoke/root/romacs-aarch64-macos/bin/romacs-vm-gui" --cef "$ROMACS_TEST_CEF"
-      - name: Verify the pasteboard, and shared-memory surface pixels and acknowledgements on Metal
+      - name: Verify the pasteboard, and external frames on Metal
         shell: bash
         env:
           # The runner's pasteboard is nobody's: check the real one.
           ROMACS_CLIPBOARD_LIVE_TEST: "1"
         run: |
           log="$RUNNER_TEMP/display-tests.log"
-          for tests in clipboard:: external_frames::shm_tests::; do
+          for tests in clipboard:: external_frames::; do
             cargo test --locked -p romacs-display-runtime --lib -- "$tests" \
               --test-threads=1 --nocapture 2>&1 | tee "$log"
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"

@@ -105,9 +105,12 @@ pub(crate) fn send(socket: &UnixStream, bytes: &[IoSlice<'_>], control: &mut Sen
     rustix::net::sendmsg(socket, bytes, control, SendFlags::NOSIGNAL)
 }
 
+/// XNU refuses to set an option (`EINVAL`) once the socket is shut both ways,
+/// as a peer hanging up leaves it: the send it was for has a broken pipe.
 #[cfg(target_os = "macos")]
 pub(crate) fn send(socket: &UnixStream, bytes: &[IoSlice<'_>], control: &mut SendAncillaryBuffer<'_, '_, '_>) -> rustix::io::Result<usize> {
-    rustix::net::sockopt::set_socket_nosigpipe(socket, true)?;
+    use rustix::io::Errno;
+    rustix::net::sockopt::set_socket_nosigpipe(socket, true).map_err(|error| if error == Errno::INVAL { Errno::PIPE } else { error })?;
     rustix::net::sendmsg(socket, bytes, control, SendFlags::empty())
 }
 
