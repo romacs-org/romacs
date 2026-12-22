@@ -10,8 +10,8 @@
 //! request's deadline and byte limit; a child still running past either is
 //! killed and reaped.
 
-use super::image::{ClipboardOffer, ImageRead, ImageRequest, selection_target_mime};
-use super::wayland_data_control::read_to_end_before;
+use super::bounded_read::read_to_end_before;
+use super::image::{ClipboardOffer, ImageRead, ImageRequest, Transfer};
 
 use std::ffi::OsString;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -29,12 +29,6 @@ pub(super) struct WlPaste {
     command: Vec<OsString>,
 }
 
-/// What one bounded run produced.
-enum Run {
-    Exited { success: bool, bytes: Vec<u8> },
-    TooLarge,
-}
-
 impl WlPaste {
     pub(super) fn new() -> Self {
         Self::with_command(["wl-paste"])
@@ -49,62 +43,36 @@ impl WlPaste {
     /// The MIME types the CLIPBOARD owner offers by DEADLINE, legacy text
     /// targets named as MIME; empty without an owner.
     pub(super) fn offer(&self, deadline: Instant) -> Result<ClipboardOffer, String> {
-        let types = self.list_types(deadline)?;
-        Ok(ClipboardOffer::from_names(
-            types.iter().map(String::as_str),
-            selection_target_mime,
-        ))
+        Ok(ClipboardOffer::from_targets(&self.list_types(deadline)?))
     }
 
-    /// REQUEST's image type from the CLIPBOARD owner, asked for in the
-    /// owner's own spelling, bounded by its limit and abandoned at DEADLINE.
+    /// REQUEST's image type from the CLIPBOARD owner, bounded by its limit
+    /// and abandoned at DEADLINE.
     pub(super) fn read_image(
         &self,
         request: &ImageRequest,
         deadline: Instant,
     ) -> Result<ImageRead, String> {
-        let Some(mime) = self
-            .list_types(deadline)?
-            .into_iter()
-            .find(|mime| request.matches(mime))
-        else {
-            return Ok(ImageRead::NotOffered);
-        };
-        Ok(
-            match self.run(
-                &["--no-newline", "--type", &mime],
-                request.limit(),
-                deadline,
-            )? {
-                Run::Exited {
-                    success: true,
-                    bytes,
-                } => request.answer(&mime, bytes),
-                // The owner went away or changed between the two runs.
-                Run::Exited { success: false, .. } => ImageRead::NotOffered,
-                Run::TooLarge => ImageRead::TooLarge {
-                    limit: request.limit(),
-                },
-            },
-        )
+        request.read_offered(self.list_types(deadline)?, |mime| {
+            self.run(&["--no-newline", "--type", mime], request.limit(), deadline)
+        })
     }
 
     /// The owner's offered names, raw; empty when wl-paste reports no owner
     /// (it exits non-zero for "nothing is copied").
     fn list_types(&self, deadline: Instant) -> Result<Vec<String>, String> {
         match self.run(&["--list-types"], MAX_TYPE_LIST_BYTES, deadline)? {
-            Run::Exited {
-                success: true,
-                bytes,
-            } => Ok(parse_types(&bytes)),
-            Run::Exited { success: false, .. } => Ok(Vec::new()),
-            Run::TooLarge => Err(format!(
+            Transfer::Complete(bytes) => Ok(parse_types(&bytes)),
+            Transfer::Refused => Ok(Vec::new()),
+            Transfer::TooLarge => Err(format!(
                 "wl-paste type list exceeds {MAX_TYPE_LIST_BYTES} bytes"
             )),
         }
     }
 
-    fn run(&self, args: &[&str], limit: usize, deadline: Instant) -> Result<Run, String> {
+    /// What wl-paste ARGS printed, at most LIMIT bytes by DEADLINE; a
+    /// non-zero exit is its refusal.
+    fn run(&self, args: &[&str], limit: usize, deadline: Instant) -> Result<Transfer, String> {
         let (program, prefix) = self.command.split_first().ok_or("wl-paste: no program")?;
         let child = Command::new(program)
             .args(prefix)
@@ -117,7 +85,7 @@ impl WlPaste {
         let mut child = Reaped(child);
         let mut stdout = child.0.stdout.take().ok_or("wl-paste: no output pipe")?;
         let Some(bytes) = read_to_end_before(&mut stdout, deadline, limit)? else {
-            return Ok(Run::TooLarge);
+            return Ok(Transfer::TooLarge);
         };
         drop(stdout);
         let status = child.wait_before(deadline)?;
@@ -126,9 +94,10 @@ impl WlPaste {
         if status.code().is_none() {
             return Err(format!("wl-paste: {status}"));
         }
-        Ok(Run::Exited {
-            success: status.success(),
-            bytes,
+        Ok(if status.success() {
+            Transfer::Complete(bytes)
+        } else {
+            Transfer::Refused
         })
     }
 }
