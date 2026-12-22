@@ -449,7 +449,8 @@ none, into `(:meta HASH :records LIST)'."
 (defun romacs-agent--ring-request (query)
   "Encode ring snapshot QUERY plist as a newline-terminated JSON line.
 QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
-`(:after A :upto U)'."
+`(:after A :upto U)', with :page t for one that begins with an entry, its
+metadata's `after' saying where, and has a message's deltas joined."
   (let ((req (romacs-mcp--object "ring" t))
         (after (plist-get query :after))
         (upto (plist-get query :upto)))
@@ -458,7 +459,8 @@ QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
       (puthash "metaOnly" t req))
      ((and (integerp after) (>= after 0) (integerp upto) (>= upto 0))
       (puthash "after" after req)
-      (puthash "upto" upto req))
+      (puthash "upto" upto req)
+      (when (plist-get query :page) (puthash "page" t req)))
      ((and (integerp upto) (>= upto 0))
       (puthash "upto" upto req)))
     (concat (json-serialize req) "\n")))

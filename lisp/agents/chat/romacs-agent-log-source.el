@@ -14,6 +14,7 @@
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-events)
@@ -104,12 +105,12 @@ drew forgotten, its markers let go, its composer kept."
     (set-marker (romacs-agent-log-ask-start ask) nil)
     (set-marker (romacs-agent-log-ask-end ask) nil))
   (dolist (owed romacs-agent-log--ended-asks) (set-marker (romacs-agent-log-owed-at owed) nil))
-  (pcase-dolist (`(,_ ,start . ,end) romacs-agent-log--drawn-ahead) (set-marker start nil) (set-marker end nil))
+  (romacs-agent-log-ahead-forget)
   (romacs-agent-log--writing
     (delete-region (point-min) romacs-agent-log--end))
   (setq romacs-agent-log--current nil romacs-agent-log--early nil romacs-agent-log--asks nil
         romacs-agent-log--attributed nil romacs-agent-log--ended-asks nil
-        romacs-agent-log--prompts nil romacs-agent-log--seq 0 romacs-agent-log--drawn-ahead nil
+        romacs-agent-log--prompts nil romacs-agent-log--seq 0
         romacs-agent-log--selections nil
         romacs-agent-log--from nil romacs-agent-log--ring nil romacs-agent-log--awaited nil
         romacs-agent-log--root-kind nil romacs-agent-log--offered nil

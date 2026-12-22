@@ -16,6 +16,7 @@
 
 mod classify;
 mod log;
+mod page;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -560,6 +561,7 @@ impl RingStore {
             if self.active_turn().is_none() && self.status.in_turn {
                 let uuid = payload.get("uuid").and_then(Json::as_str).map(ToOwned::to_owned);
                 self.begin_turn_ring(uuid);
+                if let Some(active) = self.active_turn_mut() { active.anchors.streams.note_codex_turn(&payload); }
             }
         }
         if let Some(active) = self.active_turn_mut() {
@@ -658,9 +660,11 @@ impl RingStore {
         let Some(active) = self.active_turn_mut() else { return };
         if method == Some("turn/started") {
             active.anchors.note_turn_start(seq);
+            active.anchors.streams.note_codex_turn(payload);
         } else if method == Some("item/completed") {
             if let Some(id) = payload.pointer("/params/item/id").and_then(Json::as_str) {
                 active.anchors.note_item_end(id, seq);
+                active.anchors.streams.note_codex_end(id, seq);
             }
             if payload.pointer("/params/item/type").and_then(Json::as_str) == Some("agentMessage") {
                 active.anchors.note_completed_agent_message(seq);
@@ -680,6 +684,7 @@ impl RingStore {
         {
             active.end_uuid = None;
             active.anchors.note_message_start(seq);
+            active.anchors.streams.note_claude(seq, payload);
         }
         if (kind == Some("assistant") && payload.get("error").is_some_and(|v| !v.is_null()))
             || (kind == Some("system") && payload.get("status").and_then(Json::as_str) == Some("compacting"))
@@ -736,6 +741,11 @@ impl RingStore {
                 && let Some(id) = out.pointer("/params/item/id").and_then(Json::as_str)
             {
                 active.anchors.note_item_start(id.to_owned(), rec.seq);
+                active.anchors.streams.note_codex_start(rec.seq, &out);
+            } else if rec.text.contains("\"message_stop\"")
+                && let Some(out) = parse_field(rec.text, "out")
+            {
+                active.anchors.streams.note_claude(rec.seq, &out);
             } else if rec.text.contains("\"item/reasoning/summaryTextDelta\"")
                 && let Some(out) = parse_field(rec.text, "out")
                 && let Some(id) = out.pointer("/params/itemId").and_then(Json::as_str)

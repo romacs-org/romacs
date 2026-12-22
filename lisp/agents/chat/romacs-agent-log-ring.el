@@ -12,7 +12,8 @@
 ;; says which events of such an answer to draw, so that pages meet with
 ;; nothing drawn twice or left out: it begins where an entry does, and a
 ;; call running where two pages meet is drawn by the later one.  A window
-;; in which no entry begins has drawn nothing: read twice as many records.
+;; in which no entry begins has drawn nothing: a longer one is read
+;; (`romacs-agent-log-ring-longer').
 
 ;;; Code:
 
@@ -39,14 +40,15 @@ STARTED says an entry has begun, at seq FIRST; CUT is the last seq left
 to an earlier page.  HELD are the events since AFTER, newest first, while
 none has.  Of calls, by their start events: OPEN run at AFTER, CALLS are
 those of them drawn here, DRAWN those later pages drew, and AGAIN those
-of DRAWN repeated here, over what a subagent did."
-  after cut held started first open calls drawn again)
+of DRAWN repeated here, over what a subagent did.  TEXT, a message begins
+right after AFTER: its text is an entry."
+  after cut held started first open calls drawn again text)
 
-(defun romacs-agent-log-ring-window (after &optional later)
+(defun romacs-agent-log-ring-window (after &optional later text)
   "A window on the ring records after seq AFTER, the page before window LATER.
-AFTER nil, it is on all there is, and has begun."
+AFTER nil, it is on all there is, and has begun.  TEXT, a message begins there."
   (romacs-agent-log-ring-window--make
-   :after (or after 0) :cut (or after 0) :first (1+ (or after 0)) :started (null after)
+   :after (or after 0) :cut (or after 0) :first (1+ (or after 0)) :started (null after) :text text
    :drawn (and later (append (romacs-agent-log-ring-window-calls later) (romacs-agent-log-ring-window-drawn later)))))
 
 (defun romacs-agent-log-ring-rest (after)
@@ -94,6 +96,8 @@ the calls that run on into it, then EVENTS."
 (defun romacs-agent-log-ring--begins-p (window event)
   "Whether EVENT begins an entry in WINDOW, or goes on with a call it draws."
   (or (memq (plist-get event :type) romacs-agent-log-ring--entries)
+      (and (romacs-agent-log-ring-window-text window) (memq (plist-get event :type) '(delta thinking))
+           (not (plist-get event :parent)) (not (string-blank-p (or (plist-get event :text) ""))))
       (when-let* (((eq (plist-get event :type) 'tool-output))
                   (start (romacs-agent-log-ring--call-of event (romacs-agent-log-ring-window-open window))))
         (not (romacs-agent-log-ring--drawn-p window start)))))
@@ -151,6 +155,11 @@ the session's seq then: the page has all it was sent up to there."
   (let ((asked (romacs-agent-seq session)))
     (romacs-agent-ring-page ask nil romacs-agent-log-ring-records
                             (lambda (snap) (funcall then (and snap (append (list :asked asked) snap)))))))
+
+(defun romacs-agent-log-ring-longer (window end)
+  "How many records before seq END to read for WINDOW, which drew none."
+  (let ((records (max 1 romacs-agent-log-ring-records)))
+    (max (* 2 records) (+ records (- end (romacs-agent-log-ring-window-after window))))))
 
 (defun romacs-agent-log-ring-snapshot (session)
   "The last `romacs-agent-log-ring-records' SESSION's host holds

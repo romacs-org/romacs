@@ -52,13 +52,14 @@ instructions)."
                 (string-prefix-p "# AGENTS.md instructions" text))
       (truncate-string-to-width (romacs-agent--task-line text) 60 nil nil t))))
 
-(defun romacs-agent-transcript--time (stamp)
+(defun romacs-agent-transcript-time (stamp)
+  "Timestamp STAMP of a transcript in seconds, to the second, or nil."
   (and (stringp stamp) (ignore-errors (float-time (date-to-time stamp)))))
 
 (defun romacs-agent-transcript-duration (start end)
   "Seconds from timestamp START to END, or nil when either is unknown."
-  (let ((start (romacs-agent-transcript--time start))
-        (end (romacs-agent-transcript--time end)))
+  (let ((start (romacs-agent-transcript-time start))
+        (end (romacs-agent-transcript-time end)))
     (and start end (max 0 (- end start)))))
 
 (provide 'romacs-agent-transcript)

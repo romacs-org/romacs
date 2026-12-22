@@ -1369,6 +1369,17 @@ harness, else nil."
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-file file))))
 
+(ert-deftest romacs-agent-history-prompt-says-when-it-was-sent ()
+  "A prompt of a harness's log has its line's time."
+  (dolist (case '((romacs-agent-claude-history--events
+                   "{\"type\":\"user\",\"uuid\":\"u\",\"timestamp\":\"2026-12-06T10:00:01.900Z\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}")
+                  (romacs-agent-codex-history--events
+                   "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-06T10:00:01.900Z\",\"payload\":{\"type\":\"user_message\",\"message\":\"go\"}}")))
+    (let ((input (cl-find 'input (funcall (car case) (list (romacs-agent-transcript-parse (cadr case))))
+                          :key (lambda (event) (plist-get event :type)))))
+      (should (equal (plist-get input :text) "go"))
+      (should (= (plist-get input :time) (float-time (encode-time '(1 0 10 6 12 2026 nil nil t))))))))
+
 (provide 'romacs-agent-history-tests)
 ;;; romacs-agent-history-tests.el ends here
 

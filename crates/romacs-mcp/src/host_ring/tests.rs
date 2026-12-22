@@ -645,3 +645,4 @@ fn claude_resumed_session_keeps_initial_init_in_handshake_and_tracks_later_unsol
 }
 
 mod delta;
+mod page;
