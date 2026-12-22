@@ -16,7 +16,6 @@
 
 (declare-function vc-status--root "vc-status" ())
 (declare-function vc-status--files "vc-status" (kind))
-(declare-function vc-status-refresh "vc-status" ())
 (defvar vc-status--data)
 
 (defcustom vc-status-commit-unfold-limit 30
@@ -60,7 +59,7 @@
   (when (buffer-live-p status)
     (with-current-buffer status
       (setq vc-change--writing 'done vc-change--write-calls 0)
-      (vc-status-refresh))))
+      (vc-change-read-changed))))
 
 (defun vc-status--run-commit (status message keys &optional message-buffer)
   "Commit for STATUS with MESSAGE and KEYS asynchronously."

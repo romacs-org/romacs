@@ -21,7 +21,7 @@
 (require 'romacs-key-hint)
 
 (declare-function vc-change-show "vc-change" (root base target &optional title))
-(declare-function vc-change-cancel "vc-change" (handle))
+(declare-function vc-change-cancel "vc-change-root" (handle))
 (declare-function vc-change-short "vc-change" (id))
 (declare-function vc-change-age "vc-change" (time now))
 

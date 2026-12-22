@@ -19,6 +19,7 @@
 (require 'romacs-agent-board-view)
 (require 'romacs-agent-session)
 (require 'romacs-agent-summary)
+(require 'romacs-desktop-view)
 (require 'romacs-key-hint)
 (require 'romacs-list)
 (require 'romacs-popup)
@@ -218,6 +219,11 @@ all transcripts."
 (cl-defgeneric romacs-agent-board-source-new (source cwd)
   "Start a session where SOURCE's sessions run, in directory CWD offered.")
 
+(defun romacs-agent-board--show-view (&optional listing-changed)
+  "Draw the board's view, just chosen; LISTING-CHANGED is as in
+`romacs-agent-board--redraw'."
+  (unless (romacs-desktop-view-supersede) (romacs-agent-board--redraw listing-changed)))
+
 (defun romacs-agent-board-filter ()
   "Show only threads whose title, project, provider, or model match every word.
 A parent:ID term matches threads directly delegated by session ID."
@@ -226,7 +232,7 @@ A parent:ID term matches threads directly delegated by session ID."
     (cl-flet ((filter (text)
                 (with-current-buffer board
                   (setq romacs-agent-board--words (split-string text nil t))
-                  (romacs-agent-board--redraw))))
+                  (romacs-agent-board--show-view))))
       (condition-case nil
           (filter (minibuffer-with-setup-hook
                       (lambda ()
@@ -241,7 +247,7 @@ A parent:ID term matches threads directly delegated by session ID."
   (interactive nil romacs-agent-board-mode)
   (setq romacs-agent-board--settled (not romacs-agent-board--settled))
   (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t)
+  (romacs-agent-board--show-view t)
   (goto-char (point-min))
   (unless (romacs-list-row) (romacs-list-next 1))
   (dolist (win (romacs-list-windows (current-buffer)))
@@ -255,15 +261,16 @@ A parent:ID term matches threads directly delegated by session ID."
       (setq romacs-agent-board--all-history (not romacs-agent-board--all-history))
     (setq romacs-agent-board--settled t romacs-agent-board--all-history t))
   (romacs-agent-history-list)
-  (romacs-agent-board--redraw t))
+  (romacs-agent-board--show-view t))
 
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, resetting its window; list transcripts when Settled.
 The store is read again after it paints."
-  (setq romacs-agent-board--window-size nil)
-  (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t)
-  (romacs-agent-board--refresh-soon (current-buffer)))
+  (unless (romacs-desktop-view-refill)
+    (setq romacs-agent-board--window-size nil)
+    (when romacs-agent-board--settled (romacs-agent-history-list))
+    (romacs-agent-board--redraw t)
+    (romacs-agent-board--refresh-soon (current-buffer))))
 
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."
@@ -377,6 +384,7 @@ The store is read again after it paints."
 \\{romacs-agent-board-mode-map}"
   :interactive nil
   (setq-local cursor-type nil
+              desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function #'romacs-agent-board--revert
               hl-line-face 'romacs-agent-board-row
               mode-line-format '((:eval (romacs-agent-board--footer)))
@@ -394,6 +402,39 @@ The store is read again after it paints."
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--store-stop nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-board--store-stop nil t))
+
+;;; Across a restart
+
+(defun romacs-agent-board--recipe ()
+  "This editor's board as saved: its view, window and row at point.
+Another machine's is not: its connection is gone."
+  (when (romacs-agent-log-local-source-p romacs-agent-board-source)
+    `(board :window ,romacs-agent-board--window-size
+            :row ,(romacs-agent-board--row-id)
+            ,@(romacs-agent-board--view))))
+
+(defun romacs-agent-board--restore (_what how)
+  "Fill the board as HOW says, then read the store after it paints."
+  (require 'romacs-agent-board)
+  (setq romacs-agent-board--settled (plist-get how :settled)
+        romacs-agent-board--words (plist-get how :words)
+        romacs-agent-board--all-history (plist-get how :all-history)
+        romacs-agent-board--window-size (plist-get how :window))
+  (when romacs-agent-board--settled (romacs-agent-history-list))
+  (romacs-agent-board--render (current-buffer))
+  (let ((row (plist-get how :row)))
+    (unless (or (romacs-agent-board--return row)
+                (romacs-agent-board--full-needed-p romacs-agent-board-source))
+      (setq romacs-agent-board--wanted (cons row (plist-get (romacs-list-row) :id)))))
+  (romacs-desktop-view-settle)
+  (romacs-agent-board--refresh-soon (current-buffer)))
+
+(romacs-desktop-view-define 'romacs-agent-board-mode
+  :save #'romacs-agent-board--recipe
+  :fill #'romacs-agent-board--restore
+  :refresh #'revert-buffer)
+
+;;; Showing it
 
 (defun romacs-agent-board--buffer ()
   "Return the board buffer, creating and initializing it if needed."
@@ -423,10 +464,11 @@ still drawn, then knows new sessions and reads the store."
                    '(display-buffer-same-window)))
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
-      (setq romacs-agent-board--window-size nil)
-      (when romacs-agent-board--settled (romacs-agent-history-list))
-      (romacs-agent-board--render buffer nil t)
-      (romacs-agent-board--refresh-soon buffer))
+      (unless (romacs-desktop-view-refill)
+        (setq romacs-agent-board--window-size nil)
+        (when romacs-agent-board--settled (romacs-agent-history-list))
+        (romacs-agent-board--render buffer nil t)
+        (romacs-agent-board--refresh-soon buffer)))
     (when window
       (set-window-start window (with-current-buffer buffer (point-min)) t)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)

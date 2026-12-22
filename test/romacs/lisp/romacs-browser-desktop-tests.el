@@ -171,6 +171,25 @@
               (should (equal (plist-get (romacs-browser-wait-load romacs-browser-page 10) :url) url)))
           (kill-buffer buffer))))))
 
+(ert-deftest romacs-browser-desktop-manual-open-is-the-only-try ()
+  "A page opened by hand before its window is noticed is not opened again."
+  (romacs-browser-tests--with-stub
+    (save-window-excursion
+      (let* ((warm-restart-activate-functions nil) (tries 0)
+             (record (romacs-browser-desktop-tests--saved "https://example.org/once"))
+             (buffer (romacs-browser-desktop-tests--restore record)))
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-browser--bind-surface)
+                       (lambda (_page) (cl-incf tries) (error "Surface unavailable"))))
+              (should-not (warm-restart--activate))
+              (switch-to-buffer buffer)
+              (romacs-browser-reload)
+              (should (= tries 1))
+              (romacs--run-window-change-functions)
+              (should (= tries 1))
+              (should (string-match-p "Surface unavailable.*g tries again" (buffer-string))))
+          (kill-buffer buffer))))))
+
 (ert-deftest romacs-browser-desktop-attached-pages ()
   "A popup or an agent page shown beside its opener stays out of the desktop."
   (romacs-browser-tests--with-stub
