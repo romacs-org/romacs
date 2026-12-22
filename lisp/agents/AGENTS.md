@@ -57,5 +57,4 @@ Agent sessions, chat, the board and the MCP bridge.
 ## Traps
 - Desktop restore needs `romacs-agent-chat-mode` as an alias of `romacs-agent-log-mode`.
   Use `romacs-agent-chat-permission-mode` to change permission mode.
-- `romacs-agent--restart` commits `pending-selection`. For all other restarts
-  use `romacs-agent--relaunch`.
+- `romacs-agent--restart` commits `pending-selection`. Restart otherwise with `romacs-agent--relaunch`.
