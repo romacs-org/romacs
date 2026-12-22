@@ -1716,7 +1716,7 @@ fn rescue_prompt(keys: &Keys) -> (std::sync::mpsc::Sender<()>, std::thread::Join
     let rescue = keys.clone();
     let (send, receive) = std::sync::mpsc::channel::<()>();
     let rescue = std::thread::spawn(move || {
-        if receive.recv_timeout(std::time::Duration::from_secs(60)).is_err() {
+        if receive.recv_timeout(std::time::Duration::from_mins(1)).is_err() {
             rescue.press(CommandEvent::Character(13));
         }
     });

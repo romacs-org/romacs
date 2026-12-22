@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(options.session.geometry, Some((900, 640)));
     }
 
-    /// A launch that names no mode runs the whole Lisp. `--loadup', which
+    /// A launch that names no mode runs the whole Lisp. `--loadup`, which
     /// launchers and older builds' restarts pass, still says so.
     #[test]
     fn a_launch_runs_the_whole_lisp_unless_told_otherwise() {
