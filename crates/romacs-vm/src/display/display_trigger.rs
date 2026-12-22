@@ -440,7 +440,7 @@ mod tests {
     fn a_plain_header_line_stands_until_it_changes() {
         for (form, stale) in [("(setq trigger-hidden 1)", false), ("(setq header-line-format (copy-sequence header-line-format))", true),
             ("(put-text-property 0 2 'face 'bold header-line-format)", true), ("(aset header-line-format 0 ?H)", true),
-            ("(force-mode-line-update)", true), ("(setq header-line-format nil)", true)] {
+            ("(force-mode-line-update)", true), ("(setq mode-line-in-non-selected-windows nil)", true), ("(setq header-line-format nil)", true)] {
             let (mut vm, shown, accepted) = published(&format!("{TEXT} (setq header-line-format (copy-sequence \"head 50%%\"))"));
             assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), Staleness::Current, "before {form}");
             assert_eq!(after(&mut vm, &shown, &accepted, form).is_stale(), stale, "{form}");

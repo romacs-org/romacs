@@ -58,6 +58,42 @@
       (should (= (plist-get g :lines) 4))
       (should-not (plist-get g :fits)))))
 
+(ert-deftest romacs-input-rows-are-the-input-s-own ()
+  "A draft wraps as its input does, whatever the window under it does."
+  (with-temp-buffer
+    (romacs-layer-wrap-words)
+    (insert (string-join (make-list 18 "word") " "))
+    (let ((truncate-partial-width-windows 500) (draft (current-buffer)) (text (buffer-string))
+          (rows (romacs-input--text-rows (current-buffer) 30 11)))
+      (should (= rows 3))
+      (save-window-excursion
+        (select-window (split-window-right))
+        (set-window-hscroll (selected-window) 2)
+        (should (= (romacs-input--text-rows draft 30 11) rows))
+        (should (= (romacs-input--text-rows text 30 11) rows))))
+    ;; Only the end of a draft that fills the input is left unread, and
+    ;; one its overlays shorten is read on.
+    (erase-buffer)
+    (insert (make-string 3000 ?x) "\nend\n")
+    (should (= (romacs-input--text-rows (current-buffer) 30 11) 11))
+    (overlay-put (make-overlay 1 3001) 'display "[x]")
+    (should (= (romacs-input--text-rows (current-buffer) 30 11) 3))
+    (should (eq buffer-display-table (romacs-layer-display-table)))))
+
+(ert-deftest romacs-input-long-draft-is-measured-by-what-shows ()
+  "Counting the rows of a longer draft costs no more."
+  (skip-unless (romacs-instructions))
+  (let ((cost (lambda (lines)
+                (with-temp-buffer
+                  (romacs-layer-wrap-words)
+                  (overlay-put (make-overlay 1 1) 'before-string "one.png\n")
+                  (dotimes (_ lines) (insert "some words go here\n"))
+                  (romacs-input--text-rows (current-buffer) 60 11)
+                  (let ((from (romacs-instructions)))
+                    (romacs-input--text-rows (current-buffer) 60 11)
+                    (- (romacs-instructions) from))))))
+    (should (< (funcall cost 40000) (* 3 (funcall cost 400))))))
+
 (ert-deftest romacs-input-geometry-honours-overlay-display-and-strings ()
   "A `display' overlay and the lines a chip tray shows before the text count."
   (with-temp-buffer
@@ -605,6 +641,7 @@
            (lbl-a "▣ alpha_long_word beta_long_word.png")
            (lbl-b "▣ gamma_long_word delta_long_word.png")
            (rendered (concat "Compare " lbl-a " and " lbl-b " please")))
+      (romacs-layer-wrap-words)
       (insert "Compare ")
       (let ((a-beg (point)))
         (insert a)

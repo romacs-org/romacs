@@ -341,7 +341,7 @@ BUFFER defaults to the current buffer."
            :bottom-inset (romacs-input-session-bottom-inset session)
            :top-inset (romacs-input-session-top-inset session)
            :header-lines (if (romacs-input-session-header-fn session) 1 0)
-           :window win))))
+           :window (romacs-input--measuring-window (romacs-input-session-frame session) win)))))
 
 (defvar-local romacs-input-after-fit-hook nil
   "Hook run in the input buffer after its floating frame is repositioned.")

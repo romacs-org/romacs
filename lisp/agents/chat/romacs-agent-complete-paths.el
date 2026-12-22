@@ -124,7 +124,9 @@ What matches a longer query matched the one it goes on from: each key
 reads the last one's matches, not the index."
   (if (string-empty-p query) files
     (pcase-let* ((`(,index ,before ,literal . ,matches) romacs-agent-complete-paths--last)
-                 (on (and (eq index files) before (string-prefix-p before query)))
+                 (on (and (eq index files) before (string-prefix-p before query)
+                          ;; What it escaped is another query's.
+                          (not (string-suffix-p "\\" before))))
                  (found (unless (and on (not literal))
                           (romacs-agent-complete-paths--literal query (if on matches files)))))
       (cdddr (setq romacs-agent-complete-paths--last

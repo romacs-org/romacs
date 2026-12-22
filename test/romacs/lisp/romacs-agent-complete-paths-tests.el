@@ -148,6 +148,9 @@
       (romacs-agent-complete-paths--narrow "layout-1" files)
       (romacs-agent-complete-paths--narrow "layout-12" files)
       (should (= searched 11))
+      ;; So are abbreviations, from the abbreviations before them.
+      (romacs-agent-complete-paths--narrow "lyt1" files)
+      (should (equal (romacs-agent-complete-paths--narrow "lyt12" files) '("src/layout-12.rs")))
       ;; Another index is searched whole.
       (should (equal (romacs-agent-complete-paths--narrow "layout-123" (list "layout-1234")) '("layout-1234"))))))
 

@@ -136,21 +136,50 @@ When REQUIRE-GLASS is non-nil, also requires `romacs-layer-glass'."
        (or (not require-glass) romacs-layer-glass)
        t))
 
+(defun romacs-input--measuring-window (frame over)
+  "The window to measure an input in: that of FRAME, its own, once it has
+one, else OVER, the window it is over."
+  (if (frame-live-p frame) (frame-root-window frame) over))
+
+(defun romacs-input--unscrolled-window (window)
+  "WINDOW, or when it is scrolled sideways one of its frame that is not:
+a scrolled window measures its lines unwrapped."
+  (if (zerop (window-hscroll window)) window
+    (or (seq-find (lambda (other) (zerop (window-hscroll other))) (window-list (window-frame window) 'nomini))
+        window)))
+
+(defun romacs-input--measure-rows (columns limit window)
+  "The rows the current buffer takes in WINDOW wrapped to COLUMNS, at most LIMIT,
+as the layout that draws it lays it out: overlays, images and all."
+  (let* ((window (romacs-input--unscrolled-window window))
+         (frame (window-frame window))
+         (line (frame-char-height frame))
+         ;; The input wraps, however narrow the window it is over.
+         (truncate-partial-width-windows nil)
+         ;; It only marks where rows end, and plain text is read in place.
+         (buffer-display-table (unless (eq buffer-display-table (romacs-layer-display-table)) buffer-display-table))
+         (rows (lambda (end)
+                 (ceiling (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)
+                                                       (point-min) end))
+                          (float line))))
+         ;; What fills the rows asked for, unless overlays shorten it.
+         (enough (+ (point-min) (* 2 limit (1+ columns)))))
+    (cond ((and (< enough (point-max)) (>= (funcall rows enough) limit)) limit)
+          ;; It does not count the empty line after a last newline.
+          (t (+ (funcall rows (point-max)) (if (eq (char-before (point-max)) ?\n) 1 0))))))
+
 (defun romacs-input--text-rows (text columns limit &optional window)
-  "The rows TEXT, a buffer or a string, takes wrapped to COLUMNS, at most LIMIT:
-as WINDOW's frame lays it out, overlays, images and all."
+  "The rows TEXT, a buffer or a string, takes in WINDOW wrapped at words to
+COLUMNS, from 1 to LIMIT."
   (if (stringp text)
-      (with-temp-buffer (insert text) (romacs-input--text-rows (current-buffer) columns limit window))
+      (with-temp-buffer
+        (insert text)
+        (setq truncate-lines nil word-wrap t)
+        (romacs-input--text-rows (current-buffer) columns limit window))
     (with-current-buffer text
       (save-restriction
         (widen)
-        (let* ((window (or window (selected-window)))
-               (frame (window-frame window))
-               (line (frame-char-height frame))
-               (size (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))
-               ;; It does not count the empty line after a last newline.
-               (rows (+ (ceiling (cdr size) (float line)) (if (eq (char-before (point-max)) ?\n) 1 0))))
-          (max 1 (min rows limit)))))))
+        (max 1 (min limit (romacs-input--measure-rows columns limit (or window (selected-window)))))))))
 
 (cl-defun romacs-input-geometry
     (window-width window-height char-width char-height border text min-lines max-lines
