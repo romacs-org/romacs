@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mac = std::env::var("CARGO_CFG_TARGET_OS")? == "macos";
     let file = if mac { "darwin.rs" } else { "linux_gnu.rs" };
     let bindings = manifest.join("../vendor/cef-dll-sys/src/bindings").join(file);
+    println!("cargo::rustc-env=ROMACS_CEF_BINDINGS={file}");
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed={}", bindings.display());
     let text = std::fs::read_to_string(&bindings).map_err(|error| format!("reading {}: {error}", bindings.display()))?;
