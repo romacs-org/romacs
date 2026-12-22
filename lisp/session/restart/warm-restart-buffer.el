@@ -220,6 +220,7 @@ reported, not restored empty."
     (with-current-buffer (make-indirect-buffer base (generate-new-buffer-name (plist-get record :name)) nil t)
       (let ((inhibit-read-only t) (inhibit-modification-hooks t))
         (warm-restart--initialize-modes (warm-restart--with-known-mode record) nil nil))
+      (warm-restart--put-coding record)
       (warm-restart--apply-common record)
       (current-buffer))))
 

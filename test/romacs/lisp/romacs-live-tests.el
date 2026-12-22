@@ -1067,6 +1067,14 @@ reader, then what waits for its buffers; the report."
             (should-not (same-p before (build)))))
       (delete-directory root t))))
 
+(ert-deftest romacs-live-one-build-by-another-path-is-the-same ()
+  ;; A restart may name the build by its link: its record says which it is.
+  (let ((ours (list :commit "c" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 2) (3 . 4)))))
+    (cl-letf (((symbol-function 'romacs-live-build) (lambda () ours)))
+      (should (romacs-live--same-build-p (list :commit "c" :tree "t" :root "/current" :epoch "e" :executable '((1 2) (3 . 4)))))
+      (should-not (romacs-live--same-build-p (list :commit "d" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 2) (3 . 4)))))
+      (should-not (romacs-live--same-build-p (list :commit "c" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 9) (3 . 4))))))))
+
 (ert-deftest romacs-live-an-unknown-executable-is-no-build-of-ours ()
   (dolist (build (list nil (list :commit nil :tree nil :root nil :epoch nil) (list :commit "c" :tree "t" :root "/r" :epoch "e")))
     (cl-letf (((symbol-function 'romacs-live-build) (lambda () build)))
