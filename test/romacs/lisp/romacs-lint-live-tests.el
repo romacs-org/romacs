@@ -260,7 +260,9 @@
     (should-not (on-p " *live*"))
     (should-not (on-p "live.el" (concat "(car 1)\n;; Local " "Variables:\n;; romacs-lint-live: nil\n;; End:\n")))
     (let ((emacs-lisp-mode-hook (list (lambda () (flymake-mode -1))))) (should-not (on-p "live.el")))
-    (let ((romacs-lint-live nil)) (should-not (on-p "live.el")))))
+    (let ((romacs-lint-live nil))
+      (should-not (on-p "live.el"))
+      (should (on-p "live.el" (concat "(car 1)\n;; Local " "Variables:\n;; romacs-lint-live: t\n;; End:\n"))))))
 
 (ert-deftest romacs-lint-live-sends-no-remote-name ()
   "A worker is not to look beside a remote file, nor to boot without Lisp."

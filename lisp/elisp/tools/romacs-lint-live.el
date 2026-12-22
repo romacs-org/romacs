@@ -59,7 +59,7 @@ starts with its base's, which is not its own.")
   (let ((start 0) (case-fold-search nil) found)
     (while (and (not found) (string-match "(require '\\([^] \t\n()'\"]+\\)" text start))
       (setq start (match-end 0)
-            found (not (featurep (intern (match-string 1 text))))))
+            found (not (featurep (intern-soft (match-string 1 text))))))
     found))
 
 (defun romacs-lint-live--undefined (text)
@@ -261,9 +261,10 @@ read, then from the text of then."
 (put 'romacs-lint-live-flymake 'flymake-always-safe t)
 
 (defun romacs-lint-live--heed-locals ()
-  "Leave this buffer unchecked if its local variables say so."
+  "Check this buffer or not where its local variables differ from the default."
   (remove-hook 'hack-local-variables-hook #'romacs-lint-live--heed-locals t)
-  (unless romacs-lint-live (flymake-mode -1)))
+  (cond ((not romacs-lint-live) (flymake-mode -1))
+        ((not (default-value 'romacs-lint-live)) (flymake-mode 1))))
 
 ;;;###autoload
 (defun romacs-lint-live-setup ()
@@ -271,9 +272,9 @@ read, then from the text of then."
 Only a visited file is checked, not text a program reads in a buffer of
 its own.  A mode hook may still turn `flymake-mode' off, and the file's
 local variables `romacs-lint-live'."
-  (when (and romacs-lint-live buffer-file-name (not noninteractive) (not (string-prefix-p " " (buffer-name)))
+  (when (and buffer-file-name (not noninteractive) (not (string-prefix-p " " (buffer-name)))
              (not (bound-and-true-p global-flycheck-mode)))
-    (flymake-mode 1)
+    (when romacs-lint-live (flymake-mode 1))
     (add-hook 'hack-local-variables-hook #'romacs-lint-live--heed-locals nil t)))
 
 (provide 'romacs-lint-live)

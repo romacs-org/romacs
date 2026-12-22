@@ -26,8 +26,8 @@ Those after the first start with the `wrap-prefix' LINE has, if a string."
   (let ((rows (or (funcall wrap line columns) (list "")))
         (prefix (and (length> line 0) (get-text-property 0 'wrap-prefix line))))
     (if (or (null (cdr rows)) (not (stringp prefix)) (>= (string-width prefix) columns)) rows
-      (setq rows (funcall wrap line (- columns (string-width prefix))))
-      (cons (car rows) (mapcar (lambda (row) (concat prefix row)) (cdr rows))))))
+      (cons (car rows) (mapcar (lambda (row) (concat prefix row))
+                               (funcall wrap (string-join (cdr rows) " ") (- columns (string-width prefix))))))))
 
 ;;;###autoload
 (defun romacs-truncate-middle (name width)
