@@ -91,7 +91,7 @@ jobs:
             for tests in file_watch:: isolate:: proc_table:: system_process:: world::arena::save:: world::save::; do
               cargo test --locked -p romacs-vm --lib -- "$tests" || exit
             done
-            cargo test --locked -p romacs-vm --test clipboard --test inotify --test process_attributes_linux &&
+            cargo test --locked -p romacs-vm --test clipboard --test inotify --test process_attributes_native &&
             cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
               --test live_image -- --test-threads=1 &&
             # The live tests take the clipboard of a private display.
@@ -148,7 +148,7 @@ jobs:
           selected=(clipboard:: directory_files_and_attributes::
                     environment::the_keepers_socket_lies_in_the_sessions_runtime_directory
                     external_surfaces:: fileio:: filesave:: gc_payload:: line_events::
-                    process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace::)
+                    process_attributes_native:: scaling_fixes:: scanner:: sysname:: world_trace::)
           # The first failure ends the group, and its status the step.
           {
             cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact &&
