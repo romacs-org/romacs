@@ -16,7 +16,7 @@ fn peer_reads_pass_prompt_typeahead_without_taking_its_receipt() {
         InputEvent::WindowFocus { focused: true, emacs_frame_id: 2 },
         root_key(1, 'x'),
     ]);
-    shared.hold_input(Some(2), false);
+    shared.reserve_prompt(2);
     let (sender, input) = crossbeam_channel::unbounded();
     sender.send(root_key(2, 'b')).unwrap();
     take_arrivals(&mut shared, &input, None);
@@ -48,7 +48,7 @@ fn a_peer_discard_leaves_the_prompts_keys_and_quit_alone() {
     use romacs_display_protocol::input_progress::InputDelivery;
     let cutoff = InputCutoff::default();
     let mut shared = Shared::default();
-    shared.hold_input(Some(2), false);
+    shared.reserve_prompt(2);
     let queued = |root, c| InputEvent::Tracked {
         event: Box::new(root_key(root, c)),
         delivery: InputDelivery::new().with_generation(cutoff.current()),
@@ -86,7 +86,7 @@ fn resuming_a_prompt_protects_two_peers_suffixes_and_their_receipts() {
     let delivery = InputDelivery::new();
     let receipt = delivery.receipt();
     let mut shared = Shared::default();
-    shared.hold_input(Some(2), false);
+    shared.reserve_prompt(2);
     shared.enqueue(InputEvent::Tracked { event: Box::new(root_key(1, 'b')), delivery });
     shared.enqueue(root_key(2, 'z'));
     shared.resume_prompt([3, 1].into_iter());
@@ -145,7 +145,7 @@ fn only_the_prompt_roots_quits_wake_it_once_per_press() {
     use romacs_display_protocol::input_progress::InputDelivery;
     let mut shared = Shared::default();
     shared.pending.extend([root_key(2, 'a'), quit_key(2), quit_key(1), root_key(2, 'b')]);
-    shared.hold_input(Some(2), false);
+    shared.reserve_prompt(2);
     let delivery = InputDelivery::new();
     let receipt = delivery.receipt();
     shared.enqueue(InputEvent::Tracked { event: Box::new(quit_key(2)), delivery });
@@ -161,39 +161,6 @@ fn only_the_prompt_roots_quits_wake_it_once_per_press() {
     shared.release_input();
     let keys: Vec<_> = shared.pending.into_iter().filter_map(crate::native::translate).collect();
     assert_eq!(keys, [i64::from(b'a'), i64::from(b'b'), romacs_vm::QUIT_CHAR].map(CommandEvent::Character));
-}
-
-/// Keys held for a queued command go back in front once it needs them no
-/// longer, and another frame's hold takes over with its own.
-#[test]
-fn a_hold_that_ends_or_moves_gives_its_keys_back_in_order() {
-    let mut shared = Shared::default();
-    shared.hold_input(Some(2), true);
-    for event in [root_key(2, 'a'), root_key(1, 'x'), root_key(2, 'b')] { shared.enqueue(event); }
-    shared.hold_input(Some(2), true);
-    let roots = |shared: &Shared| shared.pending.iter().map(|event| crate::native::event_root(event).unwrap()).collect::<Vec<_>>();
-    assert_eq!(roots(&shared), [1]);
-    shared.hold_input(Some(1), true);
-    assert_eq!(roots(&shared), [2, 2]);
-    shared.hold_input(None, true);
-    let keys: Vec<_> = shared.pending.drain(..).filter_map(crate::native::translate).collect();
-    assert_eq!(keys, [b'x', b'a', b'b'].map(|c| CommandEvent::Character(i64::from(c))));
-    shared.enqueue(root_key(2, 'c'));
-    assert_eq!(roots(&shared), [2]);
-}
-
-/// A question asked while a queued command holds the keys gets them: only a
-/// prompt's are kept from other readers.
-#[test]
-fn a_read_takes_the_keys_held_for_a_queued_command() {
-    let (_sender, input) = crossbeam_channel::unbounded();
-    for (typeahead, read) in [(true, HostEvent::Key(CommandEvent::Character(i64::from(b'y')))), (false, HostEvent::Timeout)] {
-        let mut shared = Shared::default();
-        shared.hold_input(Some(2), typeahead);
-        shared.enqueue(root_key(2, 'y'));
-        let shared = RefCell::new(shared);
-        assert_eq!(next_event(&shared, &input, None, &crossbeam_channel::never(), Some(Duration::ZERO), &[]).unwrap(), read);
-    }
 }
 
 type Count = Rc<std::cell::Cell<u32>>;

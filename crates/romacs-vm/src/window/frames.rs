@@ -71,7 +71,7 @@ impl Windows<'_> {
             return Err(Fault::Wrong("frame-live-p", frame));
         }
         if frame != self.frame() {
-            self.claim_selection(self.vm.frame(frame).map_err(internal)?.selected)?;
+            self.claim_selection(self.vm.frame(frame).map_err(internal)?.selected, norecord != Value::NIL)?;
             self.vm.select_frame_value(frame, norecord == Value::NIL).map_err(internal)?;
             self.vm.display_state.version += 1;
         }

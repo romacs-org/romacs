@@ -99,7 +99,7 @@ pub fn next_pass_input(
 ) -> PassInput {
     if live && vm.take_quit_key() {
         let root = vm.selected_root_id();
-        if vm.quit_input_hold(root) { return PassInput::Yield; }
+        if vm.quit_prompt_wait(root) { return PassInput::Yield; }
         vm.clear_unread_events();
         return PassInput::Host(crate::quit::quit_key(root));
     }

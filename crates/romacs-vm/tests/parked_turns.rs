@@ -92,17 +92,18 @@ fn turns_park_at_their_waits_and_resume_in_any_order() {
 fn a_turn_woken_early_parks_again_from_its_continuation() {
     let mut vm = bootstrap(true, true, 0);
     let id = TurnId(5);
-    let mut step = vm.run_turn(id, "(setq t-e (progn (sleep-for 2) 'slept))").unwrap();
-    // Woken with nothing ready long before its deadline: the wait's next
-    // round parks again from the continuation's own activation.
+    let mut step = vm.run_turn(id, "(setq t-e (condition-case nil (sleep-for 86400) (quit 'woken)))").unwrap();
+    // Woken with nothing ready long before its deadline, however slow the
+    // collections: the wait's next round parks again from the
+    // continuation's own activation.
     for _ in 0..3 {
         text(&mut vm, "(garbage-collect)");
         let Step::Waiting(Wait::Poll { fds, .. }) = &step else { panic!("{step:?}") };
         step = vm.resume_turn(id, Woke::Polled(vec![0; fds.len()])).unwrap();
         assert!(matches!(step, Step::Waiting(_)), "{step:?}");
     }
-    finish(&mut vm, id, step);
-    assert_eq!(text(&mut vm, "t-e"), "slept");
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(text(&mut vm, "t-e"), "woken");
 }
 
 #[test]

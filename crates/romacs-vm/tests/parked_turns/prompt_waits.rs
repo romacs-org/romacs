@@ -172,10 +172,10 @@ mod blocked_prompt {
         let (send, rescue) = rescue_prompt(&keys);
         let step = vm.run_command_turn(TurnId(2)).unwrap();
         assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "{step:?}");
-        assert_eq!(vm.input_hold(), Some((TurnId(2), root)));
-        assert!(!vm.quit_input_hold(far), "another frame's C-g is not the prompt's");
+        assert_eq!(vm.blocked_prompt(), Some((TurnId(2), root)));
+        assert!(!vm.quit_prompt_wait(far), "another frame's C-g is not the prompt's");
         assert!(vm.take_turn_quits().is_empty());
-        assert!(vm.quit_input_hold(root));
+        assert!(vm.quit_prompt_wait(root));
         assert_eq!(vm.take_turn_quits(), vec![TurnId(2)], "one quit, for the prompt alone");
         assert!(vm.take_turn_quits().is_empty());
         peer_refused(&mut vm, &keys);
@@ -183,8 +183,8 @@ mod blocked_prompt {
         assert_eq!(step_of(end), Err(Some("quit".into())));
         send.send(()).unwrap();
         rescue.join().unwrap();
-        assert_eq!((vm.input_hold(), vm.parked_prompt()), (None, None));
-        assert!(!vm.quit_input_hold(root), "nothing left to quit");
+        assert_eq!((vm.blocked_prompt(), vm.parked_prompt()), (None, None));
+        assert!(!vm.quit_prompt_wait(root), "nothing left to quit");
         assert!(vm.take_turn_quits().is_empty());
         assert_eq!(text(&mut vm, "(list t-after t-other (minibuffer-depth) t-dynamic)"), "(nil nil 0 outer)");
         assert!(signal.busy_owners().is_empty());
@@ -202,7 +202,7 @@ mod blocked_prompt {
         let step = vm.run_command_turn(TurnId(2)).unwrap();
         assert!(matches!(step, CommandStep::Waiting(Wait::Poll { deadline: Some(at), .. }) if at <= Instant::now()),
             "a zero-deadline hand-off: {step:?}");
-        assert_eq!((vm.parked_prompt(), vm.input_hold()), (Some(TurnId(2)), None));
+        assert_eq!((vm.parked_prompt(), vm.blocked_prompt()), (Some(TurnId(2)), None));
         let root = vm.selected_root_id();
         peer_refused(&mut vm, &keys);
         keys.press(CommandEvent::Character(13));
@@ -210,7 +210,7 @@ mod blocked_prompt {
         assert_eq!(step_of(end), Err(None));
         send.send(()).unwrap();
         rescue.join().unwrap();
-        assert!(!vm.quit_input_hold(root), "an ended prompt takes no quit");
+        assert!(!vm.quit_prompt_wait(root), "an ended prompt takes no quit");
         assert!(vm.take_turn_quits().is_empty());
         assert_eq!(text(&mut vm, "t-other"), r#"("q" inside "t-B")"#);
     }
@@ -292,7 +292,7 @@ mod peer_prefix {
         let prompt = vm.run_command_turn(TurnId(2)).unwrap();
         disarm(armed);
         assert!(matches!(prompt, CommandStep::Waiting(Wait::Poll { deadline: Some(_), .. })), "the nap parks the prompt: {prompt:?}");
-        assert_eq!(vm.input_hold(), Some((TurnId(2), home)));
+        assert_eq!(vm.blocked_prompt(), Some((TurnId(2), home)));
         text(&mut vm, "(setq t-log nil)");
         vm.select_root(far).unwrap();
         Scene { vm, keys, signal, prompt, home, far }
@@ -310,7 +310,7 @@ mod peer_prefix {
         assert!(fds.is_empty(), "only the next key wakes it");
         assert!(s.keys.0.lock().unwrap().is_empty(), "the peer took its C-x");
         assert_eq!(s.vm.parked_prefixes().collect::<Vec<_>>(), [(TurnId(3), s.far)], "on its own root");
-        assert_eq!(s.vm.input_hold(), Some((TurnId(2), s.home)), "the prompt keeps its keys");
+        assert_eq!(s.vm.blocked_prompt(), Some((TurnId(2), s.home)), "the prompt keeps its keys");
         assert_eq!(text(&mut s.vm, "(list (reverse t-log) t-suffix (minibuffer-depth))"), "(((read 24) (start)) nil 1)");
         s.vm.set_gc_verify(true);
         text(&mut s.vm, r#"(progn (garbage-collect) (setq t-junk (make-list 4000 (copy-sequence "junk")))
@@ -328,7 +328,7 @@ mod peer_prefix {
     /// prompt reads its own `b RET` at home and ends, and a later prompt is fresh.
     fn prompt_reads_on(s: Scene, suffixed: &str) {
         let Scene { mut vm, keys, signal, prompt, home, far } = s;
-        assert_eq!(vm.input_hold(), Some((TurnId(2), home)));
+        assert_eq!(vm.blocked_prompt(), Some((TurnId(2), home)));
         text(&mut vm, "(setq t-log nil)");
         vm.select_root(far).unwrap();
         assert!(events_turn(&mut vm, &keys, 4, typed("b")), "a lone key runs at once");
@@ -343,7 +343,7 @@ mod peer_prefix {
         assert_eq!(step_of(end), Err(None), "the prompt reads on to its answer");
         assert_eq!(text(&mut vm, "(list t-after t-other (minibuffer-depth) t-suffix)"),
             format!(r#"((1 t "" inside) ("b" inside "t-B") 0 {suffixed})"#), "its own keys in its own minibuffer");
-        assert_eq!((vm.parked_prompt(), vm.input_hold()), (None, None));
+        assert_eq!((vm.parked_prompt(), vm.blocked_prompt()), (None, None));
         assert!(signal.busy_owners().is_empty());
         fresh_prompt_reads(&mut vm, &keys, 5);
     }

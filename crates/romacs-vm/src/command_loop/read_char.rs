@@ -478,11 +478,9 @@ fn filtered<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, at: usize, place: (usize, usi
         vm.reads.act(at).asks_for_input = prompt != Value::NIL || seconds.is_none();
         Ok(((prompt != Value::NIL).then(|| vm.root_frame(&[prompt])), seconds, super::arg(vm, place, 1) != Value::NIL))
     })?;
-    // The prompt owns the keyboard, and keys held for a queued command go to
-    // a read that asks for them alone. A timed read (including sit-for) can
-    // still wait for its timeout. Locally queued and macro input wins.
-    let asks = prompt.is_some();
-    if seconds.is_some() && m.leaf(asks, |vm, asks| (vm.parked_prompt().is_some() || !asks && vm.input_hold().is_some())
+    // The prompt owns the keyboard. A timed read (including sit-for)
+    // can still wait for its timeout. Locally queued and macro input wins.
+    if seconds.is_some() && m.leaf((), |vm, ()| vm.parked_prompt().is_some()
         && !unread_p(vm) && var(vm, Known::ExecutingKbdMacro) == Value::NIL) {
         if let Some(prompt) = prompt { m.leaf(prompt, Vm::drop_frame); }
         *timeout = seconds;

@@ -131,7 +131,7 @@ impl CommandLoop<'_> {
         if !queue(host).is_empty() { return Ok(None); }
         // A C-g typed in a waiting command's buffer, or a claim handed
         // to one, resumes it at the top.
-        host.borrow_mut().prompt_quits(|root| vm.quit_input_hold(root));
+        if vm.parked_prompt().is_some() { host.borrow_mut().prompt_quits(|root| vm.quit_prompt_wait(root)); }
         if vm.turn_wakes_pending() { return Ok(None); }
         if !self.waits.is_empty() && super::TurnWaits::closed_prefixes(vm).next().is_some() { return Ok(None); }
         Ok(self.wait(vm, idle.delay))

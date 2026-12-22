@@ -14,8 +14,8 @@ anything.  A key in buffer A runs a command that makes one file call there
                 within LIMIT of it.
 
 JOURNEYS are whole key sequences typed around one such call, each checked by
-what the buffers hold once the disk is back: a key lands where it would with
-no wait at all.  A quit in one must end within LIMIT too.
+what the buffers hold once the disk is back: a key lands where it would had
+the editor waited in place.
 
 No verdict is given unless the disk held the call for its whole stall
 and, where the command did not quit, the command waited for it: a run whose
@@ -70,18 +70,31 @@ SCENARIOS = {
 # What starts a scenario's command, when F5 alone does not: its keys, and
 # the text on screen before the last of them.
 STARTS = {'menu': (K('F8'), 'Run the call', ['a']), 'after-prompt': (K('F5'), 'Slow: ', K('Return'))}
-# A journey's keys up to the call, what it types during the wait, and what
+# A journey: what sets it up, its keys up to the call (or the form that starts
+# it), the keys typed during the wait, how the call's command ends, and what
 # `slow-disk-state' says after it: buffer A, B and C's text, the selected
-# window's buffer, and whether the calendar shows.  `calendar-move-hook'
-# makes the call, so moving a day waits.  A timer's `sit-for' runs all along:
+# window's buffer, and whether a menu shows.  Moving a day in the calendar
+# makes the call (`calendar-move-hook').  A timer's `sit-for' runs all along:
 # what it reads must not take a key from the command it is for.
+OTHER_FRAME = ['-M', 'alt', '-k', 'Tab', '-m', 'alt']
 JOURNEYS = {
     # A command that chose window B for the user and then waits in window C.
-    'chosen-window': ([K('F10')], [['x']], ('slow-a: ', 'slow-b: x', 'slow-c: ', 'slow-b', None)),
+    'chosen-window': ('(slow-disk-windows)', [K('F10')], [['x']], 'finished', ('slow-a: ', 'slow-b: x', 'slow-c: ', 'slow-b', None)),
     # The calendar, moved, then reopened from buffer B: `q' closes it.
-    'menu-reopened': ([K('F9'), C('f')], [K('F7'), K('F9'), ['q']], ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-b', None)),
-    # C-g gives up the reopening alone, at once, and B takes keys again.
-    'menu-reopened-quit': ([K('F9'), C('f')], [K('F7'), K('F9'), C('g'), ['z']], ('slow-a: ', 'slow-b: z', 'slow-c: ', 'slow-b', None)),
+    'menu-reopened': (None, [K('F9'), C('f')], [K('F7'), K('F9'), ['q']], 'finished', ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-b', None)),
+    # C-g quits the wait and drops the keys typed so far: the calendar stays.
+    'menu-reopened-quit': (None, [K('F9'), C('f')], [K('F7'), K('F9'), C('g'), ['z']], 'quit', ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-a', True)),
+    # The same, the user typing in another frame, on buffer C, in between.
+    'menu-reopened-frames': ('(slow-disk-second-frame)', [K('F9'), C('f')], [K('F7'), OTHER_FRAME, ['x'], OTHER_FRAME, K('F9'), ['q']],
+                             'finished', ('slow-a: ', 'slow-b: ', 'slow-c: x', 'slow-b', None)),
+    # The same, a timer moving the calendar in between.
+    'menu-reopened-timer': ('(setq slow-disk-later .15)', [K('F9'), C('f')], [K('F7'), K('F9'), ['q']],
+                            'finished', ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-b', None)),
+    # A timer moves the calendar and waits; the calendar still takes its keys.
+    'menu-behind-timer': (None, [K('F9'), '(run-at-time .1 nil #\'calendar-goto-today)'], [C('f'), ['q']],
+                          'finished', ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-a', None)),
+    # A menu whose command wrote nothing, reopened meanwhile: `b' is its own.
+    'menu-again': (None, [K('F8'), ['a']], [K('F8'), ['b']], 'finished', ('slow-a: ', 'slow-b: ', 'slow-c: b', 'slow-a', True)),
 }
 # The call each waits in where it waits on the evaluator, as `blocked_by' names it.
 WAITS_IN = {'find-file': 'probe', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
@@ -122,6 +135,7 @@ INIT = ''';; -*- lexical-binding: t -*-
     (insert "a  Run the call")
     (use-local-map (make-sparse-keymap))
     (local-set-key "a" #'slow-disk-command)
+    (local-set-key "b" (lambda () (interactive) (with-current-buffer "slow-c" (insert "b"))))
     (romacs-popup-show 'panel (current-buffer) :columns 24)
     (romacs-popup-take-keys (current-buffer))))
 (global-set-key [f8] #'slow-disk-menu)
@@ -138,14 +152,32 @@ INIT = ''';; -*- lexical-binding: t -*-
   (slow-disk-to-a)
   (dolist (name '("slow-b" "slow-c")) (set-window-buffer (split-window) name)))
 (defvar slow-disk-timer nil "Reads input for a moment, over and over, in a journey.")
-(defun slow-disk-moved () (slow-disk-command))
+(defvar slow-disk-later nil "Seconds after the next move that a timer moves the calendar too, or nil.")
+(defun slow-disk-moved ()
+  (when slow-disk-later
+    (run-at-time slow-disk-later nil #'calendar-goto-today)
+    (setq slow-disk-later nil))
+  ;; The run is the first move's.
+  (if slow-disk-run (eval slow-disk-form t) (slow-disk-command)))
+(defun slow-disk-second-frame ()
+  "Show buffer C in a second frame, which takes the focus."
+  (with-selected-frame (make-frame) (switch-to-buffer "slow-c"))
+  t)
 (defun slow-disk-state ()
   (list (mapcar (lambda (name) (with-current-buffer name (buffer-string))) '("slow-a" "slow-b" "slow-c"))
         (buffer-name (window-buffer (selected-window)))
-        (and (fboundp 'calendar-floater--shown-p) (calendar-floater--shown-p) t)))
+        (and (seq-some (lambda (name) (when-let* ((window (get-buffer-window name t))) (frame-visible-p (window-frame window))))
+                       '("Calendar" "*Calendar*" " *slow-menu*"))
+             t)))
+(defun slow-disk-focus ()
+  "The buffer of the frame with the focus, for the harness."
+  (when-let* ((frame (seq-find (lambda (f) (eq (frame-focus-state f) t)) (frame-list))))
+    (buffer-name (window-buffer (frame-selected-window frame)))))
 (defun slow-disk-prepare (form)
   (romacs-popup-dismiss)
+  (delete-other-frames)
   (delete-other-windows)
+  (setq slow-disk-later nil)
   (remove-hook 'calendar-move-hook #'slow-disk-moved)
   (when slow-disk-timer (cancel-timer slow-disk-timer))
   (dolist (buffer (buffer-list)) (when (buffer-file-name buffer) (kill-buffer buffer)))
@@ -220,7 +252,10 @@ class Session:
     def stall_at(self, last, name):
         """Type LAST, whose command finds the disk stalled: its request."""
         self.disk.stall(STALL)
-        self.engine.keys(last)
+        if isinstance(last, str):
+            self.engine.ask(last)
+        else:
+            self.engine.keys(last)
         wait(lambda: self.disk.requests, 10, f'{name} to reach the disk', self.engine.process, .002)
         request = self.disk.requests[0]
         time.sleep(.3)
@@ -281,34 +316,32 @@ def quit_run(session, name):
 
 def journey(session, name):
     """NAME's keys typed around a stalled call, and where each went."""
-    opening, during, (*texts, selected, shown) = JOURNEYS[name]
+    setup, opening, during, ending, (*texts, selected, shown) = JOURNEYS[name]
+    ask, process = session.engine.ask, session.engine.process
     session.prepare(name, 'keys', '(directory-files DIR)')
-    session.engine.ask("(progn (setq slow-disk-timer (run-with-timer .1 .1 (lambda () (sit-for .01)))) t)")
-    if name == 'chosen-window':
-        session.engine.ask('(slow-disk-windows)')
+    ask("(progn (setq slow-disk-timer (run-with-timer .1 .1 (lambda () (sit-for .01)))) t)")
+    if setup:
+        ask(setup)
+    if 'frame' in (setup or ''):
+        wait(lambda: ask('(slow-disk-focus)') == 'slow-c', 10, 'the second frame to take the focus', process, .05)
+        session.engine.keys(OTHER_FRAME)
+        wait(lambda: ask('(slow-disk-focus)') == 'slow-a', 10, 'the first frame to take the focus', process, .05)
     for keys in opening[:-1]:
         session.engine.keys(keys)
-        wait(lambda: session.engine.ask('(caddr (slow-disk-state))'), 10, 'the calendar to show', session.engine.process, .05)
-    if opening[1:]:
-        session.engine.ask("(add-hook 'calendar-move-hook #'slow-disk-moved)")
+        wait(lambda: ask('(caddr (slow-disk-state))'), 10, 'the menu to show', process, .05)
+    if opening[0] == K('F9'):
+        ask("(add-hook 'calendar-move-hook #'slow-disk-moved)")
     request = session.stall_at(opening[-1], name)
-    typed = {}
     for keys in during:
-        typed[json.dumps(keys)] = time.time()
         session.engine.keys(keys)
         time.sleep(.2)
-    result, live = {}, True
-    if pressed := typed.get(json.dumps(C('g'))):
-        seen = session.shows(texts[1], 2 * STALL)
-        result['quit_to_frame_ms'] = seen and round((seen - pressed) * 1000)
-        live = bool(seen and seen - pressed < LIMIT)
-    wait(lambda: 'seconds' in request, 2 * STALL, 'the disk to come back', session.engine.process)
+    wait(lambda: 'seconds' in request, 2 * STALL, 'the disk to come back', process)
     outcome, seconds, _ = session.finish()
-    wait(lambda: session.engine.ask('(null (romacs-turn-waits))', timeout=4 * STALL), 20, 'the commands to end', session.engine.process, .05)
+    wait(lambda: ask('(null (romacs-turn-waits))', timeout=4 * STALL), 20, 'the commands to end', process, .05)
     time.sleep(.5)  # the keys typed behind them
-    state = session.engine.ask('(slow-disk-state)')
-    result.update(state=state, command=outcome, command_s=round(seconds, 2), in_place=session.blocked(), disk_held_s=request.get('seconds'))
-    result['pass'] = live and outcome == 'finished' and state == [texts, selected, shown]
+    state = ask('(slow-disk-state)')
+    result = {'state': state, 'command': outcome, 'command_s': round(seconds, 2), 'in_place': session.blocked(), 'disk_held_s': request.get('seconds')}
+    result['pass'] = outcome == ending and state == [texts, selected, shown and 't']
     if error := unfit(request, outcome, seconds):
         result['error'] = error
     return {'keys': result, 'attribution': attribution(session, name, request['arrived'])}

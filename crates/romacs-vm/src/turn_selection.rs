@@ -118,11 +118,25 @@ impl Vm {
     pub(crate) fn swap_in_selection(&mut self, own: Option<Selection>, background: bool) -> bool {
         let Some(user) = self.selection_now() else { return true };
         let window = own.map(|own| self.own_window(own, user));
-        if let Some(Some(window)) = window { self.select_quietly(window); }
+        if let Some(Some(window)) = window {
+            self.take_writer_s_point(window);
+            self.select_quietly(window);
+        }
         let window_lost = matches!(window, Some(None));
         let prompt = self.window(self.selected_window_peek()).is_ok_and(|w| w.mini);
         self.owner_turns.swapped = Some(Swapped { user, background, own: self.selected_window_id_peek(), prompt, window_lost });
         !window_lost
+    }
+
+    /// WINDOW's point goes to its buffer's while another turn that writes
+    /// there waits, for selecting it moves the buffer's: the writer goes on
+    /// where it left off, and the turn finds point where a timer that ran
+    /// during GNU's wait would leave it.
+    fn take_writer_s_point(&mut self, window: Value) {
+        let Ok((buffer, marker)) = self.window(window).map(|w| (w.buffer, w.point)) else { return };
+        if !buffer.object_index_if().is_some_and(|index| self.write_held(index)) { return; }
+        let moved = self.buffer_point_position(buffer).and_then(Value::integer).and_then(|at| self.set_marker_object(marker, at, buffer));
+        debug_assert!(moved.is_ok(), "a live window shows a live buffer: {moved:?}");
     }
 
     /// The running turn selects WINDOW without NORECORD: for the user, but
@@ -131,6 +145,11 @@ impl Vm {
         let mini = |window| self.window(window).is_ok_and(|w| w.mini);
         if mini(window) || mini(self.selected_window_peek()) { return; }
         self.mutator.turn_chose = self.window(window).ok().map(|w| w.id);
+    }
+
+    /// The window the running turn began in, while it is in another.
+    pub(crate) fn window_left(&self) -> Option<Selection> {
+        self.mutator.turn_window.filter(|&began| Some(began) != self.selection_now())
     }
 
     /// Whether the turn that BEGAN in another window selected this one for a
@@ -143,10 +162,8 @@ impl Vm {
             && self.live_window_with_id(began).is_some()
     }
 
-    /// The id of the top-level frame AT is on, while its frame lives.
-    pub(crate) fn root_of_selection(&self, at: Selection) -> Option<u64> {
-        let frame = self.frame_of_id(at.frame).ok()?;
-        self.frame(self.top_frame(frame)).ok().map(|root| root.id)
+    pub(crate) fn in_temporary_window(&self) -> bool {
+        self.window_left().is_some_and(|began| self.selected_for_a_while(began))
     }
 
     /// The running turn, which began at HOME, parks (PARKS) or ends: select

@@ -234,6 +234,7 @@ impl Vm {
         std::mem::swap(&mut turn.mutator.quit, &mut self.mutator.quit);
         self.put_turn(id, turn);
         if let Some(deadline) = call_deadline { crate::host::call_deadline::resume(self.mutator.quit.clone(), deadline); }
+        self.turn_claims.set_running(Some(id));
         // It runs in its own window again, the user's selection kept to give
         // back. The window it began in stays the one it may park in
         // (`turn_blocks_at`): a prompt it resumed in is left at its end.
@@ -257,7 +258,6 @@ impl Vm {
             // Restoring an expired call above already marked its quit signal.
             Woke::Claimed(_) | Woke::ClaimDeadline => Vec::new(),
         };
-        self.turn_claims.set_running(Some(id));
         // REENTRY(resume_parked, clean): the parked engine's Values are its turn's registers and suspended record
         let outcome = self.parkable(|vm| threaded::resume_parked(vm, parked, Ok(events)));
         Ok((outer, outcome))
@@ -295,17 +295,22 @@ impl Vm {
     /// Why the running turn may not park now, as its blocks are counted:
     /// `prompt`, a nested minibuffer or one not its own; `selected-window`,
     /// one it chose for the user, even if it is in another for a while by
-    /// now; `window-excursion`, a saved configuration.
+    /// now; `held-claim`, a buffer, feature or file it holds in such a
+    /// window; `window-excursion`, a saved configuration.
     /// Restoring one across another command could undo the windows it made.
     /// The host can keep a single prompt's keys. A window selected for a
     /// while (`with-selected-window`) is the turn's alone: the user waits in
-    /// the one it began in (`swap_out_selection`).
+    /// the one it began in (`swap_out_selection`), its commands never behind
+    /// the turn: a menu opened again would queue for its buffer, and the
+    /// keys meant for it go to the user's.
     pub(crate) fn turn_blocks_at(&self) -> Option<&'static str> {
         let level = self.minibuffer_level();
         if !(level == 1 && self.owns_prompt()) {
             if level > 1 || (level == 1 && self.parked_prompt().is_none()) { return Some("prompt"); }
-            let away = self.mutator.turn_window.filter(|&began| Some(began) != self.selection_now());
-            if away.is_some_and(|began| level != 0 || !self.selected_for_a_while(began)) { return Some("selected-window"); }
+            if let Some(began) = self.window_left() {
+                if level != 0 || !self.selected_for_a_while(began) { return Some("selected-window"); }
+                if self.holds_claims() { return Some("held-claim"); }
+            }
         }
         (self.mutator.window_configs > 0).then_some("window-excursion")
     }

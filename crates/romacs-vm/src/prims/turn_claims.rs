@@ -39,11 +39,12 @@ fn site_counts(cx: &mut crate::prim::Leaf<'_>, counts: Vec<(&'static str, u64)>)
 // here (the stall record's `blocked_by' times them). WHY is what
 // kept the turn from parking (`Vm::turn_blocks_at'): `prompt', a minibuffer
 // being read, `selected-window', a window selected other than the one the
-// turn began in, `window-excursion', `pattern', a regexp only the VM can
-// match, or `case-table', a completion only the buffer's can fold; nil
-// where the wait never parks or runs nested in native code. With TAKE, the
-// running turn's since it last took them, which it takes (a usage log
-// charges them to the command ending).
+// turn began in, `held-claim', something it wrote or loads in one selected
+// for a while, `window-excursion', `pattern', a regexp only the VM can match,
+// or `case-table', a completion only the buffer's can fold; nil where the
+// wait never parks or runs nested in native code. With TAKE, the running
+// turn's since it last took them, which it takes (a usage log charges them
+// to the command ending).
 defsubr! { name = "romacs-turn-blocks", gnu = "romacs:turns", effect = Global,
 fn turn_blocks(cx; optional take: Value) {
     let vm = cx.vm_mut();

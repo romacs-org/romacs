@@ -220,22 +220,28 @@ impl Windows<'_> {
         Ok(Value::NIL)
     }
 
-    /// Only a transfer to the buffer's point needs a claim. Check before
-    /// either window's marker, the use time or the selection changes.
-    fn claim_window_point(&mut self, window: Value, pos: Value) -> std::result::Result<(), Fault> {
+    /// Only a transfer to the buffer's point needs a claim, which the turn
+    /// KEEPS or not. Check before either window's marker, the use time or the
+    /// selection changes.
+    fn claim_window_point(&mut self, window: Value, pos: Value, keeps: bool) -> std::result::Result<(), Fault> {
         let buffer = self.get(window)?.buffer;
         let position = self.vm.scalar_position(pos).map_err(internal)?;
         let text = self.vm.text(buffer).map_err(internal)?;
         let offset = crate::coordinates::CharOffset::clipped(position, text.len_chars());
         if text.byte_of_char(offset).map_err(internal)? != text.point() {
-            self.vm.claim_write(buffer.object_index().map_err(internal)?, "point")?;
+            let index = buffer.object_index().map_err(internal)?;
+            if keeps || self.vm.write_held(index) { self.vm.claim_write(index, "point")?; }
         }
         Ok(())
     }
 
-    pub(super) fn claim_selection(&mut self, window: Value) -> std::result::Result<(), Fault> {
+    /// Selecting WINDOW for a while (NORECORD) queues behind a holder but
+    /// keeps no claim: a turn that waits there finds its point again
+    /// (`swap_in_selection`), and a menu it only chose from can be drawn
+    /// again meanwhile.
+    pub(super) fn claim_selection(&mut self, window: Value, norecord: bool) -> std::result::Result<(), Fault> {
         if window != self.vm.window_root_peek(SELECTED) {
-            self.claim_window_point(window, self.get(window)?.point)?;
+            self.claim_window_point(window, self.get(window)?.point, !norecord)?;
         }
         Ok(())
     }
@@ -243,7 +249,7 @@ impl Windows<'_> {
     pub(crate) fn set_window_point(&mut self, window: Value, pos: Value) -> Out {
         let v = self.live(window)?;
         if v == self.vm.window_root_peek(SELECTED) {
-            self.claim_window_point(v, pos)?;
+            self.claim_window_point(v, pos, true)?;
         }
         let value = self.vm.prim_set_window_point(v, pos).map_err(internal)?;
         self.vm.display_state.version += 1;
@@ -254,7 +260,7 @@ impl Windows<'_> {
     /// its buffer current.
     pub(crate) fn select_window(&mut self, window: Value, norecord: bool) -> std::result::Result<(Value, Value), Fault> {
         let v = self.live(window)?;
-        self.claim_selection(v)?;
+        self.claim_selection(v, norecord)?;
         let v = self.vm.select_window_value(v, !norecord).map_err(internal)?;
         self.vm.display_state.version += 1;
         Ok((v, self.get(v)?.buffer))
