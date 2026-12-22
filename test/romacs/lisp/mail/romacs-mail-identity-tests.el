@@ -246,7 +246,9 @@ a daemon with an empty index that the editor finds by itself."
 (ert-deftest romacs-mail-identity-point-stays-on-its-message ()
   "The numbers in a thread are the same again, its messages others."
   (cl-flet ((mail (n) (list (format "10%d" n) (format "m%d" n) "Plans" "In-Reply-To: <none@example.org>" (format "X-N: %d" n))))
-    (romacs-mail-identity-tests--with (mapcar #'mail '(1 2 3))
+    (romacs-mail-identity-tests--with (list (mail 1))
+      (index (list (mail 2)))           ; One at a time, for the numbers to be in order.
+      (index (list (mail 3)))
       (let ((thread (romacs-mail-identity-tests--open "subject:plans")))
         (goto-char (next-single-property-change (point-min) 'romacs-mail-message))
         (let ((on (gethash "message_id" (get-text-property (point) 'romacs-mail-message)))
