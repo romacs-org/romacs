@@ -693,10 +693,12 @@ fn cancelling_a_finished_future_behind_many_frames_keeps_its_result() {
     let mut vm = vm();
     let dir = tempfile::tempdir().unwrap();
     let after = dir.path().join("after");
+    // As many as the socket holds unread: few on macOS.
+    let frames = if cfg!(target_os = "macos") { 20 } else { 100 };
     // The third job runs once the second's result is sent.
     eval(&mut vm, &format!(r#"(let ((iso (isolate-create)))
         (isolate-await (isolate-spawn 'list :isolate iso))
-        (isolate-spawn '(lambda () (dotimes (_ 100) (isolate-send-text 'parent "x"))) :isolate iso)
+        (isolate-spawn '(lambda () (dotimes (_ {frames}) (isolate-send-text 'parent "x"))) :isolate iso)
         (setq finished (isolate-spawn 'list 'result :isolate iso))
         (isolate-spawn 'write-region "" nil {after:?} :isolate iso) t)"#));
     assert!(settles(|| after.exists()), "the jobs never ran");
