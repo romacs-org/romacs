@@ -12,9 +12,10 @@ use crate::known::Known;
 // Lisp members it calls:
 //   [HOOK, TAIL, RESUME, STATE]
 // TAIL is what is left of the list being walked; in the default value's
-// list after a `t' (STATE `IN_DEFAULT'), RESUME is the rest of the hook's
-// own list to go on with after it. A value that is one function, not a
-// list of them, is TAIL with STATE whole until it is called.
+// list after a `t' (STATE `IN_DEFAULT'), RESUME is that `t' in the hook's
+// own list: GNU reads its cdr only once the default's members have run. A
+// value that is one function, not a list of them, is TAIL with STATE whole
+// until it is called.
 pub(crate) const WIDTH: usize = 4;
 const HOOK: usize = 0;
 const TAIL: usize = 1;
@@ -45,6 +46,7 @@ pub(crate) fn next(cx: &mut Leaf<'_>, w: &mut [Value], args: &[Value]) -> std::r
         let Some((member, rest)) = cx.pair(w[TAIL]) else {
             if w[STATE] == IN_DEFAULT {
                 (w[TAIL], w[RESUME], w[STATE]) = (w[RESUME], Value::NIL, OWN);
+                past(cx, w);
                 continue;
             }
             return Ok(None);
@@ -56,7 +58,7 @@ pub(crate) fn next(cx: &mut Leaf<'_>, w: &mut [Value], args: &[Value]) -> std::r
                 return Err(Fault::VoidVariable(w[HOOK]));
             };
             if member_list(cx, global) {
-                (w[RESUME], w[TAIL], w[STATE]) = (rest, global, IN_DEFAULT);
+                (w[RESUME], w[TAIL], w[STATE]) = (w[TAIL], global, IN_DEFAULT);
                 continue;
             }
             if global != Value::NIL { return Ok(Some(global)); }
