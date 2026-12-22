@@ -323,6 +323,21 @@ fn a_worker_is_signalled_with_its_watch_or_without() {
     }
 }
 
+/// On Linux the pidfd alone names a watched worker: beside a number no
+/// process has (past the kernel's highest, 2^22), the signal still arrives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_watched_worker_is_signalled_through_its_pidfd_and_never_its_number() {
+    use std::os::unix::process::ExitStatusExt;
+    let (mut pool, id, mut child) = sleeping_worker(true);
+    pool.workers.get_mut(&id).unwrap().pid = i32::MAX;
+    let sent = pool.signal(id, libc::SIGTERM);
+    if sent.is_err() { child.kill().unwrap(); }
+    let ended = child.wait().unwrap();
+    assert_eq!(sent, Ok(()));
+    assert_eq!(ended.signal(), Some(libc::SIGTERM));
+}
+
 /// Once its death is published, a wait polls nothing of the worker's,
 /// whether or not its socket reads its end.
 #[test]
