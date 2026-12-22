@@ -44,7 +44,7 @@ fn a_restored_buffer_wakes_the_painter_even_while_it_paints() {
     let painter = report.painter.clone();
     let started = Instant::now();
     // Before the painter waits: it was painting, and must not miss it.
-    report.step("restore", "Restoring buffers 2/2", false, Some((2, 2)));
+    report.step("restore", "Restoring windows 2/2", false, Some((2, 2)));
     assert!(!painter.wait_timeout(Duration::from_secs(10)), "news is no stop");
     assert!(started.elapsed() < Duration::from_secs(1), "the painter slept through the last buffer");
     assert!(!painter.wait_timeout(Duration::from_millis(1)), "looked at once, not again");
@@ -86,12 +86,12 @@ fn repeated_stages_count_and_a_profile_round_trips() {
     let mut taken = Report::new(Profile::default());
     taken.step("init", "Loading your init: org", false, None);
     taken.step("init", "", false, None);
-    taken.step("restore", "Restoring buffers 1/4", false, None);
-    taken.step("restore", "Restoring buffers 2/4", false, None);
-    assert_eq!(taken.label, "Restoring buffers 2/4", "a step that counts has the one line");
+    taken.step("restore", "Restoring windows 1/4", false, None);
+    taken.step("restore", "Restoring windows 2/4", false, None);
+    assert_eq!(taken.label, "Restoring windows 2/4", "a step that counts has the one line");
     taken.phase("user-init");
     assert_eq!(taken.seen.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["init", "init#2", "restore", "restore#2", "user-init"]);
-    assert_eq!((taken.steps.len(), taken.label.as_str()), (0, "Finishing startup"));
+    assert_eq!((taken.steps.len(), taken.label.as_str()), (0, "Finishing your init"));
     let dir = std::env::temp_dir().join(format!("romacs-loading-{}", std::process::id()));
     let path = dir.join("launch-profile.json");
     let written = profile(&[("world-open", 0.25), ("first-frame", 1.5)]);
@@ -107,6 +107,14 @@ fn loading_steps() -> [Step; 2] {
     ]
 }
 
+/// The pixels of each part of FRAME's bar.
+fn bar(frame: &romacs_layout_input::FrameSnapshot) -> Vec<i64> {
+    frame.windows[0].snapshot.stretches.iter().filter(|stretch| stretch.rule == Some(romacs_layout_input::RuleStyle::Accent)).map(|stretch| {
+        let StretchWidth::Width { width, .. } = stretch.width else { panic!("a line as wide as its columns") };
+        width
+    }).collect()
+}
+
 #[test]
 fn the_screen_says_what_startup_does_over_its_bar() {
     let face = face();
@@ -114,8 +122,12 @@ fn the_screen_says_what_startup_does_over_its_bar() {
     let (frame, _) = snapshot(&look(None), (800, 600), (20, 10), &Shown { reduced: false, scale: 1.0, label: "Loading your init: org", filled: 0.5, steps: &steps, error: None });
     let text = &frame.windows[0].snapshot.text.utf8;
     assert!(text.contains("Loading your init: org"));
-    let width = BAR as usize;
-    assert_eq!((text.matches('━').count(), text.matches('─').count()), (width / 2, width - width / 2), "one bar");
+    // One solid line, its fill and its track as thick.
+    assert_eq!(bar(&frame), [i64::from(BAR / 2) * 10; 2], "one bar");
+    let ends = [0.0, 1.0].map(|filled| {
+        bar(&snapshot(&look(None), (800, 600), (20, 10), &Shown { reduced: false, scale: 1.0, label: "x", filled, steps: &[], error: None }).0)
+    });
+    assert_eq!(ends, [[i64::from(BAR) * 10], [i64::from(BAR) * 10]], "an empty one is all track, a full one has none");
     assert!(text.contains("✗ Agents") && text.contains("✗ Restoring buffers"));
     let cell = romacs_layout::LayoutEngine::new().unwrap().frame_metrics(&face).unwrap();
     let long = format!("{}\n{}", "e".repeat(600), "f".repeat(20));
@@ -245,7 +257,7 @@ const LIGHT: &str = "#eff1f5 #4c4f69 #1e66f5 #4c4f69";
 fn a_restart_s_screen_is_in_the_colours_it_was_given() {
     let steps = [Step { stage: "init".into(), label: "Your init".into() }];
     let drawn = |colours, reduced| {
-        let shown = Shown { reduced, scale: 1.0, label: "Restoring buffers 6/12", filled: 0.5, steps: &steps, error: None };
+        let shown = Shown { reduced, scale: 1.0, label: "Restoring windows 6/12", filled: 0.5, steps: &steps, error: None };
         let (screen, logo) = snapshot(&look(colours), (1280, 900), (20, 10), &shown);
         let TextAnimationKind::LaunchLogo { colours } = logo.unwrap().kind else { panic!("no logo") };
         (screen.windows[0].snapshot.faces.clone(), colours)
@@ -280,8 +292,9 @@ fn every_row_is_in_the_middle_to_the_pixel() {
         let shown = Shown { reduced: false, scale: 1.0, label: "Starting Lisp", filled: 0.5, steps: &steps, error: None };
         let (screen, logo) = snapshot(&look(None), (width, 900), (20, 10), &shown);
         let (window, cols) = (&screen.windows[0].snapshot, i64::from(logo.expect("the logo").cols));
-        let rows = window.text.utf8.lines().rev().take(3).map(|row| i64::try_from(row.trim_start().chars().count()).unwrap()).collect::<Vec<_>>();
-        let starts = window.stretches.iter().rev().map(|stretch| stretch.width).collect::<Vec<_>>();
+        let mut rows = window.text.utf8.lines().rev().take(3).map(|row| i64::try_from(row.trim_start().chars().count()).unwrap()).collect::<Vec<_>>();
+        rows[1] = bar(&screen).iter().sum::<i64>() / 10;
+        let starts = window.stretches.iter().rev().filter(|stretch| stretch.rule.is_none()).map(|stretch| stretch.width).collect::<Vec<_>>();
         assert_eq!(rows[1], i64::from(BAR), "the bar");
         assert_eq!(starts, rows.iter().map(|row| StretchWidth::AlignTo((cols - row) * 10 / 2)).collect::<Vec<_>>(), "{width}");
         assert!(window.stretches.iter().all(|stretch| window.text.utf8.as_bytes()[stretch.byte] == b' '));
@@ -297,7 +310,7 @@ fn a_restart_s_bar_follows_its_buffers_and_never_runs_back() {
     let mut last = report.now().filled;
     assert_eq!(last.to_bits(), (CAP / 2.0).to_bits(), "startup's half");
     for done in 0..=12 {
-        report.step("restore", &format!("Restoring buffers {done}/12"), false, Some((done, 12)));
+        report.step("restore", &format!("Restoring windows {done}/12"), false, Some((done, 12)));
         let filled = report.now().filled;
         let due = CAP / 2.0 + f64::from(done) / 12.0 * (1.0 - CAP / 2.0);
         assert!(filled >= last && (filled - due).abs() < 1e-9, "{done}/12: {last} to {filled}, not {due}");
@@ -305,7 +318,7 @@ fn a_restart_s_bar_follows_its_buffers_and_never_runs_back() {
     }
     // The unseen buffers' count, which has no words: the bar stays full.
     report.step("restore", "", false, Some((3, 12)));
-    assert_eq!((report.now().filled.to_bits(), report.now().label.as_str()), (1.0_f64.to_bits(), "Restoring buffers 12/12"));
+    assert_eq!((report.now().filled.to_bits(), report.now().label.as_str()), (1.0_f64.to_bits(), "Restoring windows 12/12"));
     assert!(report.now().filled >= last, "never back");
     // A cold start's bar is its profile's alone.
     let mut cold = begun(None);

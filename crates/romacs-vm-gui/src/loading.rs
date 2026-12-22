@@ -132,7 +132,7 @@ fn report() -> std::sync::MutexGuard<'static, Option<Report>> {
 
 impl Report {
     fn new(expected: Profile) -> Self {
-        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Opening the world".to_owned(), steps: vec![], restored: None, painter: Wake::default(), failed: None }
+        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Opening the image".to_owned(), steps: vec![], restored: None, painter: Wake::default(), failed: None }
     }
 
     /// STAGE reached, now at LABEL (empty: the words stay); one that FAILED
@@ -214,10 +214,10 @@ pub fn fail(error: &str, first: Option<&str>) {
 /// in the user's words; None keeps the words.
 fn after(phase: &str) -> Option<&'static str> {
     Some(match phase {
-        "world-open" => "Restoring the world",
+        "world-open" => "Loading the image",
         "world-restored" | "world-none" => "Starting Lisp",
         "session-lisp" => "Loading your init",
-        "user-init" => "Finishing startup",
+        "user-init" => "Finishing your init",
         "finish-loadup" => "Starting the session",
         "server" => "Opening windows",
         _ => return None,

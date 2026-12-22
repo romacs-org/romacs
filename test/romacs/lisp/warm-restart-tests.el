@@ -1351,16 +1351,18 @@ and wait for it to end."
 ;; The path filled the warning, a semicolon ended the toast's line, and
 ;; "incomplete" was said of a session that was not restored at all.
 (ert-deftest warm-restart-says-what-came-back-and-what-to-do ()
-  (let* ((image (make-temp-file "wr-announce-")) (kept " Your saved session is kept (M-x warm-restart-report)."))
+  (let* ((image (make-temp-file "wr-announce-")) (kept "\nYour saved session is kept: M-x warm-restart-report"))
     (pcase-dolist (`(,report ,how ,text)
                    `(((:buffers 12 :records 12 :seconds 0.5) message "Session restored: 12 buffers")
                      ((:buffers 1 :records 1) message "Session restored: 1 buffer")
                      ((:buffers 12 :records 12 :lost ((:buffer "a") (:buffer "b") (:buffer "c")))
-                      message "Session restored: 12 buffers\n3 left out: M-x warm-restart-report")
+                      message "Session restored: 12 buffers\n3 not restored: M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ,(make-list 12 '(:buffer "a")))
+                      message "Session restored: 12 buffers\n12 not restored M-x warm-restart-report")
                      ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
                       message "Session restored: 2 buffers\nUnsaved text not carried: a\n1 problem: M-x warm-restart-report")
                      ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
-                     ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image. (M-x warm-restart-report).")
+                     ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image.\nSee M-x warm-restart-report")
                      ((:error "Quit" :buffers 3) warning ,(concat "Session restored in part: Quit." kept))
                      ((:buffers 2 :records 2 :problems ((:text t) (:text t))) warning ,(concat "Session restored in part: 2 problems." kept))
                      ((:buffers 1 :records 2) warning ,(concat "Session restored in part: not every buffer is back." kept))))
@@ -1371,7 +1373,10 @@ and wait for it to end."
         (should (equal said (list (list how text))))
         ;; A toast shows two rows, this wide at its default width.
         (when (eq how 'message)
-          (should (<= (apply #'max (mapcar #'string-width (seq-take (split-string text "\n") 2))) 39)))))
+          (should (<= (apply #'max (mapcar #'string-width (seq-take (split-string text "\n") 2))) 39)))
+        ;; The command looks like one, wherever it is said.
+        (when-let* ((at (string-search "M-x warm" text)))
+          (should (eq (get-text-property at 'face (cadar said)) 'help-key-binding)))))
     (delete-file image)))
 
 (ert-deftest warm-restart-a-stopped-restore-says-how-far-it-came ()
@@ -1379,8 +1384,8 @@ and wait for it to end."
     (cl-letf (((symbol-function 'display-warning) (lambda (_type text &rest _) (push text said))))
       (dolist (done '(0 1))
         (warm-restart--stopped (romacs-checkpoint--image "/nonexistent/x.image") (float-time) '(a b) done '(quit))))
-    (should (equal said '("Session restored in part: stopped after 1 of 2 buffers: Quit. (M-x warm-restart-report)."
-                          "Session not restored: stopped after 0 of 2 buffers: Quit. (M-x warm-restart-report).")))))
+    (should (equal said '("Session restored in part: stopped after 1 of 2 buffers: Quit.\nSee M-x warm-restart-report"
+                          "Session not restored: stopped after 0 of 2 buffers: Quit.\nSee M-x warm-restart-report")))))
 
 (ert-deftest warm-restart-a-register-in-a-left-out-shell-file-goes-by-its-file ()
   ;; A shell's file buffer the image leaves out: its register names the

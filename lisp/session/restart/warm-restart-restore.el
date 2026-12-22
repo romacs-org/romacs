@@ -256,7 +256,7 @@ until the layout, which the launch screen waits for, then every buffer's."
         (pcase-let* ((`(,form . ,blobs) (warm-restart--locally (warm-restart--read (warm-restart--claim image))))
                      (records (warm-restart--prepare form))
                      (`(,shown . ,unseen) (warm-restart--split form records)))
-          (romacs-startup-progress 'restore (if shown (format "Restoring buffers 0/%d" (length shown)) "Restoring windows")
+          (romacs-startup-progress 'restore (if shown (format "Restoring windows 0/%d" (length shown)) "Restoring windows")
                                    (list :status 'running :done 0 :of (length shown) :seconds 0))
           ;; Every part first: a reader that changes a mode's code does
           ;; so before a restored buffer takes the mode.
@@ -310,7 +310,7 @@ stand when one no window shows is back: its words stay."
     (let* ((begun (float-time))
            (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
       (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
-      (romacs-startup-progress 'restore (unless defer (format "Restoring buffers %d/%d" (1+ done) of))
+      (romacs-startup-progress 'restore (unless defer (format "Restoring windows %d/%d" (1+ done) of))
                                (list :status 'running :done (1+ done) :of of
                                      :name (plist-get record :name) :seconds (- (float-time) start)))
       (funcall next (1+ done) problems))))
@@ -400,17 +400,20 @@ Either way it names each buffer whose unsaved text the image left out."
          ;; One of them: a toast's row has 39 columns.  Buffers are left out
          ;; of most restarts; a problem is news.
          (news (cond ((> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems))
-                     ((> lost 0) (format "%d left out" lost))))
+                     ((> lost 0) (format "%d not restored" lost))))
+         (report-key (substitute-command-keys "\\[warm-restart-report]"))
          (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0)))
     (if (warm-restart--keep-p report)
         (display-warning 'warm-restart
-                         (format "Session %s: %s. %s(M-x warm-restart-report).%s"
+                         (format "Session %s: %s.\n%s%s%s"
                                  (if (and error (= buffers 0)) "not restored" "restored in part")
                                  (string-remove-suffix "." (or error news "not every buffer is back"))
-                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept " "") unsaved))
+                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ") report-key unsaved))
       ;; Unsaved text first: a toast shows two rows.
       (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
-               unsaved (if news (format "\n%s: M-x warm-restart-report" news) "")))))
+               unsaved
+               ;; From ten not restored on, the colon does not fit the row.
+               (if news (concat "\n" (propertize (concat news (if (length< news 15) ": " " ")) 'face 'shadow) report-key) "")))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did

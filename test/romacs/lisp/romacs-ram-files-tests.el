@@ -80,7 +80,7 @@ whose true name is outside /dev/shm."
       (warm-restart--announce
        (list :buffers 2 :records 3 :seconds 0.1 :file "/tmp/x.image"
              :lost (list (list :buffer "entry.txt" :reason "a memory-only file, kept off the disk" :unsaved t)))))
-    (should (string-match-p "restored in part.*\nunsaved text not carried: entry\\.txt" shown))))
+    (should (string-match-p "restored in part.*\n.*\nunsaved text not carried: entry\\.txt" shown))))
 
 (ert-deftest romacs-ram-files-tests-an-image-leaves-out-unsaved-ram-text-and-says-so ()
   (romacs-ram-files-tests--isolated

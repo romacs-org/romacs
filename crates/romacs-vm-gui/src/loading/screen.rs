@@ -6,7 +6,7 @@ use romacs_display_protocol::px;
 use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
 use romacs_layout_input::{
     BandStretches, CursorKinds, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
-    FrameChrome, FrameSnapshot, Hscroll, LineWrap, NoFont, PlacedWindowSnapshot, Stretch, StretchWidth, TextSlice,
+    FrameChrome, FrameSnapshot, Hscroll, LineWrap, NoFont, PlacedWindowSnapshot, RuleStyle, Stretch, StretchWidth, TextSlice,
     UnderlineRules, WindowChrome, WindowSnapshot,
 };
 use std::sync::Arc;
@@ -118,6 +118,15 @@ impl Screen {
         self.text.push(' ');
     }
 
+    /// A solid line of COLUMNS in COLOUR, two pixels thick.
+    fn rule(&mut self, columns: usize, colour: [u8; 3]) {
+        if columns == 0 { return; }
+        let (start, width) = (self.text.len(), i64::try_from(columns).unwrap_or(0) * i64::from(self.char_width));
+        self.stretches.push(Stretch { byte: start, width: StretchWidth::Width { width, zero_ok: false }, tree: None, rule: Some(RuleStyle::Accent) });
+        self.text.push(' ');
+        self.highlight(start, colour);
+    }
+
     fn progress(&mut self, label: &str, filled: f64, steps: &[&Step], look: &Look) {
         self.centre(label.chars().count());
         self.text.push_str(label);
@@ -129,12 +138,8 @@ impl Screen {
         let accent = romacs_logo::mark_paths().first().map_or(face.foreground, |(colour, _)| look.ink(*colour));
         let dim = between(face.foreground, face.background);
         let failure = failure(face);
-        let start = self.text.len();
-        self.text.extend(std::iter::repeat_n('━', full));
-        self.highlight(start, accent);
-        let rest = self.text.len();
-        self.text.extend(std::iter::repeat_n('─', bar as usize - full));
-        self.highlight(rest, dim);
+        self.rule(full, accent);
+        self.rule(bar as usize - full, dim);
         for step in steps {
             let line = format!("✗ {}", step.label);
             self.text.push('\n');

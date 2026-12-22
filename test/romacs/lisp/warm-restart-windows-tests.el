@@ -77,7 +77,7 @@ Dired buffer and a view whose handler takes a window; all of them gone."
         (setq warm-restart-windows-awaited t)
         (warm-restart-restore-image image t)
         (warm-restart-windows-tests--restored))
-      (should (equal (reverse before) '(("Restoring buffers 0/2" 0 2) ("Restoring buffers 1/2" 1 2) ("Restoring buffers 2/2" 2 2))))
+      (should (equal (reverse before) '(("Restoring windows 0/2" 0 2) ("Restoring windows 1/2" 1 2) ("Restoring windows 2/2" 2 2))))
       ;; The rest count on, out of all, and leave the screen's words alone.
       (let ((all (plist-get warm-restart-last-report :records)))
         (should (equal (reverse after) (cl-loop for done from 3 to all collect (list nil done all))))
