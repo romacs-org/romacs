@@ -1,0 +1,164 @@
+;;; romacs-lint-live-tests.el --- Elisp checked as it is written -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+(require 'ert)
+(require 'cl-lib)
+(require 'isolate)
+(require 'romacs-lint-live)
+(require 'romacs-lint-snippet)
+
+;;;; A worker that answers when told
+
+(defvar romacs-lint-live-tests--job nil
+  "The job the check spawned, (FUNCTION . ARGS), or its callback once known.")
+
+(defun romacs-lint-live-tests--answer ()
+  "Answer the check's jobs until it asks for no more."
+  (while-let ((job romacs-lint-live-tests--job))
+    (setq romacs-lint-live-tests--job nil)
+    (funcall (cdr job) (car job))))
+
+(defmacro romacs-lint-live-tests--here (&rest body)
+  "Run BODY with lint jobs run in this VM, when `--answer' is called."
+  (declare (indent 0))
+  `(let ((flymake-start-on-flymake-mode nil) (flymake-no-changes-timeout nil)
+         (inhibit-message t) (romacs-lint-live-tests--job nil))
+     (cl-letf (((symbol-function 'isolate-spawn)
+                (lambda (function path text &rest _)
+                  (let ((text (copy-sequence text))) (lambda () (funcall function path text)))))
+               ((symbol-function 'isolate-on-done)
+                (lambda (job callback) (setq romacs-lint-live-tests--job (cons job callback))))
+               ((symbol-function 'isolate-await) #'funcall))
+       (with-temp-buffer ,@body))))
+
+(defun romacs-lint-live-tests--start (text)
+  "Fill this buffer with Elisp TEXT and ask for its check."
+  (insert text)
+  (emacs-lisp-mode)
+  (flymake-mode 1)
+  (flymake-start))
+
+(defun romacs-lint-live-tests--marks ()
+  "The problems marked in this buffer, each (TYPE LINE TEXT), in order."
+  (mapcar (lambda (d) (list (flymake-diagnostic-type d)
+                            (line-number-at-pos (flymake-diagnostic-beg d))
+                            (buffer-substring-no-properties (flymake-diagnostic-beg d) (flymake-diagnostic-end d))))
+          (sort (flymake-diagnostics) :key #'flymake-diagnostic-beg)))
+
+(ert-deftest romacs-lint-live-asks-a-worker ()
+  "A worker VM marks a wrong call where it is, in text none trusts."
+  (with-temp-buffer
+    (let ((flymake-start-on-flymake-mode nil) (flymake-no-changes-timeout nil)
+          (trusted-content nil) (inhibit-message t))
+      (romacs-lint-live-tests--start "(defun live-a (x)\n  \"Doc.\"\n  (car x x))\n")
+      (should-not (trusted-content-p))
+      (with-timeout (30 (ert-fail "The check did not end"))
+        (while (romacs-lint-live--check-text romacs-lint-live--check) (isolate-poll) (sleep-for 0.01)))
+      (should (equal '((:error 3 "car")) (romacs-lint-live-tests--marks))))))
+
+(ert-deftest romacs-lint-live-unmarks-what-is-mended ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car x x)\n(cdr)\n")
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 1 "car") (:error 2 "cdr")) (romacs-lint-live-tests--marks)))
+    (goto-char (point-min)) (search-forward "x x)") (replace-match "x)")
+    (flymake-start)
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 2 "cdr")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-runs-nothing ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start
+     "(eval-when-compile (error \"Ran\"))\n(defmacro live-m () (error \"Ran\"))\n(live-m)\n(car)\n")
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 4 "car")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-follows-text-typed-meanwhile ()
+  "A result for an earlier text marks what has not changed since."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n(cdr 1 2)\n(cdr 3 4)\n")
+    ;; Typed while the worker reads: a call mended, and a line above it.
+    (goto-char (point-min)) (search-forward "(cdr 1 2)") (replace-match ";; é\n(cdr 1)")
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 1 "car") (:error 4 "cdr")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-checks-again-after-a-late-request ()
+  "A request made while a worker reads is answered from the newest text."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n")
+    (goto-char (point-max)) (insert "(cdr 1 2)\n")
+    (flymake-start)
+    (should (romacs-lint-live--check-again romacs-lint-live--check))
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 1 "car") (:error 2 "cdr")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-sees-past-narrowing ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n(cdr 1 2)\n")
+    (narrow-to-region 11 20)
+    (flymake-start)
+    (romacs-lint-live-tests--answer)
+    (widen)
+    (should (equal '((:error 1 "car") (:error 2 "cdr")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-ends-with-the-mode ()
+  "A result that arrives after the buffer changed mode or died marks nothing."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n")
+    (text-mode)
+    (flymake-mode 1)
+    (romacs-lint-live-tests--answer)
+    (should-not (cl-some (lambda (o) (overlay-get o 'flymake-diagnostic)) (overlays-in 1 (point-max))))
+    (romacs-lint-live-tests--start "")
+    (kill-buffer)
+    (romacs-lint-live-tests--answer)))
+
+(ert-deftest romacs-lint-live-says-when-it-stops ()
+  "A worker that fails is reported, not taken for a clean file."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n")
+    (let (said)
+      (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (apply #'format-message args) said)))
+                ((symbol-function 'isolate-await) (lambda (&rest _) (error "Worker lost"))))
+        (romacs-lint-live-tests--answer))
+      (should (cl-find-if (lambda (text) (string-match-p "Elisp checks stopped.*Worker lost" text)) said))
+      (should (memq 'romacs-lint-live-flymake (flymake-disabled-backends))))))
+
+(ert-deftest romacs-lint-live-judges-by-this-session ()
+  "What depends on what is loaded is marked only if it is so here."
+  (cl-letf (((symbol-function 'live-two) (lambda (_a _b)))
+            ((symbol-function 'live-macro) (cons 'macro #'ignore)))
+    (cl-flet ((true-p (loaded rule symbol &rest more)
+                (intern symbol)
+                (and (romacs-lint-live--true-p (append (list :rule rule :level "error" :symbol symbol) more) loaded) t)))
+      (should-not (true-p nil "undefined" "live-no-such"))
+      (should (true-p t "undefined" "live-no-such"))
+      (should-not (true-p t "undefined" "live-two"))
+      ;; The worker had another definition of it.
+      (should-not (true-p t "arity" "live-two" :argc 2))
+      (should (true-p t "arity" "live-two" :argc 1))
+      ;; The draft's own definition is what counts.
+      (should (true-p t "arity" "live-two"))
+      (should-not (true-p t "arity" "car" :argc 2 :unknown '(live-macro)))
+      (should-not (true-p t "arity" "car" :argc 2 :unknown '(live-no-such)))
+      (should (true-p t "arity" "car" :argc 2 :unknown '(live-two)))
+      (should-not (romacs-lint-live--true-p '(:rule "arity" :level "hint" :symbol "car") t)))))
+
+(ert-deftest romacs-lint-live-moves-ranges ()
+  (dolist (case '(("abc def" "abc def" (5 8) (5 8))
+                  ;; A name something was typed right before may be another now.
+                  ("abc def" "abc  def" (5 8) nil)
+                  ("a (b)" "a  (b)" (4 5) (5 6))
+                  ("abc def" "abc  def" (1 4) (1 4))
+                  ("abc def" "abcd def" (1 4) nil)
+                  ("abc def" "abc xdef" (5 8) nil)
+                  ("abc def" "abc" (5 8) nil)
+                  ("abc def" "" (1 4) nil)
+                  ("aa aa aa" "aa aa" (7 9) nil)
+                  ("(a)\n(b)\n(c)" "(b)\n(c)" (10 11) (6 7))))
+    (pcase-let ((`(,old ,new ,range ,moved) case))
+      (should (equal moved (apply (romacs-lint-live--mover old new) range))))))
+
+(provide 'romacs-lint-live-tests)
+;;; romacs-lint-live-tests.el ends here

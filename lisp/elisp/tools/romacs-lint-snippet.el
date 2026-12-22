@@ -68,7 +68,8 @@ be no call.")
                   ((consp arity))
                   ((not (romacs-call-takes-p arity argc))))
         (funcall emit "arity" "error" name
-                 (romacs-lint-snippet--arity-message name argc arity local)))
+                 (romacs-lint-snippet--arity-message name argc arity local)
+                 (unless local argc)))
       (unless (gethash name targets)
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
@@ -225,23 +226,25 @@ LIVE maps the session's signatures, or is nil."
 (defun romacs-lint-snippet--file (file own targets live declared places)
   "What is wrong in FILE, a source read, in order, each (PLACE . FINDING).
 OWN, TARGETS, LIVE and DECLARED are as `romacs-lint-snippet--form' takes them.
-PLACE is (BEG END . UNKNOWN) of the form at fault, as the table PLACES and
-`romacs-lint-snippet--site' have it, or nil."
+PLACE is a plist of what `romacs-lint-places' adds, from the table PLACES
+and `romacs-lint-snippet--site', or nil."
   (pcase-let ((`(,path ,line ,problem ,forms ,start ,level) file) (items nil))
-    (cl-flet ((emit (rule level name message)
+    (cl-flet ((emit (rule level name message &optional argc)
                 (when (and path (equal rule "variable-as-function"))
                   (setq level "warning"
                         message "Variable bound in worker. Check for a separate function in dependencies."))
                 (push (cons (pcase-let* ((`(,form . ,unknown) romacs-lint-snippet--site)
                                          (`(,beg . ,end) (gethash form places)))
-                              (and beg (cons beg (cons end unknown))))
+                              (and beg (append (list :beg beg :end end)
+                                               (and unknown (list :unknown unknown))
+                                               (and argc (list :argc argc)))))
                             (append (list :rule rule :level level :line line
                                           :symbol (symbol-name name) :message message)
                                     (and path (list :file path))))
                       items)))
       (when problem
         (emit "read" level 'read problem)
-        (when start (setcar (car items) (list start (1+ start)))))
+        (when start (setcar (car items) (list :beg start :end (1+ start)))))
       (dolist (entry forms)
         (setq line (car entry))
         (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit))
@@ -256,7 +259,7 @@ PLACE is (BEG END . UNKNOWN) of the form at fault, as the table PLACES and
     (with-temp-buffer
       (insert text)
       (pcase-dolist (`(,place . ,finding) items)
-        (when place (plist-put finding :line (line-number-at-pos (car place)))))))
+        (when place (plist-put finding :line (line-number-at-pos (plist-get place :beg)))))))
   items)
 
 (defun romacs-lint-snippet--check (sources context observations)
@@ -307,10 +310,11 @@ A list of plists as in `romacs-lint-sources', each occurrence apart.  A
 finding about a call has :beg and :end, the positions of the function's
 name in a buffer holding TEXT from 1; one about a form that does not read
 has those of its first character.  :unknown lists the functions around it
-this machine does not know: if one is a macro, the finding may be wrong."
+this machine does not know: if one is a macro, the finding may be wrong.
+:argc is the number of arguments an \"arity\" finding holds against this
+machine's definition, not the draft's or a library's."
   (cl-loop for (place . finding) in (cdr (romacs-lint-snippet--check (list (cons path text)) nil nil))
-           collect (append finding
-                           (pcase place (`(,beg ,end . ,unknown) (list :beg beg :end end :unknown unknown))))))
+           collect (append finding place)))
 
 (defun romacs-lint-code (code)
   "Check direct calls in Lisp CODE without running it.
