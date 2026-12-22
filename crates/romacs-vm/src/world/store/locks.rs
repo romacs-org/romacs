@@ -6,7 +6,7 @@
 //! deletes a world only while it holds both alone, making the one that is
 //! missing, and deletes the two last. So a start either holds a world no
 //! prune can take, or finds the lock taken or its file gone.
-use super::{BUILD_TIMEOUT, Json, World, host, json};
+use super::{BUILD_TIMEOUT, DELETING, Json, World, host, json};
 use std::fs::File;
 use std::path::Path;
 use std::time::Duration;
@@ -71,14 +71,16 @@ impl World {
         lock_within(PATIENCE, &self.file(".lock"), host::Flock::TryExclusive)
     }
 
-    /// Wait for the builder holding the lock to end: whether it did.
-    pub(super) fn wait_unlocked(&self) -> bool {
+    /// Wait for the builder holding the lock to end; why it is not waited
+    /// for, otherwise. A prune may have taken the lock since it ended.
+    pub(super) fn wait_unlocked(&self) -> Result<(), &'static str> {
         let deadline = host::monotonic() + BUILD_TIMEOUT;
         loop {
             match self.try_lock() {
-                Ok(Some(_)) => return true,
+                Ok(Some(_)) => return Ok(()),
+                Ok(None) if self.being_deleted() => return Err(DELETING),
                 Ok(None) if host::monotonic() < deadline => std::thread::sleep(Duration::from_millis(50)),
-                _ => return false,
+                _ => return Err("another builder still runs"),
             }
         }
     }
@@ -95,9 +97,24 @@ impl World {
         Ok(held)
     }
 
-    /// Whether a process deletes this world now, slowly enough to be seen.
+    /// Whether a process deletes this world now: it holds `KEY.use` alone for
+    /// PATIENCE, longer than a look at it takes. At once when none holds it.
     pub(super) fn being_deleted(&self) -> bool {
-        matches!(self.hold_use(), Ok(None))
+        let deadline = host::monotonic() + PATIENCE;
+        while self.use_taken() {
+            if host::monotonic() >= deadline { return true }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+
+    /// Whether a process holds `KEY.use` alone now. To ask is no use of the
+    /// world: the file is neither made nor stamped.
+    fn use_taken(&self) -> bool {
+        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+        host::open_store_file(self.file(".use"), host::StoreOpen::Write { create: false, truncate: false })
+            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+            .and_then(|file| host::lock(&file, host::Flock::TryShared)).is_ok_and(|free| !free)
     }
 
     /// The world held once it was found usable, IMAGE and MANIFEST open. The
@@ -106,7 +123,7 @@ impl World {
     /// between its opening and its lock.
     pub(super) fn hold(&self, (image, manifest): (File, Json)) -> Result<Opened, Json> {
         let held = match self.hold_use() {
-            Ok(None) => return Err(json!({"deleting": "another process deletes this world"})),
+            Ok(None) => return Err(json!({"deleting": DELETING})),
             Ok(held) => held,
             Err(_) => None,
         };
@@ -124,8 +141,9 @@ pub(super) fn pause_for_test(_: &str) {}
 
 /// When the environment has PLACE=DIR, signal the test driver in `DIR/paused`
 /// and wait for `DIR/resume`: between opening and locking a world's file
-/// (`ROMACS_WORLD_TEST_PAUSE_LOCK`), or between the two locks of a world to
-/// delete (`ROMACS_WORLD_TEST_PAUSE_DELETE`).
+/// (`ROMACS_WORLD_TEST_PAUSE_LOCK`), between the two locks of a world to delete
+/// (`ROMACS_WORLD_TEST_PAUSE_DELETE`), or once both are held
+/// (`ROMACS_WORLD_TEST_PAUSE_DELETING`).
 #[cfg(feature = "test-hooks")]
 pub(super) fn pause_for_test(place: &str) {
     let Some(dir) = host::getenv(place).map(std::path::PathBuf::from) else { return };

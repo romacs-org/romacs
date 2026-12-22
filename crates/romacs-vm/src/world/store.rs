@@ -71,6 +71,8 @@ const LOCK_ENV: &str = "ROMACS_WORLD_LOCK_FD";
 /// How long a launch waits for a builder before it boots from source and
 /// counts the build as failed.
 const BUILD_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(10);
+/// Why a launch waits for no builder: a prune holds the world's locks.
+const DELETING: &str = "another process deletes this world";
 /// A file's identity, as a publication changes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileIdentity { device: u64, inode: u64, modified: (i64, i64) }
@@ -556,13 +558,13 @@ impl World {
             match self.try_lock() {
                 Ok(Some(lock)) => break lock,
                 // Its lock is a prune's, not a builder's.
-                Ok(None) if self.being_deleted() => return Err(json!({"world": reason, "builder": "another process deletes this world"})),
+                Ok(None) if self.being_deleted() => return Err(json!({"world": reason, "builder": DELETING})),
                 Ok(None) if wait => {
                     // Another launch's builder runs: wait for it, then look
                     // at what it left.
                     announce();
-                    if !self.wait_unlocked() {
-                        return Err(json!({"world": reason, "builder": "another builder still runs"}));
+                    if let Err(why) = self.wait_unlocked() {
+                        return Err(json!({"world": reason, "builder": why}));
                     }
                     match self.usable() {
                         Ok(usable) => return Ok(usable),

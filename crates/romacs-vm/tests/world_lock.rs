@@ -19,8 +19,11 @@ static ALLOCATOR: Arena = Arena;
 
 const ROLE: &str = "ROMACS_WORLD_LOCK_TEST";
 const STORE: &str = "ROMACS_WORLD_LOCK_TEST_STORE";
+/// Set in a builder: the file whose appearance lets it end.
+const BUILD_UNTIL: &str = "ROMACS_WORLD_LOCK_TEST_BUILD_UNTIL";
 const HELD: &str = "no_start_waits_for_the_store_lock";
 const BETWEEN: &str = "a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks";
+const HANDOFF: &str = "a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock";
 const STRESS: &str = "a_launch_beside_prunes_restores_a_whole_world_or_boots_from_source";
 /// How long a start may take before it counts as waiting: a loaded host's
 /// build, not a figure of its speed.
@@ -63,7 +66,8 @@ fn act_in_role() -> bool {
 /// while this process runs on it, or why it boots from source.
 fn launch(store: &Path, variant: &str) -> Value {
     let world = World::new(store.to_owned(), recipe(variant)).unwrap();
-    match world.launch::<u64>(|| std::env::args_os().skip(1).collect(), true, |_| {}) {
+    let waiting = |_: &Value| std::fs::write(store.with_file_name("waiting"), "").unwrap();
+    match world.launch::<u64>(|| std::env::args_os().skip(1).collect(), true, waiting) {
         Launch::Restored { vm, carry, .. } => {
             std::thread::sleep(Duration::from_millis(20));
             let whole = ["json", "rwi", "use"].iter().all(|suffix| store.join(format!("{}.{suffix}", hex(&world.key))).exists());
@@ -73,6 +77,10 @@ fn launch(store: &Path, variant: &str) -> Value {
         Launch::Build => {
             world.begin_build().unwrap();
             let built = world.build(|| {
+                if let Some(end) = std::env::var_os(BUILD_UNTIL).map(PathBuf::from) {
+                    std::fs::write(store.with_file_name("building"), "").unwrap();
+                    appears(&end);
+                }
                 let mut vm = Vm::new();
                 vm.world_begin();
                 Ok((vm, 42_u64, json!({})))
@@ -86,7 +94,11 @@ fn launch(store: &Path, variant: &str) -> Value {
 /// What COMMAND printed of its outcome; it is killed, and fails the test,
 /// once it ran for `PATIENCE`.
 fn outcome(what: &str, command: &mut Command) -> Value {
-    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    ended(what, command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap())
+}
+
+/// `outcome` of CHILD, which runs already.
+fn ended(what: &str, mut child: std::process::Child) -> Value {
     let started = Instant::now();
     while child.try_wait().unwrap().is_none() {
         if started.elapsed() > PATIENCE {
@@ -100,6 +112,15 @@ fn outcome(what: &str, command: &mut Command) -> Value {
     let text = String::from_utf8_lossy(&output.stdout);
     let said = text.lines().find_map(|line| line.split_once("WORLD-LOCK ")).map(|(_, said)| said);
     serde_json::from_str(said.unwrap_or_else(|| panic!("{what}: {text}{}", String::from_utf8_lossy(&output.stderr)))).unwrap()
+}
+
+/// Wait until there is a file at PATH.
+fn appears(path: &Path) {
+    let started = Instant::now();
+    while !path.exists() {
+        assert!(started.elapsed() < PATIENCE, "no {}", path.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A fresh scratch directory for test NAME.
@@ -162,11 +183,7 @@ fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
     std::fs::remove_file(&image).unwrap();
     std::fs::write(&image, "another").unwrap();
     let mut pruner = child(BETWEEN, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETE", &pause).stdout(Stdio::null()).spawn().unwrap();
-    let started = Instant::now();
-    while !pause.join("paused").exists() {
-        assert!(started.elapsed() < PATIENCE && pruner.try_wait().unwrap().is_none(), "the prune never took a lock");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    appears(&pause.join("paused"));
     let said = outcome("a launch", &mut child(BETWEEN, "launch", &store));
     let stopped = pruner.try_wait().unwrap().is_none();
     std::fs::write(pause.join("resume"), "").unwrap();
@@ -174,6 +191,35 @@ fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
     assert!(stopped, "the launch outlasted the prune: {said}");
     assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
     assert_eq!(outcome("a later launch", &mut child(BETWEEN, "launch", &store)), whole);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// A builder ends, and a prune takes the world's locks before the launch
+/// waiting for that builder looks again: it does not wait for the prune.
+#[test]
+fn a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock() {
+    use rustix::process::{Pid, Signal, kill_process};
+    if act_in_role() { return }
+    let scratch = scratch("handoff");
+    let (store, pause, end) = (scratch.join("store"), scratch.join("pause"), scratch.join("end"));
+    std::fs::create_dir_all(&pause).unwrap();
+    let mut builder = child(HANDOFF, "launch", &store).env("ROMACS_WORLD_BUILD", &store).env(BUILD_UNTIL, &end).stdout(Stdio::null()).spawn().unwrap();
+    appears(&scratch.join("building"));
+    let waiting = child(HANDOFF, "launch", &store).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    appears(&scratch.join("waiting"));
+    // Stopped between two looks at the lock while the prune takes it.
+    kill_process(Pid::from_child(&waiting), Signal::STOP).unwrap();
+    std::fs::write(&end, "").unwrap();
+    assert!(builder.wait().unwrap().success());
+    let mut pruner = child(HANDOFF, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETING", &pause).stdout(Stdio::null()).spawn().unwrap();
+    appears(&pause.join("paused"));
+    kill_process(Pid::from_child(&waiting), Signal::CONT).unwrap();
+    let said = ended("the launch", waiting);
+    let stopped = pruner.try_wait().unwrap().is_none();
+    std::fs::write(pause.join("resume"), "").unwrap();
+    assert!(pruner.wait().unwrap().success());
+    assert!(stopped, "the launch outlasted the prune: {said}");
+    assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

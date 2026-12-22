@@ -193,7 +193,7 @@ fn compiled_store(worlds: Option<&Path>, interactive: bool) -> Option<(PathBuf, 
 /// it is asked for (by default in an INTERACTIVE session) and worlds can
 /// be made ([`worlds_unavailable`]), from the store [`compiled_store`] finds (WORLDS is a
 /// `--world-store` given). A compile process restores the compile world,
-/// the batch world of the compile environment in the store's `worlds/`,
+/// the batch world of the compile environment in the store's `worlds-2/`,
 /// and that world's identity keys every artifact. An interactive session
 /// never waits for a compile: a load with no artifact reads source and the
 /// session compiles the file in the background (lisp/session/romacs-precompile.el).

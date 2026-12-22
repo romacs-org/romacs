@@ -317,6 +317,7 @@ impl World {
         let Ok(mut mark) = Claim::take(file("use")) else { return Ok(false) };
         pause_for_test("ROMACS_WORLD_TEST_PAUSE_DELETE");
         let Ok(mut lock) = Claim::take(file("lock")) else { return Ok(false) };
+        pause_for_test("ROMACS_WORLD_TEST_PAUSE_DELETING");
         let used = ["json", "rwi", "use"].iter().filter(|&&suffix| suffix != "use" || !mark.made)
             .filter_map(|suffix| host::symlink_metadata(file(suffix)).ok()).map(|meta| changed(&meta)).max().unwrap_or(0);
         if used != world.used || (world.orphaned && !described.is_some_and(|world| missing(&world.exe))) { return Ok(false) }
