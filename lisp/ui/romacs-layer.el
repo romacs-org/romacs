@@ -487,7 +487,7 @@ size), when FRAME is the root frame and where they go moved."
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
 downward, the question then the newest on top; a toast that would pass
-its bottom waits hidden."
+its bottom waits hidden, but the question shows past it."
   (pcase-let* ((root (romacs-chrome-root-frame))
                (cw (frame-char-width root)) (ch (frame-char-height root))
                (`(,_ ,area-top ,right ,bottom ,most) (romacs-layer--toast-area))
@@ -515,7 +515,7 @@ its bottom waits hidden."
                        (< top (+ hy (frame-pixel-height host))) (< hy (+ top height (* 2 border))))
               (setq top (+ hy (frame-pixel-height host) gap)))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
-        (if (> (+ top height (* 2 border)) bottom)
+        (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
             (when (frame-visible-p frame) (make-frame-invisible frame))
           ;; A new toast shows above every other layer, the panel too.
           (unless (frame-visible-p frame) (make-frame-visible frame) (raise-frame frame)))

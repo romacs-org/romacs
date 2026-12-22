@@ -93,17 +93,20 @@
       (romacs-gui-answer-no)
       (should-not (seq-some (lambda (text) (string-match-p "C-g" text)) (romacs-gui-confirm-tests--shown))))))
 
-(ert-deftest romacs-gui-confirm-question-keeps-its-place-over-news ()
-  ;; In a pane with room for one toast, the news waits, not the question.
-  (romacs-gui-confirm-tests--with-toasts
-    (cl-letf* ((height (+ 12 (* 2 romacs-layer--toast-padding) (* 2 (frame-char-height)) 1))
-               ((symbol-function 'romacs-layer--toast-area) (lambda () (list 0 0 400 height 40))))
-      (romacs-gui-confirm 'quit)
-      (let ((question (caar romacs-layer--toasts)))
-        (romacs-complete--message "News\nof two rows")
-        (should (frame-visible-p (romacs-layer--frame question)))
-        (should-not (frame-visible-p (romacs-layer--frame (caar romacs-layer--toasts)))))
-      (romacs-gui-answer-no))))
+(ert-deftest romacs-gui-confirm-question-shows-in-a-short-pane ()
+  ;; The news waits for room, never the question: neither in a pane with
+  ;; room for one toast, nor in one with room for none.
+  (dolist (rows '(2 1))
+    (romacs-gui-confirm-tests--with-toasts
+      (cl-letf* ((height (+ 12 (* 2 romacs-layer--toast-padding) (* rows (frame-char-height))))
+                 ((symbol-function 'romacs-layer--toast-area) (lambda () (list 0 0 400 height 40))))
+        (romacs-gui-confirm 'quit)
+        (let ((question (caar romacs-layer--toasts)))
+          (should (frame-visible-p (romacs-layer--frame question)))
+          (romacs-complete--message "News\nof two rows")
+          (should (frame-visible-p (romacs-layer--frame question)))
+          (should-not (frame-visible-p (romacs-layer--frame (caar romacs-layer--toasts)))))
+        (romacs-gui-answer-no)))))
 
 (provide 'romacs-gui-confirm-tests)
 ;;; romacs-gui-confirm-tests.el ends here
