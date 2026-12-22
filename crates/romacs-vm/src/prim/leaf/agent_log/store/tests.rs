@@ -90,24 +90,31 @@ fn names_are_answered_while_the_store_is_read() {
     assert_eq!(text(&mut vm, &format!("(condition-case nil {} (wrong-type-argument 'type))", ids(&plain, "'(7)"))), "type");
 }
 
-/// A turn that cannot park reads nothing: a held root would hold it. Once
-/// another turn's wait is over it is answered, and of later changes too.
+/// A turn that cannot park still gets a prefix's sessions as they are, and
+/// t for the rest: a held root would hold it. Once another turn's wait is
+/// over it is answered, and of later changes too.
 #[test]
-fn where_the_turn_cannot_park_only_the_index_answers() {
+fn where_the_turn_cannot_park_only_names_and_the_index_answer() {
     let tmp = tempfile::TempDir::new().unwrap();
     let root = tmp.path().join("held-later");
     corpus(&root);
     let mut vm = vm();
     text(&mut vm, "(setq loaded nil)");
     vm.set_host_parking(true);
-    for form in [ids(&root, "\"aa\""), ids(&root, "nil"), format!("(romacs--agent-rows-all {root:?} nil nil)"),
+    for form in [ids(&root, "nil"), ids(&root, "'(\"aa\") t"), format!("(romacs--agent-rows-named {root:?} 'title \"T\")"), format!("(romacs--agent-rows-all {root:?} nil nil)"),
                  format!("(romacs--agent-rows-requested {root:?} nil \"r\" nil)")] {
         assert_eq!(text(&mut vm, &form), "t", "{form}");
     }
+    assert_eq!(text(&mut vm, &ids(&root, "\"aa\"")), "(\"aa000001\")");
+    record(&root, "aa000005");
+    std::fs::create_dir(root.join("aa000006")).unwrap();
+    assert_eq!(text(&mut vm, &ids(&root, "\"aa\"")), "(\"aa000001\" \"aa000005\")");
+    std::fs::remove_dir_all(root.join("aa000005")).unwrap();
+    std::fs::remove_dir(root.join("aa000006")).unwrap();
     // Held as it is inside `save-window-excursion`.
     let form = format!("(progn (current-window-configuration) (setq held {}))", ids(&root, "\"aa\""));
     assert_eq!(vm.run_turn(TurnId(1), &form).unwrap(), Step::Done);
-    assert_eq!(text(&mut vm, "held"), "t");
+    assert_eq!(text(&mut vm, "held"), "(\"aa000001\")");
     let step = asking(&mut vm, 2, "rows", &all(&root));
     std::fs::write(tmp.path().join("release"), "").unwrap();
     resumed(&mut vm, TurnId(2), step);

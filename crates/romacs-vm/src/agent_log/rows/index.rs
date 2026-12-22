@@ -295,7 +295,7 @@ fn sort_newest(rows: &mut [SessionRow]) {
 /// A test's slow scan: under a root named `held*`, each session waits
 /// until its parent holds `release` or the scan is given up.
 #[cfg(test)]
-pub(super) fn held(root: &std::path::Path, stop: super::Stop<'_>) {
+pub(crate) fn held(root: &std::path::Path, stop: super::Stop<'_>) {
     let Some(release) = root.parent().map(|p| p.join("release")) else { return };
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while root.file_name().is_some_and(|n| n.to_string_lossy().starts_with("held"))

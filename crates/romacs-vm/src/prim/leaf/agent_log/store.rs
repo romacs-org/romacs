@@ -1,10 +1,11 @@
 //! Questions of the session store (`agent_log::rows::index`), answered from
 //! the VM's index of it. Until that is read the asking turn parks behind
-//! its worker; where a turn cannot wait it gets t, never a scan in place.
+//! its worker; where a turn cannot wait it gets t, never a scan in place,
+//! but for a prefix's ids, which the names and a stat for each match tell.
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
 use rows::index::{Group, Index, Name, State, Store, queue_behind};
 use rows::{IdQuery, Prefixes};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub(crate) enum Query {
@@ -125,14 +126,30 @@ impl Leaf<'_> {
         };
         self.vm.agent_logs.store = store;
         if let Some(answer) = answer { return answer.map(Step::Done); }
-        if !wait || self.agent_wait_would_block() { return Ok(Step::Done(Value::TRUE)); }
-        // Names need no file read: one listing answers a start sooner.
         let Ask { root, query, at } = ask;
+        if !wait || self.agent_wait_would_block() { return self.agent_answer_in_place(&root, &query).map(Step::Done); }
+        // Names need no file read: one listing answers a start sooner.
         let ticket = match query {
-            Query::Ids(query) => super::names()?.start(move |stop| Scanned::Ids(rows::list_ids(&root, &query, stop)), || Scanned::Failed),
+            Query::Ids(query) => super::names()?.start(move |stop| {
+                #[cfg(test)]
+                rows::index::held(&root, stop);
+                Scanned::Ids(rows::list_ids(&root, &query, stop))
+            }, || Scanned::Failed),
             query => queue_behind(move || Scanned::Store(Ask { root, query, at }), || Scanned::Failed),
         };
         self.job_park(ticket.map_err(|error| failed(&error))?, &[skip])
+    }
+
+    /// What can be told of QUERY with the store not read: a prefix's
+    /// sessions, or t. A start's lookup, UNRECORDED, can be made again.
+    fn agent_answer_in_place(&mut self, root: &Path, query: &Query) -> Out {
+        match query {
+            Query::Ids(query) if query.prefixes.is_some() && !query.unrecorded => {
+                let ids = rows::list_ids(root, query, &|| false).map_err(|error| failed(&error))?;
+                Ok(self.agent_ids_list(&ids))
+            }
+            _ => Ok(Value::TRUE),
+        }
     }
 
     /// Whether waiting here would hold up the editor: its host parks turns,

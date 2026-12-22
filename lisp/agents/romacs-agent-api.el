@@ -70,19 +70,14 @@ does (`romacs-agent-find')."
          (signal 'wrong-type-argument (list 'romacs-agent-designator session)))
         ((or (romacs-agent-loaded session) (romacs-agent-index-one session)) session)
         ((string-empty-p session) nil)
-        (t (let* ((unread nil)
-                  (prefixed (condition-case err (romacs-agent-api--prefixed session)
-                              (romacs-agent-store-unread (setq unread err) nil))))
-             (or (romacs-agent-api--one session prefixed "id prefix")
-                 (romacs-agent-api--one session (romacs-agent-api--matching
-                                                 session #'romacs-agent-title #'romacs-agent-store-row-title)
-                                        "title")
-                 (romacs-agent-api--one session (romacs-agent-api--matching
-                                                 session #'romacs-agent-harness-session
-                                                 #'romacs-agent-store-row-harness-session)
-                                        "conversation id")
-                 ;; Its prefix not looked up: unknown, never none.
-                 (when unread (signal (car unread) (cdr unread))))))))
+        (t (or (romacs-agent-api--one session (romacs-agent-api--prefixed session) "id prefix")
+               (romacs-agent-api--one session (romacs-agent-api--matching
+                                               session #'romacs-agent-title #'romacs-agent-store-row-title)
+                                      "title")
+               (romacs-agent-api--one session (romacs-agent-api--matching
+                                               session #'romacs-agent-harness-session
+                                               #'romacs-agent-store-row-harness-session)
+                                      "conversation id")))))
 
 ;;;###autoload
 (defun romacs-agent-find (session)

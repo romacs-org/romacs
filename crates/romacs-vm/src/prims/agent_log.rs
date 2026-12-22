@@ -97,7 +97,9 @@ fn agent_rows_one(cx, root: Value, id: Value) {
 // (romacs--agent-rows-ids ROOT PREFIX &optional UNRECORDED): list the ids of
 // the sessions under ROOT that begin with PREFIX, a string or a list of them
 // (nil for all).  With UNRECORDED, those with no manifest.json yet too.
-// While the store is read, one listing of its names answers.
+// While the store is read, one listing of its names answers. A turn that
+// cannot wait gets a PREFIX's sessions as they are then, from the names and
+// a stat for each match, and t only for a nil PREFIX or with UNRECORDED.
 defsubr! { name = "romacs--agent-rows-ids", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_ids(cx, root: Value, prefix: Value; optional unrecorded: Value) -> Next {
     cx.agent_rows_ids(root, prefix, unrecorded != Value::NIL)

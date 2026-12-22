@@ -109,7 +109,9 @@ transcript they were an `import' of."
 
 (defun romacs-agent-index-prefixed-ids (prefix &optional unrecorded)
   "Recorded session ids beginning with PREFIX, a string or a list of them.
-With UNRECORDED, those whose manifest is not written yet too."
+With UNRECORDED, those whose manifest is not written yet too.  A turn that
+cannot wait for the store to be read gets a prefix's sessions still; only
+for every session, or with UNRECORDED, is it unread there."
   (romacs-agent-index--read (romacs--agent-rows-ids (romacs-agent--state-root) prefix unrecorded)))
 
 (defun romacs-agent-index-now ()

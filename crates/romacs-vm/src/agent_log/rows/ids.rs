@@ -1,5 +1,5 @@
-//! Session names from one listing of the state root, for a start that asks
-//! before the index is read.
+//! Session names from one listing of the state root, for what asks before
+//! the index is read.
 use super::{Stop, dir_names, open_root, rel_path, statx_exists, stopped};
 use std::collections::{BTreeSet, HashSet};
 use std::io;
@@ -45,8 +45,6 @@ pub fn list_ids(root: &Path, query: &IdQuery, stop: Stop<'_>) -> io::Result<Vec<
     let Some(fd) = open_root(root)? else { return Ok(Vec::new()) };
     let (mut ids, mut rel) = (Vec::new(), String::with_capacity(64));
     for id in dir_names(root)? {
-        #[cfg(test)]
-        super::index::held(root, stop);
         if stop() { return Err(stopped()); }
         if query.prefixes.as_ref().is_none_or(|prefixes| prefixes.matches(&id))
             && (query.unrecorded || statx_exists(&fd, rel_path(&mut rel, &id, "/manifest.json")))
