@@ -293,7 +293,7 @@ fn loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock() {
         let subr = std::fs::read_to_string(lisp_dir().join(super::tree_file("subr"))).unwrap();
         let lines: Vec<&str> = subr.lines().take(2000).collect();
         let dir = scratch_lisp("jit-lock-visit", &[("sample.el", &(lines.join("\n") + "\n"))]);
-        visit_files(&mut vm, &[dir.join("sample.el")]).unwrap();
+        vm.eval_source(&format!("(find-file {})", lisp_string(dir.join("sample.el").to_str().unwrap()))).unwrap();
         vm.eval_source("(progn (setq romacs-jit-log nil)
                 (advice-add 'jit-lock-function :before (lambda (pos) (setq romacs-jit-log (cons pos romacs-jit-log)))))").unwrap();
         let shown = "(with-current-buffer \"sample.el\" (list major-mode font-lock-mode (and (memq 'jit-lock-function fontification-functions) t) (next-single-property-change 1 'face)))";

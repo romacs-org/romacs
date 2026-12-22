@@ -96,7 +96,6 @@ pub(super) fn initialize_vm(
     restored: Option<(Box<Vm>, Carry)>,
     isolate_world: Option<(PathBuf, String)>,
     quit: Option<std::sync::Arc<romacs_vm::QuitSignal>>,
-    launch: startup::Launch,
 ) -> Result<(Vm, Option<Carry>), String> {
     let (mut vm, carry) = match restored {
         Some((vm, carry)) => {
@@ -111,15 +110,14 @@ pub(super) fn initialize_vm(
     if let Some(quit) = quit { vm.share_quit_signal(quit); }
     startup::mark_phase("vm");
     // How this VM booted, which its worker isolates repeat (lisp/vm/isolate.el).
-    match (&carry, isolate_world, launch) {
-        (Some(_), Some((store, key)), _) => {
+    match (&carry, isolate_world) {
+        (Some(_), Some((store, key))) => {
             let compiled = romacs_vm::compiled_lisp::store_dir()
                 .map_or("nil".to_owned(), |dir| startup::lisp_string(&dir.display().to_string()));
             vm.eval_source(&format!("(setq isolate-boot 'world isolate-world (cons {} {:?}) isolate-compiled-store {compiled})",
                                     startup::lisp_string(&store.display().to_string()), key))?;
         }
-        (_, _, startup::Launch::Loadup | startup::Launch::GnuOnly) => { vm.eval_source("(setq isolate-boot 'source)")?; }
-        _ => { vm.eval_source("(setq isolate-boot 'bare)")?; }
+        _ => { vm.eval_source("(setq isolate-boot 'source)")?; }
     }
     Ok((vm, carry))
 }

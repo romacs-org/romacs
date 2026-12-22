@@ -7,8 +7,6 @@
 ;; `romacs-theme-rules' gives the defaults, shared with the extra
 ;; roles in romacs-theme-roles.el.  `romacs-theme--delta' combines
 ;; contrast adjustments with the author's overrides, in that order.
-;; Both the bare workspace and Custom use these rules.  Only Custom
-;; asks for the settings from romacs-theme-modus.el.
 
 ;;; Code:
 
