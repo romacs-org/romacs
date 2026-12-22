@@ -21,6 +21,7 @@
 (declare-function romacs--remote-drain-watches "remote.rs" ())
 (declare-function romacs--proc-make "process.rs" (name))
 (declare-function romacs--proc-set "process.rs" (proc slot value))
+(declare-function romacs--remove-unstarted-child "process-creation" (proc made-stderr))
 
 (defvar tramp-version)
 
@@ -122,9 +123,12 @@ as GNU TRAMP tags it."
     (let ((coding (plist-get contact :coding)))
       (romacs--proc-set proc 'decode (if (consp coding) (car coding) (or coding coding-system-for-read 'utf-8-unix)))
       (romacs--proc-set proc 'encode (if (consp coding) (cdr coding) (or coding coding-system-for-write 'utf-8-unix))))
-    (romacs--remote-proc-spawn proc (expand-file-name default-directory) command
-                               (romacs-remote--process-environment)
-                               (and use-pty 80) (and use-pty 24) stderrproc)
+    (unwind-protect
+        (romacs--remote-proc-spawn proc (expand-file-name default-directory) command
+                                   (romacs-remote--process-environment)
+                                   (and use-pty 80) (and use-pty 24) stderrproc)
+      (romacs--remove-unstarted-child
+       proc (unless (processp (plist-get contact :stderr)) stderrproc)))
     proc))
 
 (defun romacs-remote--start-file-process (name buffer program &rest program-args)
