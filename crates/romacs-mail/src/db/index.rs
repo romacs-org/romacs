@@ -492,33 +492,60 @@ fn apply_incremental_changes(
 /// Forget the file at `path`.  Returns the thread of its message; one to group
 /// again, its message being gone, is added to `regroup`.
 fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Result<Option<i64>, MailError> {
-    let msg_id: Option<i64> = tx
-        .query_row("SELECT message_id FROM files WHERE path = ?1", [path], |r| r.get(0))
-        .ok();
-    let Some(msg_id) = msg_id else {
+    let gone: Option<(i64, i64, i64, bool)> = tx
+        .query_row(
+            "SELECT m.id, m.thread_id, f.mtime, f.size = m.size FROM files f JOIN messages m ON m.id = f.message_id WHERE f.path = ?1",
+            [path],
+            |r| r.try_into(),
+        )
+        .optional()?;
+    tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
+    let Some((msg_id, thread_id, mtime, made_row)) = gone else {
         return Ok(None);
     };
-    let thread_id: Option<i64> = tx
-        .query_row("SELECT thread_id FROM messages WHERE id = ?1", [msg_id], |r| r.get(0))
-        .ok();
-    tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
-    let remaining: i64 =
-        tx.query_row("SELECT COUNT(*) FROM files WHERE message_id = ?1", [msg_id], |r| r.get(0))?;
-    if remaining == 0 {
+    let left = tx
+        .prepare_cached("SELECT folder, path, mtime = ?2 AND size = (SELECT size FROM messages WHERE id = ?1) FROM files WHERE message_id = ?1 ORDER BY path")?
+        .query_map([msg_id, mtime], |r| r.try_into())?
+        .collect::<Result<Vec<(String, String, bool)>, _>>()?;
+    if left.is_empty() {
         forget_message(tx, msg_id)?;
-        regroup.extend(thread_id);
+        regroup.push(thread_id);
+    } else if made_row && !left.iter().any(|(_, _, renamed)| *renamed) {
+        regroup.push(thread_id);
+        regroup.extend(read_again(tx, msg_id, &left)?);
     }
-    Ok(thread_id)
+    Ok(Some(thread_id))
+}
+
+/// Make the row of message `id` from one of the files `left` that is its mail,
+/// the one it was made from being gone.  Returns the threads it links.
+fn read_again(tx: &Connection, id: i64, left: &[(String, String, bool)]) -> Result<Vec<i64>, MailError> {
+    let name: String = tx.query_row("SELECT name FROM messages WHERE id = ?1", [id], |r| r.get(0))?;
+    let mut read = left.iter().filter_map(|(folder, path, _)| parse_one_file(folder, Path::new(path)));
+    let Some(mut item) = read.find(|item| item.name == name) else {
+        return Ok(Vec::new());
+    };
+    drop_authors(tx, &mut item.parsed)?;
+    delete_from(tx, id, &OF_FILE)?;
+    insert_message_with_tags(tx, id, &item, &[])?;
+    update_message_excluded_mask(tx, id)?;
+    link(tx, id, &item)
+}
+
+/// What is known of a message from its file: tables and their column of its number.
+const OF_FILE: [(&str, &str); 3] = [("message_refs", "message_id"), ("fts", "rowid"), ("messages", "id")];
+
+fn delete_from(tx: &Connection, id: i64, tables: &[(&str, &str)]) -> Result<(), MailError> {
+    for (table, column) in tables {
+        tx.prepare_cached(&format!("DELETE FROM {table} WHERE {column} = ?1"))?.execute([id])?;
+    }
+    Ok(())
 }
 
 /// Remove message `id` and all that is known of it.
 pub(super) fn forget_message(tx: &Connection, id: i64) -> Result<(), MailError> {
-    for (table, column) in
-        [("message_refs", "message_id"), ("tags", "message_id"), ("spam_trained", "message_id"), ("fts", "rowid"), ("messages", "id")]
-    {
-        tx.prepare_cached(&format!("DELETE FROM {table} WHERE {column} = ?1"))?.execute([id])?;
-    }
-    Ok(())
+    delete_from(tx, id, &[("tags", "message_id"), ("spam_trained", "message_id")])?;
+    delete_from(tx, id, &OF_FILE)
 }
 
 fn add_tags_and_flags(
@@ -571,10 +598,14 @@ fn insert_incremental_file(
         crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
     }
     stats.messages_added += 1;
+    link(tx, next_id, item)
+}
 
+/// Put message `id`, made from `item`, in its thread.  Returns the threads that changed.
+fn link(tx: &Connection, id: i64, item: &ParsedFile) -> Result<Vec<i64>, MailError> {
     let (winner, mut merged) = resolve_incremental_thread(
         tx,
-        next_id,
+        id,
         message_id(&item.name).unwrap_or_default(),
         &item.parsed.in_reply_to,
         &item.parsed.references,

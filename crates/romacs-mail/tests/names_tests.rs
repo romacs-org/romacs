@@ -294,3 +294,30 @@ fn a_file_that_cannot_be_read_waits_for_the_next_start() {
     let conn = open_writer(&mail.dir.path().join("index.sqlite")).expect("open");
     assert_eq!(of(&conn), other);
 }
+
+/// Copies of a mail can differ in all else, as one a mailing list sent does.
+#[test]
+fn a_mail_is_known_by_a_file_it_still_has() {
+    for (first, last) in [("A/1", "B/1"), ("B/1", "A/1")] {
+        let mut mail = Mail::new();
+        mail.put(first, "one@x", "ann", "In-Reply-To: <old@x>\r\nTo: old@example.org\r\n", "oldword");
+        mail.index();
+        mail.put(last, "one@x", "ann", "In-Reply-To: <new@x>\r\nTo: new@example.org\r\n", "newword and more");
+        mail.put("C/1", "two@x", "bob", "In-Reply-To: <one@x>\r\n", "text");
+        mail.put("C/2", "three@x", "cid", "In-Reply-To: <new@x>\r\n", "text");
+        mail.index();
+        mail.conn.execute("INSERT INTO tags SELECT id, 'mine' FROM messages WHERE message_id = 'one@x'", []).expect("tag");
+        mail.remove(first);
+        mail.index();
+        let found = |word: &str| -> i64 { mail.conn.query_row("SELECT COUNT(*) FROM fts WHERE fts MATCH ?1", [word], |r| r.get(0)).expect("fts") };
+        assert_eq!((found("oldword"), found("newword")), (0, 1), "{first}");
+        let row: (String, String) = mail
+            .conn
+            .query_row("SELECT to_addr, (SELECT group_concat(tag, ' ' ORDER BY tag) FROM tags WHERE message_id = m.id) FROM messages m WHERE message_id = 'one@x'", [], |r| r.try_into())
+            .expect("row");
+        assert_eq!(row, ("new@example.org".to_owned(), "mine".to_owned()));
+        let (threads, missing) = mail.threads();
+        assert_eq!(missing, ["new@x"]);
+        assert!(threads.iter().all(|(_, thread)| *thread == threads[0].1), "{threads:?}");
+    }
+}
