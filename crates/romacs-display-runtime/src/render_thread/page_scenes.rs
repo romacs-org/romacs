@@ -27,7 +27,7 @@ use romacs_display_protocol::types::{FaceId, Point, SurfaceId};
 use romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage;
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use romacs_scene::draw::{DrawList, Source};
-use romacs_scene::layout::{self, Measure};
+use romacs_scene::layout::{self, Measure, Solved};
 use romacs_scene::lower::{self, Resolve};
 use romacs_scene::motion::Policy;
 use romacs_scene::node::{ImageSource, NodeId, SceneId};
@@ -159,6 +159,9 @@ pub(crate) struct PageScene {
     built: Option<Built>,
     tilt: Tilt,
     scene: Scene,
+    /// The scene's layout, solved when `sync` changes it: motion moves
+    /// nothing in it.
+    solved: Solved,
     /// The mark's uniforms as its surface has them.
     uniforms: Option<landing::SurfaceValues>,
     /// The mark surface's logical size, once created.
@@ -180,6 +183,7 @@ impl PageScene {
             built: None,
             tilt: Tilt::default(),
             scene: Scene::new(SceneId(0), 0),
+            solved: Solved::default(),
             uniforms: None,
             mark_size: None,
             pending: None,
@@ -244,8 +248,7 @@ impl PageScene {
                 }
             }
         }
-        let solved = layout::solve(&self.scene, geometry.placement.size(), &BTreeMap::new(), &mut NoImages);
-        let list = lower::lower(&self.scene, &solved, &mut Marks(self.surfaces.mark));
+        let list = lower::lower(&self.scene, &self.solved, &mut Marks(self.surfaces.mark));
         if self.uniforms != Some(uniforms) || self.drawn.as_ref() != Some(&list) {
             self.pending = Some(list);
         }
@@ -260,7 +263,7 @@ impl PageScene {
             renderer.free_surface(self.surfaces.field);
         }
         match self.built {
-            Some(b) if b == built => {}
+            Some(b) if b == built => return,
             // New geometry or colours: the same scene, refitted by a
             // diff, so its motions run on and its nodes' revisions move;
             // new colours alone touch only the colours, so the wordmark's
@@ -295,6 +298,7 @@ impl PageScene {
                 self.tilt = Tilt::default();
             }
         }
+        self.solved = layout::solve(&self.scene, geometry.placement.size(), &BTreeMap::new(), &mut NoImages);
     }
 
     /// Draw the list [`Self::prepare`] kept, now that its shader surfaces

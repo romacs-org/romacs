@@ -6,49 +6,65 @@ use super::color;
 use super::draw::{Color, Source};
 use super::pipelines::Pipelines;
 use super::targets::{TargetPool, TargetTexture};
-use crate::vertex::Uniforms;
+use crate::renderer::dynamic_buffer::{FrameVertexArena, VertexUpload};
+use crate::vertex::{RectVertex, RoundedRectVertex, Uniforms};
 use romacs_display_protocol::px;
 use rustc_hash::FxHashMap;
-use wgpu::util::DeviceExt;
+
+/// The buffers a render's geometry goes in, one target's after another's,
+/// reused once that render is submitted.
+pub(super) struct Arenas {
+    rects: FrameVertexArena<RoundedRectVertex>,
+    fills: FrameVertexArena<RectVertex>,
+    fill_indices: FrameVertexArena<u32>,
+}
+
+impl Default for Arenas {
+    fn default() -> Self {
+        Self {
+            rects: FrameVertexArena::new("scene rects"),
+            fills: FrameVertexArena::new("scene fills"),
+            fill_indices: FrameVertexArena::new("scene fill indices"),
+        }
+    }
+}
+
+impl Arenas {
+    pub fn submitted(&mut self) {
+        self.rects.begin_frame();
+        self.fills.begin_frame();
+        self.fill_indices.begin_frame();
+    }
+
+    #[cfg(test)]
+    pub fn buffers_created(&self) -> u64 {
+        self.rects.buffers_created() + self.fills.buffers_created() + self.fill_indices.buffers_created()
+    }
+}
 
 pub(super) struct Uploaded {
     cmds: Vec<Cmd>,
-    rects: Option<wgpu::Buffer>,
-    fills: Option<wgpu::Buffer>,
-    fill_indices: Option<wgpu::Buffer>,
+    rects: Option<VertexUpload>,
+    fills: Option<VertexUpload>,
+    fill_indices: Option<VertexUpload>,
     samples: FxHashMap<Source, wgpu::BindGroup>,
 }
 
 pub(super) fn upload(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    arenas: &mut Arenas,
     pipelines: &Pipelines,
     pool: &TargetPool,
     sources: &dyn SceneSources,
     batch: Batch,
 ) -> Uploaded {
-    let buffer = |label, contents: &[u8], usage| {
-        (!contents.is_empty()).then(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        })
-    };
-    let vertex = wgpu::BufferUsages::VERTEX;
-    let rects = buffer("scene rects", bytemuck::cast_slice(&batch.rects), vertex);
-    let fills = buffer("scene fills", bytemuck::cast_slice(&batch.fills), vertex);
-    let fill_indices = buffer(
-        "scene fill indices",
-        bytemuck::cast_slice(&batch.fill_indices),
-        wgpu::BufferUsages::INDEX,
-    );
     Uploaded {
         samples: sample_bind_groups(device, pipelines, pool, sources, &batch),
+        rects: arenas.rects.upload(device, queue, &batch.rects),
+        fills: arenas.fills.upload(device, queue, &batch.fills),
+        fill_indices: arenas.fill_indices.upload(device, queue, &batch.fill_indices),
         cmds: batch.cmds,
-        rects,
-        fills,
-        fill_indices,
     }
 }
 
@@ -92,7 +108,7 @@ impl Uploaded {
                 Pipe::Rect => {
                     let Some(rects) = &self.rects else { continue };
                     pass.set_pipeline(&pipelines.rect);
-                    pass.set_vertex_buffer(0, rects.slice(..));
+                    pass.set_vertex_buffer(0, rects.buffer_slice());
                     pass.draw(cmd.range.clone(), 0..1);
                 }
                 Pipe::Sample(source) => {
@@ -101,7 +117,7 @@ impl Uploaded {
                     };
                     pass.set_pipeline(&pipelines.sample);
                     pass.set_bind_group(1, group, &[]);
-                    pass.set_vertex_buffer(0, rects.slice(..));
+                    pass.set_vertex_buffer(0, rects.buffer_slice());
                     pass.draw(cmd.range.clone(), 0..1);
                 }
                 Pipe::Fill => {
@@ -109,8 +125,8 @@ impl Uploaded {
                         continue;
                     };
                     pass.set_pipeline(&pipelines.fill);
-                    pass.set_vertex_buffer(0, fills.slice(..));
-                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.set_vertex_buffer(0, fills.buffer_slice());
+                    pass.set_index_buffer(indices.buffer_slice(), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(cmd.range.clone(), 0, 0..1);
                 }
             }
