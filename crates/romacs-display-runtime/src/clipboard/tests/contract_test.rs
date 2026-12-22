@@ -44,7 +44,7 @@ impl ClipboardBackend for FakeBackend {
         Ok(())
     }
 
-    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, selection: ClipboardSelection, _deadline: Instant) -> Result<text_policy::TextRead, String> {
         Ok(match self.selections.get(&selection) {
             Some(text) => text_policy::TextRead::Text(text.clone()),
             None => text_policy::TextRead::NoSelection,
@@ -65,7 +65,7 @@ impl ClipboardBackend for LyingBackend {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _selection: ClipboardSelection, _deadline: Instant) -> Result<text_policy::TextRead, String> {
         Err("selection is empty".to_owned())
     }
 }
@@ -74,10 +74,11 @@ impl ClipboardBackend for LyingBackend {
 fn assert_contract(backend: &mut dyn ClipboardBackend) {
     const PROBE: &str = "romacs clipboard contract probe 3f8a2c";
     let clipboard = ClipboardSelection::Clipboard;
+    let soon = || Instant::now() + Duration::from_secs(5);
 
     // 1. Absence is an answer, not a transport error.
     backend
-        .text(clipboard)
+        .text(clipboard, soon())
         .expect("absence must be an answer, not a transport error");
 
     // 2. Text round-trips.
@@ -85,7 +86,7 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         .set_text(clipboard, Some(PROBE))
         .expect("setting text must not fail");
     assert_eq!(
-        backend.text(clipboard).expect("reading text must not fail"),
+        backend.text(clipboard, soon()).expect("reading text must not fail"),
         text_policy::TextRead::Text(PROBE.to_owned()),
         "a backend must read back the text it was given"
     );
@@ -95,7 +96,7 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         .set_text(clipboard, Some(""))
         .expect("setting empty text must not fail");
     assert_eq!(
-        backend.text(clipboard).expect("reading text must not fail"),
+        backend.text(clipboard, soon()).expect("reading text must not fail"),
         text_policy::TextRead::Text(String::new()),
         "an empty selection is text, not absence"
     );
@@ -105,7 +106,7 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         .set_text(clipboard, None)
         .expect("clearing must not fail");
     let cleared = backend
-        .text(clipboard)
+        .text(clipboard, soon())
         .expect("absence must be an answer, not a transport error");
     assert_ne!(
         cleared,

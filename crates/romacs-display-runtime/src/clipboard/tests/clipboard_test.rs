@@ -27,7 +27,7 @@ impl ClipboardBackend for BlockingClipboard {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         self.started.send(()).unwrap();
         self.release.recv().unwrap();
         Ok(text_policy::TextRead::Text("released".to_owned()))
@@ -43,7 +43,7 @@ impl ClipboardBackend for BlockingDropClipboard {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         Ok(text_policy::TextRead::NoSelection)
     }
 }
@@ -65,7 +65,7 @@ impl ClipboardBackend for ExpiringClipboard {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         self.read_started.send(()).unwrap();
         self.release_read.recv().unwrap();
         Ok(text_policy::TextRead::NoSelection)
@@ -170,7 +170,8 @@ impl ClipboardBackend for MixedOfferClipboard {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _selection: ClipboardSelection, deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+        let _ = self.deadlines.send(deadline);
         Ok(text_policy::TextRead::Text("caption".to_owned()))
     }
 
@@ -265,6 +266,42 @@ fn arboard_outcomes_classify_alike_on_every_platform() {
 }
 
 #[test]
+fn a_text_read_is_bounded_by_the_requests_own_deadline() {
+    let (service, result, seen) = mixed_service(vec![1]);
+    let expires_at = std::time::Instant::now() + Duration::from_secs(5);
+    service.submit(ClipboardCommand::GetText {
+        selection: ClipboardSelection::Clipboard,
+        expires_at,
+        request: 12,
+    });
+    assert_eq!(reply(&result, 12), Reply::Text(Ok(Some("caption".to_owned()))));
+    assert_eq!(seen.recv().unwrap(), expires_at);
+}
+
+#[test]
+fn an_absence_found_at_the_deadline_is_a_timeout() {
+    struct EmptyClipboard;
+    impl ClipboardBackend for EmptyClipboard {
+        fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+            Ok(text_policy::TextRead::NoSelection)
+        }
+    }
+    let read = |expires_at| {
+        execute_command(&mut EmptyClipboard, ClipboardCommand::GetText {
+            selection: ClipboardSelection::Clipboard,
+            expires_at,
+            request: 13,
+        })
+    };
+    let now = std::time::Instant::now();
+    assert_eq!(read(now + Duration::from_secs(5)), (13, Reply::Text(Ok(None))));
+    assert_eq!(read(now), (13, Reply::Text(Err("clipboard text read timed out".to_owned()))));
+}
+
+#[test]
 fn an_unoffered_image_type_is_absence_not_failure() {
     let (service, result, _) = mixed_service(vec![1]);
     service.submit(read_image("image/jpeg", 1024, 4));
@@ -293,7 +330,7 @@ fn a_backend_without_images_says_so_instead_of_reporting_absence() {
         fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
             Ok(())
         }
-        fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+        fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
             Ok(text_policy::TextRead::NoSelection)
         }
     }

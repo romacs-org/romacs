@@ -25,7 +25,7 @@ use crate::wayland_guest::Guest;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use wayland_backend::client::WaylandError;
 use wayland_client::globals::{BindError, GlobalListContents, registry_queue_init};
@@ -36,10 +36,6 @@ use wayland_client::{
 use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1,
 };
-
-/// Upper bound for one transfer.  It stays below the GUI host's reply wait so
-/// a stalled selection owner fails this read instead of the next request.
-const TRANSFER_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct ReaderState {
@@ -152,10 +148,9 @@ impl DataControlReader {
         }))
     }
 
-    /// The current CLIPBOARD selection as text, keeping "no owner" distinct
-    /// from "an owner with no readable text type".
-    pub(super) fn read_text(&mut self) -> Result<TextRead, String> {
-        let deadline = Instant::now() + TRANSFER_TIMEOUT;
+    /// The current CLIPBOARD selection as text, abandoned at DEADLINE,
+    /// keeping "no owner" distinct from "an owner with no readable text type".
+    pub(super) fn read_text(&mut self, deadline: Instant) -> Result<TextRead, String> {
         self.with_selection(|reader, selection| {
             let Some(offer) = selection else {
                 return Ok(TextRead::NoSelection);
