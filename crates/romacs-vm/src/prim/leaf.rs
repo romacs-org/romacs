@@ -88,6 +88,7 @@ impl<'a> Leaf<'a> {
 }
 
 mod active_keymaps;
+mod agent_draft;
 pub(crate) mod agent_log;
 mod animate;
 mod backtrace;

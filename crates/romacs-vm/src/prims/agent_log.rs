@@ -71,6 +71,15 @@ fn agent_rows_candidates(cx, root: Value, exclude: Value, offset: Integer, limit
     )
 }}
 
+// (romacs--agent-draft-write FILE TEXT): make TEXT what FILE holds, readable
+// only by the user, by a rename.  The rows' worker writes it, in the order
+// asked, while the caller's turn waits parked.  A missing directory, or a
+// failed write, signals `error' and leaves FILE as it was.  Return nil.
+defsubr! { name = "romacs--agent-draft-write", gnu = "romacs:agent-log", effect = Global,
+fn agent_draft_write(cx, file: Value, text: Value) -> Next {
+    cx.agent_draft_write(file, text)
+}}
+
 // (romacs--agent-rows-all ROOT PARENT EXCLUDE): read every non-excluded row
 // under ROOT (optionally filtered to PARENT's direct children), newest first.
 // As for a page of candidates, the caller waits for a worker and can quit.
