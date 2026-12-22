@@ -244,6 +244,13 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
          (insert (romacs-agent-item-text item)))
        :show 'open))))
 
+(defun romacs-agent-log-queue--let-go ()
+  "The composer holds no queued message any more: a draft that waited for
+it comes back."
+  (setq romacs-agent-log-queue--editing nil)
+  (romacs-agent-log--separator t)
+  (romacs-agent-log--draft-put-back (current-buffer)))
+
 (defun romacs-agent-log-queue-put-back ()
   "Put the message the composer holds back in its place in the queue, said
 as the composer says it; an empty composer leaves it as it was."
@@ -253,8 +260,7 @@ as the composer says it; an empty composer leaves it as it was."
     ;; Gone meanwhile (its session's records failed it): the composer's
     ;; text is a draft again, sent by RET as any other.
     (unless (memq item (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session))
-      (setq romacs-agent-log-queue--editing nil)
-      (romacs-agent-log--separator t)
+      (romacs-agent-log-queue--let-go)
       (user-error "That message went meanwhile: the composer keeps your text as a draft"))
     ;; Held to edit until it is back: a failure leaves the composer as it
     ;; is, still putting it back.
@@ -268,8 +274,7 @@ as the composer says it; an empty composer leaves it as it was."
       (romacs-agent-log--edit-draft
        (lambda () (delete-region romacs-agent-log--input (point-max)))
        :replaced t :show 'hide))
-    (setq romacs-agent-log-queue--editing nil)
-    (romacs-agent-log--separator t)
+    (romacs-agent-log-queue--let-go)
     (romacs-agent-log-queue--goto item)))
 
 (defun romacs-agent-log-queue-drop ()
