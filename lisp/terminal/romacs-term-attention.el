@@ -399,12 +399,14 @@ session, also invoke `notifications-notify'."
                       (mapcar #'romacs-term-attention--make-row (romacs-term-attention-entries))))
 
 (defun romacs-term-attention--redraw-if-open (&rest _)
-  "Redraw `*romacs-term-attention*' if it exists and is live."
-  (when-let* ((buf (get-buffer romacs-term-attention-buffer-name)))
-    (when (buffer-live-p buf)
-      (with-current-buffer buf
-        (when (derived-mode-p 'romacs-term-attention-mode)
-          (romacs-term-attention--redraw))))))
+  "Redraw `*romacs-term-attention*' while a window has it.
+The list draws itself anew when a window shows it again."
+  (when-let* ((buf (get-buffer romacs-term-attention-buffer-name))
+              ;; A hidden frame's window too: showing that frame draws nothing.
+              ((get-buffer-window buf t)))
+    (with-current-buffer buf
+      (when (derived-mode-p 'romacs-term-attention-mode)
+        (romacs-term-attention--redraw)))))
 
 (defun romacs-term-attention--current-buffer ()
   "Return the live terminal buffer for the row at point, or signal `user-error'."
