@@ -59,12 +59,13 @@ fn repaint(page: u64, host: &BrowserHost) {
 
 impl Helper {
     /// Note whether PAGE is WATCHED. A page no longer watched keeps no
-    /// software picture, which would go stale.
+    /// software picture, which would go stale, nor a pending hide: the
+    /// display drops a page's popup with its surface.
     fn watch(&mut self, page: u64, watched: bool) {
         let Some(entry) = self.pages.get_mut(&page) else { return };
-        entry.upkeep.watched = watched;
+        entry.upkeep = entry.upkeep.watching(watched);
         if !watched && let Some(frames) = &mut self.frames {
-            frames.forget_picture(page);
+            frames.forget(page);
         }
     }
 
@@ -75,7 +76,7 @@ impl Helper {
     /// The frame socket for PAGE's paints; `None` in a headless helper, and
     /// while no surface shows PAGE.
     pub fn frames_for(&mut self, page: u64) -> Option<&mut Frames> {
-        self.pages.get(&page).filter(|entry| entry.upkeep.watched)?;
+        self.pages.get(&page).filter(|entry| entry.upkeep.watched())?;
         self.frames.as_mut()
     }
 }

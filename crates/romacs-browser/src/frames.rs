@@ -196,16 +196,10 @@ impl Frames {
         Some(self.settle(result))
     }
 
-    /// Forget PAGE, which closed: its software picture and pending hide.
+    /// Forget PAGE, which closed or which no surface shows for now: its
+    /// software picture and pending hide.
     pub fn forget(&mut self, page: u64) {
         self.hides.remove(&page);
-        self.forget_picture(page);
-    }
-
-    /// Forget PAGE's software picture: no surface shows it for now. A
-    /// pending hide stays: the page may show on a new surface already, with
-    /// the popup it is to close.
-    pub fn forget_picture(&mut self, page: u64) {
         if let Mode::Software(pictures) = &mut self.mode {
             pictures.forget(page);
         }

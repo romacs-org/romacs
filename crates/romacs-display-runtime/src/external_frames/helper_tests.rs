@@ -158,7 +158,7 @@ struct Session {
 impl Session {
     fn new(mut stream: UnixStream) -> Self {
         let mut bytes = Vec::new();
-        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::class()] }.record().encode_into(&mut bytes);
+        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::control_class()] }.record().encode_into(&mut bytes);
         stream.write_all(&bytes).expect("send the hello");
         Self { stream, decoder: Decoder::default(), seq: 0 }
     }

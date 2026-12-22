@@ -308,7 +308,7 @@ def greet(sock, here):
 def show_display(sock, frames, agreed):
     """Read the session's `Display', which comes first, and write it on FRAMES."""
     _, kind, payload = next(records(sock))
-    if kind == SOFTWARE_DISPLAY and agreed in (None, 7) and not payload:
+    if kind == SOFTWARE_DISPLAY and (agreed is None or agreed >= 7) and not payload:
         os.write(frames, b'shm\n')
         return
     if kind != DISPLAY:

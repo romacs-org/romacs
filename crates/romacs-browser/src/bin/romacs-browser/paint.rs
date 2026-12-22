@@ -106,16 +106,17 @@ pub fn place_popup(page: u64, rect: (i32, i32, i32, i32)) {
         let entry = helper.pages.get_mut(&page)?;
         let placed = romacs_browser::view::device_rect(entry.viewport, rect);
         entry.popup = Some(placed);
-        helper.frames.as_mut()?.present(page, Change::Moved((placed.x, placed.y)))
+        helper.frames_for(page)?.present(page, Change::Moved((placed.x, placed.y)))
     });
     settle(page, Element::View, outcome.flatten());
 }
 
-/// PAGE's popup widget closed: forget its place, and tell the display.
+/// PAGE's popup widget closed: forget its place, and tell the display if
+/// it shows PAGE.
 pub fn hide_popup(page: u64) {
     let outcome = state::with(|helper| {
         helper.pages.get_mut(&page)?.popup = None;
-        helper.frames.as_mut()?.hide_popup(page)
+        helper.frames_for(page)?.hide_popup(page)
     });
     settle(page, Element::View, outcome.flatten());
 }
@@ -143,29 +144,33 @@ fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
         watch::set_rate(page, &host);
     }
     if let Some(delay) = due.repaint {
-        cef::post_delayed_task(ThreadId::UI, Some(&mut Repaint::new(page)), delay);
+        post_repaint(page, delay);
     }
 }
 
 /// Make up for what PAGE's surface lacks: send its popup's hide if that is
-/// still pending, and have CEF paint again what is owed longest.
+/// still pending, then have CEF paint again what is owed longest, unless
+/// the display is still behind; and post the next repaint.
 fn repaint(page: u64) {
     let due = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
-        let (upkeep, element) = entry.upkeep.repainting(entry.popup.is_some());
+        let (upkeep, due) = entry.upkeep.repainting(entry.popup.is_some());
         entry.upkeep = upkeep;
-        let hide = helper.frames.as_mut()?.retry_hide(page);
-        Some((hide, element.filter(|_| upkeep.watched)))
+        Some((due?, helper.frames_for(page)?.retry_hide(page)))
     });
-    let Some((hide, element)) = due.flatten() else { return };
-    settle(page, Element::View, hide);
-    if let (Some(element), Some(host)) = (element, requests::host(page)) {
+    let Some(((element, delay), hide)) = due.flatten() else { return };
+    post_repaint(page, delay);
+    if hide.is_some() {
+        settle(page, Element::View, hide);
+    } else if let Some(host) = requests::host(page) {
         host.invalidate(match element {
             Element::View => PaintElementType::VIEW,
             Element::Popup => PaintElementType::POPUP,
         });
     }
 }
+
+fn post_repaint(page: u64, delay: i64) { cef::post_delayed_task(ThreadId::UI, Some(&mut Repaint::new(page)), delay); }
 
 #[cfg(target_os = "linux")]
 /// INFO as a paint of PAGE and its planes' descriptors, borrowed from CEF

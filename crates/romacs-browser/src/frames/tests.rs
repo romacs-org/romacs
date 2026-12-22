@@ -230,6 +230,19 @@ fn a_paint_behind_an_unacked_one_is_skipped_at_once_and_never_sent() {
     assert_eq!(unread(&theirs, &mut decoder), [frame::PAINT]);
 }
 
+/// Were each skip to wait for the bound, these would take ten seconds.
+#[test]
+fn skipped_paints_do_not_wait() {
+    let (mut frames, _theirs, _decoder) = pair();
+    assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
+    let start = Instant::now();
+    for _ in 0..200 {
+        assert_eq!(frames.paint(paint(1), &[]), Outcome::Skipped);
+    }
+    let took = start.elapsed();
+    assert!(took < 100 * ACK_BOUND, "200 skipped paints took {took:?}");
+}
+
 #[test]
 fn a_display_that_ends_with_a_paint_unacked_closes_the_socket() {
     let (mut frames, theirs, _decoder) = pair();
@@ -289,12 +302,4 @@ fn a_closed_pages_pending_hide_is_forgotten() {
     frames.forget(1);
     assert_eq!(frames.retry_hide(1), None);
     assert_eq!(unread(&theirs, &mut decoder), NOTHING);
-}
-
-#[test]
-fn a_page_shown_again_still_hides_the_popup_that_closed_behind() {
-    let (mut frames, theirs, mut decoder) = pair();
-    assert_eq!(frames.hide_popup_at(long_ago(), 1), Some(Outcome::Skipped));
-    frames.forget_picture(1);
-    assert_eq!(acked(&mut frames, 1, &theirs, &mut decoder), [frame::POPUP_HIDE, frame::PAINT]);
 }
