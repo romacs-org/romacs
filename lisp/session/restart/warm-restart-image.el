@@ -51,8 +51,8 @@ chat) is carried either way: what it shows lives outside the session.")
 
 (defvar warm-restart-blocker-functions nil
   "Abnormal hook naming why the current buffer cannot be handed over now.
-Each function runs in a buffer and returns nil or a string.  May be set
-buffer-locally.")
+Each function runs in a buffer, returns nil or a string and never waits (a
+restart's last look calls it).  May be set buffer-locally.")
 
 (defvar-local warm-restart-regenerable nil
   "Non-nil when this buffer is a view its package rebuilds.

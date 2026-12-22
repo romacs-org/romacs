@@ -404,6 +404,26 @@ restart's image when IN and else not.")
         (should (string-search "LATEWORD" (buffer-string)))
         (should (string-search (buffer-string) bytes))))))
 
+(ert-deftest romacs-checkpoint-proof-a-buffer-killed-while-a-restart-writes-is-left-out ()
+  (rcp--with #'rcp--restore-view
+    (pcase-let ((`(,_ ,typed ,view) (rcp--session)))
+      (with-current-buffer view
+        (setq-local desktop-save-buffer (lambda (_) (when (buffer-live-p typed) (rct--forget typed)) (list :field "DRAFTTEXT"))))
+      (bury-buffer typed)
+      (warm-restart-write)
+      (should-not (buffer-live-p typed))
+      (should (= 0 (rcp--left "TYPEDTEXT")))
+      (should (= 1 (rcp--left "DRAFTTEXT"))))))
+
+(ert-deftest romacs-checkpoint-proof-a-file-gone-while-a-restart-writes-is-carried ()
+  (rcp--with #'rcp--restore-view
+    (let* ((file (rct--file "saved.txt" "ONLYCOPY")) (buffer (find-file-noselect file))
+           (warm-restart-image-part-functions (list (lambda () (when (file-exists-p file) (delete-file file)) nil)))
+           (image (warm-restart-write)))
+      (rct--forget buffer)
+      (warm-restart-restore-image image)
+      (should (= 1 (rcp--copies "ONLYCOPY"))))))
+
 (ert-deftest romacs-checkpoint-proof-a-restart-given-up-leaves-no-image ()
   (rcp--with #'rcp--restore-view
     (rct--text "rcp-one" "DRAFT")

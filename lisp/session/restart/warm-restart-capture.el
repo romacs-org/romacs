@@ -453,12 +453,12 @@ it is blocked, then what each view has unsaved, which is only read."
 (defun warm-restart--look (planner)
   "The plan PLANNER makes now, and what an image of it has to be true to, as
 \(PLAN . SEEN): each buffer's entry, what its view has unsaved, and its
-text's tick.  Packages are asked first, and none has a say after."
+text's tick, its file gone.  Packages are asked first and not after."
   (let* ((warm-restart--asked (warm-restart--ask)) (plan (funcall planner)))
     (cons plan (cl-loop for entry in (plist-get plan :buffers) for buffer = (plist-get entry :buffer)
                         collect (list entry (cdr (gethash buffer warm-restart--asked))
                                       (and (memq (plist-get entry :strategy) '(file text)) (buffer-live-p buffer)
-                                           (with-current-buffer buffer (warm-restart--tick))))))))
+                                           (with-current-buffer buffer (cons (warm-restart--tick) (warm-restart--file-gone-p)))))))))
 
 (defun warm-restart--write-records (file entries capture assemble &optional true-p)
   "Have ENTRIES written to FILE: (FORM . TICKET), the image form and what
@@ -471,11 +471,12 @@ checkpoints discard temporary copies even when a write fails."
   (let ((blobs (cons 0 nil))
         (warm-restart--staging (list nil)))
     (unwind-protect
-        (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
+        (let* ((records (cl-loop for entry in entries ; TRUE-P finds one killed meanwhile gone
+                                 when (buffer-live-p (plist-get entry :buffer)) collect (funcall capture entry blobs)))
                (named (warm-restart--name-companions records))
                (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
-          (when (or (null true-p) (funcall true-p))
           (when-let* ((why (warm-restart--invalid form (make-vector (car blobs) nil)))) (error "Image not written: %s" why))
+          (when (or (null true-p) (funcall true-p))
             (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs))))))
       (mapc #'kill-buffer (car warm-restart--staging)))))
 
