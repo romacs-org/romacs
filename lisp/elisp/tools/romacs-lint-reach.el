@@ -81,8 +81,8 @@
 (defconst romacs-lint-reach--deferrals
   '(run-with-timer run-at-time run-with-idle-timer isolate-spawn set-process-sentinel
     set-process-filter make-process make-network-process add-hook remove-hook file-notify-add-watch
-    insert-button insert-text-button make-button make-text-button propertize put-text-property
-    define-key keymap-set)
+    insert-button insert-text-button make-button make-text-button buttonize widget-create propertize
+    put-text-property define-key keymap-set local-set-key global-set-key url-retrieve setq setq-local)
   "Calls that keep a function argument for later instead of calling it.")
 
 (defconst romacs-lint-reach--loops
@@ -134,7 +134,7 @@
   "The function FORM names or is, as a symbol or a list of body forms."
   (pcase form
     (`(,(or 'quote 'function) ,(and name (pred symbolp) (pred identity))) name)
-    ((or `(lambda ,_ . ,(and body (pred proper-list-p))) `(function (lambda ,_ . ,(and body (pred proper-list-p))))) body)
+    ((or `(,(or 'lambda 'pcase-lambda) ,_ . ,(and body (pred proper-list-p))) `(function (lambda ,_ . ,(and body (pred proper-list-p))))) body)
     (`(apply-partially ,function . ,_) (romacs-lint-reach--function function))))
 
 (defun romacs-lint-reach--entry (form)
@@ -154,6 +154,11 @@
   "What follows the head of FORM, a clause or binding, or nil when malformed."
   (and (proper-list-p form) (copy-sequence (cdr form))))
 
+(defun romacs-lint-reach--clauses (clauses)
+  "CLAUSES of a `cl-loop' without the names and patterns they bind."
+  (cl-loop for (word part) on (cons nil clauses)
+           unless (memq word '(for as with and)) collect part))
+
 (defun romacs-lint-reach--parts (form)
   "The forms FORM, a known macro or special form, evaluates, or t for its tail.
 Binding names, patterns, conditions and handler heads are none."
@@ -163,9 +168,9 @@ Binding names, patterns, conditions and handler heads are none."
      (append (cl-loop for binding in bindings
                       when (and (consp binding) (proper-list-p binding)) append (last binding))
              body))
-    (`(,(or 'cl-destructuring-bind 'seq-let 'with-slots 'pcase-setq) ,_ . ,rest) rest)
-    (`(cl-loop . ,clauses)
-     (cl-loop for (word part) on (cons nil clauses) unless (memq word '(for as with)) collect part))
+    (`(,(or 'cl-destructuring-bind 'cl-multiple-value-bind 'seq-let 'with-slots 'pcase-setq) ,_ . ,rest) rest)
+    (`(named-let ,_ . ,rest) (romacs-lint-reach--parts (cons 'let rest)))
+    (`(cl-loop . ,clauses) (romacs-lint-reach--clauses clauses))
     (`(cond . ,clauses) (apply #'append (seq-filter #'proper-list-p clauses)))
     (`(,(or 'pcase 'pcase-exhaustive 'cl-case 'cl-ecase 'cl-typecase) ,value . ,clauses)
      (cons value (mapcan #'romacs-lint-reach--tail clauses)))
@@ -265,7 +270,7 @@ Each way is (COST . NAMES), NAMES the calls that lead to it, outermost first."
           (and (not (eq (car-safe items) 'quote)) body))
          (`(cl-loop . ,body)
           (let ((clauses (cddr (member-if (lambda (word) (memq word '(in across on))) body))))
-            (butlast clauses (length (memq 'finally clauses)))))
+            (romacs-lint-reach--clauses (butlast clauses (length (memq 'finally clauses))))))
          (`(,_ ,function . ,_)
           (let ((function (romacs-lint-reach--function function)))
             (if (listp function) function (list (list function))))))))
@@ -357,7 +362,7 @@ A value is (ARGUMENTS . BODY), the methods of one generic taken together."
   "Report through EMIT when FORM declares a cost or a hot hook in a wrong shape."
   (pcase form
     (`(put (quote ,name) (quote ,(and property (or 'romacs-lint-cost 'romacs-lint-hot)))
-           ,(or `(quote ,value) (and value (pred stringp))))
+           ,(or `(quote ,value) (and value (or (pred stringp) (pred numberp) 't))))
      (unless (romacs-lint-reach--valid-p property value)
        (funcall emit "cost-declaration" "warning" 'put
                 (format "`%s' of `%s' is not read; fix: give %s" property name

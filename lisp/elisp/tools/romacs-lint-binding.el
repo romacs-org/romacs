@@ -1,4 +1,4 @@
-;;; romacs-lint-binding.el --- Global specials bound as lexical locals  -*- lexical-binding: t -*-
+;;; romacs-lint-binding.el --- Bindings that are dynamic, or not, by accident  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -14,6 +14,14 @@
 ;;
 ;; Both the trusted file walk (expanded code) and the draft walk
 ;; (unexpanded) ask `romacs-lint-binding-accumulator-p'.
+;;
+;; The other way round, a `let' of another library's variable binds nothing a
+;; callee sees when that library is loaded only inside it, as by the call of an
+;; autoload: a variable not yet declared is bound lexically.  It works from the
+;; second call on, and always in a machine that has the library, as the one that
+;; lints may.  So ask what the file loads itself, which is in `load-history', and
+;; what the function requires before.  A draft is often one function without its
+;; file's header, so only files are asked.
 
 ;;; Code:
 
@@ -89,6 +97,79 @@ Recognize the expanded `setq' and the draft place macros."
                               (romacs-lint-binding--reads-p name value))))
         (t (cl-some (lambda (part) (romacs-lint-binding--reads-p name part))
                     (romacs-lint-binding--operands form)))))
+
+(defvar romacs-lint-binding-seen nil
+  "The variables the linted file sees declared, a table, or nil to not ask.")
+
+(defconst romacs-lint-binding--at-start (mapcar #'car load-history)
+  "The files loaded before this one: what a machine has when it starts.")
+
+(defun romacs-lint-binding--providers ()
+  "What `load-history' holds of the file that last provided each feature."
+  (let ((providers (make-hash-table :test #'eq)))
+    (dolist (entry load-history providers)
+      (dolist (item (cdr entry))
+        (when (and (eq (car-safe item) 'provide) (not (gethash (cdr item) providers)))
+          (puthash (cdr item) entry providers))))))
+
+(defun romacs-lint-binding--declared (entries providers)
+  "The variables declared by ENTRIES of `load-history' and all they require.
+PROVIDERS is as `romacs-lint-binding--providers' gives it.  Return a table."
+  (let ((declared (make-hash-table :test #'eq)) (visited (make-hash-table :test #'eq)))
+    (while entries
+      (let ((entry (pop entries)))
+        (unless (gethash entry visited)
+          (puthash entry t visited)
+          (dolist (item (cdr entry))
+            (cond ((symbolp item) (puthash item t declared))
+                  ((eq (car-safe item) 'require)
+                   (when-let* ((next (gethash (cdr item) providers))) (push next entries))))))))
+    declared))
+
+(defun romacs-lint-binding--required (form &optional except)
+  "The features FORM requires by name, those inside the form EXCEPT left out."
+  (pcase form
+    ((or (pred atom) (pred (eq except)) (guard (not (proper-list-p form))) `(quote . ,_)) nil)
+    (`(require (quote ,(and feature (pred symbolp))) . ,_) (list feature))
+    (_ (mapcan (lambda (part) (romacs-lint-binding--required part except)) form))))
+
+(defun romacs-lint-binding-seen-from (file forms)
+  "The variables declared at the start, or by FILE of FORMS as it loads.
+Return a table, or nil when FILE is not loaded."
+  (when-let* ((entry (assoc file load-history)))
+    (let ((providers (romacs-lint-binding--providers)))
+      (romacs-lint-binding--declared
+       (append (list entry)
+               ;; No history has what a macro requires as it is expanded.
+               (delq nil (mapcar (lambda (feature) (gethash feature providers))
+                                 (mapcan #'romacs-lint-binding--required
+                                         (cl-remove-if-not (lambda (form) (memq (car-safe form) '(eval-when-compile eval-and-compile)))
+                                                           forms))))
+               (cl-remove-if-not (lambda (each) (member (car each) romacs-lint-binding--at-start)) load-history))
+       providers))))
+
+(defvar romacs-lint-binding-form nil
+  "The expanded top-level form that is walked.")
+
+(defun romacs-lint-binding--required-before-p (name binder)
+  "Does the walked form require a library that declares NAME outside BINDER?"
+  (let ((providers (romacs-lint-binding--providers)))
+    (gethash name (romacs-lint-binding--declared
+                   (delq nil (mapcar (lambda (feature) (gethash feature providers))
+                                     (romacs-lint-binding--required romacs-lint-binding-form binder)))
+                   providers))))
+
+(defun romacs-lint-binding-unseen (name binder special)
+  "The library whose variable NAME the `let' BINDER may bind for nobody, or nil.
+The file declares NAME neither in table SPECIAL nor through what it loads,
+the function requires no library for it before, and BINDER does not read it."
+  (when-let* (((and romacs-lint-binding-seen name (symbolp name) (special-variable-p name)))
+              ((not (or (gethash name special) (gethash name romacs-lint-binding-seen))))
+              (library (symbol-file name 'defvar))
+              ((not (cl-some (lambda (term) (romacs-lint-binding--reads-p name term))
+                             (if (eq (car binder) 'let*) (cdr binder) (cddr binder)))))
+              ((not (romacs-lint-binding--required-before-p name binder))))
+    (file-name-base library)))
 
 (defun romacs-lint-binding-accumulator-p (name init body special)
   "Non-nil when a `let' of NAME to INIT around BODY is a misnamed local.
