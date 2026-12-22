@@ -122,3 +122,36 @@ fn a_still_software_page_goes_quiet_with_its_popup_widget_open() {
     assert!(listed(&display) > 100, "and in the next surface's");
     shut(child, session);
 }
+
+#[test]
+fn an_oversized_software_view_warns_once_and_recovers_on_resize() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("software-size");
+    let staged = staged(&runtime, &dir.join("staged"));
+    let (mut child, mut session, frames) = spawn_with(&staged, &dir.join("profile"), &Launch { frames: true, ..Launch::default() });
+    let display = play(frames.expect("a frame socket"));
+    session.send(&Request::SoftwareDisplay);
+    session.until("Ready", |push| matches!(push, Push::Ready { .. }));
+    let path = dir.join("large.html");
+    std::fs::write(&path, "<!doctype html><body><script>
+        let n = 0;
+        function paint() {
+            document.body.style.background = ++n % 2 ? 'red' : 'blue';
+            if (n < 12) requestAnimationFrame(paint);
+            else document.title = 'Painted';
+        }
+        requestAnimationFrame(paint);
+    </script>").expect("fixture");
+    let large = romacs_browser_proto::Viewport { width: 4096, height: 4097, scale: 1.0 };
+    session.send(&Request::Open { page: 1, url: format!("file://{}", path.display()), viewport: large, hidden: false, load: 1 });
+    session.send(&Request::Watched { page: 1, watched: true });
+    session.until("the last change", |push| matches!(push, Push::State { state, .. } if state.title == "Painted"));
+    assert_eq!(display.paints.load(Ordering::SeqCst), 0);
+    session.send(&Request::Resize { page: 1, viewport: viewport() });
+    after(&display.paints, 0);
+    session.send(&Request::Shutdown);
+    let (code, stderr) = super::session::wait(&mut child);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr.matches("frame-too-large: page 1, 4096x4097").count(), 1, "{stderr}");
+    assert!(stderr.contains("64 MiB"), "{stderr}");
+}

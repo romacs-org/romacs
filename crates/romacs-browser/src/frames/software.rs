@@ -107,10 +107,15 @@ pub(super) struct Software {
 }
 
 impl Software {
-    /// Apply CHANGE to PAGE; whether its picture now shows something new.
-    pub fn apply(&mut self, page: u64, change: Change<'_>) -> bool {
+    /// Whether CHANGE shows something new, or the dimensions of a view
+    /// that cannot fit. Never compose a later popup over the old size.
+    pub fn apply(&mut self, page: u64, change: Change<'_>) -> Result<bool, (u32, u32)> {
         let entry = self.pages.entry(page).or_default();
         match change {
+            Change::View(pixels) if pixels.bytes.len() as u64 > MAX_REGION => {
+                entry.view = None;
+                return Err((pixels.width, pixels.height));
+            }
             Change::View(pixels) => entry.view.get_or_insert_default().copy(pixels),
             Change::Popup { origin, pixels } => {
                 let (picture, at) = entry.popup.get_or_insert_with(|| (Picture::default(), origin));
@@ -119,15 +124,15 @@ impl Software {
             }
             Change::Moved(origin) => match &mut entry.popup {
                 Some((_, at)) if *at != origin => *at = origin,
-                _ => return false,
+                _ => return Ok(false),
             },
             Change::Hidden => {
                 if entry.popup.take().is_none() {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
-        entry.view.is_some()
+        Ok(entry.view.is_some())
     }
 
     /// Forget PAGE's pictures.
@@ -141,16 +146,14 @@ impl Software {
     }
 
     /// Put PAGE's picture in the region, which no paint holds, as paint
-    /// SEQ; `None` when PAGE shows nothing or its picture is larger than a
-    /// region may be.
+    /// SEQ; `None` when PAGE shows nothing.
     ///
     /// # Errors
     /// The system refused a new region.
     pub fn prepare(&mut self, page: u64, seq: u64) -> io::Result<Option<Prepared<'_>>> {
         let Some(entry) = self.pages.get(&page) else { return Ok(None) };
         let Some(view) = &entry.view else { return Ok(None) };
-        let Some(len) = frame_len(view.width, view.height).filter(|len| *len <= MAX_REGION) else { return Ok(None) };
-        let capacity = usize::try_from(len.next_multiple_of(8)).map_err(io::Error::other)?;
+        let capacity = view.bytes.len().next_multiple_of(8);
         let pixels = match &entry.popup {
             Some((popup, origin)) => {
                 compose(view, popup, *origin, &mut self.scratch);

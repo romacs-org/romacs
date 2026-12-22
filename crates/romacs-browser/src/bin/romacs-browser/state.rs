@@ -7,7 +7,7 @@
 //! a handler back from inside one, and the handler borrows it too.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -83,6 +83,8 @@ pub struct Page {
     /// Whether a surface shows its paints (`watch.rs`), how its display
     /// keeps up, and whether its repaint is posted (`paint.rs`).
     pub upkeep: Upkeep,
+    /// Keep diagnostics deduplicated across changes of surface.
+    pub oversized: HashSet<(u32, u32)>,
     /// A page a page opened, from CEF's word that it will be made until
     /// it was: nothing of it is pushed before the session hears of it.
     pub opening: Option<crate::popups::Opening>,
@@ -100,7 +102,7 @@ impl Page {
             requested: vec![(load, target)], latest: load, started: 0, error_end: None,
             started_url: None, failed: None, hold: Hold::new(hidden), buttons: 0, host, blocked_count,
             cosmetics: PageCosmetics::default(), bootstrap_blank: false, bootstrap_url: None, bootstrap_pending: 0,
-            closing: false, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), opening: None,
+            closing: false, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(), opening: None,
         }
     }
 

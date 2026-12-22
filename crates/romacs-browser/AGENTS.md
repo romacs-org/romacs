@@ -13,7 +13,7 @@ and drives its pages over one control socket; Chromium runs it again as each sub
 ## Contracts
 - `romacs-browser --control-fd N --profile DIR` and `--headless` or `--frames-fd M`; the rest is CEF's. Exits: `romacs_browser_proto::exit`.
   Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:`
-  (no `Display` or `SoftwareDisplay`), `display-failed:`, `frames-closed:`.
+  (no `Display` or `SoftwareDisplay`), `display-failed:`, `frames-closed:`, `frame-too-large:` (once per page and software view size).
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
 - A `mailto:` navigation never loads: a followed one is a `Push::Mailto`.
