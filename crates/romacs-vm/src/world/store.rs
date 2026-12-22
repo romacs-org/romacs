@@ -34,10 +34,12 @@
 //! after any later one. `reset` forgets both.
 //!
 //! A restored process holds `KEY.use` shared for its life and stamps it
-//! with the time: what `prune` keeps beside the current world. One lock
-//! orders them all: `store.lock`, never deleted, held shared by whoever
-//! opens and locks a world's lock or use file or maps an image, and
-//! exclusive by `prune` and `reset` while they unlink.
+//! with the time: what `prune` keeps beside the current world. The two
+//! locks of a world are all a start takes, and it waits for neither
+//! (`locks`). `store.lock`, never deleted, is held alone by `prune` and
+//! `reset` while they unlink, so one runs at a time. Romacs before this
+//! rule holds it shared while it opens and locks a world's files or maps an
+//! image, and shares the store: `prune` holds it for one world at a time.
 use super::{arena, image};
 use crate::digest::{hex, sha256};
 use crate::{Vm, host};
@@ -47,6 +49,7 @@ use std::path::{Path, PathBuf};
 
 mod directory;
 mod keyed;
+mod locks;
 mod names;
 mod prune;
 mod publish;
@@ -57,6 +60,7 @@ pub(super) use directory::store_subdir;
 pub use directory::{pinned_dirs, pinned_env};
 use keyed::{file_digest, identity_name};
 pub use keyed::{libraries_identity, lisp_digest};
+use locks::Opened;
 pub use prune::reset;
 
 /// The format written to the manifest.
@@ -398,26 +402,31 @@ impl World {
         if !arena::active() {
             return Launch::Chain { reason: json!("no arena") };
         }
-        let usable = match self.usable() {
-            Ok(usable) => usable,
-            Err(reason) => match self.build_for(reason, builder_args, wait, on_wait) {
-                Ok(usable) => usable,
-                Err(reason) => return Launch::Chain { reason },
-            },
-        };
-        let (image, manifest) = usable;
-        // Mapped and marked in use under the store's lock: `prune` then
-        // finds this world held, or does not find it at all.
-        let _store = self.store_lock(host::Flock::Shared);
-        match arena::adopt(&image) {
-            arena::Restore::Mapped => match image::restore::<T>(&self.key) {
-                Ok((vm, carry)) => {
-                    self.mark_use();
-                    Launch::Restored { vm: Box::new(vm), carry, manifest }
-                }
-                Err(reason) => Launch::Chain { reason: json!({"image": reason}) },
-            },
-            failed => Launch::Chain { reason: arena_reason(failed) },
+        match self.open_or_build(builder_args, wait, on_wait).and_then(|opened| self.restore(opened)) {
+            Ok((vm, carry, manifest)) => Launch::Restored { vm, carry, manifest },
+            Err(reason) => Launch::Chain { reason },
+        }
+    }
+
+    /// The world held: as it is, or once a build made it usable. One that
+    /// is being deleted is not waited for.
+    fn open_or_build(&self, builder_args: impl FnOnce() -> Vec<OsString>, wait: bool, on_wait: impl FnOnce(&Json)) -> Result<Opened, Json> {
+        match self.usable().and_then(|usable| self.hold(usable)) {
+            Err(reason) if reason.get("deleting").is_none() => self.build_for(reason, builder_args, wait, on_wait).and_then(|usable| self.hold(usable)),
+            opened => opened,
+        }
+    }
+
+    /// The VM of the world OPENED, mapped, what the builder carried and the
+    /// manifest. The process holds the world in use from then on.
+    fn restore<T: super::safe::SnapshotSafe + 'static>(&self, opened: Opened) -> Result<(Box<Vm>, T, Json), Json> {
+        match arena::adopt(&opened.image) {
+            arena::Restore::Mapped => {
+                let (vm, carry) = image::restore::<T>(&self.key).map_err(|reason| json!({"image": reason}))?;
+                std::mem::forget(opened.held);
+                Ok((Box::new(vm), carry, opened.manifest))
+            }
+            failed => Err(arena_reason(failed)),
         }
     }
 
@@ -517,18 +526,8 @@ impl World {
         if !arena::active() {
             return Err(json!("no arena"));
         }
-        let (image, _manifest) = self.usable()?;
-        let _store = self.store_lock(host::Flock::Shared);
-        match arena::adopt(&image) {
-            arena::Restore::Mapped => match image::restore::<T>(&self.key) {
-                Ok((vm, carry)) => {
-                    self.mark_use();
-                    Ok((Box::new(vm), carry))
-                }
-                Err(reason) => Err(json!({"image": reason})),
-            },
-            failed => Err(json!({"image": format!("{failed:?}")})),
-        }
+        let opened = self.hold(self.usable()?)?;
+        self.restore(opened).map(|(vm, carry, _)| (vm, carry))
     }
 
     /// The world's image, opened, and its manifest, when both hold: every
@@ -558,11 +557,13 @@ impl World {
             }
             match self.try_lock() {
                 Ok(Some(lock)) => break lock,
+                // Its lock is a prune's, not a builder's.
+                Ok(None) if self.being_deleted() => return Err(json!({"world": reason, "builder": "another process deletes this world"})),
                 Ok(None) if wait => {
                     // Another launch's builder runs: wait for it, then look
                     // at what it left.
                     announce();
-                    if !self.wait_unlocked(BUILD_TIMEOUT) {
+                    if !self.wait_unlocked() {
                         return Err(json!({"world": reason, "builder": "another builder still runs"}));
                     }
                     match self.usable() {
@@ -632,39 +633,6 @@ impl World {
         }
     }
 
-    /// The world's lock, if no builder holds it.
-    fn try_lock(&self) -> std::io::Result<Option<std::fs::File>> {
-        let _store = self.store_lock(host::Flock::Shared)?;
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        let file = host::open_store_file(self.file(".lock"), host::StoreOpen::Write { create: true, truncate: false })?;
-        pause_for_test();
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        Ok(host::lock(&file, host::Flock::TryExclusive)?.then_some(file))
-    }
-
-    /// The store-wide lock, `STORE/store.lock`, taken as KIND and held
-    /// while the file lives. Never deleted, so every process locks the same
-    /// one. Every process holds it shared while it opens and locks a
-    /// world's own lock or use file, or maps an image; `prune` and `reset`
-    /// hold it exclusive while they unlink: no process is then between
-    /// opening such a file and locking it.
-    fn store_lock(&self, how: host::Flock) -> std::io::Result<std::fs::File> {
-        lock_store(&self.store, how)
-    }
-
-    /// Wait up to TIMEOUT for the builder holding the lock to end: whether
-    /// it did.
-    fn wait_unlocked(&self, timeout: std::time::Duration) -> bool {
-        let deadline = host::monotonic() + timeout;
-        loop {
-            match self.try_lock() {
-                Ok(Some(_)) => return true,
-                Ok(None) if host::monotonic() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
-                _ => return false,
-            }
-        }
-    }
-
     /// Start a builder with ARGS, handing it LOCK as its standard input. With
     /// WAIT it ends with this process's group, else it has its own. It runs in
     /// the pinned environment under the store, its output in `KEY.log`.
@@ -724,39 +692,6 @@ impl World {
         let attempts = self.failures().map_or(0, |f| f.0) + 1;
         let record = json!({"kind": kind, "error": error, "attempts": attempts, "at": now_seconds()});
         self.publish(".failed", &serde_json::to_vec(&record).map_err(std::io::Error::other)?)
-    }
-
-    /// Hold `KEY.use` shared for this process's life, stamped with the time:
-    /// the world is in use, and was just now (`prune`).
-    fn mark_use(&self) {
-        let Ok(_store) = self.store_lock(host::Flock::Shared) else { return };
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        if let Ok(file) = host::open_store_file(self.file(".use"), host::StoreOpen::Write { create: true, truncate: false }) {
-            // HOST(escape): the usage marker's time, which pruning reads: metadata others see
-            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            let _ = file.set_modified(host::clock());
-            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            if host::lock(&file, host::Flock::TryShared).unwrap_or(false) {
-                std::mem::forget(file);
-            }
-        }
-    }
-}
-
-/// Shipped binaries never wait for the test driver.
-#[cfg(not(feature = "test-hooks"))]
-fn pause_for_test() {}
-
-/// Between opening and locking the world, signal the test driver in
-/// `DIR/paused` and wait for `DIR/resume` when `ROMACS_WORLD_TEST_PAUSE_LOCK=DIR`.
-#[cfg(feature = "test-hooks")]
-fn pause_for_test() {
-    let Some(dir) = host::getenv("ROMACS_WORLD_TEST_PAUSE_LOCK").map(PathBuf::from) else { return };
-    // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-    let _ = host::write_store_file(dir.join("paused"), b"");
-    let deadline = host::monotonic() + std::time::Duration::from_mins(1);
-    while !host::probe(host::Probe::Exists, dir.join("resume")) && host::monotonic() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 

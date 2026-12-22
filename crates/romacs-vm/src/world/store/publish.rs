@@ -17,8 +17,6 @@ impl World {
         // The launcher's lock, handed on; taking it again on the same open
         // file only confirms it.
         let handed = host::take_marker(LOCK_ENV).and_then(|fd| fd.to_str()?.parse::<i32>().ok());
-        // Without one, the world's lock is opened and locked under the
-        // store's, held until the flock is: `prune` cannot unlink it between.
         let lock = if let Some(fd) = handed {
             // UNSAFE(a descriptor inherited by number has no safe owner: from_raw_fd is unsafe)
             // SAFETY: the launcher handed this process the world's lock at FD,
@@ -28,7 +26,7 @@ impl World {
             // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
             host::lock(&lock, host::Flock::TryExclusive)?.then_some(lock)
         } else {
-            self.try_lock()?
+            self.builder_lock()?
         }.ok_or_else(|| std::io::Error::other("another builder holds the lock"))?;
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         host::close_on_exec(&lock)?;
