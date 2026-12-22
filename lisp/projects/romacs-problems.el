@@ -273,15 +273,18 @@ from then on, which outlives it."
   "Make ITEM's problem PROBLEM, which says the same.
 Its mark is another if it looks otherwise, and is not touched if PROBLEM
 has nothing new at all: then ITEM keeps the one it had."
-  (let ((before (romacs-problems--item-problem item)))
-    (if (not (equal-including-properties (romacs-problem-properties problem) (romacs-problems--item-looks item)))
+  (let ((before (romacs-problems--item-problem item)) (looks (romacs-problems--item-looks item)))
+    (if (not (equal-including-properties (romacs-problem-properties problem) looks))
         (progn (romacs-problems--unmark item)
                (setf (romacs-problems--item-problem item) problem)
                (romacs-problems--mark item))
       (setf (romacs-problem-beg before) (romacs-problem-beg problem)
             (romacs-problem-end before) (romacs-problem-end problem)
             (romacs-problem-given before) (romacs-problem-given problem)
-            (romacs-problem-overlay problem) (romacs-problems--item-mark item))
+            (romacs-problem-overlay problem) (romacs-problems--item-mark item)
+            ;; One object, which the comparison below need not look into.
+            (romacs-problem-properties problem) looks
+            (romacs-problem-properties before) looks)
       (unless (equal-including-properties problem before)
         (setf (romacs-problems--item-problem item) problem)
         (overlay-put (romacs-problems--item-mark item) 'flymake-diagnostic problem)))))
