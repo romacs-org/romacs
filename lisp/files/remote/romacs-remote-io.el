@@ -105,10 +105,16 @@
 
 (defun romacs-remote--insert-directory (filename switches &optional wildcard full-directory-p)
   "Handle `insert-directory' with ls-lisp, over one read of the directory.
-SWITCHES is a string or a list of strings, as `insert-directory' takes it."
+SWITCHES is a string or a list of strings, as `insert-directory' takes it.
+A single file that is gone lists as nothing, for a list of files to go on
+past it as `ls' does."
   (require 'ls-lisp)
-  (ls-lisp--insert-directory filename (if (listp switches) (string-join switches " ") switches)
-                             wildcard full-directory-p))
+  (condition-case err
+      (ls-lisp--insert-directory filename (if (listp switches) (string-join switches " ") switches)
+                                 wildcard full-directory-p)
+    (file-error
+     (when (or wildcard full-directory-p (file-exists-p filename))
+       (signal (car err) (cdr err))))))
 
 (defun romacs-remote--same-host-p (a b)
   "Return non-nil when A and B reside on the same remote connection."

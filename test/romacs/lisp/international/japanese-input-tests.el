@@ -28,6 +28,12 @@
   "K still turns the pending kana to katakana, which SPC accepts."
   (should (equal (japanese-input-tests--type "kaK ") "カ")))
 
+(ert-deftest japanese-input-toggled-katakana-ends-in-n ()
+  "K turns a final n to ん as it turns the kana, whichever key accepts it."
+  (should (equal (japanese-input-tests--type "panK ") "パン"))
+  (should (equal (japanese-input-tests--type "ra-menK\r") "ラーメン"))
+  (should (equal (japanese-input-tests--type "nihonKK ") "にほん")))
+
 (ert-deftest japanese-input-space-alone-is-a-space ()
   "With no kana pending SPC inserts itself."
   (should (equal (japanese-input-tests--type " ") " "))

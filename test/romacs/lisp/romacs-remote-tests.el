@@ -140,6 +140,29 @@
         (should (equal (names "-lR") '("aaa" "bbb" "ccc" "sub" "inner")))
         (should (dired-goto-file (concat dir "sub/inner")))))))
 
+(ert-deftest romacs-remote-test-dired-reverts-a-file-list-past-a-missing-name ()
+  "A list of files keeps those left when one is deleted, as a local one does."
+  (romacs-remote-test--with-listed-directory dir
+    (with-current-buffer (dired-noselect (list dir "ccc" "aaa" "bbb") "-l")
+      (delete-file (concat dir "aaa"))
+      (revert-buffer)
+      (should (equal (romacs-remote-test--dired-names) '("ccc" "bbb"))))
+    (should-error (insert-directory (concat dir "gone/") "-l" nil t) :type 'file-error)))
+
+(ert-deftest romacs-remote-test-grouping-directories-asks-nothing-of-links ()
+  "Directories first costs no round trip a link: its target is not asked."
+  (romacs-remote-test--with-listed-directory dir
+    (make-symbolic-link "sub" (concat dir "link"))
+    (let ((asked 0))
+      (cl-letf* ((stat (symbol-function 'romacs-remote--file-directory-p))
+                 ((symbol-function 'romacs-remote--file-directory-p)
+                  (lambda (file) (when (string-suffix-p "/sub" file) (cl-incf asked)) (funcall stat file))))
+        (with-temp-buffer
+          (setq default-directory dir)
+          (insert-directory dir "-l --group-directories-first" nil t)
+          (should (< (progn (goto-char 1) (search-forward " sub\n")) (progn (goto-char 1) (search-forward " aaa\n"))))))
+      (should (= asked 0)))))
+
 (ert-deftest romacs-remote-test-dired-lists-wildcards-and-single-files ()
   "A wildcard lists its matches, and a new file is added by its own name."
   (romacs-remote-test--with-listed-directory dir

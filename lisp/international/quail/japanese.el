@@ -65,16 +65,23 @@
 
 ;; Convert Hiragana <-> Katakana in the current translation region.
 (defun quail-japanese-toggle-kana ()
+  "Turn the pending hiragana to katakana, or back, a final `n' as ん."
   (interactive)
   (setq quail-translating nil)
   (let ((start (overlay-start quail-conv-overlay))
 	(end (overlay-end quail-conv-overlay)))
     (save-excursion
+      (when (equal quail-current-str "n")
+        (goto-char (1- end))
+        (insert ?ん)
+        (delete-char 1))
       (goto-char start)
       (if (re-search-forward "\\cH" end t)
 	  (japanese-katakana-region start end)
 	(japanese-hiragana-region start end)))
-    (setq quail-conversion-str
+    ;; The region holds what the current key gave: it is not to come again.
+    (setq quail-current-str nil
+          quail-conversion-str
 	  (buffer-substring (overlay-start quail-conv-overlay)
 			    (overlay-end quail-conv-overlay)))))
 
