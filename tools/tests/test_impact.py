@@ -361,7 +361,7 @@ class Select(unittest.TestCase):
         self.assertTrue(self.select('crates/romacs-display-runtime/assets/romacs.desktop')['filter'])
 
     def test_standalone_tools_only_reach_their_python_suite(self):
-        for tool, suite in (('worktree-prune', 'worktree_prune'), ('lib/scaling_probes.py', 'scaling_probes')):
+        for tool, suite in (('check-macos', 'check_macos'), ('worktree-prune', 'worktree_prune'), ('lib/scaling_probes.py', 'scaling_probes')):
             answer = self.select('tools/' + tool)
             self.assertEqual((answer['filter'], answer['harnesses']), ('', {}))
             self.assertEqual(answer['python'], [f'tools/tests/test_{suite}.py'])

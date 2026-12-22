@@ -14,10 +14,10 @@ cargo test --locked -p romacs-vm-gui --lib -- browser_ --test-threads=1 2>&1 | t
 grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
 
 selector=t
-[ -n "${ROMACS_TEST_CEF:-}" ] || selector='(not "-cef\\'"'"'")'
+[ -n "${ROMACS_TEST_CEF+set}" ] || selector='(not "-cef\\'"'"'")'
 for suite in browser browser-dialogs browser-paths browser-kill browser-zoom browser-log; do
     "$romacs" -Q --batch -L test/romacs/lisp -l ert -l "test/romacs/lisp/romacs-$suite-tests.el" \
         --eval "(ert-run-tests-batch-and-exit '$selector)" 2>&1 | tee "$log"
     grep -Eq '^Ran [1-9][0-9]* tests, [1-9][0-9]* results as expected' "$log"
-    if [ -n "${ROMACS_TEST_CEF:-}" ] && grep -E '^ +skipped ' "$log"; then exit 1; fi
+    if [ -n "${ROMACS_TEST_CEF+set}" ] && grep -E '^ +skipped ' "$log"; then exit 1; fi
 done

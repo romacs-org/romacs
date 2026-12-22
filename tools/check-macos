@@ -19,6 +19,7 @@ Exits 0 when it type-checks, 1 when it does not, 2 when it could not run.
 import hashlib
 import io
 import os
+import platform
 from pathlib import Path
 import re
 import subprocess
@@ -100,7 +101,7 @@ def environment(environ, library, compiler, target_dir):
     (none for rustup's), native code stood in for by COMPILER."""
     env = {**environ, 'CARGO_TARGET_DIR': str(target_dir), 'PKG_CONFIG_ALLOW_CROSS': '1',
            # mupdf-sys then builds no C and only binds its headers, here with this host's libc.
-           'DOCS_RS': '1', 'BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_darwin': '--target=x86_64-unknown-linux-gnu'}
+           'DOCS_RS': '1', 'BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_darwin': f'--target={platform.machine()}-unknown-linux-gnu'}
     env.update({f'{tool}_aarch64_apple_darwin': str(compiler) for tool in ('CC', 'CXX', 'AR')})
     if library:
         # Cargo reads the first of these that is set, and no other.
@@ -143,7 +144,7 @@ def main(packages):
         library = None if installed() else standard_library(pinned_version((ROOT / 'rust-toolchain.toml').read_text()), cache)
         env = environment(os.environ, library, stand_in(cache), target_dir)
         fetch_dependencies(env)
-    except Unavailable as error:
+    except (Unavailable, OSError, tarfile.TarError) as error:
         print(f'check-macos: {error}', file=sys.stderr)
         return 2
     return 1 if subprocess.run(command(packages), cwd=ROOT, env=env).returncode else 0

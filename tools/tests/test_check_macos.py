@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """tools/check-macos: what it fetches, and what it asks of Cargo."""
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -79,6 +80,12 @@ class Cargo(unittest.TestCase):
         offline = subprocess.CompletedProcess([], 101, '', 'error: no matching package')
         with self.assertRaisesRegex(check.Unavailable, 'no matching package'), patch.object(check.subprocess, 'run', return_value=offline):
             check.fetch_dependencies({})
+
+    def test_a_cache_it_cannot_write_is_no_type_error(self):
+        with patch.object(check, 'installed', return_value=True), patch.object(check, 'stand_in', side_effect=PermissionError('read-only')), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(check.main([]), 2)
+        self.assertIn('read-only', said.getvalue())
 
 
 if __name__ == '__main__':

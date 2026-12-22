@@ -304,7 +304,7 @@ def macos(root, names):
     if done.returncode == 0:
         return 'ok', 'type-checks for aarch64-apple-darwin', []
     if done.returncode == 1:
-        return 'FAIL', 'does not type-check for aarch64-apple-darwin', [*build_errors(done.stderr), 'fix: tools/check-macos PACKAGE shows it whole']
+        return 'FAIL', 'does not type-check for aarch64-apple-darwin', [*(build_errors(done.stderr) or done.stderr.splitlines()[-2:]), 'fix: tools/check-macos PACKAGE shows it whole']
     return 'SKIP', 'incomplete: tools/check-macos could not run', done.stderr.splitlines()[-2:]
 
 
@@ -684,7 +684,7 @@ def main():
     parser.add_argument('--trunk', default=os.environ.get('ROMACS_BASE', 'beta'), help='the branch this one lands on (default beta)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='run focused checks only')
-    mode.add_argument('--no-tests', action='store_true', help='leave the tests out: they build test targets')
+    mode.add_argument('--no-tests', action='store_true', help='leave the tests out; the macos stage still type-checks')
     parser.add_argument('--threads', type=positive, default=8, help='test workers of the tests stage, one for a display package')
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')

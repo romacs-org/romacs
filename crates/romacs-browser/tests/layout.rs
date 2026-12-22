@@ -14,7 +14,7 @@ use std::process::Command;
 /// splits the runtime and headers between lib/cef and include/cef.
 fn headers(runtime: &Path) -> Option<PathBuf> {
     let root = runtime.ancestors().take(3).find(|path| path.ends_with("Release")).and_then(Path::parent);
-    let system = runtime.parent()?.parent().filter(|_| runtime.ends_with("lib/cef")).map(|prefix| prefix.join("include/cef"));
+    let system = runtime.ancestors().nth(2).filter(|_| runtime.ends_with("lib/cef")).map(|prefix| prefix.join("include/cef"));
     [Some(runtime), root, system.as_deref()].into_iter().flatten()
         .find(|dir| dir.join("include/cef_api_hash.h").is_file()).map(Path::to_owned)
 }
