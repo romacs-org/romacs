@@ -613,7 +613,7 @@ pub fn replay(record: &Json) -> Option<Json> {
             "dir-list" => {
                 if let Ok(entries) = super::fs::listing::read_dir(path()?) {
                     let read = if record["terminal"] == "stopped" { record["names"].as_array()?.len() } else { usize::MAX };
-                    entries.at_least(read).take(read).for_each(drop);
+                    entries.at_least(read, crate::quit::NativeStop::never()).take(read).for_each(drop);
                 }
             }
             "canon" => { let _ = super::fs::canonicalize(path()?); }

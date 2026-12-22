@@ -3,6 +3,7 @@
 use super::super::blocking::Since;
 use super::super::{as_evaluator, entries_read, take_blocked_by};
 use super::{Ids, Probe, output};
+use crate::quit::NativeStop;
 use std::path::Path;
 
 /// The calls BODY makes on the evaluator, as (API, CLASS, COUNT), by name.
@@ -67,7 +68,7 @@ fn a_listing_reads_no_further_than_its_caller() {
     let list = || super::listing::read_dir(dir.path()).unwrap();
     assert_eq!(entries_read(|| assert!(list().any(|entry| entry.is_ok()))), 1);
     assert_eq!(entries_read(|| assert_eq!(list().typed().take(5).count(), 5)), 5);
-    assert_eq!(entries_read(|| assert_eq!(list().at_least(5).take(6).count(), 6)), 6, "one at a time past those it is sure to take");
+    assert_eq!(entries_read(|| assert_eq!(list().at_least(5, NativeStop::never()).take(6).count(), 6)), 6, "one at a time past those it is sure to take");
 }
 
 /// A long listing read whole is timed by the batch and loses no entry; the
@@ -80,7 +81,7 @@ fn a_typed_listing_is_metered_by_the_batch() {
     std::fs::create_dir(dir.path().join("dir")).unwrap();
     expected.push(("dir".into(), true));
     let mut seen = Vec::new();
-    let calls = metered(|| for entry in super::listing::read_dir(dir.path()).unwrap().at_least(usize::MAX).typed() {
+    let calls = metered(|| for entry in super::listing::read_dir(dir.path()).unwrap().at_least(usize::MAX, NativeStop::never()).typed() {
         let entry = entry.unwrap();
         seen.push((entry.file_name().into_string().unwrap(), entry.file_type().unwrap().is_dir()));
     });

@@ -8,6 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::super::blocking::{blocking, evaluator_here, host_call};
+use crate::quit::NativeStop;
 use super::super::record::{building, encoded, errno, keyed_path, path_json, probed, record};
 use super::entry_type_json;
 
@@ -45,6 +46,9 @@ pub struct ReadDir {
     /// How many more entries the caller is sure to take (`at_least`).  No
     /// batch goes past them, as any entry may be the one the disk stalls on.
     sure: usize,
+    /// Whether a quit waits for the caller's next poll.  A batch ends when
+    /// one does, so a C-g waits for no entry past that poll.
+    stop: NativeStop,
     typed: bool,
     listing: Option<Listing>,
 }
@@ -54,16 +58,18 @@ pub(super) const READ_AHEAD: usize = 64;
 
 impl ReadDir {
     fn new(entries: std::fs::ReadDir, listing: Option<Listing>) -> Self {
-        Self { entries, ahead: VecDeque::new(), sure: 0, typed: false, listing }
+        Self { entries, ahead: VecDeque::new(), sure: 0, stop: NativeStop::never(), typed: false, listing }
     }
 
     /// The same listing for a caller that takes its next COUNT entries, or
     /// all there are, whatever they hold: those are read by the batch.  Any
     /// other is read one entry at a time, as the caller may stop at each.
+    /// STOP is the probe of a caller that polls for quit as it goes.
     // HOST(pure): a stat, a listing or a path query
     #[must_use]
-    pub fn at_least(mut self, count: usize) -> Self {
+    pub(crate) fn at_least(mut self, count: usize, stop: NativeStop) -> Self {
         self.sure = count;
+        self.stop = stop;
         self
     }
 
@@ -80,23 +86,23 @@ impl ReadDir {
         let (typed, recorded) = (self.typed, self.listing.is_some());
         self.entries.next().map(|entry| entry.map(|entry| {
             #[cfg(test)]
-            tests::READ.set(tests::READ.get() + 1);
+            tests::note_read();
             let kind = if typed { entry.file_type().ok() } else { None };
             DirEntry { entry, kind, recorded }
         }))
     }
 
-    /// Read on, to a failure, the end or a whole batch: one entry, unless
-    /// the caller is sure to take more.
+    /// Read on, to a failure, the end, a quit or a whole batch: one entry,
+    /// unless the caller is sure to take more.
     fn read_ahead(&mut self) {
         let batch = self.sure.clamp(1, READ_AHEAD);
-        self.sure = self.sure.saturating_sub(batch);
         blocking("readdir", "pure", || while self.ahead.len() < batch {
             let Some(entry) = self.read() else { break };
             let failed = entry.is_err();
             self.ahead.push_back(entry);
-            if failed { break; }
+            if failed || self.stop.due() { break; }
         });
+        self.sure = self.sure.saturating_sub(self.ahead.len());
     }
 }
 
@@ -188,11 +194,20 @@ impl DirEntry {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    type Press = (usize, Box<dyn Fn()>);
 
     thread_local! {
         /// The entries this test thread took from the host's listings.
-        pub(super) static READ: Cell<usize> = const { Cell::new(0) };
+        static READ: Cell<usize> = const { Cell::new(0) };
+        /// What happens while the host reads the entry of that number.
+        static DURING: RefCell<Option<Press>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn note_read() {
+        READ.set(READ.get() + 1);
+        DURING.with_borrow(|during| if let Some((at, press)) = during && *at == READ.get() { press(); });
     }
 
     /// How many entries BODY, run as the evaluator, takes from the host.
@@ -200,5 +215,13 @@ pub(crate) mod tests {
         READ.set(0);
         super::super::super::as_evaluator(None, body);
         READ.get()
+    }
+
+    /// `entries_read`, PRESS called while the host reads the entry numbered AT.
+    pub(crate) fn entries_read_with(at: usize, press: impl Fn() + 'static, body: impl FnOnce()) -> usize {
+        DURING.set(Some((at, Box::new(press))));
+        let read = entries_read(body);
+        DURING.set(None);
+        read
     }
 }
