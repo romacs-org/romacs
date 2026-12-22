@@ -10352,7 +10352,6 @@ REPORT-FN is Flymake's callback.
 (fn REPORT-FN &rest ARGS)")
 (register-definition-prefixes "flymake-cc" '("flymake-cc-"))
 
-
 
 ;;; Generated autoloads from ../text/foldout.el
 
