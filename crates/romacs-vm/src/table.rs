@@ -329,9 +329,9 @@ impl<T> Table<T> {
     /// base entries.  Rebuild allocation cards from the copied colours.
     #[cfg(all(feature = "test-hooks", target_os = "linux"))]
     pub(crate) fn resume_from(&mut self, source: &Self) {
+        self.cards = Storage::from(vec![0; self.uncolored.len().div_ceil(CARD)]);
         self.colors = source.colors.clone();
         self.image = source.image.clone();
-        self.cards = Storage::from(vec![0; self.uncolored.len().div_ceil(CARD)]);
         self.entries = std::mem::take(&mut self.uncolored);
         self.clear_marks();
     }
@@ -341,8 +341,8 @@ impl<T> Table<T> {
     /// they take a byte an entry.
     pub(crate) fn color_copied(&mut self) {
         let len = self.uncolored.len();
-        self.colors = Storage::from(vec![OLD | IN_USE; len]);
         self.cards = Storage::from(vec![0; len.div_ceil(CARD)]);
+        self.colors = Storage::from(vec![OLD | IN_USE; len]);
         self.entries = std::mem::take(&mut self.uncolored);
     }
 }
