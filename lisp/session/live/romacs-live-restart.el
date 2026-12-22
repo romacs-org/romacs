@@ -36,8 +36,14 @@ One without a build.json is known by its runtime root as well."
   (let ((ours (romacs-live-build)))
     (and (plist-get build :executable)
          (cl-every (lambda (key) (equal (plist-get build key) (plist-get ours key)))
-                   (if (plist-get ours :commit) '(:executable :commit :tree :epoch)
-                     '(:executable :commit :root :epoch))))))
+                   '(:executable :commit :tree :epoch))
+         (or (plist-get ours :commit)
+             (warm-restart--locally
+               (equal (romacs-live--root-name build) (romacs-live--root-name ours)))))))
+
+(defun romacs-live--root-name (build)
+  "The true name of BUILD's runtime root: a restart may name it by another."
+  (and-let* ((root (plist-get build :root))) (directory-file-name (file-truename root))))
 
 (defun romacs-live--replay (ledger done)
   "Load LEDGER's files over this session, then call DONE.
