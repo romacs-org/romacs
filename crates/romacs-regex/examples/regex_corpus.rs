@@ -3,16 +3,16 @@
 //! only. One checksum line, or one per pattern with `each`.
 use romacs_regex::{DefaultSyntaxLookup, re_search, regex_compile, take_matcher_error};
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let patterns = std::fs::read_to_string(&a[0]).unwrap();
-    let text = std::fs::read(&a[1]).unwrap();
-    let (first, step) = (a[2].parse().unwrap(), a[3].parse().unwrap());
+    let patterns = std::fs::read_to_string(&a[0])?;
+    let text = std::fs::read(&a[1])?;
+    let (first, step) = (a[2].parse()?, a[3].parse()?);
     let (way, fold, each) = (a[4].as_str(), a[5] == "1", a.len() > 6);
     let mut sum = 0u64;
     for (n, line) in patterns.lines().enumerate().skip(first).step_by(step) {
-        let hex = line.split('\t').next().unwrap();
-        let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let hex = line.split('\t').next().unwrap_or_default();
+        let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16)).collect::<Result<_, _>>()?;
         let Ok(source) = String::from_utf8(bytes) else { continue };
         let Ok(pattern) = regex_compile(&source, false, fold) else { continue };
         if each { sum = 0; }
@@ -24,7 +24,7 @@ fn main() {
             for (s, e) in r.start.iter().zip(&r.end) {
                 sum = sum.wrapping_mul(31).wrapping_add((s * 7 + e).cast_unsigned());
             }
-            let (s, e) = (r.start[0].cast_unsigned() as usize, r.end[0].cast_unsigned() as usize);
+            let (s, e) = (usize::try_from(r.start[0])?, usize::try_from(r.end[0])?);
             if forward {
                 at = if e > s { e } else { e + 1 };
                 while at < text.len() && text[at] & 0xC0 == 0x80 { at += 1; }
@@ -40,4 +40,5 @@ fn main() {
         if each { println!("{n} {sum}{}", if overflow { " overflow" } else { "" }); }
     }
     if !each { println!("{sum}"); }
+    Ok(())
 }

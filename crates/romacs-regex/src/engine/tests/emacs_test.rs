@@ -388,10 +388,10 @@ fn posix_space_class_matches_newline_cr_under_standard_syntax() {
 /// word or symbol start does not hold there.
 #[test]
 fn a_backward_match_asserts_at_its_end_like_gnu() {
-    for (pattern, start) in [(" \\<", 3), (" \\_<", 3), (" \\b", 7)] {
+    for (pattern, start, end) in [(" \\<", 3, 4), (" \\_<", 3, 4), (" \\b", 7, 8)] {
         let compiled = regex_compile(pattern, false, false).expect("compile");
         let found = re_search(&compiled, b"one two three", 8, -8, &DefaultSyntaxLookup, 8);
-        assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((start, start as i64 + 1)), "{pattern:?}");
+        assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((start, end)), "{pattern:?}");
     }
 }
 

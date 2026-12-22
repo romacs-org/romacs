@@ -23,6 +23,7 @@ pub fn set_quit_probe(probe: Option<fn() -> bool>) -> Option<fn() -> bool> {
 
 /// Whether the host has a quit pending on this thread. `false` when no probe
 /// is installed. A search asks once per few thousand steps.
+#[must_use]
 #[inline]
 pub fn quit_pending() -> bool {
     QUIT_PROBE.get().is_some_and(|probe| probe())

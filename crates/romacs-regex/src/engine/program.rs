@@ -1,7 +1,7 @@
 //! The compiled program: a flat instruction list, its character classes,
 //! what each instruction can start with, and the states a search records.
 
-use super::one_char::{Class, Fold, literal_first};
+use super::one_char::{Class, Fold, first_word, literal_first};
 use super::search::starts::{ByteScan, StartAnchor};
 use super::subject::Assertion;
 use super::syntax_lead::SyntaxLead;
@@ -57,7 +57,7 @@ impl First {
 
     pub(crate) fn new(ascii: u128, high: bool) -> Self {
         let rest = if high { u64::MAX } else { 0 };
-        Self([ascii as u64, (ascii >> 64) as u64, rest, rest])
+        Self([first_word(ascii), first_word(ascii >> 64), rest, rest])
     }
 
     #[inline]
@@ -96,6 +96,7 @@ pub(crate) const NO_NODE: u32 = u32::MAX;
 const MAX_STATES: usize = 4096;
 
 #[derive(Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent fact about the pattern")]
 pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) pool: Vec<u8>,

@@ -91,7 +91,7 @@ impl Random {
             if depth > 0 && self.below(5) < 2 {
                 let open = self.pick(&[r"\(", r"\(?:"]);
                 let arms: Vec<_> = (0..=self.below(3)).map(|_| self.pattern(depth - 1)).collect();
-                out += &format!("{open}{}\\)", arms.join(r"\|"));
+                for part in [open, &arms.join(r"\|"), r"\)"] { out += part; }
             } else {
                 out += self.pick(&["a", "b", "ab", ".", "[ab]", "[^b;]", r"\w", r"\s-", r"\(?:\)", "é", r"\Sw"]);
             }

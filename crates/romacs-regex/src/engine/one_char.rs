@@ -202,8 +202,10 @@ impl Class {
     }
 }
 
-fn first_word(set: u128) -> u64 {
-    (set & u128::from(u64::MAX)) as u64
+/// The members of SET below 64.
+#[expect(clippy::cast_possible_truncation, reason = "the low half is what is wanted")]
+pub(crate) const fn first_word(set: u128) -> u64 {
+    set as u64
 }
 
 impl Fold<'_> {

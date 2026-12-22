@@ -111,6 +111,18 @@ pub(crate) enum Stop {
     Horizon,
 }
 
+impl Stop {
+    /// What the user is told, of a pattern with BACKREFS or without.
+    fn message(self, backrefs: bool) -> Option<&'static str> {
+        match self {
+            Self::Memory => Some(STACK_FULL),
+            Self::Work if backrefs => Some("Regexp search gave up: its back reference takes too many tries on this text"),
+            Self::Work => Some("Regexp search gave up: too much backtracking on this text"),
+            Self::Quit | Self::Horizon => None,
+        }
+    }
+}
+
 thread_local! {
     static SPENT: Cell<u64> = const { Cell::new(0) };
     static GAVE_UP: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -129,6 +141,7 @@ pub fn take_matcher_error() -> Option<&'static str> {
 /// Work this thread's searches have done so far: candidates and choices
 /// tried, and characters scanned. It counts across calls, so that a host
 /// search made of several can be held to a bound as a whole.
+#[must_use]
 pub fn matcher_work() -> u64 {
     SPENT.get()
 }
@@ -256,17 +269,7 @@ impl Matcher {
             if pos > self.skip.0 && pos <= self.skip.1 { return None; }
             if pos < subject.stop && !program.first[0].has(subject.text[pos]) { return None; }
         }
-        self.fuel -= 1;
-        self.origin.get_or_insert(pos);
-        self.at = pos;
-        self.skip = (0, 0);
-        self.frames.clear();
-        self.undo.clear();
-        self.best = None;
-        if self.dirty {
-            self.slots.fill(UNSET);
-            self.dirty = false;
-        }
+        self.start_at(pos);
         let reader = Reader {
             translate: subject.pattern.translation(),
             syntax: subject.syntax,
@@ -286,18 +289,29 @@ impl Matcher {
             }
             End::Stopped(stop) => {
                 self.stopped = Some(stop);
-                GAVE_UP.set(match stop {
-                    Stop::Memory => Some(STACK_FULL),
-                    Stop::Work if program.backrefs => Some("Regexp search gave up: its back reference takes too many tries on this text"),
-                    Stop::Work => Some("Regexp search gave up: too much backtracking on this text"),
-                    Stop::Quit | Stop::Horizon => None,
-                });
+                GAVE_UP.set(stop.message(program.backrefs));
                 None
             }
             End::Failed | End::Record(..) => {
                 self.skip.0 = pos;
                 None
             }
+        }
+    }
+
+    /// Forget the candidate before the one at POS.
+    #[inline]
+    fn start_at(&mut self, pos: usize) {
+        self.fuel -= 1;
+        self.origin.get_or_insert(pos);
+        self.at = pos;
+        self.skip = (0, 0);
+        self.frames.clear();
+        self.undo.clear();
+        self.best = None;
+        if self.dirty {
+            self.slots.fill(UNSET);
+            self.dirty = false;
         }
     }
 
@@ -333,6 +347,8 @@ struct Machine<'a> {
 type Flow<T> = Result<T, End>;
 
 impl Machine<'_> {
+    // SMELL(long-function): one arm per instruction, each a line or two or a
+    // call, and splitting them costs the loop its registers.
     #[expect(clippy::too_many_lines, reason = "one arm per instruction, each a line or two or a call")]
     fn run<const RECORD: bool>(&mut self, mut pc: usize, mut d: usize) -> End {
         let program = self.program;
@@ -391,16 +407,12 @@ impl Machine<'_> {
                         go = RECORD || self.matcher.arrivals.first(d);
                         pc += 1;
                     }
-                    Inst::Save(slot) => {
+                    Inst::Save(slot) | Inst::Open(slot) => {
                         flow!(self.set(slot, d));
                         pc += 1;
                     }
                     Inst::Check { slot, exit } => {
                         pc = if self.matcher.slots[slot as usize] == d { exit as usize } else { pc + 1 };
-                    }
-                    Inst::Open(slot) => {
-                        flow!(self.set(slot, d));
-                        pc += 1;
                     }
                     Inst::Zero(slot) => {
                         flow!(self.set(slot, 0));
@@ -417,8 +429,8 @@ impl Machine<'_> {
                         if count < usize::from(limit) { flow!(self.set(slot, count + 1)); }
                         pc += 1;
                     }
-                    Inst::Assert(test) => {
-                        go = self.subject.holds(test, d);
+                    Inst::Assert(assertion) => {
+                        go = self.subject.holds(assertion, d);
                         pc += 1;
                     }
                     Inst::Backref(group) => {
