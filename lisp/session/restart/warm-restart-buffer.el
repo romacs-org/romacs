@@ -167,7 +167,9 @@ disk for the one read.  An older image's record does not say."
 
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer,
-known as made here (`warm-restart--made') unless a remote host was waited for.
+known as made here (`warm-restart--made') unless it was there before or a
+remote host was waited for.  A buffer that visits no file, a directory's
+that has taken the file's place, is not changed: an error.
 A buffer with carried text keeps the old visited-file modtime, so saving
 over a file changed on disk still asks.  A clean file's text lives on
 disk, or in a live buffer still visiting it: with neither, it is
@@ -180,13 +182,16 @@ reported, not restored empty."
          ;; Any binary file's buffer is unibyte; one visited literally has no mode.
          (literal (and (plist-get record :unibyte) (eq (plist-get record :mode) 'fundamental-mode)))
          (file-mode (not (or literal (plist-get record :transcript-of))))
+         (before (buffer-list))
          (buffer (if (and (not warm-restart--defer) (not text) file-mode)
                      (find-file-noselect (plist-get record :file) t)
                    ;; Unseen, literal, transcript, or carried text: modes wait for final text.
                    (let ((auto-mode-alist nil) (magic-mode-alist nil) (magic-fallback-mode-alist nil)
                          (interpreter-mode-alist nil) (enable-local-variables nil) (find-file-hook nil))
                      (find-file-noselect (plist-get record :file) t literal)))))
-    (unless (file-remote-p (plist-get record :file)) (setq warm-restart--made buffer))
+    (unless (or (memq buffer before) (file-remote-p (plist-get record :file))) (setq warm-restart--made buffer))
+    (unless (buffer-local-value 'buffer-file-name buffer)
+      (error "%s is no file now: %s" (plist-get record :file) (buffer-local-value 'major-mode buffer)))
     (with-current-buffer buffer
       (warm-restart--put-coding record)
       (when text
@@ -277,15 +282,25 @@ Another file's buffer of that name is none."
     ('file (find-buffer-visiting (plist-get record :file)))
     ('text (get-buffer (plist-get record :name)))))
 
-(defun warm-restart--beside-file (record)
-  "RECORD, or, for a text whose namesake visits a file here, RECORD under a
-name of its own: saving the namesake would write the text over that file."
+(defun warm-restart--not-for-text (record buffer)
+  "What BUFFER is here that RECORD's text must not replace, or nil: saving
+one that visits a file would write the text over it, and a view of another
+mode, a directory's listing say, is somebody's."
+  (cond ((romacs-checkpoint--visited-file buffer) "visits a file")
+        ((and (buffer-local-value 'buffer-read-only buffer)
+              (not (eq (buffer-local-value 'major-mode buffer) (plist-get record :mode))))
+         (format "is a %s view" (buffer-local-value 'major-mode buffer)))))
+
+(defun warm-restart--beside-namesake (record)
+  "RECORD, or, for a text whose namesake is not for it here
+\=(`warm-restart--not-for-text'), RECORD under a name of its own."
   (let* ((name (plist-get record :name))
-         (namesake (and (eq (plist-get record :strategy) 'text) (get-buffer name))))
-    (if (not (and namesake (romacs-checkpoint--visited-file namesake)))
+         (namesake (and (eq (plist-get record :strategy) 'text) (get-buffer name)))
+         (what (and namesake (warm-restart--not-for-text record namesake))))
+    (if (not what)
         record
       (let ((free (generate-new-buffer-name (format "%s (restored)" name))))
-        (push (list :buffer name :reason (format "%s visits a file here; the carried text is in %s" name free))
+        (push (list :buffer name :reason (format "%s %s here; the carried text is in %s" name what free))
               warm-restart--problems)
         (plist-put (copy-sequence record) :name free)))))
 
@@ -390,8 +405,8 @@ every parent are then defined.  May signal, as a load may."
 When it fails, a buffer known to be the attempt's (`warm-restart--made')
 is replaced by the rescue; any other stays.  A buffer it would reuse that
 was edited here first is left as it is (`warm-restart--beside'), as is one
-visiting a file (`warm-restart--beside-file')."
-  (let* ((record (warm-restart--beside-file (warm-restart--legacy-destination record)))
+not for a text (`warm-restart--beside-namesake')."
+  (let* ((record (warm-restart--beside-namesake (warm-restart--legacy-destination record)))
          (existing (warm-restart--made-buffer record))
          (warm-restart--made nil)
          ;; One made here meanwhile keeps the modes it has, and a modified

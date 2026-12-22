@@ -11,6 +11,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'warm-restart)
+(require 'dired)
 
 (defvar desktop-buffer-mode-handlers)
 
@@ -125,6 +126,49 @@
                                  ["carried"] (make-hash-table :test #'equal)))
     (should (equal (warm-restart-destination-tests--in "wrd-text") "carried"))
     (should-not (get-buffer "wrd-text<2>"))))
+
+(defun warm-restart-destination-tests--marked (directory)
+  "A Dired buffer of the new DIRECTORY, its one entry marked, and its text."
+  (make-directory directory)
+  (write-region "x" nil (expand-file-name "entry" directory) nil 'silent)
+  (with-current-buffer (dired-noselect directory)
+    (goto-char (point-min))
+    (search-forward "entry")
+    (dired-mark 1)
+    (set-buffer-modified-p nil)
+    (cons (current-buffer) (buffer-string))))
+
+(ert-deftest warm-restart-destination-a-file-that-is-a-directory-now-spares-its-dired ()
+  ;; Visiting it gives a Dired buffer, somebody's or a new one: no file's.
+  (dolist (edited '(t nil))
+    (dolist (hook (list nil (list (lambda () (unless buffer-file-name (error "Expected a file"))))))
+      (warm-restart-destination-tests--with
+        (let* ((file (expand-file-name "wrd-file" dir)) (visit (warm-restart-destination-tests--visit file "on disk")) (image nil))
+          (when edited (with-current-buffer visit (insert "typed ")))
+          (setq image (warm-restart-write))
+          (warm-restart-destination-tests--gone visit)
+          (delete-file file)
+          (pcase-let* ((`(,dired . ,listing) (warm-restart-destination-tests--marked file))
+                       (find-file-hook hook)
+                       (report (warm-restart-restore-image image)))
+            (should (buffer-live-p dired))
+            (should (equal (warm-restart-destination-tests--in dired) listing))
+            (with-current-buffer dired (should (derived-mode-p 'dired-mode)) (should-not buffer-file-name))
+            (should (plist-get report :problems))
+            (let ((rescue (seq-find (lambda (b) (and (not (eq b dired)) (string-prefix-p "wrd-file" (buffer-name b)))) (buffer-list))))
+              (should (equal (and rescue (warm-restart-destination-tests--in rescue)) (and edited "typed on disk"))))))))))
+
+(ert-deftest warm-restart-destination-a-text-spares-a-namesake-s-listing ()
+  ;; A view of another mode was not made for the text.
+  (warm-restart-destination-tests--with
+    (let ((notes (warm-restart-destination-tests--typed "wrd-notes" "carried notes")) (image nil))
+      (setq image (warm-restart-write))
+      (warm-restart-destination-tests--gone notes)
+      (pcase-let ((`(,dired . ,listing) (warm-restart-destination-tests--marked (expand-file-name "wrd-notes" dir))))
+        (warm-restart-restore-image image)
+        (should (equal (buffer-name dired) "wrd-notes"))
+        (should (equal (warm-restart-destination-tests--in dired) listing))
+        (should (equal (warm-restart-destination-tests--in "wrd-notes (restored)") "carried notes"))))))
 
 (provide 'warm-restart-destination-tests)
 ;;; warm-restart-destination-tests.el ends here
