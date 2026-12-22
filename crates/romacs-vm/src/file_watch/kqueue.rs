@@ -72,6 +72,8 @@ struct Directory {
     sample: Option<Sample>,
     refresh_retry: RefreshRetry,
     timer_active: bool,
+    /// How many watches were ever added here.
+    registered: u64,
 }
 
 /// A changed directory the reader lists again before it takes the shared
@@ -83,6 +85,8 @@ struct Rereading {
     device: u64,
     /// A timer asked for it, after one failed for want of descriptors.
     retried: bool,
+    /// Its directory's `registered` before it is listed.
+    registered: u64,
 }
 
 impl Backend {
@@ -96,6 +100,7 @@ impl Backend {
         let mask = table.needed_kernel_mask(bytes, spec.change, spec.attributes).unwrap_or_default();
         if let Some(wd) = table.wd_for_dir(bytes) {
             self.subscribe_target(wd, &spec.target, table)?;
+            if let Some(dir) = self.dirs.get_mut(&wd) { dir.registered += 1; }
             return Ok((wd, mask));
         }
         let wd = self.next;
@@ -116,6 +121,7 @@ impl Backend {
             sample: None,
             refresh_retry: RefreshRetry::default(),
             timer_active: false,
+            registered: 1,
         };
         self.next = next;
         self.dirs.insert(wd, dir);
@@ -261,6 +267,15 @@ impl Backend {
             }
         }
         if table.watches_directory(wd) { self.subscribe_directory(wd, table) } else { Ok(()) }
+    }
+
+    /// Whether a watch was added to one of OUTDATED since, now noted there:
+    /// a listing from before says nothing about the new watch's file.
+    fn registered_since(&self, outdated: &mut [Rereading]) -> bool {
+        outdated.iter_mut().fold(false, |any, dir| {
+            let now = self.dirs.get(&dir.wd).map_or(dir.registered, |now| now.registered);
+            std::mem::replace(&mut dir.registered, now) != now || any
+        })
     }
 
     /// REREADING failed with ERROR: whether its watches end, as they do
@@ -463,7 +478,7 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) -> io::
         }
         let changed = dispatch(&mut shared, state, &events);
         drop(shared);
-        reread(state, &changed);
+        reread(state, changed);
         for &(wd, token, _) in &events {
             if state.stop.load(Ordering::Acquire) {
                 return Ok(());
@@ -498,24 +513,35 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) -> V
     }
     let changed = dirty.into_iter().filter_map(|wd| {
         let dir = shared.backend.dirs.get(&wd)?;
-        Some(Rereading { wd, path: dir.path.clone(), device: dir.device, retried: retried.contains(&wd) })
+        Some(Rereading { wd, path: dir.path.clone(), device: dir.device, retried: retried.contains(&wd), registered: dir.registered })
     }).collect();
     route(shared, state, &records);
     changed
 }
 
-/// List the OUTDATED directories with no lock held, then route together what
-/// changed in those still watched, so a move between two of them pairs.
-fn reread(state: &State, outdated: &[Rereading]) {
+/// List the OUTDATED directories with no lock held, again when a watch was
+/// added to one meanwhile, then tell what changed.
+fn reread(state: &State, mut outdated: Vec<Rereading>) {
     let make_room = || {
         let Shared { backend, table, .. } = &mut *state.lock();
         backend.shed_directory_children(table)
     };
-    let listings: Vec<_> = outdated.iter().map(|dir| list(|| list_path(&dir.path, dir.device), make_room)).collect();
-    if listings.is_empty() || state.stop.load(Ordering::Acquire) {
-        return;
+    while !outdated.is_empty() {
+        let listings = outdated.iter().map(|dir| list(|| list_path(&dir.path, dir.device), make_room)).collect();
+        if state.stop.load(Ordering::Acquire) || apply(state, &mut outdated, listings) {
+            return;
+        }
     }
+}
+
+/// Route together what LISTINGS changed in the OUTDATED directories still
+/// watched, so a move between two of them pairs. False when a watch was
+/// added to one since, and they have to be listed again.
+fn apply(state: &State, outdated: &mut [Rereading], listings: Vec<io::Result<Listing>>) -> bool {
     let mut shared = state.lock();
+    if shared.backend.registered_since(outdated) {
+        return false;
+    }
     let mut records = Vec::new();
     let mut changes = Changes::default();
     for (dir, listing) in outdated.iter().zip(listings) {
@@ -534,6 +560,7 @@ fn reread(state: &State, outdated: &[Rereading]) {
     for dir in outdated {
         shared.release(dir.wd);
     }
+    true
 }
 
 fn route(shared: &mut Shared, state: &State, records: &[Record]) {
