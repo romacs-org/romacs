@@ -335,7 +335,7 @@ row and its journal, read one after the other, are of the same moment."
           (romacs-agent-board-mode)
           (romacs-agent-board--redraw t)
           (should (= listed 4))
-          (should romacs-agent-board--more-sessions)
+          (should (= 16 romacs-agent-board--more-sessions))
           (should (= 4 (length (romacs-list-shown-rows))))
           (should-not (romacs-list--find 'more-sessions))
           (goto-char (point-max))
@@ -541,7 +541,7 @@ row and its journal, read one after the other, are of the same moment."
       (should (equal (cl-loop for row in (romacs-list-shown-rows)
                               when (eq (plist-get row :kind) 'thread) collect (plist-get row :cwd))
                      '("/work/older-unsettled")))
-      (should-not romacs-agent-board--more-sessions))))
+      (should (= 0 romacs-agent-board--more-sessions)))))
 
 (ert-deftest romacs-agent-index-pre-ring-display-time-and-host-watermark ()
   "Pre-ring window sorts by displayed time (created vs journal), and host.json advances watermark."
@@ -611,13 +611,13 @@ depth and unwritten; what goes on, asks, failed or owes its end shows."
         (should (eq (romacs-agent-index-tests--key session) 'completed))))))
 
 ;; A finished child still waits while a loaded worker of its own goes on.
-(ert-deftest romacs-agent-index-every-root-comes-with-a-child-that-waits ()
+(ert-deftest romacs-agent-index-a-settled-root-comes-with-a-child-that-waits ()
   (romacs-agent-index-tests--with-no-sqlite
     (let* ((lead (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :settled -1))
            (child (romacs-agent-index-tests--seed root 2 'codex 'idle :status "idle" :parent (romacs-agent-id lead)))
            (worker (romacs-agent-index-tests--seed root 3 'claude 'idle :status "idle" :parent (romacs-agent-id child)))
            (listed (lambda ()
-                     (cl-find (romacs-agent-id child) (plist-get (romacs-agent-summary-window nil 'roots) :summaries)
+                     (cl-find (romacs-agent-id child) (plist-get (romacs-agent-summary-window nil 'settled) :summaries)
                               :key #'romacs-agent-summary-id :test #'equal))))
       (should-not (funcall listed))
       (setf (romacs-agent-state worker) 'running)

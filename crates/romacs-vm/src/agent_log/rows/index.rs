@@ -11,8 +11,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod feed;
 mod scan;
 mod store;
+mod view;
 use scan::{Known, Read, Scan, Stamps};
 pub(crate) use store::{State, Store, queue_behind};
+pub(crate) use view::Term;
 
 /// A row's time as a key that sorts as the time does.
 fn time_key(time: Option<f64>) -> i64 {
@@ -24,19 +26,25 @@ fn micros((secs, nanos): Stamp) -> i64 { secs.saturating_mul(1_000_000).saturati
 
 struct Entry {
     read: Read,
+    /// What a filter's words match (`view::text`).
+    text: String,
     /// The change that brought it here (`Index::since`).
     rev: i64,
 }
 
 type Request = (Option<String>, String);
-type ByTime = BTreeSet<(i64, String)>;
+/// A group's sessions, the one it shows first last: by how much each wants
+/// its user (`view::urgency`) where the group is ordered so, then by time.
+type Ordered = BTreeSet<(u8, i64, String)>;
 
 /// The sessions a window is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
     All,
-    /// The roots not settled.
-    Recent,
+    /// The roots not settled, the most urgent first.
+    Open,
+    /// The roots settled.
+    Settled,
     Roots,
     Delegated,
     /// Those at work or asking (`SessionRow::active`).
@@ -60,7 +68,7 @@ pub(crate) struct Index {
     entries: BTreeMap<String, Entry>,
     children: HashMap<String, BTreeSet<String>>,
     /// The sessions of each `Group`.
-    groups: [ByTime; 5],
+    groups: [Ordered; 6],
     names: HashMap<(Name, String), BTreeSet<String>>,
     /// Those whose user is to see them wherever they are listed.
     waiting: BTreeSet<String>,
@@ -77,20 +85,16 @@ pub(crate) struct Index {
     rev: i64,
 }
 
-/// The newest of a group (`Index::window`).
-#[derive(Default)]
-pub(crate) struct Window {
-    pub rows: Vec<SessionRow>,
-    /// Whether an older one was left out.
-    pub more: bool,
-    /// How many the group has.
-    pub total: usize,
+fn groups(row: &SessionRow) -> impl Iterator<Item = Group> {
+    let (root, settled) = (row.parent.is_none(), row.settled());
+    [(Group::All, true), (Group::Open, root && !settled), (Group::Settled, root && settled), (Group::Roots, root),
+     (Group::Delegated, !root), (Group::Active, row.active())]
+        .into_iter().filter_map(|(group, of)| of.then_some(group))
 }
 
-fn groups(row: &SessionRow) -> impl Iterator<Item = Group> {
-    let root = row.parent.is_none();
-    [(Group::All, true), (Group::Recent, root && !row.settled()), (Group::Roots, root), (Group::Delegated, !root), (Group::Active, row.active())]
-        .into_iter().filter_map(|(group, of)| of.then_some(group))
+fn place_in(group: Group, row: &SessionRow, id: &str) -> (u8, i64, String) {
+    let urgent = if group == Group::Open { view::urgency(row, false) } else { 0 };
+    (urgent, time_key(row.last_time), id.to_owned())
 }
 
 fn names(row: &SessionRow) -> impl Iterator<Item = (Name, String)> {
@@ -145,7 +149,7 @@ impl Index {
     fn place(&mut self, id: String, read: Read, rev: i64) {
         if let Some(row) = &read.row {
             if let Some(parent) = &row.parent { self.children.entry(parent.clone()).or_default().insert(id.clone()); }
-            for group in groups(row) { self.groups[group as usize].insert((time_key(row.last_time), id.clone())); }
+            for group in groups(row) { self.groups[group as usize].insert(place_in(group, row, &id)); }
             for name in names(row) { self.names.entry(name).or_default().insert(id.clone()); }
             if row.wants_attention() { self.waiting.insert(id.clone()); }
             if let (Some(request), Some(time)) = (&row.request, read.stamps.manifest()) {
@@ -154,18 +158,19 @@ impl Index {
         }
         if let Some(host) = read.host { self.hosts.insert(id.clone(), host); }
         if !read.watched { self.unwatched.insert(id.clone()); }
-        self.entries.insert(id, Entry { read, rev });
+        let text = read.row.as_ref().map(view::text).unwrap_or_default();
+        self.entries.insert(id, Entry { read, text, rev });
     }
 
     /// Take ID out of every order. False when it was in none.
     fn unplace(&mut self, id: &str) -> bool {
-        let Some(Entry { read, rev }) = self.entries.remove(id) else { return false };
+        let Some(Entry { read, rev, .. }) = self.entries.remove(id) else { return false };
         self.changes.remove(&rev);
         self.waiting.remove(id);
         self.hosts.remove(id);
         self.unwatched.remove(id);
         let Some(row) = read.row else { return true };
-        for group in groups(&row) { self.groups[group as usize].remove(&(time_key(row.last_time), id.to_owned())); }
+        for group in groups(&row) { self.groups[group as usize].remove(&place_in(group, &row, id)); }
         for name in names(&row) { drop_from(&mut self.names, &name, &id.to_owned()); }
         if let (Some(request), Some(time)) = (row.request, read.stamps.manifest()) {
             drop_from(&mut self.requests, &(row.parent.clone(), request), &(time, id.to_owned()));
@@ -233,8 +238,9 @@ impl Index {
         rows
     }
 
+    /// GROUP in its own order.
     fn newest(&self, group: Group) -> impl Iterator<Item = (&str, &SessionRow)> {
-        self.groups[group as usize].iter().rev().filter_map(|(_, id)| Some((id.as_str(), self.row(id)?)))
+        self.groups[group as usize].iter().rev().filter_map(|(_, _, id)| Some((id.as_str(), self.row(id)?)))
     }
 
     /// Every session, newest first.
@@ -249,64 +255,6 @@ impl Index {
             *time = time.max(row.last_time.unwrap_or(0.0));
         }
         last
-    }
-
-    /// The delegated sessions not done with (`SessionRow::done`).
-    fn open(&self) -> Vec<&str> {
-        let mut todo: Vec<(&str, bool)> = self.newest(Group::Roots).map(|(id, row)| (id, row.settled())).collect();
-        let mut open = Vec::new();
-        while let Some((id, settled)) = todo.pop() {
-            for id in self.children.get(id).into_iter().flatten() {
-                let Some(row) = self.row(id) else { continue };
-                let done = row.done(settled);
-                if !done { open.push(id.as_str()); }
-                todo.push((id, done));
-            }
-        }
-        open
-    }
-
-    /// Put session ID and those above it in SHOWN, up to one there.
-    fn climb<'a>(&'a self, id: &'a str, shown: &mut HashMap<&'a str, &'a SessionRow>) {
-        let mut next = Some(id);
-        while let Some(id) = next && let Some(row) = self.row(id) && shown.insert(id, row).is_none() {
-            next = row.parent.as_deref();
-        }
-    }
-
-    /// The LIMIT newest of GROUP and, of the roots, what waits on the user
-    /// with the sessions above it, but for SKIP, newest first. Every root
-    /// comes with all that is open under them, and what is above that or
-    /// above one of SKIP: a session waits on what goes on beneath it.
-    pub(crate) fn window(&self, group: Group, limit: usize, skip: &HashSet<String>) -> Window {
-        let mut shown: HashMap<&str, &SessionRow> = HashMap::new();
-        for id in self.waiting.iter().filter(|_| matches!(group, Group::Recent | Group::Roots)) {
-            let mut next = Some(id.as_str());
-            while let Some(id) = next.take() {
-                if !shown.contains_key(id) && !skip.contains(id) && let Some(row) = self.row(id) {
-                    shown.insert(id, row);
-                    next = row.parent.as_deref();
-                }
-            }
-        }
-        if group == Group::Roots && limit == usize::MAX {
-            let mut open = HashMap::new();
-            for id in self.open().into_iter().chain(skip.iter().map(String::as_str)) { self.climb(id, &mut open); }
-            shown.extend(open.into_iter().filter(|(id, _)| !skip.contains(*id)));
-        }
-        let mut older = self.newest(group).filter(|(id, _)| !skip.contains(*id));
-        let mut left = limit;
-        let more = loop {
-            let Some((id, row)) = older.next() else { break false };
-            if shown.contains_key(id) { continue; }
-            if left == 0 { break true; }
-            shown.insert(id, row);
-            left -= 1;
-        };
-        let mut rows: Vec<SessionRow> = shown.into_values().cloned().collect();
-        sort_newest(&mut rows);
-        let skipped = skip.iter().filter_map(|id| self.row(id)).filter(|row| groups(row).any(|of| of == group)).count();
-        Window { rows, more, total: self.groups[group as usize].len() - skipped }
     }
 
     /// The sessions of NAME, sorted.

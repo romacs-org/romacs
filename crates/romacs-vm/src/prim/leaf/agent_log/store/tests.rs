@@ -79,12 +79,53 @@ fn a_held_answer_is_the_last_look_s_until_the_store_is_read_again() {
     // Marks made anew are no session's change: all are looked at again.
     std::fs::create_dir(held.join("marks")).unwrap();
     assert_eq!(text(&mut vm, &window("t")), "t");
-    assert_eq!(text(&mut vm, &window("'held")), "(3 t)");
+    assert_eq!(text(&mut vm, &window("'held")), "(3 reading)");
     assert_eq!(text(&mut vm, &format!("(length (romacs--agent-rows-all {held:?} nil nil nil 'held))")), "3");
     let step = asking(&mut vm, 2, "rows", &all(&held));
     std::fs::write(tmp.path().join("release"), "").unwrap();
     resumed(&mut vm, TurnId(2), step);
     assert_eq!(text(&mut vm, &window("'held")), "(4 nil)");
+}
+
+/// Where nothing can be watched, a view that opens has the files compared
+/// once, on the worker: it lists what is held, says so, and waits for the
+/// end apart. A look that began before it opened is not enough.
+#[test]
+fn an_unwatched_store_is_compared_once_when_a_view_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let held = tmp.path().join("held-unwatched");
+    corpus(&held);
+    std::fs::create_dir(held.join("marks")).unwrap();
+    // A directory that cannot be read cannot be watched.
+    std::fs::set_permissions(held.join("marks"), std::fs::Permissions::from_mode(0o300)).unwrap();
+    let release = |on: bool| if on { std::fs::write(tmp.path().join("release"), "").unwrap() } else { std::fs::remove_file(tmp.path().join("release")).unwrap() };
+    let mut vm = vm();
+    let window = format!("(let ((w (romacs--agent-rows-window {held:?} nil nil 'all 'held))) (list (length (car (cdr w))) (car (nthcdr 7 w))))");
+    let compare = |wait: &str| format!("(romacs--agent-rows-compare {held:?} {wait})");
+    let step = asking(&mut vm, 1, "first", &compare("t"));
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    release(true);
+    resumed(&mut vm, TurnId(1), step);
+    assert!(!vm.agent_logs.store.watched(), "the store is not watched here");
+    assert_eq!(text(&mut vm, &window), "(3 nil)");
+    // Held: a question alone compares nothing.
+    release(false);
+    record(&held, "aa000004");
+    vm.agent_logs.store.reads.clear();
+    assert_eq!(text(&mut vm, &window), "(3 nil)");
+    for _ in 0..3 { assert_eq!(text(&mut vm, &compare("nil")), "nil", "it never waits"); }
+    assert_eq!(text(&mut vm, &window), "(3 comparing)");
+    // Written behind the look under way: another follows it.
+    record(&held, "aa000005");
+    text(&mut vm, &compare("nil"));
+    let step = asking(&mut vm, 2, "second", &compare("t"));
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    release(true);
+    resumed(&mut vm, TurnId(2), step);
+    assert_eq!(text(&mut vm, &window), "(5 nil)");
+    assert!(vm.agent_logs.store.reads.iter().all(|id| ["aa000004", "aa000005"].contains(&id.as_str())), "only those that changed are read");
+    assert_eq!(asking(&mut vm, 3, "third", &compare("t")), Step::Done, "none is under way");
 }
 
 /// Names are listed apart, so a start does not wait for every file.

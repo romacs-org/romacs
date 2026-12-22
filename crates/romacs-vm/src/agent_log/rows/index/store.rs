@@ -1,9 +1,9 @@
 //! One state root's index as its VM holds it: read whole on a worker, then
 //! kept by its change feed. Where nothing can be watched (macOS, or past
 //! the system's watch limit) every session's stamps are compared again,
-//! while questions are asked, each `SAMPLED`: an answer there is at most
-//! that and one look old, but of the session asked for by id, or a request,
-//! which are looked at then.
+//! while questions are asked, each `SAMPLED`, or when a view opens
+//! (`Store::compare`): an answer there is at most that and one look old, but
+//! of the session asked for by id, or a request, which are looked at then.
 use super::super::{SessionRow, Stop, is_candidate_name, open_root, read_one, runs};
 use super::feed::Feed;
 use super::scan::{self, Known, Stamps};
@@ -66,6 +66,8 @@ pub(crate) struct Store {
     reading: Option<Reading>,
     /// When the last look began, and the clock at the first.
     pub(super) looked: Option<std::time::Instant>,
+    /// When a view last asked for a look where the store is not watched.
+    wanted: Option<std::time::Instant>,
     first: i64,
     pub(super) hosts_at: Option<std::time::Instant>,
     /// The sessions read, for a test to count.
@@ -110,9 +112,30 @@ impl Store {
         if !self.open(root)? { return Ok(State::Ready); }
         self.take_look()?;
         self.catch_up();
-        if self.reading.is_none() && !self.current(since, SAMPLED) { self.start(inline)?; }
+        if self.reading.is_none() && !self.current(since.max(self.wanted), SAMPLED) { self.start(inline)?; }
         Ok(if self.current(since, SAMPLED * 3) { State::Ready } else { State::Reading })
     }
+
+    /// Have the sessions under ROOT compared from now on, on the worker,
+    /// where they are not watched; answers stay as last read meanwhile.
+    ///
+    /// # Errors
+    /// Returns an I/O error if ROOT exists but cannot be read.
+    pub(crate) fn compare(&mut self, root: &Path, inline: bool) -> io::Result<()> {
+        // First, as another root's store takes its place with it.
+        if self.open(root)? { self.wanted = Some(crate::host::monotonic()); }
+        self.ask(root, None, inline).map(|_| ())
+    }
+
+    /// When the look under way, or the one asked for since, begins: an
+    /// answer has it once a look began then. None: none is to come.
+    pub(crate) fn behind(&self) -> Option<std::time::Instant> {
+        let wanted = self.wanted.filter(|wanted| self.looked.is_none_or(|looked| looked < *wanted));
+        wanted.max(self.reading.as_ref().map(|reading| reading.began)).filter(|_| self.feed.is_none())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> bool { self.feed.is_some() }
 
     /// The index `ask` made ready.
     pub(crate) fn index(&self) -> Option<&Index> { self.index.as_ref() }
@@ -126,7 +149,7 @@ impl Store {
         // A failed look is its asker's to report.
         let _ = self.take_look();
         self.catch_up();
-        if self.feed.is_none() { self.compare(&[id.to_owned()]); }
+        if self.feed.is_none() { self.compare_files(&[id.to_owned()]); }
         let Some(index) = self.index.as_mut().filter(|_| !self.lost) else { return read_one(root, id) };
         if index.host(id).is_some_and(|host| !runs(Some(host))) { index.end(id); }
         Ok(index.row(id).cloned())
@@ -217,7 +240,7 @@ impl Store {
             if self.lost { return; }
             for id in &dirty { self.reread(id); }
             // So many are never watched: every session is compared at times.
-            if unwatched.len() > HERE { self.feed = None; } else { self.compare(&unwatched); }
+            if unwatched.len() > HERE { self.feed = None; } else { self.compare_files(&unwatched); }
         }
         if self.hosts_at.is_none_or(|at| at.elapsed() >= HOSTS) { self.end_hosts(); }
     }
@@ -230,7 +253,7 @@ impl Store {
     }
 
     /// Read again those of IDS whose files' stamps moved.
-    fn compare(&mut self, ids: &[String]) {
+    fn compare_files(&mut self, ids: &[String]) {
         for id in ids {
             let (Some(index), Some(root)) = (self.index.as_ref().filter(|_| !self.lost), &self.root) else { return };
             if index.stamps(id) != Some(&Stamps::of(&root.fd, id).0) { self.reread(id); }

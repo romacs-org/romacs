@@ -60,7 +60,7 @@
 (defconst romacs-agent-board--name "*romacs-agents*")
 
 (defcustom romacs-agent-board-window-limit 64
-  "Unloaded root sessions the unfiltered board lists at first.
+  "Unloaded root sessions each view of the board lists at first.
 It lists more as you scroll.  Set nil to list every one."
   :type '(choice (const :tag "All" nil) integer)
   :group 'romacs-agent)
@@ -91,11 +91,10 @@ always takes precedence."
 
 ;;; The view: what the user chose, kept in the board's buffer
 
-(defvar-local romacs-agent-board--settled nil "Non-nil: the Settled view shows.")
 (defvar-local romacs-agent-board--words nil "Filter terms every thread shown matches, or nil.")
 (defvar-local romacs-agent-board--all-history nil "Every transcript shows in Settled, not only the newest slice.")
 (defvar-local romacs-agent-board--window-size nil "Current unloaded root window size, growing as the user scrolls.")
-(defvar-local romacs-agent-board--more-sessions nil "Non-nil when older sessions lie beyond the current board window.")
+(defvar-local romacs-agent-board--more-sessions 0 "How many threads of the view lie beyond the current board window.")
 (defvar-local romacs-agent-board--finished-count 0 "Number of finished threads on the drawn board.")
 (defconst romacs-agent-board--context-threshold 60
   "Minimum context fill percentage shown in a board item's subtitle.")
@@ -110,12 +109,10 @@ always takes precedence."
   "The board's view, from its buffer's choices, for `romacs-agent-board-rows'."
   (list :settled romacs-agent-board--settled
         :words romacs-agent-board--words
+        :reading (romacs-agent-board--reading-p)
         :all-history romacs-agent-board--all-history))
 
 ;;; Session sources
-
-(defvar romacs-agent-board-source romacs-agent-log-local
-  "Whose sessions the board shows and opens: this editor's or a remote's.")
 
 (cl-defgeneric romacs-agent-board-source-live (source id)
   "SOURCE's session ID to act on, as it is now, or nil when it is gone.")
@@ -212,6 +209,10 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                 (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))
               (< x y))))))
 
+(defun romacs-agent-board--parent-filter-p (words)
+  "Whether filter WORDS include an explicit `parent:ID' drill-down."
+  (and (cl-some (lambda (word) (string-prefix-p "parent:" word)) words) t))
+
 (defun romacs-agent-board--child-keys (session children keys)
   "Unsettled state keys of SESSION's direct delegated children."
   (if-let* ((direct (gethash (romacs-agent-summary-id session) children)))
@@ -294,7 +295,7 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                (now (float-time))
                (words (plist-get view :words))
                (settled-view (and (plist-get view :settled) t))
-               (pool (if (romacs-agent-board--parents words) sessions roots))
+               (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))
                (threads (cl-loop for session in pool
                                  when (and (eq (eq (gethash session keys) 'settled) settled-view)
                                            (romacs-agent-board--matches-p session words))
@@ -547,7 +548,7 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
                     (romacs-agent-glyph 'board-history) (plist-get row :count))
             'romacs-popup-also))
     ('reading (propertize
-               (romacs-truncate (concat "  " (romacs-agent-glyph 'board-history) " Reading harness transcripts...")
+               (romacs-truncate (concat "  " (romacs-agent-glyph 'board-history) " Reading sessions...")
                                 (max 1 width))
                'face 'romacs-agent-dim))))
 
@@ -577,8 +578,11 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
                             (if romacs-agent-board--words
                                 (concat "  " (propertize (concat "/ " (string-join romacs-agent-board--words " "))
                                                          'face 'romacs-agent-board-filter))
-                              "")))
-         (count (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows))
+                              "")
+                            (if (romacs-agent-board--reading-p) (propertize "  reading…" 'face 'romacs-agent-dim) "")))
+         ;; Those the store holds past the ones drawn count too.
+         (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
+                   romacs-agent-board--more-sessions))
          (rollup (unless romacs-agent-board--settled
                    (let ((keys (romacs-agent-board--keys-of rows)))
                      (if romacs-agent-glyphs
@@ -594,37 +598,44 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
 (defun romacs-agent-board--empty ()
   "What the board says with no row: a calm line in the text's own colour,
 then a quiet one; the footer names the commands."
-  (concat (propertize (if romacs-agent-board--settled "Nothing is settled" "All settled") 'face 'bold) "\n"
-          (propertize (if romacs-agent-board--settled "No settled sessions" "No active sessions") 'face 'romacs-agent-dim)))
+  (pcase-let ((`(,said . ,why)
+               (cond ((romacs-agent-board--reading-p) '("Reading sessions" . "They show here once read"))
+                     (romacs-agent-board--settled '("Nothing is settled" . "No settled sessions"))
+                     (t '("All settled" . "No active sessions")))))
+    (concat (propertize said 'face 'bold) "\n" (propertize why 'face 'romacs-agent-dim))))
 
 (defvar-local romacs-agent-board--listing nil
   "The board's prepared listing as (SOURCE SCOPE . DATA), SCOPE the
 sessions it is of (`romacs-agent-board--scope').")
 
 (defun romacs-agent-board--full-needed-p (source)
-  "Whether the current board view lists more of SOURCE than its window."
-  (or romacs-agent-board--words
-      romacs-agent-board--settled
-      (null romacs-agent-board-window-limit)
+  "Whether the board lists every session of SOURCE its view has: another
+machine's, or this one's when the user asked for no window."
+  (or (null romacs-agent-board-window-limit)
       (not (romacs-agent-log-local-source-p source))))
 
 (defun romacs-agent-board--scope (source)
-  "What the current view lists of SOURCE, as (LIMIT GROUP PARENTS) for
-`romacs-agent-board--sessions', or nil for all another machine has."
-  (cond ((not (romacs-agent-log-local-source-p source)) nil)
-        ((romacs-agent-board--full-needed-p source)
-         (list nil 'roots (romacs-agent-board--parents romacs-agent-board--words)))
-        (t (list (or romacs-agent-board--window-size romacs-agent-board-window-limit) nil nil))))
+  "What the view shown lists of SOURCE, as (LIMIT GROUP WORDS) for
+`romacs-agent-summary-window', or nil for all another machine has."
+  (when (romacs-agent-log-local-source-p source)
+    (list (and romacs-agent-board-window-limit
+               (or romacs-agent-board--window-size romacs-agent-board-window-limit))
+          (and romacs-agent-board--settled 'settled)
+          romacs-agent-board--words)))
 
 (defun romacs-agent-board--list (source scope)
-  "SOURCE's sessions of SCOPE, prepared (`romacs-agent-board--prepare')."
+  "SOURCE's sessions of SCOPE, prepared (`romacs-agent-board--prepare').
+Transcripts come after the last settled thread, or once all are asked for."
   (let* ((romacs-agent-index-held (romacs-agent-board--now-p))
-         (listed (if scope (apply #'romacs-agent-board--sessions scope)
-                   (list :summaries (romacs-agent-summary nil source)))))
+         (listed (if scope (apply #'romacs-agent-summary-window scope)
+                   (list :summaries (romacs-agent-summary nil source) :more 0))))
     (setq romacs-agent-board--more-sessions (plist-get listed :more)
           romacs-agent-board--unread (plist-get listed :unread))
-    (romacs-agent-board--prepare (plist-get listed :summaries)
-                                 (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source)))))
+    (unless romacs-agent-index-held (romacs-agent-board--list-history))
+    (romacs-agent-board--prepare
+     (plist-get listed :summaries)
+     (and (or romacs-agent-board--all-history (zerop romacs-agent-board--more-sessions))
+          (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source))))))
 
 (defun romacs-agent-board--listing (source)
   "Return the current listing from SOURCE, made once after a change."
@@ -669,13 +680,33 @@ On REFRESH keep unchanged rows of the same source and layout."
       (setq romacs-agent-board--drawn-source source
             header-line-format (romacs-agent-board--header width rows))
       (force-mode-line-update)
-      (when romacs-agent-board--unread (romacs-agent-board--catch-up)))))
+      (when (or romacs-agent-board--unread (romacs-agent-board--history-wanted-p)) (romacs-agent-board--catch-up)))))
 
 (defun romacs-agent-board--catch-up ()
   "Know what others recorded once the current board has painted, and draw it."
-  (romacs-agent-board--know-soon (lambda ()
-                                   (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
-                                   (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw)))))
+  (romacs-agent-board--know-soon #'romacs-agent-board--draw-read))
+
+(defun romacs-agent-board--draw-read ()
+  "Draw the current board again, more of it read.  A Settled view still at
+the top of what it drew while it was read stays there, its newest thread
+selected, not the one that stood first meanwhile."
+  (let ((top (and romacs-agent-board--settled (romacs-agent-board--reading-p)
+                  (seq-filter (lambda (window)
+                                (and (= (window-start window) (point-min))
+                                     (eq (get-text-property (window-point window) 'romacs-list-row)
+                                         (car (romacs-list-shown-rows)))))
+                              (romacs-list-windows (current-buffer))))))
+    (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
+    (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw))
+    (when top
+      (dolist (window top)
+        ;; Settled has no banner: its first row is the first line.
+        (set-window-point window (point-min))
+        (set-window-start window (point-min) t))
+      ;; Another window's place is not the selected one's.
+      (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
+        (goto-char (point-min)))
+      (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)
   "ROW of its session's summary read again, for its live cells."

@@ -4,13 +4,14 @@
 //! but for a prefix's ids, which the names and a stat for each match tell.
 use super::super::Kind;
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
-use rows::index::{Group, Index, Name, State, Store, queue_behind};
+use rows::index::{Group, Index, Name, State, Store, Term, queue_behind};
 use rows::{IdQuery, Prefixes};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) enum Query {
-    Window(Group, usize),
+    /// The first of a group that a filter's words match.
+    Window(Group, usize, Vec<Term>),
     /// The newest of a parent's children, or of every session.
     Rows(Option<String>, usize),
     Named(Name, String),
@@ -19,6 +20,8 @@ pub(crate) enum Query {
     Directories,
     Since(Option<i64>),
     Ids(IdQuery),
+    /// Whether the look under way is over.
+    Looked,
     /// By parent and request.
     Requested(Option<String>, String),
 }
@@ -52,9 +55,10 @@ fn at_most(limit: Value) -> Result<usize> {
 pub(super) fn failed(error: &std::io::Error) -> Fault { Fault::Error(format!("Agent rows: {error}")) }
 
 impl Leaf<'_> {
-    pub(crate) fn agent_rows_window(&mut self, root: Value, skip: Value, limit: Value, group: Value, now: Value) -> Next {
+    pub(crate) fn agent_rows_window(&mut self, root: Value, skip: Value, limit: Value, [group, now, words]: [Value; 3]) -> Next {
         let group = match self.symbol_name_ref(group)? {
-            "nil" => Group::Recent,
+            "nil" => Group::Open,
+            "settled" => Group::Settled,
             "all" => Group::All,
             "roots" => Group::Roots,
             "delegated" => Group::Delegated,
@@ -62,7 +66,9 @@ impl Leaf<'_> {
             _ => return Err(Fault::Error("Unknown group of agent sessions".to_owned())),
         };
         let wait = self.agent_rows_wait(now)?;
-        self.agent_ask(root, Query::Window(group, at_most(limit)?), skip, wait)
+        let words = self.list_elements(words)?.into_iter()
+            .map(|word| Ok(Term::from(self.string_text(word)?.as_str()))).collect::<Result<_>>()?;
+        self.agent_ask(root, Query::Window(group, at_most(limit)?, words), skip, wait)
     }
 
     pub(crate) fn agent_rows_all(&mut self, root: Value, parent: Value, skip: Value, limit: Value, now: Value) -> Next {
@@ -129,6 +135,17 @@ impl Leaf<'_> {
         Value::integer(place).map_err(Fault::Error)
     }
 
+    /// Have ROOT's store compared where it is not watched; with WAIT, wait
+    /// for that and any other look under way.
+    pub(crate) fn agent_rows_compare(&mut self, root: Value, wait: bool) -> Next {
+        gated()?;
+        let (path, inline) = (self.file_name_path(root)?, self.vm.isolate_has_parent());
+        let store = &mut self.vm.agent_logs.store;
+        if !wait { return store.compare(&path, inline).map(|()| Step::Done(Value::NIL)).map_err(|error| failed(&error)); }
+        let ask = Ask { root: path, query: Query::Looked, at: store.behind() };
+        self.agent_answer(ask, Value::NIL, Wait::Park)
+    }
+
     fn agent_id_prefixes(&self, prefix: Value) -> Result<Option<Prefixes>> {
         if prefix == Value::NIL { return Ok(None); }
         let texts = match self.vm.list_values(prefix) {
@@ -152,7 +169,10 @@ impl Leaf<'_> {
         let mut store: Store = std::mem::take(&mut self.vm.agent_logs.store);
         let answer = match store.ask(&ask.root, ask.at, self.vm.isolate_has_parent()) {
             Ok(state) => store.index().filter(|_| state == State::Ready || wait == Wait::Held)
-                .map(|index| self.agent_answer_from(index, &ask.query, skip, state)),
+                .map(|index| {
+                    let behind = match state { State::Reading => "reading", State::Ready if store.behind().is_some() => "comparing", State::Ready => "nil" };
+                    self.agent_answer_from(index, &ask.query, skip, behind)
+                }),
             Err(error) => Some(Err(failed(&error))),
         };
         self.vm.agent_logs.store = store;
@@ -189,19 +209,20 @@ impl Leaf<'_> {
         self.vm.host_parks() && !(self.vm.may_park() && self.vm.turn_blocks_at().is_none())
     }
 
-    fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value, state: State) -> Out {
+    fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value, behind: &str) -> Out {
         match query {
-            Query::Window(group, limit) => {
-                let window = index.window(*group, *limit, &self.agent_rows_exclude(skip)?);
+            Query::Window(group, limit, words) => {
+                let window = index.window(*group, *limit, words, &self.agent_rows_exclude(skip)?);
                 let rows = self.agent_rows_list(&window.rows)?;
-                let behind = Value::from_bool(state == State::Reading);
-                Ok(self.plist(&[(":rows", rows), (":more", Value::from_bool(window.more)),
+                let behind = self.intern(behind);
+                Ok(self.plist(&[(":rows", rows), (":more", number(window.more as u64)?),
                                 (":total", number(window.total as u64)?), (":stale", behind)]))
             }
             Query::Rows(parent, limit) => {
                 let rows = index.rows(parent.as_deref(), *limit, self.agent_rows_skips(skip)?);
                 self.agent_rows_list(&rows)
             }
+            Query::Looked => Ok(Value::NIL),
             Query::Outline => Ok(self.agent_outline(index)),
             Query::Directories => Ok(self.agent_directories(index)),
             Query::Named(kind, name) => Ok(self.agent_ids_list(&index.named(*kind, name))),

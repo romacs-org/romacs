@@ -20,7 +20,8 @@
 (require 'romacs-agent-store)
 
 (declare-function romacs--agent-rows-window "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root loaded limit &optional group now))
+                  (root loaded limit &optional group now words))
+(declare-function romacs--agent-rows-compare "crates/romacs-vm/src/prims/agent_log.rs" (root &optional wait))
 (declare-function romacs--agent-rows-all "crates/romacs-vm/src/prims/agent_log.rs"
                   (root parent loaded &optional limit now))
 (declare-function romacs--agent-rows-outline "crates/romacs-vm/src/prims/agent_log.rs" (root &optional now))
@@ -60,16 +61,26 @@ was last read, never waiting; before the first read, they are unread.")
   "NOW of the index's questions, by `romacs-agent-index-held'."
   (and romacs-agent-index-held 'held))
 
-(defun romacs-agent-index-window (limit &optional group)
-  "The LIMIT newest unloaded sessions of GROUP, every one for nil, newest
-first, as (:rows ROWS :more MORE :total N :stale STALE).  GROUP is nil for
-the roots not settled or `roots' for the settled too: ROWS then has those
-waiting on the user and the sessions above them besides, and with every
-root what is open under them.  Or it is `delegated', `active', those at
-work or asking, or `all'.  MORE: one was left out; N: how many GROUP has;
-STALE: held (`romacs-agent-index-held'), and to be read again."
+(defun romacs-agent-index-window (limit &optional group words)
+  "The first LIMIT unloaded sessions of GROUP, every one for nil, as (:rows
+ROWS :more MORE :total N :stale STALE), ROWS newest first.  GROUP is nil
+for the roots not settled, the most urgent first, or for the newest of
+others `settled', `roots', settled or not, `delegated', `active', those at
+work or asking, or `all'.  Of roots, ROWS has those waiting on the user and
+the sessions above them besides.  WORDS are a filter's, each to be matched
+\(`romacs-agent-board-filter'); the settled, and those WORDS choose, come
+with what is open under them.  MORE is how many were left out and N how
+many GROUP has, whatever the WORDS.  STALE, when held
+\(`romacs-agent-index-held'), is `reading' while the store is read again
+and `comparing' while its files are (`romacs-agent-index-compare')."
   (romacs-agent-index--read (romacs--agent-rows-window (romacs-agent--state-root) romacs-agent--sessions limit group
-                                                       (romacs-agent-index--now))))
+                                                       (romacs-agent-index--now) words)))
+
+(defun romacs-agent-index-compare (&optional wait)
+  "Have the store's files compared with what was read of them, on a worker,
+where the system cannot say what changed.  With WAIT, wait instead until
+no such look, nor the first read, is under way."
+  (romacs-agent-index--read (romacs--agent-rows-compare (romacs-agent--state-root) wait)))
 
 (defun romacs-agent-index-unloaded (&optional parent limit)
   "Every unloaded session's row, or PARENT's children's, newest first; with
