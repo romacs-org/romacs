@@ -168,5 +168,122 @@
       (kill-buffer other)
       (delete-file file))))
 
+;;;; When it asks
+
+(defmacro flymake-report-tests--counting (&rest body)
+  "Run BODY where `checks' counts the checks and `(asked)' those due."
+  `(flymake-report-tests--with "one two three"
+     (let* ((checks 0) (flymake-no-changes-timeout 60) (here (current-buffer)))
+       (cl-letf (((symbol-function 'flymake-report-tests--backend)
+                  (lambda (&rest _) (cl-incf checks)))
+                 ((symbol-function 'get-buffer-window) (lambda (&rest _) (selected-window))))
+         (cl-flet ((asked () (cl-count-if (lambda (timer) (and (eq (timer--function timer) #'flymake--check-idle)
+                                                               (memq here (timer--args timer))))
+                                          timer-idle-list)))
+           ,@body)))))
+
+(ert-deftest flymake-report-asks-once-editing-pauses ()
+  "The first change asks and the next call nothing, until the check starts."
+  (flymake-report-tests--counting
+   (should (= 0 (asked)))
+   (insert "a")
+   (should (= 1 (asked)))
+   (should-not (memq 'flymake-after-change-function after-change-functions))
+   (insert "b") (delete-char -1)
+   (should (= 1 (asked)))
+   (should (= 0 checks))
+   (timer-event-handler flymake-timer)
+   (should (= 1 checks))
+   (should (= 0 (asked)))
+   (insert "c")
+   (timer-event-handler flymake-timer)
+   (should (= 2 checks))
+   (insert "d")
+   (flymake-mode -1)
+   (should (= 0 (asked)))
+   (insert "e")
+   (should (= 0 (asked)))))
+
+(ert-deftest flymake-report-asks-only-when-told-to ()
+  "Without `flymake-no-changes-timeout' a pause means nothing."
+  (flymake-report-tests--counting
+   (let ((flymake-no-changes-timeout nil)) (insert "a"))
+   (should (= 0 (asked)))
+   (insert "b")
+   (should (= 1 (asked)))))
+
+(ert-deftest flymake-report-clone-asks-for-itself ()
+  "A clone made between a change and its check still asks for its own."
+  (flymake-report-tests--counting
+   (insert "a")
+   (dolist (make (list (lambda () (make-indirect-buffer (current-buffer) " *flymake clone*" t t))
+                       (lambda () (clone-buffer " *flymake clone*"))))
+     (let ((clone (funcall make)))
+       (unwind-protect
+           (with-current-buffer clone
+             (setq here clone)
+             (should (= 0 (asked)))
+             (insert "b")
+             (should (= 1 (asked))))
+         (kill-buffer clone))))
+   (setq here (current-buffer))
+   (should (= 1 (asked)))
+   (timer-event-handler flymake-timer)
+   (should (= 1 checks))
+   (insert "c")
+   (should (= 1 (asked)))))
+
+(ert-deftest flymake-report-clone-keeps-what-is-marked ()
+  "Opening one to read shows what its base does, until it is checked."
+  (flymake-report-tests--with "one two three"
+    (flymake-report-tests--say '((1 4 :error "a")))
+    (let ((clone (make-indirect-buffer (current-buffer) " *flymake clone*" t t)))
+      (unwind-protect
+          (progn (with-current-buffer clone (should (equal '("a") (flymake-report-tests--texts))))
+                 (should (equal '("a") (flymake-report-tests--texts))))
+        (kill-buffer clone)))
+    (should (equal '("a") (flymake-report-tests--texts)))))
+
+(ert-deftest flymake-report-asks-though-its-timer-or-hook-is-lost ()
+  "A check, by hand or on saving, is enough to have changes checked again."
+  (flymake-report-tests--counting
+   (insert "a")
+   (cancel-timer flymake-timer)
+   (should (= 0 (asked)))
+   (flymake-start)
+   (insert "b")
+   (should (= 1 (asked)))
+   (timer-event-handler flymake-timer)
+   (setq-local after-change-functions '(t))
+   (flymake-start)
+   (insert "c")
+   (should (= 1 (asked)))))
+
+(ert-deftest flymake-report-after-the-mode-is-off ()
+  "A backend still running then leaves nothing behind."
+  (flymake-report-tests--with "one two three"
+    (setq-local flymake-inline-diagnostics 'short)
+    (flymake-mode -1)
+    (flymake-report-tests--say '((1 4 :error "a")))
+    (should-not (overlays-in 1 (point-max)))
+    (should-not (memq 'flymake--keep-annotations after-change-functions))
+    (should-not (memq 'flymake--update-current-eol-overlay post-command-hook))))
+
+(ert-deftest flymake-report-annotations-stay-on-their-lines ()
+  "Breaking a line leaves the annotation with its text; nothing runs without one."
+  (flymake-report-tests--with "one two\nthree"
+    (flymake-report-tests--say '((1 4 :error "a")))
+    (should-not (memq 'flymake--keep-annotations after-change-functions))
+    (setq-local flymake-inline-diagnostics 'short)
+    (flymake-start)
+    (flymake-report-tests--say '((1 4 :error "b")))
+    (goto-char 5) (insert "\n")
+    (should (equal '((1 . "b")) (flymake-report-tests--annotations)))
+    (setq-local flymake-inline-diagnostics nil)
+    (flymake-start)
+    (flymake-report-tests--say '((1 4 :error "c")))
+    (should-not (flymake-report-tests--annotations))
+    (should-not (memq 'flymake--keep-annotations after-change-functions))))
+
 (provide 'flymake-report-tests)
 ;;; flymake-report-tests.el ends here
