@@ -61,7 +61,9 @@ impl CommandLoop<'_> {
         }
         let paint = (self.view.presentation.in_flight().is_none(), self.view.presentation.pending());
         let dropped = host.borrow_mut().layout_shown(paint, now).unwrap_or(0);
-        if dropped > 0 { vm.eval_source(&format!("(warm-restart-typed-dropped {dropped})"))?; }
+        if dropped > 0 {
+            vm.eval_source(&format!("(if (fboundp 'warm-restart-typed-dropped) (warm-restart-typed-dropped {dropped}))"))?;
+        }
         Ok(())
     }
 
