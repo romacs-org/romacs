@@ -229,7 +229,8 @@ impl Vm {
         let folded = self.regexp_case_fold()?;
         let id = match self.regexp_compiled_string(pattern, true, false, folded) {
             Ok(id) => id,
-            Err(Fault::Signal(..) | Fault::Text(..)) => return Ok(None),
+            Err(Fault::Signal(name, _)) if name != "quit" => return Ok(None),
+            Err(Fault::Text(..)) => return Ok(None),
             Err(fault) => return Err(fault),
         };
         Ok(self.mutator_rest.regexp_cache.pattern(id)?.is_line_local().then_some(id))

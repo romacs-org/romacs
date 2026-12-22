@@ -59,14 +59,14 @@ impl Vm {
             && let Some(id) = cache.touch(slot, None) {
             return Ok(id);
         }
-        let armed = self.arm_regexp_quit();
-        let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation());
-        self.regexp_quit(armed)?;
-        let compiled = compiled.map_err(|e| if e.is_quit() {
-            Fault::Signal("quit", Vec::new())
-        } else {
-            Fault::Text("invalid-regexp", e.to_string())
-        })?;
+        let run = |vm: &mut Self| {
+            let armed = vm.arm_regexp_quit();
+            let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation());
+            // One that ended leaves a press to the next poll.
+            if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { vm.regexp_quit(armed)?; }
+            compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })
+        };
+        let compiled = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) }?;
         let entry = CachedPattern { multibyte: pattern.is_multibyte(), posix, translation: key,
             compiled: Box::new(compiled), used: 0, serial: 0 };
         Ok(self.mutator_rest.regexp_cache.insert(pattern.emacs_bytes(), entry))
