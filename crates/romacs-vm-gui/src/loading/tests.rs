@@ -1,6 +1,8 @@
 use super::*;
+use super::look::screen_face;
 use super::screen::{rgb, wrapped};
-use romacs_layout_input::FaceHandle;
+use romacs_display_protocol::text_animation::TextAnimationKind;
+use romacs_layout_input::{Face, FaceHandle};
 
 /// The screen's face in the default face's font, 14 points of Iosevka
 /// (lisp/session/romacs-startup.el; `world::LaunchFont` without a launch
@@ -9,6 +11,12 @@ fn face() -> Face {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| assert_eq!(crate::fonts::register_bundled_fonts(), Vec::<String>::new()));
     screen_face("Iosevka".into(), 14.0 * 96.0 / 72.0)
+}
+
+/// The screen as a restart that gave COLOURS, or a cold start, draws it.
+fn look(colours: Option<&str>) -> Look {
+    let Face { family, pixel_size, .. } = face();
+    Look::new((family, pixel_size), colours.and_then(Colours::read))
 }
 
 #[test]
@@ -87,7 +95,7 @@ fn loading_steps() -> [Step; 2] {
 fn the_screen_says_what_startup_does_over_its_bar() {
     let face = face();
     let steps = loading_steps();
-    let (frame, _) = snapshot(&face, (800, 600), (20, 10), &Shown { reduced: false, scale: 1.0, label: "Loading your init: org", filled: 0.5, steps: &steps, error: None });
+    let (frame, _) = snapshot(&look(None), (800, 600), (20, 10), &Shown { reduced: false, scale: 1.0, label: "Loading your init: org", filled: 0.5, steps: &steps, error: None });
     let text = &frame.windows[0].snapshot.text.utf8;
     assert!(text.contains("Loading your init: org"));
     let width = BAR as usize;
@@ -97,7 +105,7 @@ fn the_screen_says_what_startup_does_over_its_bar() {
     let long = format!("{}\n{}", "e".repeat(600), "f".repeat(20));
     for (width, height) in [(1280, 900), (800, 600), (1600, 1000), (640, 1400)] {
         for (steps, error) in [(&[][..], None), (&steps[..], Some(long.as_str()))] {
-            let (frame, _) = snapshot(&face, (width, height), cell, &Shown { reduced: false, scale: 1.0, label: "x", filled: 0.0, steps, error });
+            let (frame, _) = snapshot(&look(None), (width, height), cell, &Shown { reduced: false, scale: 1.0, label: "x", filled: 0.0, steps, error });
             let rows = frame.windows[0].snapshot.text.utf8.lines().count();
             assert!(u32::try_from(rows).expect("rows") * cell.0 <= height, "{width}x{height}: {rows} rows of {} px", cell.0);
         }
@@ -113,7 +121,7 @@ fn the_screen_draws_every_character_in_its_faces_own_font() {
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     let cell = engine.frame_metrics(&face).unwrap();
     let steps = loading_steps();
-    let (screen, _) = snapshot(&face, (1280, 900), cell, &Shown { reduced: false, scale: 1.0, label: "Loading your init: org", filled: 0.5,
+    let (screen, _) = snapshot(&look(None), (1280, 900), cell, &Shown { reduced: false, scale: 1.0, label: "Loading your init: org", filled: 0.5,
                                                            steps: &steps, error: None });
     let (frame, _) = engine.layout_frame(&std::rc::Rc::new(screen.clone()), 1, None).unwrap();
     let drawn: Vec<(char, bool)> = frame.char_fonts.iter().flat_map(|(id, chars)| {
@@ -139,8 +147,7 @@ fn a_failed_startup_says_where_and_why_and_its_bar_stops() {
     assert_eq!(failed.error.as_deref(), Some("lisp/session/romacs-loadup-bootstrap.el: No such file or directory"));
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(report.now(), failed, "nothing moves once startup failed");
-    let face = face();
-    let (frame, _) = snapshot(&face, (800, 600), (20, 10), &Shown { reduced: false, scale: 1.0, label: &failed.label, filled: failed.filled,
+    let (frame, _) = snapshot(&look(None), (800, 600), (20, 10), &Shown { reduced: false, scale: 1.0, label: &failed.label, filled: failed.filled,
                                                                steps: &failed.steps, error: failed.error.as_deref() });
     let text = &frame.windows[0].snapshot.text.utf8;
     let (failed_at, error_at) = (text.find("✗ Starting Lisp").expect("the failed step"), text.find("lisp/session/").expect("the error"));
@@ -172,7 +179,7 @@ fn a_short_window_shows_a_failure_s_words_before_the_logo() {
     let error = format!("{}\nNo such file or directory", "x".repeat(300));
     for lines in [4, 5, 8, 10] {
         let height = lines * cell.0;
-        let (frame, _) = snapshot(&face, (800, height), cell, &Shown { reduced: false, scale: 1.0, label: FAILED, filled: 0.1, steps: &steps,
+        let (frame, _) = snapshot(&look(None), (800, height), cell, &Shown { reduced: false, scale: 1.0, label: FAILED, filled: 0.1, steps: &steps,
                                                                  error: Some(&error) });
         let text = &frame.windows[0].snapshot.text.utf8;
         let rows = text.lines().count();
@@ -194,9 +201,8 @@ fn an_error_wraps_to_the_screen_and_stops_at_its_rows() {
 
 #[test]
 fn the_launch_scene_covers_only_the_logo_and_stops_for_reduced_motion_or_failure() {
-    let face = face();
     let mut shown = Shown { reduced: false, scale: 1.0, label: "Loading your init", filled: 0.25, steps: &[], error: None };
-    let (screen, logo) = snapshot(&face, (800, 600), (20, 10), &shown);
+    let (screen, logo) = snapshot(&look(None), (800, 600), (20, 10), &shown);
     let logo = logo.expect("the logo fits");
     assert!(logo.kind.scened() && logo.moving && !logo.still);
     assert_eq!(logo.fps, 0, "software and GPU refusal keep the laid-out still");
@@ -204,14 +210,47 @@ fn the_launch_scene_covers_only_the_logo_and_stops_for_reduced_motion_or_failure
     assert_eq!(text.lines().nth(logo.rows as usize + 1).unwrap().trim(), shown.label);
     shown.label = "Restoring buffers";
     shown.scale = 0.8;
-    let (_, resized) = snapshot(&face, (600, 400), (20, 10), &shown);
+    let (_, resized) = snapshot(&look(None), (600, 400), (20, 10), &shown);
     assert!(logo.continues(&resized.unwrap()), "resize and progress keep the clock");
     for (reduced, error) in [(true, None), (false, Some("Startup error"))] {
         shown.reduced = reduced;
         shown.error = error;
-        let (_, frozen) = snapshot(&face, (800, 600), (20, 10), &shown);
+        let (_, frozen) = snapshot(&look(None), (800, 600), (20, 10), &shown);
         let frozen = frozen.unwrap();
         assert!(frozen.still && !frozen.moving);
     }
-    assert!(snapshot(&face, (800, 80), (20, 10), &shown).1.is_none());
+    assert!(snapshot(&look(None), (800, 80), (20, 10), &shown).1.is_none());
+}
+
+/// Catppuccin Latte's, as `romacs-restart--launch-colours` writes them.
+const LIGHT: &str = "#eff1f5 #4c4f69 #1e66f5 #4c4f69";
+
+#[test]
+fn a_restart_s_screen_is_in_the_colours_it_was_given() {
+    let steps = [Step { stage: "init".into(), label: "Your init".into() }];
+    let drawn = |colours, reduced| {
+        let shown = Shown { reduced, scale: 1.0, label: "Restoring buffers 6/12", filled: 0.5, steps: &steps, error: None };
+        let (screen, logo) = snapshot(&look(colours), (1280, 900), (20, 10), &shown);
+        let TextAnimationKind::LaunchLogo { colours } = logo.unwrap().kind else { panic!("no logo") };
+        (screen.windows[0].snapshot.faces.clone(), colours)
+    };
+    let (faces, logo) = drawn(Some(LIGHT), true);
+    let (ground, text, mark) = ([0xef, 0xf1, 0xf5], [0x4c, 0x4f, 0x69], [0x1e, 0x66, 0xf5]);
+    assert_eq!((logo.mark, logo.ribbon, logo.word), (mark, Some(mark), text));
+    assert!(faces.iter().all(|face| face.background == ground), "one ground: {faces:?}");
+    assert!(faces.iter().any(|face| face.foreground == mark), "the bar's and the still mark's");
+    // The words, the bar's track, its fill and a failed step stand off a
+    // light ground.
+    for face in &faces {
+        let far = face.foreground.iter().zip(ground).map(|(ink, ground)| u32::from(ground.abs_diff(*ink))).sum::<u32>();
+        assert!(far > 200, "{:?} on {ground:?}", face.foreground);
+    }
+    let cold = drawn(None, true);
+    assert!(cold.0.iter().all(|face| face.background == [0; 3]) && cold.0[0].foreground == [0xff; 3]);
+    assert!(cold.0.iter().any(|face| face.foreground == rgb(FAILED_COLOUR)));
+    for bad in ["", "#eff1f5 #4c4f69 #1e66f5", "#eff1f5 #4c4f69 #1e66f5 #4c4f69 #4c4f69", "#eff1f5 #4c4f69 #1e66f5 #4c4f6", "#eff1f5 #4c4f69 #1e66f5 #+c4f69",
+                "eff1f5 4c4f69 1e66f5 4c4f69", "white black red blue"] {
+        assert_eq!(Colours::read(bad), None, "{bad:?}");
+        assert_eq!(drawn(Some(bad), true), cold, "{bad:?} is as a cold start");
+    }
 }

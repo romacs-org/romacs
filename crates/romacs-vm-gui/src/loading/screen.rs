@@ -1,8 +1,9 @@
 //! Compose the loading window, fitting the failure message before the logo.
 
+use super::look::Look;
 use super::{BAR, ERROR_ROWS, FAILED_COLOUR, FAILED_STAGE, Step, filled_cells};
 use romacs_display_protocol::px;
-use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
+use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
 use romacs_layout_input::{
     BandStretches, CursorKinds, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
     FrameChrome, FrameSnapshot, Hscroll, LineWrap, NoFont, PlacedWindowSnapshot, TextSlice,
@@ -13,6 +14,13 @@ use std::sync::Arc;
 pub(super) fn rgb(colour: u32) -> [u8; 3] {
     let [_, red, green, blue] = colour.to_be_bytes();
     [red, green, blue]
+}
+
+/// A failed step's ink over FACE's ground: on a light one the red goes
+/// halfway to the text.
+fn failure(face: &Face) -> [u8; 3] {
+    let light = face.background.iter().map(|part| u32::from(*part)).sum::<u32>() > 3 * 0x7f;
+    if light { between(rgb(FAILED_COLOUR), face.foreground) } else { rgb(FAILED_COLOUR) }
 }
 
 fn between(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
@@ -81,23 +89,21 @@ impl Screen {
         }
     }
 
-    fn logo(&mut self, rows: u32, cell_aspect: f64, still: bool) -> TextAnimation {
+    fn logo(&mut self, rows: u32, cell_aspect: f64, still: bool, look: &Look) -> TextAnimation {
         let view = romacs_logo::View { cols: self.cols as usize, rows: rows as usize, cell_aspect };
         let cells = romacs_logo::frame(view, 0.0);
         for (i, (ch, colour)) in cells.into_iter().enumerate() {
             if i > 0 && i % view.cols == 0 { self.text.push('\n'); }
             let start = self.text.len();
             self.text.push(ch);
-            if let Some(ink) = colour { self.highlight(start, rgb(ink)); }
+            if let Some(ink) = colour { self.highlight(start, look.ink(ink)); }
         }
         self.text.push_str("\n\n");
-        let mut colours = LogoColours::default();
-        colours.ribbon = Some(colours.mark);
         // The scene runs at the display's rate. On software, in a small
         // window or if the GPU refuses it, keep the still text above.
         TextAnimation {
             window: 1, top: 0, cols: self.cols, rows, anchor: None, rise: None, row_byte: None,
-            fps: 0, moving: !still, still, kind: TextAnimationKind::LaunchLogo { colours },
+            fps: 0, moving: !still, still, kind: TextAnimationKind::LaunchLogo { colours: look.logo },
         }
     }
 
@@ -106,16 +112,17 @@ impl Screen {
         self.text.extend(std::iter::repeat_n(' ', space));
     }
 
-    fn progress(&mut self, label: &str, filled: f64, steps: &[&Step]) {
+    fn progress(&mut self, label: &str, filled: f64, steps: &[&Step], look: &Look) {
         self.centre(label.chars().count());
         self.text.push_str(label);
         self.text.push('\n');
         let bar = self.cols.saturating_sub(4).clamp(1, BAR);
         self.centre(bar as usize);
         let full = filled_cells(filled, bar);
-        let face = &self.faces[0];
-        let accent = romacs_logo::mark_paths().first().map_or(face.foreground, |(colour, _)| rgb(*colour));
+        let face = &look.face;
+        let accent = romacs_logo::mark_paths().first().map_or(face.foreground, |(colour, _)| look.ink(*colour));
         let dim = between(face.foreground, face.background);
+        let failure = failure(face);
         let start = self.text.len();
         self.text.extend(std::iter::repeat_n('━', full));
         self.highlight(start, accent);
@@ -128,7 +135,7 @@ impl Screen {
             self.centre(line.chars().count());
             let start = self.text.len();
             self.text.push_str(&line);
-            self.highlight(start, rgb(FAILED_COLOUR));
+            self.highlight(start, failure);
         }
     }
 
@@ -162,7 +169,7 @@ impl Screen {
 
 /// SHOWN in a WIDTH by HEIGHT window of CELL (line height, character
 /// width) cells: the logo, and under it the words over the bar.
-pub(super) fn snapshot(face: &Face, (width, height): (u32, u32), cell: (u32, u32), shown: &Shown<'_>) -> (FrameSnapshot, Option<TextAnimation>) {
+pub(super) fn snapshot(look: &Look, (width, height): (u32, u32), cell: (u32, u32), shown: &Shown<'_>) -> (FrameSnapshot, Option<TextAnimation>) {
     let Shown { reduced, scale, label, filled, steps, error } = *shown;
     let still = reduced || error.is_some();
     let (line, char_width) = (cell.0.max(1), cell.1.max(1));
@@ -176,14 +183,14 @@ pub(super) fn snapshot(face: &Face, (width, height): (u32, u32), cell: (u32, u32
     let error_rows = ERROR_ROWS.min(lines.saturating_sub(2 + steps.len()).max(1));
     let error = error.map(|error| wrapped(error, cols.saturating_sub(4) as usize, error_rows)).unwrap_or_default();
     let room = lines.saturating_sub(5 + steps.len() + error.len());
-    let mut screen = Screen::new(cols, face);
+    let mut screen = Screen::new(cols, &look.face);
     let logo = (room > 0).then(|| {
         let room = u32::try_from(room).unwrap_or(u32::MAX);
         let rows = px::extent64(f64::from(room) * scale).clamp(1, 200);
         let aspect = (f64::from(char_width) / f64::from(line)).clamp(0.05, 2.0);
-        screen.logo(rows, aspect, still)
+        screen.logo(rows, aspect, still, look)
     });
-    screen.progress(label, filled, &steps);
+    screen.progress(label, filled, &steps, look);
     screen.error(&error);
     (screen.frame(width, height), logo)
 }

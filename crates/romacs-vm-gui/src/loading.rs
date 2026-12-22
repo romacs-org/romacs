@@ -14,11 +14,12 @@
 //! clock in between.  It never passes an event before that event happens,
 //! and an event the last launch did not have holds it still.  Nothing is
 //! hidden or refused: the screen only shows what startup says it does.
+mod look;
 mod screen;
 
 use romacs_display_protocol::px;
 use romacs_display_runtime::paint_host::{INITIAL_FRAME, PaintSender};
-use romacs_layout_input::Face;
+pub use look::{Colours, Look};
 use screen::{Shown, snapshot};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -337,22 +338,6 @@ impl Drop for Loading {
     }
 }
 
-/// The screen's face: the bare VM's default face in FAMILY at SIZE pixels
-/// (white on black, normal weight/slant/width, no decorations), constructed
-/// directly without building a throwaway `Vm` before the world is adopted.
-fn screen_face(family: String, size: f32) -> Face {
-    Face {
-        foreground: [0xff, 0xff, 0xff],
-        background: [0x00, 0x00, 0x00],
-        family,
-        pixel_size: size,
-        weight: 400,
-        italic: false,
-        width: 5,
-        decor: romacs_layout_input::Decor::default(),
-    }
-}
-
 /// `romacs-world`'s `loading-frame`: the first frame painted, or ERROR.
 fn frame_event(error: Option<&str>) {
     let event = serde_json::json!({"event": "loading-frame", "painted": error.is_none(), "error": error});
@@ -373,7 +358,7 @@ type Scene = (romacs_display_protocol::frame_glyphs::FrameGlyphBuffer, Vec<(u64,
 
 struct Painter<'a> {
     sender: &'a PaintSender,
-    face: &'a Face,
+    look: &'a Look,
     engine: Option<romacs_layout::LayoutEngine>,
     // Braille can be taller than a face's cell. Retain the logo scale that
     // left room for the words and bar at each window size.
@@ -391,7 +376,7 @@ impl Painter<'_> {
             Some(engine) => engine,
             None => self.engine.insert(crate::bundled_fonts::layout_engine()?),
         };
-        let cell = engine.frame_metrics(self.face)?;
+        let cell = engine.frame_metrics(&self.look.face)?;
         let scale = self.scales.entry(size).or_insert(1.0);
         let mut tries = 0;
         loop {
@@ -399,7 +384,7 @@ impl Painter<'_> {
                 reduced: now.reduced, scale: *scale, label: &now.label, filled: now.filled, steps: &now.steps,
                 error: now.error.as_deref(),
             };
-            let (screen, logo) = snapshot(self.face, size, cell, &shown);
+            let (screen, logo) = snapshot(self.look, size, cell, &shown);
             let length = screen.windows[0].snapshot.text.utf8.len();
             let (frame, ends) = engine.layout_frame(&std::rc::Rc::new(screen), presentation, None)?;
             tries += 1;
@@ -453,11 +438,10 @@ impl Painter<'_> {
 }
 
 /// Show the screen as presentation 1, before any VM can, laid out by an
-/// engine of its own on a thread of its own in FAMILY at SIZE pixels
-/// (`screen_face`), once the bundled fonts are registered; it keeps
-/// reporting until [`Loading::finish`].  The caller goes on meanwhile; the
-/// painter says whether the first frame painted (`romacs-world`'s
-/// `loading-frame`, [`Loading::shown`]).  Painted means submitted: the
+/// engine of its own on a thread of its own in LOOK, once the bundled fonts
+/// are registered; it keeps reporting until [`Loading::finish`].  The
+/// caller goes on meanwhile; the painter says whether the first frame
+/// painted (`romacs-world`'s `loading-frame`, [`Loading::shown`]).  Painted means submitted: the
 /// first frame waits for the window's size, which the GPU's start gives.
 /// PROFILE paces the bar, and this launch's events are written there when
 /// it ends.
@@ -465,8 +449,7 @@ impl Painter<'_> {
 /// # Errors
 /// Returns an error if the loading thread cannot start. A failure painting its
 /// first frame is reported separately through [`Loading::shown`].
-pub fn start(sender: Arc<PaintSender>, width: u32, height: u32, (family, size): (String, f32), profile: Option<PathBuf>) -> Result<Loading, String> {
-    let face = screen_face(family, size);
+pub fn start(sender: Arc<PaintSender>, size: (u32, u32), look: Look, profile: Option<PathBuf>) -> Result<Loading, String> {
     let expected = profile.as_deref().map(Profile::read).unwrap_or_default();
     *report() = Some(Report::new(expected));
     let stop = Stop::default();
@@ -475,8 +458,8 @@ pub fn start(sender: Arc<PaintSender>, width: u32, height: u32, (family, size): 
     let submitted = next.clone();
     let (first_tx, first) = std::sync::mpsc::channel();
     let thread = std::thread::Builder::new().name("romacs-loading".into()).spawn(move || {
-        Painter { sender: &sender, face: &face, engine: None, scales: HashMap::new() }
-            .run((width, height), &stopped, &submitted, &first_tx)
+        Painter { sender: &sender, look: &look, engine: None, scales: HashMap::new() }
+            .run(size, &stopped, &submitted, &first_tx)
     }).map_err(|e| {
         let error = e.to_string();
         frame_event(Some(&error));

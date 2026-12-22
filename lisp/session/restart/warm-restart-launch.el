@@ -116,6 +116,21 @@ replaced it since, with this session's flags and runtime."
   "The directory the next process starts in."
   (or (bound-and-true-p command-line-default-directory) (expand-file-name "~/")))
 
+(defun romacs-restart--launch-colours ()
+  "The entry, in a list, that draws the successor's launch screen in this
+session's colours, which its own init sets only later: the background and
+the text, the landing's mark and its word (loading/look.rs).  Nil without
+one of them."
+  (ignore-errors
+    (list (concat "ROMACS_LAUNCH_COLOURS="
+                  (mapconcat (pcase-lambda (`(,face ,attribute))
+                               (apply #'format "#%02x%02x%02x"
+                                      (mapcar (lambda (part) (ash part -8))
+                                              (color-values (face-attribute face attribute nil 'default)))))
+                             '((default :background) (default :foreground)
+                               (romacs-landing-mark :foreground) (romacs-landing-word :foreground))
+                             " ")))))
+
 (defun romacs-restart--environment-arguments ()
   "systemd-run arguments giving a unit this environment, by name."
   (cl-loop for entry in process-environment
@@ -174,7 +189,9 @@ successor does not come up, so it keeps this session's environment and
 gives the successor's changes to the successor alone.  Another session's
 successor starts once this one is gone, its output in the image's .log
 file."
-  (let* ((side (romacs-restart--side-to-launch))
+  (let* ((side (let ((side (romacs-restart--side-to-launch)))
+                 ;; Past the check, which a theme switched since would fail.
+                 (plist-put (copy-sequence side) :set (append (romacs-restart--launch-colours) (plist-get side :set) nil))))
          (default-directory (romacs-restart--start-directory))
          (server (bound-and-true-p romacs-server-name))
          (plan (and server (romacs-restart--plan image side server)))
