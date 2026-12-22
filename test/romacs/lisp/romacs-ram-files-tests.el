@@ -68,19 +68,20 @@ whose true name is outside /dev/shm."
 
 (ert-deftest romacs-ram-files-tests-a-restore-names-unsaved-text-it-did-not-carry ()
   (let ((shown nil))
-    (cl-letf (((symbol-function 'message) (lambda (format &rest args) (setq shown (apply #'format format args)))))
+    (cl-letf (((symbol-function 'message) #'ignore)
+              ((symbol-function 'display-warning) (lambda (_type text &rest _) (setq shown text))))
       (warm-restart--announce
-       (list :buffers 3 :records 3 :seconds 0.1
+       (list :buffers 3 :records 3 :seconds 0.1 :file "/tmp/x.image"
              :lost (list (list :buffer "entry.txt" :reason "a memory-only file, kept off the disk" :unsaved t)
                          (list :buffer "*Help*" :reason "generated buffer")))))
-    (should (string-match-p "unsaved text not carried: entry\\.txt" shown))
+    (should (string-match-p "unsaved text not restored: entry\\.txt" shown))
     (should-not (string-match-p "\\*Help\\*" shown))
     ;; A restore in part warns, and names it too.
     (cl-letf (((symbol-function 'display-warning) (lambda (_type text &rest _) (setq shown text))))
       (warm-restart--announce
        (list :buffers 2 :records 3 :seconds 0.1 :file "/tmp/x.image"
              :lost (list (list :buffer "entry.txt" :reason "a memory-only file, kept off the disk" :unsaved t)))))
-    (should (string-match-p "restored in part.*\n.*\nunsaved text not carried: entry\\.txt" shown))))
+    (should (string-match-p "restored in part.*\n.*\nunsaved text not restored: entry\\.txt" shown))))
 
 (ert-deftest romacs-ram-files-tests-an-image-leaves-out-unsaved-ram-text-and-says-so ()
   (romacs-ram-files-tests--isolated

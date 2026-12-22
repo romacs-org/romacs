@@ -1,5 +1,6 @@
 //! A session restore whose view handler waits, as Dired's does for `ls`:
-//! what the windows go through meanwhile costs the view nothing.
+//! what the windows go through meanwhile costs the view nothing. And the
+//! windows come back where they were, to the pixel.
 use super::{Step, TurnId, Vm, Wait, bootstrap, host_wait, quoted, text};
 
 const STEP: TurnId = TurnId(1);
@@ -127,4 +128,33 @@ fn a_window_shown_while_a_handler_waits_stays() {
     restored(&mut vm, step);
     assert_eq!(text(&mut vm, VIEW), "((nil) t-view-mode nil)");
     assert_eq!(text(&mut vm, WINDOWS), r#"("r-left" "r-news" "r-right")"#);
+}
+
+/// A split at half an odd width is no multiple of the character's: the
+/// layout rounded it, and the edge between two windows moved.
+#[test]
+fn windows_come_back_at_their_pixel_edges_restart_after_restart() {
+    const EDGES: &str = "(mapcar (lambda (w) (window-edges w nil nil t)) (window-list nil 'never (frame-first-window)))";
+    let dir = private_dir();
+    let mut vm = bootstrap(true, false, 0);
+    vm.set_frame_geometry(1205, 807, 20, 10).unwrap();
+    text(&mut vm, &format!(r#"(progn
+      (require 'warm-restart)
+      (setq warm-restart-directory {dir} romacs-checkpoint-directory {dir})
+      (dolist (name '("r-left" "r-right" "r-below"))
+        (with-current-buffer (get-buffer-create name) (text-mode) (insert name)))
+      (switch-to-buffer "r-left")
+      (let ((right (split-window-right)))
+        (set-window-buffer right "r-right")
+        (set-window-buffer (split-window right) "r-below")))"#, dir = quoted(&dir.path().canonicalize().unwrap())));
+    let before = text(&mut vm, EDGES);
+    assert_eq!(text(&mut vm, "(% (window-pixel-width) (frame-char-width))"), "5", "an edge between characters: {before}");
+    for restart in 1..=3 {
+        text(&mut vm, r#"(let ((image (warm-restart-write)))
+          (delete-other-windows)
+          (switch-to-buffer "*scratch*")
+          (mapc #'kill-buffer '("r-left" "r-right" "r-below"))
+          (warm-restart-restore-image image))"#);
+        assert_eq!(text(&mut vm, EDGES), before, "restart {restart}");
+    }
 }
