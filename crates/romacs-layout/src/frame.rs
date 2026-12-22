@@ -141,29 +141,36 @@ impl Laid {
             self.frame.layout_identity = next_layout_identity();
         }
         if store.check {
-            let (mut whole, _, _) = paint_frame(Shape::root(next), self.frame.presentation_id.get(), self.cursor, 0, store)?;
+            let (mut whole, _, ends) = paint_frame(Shape::root(next), self.frame.presentation_id.get(), self.cursor, 0, store)?;
             whole.layout_identity = self.frame.layout_identity;
             if whole != self.frame {
                 store.mismatch(&format!("a frame of moved cursors paints otherwise than a whole one: {}", differ(&whole, &self.frame)));
             }
+            if ends != self.ends { store.mismatch(&format!("a frame of moved cursors ends {:?}, whole {ends:?}", self.ends)); }
         }
         self.snapshot = Rc::clone(next);
         Ok(())
     }
 
+    /// Place the cursors and ends of NEXT's windows. A window whose point
+    /// stayed keeps its own: nothing else of it moved.
     fn move_cursors(&mut self, next: &FrameSnapshot, store: &mut Store) -> Result<(), String> {
-        self.frame.window_cursors.clear();
-        self.ends.clear();
+        // At most one a window, in the windows' order.
+        let mut cursors = std::mem::take(&mut self.frame.window_cursors).into_iter().peekable();
         store.pass(|store| {
-            for placed in &next.windows {
+            for ((old, placed), end) in self.snapshot.windows.iter().zip(&next.windows).zip(&mut self.ends) {
+                let held = cursors.next_if(|cursor| cursor.window_id.get() == placed.snapshot.id.cast_signed());
+                if old.snapshot.point_byte == placed.snapshot.point_byte {
+                    self.frame.window_cursors.extend(held);
+                    continue;
+                }
                 let origin = (px::of(placed.x), px::of(placed.y));
                 let cursor = window_cursor(placed, self.cursor);
                 let paint = window::Paint::Cursor(&mut self.frame);
-                self.ends.push(store.kept(&OneColumn, |kept| window::append_window(&placed.snapshot, paint, kept, origin, ink::Room::default(), cursor))?);
+                *end = store.kept(&OneColumn, |kept| window::append_window(&placed.snapshot, paint, kept, origin, ink::Room::default(), cursor))?;
             }
             Ok(())
-        })?;
-        Ok(())
+        })
     }
 }
 
