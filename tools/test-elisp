@@ -18,7 +18,7 @@ COMPLETE = 'ROMACS-TEST-COMPLETE'
 STORE = Path(os.environ.get('ROMACS_TEST_STORE') or
              Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/test-ert').expanduser().resolve() / 'worlds'
 # A session goes on past a Lisp file that signalled as it started; a test run does not.
-STARTED = ('(when (bound-and-true-p romacs--startup-lisp-errors)'
+STARTED = ('(when (and (boundp (quote romacs--startup-lisp-errors)) romacs--startup-lisp-errors)'
            ' (error "Romacs Lisp signalled at startup: %S" romacs--startup-lisp-errors))\n')
 
 DELIMITERS = set(' \t\n\r\f()[]\'`,";')
