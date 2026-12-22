@@ -124,6 +124,23 @@ Accepts a single string or an array of strings; nil when absent."
       (let ((trimmed (string-trim val)))
         (unless (string-empty-p trimmed) trimmed)))))
 
+(defun romacs-agent-mail--refuse-everything (text)
+  "Signal `user-error' when query TEXT has a `*' for all mail, outside quotes."
+  (when (and text (string-match-p "\\(?:\\`\\|[[:space:]()]\\)\\*\\(?:[[:space:]()]\\|\\'\\)"
+                                  (replace-regexp-in-string "\"\\(?:[^\"\\]\\|\\\\\\(?:.\\|\n\\)\\)*\"" " " text t t)))
+    (user-error "`*' is all mail: name what to change")))
+
+(defun romacs-agent-mail--change-query (arguments folders)
+  "The query of `romacs-agent-mail--build-query' for ARGUMENTS and FOLDERS,
+of mail to change: signal `user-error' when they do not say which."
+  (dolist (name '("query" "text"))
+    (romacs-agent-mail--refuse-everything (romacs-agent-mail--nonempty-arg arguments name)))
+  (let ((named (copy-hash-table arguments)))
+    (remhash "include_excluded" named)
+    (when (equal (romacs-agent-mail--build-query named folders) "*")
+      (user-error "Name the mail to change: every filter given is blank")))
+  (romacs-agent-mail--build-query arguments folders))
+
 (defun romacs-agent-mail--build-query (arguments &optional folders)
   "Compose a notmuch query string from structured filter fields in ARGUMENTS.
 FOLDERS is the list of known daemon folders used to expand `account'."

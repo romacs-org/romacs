@@ -663,7 +663,11 @@ fn handle_configure(params: Value, shared: &SharedState) -> Result<Value, MailEr
 }
 
 fn handle_sync(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let account = params.get("account").and_then(Value::as_str);
+    let account = match &params["account"] {
+        Value::Null => None,
+        Value::String(name) => Some(name.as_str()),
+        other => return Err(MailError::Invalid(format!("account is not a name: {other}"))),
+    };
     if params["dry_run"] == true {
         let cfg = shared.config().unwrap_or_default();
         let reports = dry_run_accounts(&cfg, &shared.paths.index_path, account)?;

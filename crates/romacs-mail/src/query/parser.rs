@@ -1,6 +1,7 @@
 //! Pure recursive-descent parser for the notmuch query language subset.
 
 use crate::model::MailError;
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 /// Parsed query AST.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,17 @@ impl Expr {
         let mut out = Vec::new();
         self.collect_text_terms(&mut out);
         out
+    }
+
+    /// Whether a term is `folder:` alone, the mail of the root itself.
+    #[must_use]
+    pub fn names_root_folder(&self) -> bool {
+        match self {
+            Self::Term(Term::Folder(folder)) => folder.is_empty(),
+            Self::And(items) | Self::Or(items) => items.iter().any(Self::names_root_folder),
+            Self::Not(item) => item.names_root_folder(),
+            Self::All | Self::Term(_) => false,
+        }
     }
 
     fn collect_text_terms(&self, out: &mut Vec<String>) {
@@ -290,8 +302,8 @@ impl Parser {
                 Ok(inner)
             }
             Token::Star => Ok(Expr::All),
-            Token::Word(w) => Ok(Expr::Term(Term::Text(w))),
-            Token::Quoted(p) => Ok(Expr::Term(Term::Phrase(p))),
+            Token::Word(w) => Ok(Expr::Term(Term::Text(searchable(w)?))),
+            Token::Quoted(p) => Ok(Expr::Term(Term::Phrase(searchable(p)?))),
             Token::Prefixed { key, value, negated } => {
                 let term = build_prefixed_term(&key, value)?;
                 let expr = Expr::Term(term);
@@ -302,20 +314,41 @@ impl Parser {
     }
 }
 
+/// Whether the index can find `c`: a letter or digit, as the full-text
+/// index's own older tables have them.
+fn is_searchable(c: char) -> bool {
+    matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)
+        && !matches!(c, '\u{19B0}'..='\u{19C9}' | '\u{1CF2}' | '\u{1CF3}')
+}
+
+/// `text`, or an error when it has nothing to look for: matching no mail, its
+/// negation would match all.
+fn searchable(text: String) -> Result<String, MailError> {
+    if text.chars().any(is_searchable) {
+        Ok(text)
+    } else {
+        Err(MailError::Query(format!("no letter or digit to search for in {text:?}")))
+    }
+}
+
 fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
-    if value.is_empty() && key != "folder" {
+    let bare = match key {
+        "id" => value.trim_matches(|c: char| c.is_whitespace() || matches!(c, '<' | '>')),
+        "folder" => value.trim_matches(|c: char| c.is_whitespace() || c == '/'),
+        "date" => value.trim_matches(|c: char| c.is_whitespace() || c == '.'),
+        _ => value.trim(),
+    };
+    if bare.is_empty() && !(key == "folder" && value.is_empty()) {
         return Err(MailError::Query(format!("missing value for {key}:")));
     }
     match key {
         "tag" | "is" => Ok(Term::Tag(value)),
-        "from" => Ok(Term::From(value)),
-        "to" => Ok(Term::To(value)),
-        "subject" => Ok(Term::Subject(value)),
+        "from" => Ok(Term::From(searchable(value)?)),
+        "to" => Ok(Term::To(searchable(value)?)),
+        "subject" => Ok(Term::Subject(searchable(value)?)),
         "date" => Ok(Term::Date(value)),
         "folder" => Ok(Term::Folder(value.trim_matches('/').to_owned())),
-        "id" => Ok(Term::Id(
-            value.trim_matches(|c| c == '<' || c == '>').to_owned(),
-        )),
+        "id" => Ok(Term::Id(bare.to_owned())),
         "thread" => {
             let trimmed = value.trim_start_matches('0');
             let n = if trimmed.is_empty() {
@@ -328,5 +361,30 @@ fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
             Ok(Term::Thread(n))
         }
         _ => Err(MailError::Query(format!("unknown prefix: {key}:"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_index_finds_every_searchable_character() {
+        let conn = rusqlite::Connection::open_in_memory().expect("open");
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE t USING fts5(x, tokenize='unicode61 remove_diacritics 2');
+             CREATE VIRTUAL TABLE v USING fts5vocab(t, 'instance');",
+        )
+        .expect("tables");
+        let all: Vec<char> = ('\0'..=char::MAX).filter(|&c| is_searchable(c)).collect();
+        {
+            let mut put = conn.prepare("INSERT INTO t (rowid, x) VALUES (?1, ?2)").expect("sql");
+            for &c in &all {
+                put.execute(rusqlite::params![u32::from(c), c.to_string()]).expect("put");
+            }
+        }
+        let found: i64 = conn.query_row("SELECT count(DISTINCT doc) FROM v", [], |r| r.get(0)).expect("count");
+        assert!(all.len() > 100_000);
+        assert_eq!(usize::try_from(found), Ok(all.len()));
     }
 }

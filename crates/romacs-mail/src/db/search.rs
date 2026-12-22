@@ -4,8 +4,21 @@ use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
 use crate::query::compiler::{CompiledSearch, SqlParam, compile_search};
-use crate::query::parser::parse_query;
+use crate::query::parser::{Expr, parse_query};
 use rusqlite::{Connection, types::Value};
+
+/// Parse `query` for the index of `conn`: `folder:` alone is the mail of the
+/// root, and where that has none it names nothing.
+///
+/// # Errors
+/// Returns `MailError::Query` on a bad query, `MailError::Db` on `SQLite` failure.
+pub fn parse_for(conn: &Connection, query: &str) -> Result<Expr, MailError> {
+    let expr = parse_query(query)?;
+    if expr.names_root_folder() && !conn.prepare_cached("SELECT 1 FROM files WHERE folder = ''")?.exists([])? {
+        return Err(MailError::Query("missing value for folder:".into()));
+    }
+    Ok(expr)
+}
 
 /// Clear all materialized `search_results` rows (called on daemon startup).
 ///
@@ -71,7 +84,7 @@ pub fn execute_search(
     if let CompiledSearch::Direct(reply) = compiled {
         return Ok(reply);
     }
-    let expr = parse_query(query)?;
+    let expr = parse_for(conn, query)?;
     let total = match (fast, compiled) {
         (Some(fi), _) => {
             let messages = eval::matching(fi, conn, &expr, clock, true)?;
@@ -171,8 +184,9 @@ pub fn execute_count(
     if let CompiledSearch::Direct(reply) = &compiled {
         return count_direct(conn, reply);
     }
+    let expr = parse_for(conn, query)?;
     if let Some(fi) = fast {
-        let messages = eval::matching(fi, conn, &parse_query(query)?, clock, true)?;
+        let messages = eval::matching(fi, conn, &expr, clock, true)?;
         return Ok(i64::try_from(fi.threads_of(&messages).count()).unwrap_or(i64::MAX));
     }
     match compiled {

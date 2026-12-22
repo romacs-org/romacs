@@ -7,10 +7,10 @@ use super::{Client, SharedState, TREE_PAYLOAD, clock, limit, req_i64, req_str};
 use crate::db::addresses::Book;
 use crate::db::hits::{thread_hits, thread_matches};
 use crate::db::schema::open_reader;
+use crate::db::search::parse_for;
 use crate::db::thread_text::{self, ThreadText};
 use crate::db::tree::{Files, fit_reply, thread_tree};
 use crate::model::MailError;
-use crate::query::parser::parse_query;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -99,9 +99,10 @@ fn ids(params: &Value, key: &str) -> Result<Vec<i64>, MailError> {
 /// `hits {query, threads, utc_offset?}`: each thread's newest matching
 /// message and its hit line.
 pub(super) fn handle_hits(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let expr = parse_query(req_str(params, "query")?)?;
+    let query = req_str(params, "query")?;
     let threads = ids(params, "threads")?;
     let conn = open_reader(&shared.paths.index_path)?;
+    let expr = parse_for(&conn, query)?;
     let hits = thread_hits(&shared.fast_index, &conn, &expr, clock(params), &threads)?;
     Ok(json!({ "hits": hits }))
 }
@@ -113,7 +114,7 @@ pub(super) fn tree(params: &Value, client: &Client) -> Result<(i64, Value, Files
         let mut tree = thread_tree(conn, thread)?;
         let query = params["query"].as_str().filter(|q| !q.trim().is_empty());
         let found = if let Some(query) = query {
-            let expr = parse_query(query)?;
+            let expr = parse_for(conn, query)?;
             let ids: Vec<_> = tree.rows.iter().map(|row| row.id).collect();
             let index = client.shared.fast_index.read()
                 .map_err(|_| MailError::Internal("index lock poisoned".into()))?;

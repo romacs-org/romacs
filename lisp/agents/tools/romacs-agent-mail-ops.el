@@ -337,7 +337,7 @@ Never loads `romacs-mail' when it is not already loaded."
                           (user-error "No indexed message with id %d" mid))))
         (cons (romacs-agent-mail--prefixed "id" resolved) nil)))
      (rfc-id (cons (romacs-agent-mail--prefixed "id" (romacs-agent-mail--strip-angle-brackets rfc-id)) nil))
-     (has-filter (cons (romacs-agent-mail--build-query arguments folders) t))
+     (has-filter (cons (romacs-agent-mail--change-query arguments folders) t))
      (t (user-error "Specify target: thread, threads, message, message_id, query, or filter fields")))))
 
 (defun romacs-agent-mail--tag-dry-run (query shown add remove resolve reject)

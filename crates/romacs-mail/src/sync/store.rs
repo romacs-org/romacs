@@ -6,7 +6,7 @@ use super::plan::{FolderState, Pair};
 use crate::db::files::{only_in_archive_export_folders, only_in_spam_folders};
 use crate::db::index::{index_files, indexed_message_of};
 use crate::db::tag::apply_tags_to;
-use crate::maildir::{StagedDelivery, apply_flag_rename, plan_flag_rename};
+use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename};
 use crate::model::{MailConfig, MailError};
 use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::FxHashSet;
@@ -215,9 +215,8 @@ pub fn apply_commit_with_partial(
         let mut stale: Vec<&str> = Vec::new();
         if published.err.is_none() {
             for pull in &commit.flag_pulls {
-                match pull_flags(conn, &pull.path, pull.flags)? {
-                    Some(threads) => out.changed_threads.extend(threads),
-                    None => stale.push(&pull.base),
+                if !pull_flags(conn, &pull.path, pull.flags, &mut out.changed_threads)? {
+                    stale.push(&pull.base);
                 }
             }
         } else {
@@ -321,18 +320,15 @@ fn is_inbox_folder(folder: &str) -> bool {
 
 /// A new file of a message the index already has takes the message's flags
 /// (its tags win over the copy's), so later two-way passes agree.  Returns
-/// the file's path after the rename.
+/// the file's path after the rename; where another has that name it keeps its own.
 fn match_message_flags(conn: &Connection, path: &Path, message: i64) -> Result<PathBuf, MailError> {
     let mut stmt = conn.prepare_cached("SELECT tag FROM tags WHERE message_id = ?1")?;
     let tags = stmt
         .query_map([message], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     match plan_flag_rename(path, &tags) {
-        Some(to) => {
-            apply_flag_rename(path, &to)?;
-            Ok(to)
-        }
-        None => Ok(path.to_path_buf()),
+        Some(to) if !is_taken(apply_flag_rename(path, &to))? => Ok(to),
+        _ => Ok(path.to_path_buf()),
     }
 }
 
@@ -360,16 +356,27 @@ fn inbox_arrivals(conn: &Connection, paths: &[PathBuf]) -> Result<(usize, Vec<i6
     Ok((count, threads))
 }
 
+/// Whether a flag rename was refused as another file has the name.
+fn is_taken<T>(renamed: Result<T, MailError>) -> Result<bool, MailError> {
+    match renamed {
+        Ok(_) => Ok(false),
+        Err(MailError::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(true),
+        Err(err) => Err(err),
+    }
+}
+
 /// Take a server flag change into the index (its tags, and every file of the
 /// message renamed to match), or just rename the file the index lacks.
-/// `None` when the file is no longer there.
+/// Threads that changed go to `changed`.  False when the file is no longer
+/// there or another has its new name.
 fn pull_flags(
     conn: &mut Connection,
     path: &Path,
     flags: Flags,
-) -> Result<Option<Vec<i64>>, MailError> {
+    changed: &mut Vec<i64>,
+) -> Result<bool, MailError> {
     if !path.is_file() {
-        return Ok(None);
+        return Ok(false);
     }
     let key = path.to_string_lossy().into_owned();
     let target: Option<(i64, i64)> = conn
@@ -380,22 +387,27 @@ fn pull_flags(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let mut threads = Vec::new();
     if let Some(t) = target {
         let (add, remove) = flag_tag_edits(flags);
-        threads = apply_tags_to(conn, vec![t], &add, &remove, false)?.changed_threads;
-    }
-    if path.is_file() {
-        let tags = flag_tags(flags);
-        if let Some(new_path) = plan_flag_rename(path, &tags) {
-            apply_flag_rename(path, &new_path)?;
-            conn.execute(
-                "UPDATE files SET path = ?1 WHERE path = ?2",
-                params![new_path.to_string_lossy().as_ref(), key],
-            )?;
+        let tagged = apply_tags_to(conn, vec![t], &add, &remove, false).map(|done| changed.extend(done.changed_threads));
+        if is_taken(tagged)? {
+            return Ok(false);
         }
     }
-    Ok(Some(threads))
+    if path.is_file()
+        && let Some(new_path) = plan_flag_rename(path, &flag_tags(flags))
+    {
+        let mut renames = FlagRenames::default();
+        if is_taken(renames.apply(path, &new_path))? {
+            return Ok(false);
+        }
+        conn.execute(
+            "UPDATE files SET path = ?1 WHERE path = ?2",
+            params![new_path.to_string_lossy().as_ref(), key],
+        )?;
+        renames.keep();
+    }
+    Ok(true)
 }
 
 fn flag_tag_edits(flags: Flags) -> (Vec<String>, Vec<String>) {
@@ -587,7 +599,7 @@ mod tests {
         std::fs::create_dir_all(&cur).expect("cur");
         let path = cur.join("b1:2,PS");
         std::fs::write(&path, "x").expect("write");
-        pull_flags(&mut conn, &path, Flags::from_letters("FP")).expect("pull");
+        pull_flags(&mut conn, &path, Flags::from_letters("FP"), &mut Vec::new()).expect("pull");
         assert!(cur.join("b1:2,FP").is_file());
     }
 
