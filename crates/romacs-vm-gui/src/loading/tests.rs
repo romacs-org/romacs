@@ -28,14 +28,29 @@ fn screen_face_matches_bare_vm_default_face() {
 
 #[test]
 fn stop_wakes_sleeping_waiter_immediately() {
-    let stop = Stop::default();
+    let stop = Wake::default();
     let waiter = stop.clone();
     let started = Instant::now();
     let handle = std::thread::spawn(move || waiter.wait_timeout(Duration::from_secs(10)));
     std::thread::sleep(Duration::from_millis(5));
-    stop.signal();
+    stop.signal(Signal::Stop);
     assert!(handle.join().unwrap());
     assert!(started.elapsed() < Duration::from_secs(1), "waiter did not wake promptly");
+}
+
+#[test]
+fn a_restored_buffer_wakes_the_painter_even_while_it_paints() {
+    let mut report = Report { restored: Some(0.0), ..Report::new(Profile::default()) };
+    let painter = report.painter.clone();
+    let started = Instant::now();
+    // Before the painter waits: it was painting, and must not miss it.
+    report.step("restore", "Restoring buffers 2/2", false, Some((2, 2)));
+    assert!(!painter.wait_timeout(Duration::from_secs(10)), "news is no stop");
+    assert!(started.elapsed() < Duration::from_secs(1), "the painter slept through the last buffer");
+    assert!(!painter.wait_timeout(Duration::from_millis(1)), "looked at once, not again");
+    painter.signal(Signal::Stop);
+    painter.signal(Signal::Look);
+    assert!(painter.wait_timeout(Duration::from_secs(10)), "a stop stays one");
 }
 
 fn profile(events: &[(&str, f64)]) -> Profile {

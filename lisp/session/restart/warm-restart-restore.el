@@ -397,17 +397,19 @@ Either way it names each buffer whose unsaved text the image left out."
                                      (plist-get report :companions) "")
                           (if failed (format "\nSome could not be saved: %s" (string-join failed ", ")) "")))
          (problems (length (plist-get report :problems)))
-         (counts (delq nil (list (and (> lost 0) (format "%d not brought back" lost))
-                                 (and (> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems)))))
+         ;; One of them: a toast's row has 39 columns.  Buffers are left out
+         ;; of most restarts; a problem is news.
+         (news (cond ((> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems))
+                     ((> lost 0) (format "%d left out" lost))))
          (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0)))
     (if (warm-restart--keep-p report)
         (display-warning 'warm-restart
                          (format "Session %s: %s. %s(M-x warm-restart-report).%s"
                                  (if (and error (= buffers 0)) "not restored" "restored in part")
-                                 (string-remove-suffix "." (or error (if counts (string-join counts ", ") "not every buffer is back")))
+                                 (string-remove-suffix "." (or error news "not every buffer is back"))
                                  (if (file-exists-p (plist-get report :file)) "Your saved session is kept " "") unsaved))
       (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
-               (if counts (format "\n%s: M-x warm-restart-report" (string-join counts ", ")) "") unsaved))))
+               (if news (format "\n%s: M-x warm-restart-report" news) "") unsaved))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
