@@ -2,7 +2,7 @@ use super::*;
 use super::look::screen_face;
 use super::screen::{rgb, wrapped};
 use romacs_display_protocol::text_animation::TextAnimationKind;
-use romacs_layout_input::{Face, FaceHandle};
+use romacs_layout_input::{Face, FaceHandle, StretchWidth};
 
 /// The screen's face in the default face's font, 14 points of Iosevka
 /// (lisp/session/romacs-startup.el; `world::LaunchFont` without a launch
@@ -256,6 +256,23 @@ fn a_restart_s_screen_is_in_the_colours_it_was_given() {
     }
 }
 
+/// Whole cells put the bar and the words up to half a cell left of the
+/// wordmark, which is in the middle to the pixel.
+#[test]
+fn every_row_is_in_the_middle_to_the_pixel() {
+    for width in [1280, 1290] {
+        let steps = [Step { stage: "init".into(), label: "Your init".into() }];
+        let shown = Shown { reduced: false, scale: 1.0, label: "Starting Lisp", filled: 0.5, steps: &steps, error: None };
+        let (screen, logo) = snapshot(&look(None), (width, 900), (20, 10), &shown);
+        let (window, cols) = (&screen.windows[0].snapshot, i64::from(logo.expect("the logo").cols));
+        let rows = window.text.utf8.lines().rev().take(3).map(|row| i64::try_from(row.trim_start().chars().count()).unwrap()).collect::<Vec<_>>();
+        let starts = window.stretches.iter().rev().map(|stretch| stretch.width).collect::<Vec<_>>();
+        assert_eq!(rows[1], i64::from(BAR), "the bar");
+        assert_eq!(starts, rows.iter().map(|row| StretchWidth::AlignTo((cols - row) * 10 / 2)).collect::<Vec<_>>(), "{width}");
+        assert!(window.stretches.iter().all(|stretch| window.text.utf8.as_bytes()[stretch.byte] == b' '));
+    }
+}
+
 /// The bar stood at its end while the words said 0/12.
 #[test]
 fn a_restart_s_bar_follows_its_buffers_and_never_runs_back() {
@@ -267,12 +284,13 @@ fn a_restart_s_bar_follows_its_buffers_and_never_runs_back() {
     for done in 0..=12 {
         report.step("restore", &format!("Restoring buffers {done}/12"), false, Some((done, 12)));
         let filled = report.now().filled;
-        let honest = CAP * f64::midpoint(1.0, f64::from(done) / 12.0);
-        assert!(filled >= last && filled <= honest + 1e-9, "{done}/12: {last} to {filled}");
-        assert!(filled > CAP * f64::from(done) / 24.0, "{done}/12: {filled}");
+        let due = CAP / 2.0 + f64::from(done) / 12.0 * (1.0 - CAP / 2.0);
+        assert!(filled >= last && (filled - due).abs() < 1e-9, "{done}/12: {last} to {filled}, not {due}");
         last = filled;
     }
-    report.step("restore", "Restoring buffers 3/12", false, Some((3, 12)));
+    // The unseen buffers' count, which has no words: the bar stays full.
+    report.step("restore", "", false, Some((3, 12)));
+    assert_eq!((report.now().filled.to_bits(), report.now().label.as_str()), (1.0_f64.to_bits(), "Restoring buffers 12/12"));
     assert!(report.now().filled >= last, "never back");
     // A cold start's bar is its profile's alone.
     let mut cold = begun(None);
