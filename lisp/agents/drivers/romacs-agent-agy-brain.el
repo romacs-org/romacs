@@ -196,10 +196,12 @@ it (`romacs-agent--agy-settled-subagents').")
 ;;; Subagent and inbox readers
 
 (defun romacs-agent--agy-read-subagents (sys-dir)
-  "Read subagent descriptor records under SYS-DIR, or nil."
+  "Read subagent descriptor records under SYS-DIR, or nil, a failed listing
+noted in `romacs-agent--agy-unread'."
   (when-let* ((sub-dir (romacs-agent--agy-safe-path sys-dir '("subagents") 'directory))
               (files (let ((case-fold-search nil))
-                       (ignore-errors (directory-files sub-dir nil "\\.json\\'" t)))))
+                       (condition-case nil (directory-files sub-dir nil "\\.json\\'" t)
+                         (error (setq romacs-agent--agy-unread t) nil)))))
     (cl-loop for name in files
              for stem = (file-name-sans-extension name)
              for path = (and (romacs-agent--agy-native-id-p stem)
