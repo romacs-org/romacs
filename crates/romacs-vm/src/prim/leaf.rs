@@ -131,6 +131,7 @@ mod font;
 mod fontify_stops;
 mod foreign;
 mod frozen;
+mod fsrs;
 mod gnutls;
 pub(crate) mod graphics;
 mod hash_walk;
