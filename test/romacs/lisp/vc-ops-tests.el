@@ -860,7 +860,9 @@ come from the backend as the prompt shows, hold it."
   (vc-ops-tests--with-repo
     (let ((status (vc-status root))
           (log (vc-log-graph-show root nil "head")))
+      (delete-other-windows)
       (set-window-buffer (selected-window) status)
+      (set-window-buffer (split-window) log)
       (let ((deadline (+ (float-time) 20)))
         (while (and (vc-change-busy-p status) (< (float-time) deadline)) (accept-process-output nil 0.05)))
       (let ((feed (buffer-local-value 'vc-log-graph--feed log))
@@ -868,6 +870,42 @@ come from the backend as the prompt shows, hold it."
         (should-not (vc-ops-tests--do t #'vc-ops-tag "seen" "HEAD"))
         (should-not (eq feed (buffer-local-value 'vc-log-graph--feed log)))
         (should-not (= generation (buffer-local-value 'vc-change--generation status)))))))
+
+(defun vc-ops-tests--show (buffer)
+  "Show BUFFER in the selected window and run what redisplay then does."
+  (set-window-buffer (selected-window) buffer)
+  (dolist (function (buffer-local-value 'window-buffer-change-functions buffer))
+    (when (functionp function) (funcall function (selected-window)))))
+
+(ert-deftest vc-ops-hidden-logs-are-listed-once-shown ()
+  "Operations start no listing for a hidden log; showing it starts one."
+  (vc-ops-tests--with-repo
+    (dotimes (i 4) (vc-ops-tests--commit root (format "f%d.txt" i) "x\n" (format "c%d" i)))
+    (let* ((log (vc-log-graph-show root nil "head"))
+           (picked (vc-ops-tests--head root "HEAD~2"))
+           (listings 0)
+           (counter (lambda (&rest _) (cl-incf listings))))
+      (delete-other-windows)
+      (set-window-buffer (selected-window) log)
+      (vc-ops-tests--settle-log log)
+      (with-current-buffer log (should (romacs-list-goto picked)))
+      (advice-add 'vc-git-log-graph :before counter)
+      (unwind-protect
+          (progn
+            (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+            (should-not (vc-ops-tests--do t #'vc-ops-tag "one" "HEAD"))
+            (should-not (vc-ops-tests--do t #'vc-ops-tag "two" "HEAD"))
+            (should (= listings 0))
+            (vc-ops-tests--show log)
+            (should (= listings 1))
+            (vc-ops-tests--settle-log log)
+            (with-current-buffer log
+              (should (string-match-p "two" (buffer-string)))
+              (should (equal (vc-log-graph--commit-at-point) picked)))
+            ;; Shown again with nothing changed since, it stays.
+            (vc-ops-tests--show log)
+            (should (= listings 1)))
+        (advice-remove 'vc-git-log-graph counter)))))
 
 (defun vc-ops-tests--settle-log (buffer)
   "Wait until BUFFER's log has its rows as text."
