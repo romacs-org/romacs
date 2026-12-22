@@ -87,7 +87,8 @@ impl Vm {
             ("terminal_bindings", self.terminal_bindings.is_empty()),
             ("subprocesses", self.subprocesses.is_empty()),
             ("process_jobs", self.process_jobs.is_idle()),
-            // A frozen region is a mapping or a descriptor of this process.
+            // A region's bytes may be a descriptor of this process. A live
+            // image's copy goes without them (`Region::backing`).
             ("regions", self.regions.none_attached()),
             ("isolates", self.isolates.is_empty()),
             ("keeper", self.keeper.is_none()),

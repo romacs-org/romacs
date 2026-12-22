@@ -78,6 +78,7 @@ impl Vm {
         self.closures.make_permanent(|_| false);
         self.cells.make_permanent(|_| false);
         self.objects.make_permanent(remembered);
+        self.regions.keep_image();
         let holders = self.objects.iter().enumerate().filter(|&(_, object)| shares_storage(object)).map(|(i, _)| u32::try_from(i).expect("an object's index fits a Value")).collect();
         self.functions.make_image(self.request_code.free_ids());
         self.world_image = WorldImage {
@@ -396,6 +397,35 @@ mod tests {
         let census = vm.live_census();
         assert_eq!((census.vectors, census.vector_slots), (traced.vectors + 1, traced.vector_slots + 3), "a written image vector counted once");
         assert_eq!(census.string_bytes, traced.string_bytes + 1, "a written image string counted as it is now");
+    }
+
+    /// A region the image brought, old or attached since the session's last
+    /// collection, is named by permanent entries, which no mark reads: it
+    /// stays, its uninterned symbol and that symbol's value with it. One
+    /// attached since the restore, in an id the session had freed, stays
+    /// and goes as ever.
+    #[test]
+    fn a_collection_keeps_the_images_frozen_regions() {
+        let frozen = "(let ((s (make-symbol \"kept\"))) (freeze (list s (propertize \"text\" 'face '(bold live)) s)))";
+        let mut vm = Vm::new();
+        vm.set_gc_verify(true);
+        eval(&mut vm, &format!("(progn (setq gi-dropped (list (freeze (list 1)) (freeze (list 2))) gi-old {frozen}) (set (car gi-old) (list 'old)))"));
+        eval(&mut vm, "(setq gi-dropped nil)");
+        dense(&mut vm, &mut []);
+        eval(&mut vm, &format!("(progn (setq gi-young {frozen}) (set (car gi-young) (list 'young)))"));
+        vm.make_image_permanent();
+        let kept = vm.regions.iter().flatten().count();
+        assert!((kept, vm.regions.len()) == (2, 4), "the session freed an id, below the image's last");
+        for collect in [|vm: &mut Vm| assert!(vm.collect_minor(&[])), |vm: &mut Vm| vm.collect(&mut [])] {
+            eval(&mut vm, "(progn (setq gi-new (freeze (list (make-symbol \"new\")))) (set (car gi-new) (list 'new)))");
+            collect(&mut vm);
+            assert!(is_true(&mut vm, "(equal (symbol-value (car gi-new)) '(new))"));
+            eval(&mut vm, "(progn (setq gi-new nil) (freeze (list (make-symbol \"dropped\"))) nil)");
+            vm.collect(&mut []);
+            assert_eq!(vm.regions.iter().flatten().count(), kept, "only the image's regions stay");
+        }
+        assert!(is_true(&mut vm, "(and (eq (car gi-old) (nth 2 gi-old)) (equal (get-text-property 0 'face (nth 1 gi-old)) '(bold live)) (equal (symbol-value (car gi-old)) '(old))
+                                       (equal (symbol-name (car gi-young)) \"kept\") (equal (symbol-value (car gi-young)) '(young)))"));
     }
 
     /// A put into a permanent hash table remembers it whatever is put: a

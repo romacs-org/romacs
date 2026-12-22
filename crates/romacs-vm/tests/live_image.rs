@@ -38,9 +38,12 @@ fn eval(vm: &mut Vm, source: &str) -> String {
 fn counts(vm: &Vm) -> Vec<(String, u64)> {
     let census = romacs_vm::world::image::census(vm, &());
     let scalar = |name: &str| !name.contains([':', '<', '[', '(']);
+    // The session's own, never copied: a frozen region's encoded bytes, and
+    // the entry a dropped handle leaves until a collection.
+    let own = |name: &str| name.ends_with("frozen::regions::Backing") || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
     let mut counts: Vec<_> = census["kinds"].as_array().unwrap().iter()
         .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap()))
-        .filter(|(name, _)| !scalar(name)).collect();
+        .filter(|(name, _)| !scalar(name) && !own(name)).collect();
     counts.sort();
     counts
 }
@@ -72,9 +75,34 @@ fn session(marks: &Path) -> Vm {
                    (put-text-property 1 5 'face (list 'bold 'live))
                    (setq live-str-key (make-symbol \"live-str-k\")
                          live-str (propertize \"prop-str\" 'face (cons 'str 'live) live-str-key '(7 8))) t)");
+    let frozen = "(let ((s (make-symbol \"live-frozen-s\"))) (freeze (list (propertize \"frozen\" 'face '(bold live)) s s [1 2.5] #s(hash-table data (k v)) (make-string 5000 ?z))))";
+    eval(&mut vm, &format!("(progn (setq live-frozen {frozen} live-frozen-keys (make-hash-table :test 'eq))
+                                   (puthash (nth 3 live-frozen) 'found live-frozen-keys) (set (nth 1 live-frozen) 'valued) t)"));
     vm.collect_garbage_until_key();
     eval(&mut vm, "(dotimes (i 500) (setq live-garbage (list i)))");
+    // A reply taken since the last collection, as most a session holds are.
+    eval(&mut vm, &format!("(progn (setq live-frozen-young {frozen}) (set (nth 1 live-frozen-young) 'valued) nil)"));
     vm
+}
+
+/// The frozen values `session` keeps for good, one its last collection saw
+/// and one attached since, are the worker's too: the same values, as frozen
+/// and as shared, whatever it collects.
+fn frozen_values_last(vm: &mut Vm) {
+    const READ: &str = "(mapcar (lambda (f) (list (frozen-p f) (car f) (get-text-property 0 'face (car f)) (eq (nth 1 f) (nth 2 f))
+                                                  (symbol-value (nth 1 f)) (intern-soft (symbol-name (nth 1 f))) (nth 3 f)
+                                                  (gethash 'k (nth 4 f)) (length (nth 5 f)) (gethash (nth 3 f) live-frozen-keys)
+                                                  (condition-case e (setcar f 1) (error (car (cdr e)))) (length (thaw f))))
+                                (list live-frozen live-frozen-young))";
+    let whole = |found: &str| format!("(t \"frozen\" (bold live) t valued nil [1 2.5] v 5000 {found} \"Attempt to modify read-only object\" 6)");
+    let whole = format!("({} {})", whole("found"), whole("nil"));
+    assert_eq!(eval(vm, READ), whole, "as adopted");
+    eval(vm, "(dotimes (i 200000) (make-symbol (number-to-string i)))");
+    assert_eq!(eval(vm, READ), whole, "after minor collections");
+    eval(vm, "(progn (garbage-collect) (dotimes (i 1000) (freeze (list (make-symbol \"young\") i))) (garbage-collect))");
+    assert_eq!(eval(vm, READ), whole, "after full collections");
+    eval(vm, "(garbage-collect)");
+    assert_eq!(eval(vm, "(length (romacs--frozen-regions))"), "2", "a region of the worker's own goes");
 }
 
 /// Ask VM for a live image, and begin its pass, as the GUI's quiet
@@ -176,6 +204,7 @@ fn adopt(image: &Json) {
           (setcar (aref (syntax-table) ?x) 5)
           (list (car (aref (syntax-table) ?x)) (- (romacs--syntax-cons-writes) before))))");
     assert_eq!(changed, "(5 1)", "the worker observes a write to an inherited syntax descriptor");
+    frozen_values_last(&mut vm);
     // And it runs: what it makes now is its own.
     let fresh = eval(&mut vm, "(progn (setq live-new (make-list 3 'y)) (garbage-collect) (list live-new (funcall 'live-function)))");
     println!("LIVE-IMAGE {}", json!({"counts": counts, "held": held, "fresh": fresh, "ended": ended}));
@@ -293,6 +322,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     drop(vm);
     // One save arena a process: the next VMs' passes after this one's.
     due();
+    #[cfg(target_os = "linux")]
     after_a_zygote(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -317,6 +347,7 @@ fn due() {
 }
 
 /// A VM whose zygote is ready, having loaded a file of DIR's to prepare.
+#[cfg(target_os = "linux")]
 fn session_with_zygote(dir: &Path) -> Vm {
     let feature = dir.join("live-image-zygote.el");
     std::fs::write(&feature, ";;; -*- lexical-binding: t -*-\n(provide 'live-image-zygote)\n").unwrap();
@@ -333,20 +364,10 @@ fn session_with_zygote(dir: &Path) -> Vm {
     vm
 }
 
-/// What a ready zygote keeps of its worker's reply, the files it loaded,
-/// is the session's own: no region stays attached for it.
-#[test]
-fn a_ready_zygote_keeps_no_frozen_region() {
-    let dir = scratch("zygote");
-    let mut vm = session_with_zygote(&dir);
-    let regions = eval(&mut vm, "(progn (garbage-collect) (romacs--frozen-regions))");
-    eval(&mut vm, "(isolate-kill-all)");
-    assert_eq!(regions, "nil");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A session with a ready zygote that loaded files still makes its next
-/// live image.
+/// A session with a ready zygote, whose record keeps the worker's frozen
+/// reply for as long as it lives, still makes its next live image. Zygotes
+/// are Linux's.
+#[cfg(target_os = "linux")]
 fn after_a_zygote(dir: &Path) {
     let mut vm = session_with_zygote(dir);
     ask(&mut vm);

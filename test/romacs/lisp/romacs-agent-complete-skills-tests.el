@@ -106,26 +106,6 @@
       (should-not (romacs-agent-session-skills session))
       (should (= (length callbacks) 2)))))
 
-(defun romacs-agent-skills-tests--reply (session skills)
-  "Have a worker's reply name SKILLS for SESSION.  Nothing here outlives it."
-  (let ((entry (make-romacs-agent-skills--entry :key (romacs-agent-skill-context session)))
-        (reply (record 'isolate-future nil 0 'done (freeze (list :skills skills)) nil nil nil)))
-    (puthash session entry romacs-agent-skills--sessions)
-    (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) reply)))
-      (romacs-agent-skills--files entry '(:roots nil)
-                                  (lambda (outcome) (romacs-agent-skills--finish session session entry nil outcome))))
-    nil))
-
-(ert-deftest romacs-agent-skills-release-the-reply ()
-  "The kept skills are the session's own: no frozen region stays for them,
-which would refuse the session's next live image."
-  (let ((before (progn (garbage-collect) (mapcar #'car (romacs--frozen-regions))))
-        (session (romacs-agent--make :harness 'codex :provider "codex" :cwd "/first/")))
-    (romacs-agent-skills-tests--reply session '(("one" . "First")))
-    (garbage-collect)
-    (should (equal (romacs-agent-session-skills session) '(("one" . "First"))))
-    (should (equal (mapcar #'car (romacs--frozen-regions)) before))))
-
 (ert-deftest romacs-agent-skills-abandoned-refresh-preserves-last-selection ()
   (let ((session (romacs-agent--make :harness 'codex :provider "codex" :cwd "/first/"))
         (skills '(("one" . "First")))

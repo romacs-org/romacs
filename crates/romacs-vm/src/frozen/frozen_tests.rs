@@ -231,9 +231,24 @@ fn inline_and_sealed_transports_behave_the_same() {
         let src = format!("(let* ((s (make-string {size} ?a)) (f (freeze (list s 1)))) (list (frozen-p f) (frozen-p (car f)) (length (car f)) (condition-case e (aset (car f) 0 ?b) (error (cadr e))) (equal (car f) s) (eq (car f) (car f))))");
         assert_eq!(eval(&mut vm, &src), format!("(t t {size} \"Attempt to modify read-only object\" t t)"));
     }
-    let regions = vm.regions.iter().flatten().map(|r| matches!(r.backing, Backing::Sealed(_))).collect::<Vec<_>>();
+    let regions = vm.regions.iter().flatten().map(|r| matches!(r.backing, Some(Backing::Sealed(_)))).collect::<Vec<_>>();
     // macOS has no sealed memfd, and keeps every backing inline.
     assert_eq!(regions, [false, cfg!(target_os = "linux")]);
+}
+
+/// A live image's copy of a region leaves its bytes behind, which may be a
+/// descriptor of the session's: the copy is still a root, and is encoded
+/// again, to the same bytes, to be forwarded.
+#[test]
+fn a_copied_region_is_encoded_again_to_forward() {
+    use romacs_snapshot::Schema;
+    let mut vm = vm();
+    let frozen = vm.eval_source_raw("(freeze (list 1 \"two\" (make-string 5000 ?z)))").unwrap();
+    let bytes = vm.frozen_backing(frozen).unwrap().bytes().unwrap().into_owned();
+    vm.regions = vm.regions.copy(&mut romacs_snapshot::Copier::new());
+    assert!(vm.frozen_backing(frozen).is_none());
+    assert_eq!(vm.encode_frozen(frozen).ok(), Some(bytes));
+    assert_eq!(vm.freeze(frozen).ok(), Some(frozen));
 }
 
 #[test]

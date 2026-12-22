@@ -507,8 +507,6 @@ impl Vm {
             ("unwinding", self.mutator.unwinding == 0),
             ("rooted_write", !self.mutator.rooted_write),
             ("deferred_writes", self.mutator.deferred_writes.is_empty()),
-            // A frozen region's values point into a mapping of this process.
-            ("regions", self.regions.none_attached()),
             // What the copy carries as it is, which a restore needs at rest:
             // no entry running.
             ("entries", self.mutator.entries == 0),

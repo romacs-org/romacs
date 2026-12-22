@@ -26,9 +26,6 @@
 (defvar macos-smoke-value 'captured)
 
 (defun macos-smoke-capture ()
-  ;; The world worker's frozen values remain rooted until its caller returns.
-  ;; A live image requires that no frozen regions are attached.
-  (garbage-collect)
   (setq romacs-live-image-idle-delay 1)
   (provide 'macos-smoke-captured)
   (run-at-time 6 nil #'macos-smoke-worker))

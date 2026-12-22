@@ -23,7 +23,9 @@
 //! On Linux a page or more travels in a sealed memfd (`host::sealed_memfd`).
 //! Other bytes travel inline. A receiver decodes either the same way, so a program
 //! cannot tell which transport a value took. The bytes are kept beside the
-//! region for forwarding (`Region::backing`).
+//! region for forwarding (`Region::backing`). A live image carries the
+//! session's regions without those bytes, so a worker of it has each frozen
+//! value as the session had it, and encodes one again to forward it.
 //!
 //! Liveness is the collector's (`gc.rs`): a region survives a collection iff
 //! a traced value names it (a minor judges only the regions attached since
@@ -31,11 +33,13 @@
 //! result's region and memfd go at the next collection of either kind);
 //! the region's symbols are roots while it lives;
 //! weak-table entries whose frozen endpoint's region died are pruned; dead
-//! regions are dropped and their ids reused. Pressure: region bytes count
-//! toward the collection trigger (`Vm::heap_objects`), and once half the free
-//! ids are taken (`pressure.rs`) the next engine poll collects (a generated
-//! primitive that attached a region ends the engine's budget, so the poll is
-//! near); with every id live, attachment signals `(error "Too many frozen regions" N)`.
+//! regions are dropped and their ids reused. A restored image's regions
+//! stay for good, as its other entries do (`Regions::keep_image`).
+//! Pressure: region bytes count toward the collection trigger
+//! (`Vm::heap_objects`), and once half the free ids are taken
+//! (`pressure.rs`) the next engine poll collects (a generated primitive that
+//! attached a region ends the engine's budget, so the poll is near); with
+//! every id live, attachment signals `(error "Too many frozen regions" N)`.
 use super::{Closure, Form, Function, GeneratedName, HashMap, HashSet, LazyBody, Name, NameSet, Op, Result, Value, Vm, char_table, data, expand, hash, prim};
 use crate::data::Object;
 use std::sync::Arc;

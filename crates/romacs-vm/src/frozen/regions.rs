@@ -8,11 +8,18 @@ use super::{
 use crate::threaded;
 
 /// The encoded bytes a region was made from, kept for forwarding.
-#[derive(Clone)]
+#[derive(Clone, romacs_snapshot::Snapshot)]
 pub(crate) enum Backing {
     Inline(Arc<Vec<u8>>),
     /// A memfd sealed against writes, shrinking and growing.
+    #[snapshot(at_rest)]
     Sealed(Arc<std::fs::File>),
+}
+
+impl romacs_snapshot::Disarm for Backing {
+    fn disarmed(&self, _: &mut romacs_snapshot::Copier) -> Self {
+        unreachable!("a region is copied without its backing, and an object holding one as a free entry")
+    }
 }
 
 impl Backing {
@@ -46,6 +53,7 @@ impl Backing {
 /// removed instead: `Vm::list_limit` reads their conses on every list walk,
 /// and the collector's pacing their weight at every poll.
 /// `Deref` exposes the slots for scans. Only this module writes them.
+#[derive(romacs_snapshot::Snapshot)]
 pub(crate) struct Regions {
     slots: Vec<Option<Box<Region>>>,
     totals: Totals,
@@ -56,10 +64,12 @@ pub(crate) struct Regions {
     young: Vec<usize>,
     /// The live regions at which an attachment asks for a full collection.
     collect_at: usize,
+    /// The regions a restored image brought (`Regions::keep_image`).
+    image: Vec<usize>,
 }
 
 /// What the attached regions add up to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(super) struct Totals {
     pub(super) regions: usize,
     pub(super) conses: usize,
@@ -89,7 +99,7 @@ impl std::ops::Sub for Totals {
 
 impl Default for Regions {
     fn default() -> Self {
-        Self { slots: vec![None], totals: Totals::default(), free: Vec::new(), young: Vec::new(), collect_at: pressure::COLLECT_AT }
+        Self { slots: vec![None], totals: Totals::default(), free: Vec::new(), young: Vec::new(), collect_at: pressure::COLLECT_AT, image: Vec::new() }
     }
 }
 
@@ -125,14 +135,23 @@ impl Regions {
         }
     }
 
-    /// The reserved slot is always marked. A minor also keeps every
-    /// region older than this collection interval.
+    /// Keep every region there is for good, as a restore keeps all of its
+    /// image (`Vm::make_image_permanent`): a full reads no permanent entry,
+    /// so it would not find what of the image names a region. The regions'
+    /// symbols it keeps are the image's roots already.
+    pub(crate) fn keep_image(&mut self) {
+        self.image = (1..self.slots.len()).filter(|&id| self.slots[id].is_some()).collect();
+    }
+
+    /// The reserved slot and an image's are always marked. A minor also
+    /// keeps every region older than this collection interval.
     pub(crate) fn initial_marks(&self, minor: bool) -> Vec<bool> {
         let mut marks = vec![minor; self.slots.len()];
         marks[0] = true;
         if minor {
             for &id in &self.young { marks[id] = false; }
         }
+        for &id in &self.image { marks[id] = true; }
         marks
     }
 
@@ -240,6 +259,7 @@ impl std::ops::Deref for Regions {
 }
 
 /// A region attached to this VM: decoded once, never written again.
+#[derive(romacs_snapshot::Snapshot)]
 pub(crate) struct Region {
     pub(crate) conses: Vec<(Value, Value)>,
     pub(crate) objects: Vec<Object>,
@@ -248,7 +268,10 @@ pub(crate) struct Region {
     root: Value,
     /// Encoded length: the pressure the region puts on the collector.
     pub(crate) bytes: usize,
-    pub(super) backing: Backing,
+    /// None in a live image's copy, whose reader encodes it again to
+    /// forward it: a sealed memfd is a descriptor of this process.
+    #[snapshot(fresh)]
+    pub(super) backing: Option<Backing>,
 }
 
 impl Region {
@@ -422,7 +445,7 @@ impl Vm {
             Ok(placed) => placed,
             Err(e) => { self.regions.give_back(id); return Err(Taken::Malformed(e)); }
         };
-        self.regions.place(id, Box::new(Region { conses, objects, symbols, root, bytes: length, backing }));
+        self.regions.place(id, Box::new(Region { conses, objects, symbols, root, bytes: length, backing: Some(backing) }));
         for PendingTable { index, test, entries } in tables {
             let table = self.table_from_entries(test, &entries);
             self.regions.set_object(id, index, Object::HashTable(Box::new(table)));
@@ -499,6 +522,6 @@ impl Vm {
         if let Some(Object::Backing(backing)) = self.object_if(v) {
             return Some(backing.clone());
         }
-        self.regions.rooted_at(v).map(|r| r.backing.clone())
+        self.regions.rooted_at(v).and_then(|r| r.backing.clone())
     }
 }

@@ -50,9 +50,7 @@
                         :require '(project romacs-agent-complete-paths)))
        (lambda (done)
          (condition-case failure
-             ;; Thawed: the paths are kept, and a frozen value kept
-             ;; refuses the session's next live image.
-             (funcall finish (condition-case nil (thaw (isolate-await done)) (quit nil)) nil)
+             (funcall finish (condition-case nil (isolate-await done) (quit nil)) nil)
            (error (funcall finish nil (error-message-string failure))))))
     (error (funcall finish nil (error-message-string err)))))
 

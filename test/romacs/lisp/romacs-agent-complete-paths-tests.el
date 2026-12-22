@@ -113,20 +113,20 @@
       (funcall (car callbacks) "disposed")
       (should-not (romacs-agent-complete-state-paths state)))))
 
-(ert-deftest romacs-agent-complete-paths-release-the-reply ()
-  "The kept rows and their key are the session's own: no frozen region
-stays for them, which would refuse the session's next live image."
-  (let ((before (progn (garbage-collect) (mapcar #'car (romacs--frozen-regions))))
-        (state (romacs-agent-complete-state-create)))
-    (cl-letf (((symbol-function 'isolate-spawn)
-               (lambda (&rest _)
-                 (record 'isolate-future nil 0 'done
-                         (freeze (cons (concat "sr" "c/") (list (concat "src/" "a.el") (concat "src/" "b.el"))))
-                         nil nil nil))))
-      (romacs-agent-complete--files state "/tmp/" "src/"))
-    (garbage-collect)
-    (should (equal (romacs-agent-complete--files state "/tmp/" "src/") '("src/a.el" "src/b.el")))
-    (should (equal (mapcar #'car (romacs--frozen-regions)) before))))
+(ert-deftest romacs-agent-complete-paths-drops-an-older-listing-uncopied ()
+  "Typing `/' while an older listing waits cancels it, which delivers what
+its worker sent already.  No key pays for a copy of rows nobody will see."
+  (let ((state (romacs-agent-complete-state-create)) callback
+        (reply (record 'isolate-future nil 0 'done
+                       (freeze (cons 'project (mapcar #'number-to-string (number-sequence 1 10000)))) nil nil nil)))
+    (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) reply))
+              ((symbol-function 'isolate-on-done) (lambda (future done) (setq callback done) future))
+              ((symbol-function 'isolate-future-cancel) (lambda (future) (funcall callback future))))
+      (romacs-agent-complete--files state "/tmp/" nil)
+      (let ((before (car (memory-use-counts))))
+        (should-not (romacs-agent-complete--files state "/elsewhere/" "src/"))
+        (should (< (- (car (memory-use-counts)) before) 1000)))
+      (should (romacs-agent-complete-pending-p state ?@)))))
 
 (ert-deftest romacs-agent-complete-paths-subdirectory ()
   (let* ((dir (file-name-as-directory (make-temp-file "agent-folder" t)))
