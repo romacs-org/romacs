@@ -25,11 +25,7 @@
 (declare-function romacs-chrome-apply "romacs-chrome" (&rest _))
 (declare-function romacs-icon "romacs-icons-roles" (name &optional face))
 (declare-function romacs-icons-for-mode "romacs-icons" (mode))
-(declare-function flymake-diagnostics "flymake" (&optional beg end))
-(declare-function flymake-diagnostic-type "flymake" (diag))
-(declare-function flymake--severity "flymake" (type))
-(declare-function flymake--state-foreign-diags "flymake" (state))
-(declare-function flymake--diag-overlay "flymake" (diag))
+(declare-function romacs-problems-counts "romacs-problems" ())
 (declare-function vc-root-dir "vc")
 (defvar isearch-lazy-count-current)
 (defvar isearch-lazy-count-total)
@@ -453,21 +449,11 @@ the headers stale when it changed: every buffer's when ALL or not LOCAL."
       (concat "  " (unless (string-empty-p g) (concat g " "))
               (format "%d/%d" isearch-lazy-count-current isearch-lazy-count-total)))))
 
-(defun romacs-pane-header--counts ()
-  "The current buffer's Flymake error, warning and note counts, a list."
-  (let ((counts (list 0 0 0)))
-    (dolist (d (flymake-diagnostics) counts)
-      (let ((level (flymake--severity (flymake-diagnostic-type d))))
-        (cl-incf (nth (cond ((>= level (flymake--severity :error)) 0)
-                            ((>= level (flymake--severity :warning)) 1)
-                            (t 2))
-                      counts))))))
-
 (defun romacs-pane-header--diagnostics ()
-  "Flymake's error, warning and note counts with their glyphs, the ones
-above zero only; nil when Flymake is off or reports none."
-  (when (and (bound-and-true-p flymake-mode) (fboundp 'flymake-diagnostics))
-    (let ((shown (cl-loop for count in (romacs-pane-header--counts)
+  "The buffer's error, warning and note counts with their glyphs, the ones
+above zero only; nil when nothing is marked."
+  (when (fboundp 'romacs-problems-counts)
+    (let ((shown (cl-loop for count in (romacs-problems-counts)
                           for glyph in '(error warning note)
                           for face in '(romacs-pane-header-error romacs-pane-header-warning romacs-pane-header-info)
                           when (> count 0)
@@ -476,31 +462,8 @@ above zero only; nil when Flymake is off or reports none."
                                             (propertize (number-to-string count) 'face face))))))
       (and shown (concat "  " (string-join shown "  "))))))
 
-(defun romacs-pane-header--flymake-buffers (state)
-  "The current buffer and those Flymake STATE holds foreign diagnostics of."
-  (let ((out (list (current-buffer))))
-    (when state
-      (maphash (lambda (f ds)
-                 (when-let* ((b (or (and (bufferp f) f)
-                                    (and (stringp f) (find-buffer-visiting f))
-                                    (cl-some (lambda (d) (and (flymake--diag-overlay d) (overlay-buffer (flymake--diag-overlay d)))) ds))))
-                   (when (buffer-live-p b) (cl-pushnew b out :test #'eq))))
-               (flymake--state-foreign-diags state)))
-    out))
-
-(defun romacs-pane-header--around-flymake (fn &rest args)
-  "Run Flymake FN with ARGS, then refresh the diagnostics of every buffer
-it touched."
-  (let* ((state (or (plist-get (cdr args) :state) (and (= (length args) 1) (car args))))
-         (before (romacs-pane-header--flymake-buffers state)))
-    (unwind-protect (apply fn args)
-      (dolist (b (cl-union before (romacs-pane-header--flymake-buffers state) :test #'eq))
-        (when (buffer-live-p b) (with-current-buffer b (romacs-pane-header--fire 'flymake-mode-hook)))))))
-
-(with-eval-after-load 'flymake
-  (advice-add 'flymake--publish-diagnostics :around #'romacs-pane-header--around-flymake)
-  (advice-add 'flymake--clear-state :around #'romacs-pane-header--around-flymake)
-  (advice-add 'flymake--clear-foreign-diags :around #'romacs-pane-header--around-flymake))
+;; The segment lists people saved name Flymake's hook for this.
+(add-hook 'romacs-problems-changed-hook (lambda () (romacs-pane-header--fire 'flymake-mode-hook)))
 
 ;;;; Options
 
