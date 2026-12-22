@@ -21,6 +21,10 @@ Keep the root free of .el files. Keep library names stable when moving files.
   Declare a function only when its library is not loaded. Name the defining
   library or primitive's Rust file. Put caller guidance beside the better
   definition with `(put 'FUNCTION 'romacs-lint-hint "...")`.
+- Beside a function that waits, starts a process or rewrites a file, declare
+  `(put 'FUNCTION 'romacs-lint-cost '(wait . "waits for the helper"))`. For a
+  hook of yours that runs often, `(put 'HOOK 'romacs-lint-hot "on every event")`.
+  Lint then warns callers in other files. Kinds: `lisp/elisp/tools/romacs-lint-reach.el`.
 - Use named faces inheriting theme faces for status and mode-line text.
   Name commands in hints, messages and popups. Resolve keys live from the
   showing buffer's maps in `help-key-binding`. Use `romacs-key-hints` from

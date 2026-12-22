@@ -152,6 +152,33 @@ def command(action):
         pending['detached-finish'] = [pending['detached-finish'][0], ans]
         emit(ans)
         emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'ok'})
+    elif action == 'long-turn':
+        # One turn of many records: thinking, a streamed message, two calls that overlap.
+        for n in range(30):
+            mid = 'm-long-%d' % n
+            emit(assistant(mid, [{'type': 'thinking', 'thinking': 'thought-%02d.' % n}], current, '-t'))
+            emit({'type': 'stream_event', 'event': {'type': 'message_start', 'message': {'id': mid}}})
+            for part in ('step-%02d.' % n, ' goes', ' on', ' end-%02d.' % n):
+                delta(part)
+            emit(assistant(mid, [{'type': 'text', 'text': 'step-%02d. goes on end-%02d.' % (n, n)}], current, '-a'))
+            for call in 'ab':
+                emit(assistant(mid, [{'type': 'tool_use', 'id': 'c%02d%s' % (n, call), 'name': 'Bash',
+                                      'input': {'command': 'run-%02d%s.' % (n, call)}}], current, '-' + call))
+            for call in 'ba':
+                emit({'type': 'user', 'uuid': mid + '-r' + call, 'message': {'role': 'user', 'content': [
+                      {'type': 'tool_result', 'tool_use_id': 'c%02d%s' % (n, call), 'content': 'out-%02d%s' % (n, call)}]}})
+    elif action == 'long-reply':
+        # One message's two calls, one ended long before the other, then a long reply.
+        emit(assistant('m-two', [{'type': 'tool_use', 'id': 'two-' + call, 'name': 'Bash', 'input': {'command': 'two-%s.' % call}}
+                                 for call in 'ab'], current))
+        tool_result = lambda call: emit({'type': 'user', 'uuid': 'm-two-r' + call, 'message': {'role': 'user', 'content': [
+            {'type': 'tool_result', 'tool_use_id': 'two-' + call, 'content': 'two-out-' + call}]}})
+        tool_result('a')
+        emit({'type': 'stream_event', 'event': {'type': 'message_start', 'message': {'id': 'm-reply'}}})
+        for n in range(200):
+            delta('w%03dx' % n)
+        emit(assistant('m-reply', [{'type': 'text', 'text': ''.join('w%03dx' % n for n in range(200))}], current, '-a'))
+        tool_result('b')
     elif action == 'exit':
         raise SystemExit(9)
     (control / (action + '.done')).touch()
@@ -756,6 +783,208 @@ while True:
        (romacs-agent-ring-tests--assert-once-in-order
         (romacs-agent-ring-tests--chat-text chat)
         '("known prior reply" "reply-race"))))))
+
+;;; A long turn, a page at a time
+
+(defun romacs-agent-ring-tests--open-with (id records)
+  "Open session ID's chat afresh, RECORDS of its ring at a time."
+  (when-let* ((chat (gethash id romacs-agent-log--chats))) (kill-buffer chat))
+  (let ((romacs-agent-log-ring-records records)) (romacs-agent-ring-tests--board-open id)))
+
+(defun romacs-agent-ring-tests--page-all (chat records)
+  "Read CHAT's earlier turns to the session's start, RECORDS at a time."
+  (with-current-buffer chat
+    (let ((romacs-agent-log-ring-records records) (pages 0))
+      (while romacs-agent-log--from
+        (when (> (setq pages (1+ pages)) 400) (ert-fail "earlier turns never end"))
+        (romacs-agent-log-earlier))
+      pages)))
+
+(defun romacs-agent-ring-tests--with-long-turn (fn)
+  "Call FN with the context of a live session whose ring holds a long turn."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let ((session (plist-get ctx :session)))
+       (romacs-agent-ring-tests--send-prompt session "durable")
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "long-turn")
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "out-29a")) 5 "long turn")
+       (funcall fn ctx)))))
+
+(ert-deftest romacs-agent-ring-long-turn-opens-on-its-last-records ()
+  "A chat decodes the end of a long turn, whatever its ring holds."
+  (romacs-agent-ring-tests--with-long-turn
+   (lambda (ctx)
+     (let* ((session (plist-get ctx :session))
+            (held (length (plist-get (romacs-agent--fetch-ring session) :records)))
+            (replayed 0)
+            (replay (symbol-function 'romacs-agent-replay-record))
+            (chat (cl-letf (((symbol-function 'romacs-agent-replay-record)
+                             (lambda (copy record) (setq replayed (1+ replayed)) (funcall replay copy record))))
+                    (romacs-agent-ring-tests--open-with (plist-get ctx :id) 40)))
+            (text (romacs-agent-ring-tests--chat-text chat)))
+       (should (> held 300))
+       (should (< replayed 60))
+       (should (string-search "earlier turns" text))
+       (should (string-search "step-29. goes on end-29." text))
+       (should-not (string-search "step-10." text))
+       (should-not (string-search "known prior reply" text))))))
+
+(ert-deftest romacs-agent-ring-long-turn-pages-to-the-same-chat ()
+  "Read a page at a time, wherever pages meet, a chat says what it does whole.
+Only the blank between two pages may differ, and of two calls at once,
+the one drawn first."
+  (romacs-agent-ring-tests--with-long-turn
+   (lambda (ctx)
+     (let* ((id (plist-get ctx :id))
+            (said (lambda (text)
+                    (replace-regexp-in-string
+                     "\\(\\$ run-..b\\. · out-..b\\) \\(\\$ run-..a\\. · out-..a\\)" "\\2 \\1"
+                     (string-join (split-string text) " "))))
+            (whole (romacs-agent-ring-tests--chat-text (romacs-agent-ring-tests--open-with id 100000))))
+       (should (string-search "known prior reply" whole))
+       (should (= 1 (romacs-agent-ring-tests--count "step-00." whole)))
+       (dolist (records '(3 7 10 11 12 13 40 101))
+         (let ((chat (romacs-agent-ring-tests--open-with id records)))
+           (should (> (romacs-agent-ring-tests--page-all chat records) 1))
+           (ert-info ((format "%d records a page" records))
+             (should (equal (funcall said (romacs-agent-ring-tests--chat-text chat)) (funcall said whole))))))))))
+
+(ert-deftest romacs-agent-ring-long-reply-is-drawn-whole ()
+  "A reply of more records than a page is never cut in two, nor the
+output lost of a call whose message made another that went on."
+  (romacs-agent-ring-tests--with-long-turn
+   (lambda (ctx)
+     (let ((session (plist-get ctx :session))
+           (reply (mapconcat (lambda (n) (format "w%03dx" n)) (number-sequence 0 199))))
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "long-reply")
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "two-out-b")) 5 "long reply")
+       (dolist (records '(1 2 5 40 150 201 202 203 204))
+         (ert-info ((format "%d records a page" records))
+           (let* ((chat (romacs-agent-ring-tests--open-with (plist-get ctx :id) records))
+                  (first (romacs-agent-ring-tests--chat-text chat)))
+             (should (string-search "two-out-b" first))
+             (should (string-search "two-b." first))
+             (when (string-search "w199x" first) (should (string-search reply first)))
+             (romacs-agent-ring-tests--page-all chat (max 40 records))
+             (let ((text (romacs-agent-ring-tests--chat-text chat)))
+               (dolist (once (list reply "two-out-a" "two-out-b" "two-a." "two-b." "known prior reply"))
+                 (should (= 1 (romacs-agent-ring-tests--count once text))))))))))))
+
+;; Codex's notifications, a host's answers made here: a reply streamed in
+;; many deltas, its call, and a run of reasoning its chat draws nothing of.
+(defun romacs-agent-ring-tests--codex-records ()
+  "The records of a running Codex turn, oldest first."
+  (let ((seq 0) (records nil))
+    (cl-flet ((out (method &rest params)
+                (push (romacs-mcp--object "seq" (cl-incf seq) "t" 1 "out"
+                                          (romacs-mcp--object "method" method "params"
+                                                              (apply #'romacs-mcp--object "threadId" "th" "turnId" "t1" params)))
+                      records)))
+      (out "turn/started" "turn" (romacs-mcp--object "id" "t1"))
+      (dotimes (m 2)
+        (dotimes (n 60) (out "item/agentMessage/delta" "itemId" (format "m%d" m) "delta" (format "r%dw%02dx" m n)))
+        (out "item/completed" "item" (romacs-mcp--object
+                                      "type" "agentMessage" "id" (format "m%d" m)
+                                      "text" (mapconcat (lambda (n) (format "r%dw%02dx" m n)) (number-sequence 0 59)))))
+      (dotimes (_ 90) (out "item/reasoning/textDelta" "itemId" "why" "delta" "hidden")))
+    (nreverse records)))
+
+(ert-deftest romacs-agent-ring-codex-turn-is-paged ()
+  "A Codex turn ending in records that draw nothing opens on what it said
+last, whole, and pages to all of it."
+  (let* ((records (romacs-agent-ring-tests--codex-records))
+         (session (romacs-agent--make :id "codex-pages" :harness 'codex :provider "codex" :title "codex"
+                                      :dir temporary-file-directory))
+         (reply (lambda (m) (mapconcat (lambda (n) (format "r%dw%02dx" m n)) (number-sequence 0 59))))
+         (seq (length records)) (answers nil))
+    (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent-history-segment-plan) #'ignore)
+              ((symbol-function 'romacs-agent--fetch-ring)
+               (lambda (_ &optional query)
+                 (unless (eql answers 0)
+                   (when answers (setq answers (1- answers)))
+                   (list :meta (romacs-mcp--object "ring" t "seq" seq "firstSeq" 1 "state" "running" "selections" [])
+                       :records (unless (plist-get query :meta-only)
+                                  (seq-filter (lambda (record)
+                                                (or (= 1 (gethash "seq" record))
+                                                    (< (or (plist-get query :after) 0) (gethash "seq" record)
+                                                       (1+ (or (plist-get query :upto) seq)))))
+                                              records)))))))
+      (dolist (page '(0 7 40 100 130 1000))
+        (ert-info ((format "%d records a page" page))
+          (let* ((romacs-agent-log-ring-records page)
+                 (chat (romacs-agent-log-chat session)))
+            (unwind-protect
+                (progn
+                  (should (string-search (funcall reply 1) (romacs-agent-ring-tests--chat-text chat)))
+                  (romacs-agent-ring-tests--page-all chat page)
+                  (let ((text (romacs-agent-ring-tests--chat-text chat)))
+                    (dotimes (m 2) (should (= 1 (romacs-agent-ring-tests--count (funcall reply m) text))))
+                    (should (< (string-search "r0w00x" text) (string-search "r1w00x" text)))))
+              (kill-buffer chat)))))
+      ;; Its host answers no more after a first page that draws nothing.
+      (let* ((romacs-agent-log-ring-records 40)
+             (synced 0)
+             (chat (cl-letf (((symbol-function 'romacs-agent-log--sync-asks) (lambda (_) (setq synced (1+ synced)))))
+                     (setq answers 2)
+                     (romacs-agent-log-chat session))))
+        (unwind-protect
+            (with-current-buffer chat
+              (should (= synced 1))
+              (should-error (romacs-agent-log-earlier) :type 'user-error)
+              (setq answers nil)
+              (romacs-agent-log-earlier)
+              (should (string-search (funcall reply 1) (romacs-agent-ring-tests--chat-text chat))))
+          (kill-buffer chat))))))
+
+(ert-deftest romacs-agent-ring-page-is-asked-again-when-the-ring-moves ()
+  "Records let go between a page's two queries leave the rest to be read."
+  (let* ((asked nil)
+         (meta (lambda (first) (romacs-mcp--object "ring" t "seq" 2000 "firstSeq" first)))
+         (romacs-agent-log-ring-records 800)
+         (page (cl-letf (((symbol-function 'romacs-agent--fetch-ring)
+                          (lambda (_ query)
+                            (push query asked)
+                            (if (plist-get query :meta-only) (list :meta (funcall meta 1))
+                              (list :meta (funcall meta 501)
+                                    :records (and (>= (plist-get query :after) 500) (list 'kept)))))))
+                 (romacs-agent-log-ring-earlier nil (romacs-agent-log-ring-window 1200)))))
+    (should (equal (car asked) '(:after 500 :upto 1200)))
+    (should (equal (plist-get page :records) '(kept)))
+    (should-not (plist-get page :after))))
+
+(ert-deftest romacs-agent-ring-window-keeps-a-subagent-under-its-call ()
+  "A page before the one that drew a subagent's call has its work under it."
+  (let* ((call '(:type tool :state started :id "sub" :seq 2))
+         (tool (lambda (seq id &rest more) (append (list :type 'tool :state 'started :id id :seq seq) more)))
+         (later (romacs-agent-log-ring-window 5))
+         (ends '(:type tool :state completed :id "sub" :seq 6))
+         (earlier nil))
+    (should-not (romacs-agent-log-ring-take later call))
+    (should (equal (romacs-agent-log-ring-take later ends) (list call ends)))
+    (setq earlier (romacs-agent-log-ring-window nil later))
+    (should-not (romacs-agent-log-ring-take earlier call))
+    (let ((one (funcall tool 3 "x" :parent "sub")) (two (funcall tool 4 "y" :parent "sub")))
+      (should (equal (romacs-agent-log-ring-take earlier one) (list call one)))
+      (should (equal (romacs-agent-log-ring-take earlier two) (list two))))))
+
+(ert-deftest romacs-agent-ring-page-goes-on-in-the-log-once-pruned ()
+  "Earlier records the host let go of since are read from the log."
+  (romacs-agent-ring-tests--with-long-turn
+   (lambda (ctx)
+     (let* ((session (plist-get ctx :session))
+            (chat (romacs-agent-ring-tests--open-with (plist-get ctx :id) 40)))
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "log-prefix")
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "ring-fuller")
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "result")
+       (romacs-agent-ring-tests--wait
+        (lambda () (null (plist-get (romacs-agent--fetch-ring session) :records))) 5 "pruned")
+       (romacs-agent-ring-tests--page-all chat 40)
+       (let ((text (romacs-agent-ring-tests--chat-text chat)))
+         (should (= 1 (romacs-agent-ring-tests--count "known prior reply" text)))
+         (should (= 1 (romacs-agent-ring-tests--count "prefix only" text))))))))
 
 (ert-deftest romacs-agent-ring-interrupted-stream-not-pruned-by-prefix-id-or-offset ()
   "LR4-01: Neither message_start id nor assistant offset prunes an interrupted stream."

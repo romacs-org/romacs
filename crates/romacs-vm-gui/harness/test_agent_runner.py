@@ -165,23 +165,27 @@ class Run(unittest.TestCase):
         self.assertEqual(agent_runner.report(summary), {'status': 'FAIL', 'failed': ['exits-3']})
 
     def test_a_workflow_starting_while_another_is_cleaned_up(self):
-        # The first to end is held in its cleanup, unreaped, while the next
-        # starts in the freed place; both end cleanly, nothing left.
-        real, held = agent_runner.end_group, []
+        # The first to end is held in its cleanup, unreaped, until the next
+        # has started in the freed place; both end cleanly, nothing left.
+        real, isolated, held, bases = agent_runner.end_group, agent_runner.isolated, [], {}
+
+        def in_base(function, sweep, args, name, base):
+            bases[name] = base
+            return isolated(function, sweep, args, name, base)
 
         def end_group(pgid):
             if not held:
                 held.append(time.time())
-                time.sleep(1.5)
-                held.append(time.time())
+                held.append(until(lambda: 'slow-b' in bases and (bases['slow-b'] / 'ran').exists()))
             return real(pgid)
-        with mock.patch.object(agent_runner, 'end_group', end_group):
+        with mock.patch.object(agent_runner, 'end_group', end_group), \
+                mock.patch.object(agent_runner, 'isolated', in_base):
             status, out, summary = self.run_all(['good', 'slow-a', 'slow-b'], 2)
         self.assertEqual(status, 0)
         self.assertTrue(all(row['ok'] and 'outlived' not in row for row in summary.values()), summary)
         # good ends first; slow-b starts once slow-a's place frees, within good's cleanup.
         self.assertLess(held[0], self.ran(out, 'slow-b')['started'])
-        self.assertLess(self.ran(out, 'slow-b')['started'], held[1])
+        self.assertTrue(held[1], 'slow-b did not start during the cleanup')
         self.assertFalse(any(alive(self.ran(out, name)['pid']) for name in summary))
 
     def test_a_workflow_named_twice_is_refused(self):
