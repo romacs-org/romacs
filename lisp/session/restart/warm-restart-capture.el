@@ -154,7 +154,8 @@ each secret's characters starred (`warm-restart-redacted')."
         (while (< pos (length string))
           (let ((value (get-text-property pos prop string))
                 (next (next-single-property-change pos prop string (length string))))
-            (when (and value (warm-restart--portable-p value)) (put-text-property pos next prop value out))
+            (when (and value (warm-restart--portable-p value))
+              (put-text-property pos next prop (warm-restart--strip value t) out))
             (setq pos next)))))
     out))
 
@@ -171,7 +172,10 @@ survives anyway."
             (`(,(pred markerp) . ,_) nil)
             (`(,(and (pred stringp) text) . ,(and (pred integerp) pos))
              (push (cons (warm-restart--carried-string text) pos) out))
-            (_ (if (warm-restart--portable-p entry) (push entry out) (setq cut t) (throw 'stop nil))))))
+            ;; Most are where text went in: nothing to look into.
+            (`(,(pred integerp) . ,(pred integerp)) (push entry out))
+            (_ (if (warm-restart--portable-p entry) (push (warm-restart--strip entry t) out)
+                 (setq cut t) (throw 'stop nil))))))
       (cons (nreverse out) cut))))
 
 (defun warm-restart--property-runs ()
@@ -185,7 +189,8 @@ A unibyte buffer has none: its bytes are not typed text."
                      (while (< pos (point-max))
                        (let ((value (get-text-property pos prop))
                              (next (next-single-property-change pos prop nil (point-max))))
-                         (when (and value (warm-restart--portable-p value)) (push (list prop pos next value) runs))
+                         (when (and value (warm-restart--portable-p value))
+                           (push (list prop pos next (warm-restart--strip value t)) runs))
                          (setq pos next)))
                      (nreverse runs)))))
 
