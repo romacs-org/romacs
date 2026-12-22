@@ -238,23 +238,32 @@ impl Index {
     }
 
     /// The delegated sessions not done with (`SessionRow::done`).
-    fn open(&self) -> Vec<(&str, &SessionRow)> {
+    fn open(&self) -> Vec<&str> {
         let mut todo: Vec<(&str, bool)> = self.newest(Group::Roots).map(|(id, row)| (id, row.settled())).collect();
         let mut open = Vec::new();
         while let Some((id, settled)) = todo.pop() {
             for id in self.children.get(id).into_iter().flatten() {
                 let Some(row) = self.row(id) else { continue };
                 let done = row.done(settled);
-                if !done { open.push((id.as_str(), row)); }
+                if !done { open.push(id.as_str()); }
                 todo.push((id, done));
             }
         }
         open
     }
 
+    /// Put session ID and those above it in SHOWN, up to one there.
+    fn climb<'a>(&'a self, id: &'a str, shown: &mut HashMap<&'a str, &'a SessionRow>) {
+        let mut next = Some(id);
+        while let Some(id) = next && let Some(row) = self.row(id) && shown.insert(id, row).is_none() {
+            next = row.parent.as_deref();
+        }
+    }
+
     /// The LIMIT newest of GROUP and, of the roots, what waits on the user
     /// with the sessions above it, but for SKIP, newest first. Every root
-    /// comes with all that is open under them.
+    /// comes with all that is open under them, and what is above that or
+    /// above one of SKIP: a session waits on what goes on beneath it.
     pub(crate) fn window(&self, group: Group, limit: usize, skip: &HashSet<String>) -> Window {
         let mut shown: HashMap<&str, &SessionRow> = HashMap::new();
         for id in self.waiting.iter().filter(|_| matches!(group, Group::Recent | Group::Roots)) {
@@ -267,7 +276,9 @@ impl Index {
             }
         }
         if group == Group::Roots && limit == usize::MAX {
-            shown.extend(self.open().into_iter().filter(|(id, _)| !skip.contains(*id)));
+            let mut open = HashMap::new();
+            for id in self.open().into_iter().chain(skip.iter().map(String::as_str)) { self.climb(id, &mut open); }
+            shown.extend(open.into_iter().filter(|(id, _)| !skip.contains(*id)));
         }
         let mut older = self.newest(group).filter(|(id, _)| !skip.contains(*id));
         let mut left = limit;

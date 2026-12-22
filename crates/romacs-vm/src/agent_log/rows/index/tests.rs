@@ -309,6 +309,7 @@ fn every_root_comes_with_what_is_open_under_it() {
         ("over", None, Some(-1), "idle"), ("over-done", Some("over"), None, "idle"), ("over-owes", Some("over"), None, "idle"),
         ("over-deep", Some("over-done"), None, "idle"), ("over-asks", Some("over-deep"), None, "ask"),
         ("over-runs", Some("over"), Some(-1), "running"),
+        ("over-waits", Some("over"), None, "idle"), ("over-loaded", Some("over-waits"), None, "idle"),
     ] {
         manifest(root, id, "codex", parent, settled);
         status(root, id, "codex", state, 1.0, &json!({}));
@@ -321,6 +322,9 @@ fn every_root_comes_with_what_is_open_under_it() {
     let ids = |group, limit| { let mut ids = listed(index.window(group, limit, &none()).rows); ids.sort(); ids };
     assert_eq!(ids(Group::Roots, usize::MAX), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
     assert_eq!(ids(Group::Active, usize::MAX), ["over-asks", "over-runs"], "settled or not");
+    let loaded = HashSet::from(["over-loaded".to_owned()]);
+    let rows = listed(index.window(Group::Roots, usize::MAX, &loaded).rows);
+    assert!(rows.contains(&"over-waits".to_owned()) && !rows.contains(&"over-loaded".to_owned()), "above a loaded one: {rows:?}");
 }
 
 /// Any order of changes leaves what reading the store anew would say.
