@@ -251,7 +251,7 @@ as LEADING when there is text before that invocation."
        ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed)))
        ("control_response"
         (let ((id (gethash "request_id" (gethash "response" line))))
-          (list :state (romacs-agent-driver-state session)
+          (list :state (romacs-agent-driver-state session) :interrupted (romacs-agent-interrupted session)
                 :selection (and id (member id (plist-get (romacs-agent-pending-selection session) :waiting)) t)
                 :approval (and id (gethash id (romacs-agent-approvals session)) t))))))))
 
@@ -655,7 +655,8 @@ name is longer than Claude Code keeps."
   :usage #'romacs-agent--claude-usage
   :usage-request #'romacs-agent--claude-usage-request
   :credentials-stamp #'romacs-agent--claude-credentials-stamp
-  ;; A turn the harness's end cut short goes on (Claude Code's own switch).
+  ;; A turn the harness's end cut short goes on (Claude Code's own switch),
+  ;; unless resumed for a message (`romacs-agent--claude-started').
   :resume-environment '("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1")
   :native-id-p #'romacs-agent--uuid-p
   :log-path #'romacs-agent--claude-log-path
