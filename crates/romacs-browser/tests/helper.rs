@@ -3,7 +3,7 @@
 //!
 //! What needs a real CEF runs on the runtime `support/runtime.rs` chooses:
 //! `ROMACS_TEST_CEF` names, and so requires, one; unset, Linux's
-//! `/usr/lib/cef` or `skipped:`. The framed journeys are Linux's
+//! `/usr/lib/cef` or `skipped:`. Only the DMA-BUF journeys need Linux
 //! (`support/framed.rs`). The ABI and loader refusals run on Linux: their
 //! libcef is the build's ELF stub, or none.
 
@@ -17,6 +17,8 @@ mod framed;
 mod http;
 #[path = "support/mailto.rs"]
 mod mailto;
+#[path = "support/paint.rs"]
+mod paint;
 #[path = "support/processes.rs"]
 mod processes;
 #[path = "support/runtime.rs"]
