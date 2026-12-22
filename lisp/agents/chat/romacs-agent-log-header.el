@@ -21,11 +21,6 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-composer)
 
-(defun romacs-agent-ui--context-share (used window)
-  "Rounded percentage of WINDOW tokens USED, or nil if unknown."
-  (and (numberp used) (numberp window) (> window 0)
-       (round (* 100.0 (/ used (float window))))))
-
 (defun romacs-agent-ui--harness-icon (harness)
   (let* ((icon (or (plist-get (cdr (gethash harness romacs-agent--driver-table)) :icon) 'chip-working))
          ;; Keep the header-line glyph unstyled so it shares the band's default
@@ -52,8 +47,8 @@ its SUMMARY's (`romacs-agent-summary'), when given."
           :model (romacs-agent-model session) :effort (romacs-agent-ui--current-effort session)
           :switch (romacs-agent-ui--switch-of session) :speed (plist-get (romacs-agent-driver-state session) :speed)
           :workers (romacs-agent-children-summary session)
-          :share (romacs-agent-ui--context-share (romacs-agent-context-used session)
-                                                 (romacs-agent-context-window session))
+          :share (romacs-agent-context-share (romacs-agent-context-used session)
+                                             (romacs-agent-context-window session))
           :resume (romacs-agent-resume-time session)
           :state key :unit (and (eq key 'watching) (romacs-agent-watch-unit session))
           :glyphs romacs-agent-glyphs :bindings (romacs-key-hint-generation))))
