@@ -19,7 +19,7 @@ use crate::loadup::Loadup;
 use crate::startup::{self, Launch};
 use romacs_vm::Vm;
 use romacs_vm::world::arena;
-use romacs_vm::world::store::World;
+use romacs_vm::world::store::{self, World};
 
 /// What a test's boot depends on: the launch, the frame of WIDTH by HEIGHT
 /// with cells of LINE by COLUMN, the collection floor and whether the echo
@@ -97,7 +97,7 @@ fn booted(boot: Boot, dir: &std::path::Path, world: bool) -> Result<(Vm, Loadup)
 #[test]
 fn a_loadup_boot_is_restored_from_its_world() {
     // Asked before the boot: a restore gives new blocks another range.
-    let restorable = romacs_vm::host::one_test_process() && arena::serves_heap();
+    let restorable = romacs_vm::host::one_test_process() && arena::serves_heap() && !store::disabled();
     let restored = std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
         let _booted = chain(Boot::LOADUP);
         arena::mapped_image().is_some()
