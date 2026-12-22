@@ -1376,7 +1376,8 @@ and wait for it to end."
           (should (<= (apply #'max (mapcar #'string-width (seq-take (split-string text "\n") 2))) 39)))
         ;; The command looks like one, wherever it is said.
         (when-let* ((at (string-search "M-x warm" text)))
-          (should (eq (get-text-property at 'face (cadar said)) 'help-key-binding)))))
+          (should (eq (get-text-property at 'face (cadar said)) 'help-key-binding))
+          (should-not (text-property-any 0 at 'face 'shadow (cadar said))))))
     (delete-file image)))
 
 (ert-deftest warm-restart-a-stopped-restore-says-how-far-it-came ()

@@ -413,7 +413,7 @@ Either way it names each buffer whose unsaved text the image left out."
       (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
                unsaved
                ;; From ten not restored on, the colon does not fit the row.
-               (if news (concat "\n" (propertize (concat news (if (length< news 15) ": " " ")) 'face 'shadow) report-key) "")))))
+               (if news (concat "\n" news (if (length< news 15) ": " " ") report-key) "")))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
