@@ -24,6 +24,7 @@ use super::POPUP;
 /// The test's side of a frame socket: it plays the display runtime, keeps
 /// each paint and when it came, and acks them while `ack` holds.
 struct Display {
+    stream: UnixStream,
     paints: Arc<Mutex<Vec<(Instant, frame::Paint)>>>,
     /// Descriptors that came beside the paints.
     fds: Arc<Mutex<usize>>,
@@ -32,7 +33,7 @@ struct Display {
 
 impl Display {
     fn play(stream: UnixStream) -> Self {
-        let display = Self { paints: Arc::default(), fds: Arc::default(), ack: Arc::new(AtomicBool::new(true)) };
+        let display = Self { stream: stream.try_clone().expect("clone"), paints: Arc::default(), fds: Arc::default(), ack: Arc::new(AtomicBool::new(true)) };
         let (paints, fds, ack) = (display.paints.clone(), display.fds.clone(), display.ack.clone());
         let mut bytes = Vec::new();
         Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::frame_class()] }.record().encode_into(&mut bytes);
@@ -169,18 +170,87 @@ fn a_framed_page_paints_at_its_rate_only_while_it_changes_and_shows() {
     println!("hidden: {hidden} paints over 5 s");
     assert_eq!(hidden, 0);
 
-    // Unacked, each paint waits out the bound and is dropped, and CEF goes on.
-    display.ack.store(false, Ordering::SeqCst);
-    session.send(&Request::Hidden { page: 1, hidden: false });
-    display.after(display.count());
-    let unacked = display.over(Duration::from_secs(3));
-    println!("unacked: {unacked} paints over 3 s");
-    assert!(unacked >= 10, "CEF stopped painting without acks: {unacked} in 3 s");
     session.send(&Request::Shutdown);
     let (code, stderr) = wait(&mut child);
     println!("exit {code:?}: {stderr}");
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(dropped(&stderr) >= u64::from(unacked), "{stderr}");
+}
+
+/// While the display acks nothing, one paint at most is outstanding, for
+/// a second each, and the page answers; once acks return it paints on.
+#[test]
+fn a_page_answers_while_its_display_acks_nothing_and_paints_once_it_does() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-unacked");
+    let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, None);
+    session.send(&Request::Open { page: 1, url: animation(&dir), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    display.after(0);
+    display.ack.store(false, Ordering::SeqCst);
+    display.after(display.count());
+    let (start, before) = (Instant::now(), display.count());
+    for request in 0..20 {
+        assert_eq!(session.evaluate(100 + request, "6 * 7"), Some(serde_json::json!(42)));
+    }
+    let answered = start.elapsed();
+    display.after(before + 1);
+    let (unacked, waited) = (display.count() - before, start.elapsed());
+    println!("unacked: 20 calls answered in {answered:?}, {unacked} paints in {waited:?}");
+    assert!(unacked as u64 <= waited.as_secs() + 2, "{unacked} unacked paints in {waited:?}: more than one outstanding");
+    display.ack.store(true, Ordering::SeqCst);
+    let resumed = display.count();
+    display.after(resumed + 60);
+    session.send(&Request::Shutdown);
+    let (code, stderr) = wait(&mut child);
+    println!("exit {code:?}: {stderr}");
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(dropped(&stderr) > unacked as u64, "paints behind the unacked ones were skipped: {stderr}");
+}
+
+/// The last change of a page that then stays still is painted, though its
+/// first paint was skipped: nothing but the helper asks for another.
+#[test]
+fn a_still_page_paints_what_was_skipped() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-skipped");
+    let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
+    session.send(&Request::Open { page: 1, url: fixture(&dir, "still.html", "Still"), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    display.after(0);
+    std::thread::sleep(Duration::from_millis(500));
+    // The first change's ack is lost; the second's paint comes behind it.
+    display.ack.store(false, Ordering::SeqCst);
+    let before = display.count();
+    assert!(session.evaluate(11, "document.body.style.background = 'red'").is_some());
+    display.after(before);
+    let first = display.count();
+    assert!(session.evaluate(12, "document.body.style.background = 'blue'").is_some());
+    display.after(first);
+    shut(child, session);
+}
+
+/// A frame socket that broke ends the helper by way of its session, which
+/// reads the control socket's end and asks for it.
+#[test]
+fn a_broken_frame_socket_hangs_up_and_still_honours_shutdown() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-broken");
+    let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, None);
+    session.send(&Request::Open { page: 1, url: animation(&dir), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    display.after(0);
+    display.stream.shutdown(std::net::Shutdown::Both).expect("the display ends");
+    let deadline = Instant::now() + BOUND;
+    while let Some(record) = session.record(deadline) {
+        let push = Push::decode(record.kind, &record.payload).expect("a push");
+        assert!(!matches!(push, Some(Push::Closed { .. })), "the session keeps the page, dead");
+    }
+    assert_eq!(child.try_wait().expect("wait"), None, "the helper waits to be asked");
+    session.send(&Request::Shutdown);
+    let (code, stderr) = wait(&mut child);
+    println!("exit {code:?}: {stderr}");
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr.matches("frames-closed:").count(), 1, "{stderr}");
 }
 
 #[test]

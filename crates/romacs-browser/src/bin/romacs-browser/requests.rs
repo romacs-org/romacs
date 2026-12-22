@@ -25,9 +25,8 @@ const HOLD_MS: i64 = 500;
 /// How long the helper waits for its pages to close once asked to end.
 const END_GRACE_MS: i64 = 5000;
 
-/// The most paints a second a framed page makes: a display's rate, and
-/// what the frame socket is measured at.
-const FRAME_RATE: i32 = 120;
+/// The paints a second a framed page starts at (`paint.rs` changes it).
+const FRAME_RATE: i32 = romacs_browser::pace::FULL;
 
 /// Fallback bound before launching a bootstrapped page if its `DevTools`
 /// registration acks never arrive.
@@ -80,7 +79,7 @@ fn browser(page: u64) -> Option<Browser> {
     state::with(|helper| helper.pages.get(&page).and_then(|entry| entry.browser.clone())).flatten()
 }
 
-fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
+pub fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
 
 fn carry(request: Request) {
     match request {

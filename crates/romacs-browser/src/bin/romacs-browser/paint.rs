@@ -14,18 +14,37 @@
 //! kernel duplicates them as they cross), waits for the display's ack or
 //! the bound, and returns, leaving CEF's descriptors open and CEF's. A
 //! software paint's pixels are copied out before the callback returns.
+//!
+//! Each paint's end ([`settle`]) may ask more of CEF: another frame rate,
+//! or, when the paint was skipped, the page's repaint a moment later, since
+//! a page that stops changing paints no more by itself. A frame socket that
+//! broke cannot be had again by this helper, so it hangs up its control
+//! socket: the session then marks its pages dead and ends it.
 
 #[cfg(target_os = "linux")]
 use std::os::fd::BorrowedFd;
 use std::os::raw::c_int;
 
+// cef-rs's wrap macros name its traits and types unqualified.
+use cef::*;
 #[cfg(target_os = "linux")]
-use cef::{AcceleratedPaintInfo, sys::cef_color_type_t};
+use cef::sys::cef_color_type_t;
 use romacs_browser::frames::{Change, Outcome, Pixels};
 #[cfg(target_os = "linux")]
 use romacs_browser_proto::frame;
 
-use crate::state;
+use crate::{requests, state};
+
+/// How long a skipped paint's page waits to paint again: a few frames of
+/// a display that is behind, and short to the eye once it catches up.
+const REPAINT_MS: i64 = 100;
+
+wrap_task! {
+    struct Repaint { page: u64 }
+    impl Task {
+        fn execute(&self) { repaint(self.page); }
+    }
+}
 
 /// DRM's ARGB8888 and ABGR8888, as CEF's BGRA and RGBA name them in memory
 /// order.
@@ -39,7 +58,7 @@ const AB24: u32 = u32::from_le_bytes(*b"AB24");
 pub fn send(page: u64, info: &AcceleratedPaintInfo) {
     let Some((paint, fds)) = describe(page, info) else { return };
     let outcome = state::with(|helper| helper.frames.as_mut().map(|frames| frames.paint(paint, &fds))).flatten();
-    closed(outcome);
+    settle(page, outcome);
 }
 
 #[cfg(target_os = "linux")]
@@ -52,7 +71,7 @@ pub fn send_popup(page: u64, info: &AcceleratedPaintInfo) {
         let popup = frame::PopupPaint { x: rect.x, y: rect.y, paint };
         helper.frames.as_mut().map(|frames| frames.popup(popup, &fds))
     });
-    closed(outcome.flatten());
+    settle(page, outcome.flatten());
 }
 
 /// Send PAGE's software paint, of its VIEW or else its popup widget:
@@ -79,7 +98,7 @@ pub fn send_software(page: u64, view: bool, buffer: *const u8, width: c_int, hei
         };
         helper.frames.as_mut()?.present(page, change)
     });
-    closed(outcome.flatten());
+    settle(page, outcome.flatten());
 }
 
 /// Place PAGE's popup widget at RECT, CSS pixels as CEF gives it; a
@@ -91,21 +110,63 @@ pub fn place_popup(page: u64, rect: (i32, i32, i32, i32)) {
         entry.popup = Some(placed);
         helper.frames.as_mut()?.present(page, Change::Moved((placed.x, placed.y)))
     });
-    closed(outcome.flatten());
+    settle(page, outcome.flatten());
 }
 
 /// PAGE's popup widget closed: forget its place, and tell the display.
 pub fn hide_popup(page: u64) {
-    let reason = state::with(|helper| {
+    let outcome = state::with(|helper| {
         helper.pages.get_mut(&page)?.popup = None;
         helper.frames.as_mut()?.hide_popup(page)
     });
-    closed(reason.flatten().map(Outcome::Closed));
+    settle(page, outcome.flatten());
 }
 
-fn closed(outcome: Option<Outcome>) {
-    if let Some(Outcome::Closed(reason)) = outcome {
+/// Do what OUTCOME, the end of PAGE's paint or hide if there was one, asks,
+/// outside the state's borrow: a broken frame socket is said, once, and
+/// ends the helper by way of the session; any other end sets the page's
+/// rate and posts its repaint as its upkeep says.
+fn settle(page: u64, outcome: Option<Outcome>) {
+    let Some(outcome) = outcome else { return };
+    if let Outcome::Closed(reason) = &outcome {
         eprintln!("frames-closed: {reason}; later paints are dropped");
+        state::with(|helper| helper.hang_up());
+        return;
+    }
+    let due = state::with(|helper| {
+        let entry = helper.pages.get_mut(&page)?;
+        let (upkeep, due) = entry.upkeep.after(&outcome);
+        entry.upkeep = upkeep;
+        Some(due)
+    });
+    let Some(due) = due.flatten() else { return };
+    if let Some(fps) = due.rate && let Some(host) = requests::host(page) {
+        set_rate(&host, fps);
+    }
+    if due.repaint {
+        cef::post_delayed_task(ThreadId::UI, Some(&mut Repaint::new(page)), REPAINT_MS);
+    }
+}
+
+/// Have HOST's page paint at most FPS times a second. The one place a
+/// page's rate changes once it is open.
+fn set_rate(host: &BrowserHost, fps: i32) { host.set_windowless_frame_rate(fps); }
+
+/// Make up for what PAGE skipped: send its popup's hide if that is still
+/// pending, and have CEF paint the view again, and the popup if one shows.
+fn repaint(page: u64) {
+    let retried = state::with(|helper| {
+        let entry = helper.pages.get_mut(&page)?;
+        entry.upkeep = entry.upkeep.repainting();
+        let shows = entry.popup.is_some();
+        Some((shows, helper.frames.as_mut()?.retry_hide(page)))
+    });
+    let Some((popup_shows, hide)) = retried.flatten() else { return };
+    settle(page, hide);
+    let Some(host) = requests::host(page) else { return };
+    host.invalidate(PaintElementType::VIEW);
+    if popup_shows {
+        host.invalidate(PaintElementType::POPUP);
     }
 }
 
