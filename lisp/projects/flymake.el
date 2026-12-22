@@ -1052,8 +1052,9 @@ Return the buffers whose marks changed."
   (romacs-problems-publish
    backend diags
    (cond ((null region) (flymake--state-reported-p state))
-         ;; An empty one touches nothing, as Eglot means by it.
-         ((= (car region) (cdr region)) t)
+         ;; An empty one touches nothing, as Eglot means by it, unless it
+         ;; is all there is.
+         ((and (= (car region) (cdr region)) (cl-plusp (buffer-size))) t)
          (t (lambda (diag mark) (not (flymake--in-region-p diag mark region)))))))
 
 (defun flymake--in-region-p (diag mark region)

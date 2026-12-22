@@ -38,15 +38,17 @@ mark it had last, or nil."
 
 (cl-defstruct romacs-problems--item
   "A PROBLEM found from the buffer HOME, with its MARK or nil.
-LOOKS are the properties the mark was given.  GONE is whether HOME's
-source is saying anew what it finds, and has not said this yet."
-  problem home mark looks gone)
+PLACE is the buffer the mark is or was in, LOOKS the properties it was
+given.  GONE is whether HOME's source is saying anew what it finds, and
+has not said this yet."
+  problem home mark place looks gone)
 
 (cl-defstruct romacs-problems--store
   "What BUFFER's sources found and what it shows.
 FOUND maps each source to its items, here and elsewhere.  SHOWN is
-whether the buffer marks problems.  COUNTS caches `romacs-problems-counts'."
-  buffer shown counts (found (make-hash-table :test #'eq)))
+whether the buffer marks problems.  AWAY is whether any found was ever in
+another file.  COUNTS caches `romacs-problems-counts'."
+  buffer shown away counts (found (make-hash-table :test #'eq)))
 
 (defvar-local romacs-problems--store nil
   "This buffer's `romacs-problems--store', or nil before the first.
@@ -186,14 +188,14 @@ One that fails keeps neither the others nor a checker from going on."
     (overlay-put mark 'flymake-diagnostic problem)
     (setf (romacs-problem-overlay problem) mark
           (romacs-problems--item-mark item) mark
+          (romacs-problems--item-place item) (current-buffer)
           (romacs-problems--item-looks item) (romacs-problem-properties problem))
     (cl-pushnew (current-buffer) romacs-problems--touched)))
 
 (defun romacs-problems--unmark (item)
   "Remove ITEM's mark, if it has one, even if the text took it along."
   (when-let* ((mark (romacs-problems--item-mark item)) (problem (romacs-problems--item-problem item)))
-    (when-let* ((buffer (or (overlay-buffer mark) (romacs-problems--buffer (romacs-problem-locus problem)))))
-      (cl-pushnew buffer romacs-problems--touched))
+    (cl-pushnew (romacs-problems--item-place item) romacs-problems--touched)
     (delete-overlay mark)
     (setf (romacs-problems--item-mark item) nil)
     ;; Its source may have said it again, and then it has another's.
@@ -328,12 +330,16 @@ They replace all it found before.  KEEP says what stays: all if t, and if
 a function those it is non-nil for, given a problem and its mark or nil.
 A problem said before stays the same one unless something in it is new.
 Return the buffers whose marks changed."
-  (let* ((found (romacs-problems--store-found (romacs-problems--here)))
+  (let* ((store (romacs-problems--here))
+         ;; First: to find a remote file's buffer may let another report in.
+         (groups (romacs-problems--by-buffer problems source))
+         (found (romacs-problems--store-found store))
          (before (gethash source found))
          (stays-p (lambda (item)
                     (and keep (funcall keep (romacs-problems--item-problem item) (romacs-problems--item-mark item)))))
-         (gone (unless (eq keep t) (cl-remove-if stays-p before)))
-         (groups (romacs-problems--by-buffer problems source)))
+         (gone (unless (eq keep t) (cl-remove-if stays-p before))))
+    (when (cl-some (lambda (group) (not (eq (car group) (current-buffer)))) groups)
+      (setf (romacs-problems--store-away store) t))
     (romacs-problems--batch
       (dolist (item gone) (setf (romacs-problems--item-gone item) t))
       (let* ((kept (if gone (cl-remove-if #'romacs-problems--item-gone before) before))
@@ -368,16 +374,19 @@ With GONE-TOO also those whose mark went with the text it was on."
                  do (romacs-problems--mark item) (puthash key item marked))))))
 
 (defun romacs-problems-show ()
-  "Mark problems in this buffer from now on, and those known already.
+  "Mark problems in this buffer from now on, and those others found in it.
 Again it marks those of other buffers that lost to one since cleared."
   (let* ((here (current-buffer)) (store (romacs-problems--here)) (first (not (romacs-problems--store-shown store))))
     (setf (romacs-problems--store-shown store) t)
     (when buffer-file-name
       (romacs-problems--batch
         (dolist (buffer (buffer-list))
-          (when (and (not (eq buffer here)) (romacs-problems--shown-p buffer))
+          (when-let* (((not (eq buffer here)))
+                      ((romacs-problems--shown-p buffer))
+                      (from (buffer-local-value 'romacs-problems--store buffer))
+                      ((romacs-problems--store-away from)))
             (maphash (lambda (source items) (romacs-problems--mark-waiting source items first))
-                     (romacs-problems--store-found (buffer-local-value 'romacs-problems--store buffer)))))))))
+                     (romacs-problems--store-found from))))))))
 
 (defun romacs-problems-hide ()
   "Forget what this buffer's sources found, and mark nothing in it."
