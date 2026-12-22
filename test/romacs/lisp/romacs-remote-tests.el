@@ -377,6 +377,37 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
       (should (string-match-p "Active Connections" (buffer-string))))
     (kill-buffer "*romacs-remote*")))
 
+(ert-deftest romacs-remote-test-watch-callback-errors-are-reported ()
+  "A watch callback's error reaches the user and stops no other event."
+  (let ((romacs-remote--watches (make-hash-table :test #'equal))
+        (inhibit-message t)
+        (message-log-max t)
+        got)
+    (puthash '("c" . 1) (cons "/mock:c:" (lambda (_event) (error "Broken watcher"))) romacs-remote--watches)
+    (puthash '("c" . 2) (cons "/mock:c:" (lambda (event) (push event got))) romacs-remote--watches)
+    (cl-letf (((symbol-function 'romacs--remote-drain-watches)
+               (lambda () '(("c" 1 "/a" changed nil) ("c" 2 "/b" changed nil)))))
+      (let ((debug-on-error nil)) (romacs-remote--drain-watches)))
+    (should (equal got '((("c" . 2) changed "/mock:c:/b"))))
+    (should (with-current-buffer (messages-buffer)
+              (save-excursion (goto-char (point-max))
+                              (search-backward "Remote file watch: (error \"Broken watcher\")" nil t))))))
+
+(ert-deftest romacs-remote-test-a-host-that-cannot-answer-signals ()
+  "Completion and VC take only a missing file for none, not a failure."
+  (let* ((tmp (make-temp-file "romacs-remote-dir-" t))
+         (dir (concat "/mock:local:" tmp "/")))
+    (unwind-protect
+        (progn
+          (should-not (file-name-all-completions "" (concat dir "missing/")))
+          (should-not (vc-registered (concat dir "missing")))
+          (cl-letf* ((refuse (lambda (&rest _) (signal 'file-error '("Listing" "Connection lost"))))
+                     ((symbol-function 'romacs--remote-read-dir) refuse)
+                     ((symbol-function 'romacs--remote-open-probe) refuse))
+            (should-error (file-name-all-completions "" dir) :type 'file-error)
+            (should-error (vc-registered (concat dir "f")) :type 'file-error)))
+      (delete-directory tmp t))))
+
 (ert-deftest romacs-remote-test-q-batch-loads-at-first-remote-name ()
   "`emacs -Q --batch' knows remote file names, as GNU's TRAMP autoloads do.
 Local names leave `romacs-remote' unloaded; the first remote one loads it,

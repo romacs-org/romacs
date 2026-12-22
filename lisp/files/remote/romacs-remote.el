@@ -258,9 +258,10 @@ The local name is FILE's tail and keeps its text properties."
       entries)))
 
 (defun romacs-remote--file-name-all-completions (file directory)
-  "Handle `file-name-all-completions' for FILE in remote DIRECTORY."
+  "Handle `file-name-all-completions' for FILE in remote DIRECTORY.
+A missing DIRECTORY holds none; any other failure to list it signals."
   (let* ((dir (file-name-as-directory (expand-file-name directory)))
-         (entries (condition-case nil (romacs--remote-read-dir dir t) (error nil)))
+         (entries (condition-case nil (romacs--remote-read-dir dir t) (file-missing nil)))
          (result nil))
     (dolist (entry entries)
       (let* ((name (car entry))
@@ -278,9 +279,10 @@ The local name is FILE's tail and keeps its text properties."
                       (lambda (c) (funcall predicate (expand-file-name c directory)))))))
 
 (defun romacs-remote--vc-registered (file)
-  "Handle `vc-registered' in one RTT using `romacs--remote-open-probe'."
+  "Handle `vc-registered' in one RTT using `romacs--remote-open-probe'.
+A host that cannot say signals: that is no answer about FILE."
   (let* ((expanded (expand-file-name file))
-         (probe (condition-case nil (romacs--remote-open-probe expanded t) (error nil)))
+         (probe (condition-case nil (romacs--remote-open-probe expanded t) (file-missing nil)))
          (kind (plist-get probe :vc-kind)))
     (when (and kind (memq kind vc-handled-backends))
       (vc-file-setprop expanded 'vc-backend kind)

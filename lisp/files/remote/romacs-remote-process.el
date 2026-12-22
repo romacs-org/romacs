@@ -194,7 +194,8 @@ DISPLAY non-nil shows BUF."
   "Idle/periodic timer draining remote inotify watch events.")
 
 (defun romacs-remote--drain-watches ()
-  "Dispatch queued remote `inotify' events to their Lisp callbacks."
+  "Dispatch queued remote `inotify' events to their Lisp callbacks.
+A callback's error is reported, and the other events still go out."
   (dolist (ev (romacs--remote-drain-watches))
     (pcase-let* ((`(,key ,id ,local-path ,kind ,renamed-to) ev)
                  (desc (cons key id))
@@ -206,7 +207,7 @@ DISPLAY non-nil shows BUF."
                (payload (if renamed-to
                             (list desc kind full (concat prefix renamed-to))
                           (list desc kind full))))
-          (condition-case nil (funcall cb payload) (error nil)))))))
+          (with-demoted-errors "Remote file watch: %S" (funcall cb payload)))))))
 
 (defun romacs-remote--ensure-watch-timer ()
   "Ensure the remote file-watch drain timer is running."
