@@ -176,6 +176,40 @@
       (should (equal (with-current-buffer (get-file-buffer file) (buffer-string)) "DRAFT"))
       (should (= 1 (rcp--copies "OTHER"))))))
 
+(ert-deftest romacs-checkpoint-proof-a-text-two-buffers-share-is-not-replaced ()
+  ;; An unmodified namesake is filled, but not one that is an indirect
+  ;; buffer, of a file or of none, nor one that is another's base.
+  (dolist (names '(("real.txt" "rcp-one" t) ("rcp-base" "rcp-one" nil) ("rcp-one" "rcp-view" nil)))
+    (rcp--with #'rcp--restore-view
+      (rct--text "rcp-one" "DRAFT")
+      (pcase-let ((image (warm-restart-write)) (`(,name ,view ,file) names))
+        (rcp--lose)
+        (let ((base (rcp--typed name "SHARED\n" file)))
+          (with-current-buffer base (if file (save-buffer) (set-buffer-modified-p nil)))
+          (setq view (make-indirect-buffer base view t))
+          (warm-restart-restore-image image)
+          (ert-info ((format "%S" names))
+            (should (equal (with-current-buffer base (buffer-string)) "SHARED\n"))
+            (should-not (or (buffer-modified-p base) (buffer-modified-p view)))
+            (should (= 2 (rcp--copies "SHARED")))
+            (should (= 1 (rcp--copies "DRAFT")))
+            (should-not (romacs-checkpoint-stale)))
+          (kill-buffer view))))))
+
+(ert-deftest romacs-checkpoint-proof-a-half-made-indirect-buffer-goes ()
+  (rcp--with #'rcp--restore-view
+    (let ((base (rct--text "rcp-one" "DRAFT")) (modes (symbol-function 'warm-restart--initialize-modes)))
+      (make-indirect-buffer base "rcp-view" t)
+      (let ((image (warm-restart-write)))
+        (kill-buffer "rcp-view")
+        (rcp--lose)
+        (cl-letf (((symbol-function 'warm-restart--initialize-modes)
+                   (lambda (&rest args) (if (buffer-base-buffer) (error "No mode") (apply modes args)))))
+          (warm-restart-restore-image image))
+        (should-not (get-buffer "rcp-view"))
+        (should (= 1 (rcp--copies "DRAFT")))
+        (should (cl-some (lambda (p) (equal (plist-get p :reason) "No mode")) (plist-get warm-restart-last-report :problems)))))))
+
 (ert-deftest romacs-checkpoint-proof-a-tick-is-no-text-s-identity ()
   ;; The buffer this session's image holds was killed, and another version
   ;; of it comes back with as many changes.

@@ -162,10 +162,9 @@ disk for the one read.  An older image's record does not say."
 
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer.
-A buffer with carried text keeps the old visited-file modtime, so saving
-over a file changed on disk still asks.  A clean file's text lives on
-disk, or in a live buffer still visiting it: with neither, it is
-reported, not restored empty."
+One with carried text keeps the old modtime, so saving over a file changed
+on disk still asks.  A clean file's text lives on disk, or in a buffer
+still visiting it: with neither, it is reported, not restored empty."
   (unless (or (plist-get record :blob) (file-exists-p (plist-get record :file))
               (get-file-buffer (plist-get record :file)))
     (error "%s no longer exists" (plist-get record :file)))
@@ -200,7 +199,11 @@ reported, not restored empty."
 
 (defun warm-restart--restore-text (record blobs)
   "Recreate RECORD's buffer from its carried text and return it."
-  (with-current-buffer (or (warm-restart--made-buffer record) (generate-new-buffer (plist-get record :name)))
+  (with-current-buffer (let ((buffer (warm-restart--made-buffer record)))
+                         ;; An indirect buffer's text, or its base's, is another buffer's too.
+                         (if (or (null buffer) (buffer-base-buffer buffer) (cl-find buffer (buffer-list) :key #'buffer-base-buffer))
+                             (generate-new-buffer (plist-get record :name))
+                           buffer))
     (setq default-directory (plist-get record :directory))
     (warm-restart--put-coding record)
     (let ((text (warm-restart--carried-text record blobs))
@@ -306,12 +309,10 @@ older image's view nobody can tell (`warm-restart--unproven-p')."
   "FORM's records, ready to restore.  An unedited file's record carries its
 text only when the file was gone, which made it the one copy left: its
 buffer comes back modified, whatever took the file's place since, so a
-checkpoint holds it and saving asks.  An image written before shells were
-carried as transcripts (no `:transcripts') may name a shell's mode for a
-file, text or indirect buffer: each such record carries `:legacy-names',
-a table of the image's names shared by them all, for
-`warm-restart--legacy-destination' to choose its buffer's name from at
-its own turn, before its buffer is made."
+checkpoint holds it and saving asks.  In an image written before shells
+were carried as transcripts (no `:transcripts') a record may name a
+shell's mode: it carries `:legacy-names', a table of all the image's, for
+`warm-restart--legacy-destination' to name its buffer from at its turn."
   (let ((records (mapcar (lambda (record)
                            (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
                                (plist-put (copy-sequence record) :modified t)
