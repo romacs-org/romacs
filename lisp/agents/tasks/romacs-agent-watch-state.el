@@ -151,5 +151,32 @@ between CHANGE and their new value."
           previous)
       (when (and temporary (file-exists-p temporary)) (delete-file temporary)))))
 
+(defun romacs-agent-watch--set (session watches)
+  "Make WATCHES, already on disk, SESSION's, and notify observers of a change."
+  (let ((previous (gethash (romacs-agent-id session) romacs-agent-watch--watches)))
+    (romacs-agent-watch--put (romacs-agent-id session) watches)
+    (romacs-agent-watch--notify session previous)))
+
+(defun romacs-agent-watch--notify (session previous)
+  "Tell observers when SESSION's watches are no longer PREVIOUS."
+  (unless (equal previous (gethash (romacs-agent-id session) romacs-agent-watch--watches))
+    (romacs-agent--run-hook 'romacs-agent-event-functions session '(:type watch-changed))))
+
+(defun romacs-agent-watch--described-interval (arguments name stop)
+  "The interval watch NAME ARGUMENTS describe, its first tick a period
+from now; with STOP, only its name."
+  (let ((every (gethash "everySeconds" arguments))
+        (prompt (gethash "prompt" arguments))
+        (max (romacs-agent--value (gethash "maxTicks" arguments))))
+    (cond (stop (list :interval name))
+          ((not (and (integerp every) (>= every romacs-agent-watch--fewest-seconds)))
+           (user-error "everySeconds must be a whole number of seconds, at least %d"
+                       romacs-agent-watch--fewest-seconds))
+          ((not (and (stringp prompt) (not (string-blank-p prompt))))
+           (user-error "prompt is required: the message sent on each tick"))
+          ((not (or (null max) (and (integerp max) (> max 0))))
+           (user-error "maxTicks must be a positive whole number"))
+          (t (romacs-agent-watch--interval name every prompt (+ (float-time) every) 0 max)))))
+
 (provide 'romacs-agent-watch-state)
 ;;; romacs-agent-watch-state.el ends here

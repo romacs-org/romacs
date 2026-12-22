@@ -606,6 +606,43 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
     (should-not (file-exists-p (romacs-agent-watch--file child)))
     (should-not romacs-agent-watch--timer)))
 
+(defmacro romacs-agent-watch-tests--stopping (key name &rest body)
+  "Run BODY; the first temporary file it makes lets a turn run that stops
+the child's watch KEY NAME."
+  (declare (indent 2))
+  `(let ((make (symbol-function 'make-temp-file)) (stopped nil))
+     (cl-letf (((symbol-function 'make-temp-file)
+                (lambda (&rest args)
+                  (unless stopped
+                    (setq stopped t)
+                    (romacs-agent-watch-tests--watch "taskId" "child" ,key ,name "stop" t))
+                  (apply make args))))
+       ,@body)
+     (should stopped)))
+
+(ert-deftest romacs-agent-watch-a-stop-during-a-tick-tells-nothing ()
+  (dolist (ticks '(1 2))
+    (romacs-agent-watch-tests--with
+      (romacs-agent-watch-tests--watch "taskId" "child" "interval" "o" "everySeconds" 600 "prompt" "p" "maxTicks" ticks)
+      (romacs-agent-watch-tests--watch "taskId" "child" "interval" "kept" "everySeconds" 3600 "prompt" "p")
+      (romacs-agent-watch-tests--stopping "interval" "o" (romacs-agent-watch-tests--due "child"))
+      (should-not told)
+      (should (equal (mapcar (lambda (w) (plist-get w :interval)) (gethash "child" romacs-agent-watch--watches))
+                     '("kept"))))))
+
+(ert-deftest romacs-agent-watch-a-stop-while-adding-installs-nothing ()
+  (romacs-agent-watch-tests--with
+    (let (complete)
+      (cl-letf (((symbol-function 'romacs-agent-watch--output)
+                 (lambda (_program _args then) (setq complete then))))
+        (let ((reply (romacs-agent-watch--watch (romacs-mcp--object "taskId" "child" "unit" "check"))))
+          (funcall complete "Id=check.service\nActiveState=active\n" 0)
+          (romacs-agent-watch-tests--stopping "unit" "check"
+            (should-error (funcall (nth 1 reply)) :type 'user-error))
+          (should-not (gethash "child" romacs-agent-watch--watches))
+          (should-not (file-exists-p (romacs-agent-watch--file child)))
+          (should (zerop (hash-table-count romacs-agent-watch--checking))))))))
+
 ;; Making the temporary file can let another turn run: a stop then holds.
 (ert-deftest romacs-agent-watch-a-stop-during-a-tick-s-write-holds ()
   (romacs-agent-watch-tests--with
@@ -613,16 +650,9 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
       (romacs-agent-watch-tests--watch "taskId" "child" "interval" "o" "everySeconds" 600 "prompt" "p")
       (when other
         (romacs-agent-watch-tests--watch "taskId" "child" "interval" "kept" "everySeconds" 600 "prompt" "p"))
-      (let ((w (car (romacs-agent-watch-tests--intervals "child")))
-            (make (symbol-function 'make-temp-file)) (stopped nil))
-        (cl-letf (((symbol-function 'make-temp-file)
-                   (lambda (&rest args)
-                     (unless stopped
-                       (setq stopped t)
-                       (romacs-agent-watch-tests--watch "taskId" "child" "interval" "o" "stop" t))
-                     (apply make args))))
-          (romacs-agent-watch--replace child w (plist-put (copy-sequence w) :next-at 1.0)))
-        (should stopped))
+      (let ((w (car (romacs-agent-watch-tests--intervals "child"))))
+        (romacs-agent-watch-tests--stopping "interval" "o"
+          (romacs-agent-watch--replace child w (plist-put (copy-sequence w) :next-at 1.0))))
       (should (equal (mapcar (lambda (w) (plist-get w :interval)) (gethash "child" romacs-agent-watch--watches))
                      (and other '("kept"))))
       (should (eq (file-exists-p (romacs-agent-watch--file child)) other)))))

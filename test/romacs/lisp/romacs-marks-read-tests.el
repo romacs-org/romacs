@@ -83,6 +83,20 @@
     (clrhash vc-change-marks--cache)
     (should (= 2 (hash-table-count (plist-get (vc-change-marks-read file) :reviewed))))))
 
+;; Asking the file's time can let another turn read the marks.
+(ert-deftest romacs-marks-read-during-a-publish-shares-its-table ()
+  (romacs-marks-read-tests--with-file
+    (with-temp-file file (insert "(:reviewed ((a . 1)) :changes nil)\n"))
+    (let ((view (vc-change-marks-read file)) (time (symbol-function 'vc-change-marks--time)) (seen nil))
+      (cl-letf (((symbol-function 'vc-change-marks--time)
+                 (lambda (path)
+                   (unless seen
+                     (setq seen t seen (vc-change-marks-read path)))
+                   (funcall time path))))
+        (vc-change-marks-update file #'romacs-marks-read-tests--mark))
+      (should (eq (plist-get seen :reviewed) (plist-get view :reviewed)))
+      (should (eq (plist-get (vc-change-marks-read file) :reviewed) (plist-get view :reviewed))))))
+
 (ert-deftest romacs-marks-read-create-and-merge-despite-stale-cache ()
   (romacs-marks-read-tests--with-file
     (vc-change-marks-update file #'romacs-marks-read-tests--mark)

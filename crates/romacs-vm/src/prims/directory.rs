@@ -582,7 +582,7 @@ pub(super) mod wait_tests {
         for _ in 0..2 {
             let began = Instant::now();
             crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
-            assert!(began.elapsed() >= share);
+            assert!((share..share * 20).contains(&began.elapsed()));
             let held = vm.owner_turns.held;
             crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
             assert_eq!(vm.owner_turns.held, held, "a spent share holds no more");

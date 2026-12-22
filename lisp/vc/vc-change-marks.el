@@ -93,7 +93,7 @@ read here; empty marks when it is missing or unreadable."
   (condition-case nil
       (let ((time (vc-change-marks--time file))
             (cached (gethash file vc-change-marks--cache)))
-        (if (and cached (equal (car cached) time))
+        (if (and cached (or (eq (car cached) 'publishing) (equal (car cached) time)))
             (cdr cached)
           (let ((marks (if time (vc-change-marks-parse (vc-change-marks--text file))
                          (vc-change-marks-empty))))
@@ -110,9 +110,10 @@ read here; empty marks when it is missing or unreadable."
       (maphash (lambda (key value) (puthash key value shared)) fresh)
       (plist-put marks :reviewed shared)))
   ;; Asking the time can let another turn publish newer marks: they stay.
-  (let ((entry (cons nil marks)))
+  (let ((entry (cons 'publishing marks)) (time nil))
     (puthash file entry vc-change-marks--cache)
-    (setcar entry (vc-change-marks--time file)))
+    (unwind-protect (setq time (vc-change-marks--time file))
+      (setcar entry time)))
   (run-hook-with-args 'vc-change-marks-changed-functions file)
   marks)
 

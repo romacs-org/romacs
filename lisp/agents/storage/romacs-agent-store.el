@@ -279,10 +279,22 @@ none to migrate: nothing more is asked, of SQLite or the lock."
                                  (romacs-agent-store--legacy-rows
                                   "queued" "select id, position, item from queued where session = ? order by position"
                                   (list id)))))
-              (when (and items owned)
-                (romacs-agent-store--queued-write-file file items))
-              items))))
+              (if (and items owned)
+                  (romacs-agent-store--queued-migrate id file items)
+                items)))))
     (error (signal 'romacs-agent-store-unread (list id (error-message-string err))))))
+
+(defun romacs-agent-store--queued-migrate (id file items)
+  "Write legacy ITEMS of session ID to FILE unless another turn has made it
+meanwhile; return what FILE then holds."
+  (make-directory (file-name-directory file) t)
+  (let ((temporary (romacs-mcp-private-temporary file)))
+    (unwind-protect
+        (if (file-exists-p file)
+            (romacs-agent-store--queued-read-file id file)
+          (romacs-agent-store--queued-write-file file items temporary)
+          items)
+      (when (file-exists-p temporary) (delete-file temporary)))))
 
 (defun romacs-agent-store-queued (id)
   "The messages kept waiting for the session ID names, in order; none when

@@ -878,6 +878,17 @@ error event raised on a session, newest first, and `sent' each line written."
         (should (equal (mapcar #'car (romacs-agent-store-queued id))
                        (append (and existing '("zero")) '("first" "peer"))))))))
 
+(ert-deftest romacs-agent-queue-migration-keeps-a-peer-s-queue ()
+  (romacs-agent-test-with-store
+    (let* ((id "8a716a0b-0000-4000-8000-000000000004")
+           (file (romacs-agent-store--queued-file id))
+           (item (lambda (name n) (romacs-agent-item name :position n :id name))))
+      (make-directory (file-name-directory file) t)
+      (romacs-agent-store--queued-write-file file (list (funcall item "legacy" 1) (funcall item "peer" 2)))
+      (should (equal (mapcar #'car (romacs-agent-store--queued-migrate id file (list (funcall item "legacy" 1))))
+                     '("legacy" "peer")))
+      (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("legacy" "peer"))))))
+
 (ert-deftest romacs-agent-queue-clearing-no-queue-makes-none ()
   (romacs-agent-test-with-store
     (let ((id "8a716a0b-0000-4000-8000-000000000003"))
