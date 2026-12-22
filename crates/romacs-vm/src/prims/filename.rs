@@ -146,7 +146,9 @@ fn completion_expanded(cx: &mut Leaf<'_>, directory: Value, saved: &[Value]) -> 
         if prefix.is_empty() || fold == Value::NIL { return complete_directory(cx, path, prefix, &args); }
         cx.count_in_place(operation, Some("case-table"));
     }
-    let entries = completion_entries(&path).map_err(|e| io_fault(cx, "Opening directory", directory, &e))?;
+    // An invalid regexp ends the listing at the first name that needs one.
+    let sure = if cx.variable_or_nil("completion-regexp-list")? == Value::NIL { usize::MAX } else { 0 };
+    let entries = completion_entries(&path, sure).map_err(|e| io_fault(cx, "Opening directory", directory, &e))?;
     cx.quittable(|cx| complete_names(cx, &args, &path, &prefix, entries))
 }
 

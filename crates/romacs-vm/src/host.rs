@@ -47,6 +47,8 @@ pub use sys::Passwd;
 pub use blocking::{Blocking, Since, Tally, blocked, blocking, blocking_now, set_span, take_blocked_by};
 #[cfg(test)]
 pub(crate) use blocking::tests::as_evaluator;
+#[cfg(test)]
+pub(crate) use fs::listing::tests::entries_read;
 
 pub use clock::{
     boot_clock, clock, clock_ticks_per_second, collection_clock, collection_time, cpu_sampler, instruction_count, load_average, memory_info,

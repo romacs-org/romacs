@@ -1,7 +1,7 @@
 //! The evaluator's file calls are metered, each under its own name and the
 //! class its HOST comment gives, a stat as much as a read (`host_call`).
 use super::super::blocking::Since;
-use super::super::{as_evaluator, take_blocked_by};
+use super::super::{as_evaluator, entries_read, take_blocked_by};
 use super::{Ids, Probe, output};
 use std::path::Path;
 
@@ -56,11 +56,22 @@ fn a_listing_is_metered() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["a", "b"] { std::fs::write(dir.path().join(name), "").unwrap(); }
     let calls = metered(|| assert_eq!(super::listing::read_dir(dir.path()).unwrap().count(), 2));
-    assert_eq!(calls, [("opendir", "pure", 1), ("readdir", "pure", 2)], "both entries at once, then the end");
+    assert_eq!(calls, [("opendir", "pure", 1), ("readdir", "pure", 3)], "each entry, then the end");
 }
 
-/// A long listing is timed by the batch and loses no entry; the types its
-/// caller asks for all come with them, timed no further.
+/// A caller that stops early waits for no entry it did not take.
+#[test]
+fn a_listing_reads_no_further_than_its_caller() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..super::listing::READ_AHEAD + 9 { std::fs::write(dir.path().join(format!("f{n}")), "").unwrap(); }
+    let list = || super::listing::read_dir(dir.path()).unwrap();
+    assert_eq!(entries_read(|| assert!(list().any(|entry| entry.is_ok()))), 1);
+    assert_eq!(entries_read(|| assert_eq!(list().typed().take(5).count(), 5)), 5);
+    assert_eq!(entries_read(|| assert_eq!(list().at_least(5).take(6).count(), 6)), 6, "one at a time past those it is sure to take");
+}
+
+/// A long listing read whole is timed by the batch and loses no entry; the
+/// types its caller asks for all come with them, timed no further.
 #[test]
 fn a_typed_listing_is_metered_by_the_batch() {
     let dir = tempfile::tempdir().unwrap();
@@ -69,7 +80,7 @@ fn a_typed_listing_is_metered_by_the_batch() {
     std::fs::create_dir(dir.path().join("dir")).unwrap();
     expected.push(("dir".into(), true));
     let mut seen = Vec::new();
-    let calls = metered(|| for entry in super::listing::read_dir(dir.path()).unwrap().typed() {
+    let calls = metered(|| for entry in super::listing::read_dir(dir.path()).unwrap().at_least(usize::MAX).typed() {
         let entry = entry.unwrap();
         seen.push((entry.file_name().into_string().unwrap(), entry.file_type().unwrap().is_dir()));
     });

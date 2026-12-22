@@ -39,9 +39,12 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
 /// A directory listing whose entries answer their queries here.
 pub struct ReadDir {
     entries: std::fs::ReadDir,
-    /// Entries read and not yet yielded: the disk is waited for, and timed,
-    /// once a batch, as the host itself reads many entries a call.
+    /// Entries read and not yet yielded: a batch, which the disk is waited
+    /// for, and timed, once.
     ahead: VecDeque<io::Result<DirEntry>>,
+    /// How many more entries the caller is sure to take (`at_least`).  No
+    /// batch goes past them, as any entry may be the one the disk stalls on.
+    sure: usize,
     typed: bool,
     listing: Option<Listing>,
 }
@@ -51,7 +54,17 @@ pub(super) const READ_AHEAD: usize = 64;
 
 impl ReadDir {
     fn new(entries: std::fs::ReadDir, listing: Option<Listing>) -> Self {
-        Self { entries, ahead: VecDeque::new(), typed: false, listing }
+        Self { entries, ahead: VecDeque::new(), sure: 0, typed: false, listing }
+    }
+
+    /// The same listing for a caller that takes its next COUNT entries, or
+    /// all there are, whatever they hold: those are read by the batch.  Any
+    /// other is read one entry at a time, as the caller may stop at each.
+    // HOST(pure): a stat, a listing or a path query
+    #[must_use]
+    pub fn at_least(mut self, count: usize) -> Self {
+        self.sure = count;
+        self
     }
 
     /// The same listing for a caller that asks every entry's type: each is
@@ -66,14 +79,19 @@ impl ReadDir {
     fn read(&mut self) -> Option<io::Result<DirEntry>> {
         let (typed, recorded) = (self.typed, self.listing.is_some());
         self.entries.next().map(|entry| entry.map(|entry| {
+            #[cfg(test)]
+            tests::READ.set(tests::READ.get() + 1);
             let kind = if typed { entry.file_type().ok() } else { None };
             DirEntry { entry, kind, recorded }
         }))
     }
 
-    /// Read on, to a failure, the end or a whole batch.
+    /// Read on, to a failure, the end or a whole batch: one entry, unless
+    /// the caller is sure to take more.
     fn read_ahead(&mut self) {
-        blocking("readdir", "pure", || while self.ahead.len() < READ_AHEAD {
+        let batch = self.sure.clamp(1, READ_AHEAD);
+        self.sure = self.sure.saturating_sub(batch);
+        blocking("readdir", "pure", || while self.ahead.len() < batch {
             let Some(entry) = self.read() else { break };
             let failed = entry.is_err();
             self.ahead.push_back(entry);
@@ -165,5 +183,22 @@ impl DirEntry {
             probed("entry-type", &self.entry.path(), entry_type_json(&result));
         }
         result
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The entries this test thread took from the host's listings.
+        pub(super) static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How many entries BODY, run as the evaluator, takes from the host.
+    pub(crate) fn entries_read(body: impl FnOnce()) -> usize {
+        READ.set(0);
+        super::super::super::as_evaluator(None, body);
+        READ.get()
     }
 }
