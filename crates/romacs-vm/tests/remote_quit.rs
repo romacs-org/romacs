@@ -21,22 +21,27 @@ fn quit_into(source: &str) -> (String, Duration) {
     (value, Instant::now().saturating_duration_since(presser.join().unwrap()))
 }
 
-fn quits(call: &str) {
-    let (value, late) = quit_into(&format!("(condition-case nil (progn {call} 'done) (quit 'quit))"));
-    assert_eq!(value, "quit", "{call}");
+/// CALL ends on C-g, whose data prints as DATA.
+fn quits(call: &str, data: &str) {
+    let (value, late) = quit_into(&format!("(condition-case quit (progn {call} 'done) (quit (cdr quit)))"));
+    assert_eq!(value, data, "{call}");
     assert!(late < Duration::from_secs(1), "{call}: ended {late:?} after C-g");
 }
 
 #[test]
 fn a_remote_command_quits() {
-    quits(r#"(romacs--remote-exec "/mock:quit:/" "sleep" '("20") nil nil nil nil)"#);
+    quits(r#"(romacs--remote-exec "/mock:quit:/" "sleep" '("20") nil nil nil nil)"#, "nil");
 }
 
+/// Only the change says that it may have been done.
 #[test]
-fn a_remote_file_read_quits() {
-    // Nobody writes to this pipe, so the agent never gets it open.
+fn a_remote_file_read_or_write_quits() {
+    // Nobody opens the other end of this pipe, so the agent never gets it open.
     let dir = tempfile::tempdir().unwrap();
     let fifo = dir.path().join("fifo");
     assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-    quits(&format!(r#"(romacs--remote-read-file "/mock:quit:{}" nil nil)"#, fifo.display()));
+    let file = format!("/mock:quit:{}", fifo.display());
+    quits(&format!(r#"(romacs--remote-read-file "{file}" nil nil)"#), "nil");
+    let data = format!(r#"("Writing file {file}: it may have been done all the same")"#);
+    quits(&format!(r#"(romacs--remote-write-file "{file}" "text")"#), &data);
 }

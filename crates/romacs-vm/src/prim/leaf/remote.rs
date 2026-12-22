@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use romacs_remote::client::conn::MAYBE_DONE;
 use romacs_remote::client::{Quit, RemoteManager};
 use romacs_remote::client::tailscale::{discover_ssh_config_hosts, parse_tailscale_peers};
 use romacs_remote_proto::msg::{ErrorCode, FileAttr, FileKind, RpcError};
@@ -81,6 +82,7 @@ impl Leaf<'_> {
 
     /// CALL a remote host for WHAT on PATH. A press ends the wait, with
     /// whatever fault it raised here, and the host is told to drop the work.
+    /// The quit of a change that may be done all the same says so.
     pub(crate) fn remote_call<T>(
         &mut self,
         what: &str,
@@ -93,9 +95,13 @@ impl Leaf<'_> {
             fault = self.job_look().err();
             fault.is_some()
         });
-        match fault {
-            Some(fault) => Err(fault),
-            None => answer.map_err(|e| self.rpc_fault(what, &path.format(), e)),
+        match (fault, answer) {
+            (Some(Fault::Signal(quit, Value::NIL)), Err(e)) if e.message.ends_with(MAYBE_DONE) => {
+                let text = self.string(&format!("{what} {}: {MAYBE_DONE}", path.format()));
+                Err(Fault::Signal(quit, self.list(&[text])))
+            }
+            (Some(fault), _) => Err(fault),
+            (None, answer) => answer.map_err(|e| self.rpc_fault(what, &path.format(), e)),
         }
     }
 

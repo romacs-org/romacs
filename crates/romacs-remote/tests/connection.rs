@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use romacs_remote::FALLBACK_PYTHON_AGENT;
-use romacs_remote::client::conn::RemoteConn;
+use romacs_remote::client::conn::{MAYBE_DONE, RemoteConn};
 use romacs_remote::client::link::Link;
 use romacs_remote::client::{Exit, Launch, RemoteProcess};
 use romacs_remote::server::serve_stream;
@@ -249,6 +249,25 @@ fn a_quit_ends_the_command(conn: &RemoteConn) {
 fn a_quit_ends_the_command_on_either_agent() {
     a_quit_ends_the_command(&native());
     a_quit_ends_the_command(&python());
+}
+
+/// Only the host knows whether a change that got no answer was made.
+#[test]
+fn an_unanswered_change_says_that_it_may_be_done() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fifo = dir.path().join("fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
+    let path = fifo.to_string_lossy().into_owned();
+    // Nobody opens the other end, so the agent never gets it open.
+    let read = Request::ReadFile { path: path.clone(), offset: 0, max_bytes: None, if_hash_differs: None };
+    let write = Request::WriteFile { path, data: vec![b'x'], offset: None, append: false, atomic: false, mode: None };
+    let conn = native();
+    let says = |op: Request, quit: bool| {
+        let error = conn.ask_within(op, Duration::from_millis(50), &mut || quit).expect_err("no answer");
+        error.message.ends_with(MAYBE_DONE)
+    };
+    assert!(says(write.clone(), false) && says(write, true));
+    assert!(!says(read, false));
 }
 
 /// The client gave up on a spawn whose answer was already on its way, and

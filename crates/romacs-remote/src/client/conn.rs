@@ -29,6 +29,19 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// passes in time at half a megabit per second.
 pub(super) const LONG_CALL: Duration = Duration::from_mins(5);
 
+/// Ends the message of a change that got no answer.
+pub const MAYBE_DONE: &str = "it may have been done all the same";
+
+/// Whether OP changes a file.
+fn changes(op: &Request) -> bool {
+    use Request::{Copy, HardLink, Mkdir, Remove, Rename, SetModes, SetTimes, Symlink, WriteFile};
+    matches!(
+        op,
+        WriteFile { .. } | Mkdir { .. } | Remove { .. } | Rename { .. } | Copy { .. }
+            | Symlink { .. } | HardLink { .. } | SetModes { .. } | SetTimes { .. }
+    )
+}
+
 /// The calls awaiting a reply, or `None` once the connection is closed: a
 /// call either finds it open and is failed by the close, or finds it closed.
 struct Calls(Mutex<Option<HashMap<u64, Sender<Response>>>>);
@@ -208,18 +221,23 @@ impl RemoteConn {
     }
 
     /// Issue OP and wait for its answer until TIMEOUT or QUIT. Then the agent
-    /// is told to drop it, though it may have done some or all of it.
+    /// is told to drop it, and the error of a change says `MAYBE_DONE`.
     pub fn ask_within(&self, op: Request, timeout: Duration, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
         self.ask_as(self.next_id(), op, timeout, quit)
     }
 
     /// [`Self::ask_within`], as call ID.
     pub(super) fn ask_as(&self, id: u64, op: Request, timeout: Duration, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
+        let changes = changes(&op);
         let answer = self.request(id, op)?;
         let start = Instant::now();
-        let answer = wait(&answer, timeout, quit).inspect_err(|_| {
+        let answer = wait(&answer, timeout, quit).map_err(|mut unanswered| {
             self.live.calls.forget(id);
             let _ = self.tx.send(Frame::Cancel { id });
+            if changes {
+                unanswered.message = format!("{}; {MAYBE_DONE}", unanswered.message);
+            }
+            unanswered
         })?;
         self.last_rtt_us.store(micros(start), Ordering::Relaxed);
         match answer {
