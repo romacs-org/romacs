@@ -11,8 +11,8 @@ impl Leaf<'_> {
     }
 
     /// `romacs-startup-progress`: STAGE (a symbol or string), LABEL and
-    /// whether, by STATE, it failed (:status `failed`) told to the display, for its launch screen; and STAGE's
-    /// latest state, (STAGE :label LABEL . STATE) with STAGE as a symbol,
+    /// whether, by STATE, it failed (:status `failed`) and its count (:done,
+    /// :of) told to the display, for its launch screen; and STAGE's latest state, (STAGE :label LABEL . STATE) with STAGE as a symbol,
     /// kept in `romacs-progress-state` in place of its earlier one.  t when
     /// the launch screen showed it.
     pub(crate) fn startup_progress(&mut self, stage: Value, label: Value, details: Value) -> Out {
@@ -20,7 +20,9 @@ impl Leaf<'_> {
         let (shown, said) = (text(self, stage)?, if label == Value::NIL { String::new() } else { text(self, label)? });
         let status = { let key = self.intern(":status"); self.plist_value(details, key) };
         let failed = self.kind(status) == Kind::Symbol && self.symbol_name(status).is_ok_and(|name| name == "failed");
-        let took = self.vm.ui.with_window_system(|host| host.startup_progress(&shown, &said, failed)).unwrap_or(false);
+        let mut number = |name| { let key = self.intern(name); self.plist_value(details, key).integer_value().and_then(|n| u32::try_from(n).ok()) };
+        let count = number(":done").zip(number(":of"));
+        let took = self.vm.ui.with_window_system(|host| host.startup_progress(&shown, &said, failed, count)).unwrap_or(false);
         // Kept by the stage's symbol, a string stage's too, so two equal
         // names are one stage.
         let stage = if self.kind(stage) == Kind::Symbol { stage } else { self.intern(&shown) };

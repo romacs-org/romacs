@@ -52,6 +52,7 @@ fn the_bar_moves_with_the_clock_between_the_events_it_reached() {
     assert_eq!(fraction(&last, &seen(&[("world-open", 0.2)]), 0.2).to_bits(), 0.25_f64.to_bits(), "an event early: its place at once");
     assert_eq!(fraction(&last, &seen(&[("world-open", 1.0), ("init", 1.5)]), 2.5).to_bits(), 0.625_f64.to_bits());
     assert_eq!(fraction(&last, &seen(&[("world-open", 1.0), ("init", 1.5)]), 9.0).to_bits(), 0.75_f64.to_bits(), "late: held at the next event");
+    assert_eq!(fraction(&last, &seen(&[("init", 0.5), ("world-open", 1.0)]), 1.0).to_bits(), 0.5_f64.to_bits(), "events that changed places: never back");
 }
 
 #[test]
@@ -68,10 +69,10 @@ fn an_event_the_last_launch_lacked_holds_the_bar_and_it_never_fills() {
 #[test]
 fn repeated_stages_count_and_a_profile_round_trips() {
     let mut taken = Report::new(Profile::default());
-    taken.step("init", "Loading your init: org", false);
-    taken.step("init", "", false);
-    taken.step("restore", "Restoring buffers 1/4", false);
-    taken.step("restore", "Restoring buffers 2/4", false);
+    taken.step("init", "Loading your init: org", false, None);
+    taken.step("init", "", false, None);
+    taken.step("restore", "Restoring buffers 1/4", false, None);
+    taken.step("restore", "Restoring buffers 2/4", false, None);
     assert_eq!(taken.label, "Restoring buffers 2/4", "a step that counts has the one line");
     taken.phase("user-init");
     assert_eq!(taken.seen.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["init", "init#2", "restore", "restore#2", "user-init"]);
@@ -253,4 +254,29 @@ fn a_restart_s_screen_is_in_the_colours_it_was_given() {
         assert_eq!(Colours::read(bad), None, "{bad:?}");
         assert_eq!(drawn(Some(bad), true), cold, "{bad:?} is as a cold start");
     }
+}
+
+/// The bar stood at its end while the words said 0/12.
+#[test]
+fn a_restart_s_bar_follows_its_buffers_and_never_runs_back() {
+    let begun = |restored| Report { restored, ..Report::new(profile(&[("init", 0.5), ("first-frame", 0.500_001)])) };
+    let mut report = begun(Some(0.0));
+    report.step("init", "Loading your init", false, None);
+    let mut last = report.now().filled;
+    assert_eq!(last.to_bits(), (CAP / 2.0).to_bits(), "startup's half");
+    for done in 0..=12 {
+        report.step("restore", &format!("Restoring buffers {done}/12"), false, Some((done, 12)));
+        let filled = report.now().filled;
+        let honest = CAP * f64::midpoint(1.0, f64::from(done) / 12.0);
+        assert!(filled >= last && filled <= honest + 1e-9, "{done}/12: {last} to {filled}");
+        assert!(filled > CAP * f64::from(done) / 24.0, "{done}/12: {filled}");
+        last = filled;
+    }
+    report.step("restore", "Restoring buffers 3/12", false, Some((3, 12)));
+    assert!(report.now().filled >= last, "never back");
+    // A cold start's bar is its profile's alone.
+    let mut cold = begun(None);
+    cold.step("init", "Loading your init", false, None);
+    cold.step("restore", "", false, Some((0, 12)));
+    assert_eq!(cold.now().filled.to_bits(), CAP.to_bits());
 }

@@ -216,7 +216,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn set_frame_fullscreen(&mut self, frame: u64, state: romacs_display_protocol::FrameFullscreen);
         fn set_visual_config(&mut self, config: &romacs_display_protocol::VisualConfig);
         fn lose_device(&mut self) -> bool;
-        fn startup_progress(&mut self, stage: &str, label: &str, failed: bool) -> bool;
+        fn startup_progress(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) -> bool;
         fn decode_image(&mut self, query: ImageQuery) -> Result<ImageFacts, String>;
         fn release_image(&mut self, id: u64);
         fn begin_decode(&mut self, query: ImageQuery) -> Result<ImageFacts, String>;

@@ -14,6 +14,8 @@
 //! clock in between.  It never passes an event before that event happens,
 //! and an event the last launch did not have holds it still.  Nothing is
 //! hidden or refused: the screen only shows what startup says it does.
+//! A planned restart's bar gives startup its first half and the buffers
+//! that are back, as Lisp counts them, the second.
 mod look;
 mod screen;
 
@@ -82,13 +84,14 @@ impl Profile {
 }
 
 /// Where the bar is, 0 to [`CAP`], ELAPSED seconds into a launch that saw
-/// SEEN, paced by EXPECTED (the last launch's events).
+/// SEEN, paced by EXPECTED (the last launch's events): from the furthest
+/// of them seen, so that two which change places do not take it back.
 #[must_use]
 pub fn fraction(expected: &Profile, seen: &[(String, f64)], elapsed: f64) -> f64 {
     let Some(total) = expected.events.last().map(|event| event.1.max(0.1)) else {
         return (elapsed / (elapsed + FIRST_GUESS)).min(CAP);
     };
-    let reached = seen.iter().rev().find_map(|(key, _)| expected.events.iter().position(|(k, _)| k == key));
+    let reached = seen.iter().filter_map(|(key, _)| expected.events.iter().position(|(k, _)| k == key)).max();
     let (low, high) = match reached {
         Some(i) => (expected.events[i].1, expected.events.get(i + 1).map_or(total, |event| event.1)),
         None => (0.0, expected.events.first().map_or(total, |event| event.1)),
@@ -113,6 +116,8 @@ struct Report {
     label: String,
     /// The steps that failed, in that order.
     steps: Vec<Step>,
+    /// The share of a planned restart's buffers that is back.
+    restored: Option<f64>,
     /// When startup failed, in seconds since the screen began, and why.
     failed: Option<(f64, String)>,
 }
@@ -125,12 +130,15 @@ fn report() -> std::sync::MutexGuard<'static, Option<Report>> {
 
 impl Report {
     fn new(expected: Profile) -> Self {
-        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Opening the world".to_owned(), steps: vec![], failed: None }
+        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Opening the world".to_owned(), steps: vec![], restored: None, failed: None }
     }
 
     /// STAGE reached, now at LABEL (empty: the words stay); one that FAILED
-    /// says LABEL on its own line.
-    fn step(&mut self, stage: &str, label: &str, failed: bool) {
+    /// says LABEL on its own line.  COUNT is how many it did, and of how many.
+    fn step(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) {
+        if stage == "restore" && let (Some(share), Some((done, of))) = (&mut self.restored, count) {
+            *share = share.max(f64::from(done) / f64::from(of.max(1)));
+        }
         let n = self.counts.entry(stage.to_owned()).or_insert(0);
         *n += 1;
         let key = if *n == 1 { stage.to_owned() } else { format!("{stage}#{n}") };
@@ -153,7 +161,7 @@ impl Report {
     /// shows above ERROR, and the bar stops where it was.
     fn fail(&mut self, error: &str, first: Option<&str>) {
         let at = std::mem::replace(&mut self.label, FAILED.to_owned());
-        self.step(FAILED_STAGE, &at, true);
+        self.step(FAILED_STAGE, &at, true, None);
         let shown = if let Some(first) = first.filter(|first| *first != error) {
             format!("{first}\n\nThen: {error}")
         } else {
@@ -165,7 +173,9 @@ impl Report {
     /// What the screen says now.
     fn now(&self) -> Now {
         let elapsed = self.failed.as_ref().map_or_else(|| self.began.elapsed().as_secs_f64(), |(at, _)| *at);
-        Now { reduced: self.reduced, label: self.label.clone(), filled: fraction(&self.expected, &self.seen, elapsed), steps: self.steps.clone(),
+        let paced = fraction(&self.expected, &self.seen, elapsed);
+        let filled = self.restored.map_or(paced, |share| f64::midpoint(paced, CAP * share));
+        Now { reduced: self.reduced, label: self.label.clone(), filled, steps: self.steps.clone(),
               error: self.failed.as_ref().map(|(_, error)| error.clone()) }
     }
 }
@@ -178,12 +188,13 @@ pub(crate) fn motion_reduced(reduced: bool) {
 
 /// Startup reached STAGE, now at LABEL (empty: the words stay).  Nothing
 /// once the screen has gone, or when none shows.
-pub fn step(stage: &str, label: &str) { let _ = step_ended(stage, label, false); }
+pub fn step(stage: &str, label: &str) { let _ = step_ended(stage, label, false, None); }
 
-/// [`step`], for a step that may have FAILED: whether a screen showed it.
+/// [`step`], for a step that may have FAILED or has a COUNT (done, of):
+/// whether a screen showed it.
 #[must_use]
-pub fn step_ended(stage: &str, label: &str, failed: bool) -> bool {
-    report().as_mut().map(|report| report.step(stage, label, failed)).is_some()
+pub fn step_ended(stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) -> bool {
+    report().as_mut().map(|report| report.step(stage, label, failed, count)).is_some()
 }
 
 /// Startup failed with ERROR: the screen shows the step it was at failed,
@@ -214,7 +225,7 @@ pub fn phase(phase: &str) {
 }
 
 impl Report {
-    fn phase(&mut self, phase: &str) { self.step(phase, after(phase).unwrap_or(""), false); }
+    fn phase(&mut self, phase: &str) { self.step(phase, after(phase).unwrap_or(""), false, None); }
 }
 
 /// What the screen says at one moment.
@@ -441,17 +452,17 @@ impl Painter<'_> {
 /// engine of its own on a thread of its own in LOOK, once the bundled fonts
 /// are registered; it keeps reporting until [`Loading::finish`].  The
 /// caller goes on meanwhile; the painter says whether the first frame
-/// painted (`romacs-world`'s `loading-frame`, [`Loading::shown`]).  Painted means submitted: the
-/// first frame waits for the window's size, which the GPU's start gives.
+/// painted (`romacs-world`'s `loading-frame`, [`Loading::shown`]).
+/// Painted means submitted: the first frame waits for the window's size, which the GPU's start gives.
 /// PROFILE paces the bar, and this launch's events are written there when
-/// it ends.
+/// it ends.  RESTORING: a planned restart, whose buffers have a share.
 ///
 /// # Errors
 /// Returns an error if the loading thread cannot start. A failure painting its
 /// first frame is reported separately through [`Loading::shown`].
-pub fn start(sender: Arc<PaintSender>, size: (u32, u32), look: Look, profile: Option<PathBuf>) -> Result<Loading, String> {
+pub fn start(sender: Arc<PaintSender>, size: (u32, u32), look: Look, profile: Option<PathBuf>, restoring: bool) -> Result<Loading, String> {
     let expected = profile.as_deref().map(Profile::read).unwrap_or_default();
-    *report() = Some(Report::new(expected));
+    *report() = Some(Report { restored: restoring.then_some(0.0), ..Report::new(expected) });
     let stop = Stop::default();
     let stopped = stop.clone();
     let next = Arc::new(std::sync::atomic::AtomicU64::new(2));
