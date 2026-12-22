@@ -32,7 +32,9 @@ your branch, as does `romacs_dev_guide` given a worktree.
   could weaken that guarantee.
 - The main VM owns every live buffer. Turns hold FIFO write claims across
   waits. A blocking host call, process wait or redisplay can admit another
-  turn. Guard shared globals where a real interleaving breaks them.
+  turn, and so can a slow file call. Guard shared globals where a real
+  interleaving breaks them. A `let` is no guard, it leaves with its waiting
+  turn. Set the global before the wait and release it in `unwind-protect`.
 - The render thread draws immutable snapshots. Worker VMs run pure Lisp over
   snapshots and return results to the main VM at batch boundaries. Keep
   stateful protocols, PTYs, foreign runtimes and crash-prone services out of
@@ -144,11 +146,25 @@ section replaces the final full gates in Checks and the manual dev-check,
 beta update and cleanup steps below. Keep focused checks and independent
 review. The coordinator reads `forge_guide` and owns one integration lane.
 Workers return focused evidence and signed changes from separate worktrees.
-Only the coordinator submits the reviewed branch via `forge_submit` unless
-asked to hold. Forge checks the merged tree and advances local beta.
-Watch the returned unit and output with `romacs_task_watch`. A queued
-request is pending. Inspect bounces with `forge_why` and report holds or
-unavailable services. Never bypass them with a manual ref update.
+
+- Submit each independently usable change when ready. Keep a prerequisite
+  repair, its dependent code and their tests together so a batch split is
+  safe. Send unrelated cleanup separately. Before widening a Lisp change,
+  use `forge submit --dry-run --json` on the committed slice to see its
+  track and the paths responsible.
+- Exercise the affected tests before submitting. For Lisp, run changed ERT
+  suites and lint on a host compatible with the branch. For bootstrap and
+  VM changes, include the Rust readers and boundary checks. If the warm
+  editor cannot load the runtime generation, use the matching lane build.
+  A skipped check supplies no evidence.
+- Only the coordinator submits via `forge_submit` unless asked to hold.
+  Forge checks the merged tree and advances local beta. Register the
+  returned unit and output once with `romacs_task_watch`, then end the
+  turn. On wake check `forge_status`. Follow the current request through
+  provisional feedback and holds. Stop following superseded requests.
+  Inspect bounces with `forge_why` and report unavailable services. Never
+  bypass the queue with a manual ref update.
+
 Verify ancestry before closing your own lane. Promotion and release rules
 still apply.
 
@@ -183,7 +199,9 @@ still apply.
   Promotion and release each require explicit authorization. Unless the
   promotion is README-only as defined above, run `python3 tools/gate full`
   on frozen `beta` and verify the receipt. Push that `beta` to the canonical
-  remote and wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
+  remote. Dispatch `pr.yml` on that beta for full checks. Until master has
+  dispatch, push the same commit to GitHub branch ci/full for promotion.
+  Wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
   failed or never got a runner is no pass. Always verify both tips, then
   fast-forward master with the expected old tip.
 

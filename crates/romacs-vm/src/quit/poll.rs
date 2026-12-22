@@ -301,6 +301,11 @@ impl Vm {
         self.set_quit_variable("quit-flag", Value::TRUE);
     }
 
+    /// Keep the presses counted so far in `quit-flag`, for a later quit.
+    pub(crate) fn latch_presses(&mut self) {
+        for _ in 0..self.mutator.quit.take() { self.handle_interrupt(); }
+    }
+
     /// keyboard.c `handle_interrupt` for a graphical frame: `quit-flag` set,
     /// and the third `C-g` in a row that found it set clears `inhibit-quit`.
     pub(crate) fn handle_interrupt(&mut self) {

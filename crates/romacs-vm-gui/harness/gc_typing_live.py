@@ -211,7 +211,7 @@ def main():
     parser.add_argument('--mode', default='1600x1000')
     args = parser.parse_args()
     # perkey_live's session options this journey fixes.
-    args.regime, args.lines, args.sample, args.state, args.gap = 'loadup', 200, None, False, .05
+    args.lines, args.sample, args.state, args.gap = 200, None, False, .05
     args.classic, args.line_numbers, args.populate, args.split = False, None, False, 1
     args.binary, args.output = args.binary.resolve(), args.output.resolve()
     args.output.mkdir(parents=True)

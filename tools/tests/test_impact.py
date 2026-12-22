@@ -553,17 +553,17 @@ class Select(unittest.TestCase):
 
     def test_mapped_inputs_only_reach_their_rust_tests(self):
         for path, target in (('doc/themes.org', 'gnu_completion'),
-                             (impact.HARNESS_DIR + 'test_fileio_live.py', 'fileio_observer')):
+                             (impact.HARNESS_DIR + 'test_find_file_live.py', 'find_file')):
             result = self.select(path, landing=True)
             self.assertFalse(result['everything'] or result['packages'])
             self.assertEqual(set(result['files']), {'romacs-vm-gui::' + target})
         metadata = impact.metadata_of(ROOT)
         scene = impact.select([impact.HARNESS_DIR + 'scene_helpers.py'], ROOT, metadata, landing=True)
-        self.assertTrue({'romacs-vm-gui::fileio_observer', 'romacs-vm-gui::find_file'} <= scene['files'].keys())
+        self.assertIn('romacs-vm-gui::find_file', scene['files'])
         self.assertFalse(scene['packages'])
-        fileio = impact.select([impact.HARNESS_DIR + 'fileio_live.py'], ROOT, metadata, landing=True)
-        self.assertEqual(set(fileio['files']), {'romacs-vm-gui::fileio_observer'})
-        self.assertFalse(fileio['packages'] or fileio['harnesses'])
+        find_file = impact.select([impact.HARNESS_DIR + 'find_file_live.py'], ROOT, metadata, landing=True)
+        self.assertEqual(set(find_file['files']), {'romacs-vm-gui::find_file'})
+        self.assertFalse(find_file['packages'])
         for test in (impact.AGENT_RUNNER_TEST, impact.SCENE_HELPERS_TEST):
             only = self.select(test, landing=True)
             self.assertEqual(only['python'], [test])

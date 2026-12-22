@@ -131,6 +131,7 @@ impl Created {
             // Deliver the press held during creation after the caller
             // gets its name. The call's activation unwinds the binding
             // on both success and error.
+            cx.latch_presses();
             let flag = cx.known_symbol(crate::Known::QuitFlag);
             if cx.known_value(crate::Known::QuitFlag)? == Some(Value::TRUE) {
                 cx.bind_for_step(flag, Value::NIL)?;
@@ -432,5 +433,33 @@ mod tests {
         let made = text(&mut vm, "made");
         assert_eq!(std::fs::read(made.trim_matches('"')).unwrap(), b"abc");
         assert_eq!(entries(&tmp.path().join("held")), 1, "exactly the one file");
+    }
+
+    /// The press comes once the worker has the call, so in the hold, or
+    /// after it on a loaded machine.
+    #[test]
+    fn a_press_while_a_turn_holds_for_a_file_writes_its_text_then_quits() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let prefix = held(tmp.path());
+        let mut vm = vm();
+        let signal = vm.quit_signal();
+        let form = format!("(setq q (condition-case nil (progn (setq made (make-temp-file-internal {prefix} nil \"\" \"abc\"))
+                                                                (dotimes (_ 100000) (ignore)) 'ran)
+                                       (quit 'quit)))");
+        let mut step = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                appears(&tmp.path().join("held.holding"));
+                signal.interrupt();
+                std::fs::write(tmp.path().join("release"), "").unwrap();
+            });
+            vm.run_turn(TurnId(1), &form).unwrap()
+        });
+        while let Step::Waiting(Wait::Poll { fds, .. }) = &step {
+            let woke = crate::subprocess::poll(fds, Some(std::time::Duration::from_secs(10))).unwrap();
+            step = vm.resume_turn(TurnId(1), Woke::Polled(woke)).unwrap();
+        }
+        assert_eq!(text(&mut vm, "(list q (stringp made))"), "(quit t)");
+        let made = text(&mut vm, "made");
+        assert_eq!(std::fs::read(made.trim_matches('"')).unwrap(), b"abc");
     }
 }
