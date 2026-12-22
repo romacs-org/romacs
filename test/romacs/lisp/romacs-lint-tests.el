@@ -764,5 +764,13 @@ directory makes no file of it own."
                            "3 warning: in romacs-panel-show: reaches `lean--internal', internal to lisp/languages/lean/lean-mode.el of subsystem languages"))))
       (delete-directory root t))))
 
+(ert-deftest romacs-lint-documentation-form ()
+  "The computed docstring of a lambda is no call, and its value is read."
+  (cl-flet ((names (form) (let (names)
+                            (romacs-lint--walk form nil nil (make-hash-table :test #'eq)
+                                               (lambda (event) (when (eq (car event) 'call) (push (cadr event) names))))
+                            names)))
+    (should (equal '(demo-doc) (names '(function (lambda () (:documentation (demo-doc)) nil)))))))
+
 (provide 'romacs-lint-tests)
 ;;; romacs-lint-tests.el ends here

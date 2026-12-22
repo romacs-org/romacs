@@ -26,7 +26,13 @@
 ;; That is also how a cost crosses from one file to another.
 ;;
 ;; The walk reads source without expanding it and sees no guard, so a finding
-;; is a hint: the work may already be skipped when nothing changed.
+;; is a hint: the work may already be skipped when nothing changed.  It has a
+;; walker of its own because `romacs-lint--walk' stops at a macro it does not
+;; know, and most bodies are inside one.
+;;
+;; Not seen: a hook named by a variable or set with `setq-local', a filter
+;; added with `add-function', and a `while' loop over items.  Copying a buffer's
+;; text is not listed: in the tree it was only ever done to small buffers.
 
 ;;; Code:
 
@@ -56,6 +62,13 @@
         window-state-change-hook buffer-list-update-hook)))
   (dolist (hook hooks) (put hook 'romacs-lint-hot when)))
 
+(defvar romacs-lint-reach--declared (make-hash-table :test #'equal)
+  "What the file being read declares itself: (NAME . PROPERTY) to its value.")
+
+(defun romacs-lint-reach--declaration (name property)
+  "PROPERTY of NAME, as the file declares it or else as the machine has it."
+  (or (gethash (cons name property) romacs-lint-reach--declared) (get name property)))
+
 (defconst romacs-lint-reach--deferrals
   '(run-with-timer run-at-time run-with-idle-timer isolate-spawn set-process-sentinel
     set-process-filter make-process make-network-process add-hook remove-hook file-notify-add-watch)
@@ -76,7 +89,10 @@
   "Does TEST hold for FORM or a form inside it?"
   (or (funcall test form)
       (and (consp form) (not (eq (car form) 'quote))
-           (or (romacs-lint-reach--finds-p test (car form)) (romacs-lint-reach--finds-p test (cdr form))))))
+           (let (found)
+             (while (and (consp form) (not found))
+               (setq found (romacs-lint-reach--finds-p test (pop form))))
+             found))))
 
 (defun romacs-lint-reach--line-walk-p (test)
   "Does loop TEST move by lines for as long as they match, with no bound?"
@@ -86,17 +102,15 @@
 (defun romacs-lint-reach--buffer-cost (form)
   "How FORM walks the whole buffer, or nil."
   (pcase form
-    (`(,(or 'buffer-substring 'buffer-substring-no-properties 'font-lock-ensure) . ,(pred romacs-lint-reach--whole-p))
-     '(buffer . "takes the whole buffer"))
-    ('(buffer-string) '(buffer . "copies the whole buffer"))
-    ('(font-lock-ensure) '(buffer . "fontifies the whole buffer"))
+    ((or '(font-lock-ensure) `(font-lock-ensure . ,(pred romacs-lint-reach--whole-p)))
+     '(buffer . "fontifies the whole buffer"))
     (`(overlays-in . ,(pred romacs-lint-reach--whole-p)) '(buffer . "visits every overlay in the buffer"))
     (`(,(or 'syntax-ppss 'syntax-propertize) (point-max)) '(buffer . "parses to the end of the buffer"))
     (`(while ,(pred romacs-lint-reach--line-walk-p) . ,_) '(buffer . "walks lines with no bound"))))
 
 (defun romacs-lint-reach--cost (form)
   "What calling FORM costs, as (KIND . WORDS), or nil."
-  (let ((declared (get (car form) 'romacs-lint-cost)))
+  (let ((declared (romacs-lint-reach--declaration (car form) 'romacs-lint-cost)))
     ;; Destination 0 starts the process without waiting.
     (and declared (not (and (memq (car form) '(call-process process-file)) (eq (nth 3 form) 0)))
          declared)))
@@ -113,8 +127,8 @@
 (defun romacs-lint-reach--entry (form)
   "When FORM has a function run often, as (WHEN . FUNCTION), or nil."
   (pcase form
-    (`(add-hook (quote ,hook) ,function . ,_)
-     (when-let* ((when (get hook 'romacs-lint-hot)))
+    (`(add-hook (quote ,(and hook (pred symbolp))) ,function . ,_)
+     (when-let* ((when (romacs-lint-reach--declaration hook 'romacs-lint-hot)))
        (cons when (romacs-lint-reach--function function))))
     (`(jit-lock-register ,function . ,_) (cons "on every redisplay" (romacs-lint-reach--function function)))
     (`(set-process-filter ,_ ,function) (cons "on every chunk of output" (romacs-lint-reach--function function)))
@@ -123,12 +137,25 @@
     (`(,(or 'run-with-timer 'run-at-time 'run-with-idle-timer) ,_ ,(and repeat (guard repeat) (guard (not (eq repeat 0)))) ,function . ,_)
      (cons "on a repeating timer" (romacs-lint-reach--function function)))))
 
-(defun romacs-lint-reach--bindings (form visit own-text)
-  "Scan the values bound by `let'-like FORM, then its body, as OWN-TEXT says."
-  (dolist (binding (and (proper-list-p (cadr form)) (cadr form)))
-    (when (and (consp binding) (proper-list-p binding))
-      (romacs-lint-reach--scan (car (last binding)) visit own-text)))
-  (dolist (term (cddr form)) (romacs-lint-reach--scan term visit own-text)))
+(defun romacs-lint-reach--parts (form)
+  "The forms FORM, a known macro or special form, evaluates, or t for its tail.
+Binding names, patterns, conditions and handler heads are none."
+  (pcase form
+    (`(,(or 'let 'let* 'when-let* 'if-let* 'and-let* 'when-let 'if-let 'pcase-let 'pcase-let*)
+       ,(and bindings (pred proper-list-p)) . ,body)
+     (append (cl-loop for binding in bindings
+                      when (and (consp binding) (proper-list-p binding)) append (last binding))
+             body))
+    (`(cond . ,clauses) (apply #'append (seq-filter #'proper-list-p clauses)))
+    (`(,(or 'pcase 'pcase-exhaustive 'cl-case 'cl-ecase 'cl-typecase) ,value . ,clauses)
+     (cons value (mapcan (lambda (clause) (copy-sequence (cdr-safe clause))) clauses)))
+    (`(,(or 'condition-case 'condition-case-unless-debug) ,_ ,body . ,handlers)
+     (cons body (mapcan (lambda (handler) (copy-sequence (cdr-safe handler))) handlers)))
+    (`(,(or 'dolist 'dotimes 'pcase-dolist 'seq-doseq) (,_ . ,(and values (pred proper-list-p))) . ,body)
+     (append values body))
+    (`(,(or 'cl-flet 'cl-flet* 'cl-labels) ,(and bindings (pred proper-list-p)) . ,body)
+     (append (mapcan (lambda (binding) (copy-sequence (cddr binding))) (seq-filter #'proper-list-p bindings)) body))
+    (_ t)))
 
 (defun romacs-lint-reach--own-text-p (form)
   "Does FORM work on text it made or narrowed to, small by its own choice?"
@@ -143,19 +170,11 @@
       ('function (if (consp (cadr form)) (romacs-lint-reach--scan (cadr form) visit own-text)
                    (funcall visit (list (cadr form)) own-text)))
       ('lambda (dolist (term (cddr form)) (romacs-lint-reach--scan term visit own-text)))
-      ((or 'let 'let* 'when-let* 'if-let* 'and-let* 'when-let 'if-let 'pcase-let 'pcase-let*)
-       (romacs-lint-reach--bindings form visit own-text))
-      ((or 'cond 'pcase 'condition-case)
-       (dolist (clause (cdr form))
-         (if (consp (car-safe clause))
-             (dolist (term clause) (romacs-lint-reach--scan term visit own-text))
-           (romacs-lint-reach--scan clause visit own-text)
-           (when (proper-list-p clause)
-             (dolist (term (cdr-safe clause)) (romacs-lint-reach--scan term visit own-text))))))
       (head
        (when (symbolp head) (funcall visit form own-text))
-       (let ((own-text (or own-text (romacs-lint-reach--own-text-p form))))
-         (dolist (term (if (symbolp head) (cdr form) form))
+       (let ((own-text (or own-text (romacs-lint-reach--own-text-p form)))
+             (parts (romacs-lint-reach--parts form)))
+         (dolist (term (if (listp parts) parts (if (symbolp head) (cdr form) form)))
            (unless (and (memq head romacs-lint-reach--deferrals) (romacs-lint-reach--function term))
              (romacs-lint-reach--scan term visit own-text))))))))
 
@@ -166,7 +185,9 @@ Return (CALLEES . COSTS), each cost (KIND WORDS . FUNCTION), in source order."
     (dolist (form body)
       (romacs-lint-reach--scan
        form (lambda (call own-text)
-              (if (gethash (car call) own)
+              (if (and (gethash (car call) own)
+                       ;; A cost the file declares for its own function stands.
+                       (not (gethash (cons (car call) 'romacs-lint-cost) romacs-lint-reach--declared)))
                   (cl-pushnew (car call) callees)
                 (when-let* ((cost (or (romacs-lint-reach--cost call)
                                       (and (not own-text) (romacs-lint-reach--buffer-cost call)))))
@@ -178,17 +199,17 @@ Return (CALLEES . COSTS), each cost (KIND WORDS . FUNCTION), in source order."
 (defconst romacs-lint-reach--depth 4
   "How many calls to follow.  Farther work is mostly behind a guard.")
 
-(defun romacs-lint-reach--ways (start facts kinds)
+(defun romacs-lint-reach--ways (start facts keep)
   "The nearest cost of each kind reached from START through FACTS.
-START is (CALLEES . COSTS) and KINDS the kinds of cost to report, nil for all.
+START is (CALLEES . COSTS) and KEEP says whether a way is one to report.
 Each way is (COST . NAMES), NAMES the calls that lead to it, outermost first."
   (let ((seen (make-hash-table :test #'eq)) (level (list (cons start nil))) ways)
     (while level
       (let (next)
         (pcase-dolist (`((,callees . ,costs) . ,names) level)
           (dolist (cost costs)
-            (when (or (null kinds) (memq (car cost) kinds))
-              (push (cons cost (reverse names)) ways)))
+            (let ((way (cons cost (reverse names))))
+              (when (funcall keep way) (push way ways))))
           (dolist (callee callees)
             (unless (gethash callee seen)
               (puthash callee t seen)
@@ -196,18 +217,20 @@ Each way is (COST . NAMES), NAMES the calls that lead to it, outermost first."
         (setq level (and (<= (length (cdar next)) romacs-lint-reach--depth) (nreverse next)))))
     (cl-delete-duplicates (nreverse ways) :key #'caar :from-end t)))
 
+(defun romacs-lint-reach--often-fix (kind)
+  "What to do about a cost of KIND that comes up often."
+  (pcase kind
+    ((or 'process 'wait)
+     "start it without waiting and act on its answer in a sentinel or callback; a timer would only move the wait")
+    ((or 'write 'file) "skip it when nothing changed; it blocks the editor for as long as the disk does")
+    (_ "limit it to the change or the visible text, or skip it when nothing it depends on changed")))
+
 (defun romacs-lint-reach--message (when way fix)
   "Say that WAY is taken WHEN, and FIX."
   (pcase-let ((`((,_ ,words . ,function) . ,names) way))
     (format "%s, %s`%s' %s; fix: %s" when
             (if names (concat (mapconcat (lambda (name) (format "`%s'" name)) names " calls ") " reaches ") "")
             function words fix)))
-
-(defconst romacs-lint-reach--often-fix
-  "skip it when nothing it depends on changed, limit it to the change or the visible text, or put it off to a one-shot idle timer")
-
-(defconst romacs-lint-reach--item-fix
-  "do it once for the whole collection, before or after the loop")
 
 ;;;; Entries of a file
 
@@ -217,37 +240,58 @@ Each way is (COST . NAMES), NAMES the calls that lead to it, outermost first."
        (pcase form
          (`(,(or 'dolist 'pcase-dolist 'seq-doseq) (,_ ,items . ,_) . ,body)
           (and (not (eq (car-safe items) 'quote)) body))
-         (`(cl-loop . ,body) (cddr (memq 'in body)))
+         (`(cl-loop . ,body)
+          (let ((clauses (cddr (member-if (lambda (word) (memq word '(in across on))) body))))
+            (butlast clauses (length (memq 'finally clauses)))))
          (`(,_ ,function . ,_)
           (let ((function (romacs-lint-reach--function function)))
             (if (listp function) function (list (list function))))))))
 
-(defun romacs-lint-reach--once-p (function own)
-  "Does FUNCTION, by its body in OWN, take itself off a hook as it runs?"
-  (romacs-lint-reach--finds-p
-   (lambda (form) (and (eq (car-safe form) 'remove-hook) (proper-list-p form)
-                       (eq (romacs-lint-reach--function (nth 2 form)) function)))
-   (cdr (gethash function own))))
+(defun romacs-lint-reach--once-p (function hook body)
+  "Does BODY take FUNCTION, whose it is, off HOOK whenever it does its work?
+The call must be in BODY itself, or in a guard that is all of BODY."
+  (or (cl-some (lambda (form)
+                 (and (eq (car-safe form) 'remove-hook) (proper-list-p form) (equal (cadr form) hook)
+                      (eq (romacs-lint-reach--function (nth 2 form)) function)))
+               body)
+      (pcase (cl-remove-if-not #'consp body)
+        (`((,(or 'when 'unless 'let 'let* 'when-let*) ,_ . ,(and inner (pred proper-list-p))))
+         (romacs-lint-reach--once-p function hook inner)))))
 
-(defun romacs-lint-reach--repeats-p (way own)
-  "Does WAY do the same work for every item, going by the definitions in OWN?"
-  (or (eq (caar way) 'process)
-      (cl-some (lambda (name) (null (car (gethash name own)))) (cdr way))))
+(defun romacs-lint-reach--repeats-p (way body own)
+  "Does WAY from loop BODY do the same work for every item?  OWN has definitions.
+A function without arguments still writes each item when BODY, or what it
+calls on the way to writing a buffer, visits the item's buffer."
+  (pcase (caar way)
+    ('process t)
+    ('write (and (cl-some (lambda (name) (null (car (gethash name own)))) (cdr way))
+                 (not (romacs-lint-reach--finds-p
+                       (lambda (form) (memq (car-safe form) '(with-current-buffer set-buffer with-selected-window)))
+                       (cons body (unless (eq (cddar way) 'with-temp-file)
+                                    (mapcar (lambda (name) (cdr (gethash name own))) (cdr way))))))))))
 
-(defun romacs-lint-reach--check-call (call facts own emit)
-  "Report through EMIT what CALL has run often and cannot afford.
-FACTS and OWN describe the file's functions."
-  (cl-flet ((report (rule when body kinds fix)
-              (dolist (way (romacs-lint-reach--ways (romacs-lint-reach--facts body own) facts kinds))
-                (when (or (equal rule "hot-path") (romacs-lint-reach--repeats-p way own))
-                  (funcall emit rule "hint" (or (cadr way) (cddar way)) (romacs-lint-reach--message when way fix))))))
-    (pcase (romacs-lint-reach--entry call)
-      (`(,when . ,(and function (guard function) (guard (not (romacs-lint-reach--once-p function own)))))
-       (report "hot-path" when (if (listp function) function (list (list function)))
-               (and (equal when "on a repeating timer") '(process wait write file))
-               romacs-lint-reach--often-fix)))
-    (when-let* ((body (romacs-lint-reach--loop-body call)))
-      (report "per-item" (format "for each item of `%s'" (car call)) body '(process write) romacs-lint-reach--item-fix))))
+(defun romacs-lint-reach--check-entry (call facts own emit)
+  "Report through EMIT what the function CALL has run often cannot afford."
+  (pcase (romacs-lint-reach--entry call)
+    (`(,when . ,(and function (guard function)
+                     (guard (not (and (eq (car call) 'add-hook)
+                                      (romacs-lint-reach--once-p function (cadr call)
+                                                                 (cdr (gethash function own))))))))
+     (let ((timer (equal when "on a repeating timer"))
+           (body (if (listp function) function (list (list function)))))
+       (dolist (way (romacs-lint-reach--ways (romacs-lint-reach--facts body own) facts
+                                             (lambda (way) (not (and timer (eq (caar way) 'buffer))))))
+         (funcall emit "hot-path" "hint" (or (cadr way) (cddar way))
+                  (romacs-lint-reach--message when way (romacs-lint-reach--often-fix (caar way)))))))))
+
+(defun romacs-lint-reach--check-loop (call facts own emit)
+  "Report through EMIT what CALL, a loop, does again for each item."
+  (when-let* ((body (romacs-lint-reach--loop-body call)))
+    (dolist (way (romacs-lint-reach--ways (romacs-lint-reach--facts body own) facts
+                                          (lambda (way) (romacs-lint-reach--repeats-p way body own))))
+      (funcall emit "per-item" "hint" (or (cadr way) (cddar way))
+               (romacs-lint-reach--message (format "for each item of `%s'" (car call)) way
+                                           "do it once for the whole collection, before or after the loop")))))
 
 (defun romacs-lint-reach--definition (form)
   "FORM as (NAME ARGUMENTS . BODY) when it defines a function, else nil."
@@ -271,11 +315,21 @@ A value is (ARGUMENTS . BODY), the methods of one generic taken together."
                        (append (cdr (gethash (car definition) own)) (cddr definition)))
                  own)))))
 
+(defun romacs-lint-reach--declarations (entries)
+  "Index what ENTRIES declare with `put' of a cost or of when a hook runs."
+  (let ((declared (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,_ . ,form) entries declared)
+      (pcase form
+        (`(put (quote ,name) (quote ,(and property (or 'romacs-lint-cost 'romacs-lint-hot)))
+               ,(or `(quote ,value) (and value (pred stringp))))
+         (puthash (cons name property) value declared))))))
+
 (defun romacs-lint-reach-check (entries emit)
   "Report expensive work behind the hot entry points of a file.
 ENTRIES are its top-level forms, each (LINE . FORM).  Call EMIT with a line,
 a rule, a level, a function and a message for each finding, once each."
-  (let* ((own (romacs-lint-reach--definitions entries))
+  (let* ((romacs-lint-reach--declared (romacs-lint-reach--declarations entries))
+         (own (romacs-lint-reach--definitions entries))
          (facts (make-hash-table :test #'eq))
          (seen (make-hash-table :test #'equal)))
     (maphash (lambda (name definition)
@@ -288,7 +342,9 @@ a rule, a level, a function and a message for each finding, once each."
                     (funcall emit line rule level name message))))
         (dolist (term (or (and (proper-list-p form) (cddr (romacs-lint-reach--definition form))) (list form)))
           (romacs-lint-reach--scan
-           term (lambda (call _) (romacs-lint-reach--check-call call facts own #'once))))))))
+           term (lambda (call _)
+                  (romacs-lint-reach--check-entry call facts own #'once)
+                  (romacs-lint-reach--check-loop call facts own #'once))))))))
 
 (defun romacs-lint-reach-findings (entries)
   "The findings of `romacs-lint-reach-check' in ENTRIES, each (LINE LEVEL TEXT)."

@@ -110,7 +110,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
   (dolist (name (and (proper-list-p arglist) arglist))
     (unless (memq name '(&optional &rest))
       (setq env (romacs-lint--bind name t env special emit))))
-  (dolist (form body) (romacs-lint--walk form env known special emit)))
+  (dolist (form body)
+    ;; `(:documentation VALUE)' gives the docstring and is no call.
+    (romacs-lint--walk (pcase form (`(:documentation ,value) value) (_ form)) env known special emit)))
 
 (defun romacs-lint--walk-let (form env known special emit)
   "Walk FORM's initializers and body, then report unused bindings above ENV."

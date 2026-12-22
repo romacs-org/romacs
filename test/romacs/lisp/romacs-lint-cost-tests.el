@@ -120,7 +120,13 @@
       (should-not (romacs-lint-cost-tests--hints form))))
   (dolist (form '((while (re-search-forward "x" nil t) (push (buffer-substring start (point)) out))
                   (dolist (end ends) (push (buffer-substring start end) out))
-                  (dolist (end ends) (push (buffer-substring (point-min) end) out))))
+                  (dolist (end ends) (push (buffer-substring (point-min) end) out))
+                  ;; The end stays, or the start hardly moves.
+                  (while more (push (buffer-substring p (point-max)) out) (setq p (next p)))
+                  (while more (let ((p (next))) (push (buffer-substring p (point-max)) out)))
+                  (while more (push (buffer-substring p end) out) (setq p (1+ p)))
+                  (while more (push (buffer-substring p end) out) (setq p (+ p 1)))
+                  (while more (setq p (point-min)) (push (buffer-substring p end) out))))
     (ert-info ((prin1-to-string form))
       (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
 
@@ -138,7 +144,16 @@
     (ert-info ((prin1-to-string form))
       (should-not (romacs-lint-cost-tests--hints form))))
   (dolist (form '((dolist (id ids) (unless (member id seen) (push id seen)))
-                  (while ids (let ((id (pop ids))) (unless (member id seen) (push id seen))))))
+                  (while ids (let ((id (pop ids))) (unless (member id seen) (push id seen))))
+                  ;; recentf, info-look and url-util rewrite the key they were given.
+                  (while (setq item (pop items))
+                    (setq item (downcase item))
+                    (unless (member item seen) (push item seen)))
+                  (while more (setq n (1+ n)) (unless (memq n seen) (push n seen)))
+                  ;; Two keys an item add up over the items.
+                  (dolist (i items)
+                    (dolist (k '(:a :b))
+                      (let ((v (plist-get i k))) (unless (member v seen) (push v seen)))))))
     (ert-info ((prin1-to-string form))
       (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
 
