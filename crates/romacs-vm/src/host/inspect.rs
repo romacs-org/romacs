@@ -63,18 +63,21 @@ struct InspectSnapshot {
     at: Instant,
     span: u64,
     cpu: Option<Duration>,
+    waiting: Option<Instant>,
     json: Arc<str>,
 }
 
 /// One cooperative inspection reply captured by the evaluator: its JSON, the
 /// span stamp active when captured (`0` between spans), the monotonic capture
-/// instant, and the evaluator's thread CPU time when watched.
+/// instant, the evaluator's thread CPU time when watched, and when the wait
+/// it was captured in began, if it was in one.
 #[derive(Debug, Clone)]
 pub struct InspectAnswer {
     pub json: String,
     pub span: u64,
     pub at: Instant,
     pub cpu: Option<Duration>,
+    pub waiting: Option<Instant>,
 }
 
 /// One listener's store queue, so a stopped writer never takes a later
@@ -315,7 +318,7 @@ pub fn inspect_raise() -> u64 {
 #[must_use]
 pub fn inspect_answer_since(generation: u64) -> Option<InspectAnswer> {
     inspect_lock(&INSPECT_SLOT).snapshot.as_ref().filter(|s| s.generation >= generation)
-        .map(|s| InspectAnswer { json: s.json.to_string(), span: s.span, at: s.at, cpu: s.cpu })
+        .map(|s| InspectAnswer { json: s.json.to_string(), span: s.span, at: s.at, cpu: s.cpu, waiting: s.waiting })
 }
 
 /// The main VM's stalls the watchdog recorded, as JSON lines, until the
@@ -373,8 +376,20 @@ pub fn inspect_generation() -> u64 {
 // HOST(pure): in-process: hands a snapshot to this process's own inspect listener, which a client
 // reads off the mutator, as a debugger reads memory: an observation of the turn, never its effect
 pub fn inspect_publish(generation: u64, json: String) {
+    inspect_publish_waiting(generation, json, None);
+}
+
+/// When a wait begins, for the answers it gives ([`InspectAnswer::waiting`]).
+// HOST(pure): a mark for the watchdog alone: Lisp never sees it
+pub(crate) fn inspect_wait_began() -> Instant {
+    Instant::now()
+}
+
+/// [`inspect_publish`] from inside a wait that began at WAITING.
+// HOST(pure): as `inspect_publish`
+pub fn inspect_publish_waiting(generation: u64, json: String, waiting: Option<Instant>) {
     let snapshot = InspectSnapshot {
-        generation, at: Instant::now(), span: blocking::current_span(), cpu: stall_sample_cpu(), json: json.into(),
+        generation, at: Instant::now(), span: blocking::current_span(), cpu: stall_sample_cpu(), waiting, json: json.into(),
     };
     let mut slot = inspect_lock(&INSPECT_SLOT);
     slot.snapshot = Some(snapshot.clone());

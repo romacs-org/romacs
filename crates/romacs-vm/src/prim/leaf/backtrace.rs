@@ -2,7 +2,7 @@ use super::{Fault, Leaf, Value};
 impl Leaf<'_> {
     /// The call stack as bounded JSON (`inspect.rs`).
     pub(crate) fn inspect_frames(&mut self) -> Value {
-        let text = self.vm.inspect_snapshot(None);
+        let text = self.vm.inspect_snapshot();
         self.make_string(text.into_bytes(), true)
     }
     /// `mapbacktrace`'s start: BASE's point (`Cursor::encode`).

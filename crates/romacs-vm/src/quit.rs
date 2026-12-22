@@ -638,8 +638,7 @@ impl Vm {
     /// at once with the events as they are, for the caller to quit
     /// (`worker_quit`) or dispatch them; a press or debug event returns no
     /// events, for the caller's next look at the quit. It never signals.
-    /// An inspection asked meanwhile is answered, as from the wait, at the
-    /// slice's end.
+    /// Each slice's end answers an inspection asked meanwhile.
     /// Under a host that parks turns a wait that can block is a fallback,
     /// counted by its site and why it could not park (`Turns::blocks`).
     pub(crate) fn block(&mut self, wait: &WaitRecord) -> std::io::Result<Vec<i16>> {
@@ -676,8 +675,7 @@ impl Vm {
         if !shared && debug == 0 && (wait.quit == Quit::Pressed || !pending()) {
             return Ok(poll(self, left)?.0);
         }
-        // One asked before this wait began is not answered as from it.
-        self.inspect_answer_leaf(None);
+        let began = crate::host::inspect_wait_began();
         loop {
             crate::gap_probe::safepoint(Some(self));
             if pending() || crate::host::user_signal_waiting(debug) {
@@ -685,10 +683,10 @@ impl Vm {
             }
             let left = wait.left();
             let (revents, woken) = poll(self, Some(left.map_or(QUIT_SLICE, |left| left.min(QUIT_SLICE))))?;
+            self.inspect_answer_in_wait(began);
             if woken == Some(wake::Wake::Worker) || revents.iter().any(|&r| r != 0) || (woken.is_none() && left.is_some_and(|left| left <= QUIT_SLICE)) {
                 return Ok(revents);
             }
-            self.inspect_answer_leaf(Some("wait"));
         }
     }
 

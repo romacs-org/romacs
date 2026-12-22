@@ -70,11 +70,12 @@
 //! Lisp), `waiting` (blocked in a call, with S its scheduler state and W its
 //! kernel `wchan`), or `polled` (cooperative inspection fallback); C the
 //! evaluator's CPU ms since the sample before.  A `waiting` sample asks for
-//! the stack too, which the evaluator gives at its next poll.  A wait that
-//! polls for a quit answers itself, and the sample is that stack.  Any
-//! other (a slow file call, a page read from the disk) names at most the
-//! primitive that waits; the first stack after it is the sample's `next`,
-//! `next_ms` into the span: what ran next, not what waited.
+//! the stack too, which the evaluator gives at its next poll.  A turn's
+//! wait (`Vm::block`) answers from inside, and the sample is that stack if
+//! that wait had begun when the sample was taken.  Any other wait (a slow
+//! file call, a page read from the disk) names at most the primitive that
+//! waits; the stack that came later is the sample's `next`, `next_ms` into
+//! the span, which need not be what waited.
 //! BN and BMS are the blocking host calls the evaluator made in the span
 //! and the milliseconds they took (`romacs_vm::host::blocking`: the
 //! process waits, file reads and name lookups host.rs names `block`); F
@@ -469,8 +470,8 @@ struct Stall {
 enum Want {
     /// A sample of its own, with this `"in"` label (`"lisp"` or `"polled"`).
     Sample(&'static str),
-    /// The stack of the `waiting` sample at this index.
-    Stack(usize),
+    /// The stack of the `waiting` sample at this index, seen then.
+    Stack(usize, Instant),
 }
 
 impl Stall {
@@ -514,8 +515,9 @@ impl Stall {
         let at_ms = EPOCH.get().map_or(0, |epoch| tick(answer.at, *epoch).saturating_sub(self.since) / 1_000_000);
         match want {
             Want::Sample(label) => self.commit(frames, serde_json::json!({"at_ms": at_ms, "in": label}), answer.cpu),
-            Want::Stack(sample) if parsed["in"] == "wait" => self.name_wait(sample, frames),
-            Want::Stack(sample) => {
+            // One wait held the evaluator from before the sample until now.
+            Want::Stack(sample, seen) if answer.waiting.is_some_and(|began| began <= seen) => self.name_wait(sample, frames),
+            Want::Stack(sample, _) => {
                 self.sample_info[sample]["next"] = frames.into();
                 self.sample_info[sample]["next_ms"] = at_ms.into();
             }
@@ -559,10 +561,12 @@ impl Stall {
                 self.commit(frames, info, cpu);
                 self.asked = None;
             }
-            busy::Glance::Waiting(frames, info) => {
+            busy::Glance::Waiting(frames, info, seen) => {
                 self.commit(frames, info, cpu);
-                // One asked in this wait and not answered names its first.
-                if !matches!(self.asked, Some((_, Want::Stack(_)))) { self.ask(Want::Stack(self.samples.len() - 1)); }
+                // An earlier sample still kept has asked, and is answered
+                // first; past [`SAMPLES`], this may have taken its place.
+                let last = self.samples.len() - 1;
+                if !matches!(self.asked, Some((_, Want::Stack(sample, _))) if sample != last) { self.ask(Want::Stack(last, seen)); }
             }
             busy::Glance::Ask(label) => if self.asked.is_none() { self.ask(Want::Sample(label)); },
         }
