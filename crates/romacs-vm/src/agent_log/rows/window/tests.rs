@@ -38,7 +38,7 @@ impl Store {
 }
 
 fn query(limit: usize, settled: bool, words: &[&str]) -> Query {
-    Query { limit, settled, words: words.iter().map(|word| (*word).to_owned()).collect(), names: HashSet::new() }
+    Query { limit, settled, words: words.iter().map(|word| Term::from(*word)).collect(), names: HashSet::new() }
 }
 
 #[test]
@@ -54,10 +54,13 @@ fn a_window_holds_the_newest_matches_and_counts_the_rest() {
     assert_eq!(ask(&["open4", "open2"], &query(2, false, &[])), (owned(&["open3", "open1"]), 2));
     assert_eq!(ask(&[], &query(2, true, &[])), (owned(&["done2", "done1"]), 1));
     assert_eq!(ask(&[], &query(9, false, &["title", "open1"])), (owned(&["open1"]), 0));
-    // In any case, and a last sigma like any other.
-    for word in ["κόσμοσ", "κόσμος", "ΚΌΣΜΟΣ"] {
-        assert_eq!(ask(&[], &query(9, false, &[word, "claude"])), (owned(&["greek"]), 0));
+    // In any case, as Lisp's `downcase' has it: a sigma within a word is not
+    // the one that ends it.
+    for (word, found) in [("κόσμος", true), ("ΚΌΣΜΟΣ", true), ("κόσμοσ", false)] {
+        assert_eq!(ask(&[], &query(9, false, &[word, "claude"])).0.is_empty(), !found);
     }
+    // A selector is one as typed.
+    assert_eq!(ask(&[], &query(9, false, &["Parent:open0"])), (Vec::new(), 0));
     // Children come with the parent their state is told by.
     assert_eq!(ask(&[], &query(9, false, &["parent:open0"])), (owned(&["kid", "open0"]), 0));
     assert_eq!(ask(&["open0"], &query(9, false, &["parent:open0"])), (owned(&["kid"]), 0));
@@ -73,7 +76,26 @@ fn a_filter_keeps_the_urgent_first_and_a_parents_children() {
     store.write("kid", 50, &json!({"title": "other", "options": {"parent": "news"}}));
     store.write("done-kid", 40, &json!({"title": "other", "settledSeq": -1, "options": {"parent": "news"}}));
     assert_eq!(store.window(&mut index, &[], &query(1, false, &["match"])), (["news", "kid"].map(str::to_owned).to_vec(), 1));
-    assert_eq!(store.window(&mut index, &[], &query(1, false, &[])), (vec!["idle".to_owned()], 1));
+    assert_eq!(store.window(&mut index, &[], &query(1, false, &[])), (vec!["news".to_owned()], 1));
+}
+
+#[test]
+fn a_child_comes_with_a_loaded_parent_and_a_match_left_out_stays_out() {
+    let (store, mut index) = (Store::new(), Index::default());
+    let kid = json!({"options": {"parent": "top"}});
+    store.write("other", 100, &json!({}));
+    for (id, at) in [("old", 1), ("mid", 2), ("new", 3)] { store.write(id, at, &kid); }
+    // "top" is loaded: only its row here is missing.
+    assert_eq!(store.window(&mut index, &["top"], &query(1, false, &["other"])).0, ["other", "new", "mid", "old"]);
+    assert_eq!(store.window(&mut index, &["top"], &query(1, false, &["parent:top"])), (vec!["new".to_owned()], 2));
+    // A loaded child's state is told by its parent.
+    store.write("top", 4, &json!({}));
+    assert_eq!(store.window(&mut index, &["new"], &query(1, false, &["other"])).0, ["other", "top"]);
+    // Settled, all in one state: the newest whatever it last said.
+    store.write("news", 5, &json!({"seenSeq": 1, "settledSeq": -1}));
+    store.replace("news", "status.json", &json!({"harness": "codex", "state": "idle", "doneSeq": 3}));
+    store.write("late", 6, &json!({"settledSeq": -1}));
+    assert_eq!(store.window(&mut index, &[], &query(1, true, &["title"])), (vec!["late".to_owned()], 1));
 }
 
 #[test]

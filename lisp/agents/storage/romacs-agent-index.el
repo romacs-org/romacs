@@ -63,8 +63,8 @@ LOADED unloaded since that KEEP holds for, newest first when any is."
 (defun romacs-agent-index-window (limit &optional settled words names)
   "The unloaded rows a list shows: those that need attention with their
 ancestors, and the first LIMIT roots, SETTLED or not, matching every one
-of WORDS, the newest or with WORDS the most urgent, with the rows these
-are drawn by.  Return (:rows ROWS :more N :total N :claimed ROWS),
+of WORDS, the most urgent and then the newest, with the rows these are
+drawn by.  Return (:rows ROWS :more N :total N :claimed ROWS),
 CLAIMED the rows of the harness conversations NAMES, ids and transcript
 paths.  A worker reads them from its index: the caller waits parked, and
 no session file is opened on this thread."

@@ -119,7 +119,7 @@ quit is asked for again."
         (with-current-buffer board (setq romacs-agent-board--history-stale t))))))
 
 (defun romacs-agent-board--store-rows (source view target)
-  "Read SOURCE's newest TARGET unloaded roots of VIEW from the store now."
+  "Read SOURCE's first TARGET unloaded roots of VIEW from the store now."
   (when (and (car view) romacs-agent-board--history-stale)
     (romacs-agent-board--list-history))
   (let ((found (romacs-agent-index-window target (car view) (cdr view)
@@ -146,11 +146,21 @@ quit is asked for again."
                        (equal (romacs-agent-board--read-view read) view)))
                 (list romacs-agent-board--unloaded romacs-agent-board--other-view))))
 
-(defun romacs-agent-board--forget-other-view ()
-  "Hold the read of the view shown alone: a settlement moved a thread
-between the views, and the other's read has it where it was."
-  (setq romacs-agent-board--unloaded (or (romacs-agent-board--read-shown romacs-agent-board-source)
-                                         romacs-agent-board--unloaded)
+(defun romacs-agent-board--without-row (read id)
+  "READ, or nil, without unloaded session ID's row."
+  (if (not (and read (assoc id (romacs-agent-board--read-rows read)))) read
+    (let ((read (copy-romacs-agent-board--read read)))
+      (setf (romacs-agent-board--read-rows read)
+            (cl-remove id (romacs-agent-board--read-rows read) :key #'car :test #'equal))
+      read)))
+
+(defun romacs-agent-board--forget-other-view (id)
+  "Hold the read of the view shown alone, without session ID's row: its
+settlement moved it between the views, and both reads have it where it was."
+  (setq romacs-agent-board--unloaded
+        (romacs-agent-board--without-row (or (romacs-agent-board--read-shown romacs-agent-board-source)
+                                             romacs-agent-board--unloaded)
+                                         id)
         romacs-agent-board--other-view nil))
 
 (defun romacs-agent-board--store-wanted (&optional outdated)
@@ -165,7 +175,7 @@ read under way may have missed the change, and is read again."
   (setq romacs-agent-board--store-timer nil))
 
 (defun romacs-agent-board--covers-p (read source view target)
-  "Whether READ holds SOURCE's newest TARGET unloaded roots of VIEW."
+  "Whether READ holds SOURCE's first TARGET unloaded roots of VIEW."
   (and read
        (eq (romacs-agent-board--read-source read) source)
        (equal (romacs-agent-board--read-view read) view)
@@ -173,7 +183,7 @@ read under way may have missed the change, and is read again."
          (or (<= target limit) (and (> limit 0) (zerop (romacs-agent-board--read-more read)))))))
 
 (defun romacs-agent-board--window-read (source target)
-  "The store read the view shown draws SOURCE's newest TARGET unloaded
+  "The store read the view shown draws SOURCE's first TARGET unloaded
 roots from.  After paint, the last one while it covers them.  When it
 does not, the view's own earlier read, or what the last one holds of it,
 is drawn meanwhile, and the store read next."
@@ -204,10 +214,10 @@ is drawn meanwhile, and the store read next."
   "Read unloaded session ID's row afresh into the last store read: one
 session's files, never the history, after a user acted on it unloaded.
 The window is read again after paint, refilling what settling emptied."
-  (romacs-agent-board--forget-other-view)
+  (romacs-agent-board--forget-other-view id)
   (when-let* ((kept romacs-agent-board--unloaded) ((> (romacs-agent-board--read-limit kept) 0)))
     (let ((row (romacs-agent-index-one id))
-          (rest (cl-remove id (romacs-agent-board--read-rows kept) :key #'car :test #'equal))
+          (rest (romacs-agent-board--read-rows kept))
           (read (copy-romacs-agent-board--read kept)))
       (when (and row (null (romacs-agent-store-row-parent row)))
         (setq rest (romacs-agent-index--sort-desc (cons row rest))))
@@ -269,7 +279,7 @@ outdated, reads again after it, so new sessions are still found."
 Return `kept', `outdated' when a newer read was kept meanwhile or another
 view is shown, or nil when there was no window to read."
   (romacs-agent-know-sessions)
-  (when (buffer-live-p buffer)
+  (when (romacs-agent-board--store-buffer-p buffer)
     (with-current-buffer buffer
       (let ((source romacs-agent-board-source) (view (romacs-agent-board--asked))
             (epoch romacs-agent-board--store-epoch) (target (romacs-agent-board--target)))

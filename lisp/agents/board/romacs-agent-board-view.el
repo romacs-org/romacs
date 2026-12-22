@@ -684,7 +684,9 @@ newest thread selected, not the one that stood first meanwhile."
         ;; Settled has no banner: its first row is the first line.
         (set-window-point window (point-min))
         (set-window-start window (point-min) t))
-      (goto-char (point-min))
+      ;; Another window's place is not the selected one's.
+      (when (or (memq (selected-window) at-top) (not (eq (window-buffer) (current-buffer))))
+        (goto-char (point-min)))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)

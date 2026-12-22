@@ -304,7 +304,7 @@ impl Leaf<'_> {
         gated()?;
         let root = self.file_name_path(root)?;
         let exclude = self.agent_rows_exclude(exclude)?;
-        let words = self.list_elements(words)?.into_iter().map(|word| self.string_text(word)).collect::<Result<_>>()?;
+        let words = self.list_elements(words)?.into_iter().map(|word| Ok(rows::Term::from(self.string_text(word)?.as_str()))).collect::<Result<_>>()?;
         let names = self.agent_rows_exclude(names)?;
         let query = rows::Query { limit: usize::try_from(limit.max(0)).unwrap_or(0), settled, words, names };
         self.agent_rows_scan(&[], move |stop| Scanned::Window(rows::read_window(&root, &exclude, &query, stop)))

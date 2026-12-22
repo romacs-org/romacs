@@ -35,8 +35,7 @@ A settlement of a SESSION not loaded reads its row alone again."
     (with-current-buffer buffer
       (if (not (eq type 'settled))
           (setq romacs-agent-board--listing nil)
-        ;; The other view's last read has it where it was.
-        (romacs-agent-board--forget-other-view)
+        (romacs-agent-board--forget-other-view (romacs-agent-id session))
         (unless (romacs-agent-loaded (romacs-agent-id session))
           (romacs-agent-board--reread-row (romacs-agent-id session))
           (setq romacs-agent-board--listing nil))))))

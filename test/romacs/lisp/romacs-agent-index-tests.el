@@ -26,95 +26,8 @@
 (require 'romacs-agent-service)
 (require 'romacs-agent-tools)
 (require 'romacs-mcp)
+(require 'romacs-agent-test-index)
 (require 'romacs-test-socket)
-
-(defmacro romacs-agent-index-tests--with-no-sqlite (&rest body)
-  "Run BODY in an isolated state root where any SQLite call fails the test."
-  (declare (indent 0))
-  `(let* ((root (file-name-as-directory (make-temp-file "romacs-index-" t)))
-          (run (romacs-test-socket-directory "idxns"))
-          (romacs-agent--sessions (make-hash-table :test #'equal))
-          (romacs-agent--children (make-hash-table :test #'equal))
-          (romacs-agent--summaries (make-hash-table :test #'equal))
-          (romacs-agent--requests (make-hash-table :test #'equal))
-          (romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
-          (romacs-agent-watch--watches (make-hash-table :test #'equal))
-          (romacs-agent-history--listing nil)
-          (romacs-agent-board-source romacs-agent-log-local)
-          (romacs-agent-board-window-limit 64)
-          (romacs-agent-event-functions nil))
-     (cl-letf (((symbol-function 'romacs-agent--state-root) (lambda () root))
-               ((symbol-function 'romacs-agent--runtime-root) (lambda () run))
-               ((symbol-function 'sqlite-open)
-                (lambda (&rest _) (ert-fail "Unexpected sqlite-open on disk rows path")))
-               ((symbol-function 'sqlite-select)
-                (lambda (&rest _) (ert-fail "Unexpected sqlite-select on disk rows path"))))
-       (unwind-protect (progn ,@body)
-         (delete-directory root t)
-         (delete-directory run t)))))
-
-(defun romacs-agent-index-tests--id (n)
-  "Deterministic UUID for fixture index N."
-  (format "%08x-1111-4111-8111-%012x" n n))
-
-(cl-defun romacs-agent-index-tests--seed
-    (root n harness state &key id (at 1700000000) stamp project title parent request
-          status status-harness ring host-run notes-only marker journal failed
-          (seen 6) (done 6) settled (input 5) numbered)
-  "Seed session N (or ID) in ROOT on disk only (no SQLite)."
-  (let* ((id (or id (romacs-agent-index-tests--id n)))
-         (dir (expand-file-name id root))
-         (cwd (concat "/work/" (or project "same")))
-         (home (expand-file-name (symbol-name harness) root))
-         (title (or title (format "Session %s" n)))
-         (opts (make-hash-table :test #'equal))
-         (path (expand-file-name "manifest.json" dir))
-         (session (romacs-agent--make :id id :dir dir :title title :harness harness
-                                      :provider (symbol-name harness)
-                                      :config-dir home :cwd cwd :state state
-                                      :options (append (and parent (list :parent parent))
-                                                       (and request (list :request request)))
-                                      :input-seq input :seen-seq seen :done-seq done
-                                      :settled-seq settled :last-time (float at)
-                                      :failed failed)))
-    (make-directory dir t)
-    (when parent (puthash "parent" parent opts))
-    (when request (puthash "request" request opts))
-    (romacs-agent--write-json
-     path (romacs-mcp--object "id" id "harness" (symbol-name harness) "provider" (symbol-name harness)
-                              "configDir" home "cwd" cwd "title" title "created" (float (- at 10))
-                              "seenSeq" (or seen :null) "settledSeq" (or settled :null)
-                              "argv" [] "options" opts))
-    (set-file-times path (seconds-to-time (or stamp at)))
-    (when status
-      (let ((file (expand-file-name "status.json" dir))
-            (run (or host-run (format "fixture-host-%s" (or n id)))))
-        (unless notes-only
-          (romacs-agent--write-json (expand-file-name "host.json" dir)
-                                    (romacs-mcp--object "ring" (if (or ring (eq harness 'claude)) t :false)
-                                                        "hostRun" run)))
-        (when notes-only
-          (romacs-agent--write-json (expand-file-name "host.json" dir)
-                                    (romacs-mcp--object "notesOnly" t)))
-        (romacs-agent--write-json file (romacs-mcp--object
-                                        "harness" (symbol-name (or status-harness harness))
-                                        "hostRun" run
-                                        "state" status "seq" (or numbered (max input done))
-                                        "turnSeq" input "doneSeq" done
-                                        "attention" (if (equal status "ask") 1 0)
-                                        "failed" (if failed "fixture failure" :null)
-                                        "updated" (float at)))
-        (set-file-times file (seconds-to-time (or stamp at)))))
-    (when journal
-      (let ((file (expand-file-name "journal.jsonl" dir)))
-        (write-region (format "{\"seq\":1,\"t\":%s,\"note\":{\"type\":\"run\",\"harness\":\"%s\"}}\n"
-                              at harness)
-                      nil file nil 'silent)
-        (set-file-times file (seconds-to-time at))))
-    (pcase marker
-      ((or 'stopped 'reaped) (romacs-agent--set-stopped session (if (eq marker 'reaped) 'reaped t)))
-      ('cancelled (with-temp-file (expand-file-name "cancelled" dir))))
-    session))
 
 (defun romacs-agent-index-tests--socket (session)
   "Create a live host socket server for SESSION."
@@ -147,8 +60,8 @@
 
 (ert-deftest romacs-agent-index-codex-host-row-without-sqlite ()
   "A real non-ring Codex `romacs-agent-host' drives status.json and board rows with 0 SQLite."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((s (romacs-agent-index-tests--seed root 501 'codex 'idle :project "codex-live" :title "Codex live"))
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((s (romacs-agent-test-index-seed root 501 'codex 'idle :project "codex-live" :title "Codex live"))
            (id (romacs-agent-id s))
            (dir (romacs-agent-dir s))
            (socket (romacs-agent--host-socket id))
@@ -202,8 +115,8 @@
 
 (ert-deftest romacs-agent-index-agy-host-row-without-sqlite ()
   "A real non-ring agy `romacs-agent-host' drives status.json and board rows with 0 SQLite."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((s (romacs-agent-index-tests--seed root 502 'agy 'idle :project "agy-live" :title "Agy live"))
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((s (romacs-agent-test-index-seed root 502 'agy 'idle :project "agy-live" :title "Agy live"))
            (id (romacs-agent-id s))
            (dir (romacs-agent-dir s))
            (socket (romacs-agent--host-socket id))
@@ -255,14 +168,14 @@
 
 (ert-deftest romacs-agent-index-reads-ring-sessions-without-sqlite ()
   "Validated status sessions (including markers and settled) read with 0 SQLite."
-  (romacs-agent-index-tests--with-no-sqlite
-    (romacs-agent-index-tests--seed root 1 'claude 'waiting-approval :id "s-ask" :title "Ring ask"
+  (romacs-agent-test-index-with-no-sqlite
+    (romacs-agent-test-index-seed root 1 'claude 'waiting-approval :id "s-ask" :title "Ring ask"
                                     :at 1700000100.5 :status "ask" :input 3 :done 4 :failed t)
-    (romacs-agent-index-tests--seed root 2 'claude 'idle :id "s-settled" :at 1700000030 :settled -1
+    (romacs-agent-test-index-seed root 2 'claude 'idle :id "s-settled" :at 1700000030 :settled -1
                                     :status "idle" :done 2)
-    (romacs-agent-index-tests--seed root 3 'claude 'ended :id "s-reaped" :at 1700000020 :marker 'reaped
+    (romacs-agent-test-index-seed root 3 'claude 'ended :id "s-reaped" :at 1700000020 :marker 'reaped
                                     :status "exited" :done 2)
-    (romacs-agent-index-tests--seed root 4 'claude 'running :id "s-stopped" :at 1700000010 :marker 'stopped
+    (romacs-agent-test-index-seed root 4 'claude 'running :id "s-stopped" :at 1700000010 :marker 'stopped
                                     :status "running" :done 2)
     (let ((ask (romacs-agent-get "s-ask" t))
           (settled (romacs-agent-get "s-settled" t))
@@ -279,14 +192,14 @@
 
 (ert-deftest romacs-agent-index-legacy-derived-and-notes-only-fallback-without-sqlite ()
   "Pre-ring dirs, notesOnly hosts, and mismatched harnesses derive cleanly with 0 SQLite."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let ((unstarted (romacs-agent-index-tests--seed root 10 'claude 'unstarted :seen nil))
-          (journal (romacs-agent-index-tests--seed root 11 'codex 'idle :journal t :at 1700000050))
-          (stopped (romacs-agent-index-tests--seed root 12 'agy 'ended :journal t :marker 'stopped))
-          (reaped (romacs-agent-index-tests--seed root 13 'agy 'idle :journal t :marker 'reaped))
-          (cancelled (romacs-agent-index-tests--seed root 14 'claude 'ended :journal t :marker 'cancelled))
-          (notes (romacs-agent-index-tests--seed root 15 'claude 'idle :status "ask" :notes-only t :journal t))
-          (switched (romacs-agent-index-tests--seed root 16 'codex 'idle :status "ask" :status-harness 'claude :journal t)))
+  (romacs-agent-test-index-with-no-sqlite
+    (let ((unstarted (romacs-agent-test-index-seed root 10 'claude 'unstarted :seen nil))
+          (journal (romacs-agent-test-index-seed root 11 'codex 'idle :journal t :at 1700000050))
+          (stopped (romacs-agent-test-index-seed root 12 'agy 'ended :journal t :marker 'stopped))
+          (reaped (romacs-agent-test-index-seed root 13 'agy 'idle :journal t :marker 'reaped))
+          (cancelled (romacs-agent-test-index-seed root 14 'claude 'ended :journal t :marker 'cancelled))
+          (notes (romacs-agent-test-index-seed root 15 'claude 'idle :status "ask" :notes-only t :journal t))
+          (switched (romacs-agent-test-index-seed root 16 'codex 'idle :status "ask" :status-harness 'claude :journal t)))
       (should (eq (romacs-agent-state (romacs-agent-index-session (romacs-agent-id unstarted))) 'unstarted))
       (let ((j (romacs-agent-index-session (romacs-agent-id journal))))
         (should (eq (romacs-agent-state j) 'idle))
@@ -300,9 +213,9 @@
 
 (ert-deftest romacs-agent-index-board-window-and-auto-grow-without-sqlite ()
   "Initial board paint stays bounded with no `more-sessions' row and auto-grows near end."
-  (romacs-agent-index-tests--with-no-sqlite
+  (romacs-agent-test-index-with-no-sqlite
     (dotimes (i 20)
-      (romacs-agent-index-tests--seed
+      (romacs-agent-test-index-seed
        root i (pcase (mod i 3) (0 'claude) (1 'codex) (_ 'agy)) 'idle
        :project (format "proj-%02d" i)
        :title (if (= i 1) "needle-oldest-active" (format "Session %02d" i))
@@ -327,13 +240,13 @@
           (should (= 8 (length (romacs-list-shown-rows))))
           (setq romacs-agent-board--words '("needle-oldest-active"))
           (romacs-agent-board--redraw)
-          (should (romacs-list--find (romacs-agent-index-tests--id 1))))))))
+          (should (romacs-list--find (romacs-agent-test-index-id 1))))))))
 
 (ert-deftest romacs-agent-index-request-retries-with-loaded-and-parked-sessions ()
-  (romacs-agent-index-tests--with-no-sqlite
+  (romacs-agent-test-index-with-no-sqlite
     (let* ((root (romacs-agent--state-root))
-           (older (romacs-agent-index-tests--seed root 1 'codex 'idle :parent "p" :request "r"))
-           (newer (romacs-agent-index-tests--seed root 2 'codex 'idle :parent "p" :request "r"))
+           (older (romacs-agent-test-index-seed root 1 'codex 'idle :parent "p" :request "r"))
+           (newer (romacs-agent-test-index-seed root 2 'codex 'idle :parent "p" :request "r"))
            (id (romacs-agent-id newer)))
       (should (equal (romacs-agent-index-requested "p" "r") id))
       (puthash id newer romacs-agent--sessions)
@@ -348,11 +261,11 @@
 
 (ert-deftest romacs-agent-index-ids-since-requested-quiet-and-settle ()
   "Statx ids/prefix/since, requested lookup, quiet-p, and settle work with 0 SQLite."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((s1 (romacs-agent-index-tests--seed
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((s1 (romacs-agent-test-index-seed
                 root 1 'claude 'idle :id "aa000001-0000-4000-8000-000000000001"
                 :at 1700000010 :status "idle" :done 7 :numbered 7))
-           (s2 (romacs-agent-index-tests--seed
+           (s2 (romacs-agent-test-index-seed
                 root 2 'codex 'idle :id "bb000002-0000-4000-8000-000000000002"
                 :parent "aa000001-0000-4000-8000-000000000001" :request "req-77"
                 :at 1700000020 :status "idle" :done 3 :numbered 3))
@@ -372,8 +285,8 @@
 
 (ert-deftest romacs-agent-index-request-id-survives-loading ()
   (pcase-dolist (`(,current ,legacy) '(("client" nil) ("client" "old") (:null "old") (17 "old")))
-    (romacs-agent-index-tests--with-no-sqlite
-      (let* ((session (romacs-agent-index-tests--seed (romacs-agent--state-root) 1 'claude 'idle
+    (romacs-agent-test-index-with-no-sqlite
+      (let* ((session (romacs-agent-test-index-seed (romacs-agent--state-root) 1 'claude 'idle
                                                      :parent "lead" :request current))
              (id (romacs-agent-id session))
              (options (romacs-agent--options-object (romacs-agent-options session))))
@@ -392,9 +305,9 @@
 
 (ert-deftest romacs-agent-index-order-follows-activity-after-rename ()
   "Renaming an older thread does not reorder it ahead of newer activity."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((old (romacs-agent-index-tests--seed root 20 'codex 'idle :status "idle" :at 1700000001 :project "old"))
-           (_new (romacs-agent-index-tests--seed root 21 'agy 'idle :status "idle" :at 1700001000 :project "new")))
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((old (romacs-agent-test-index-seed root 20 'codex 'idle :status "idle" :at 1700000001 :project "old"))
+           (_new (romacs-agent-test-index-seed root 21 'agy 'idle :status "idle" :at 1700001000 :project "new")))
       (puthash (romacs-agent-id old) old romacs-agent--sessions)
       (romacs-agent-rename (romacs-agent-id old) "Renamed without new work")
       (remhash (romacs-agent-id old) romacs-agent--sessions)
@@ -407,17 +320,17 @@
 
 (ert-deftest romacs-agent-index-window-keeps-waiting-child-and-older-waiting-root ()
   "Attention-first window returns waiting children and older waiting roots; default board stays root-only."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((parent (romacs-agent-index-tests--seed root 30 'claude 'idle :settled -1 :status "idle" :project "waiting"))
-           (child (romacs-agent-index-tests--seed root 31 'codex 'waiting-approval :status "ask" :project "waiting"
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((parent (romacs-agent-test-index-seed root 30 'claude 'idle :settled -1 :status "idle" :project "waiting"))
+           (child (romacs-agent-test-index-seed root 31 'codex 'waiting-approval :status "ask" :project "waiting"
                                                   :parent (romacs-agent-id parent)))
-           (ask (romacs-agent-index-tests--seed root 32 'agy 'waiting-approval :status "ask" :project "needs-approval"
+           (ask (romacs-agent-test-index-seed root 32 'agy 'waiting-approval :status "ask" :project "needs-approval"
                                                 :at 1699999000))
            (procs (list (romacs-agent-index-tests--socket child) (romacs-agent-index-tests--socket ask))))
       (unwind-protect
           (progn
             (dotimes (i 65)
-              (romacs-agent-index-tests--seed root (+ i 100) 'claude 'idle :status "idle"
+              (romacs-agent-test-index-seed root (+ i 100) 'claude 'idle :status "idle"
                                               :project "recent" :at (+ 1700000100 i)))
             (let ((windowed (romacs-agent-summary nil romacs-agent-log-local
                                                   (cons 'rows (plist-get (romacs-agent-index-window 64) :rows)))))
@@ -437,8 +350,8 @@
 
 (ert-deftest romacs-agent-index-watcher-and-archive-gate ()
   "Polling detects external stop markers; ordinary board skips archive and SQLite."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((s (romacs-agent-index-tests--seed root 33 'claude 'idle :status "idle"))
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((s (romacs-agent-test-index-seed root 33 'claude 'idle :status "idle"))
            (id (romacs-agent-id s))
            (romacs-agent-service--list (romacs-agent-service--list-make))
            (romacs-agent-service--dirty nil) (romacs-agent-service--peers nil)
@@ -463,7 +376,7 @@
             (cancel-timer romacs-agent-service--refresh-timer)))))
     (let ((romacs-agent-history--listing
            (list (list :path (expand-file-name "ext.jsonl" root) :harness 'claude :config-dir root
-                       :id (romacs-agent-index-tests--id 99) :title "External" :cwd "/work/ext" :mtime 1700000000))))
+                       :id (romacs-agent-test-index-id 99) :title "External" :cwd "/work/ext" :mtime 1700000000))))
       (with-temp-buffer
         (romacs-agent-board-mode)
         (romacs-agent-board--redraw t)
@@ -471,10 +384,10 @@
 
 (ert-deftest romacs-agent-index-window-fills-past-settled-slice ()
   "Window fill filters settled roots in one Rust scan and preserves display-time order."
-  (romacs-agent-index-tests--with-no-sqlite
-    (romacs-agent-index-tests--seed root 700 'claude 'idle :status "idle" :at 1700000000 :project "older-unsettled")
+  (romacs-agent-test-index-with-no-sqlite
+    (romacs-agent-test-index-seed root 700 'claude 'idle :status "idle" :at 1700000000 :project "older-unsettled")
     (dotimes (i 193)
-      (romacs-agent-index-tests--seed root (+ i 701) 'claude 'idle :status "idle" :settled -1
+      (romacs-agent-test-index-seed root (+ i 701) 'claude 'idle :status "idle" :settled -1
                                       :at (+ 1700000010 i) :project (format "settled-%03d" i)))
     (let ((scans 0))
       (cl-letf* ((orig (symbol-function 'romacs--agent-rows-window))
@@ -491,11 +404,11 @@
 
 (ert-deftest romacs-agent-index-pre-ring-display-time-and-host-watermark ()
   "Pre-ring window sorts by displayed time (created vs journal), and host.json advances watermark."
-  (romacs-agent-index-tests--with-no-sqlite
-    (let* ((active (romacs-agent-index-tests--seed root 900 'codex 'idle :at 1700000900 :journal t))
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((active (romacs-agent-test-index-seed root 900 'codex 'idle :at 1700000900 :journal t))
            (active-id (romacs-agent-id active)))
       (dotimes (i 64)
-        (let ((old (romacs-agent-index-tests--seed root i 'codex 'unstarted :at (+ 1700000000 i) :seen nil)))
+        (let ((old (romacs-agent-test-index-seed root i 'codex 'unstarted :at (+ 1700000000 i) :seen nil)))
           (set-file-times (expand-file-name "manifest.json" (romacs-agent-dir old))
                           (seconds-to-time (+ 1710000000 i)))))
       (let ((rows (plist-get (romacs-agent-index-window 64) :rows)))
@@ -534,9 +447,9 @@
       (should (equal (reverse scans) '((("b") 3 t ("Word") ("n")) (("a") 3 t ("Word") ("n"))))))))
 
 (ert-deftest romacs-agent-index-a-stop-marker-is-replaced-whole ()
-  (romacs-agent-index-tests--with-no-sqlite
+  (romacs-agent-test-index-with-no-sqlite
     (let* ((create-lockfiles nil)
-           (session (romacs-agent-index-tests--seed root 5 'claude 'idle :status "idle" :at 1700000000))
+           (session (romacs-agent-test-index-seed root 5 'claude 'idle :status "idle" :at 1700000000))
            (dir (romacs-agent-dir session)))
       (romacs-agent--set-stopped session 'reaped)
       (should (eq (romacs-agent--stopped-state dir) 'idle))
@@ -547,9 +460,9 @@
       (should (> (float-time (file-attribute-modification-time (file-attributes dir))) 1700000000)))))
 
 (ert-deftest romacs-agent-index-filter-tells-children-and-greek-as-the-full-read ()
-  (romacs-agent-index-tests--with-no-sqlite
-    (let ((parent (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :at 1700000000 :title "ΝΈΟΣ ΚΌΣΜΟΣ")))
-      (romacs-agent-index-tests--seed root 2 'claude 'idle :status "idle" :at 1700000100 :done 2
+  (romacs-agent-test-index-with-no-sqlite
+    (let ((parent (romacs-agent-test-index-seed root 1 'claude 'idle :status "idle" :at 1700000000 :title "ΝΈΟΣ ΚΌΣΜΟΣ")))
+      (romacs-agent-test-index-seed root 2 'claude 'idle :status "idle" :at 1700000100 :done 2
                                       :parent (romacs-agent-id parent) :title "Child")
       (dolist (words (list '("κόσμος") (list (concat "parent:" (romacs-agent-id parent)))))
         (let ((draw (lambda (window)
@@ -674,7 +587,7 @@
 
 (ert-deftest romacs-agent-index-status-matches-lisp-fold-parity ()
   "Table-driven parity: real `romacs-agent-host' status matches Lisp fold across harnesses."
-  (romacs-agent-index-tests--with-no-sqlite
+  (romacs-agent-test-index-with-no-sqlite
     (let ((script (expand-file-name "parity-child.py" root))
           (program (or (romacs-agent--program "romacs-agent-host")
                        (ert-fail "romacs-agent-host binary not found on PATH")))
@@ -691,7 +604,7 @@
       (romacs-agent-index-tests--write-parity-script script)
       (cl-loop for (name harness mode plan) in cases
                for idx from 800
-               do (let* ((s (romacs-agent-index-tests--seed root idx harness 'idle :seen 0))
+               do (let* ((s (romacs-agent-test-index-seed root idx harness 'idle :seen 0))
                          (id (romacs-agent-id s))
                          (dir (romacs-agent-dir s))
                          (sock (romacs-agent--host-socket id))
@@ -783,7 +696,7 @@
 
 (ert-deftest romacs-agent-index-dead-host-resolves-ended-for-all-harnesses ()
   "SIGKILL on a live supervisor resolves busy rows to `ended' across all harnesses despite stale sockets."
-  (romacs-agent-index-tests--with-no-sqlite
+  (romacs-agent-test-index-with-no-sqlite
     (let ((script (expand-file-name "dead-child.py" root))
           (program (or (romacs-agent--program "romacs-agent-host")
                        (ert-fail "romacs-agent-host binary not found on PATH"))))
@@ -791,7 +704,7 @@
       (cl-loop for (harness mode extras) in `((codex "hold" nil) (agy "hold" nil)
                                               (claude "claude-ring" ("--ring" "--log" ,(expand-file-name "d.jsonl" root))))
                for idx from 850
-               do (let* ((s (romacs-agent-index-tests--seed root idx harness 'idle :seen 0))
+               do (let* ((s (romacs-agent-test-index-seed root idx harness 'idle :seen 0))
                          (id (romacs-agent-id s))
                          (dir (romacs-agent-dir s))
                          (sock (romacs-agent--host-socket id))

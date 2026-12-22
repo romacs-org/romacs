@@ -28,7 +28,7 @@ pub type Stamp = (i64, i64);
 mod changes;
 mod window;
 pub use changes::rows_since;
-pub use window::{Query, Window, read_window};
+pub use window::{Query, Term, Window, read_window};
 
 /// A change cursor. At the floor, keys distinguish same-tick renames
 /// and appends. Keys above it also encode the exact time, for writes

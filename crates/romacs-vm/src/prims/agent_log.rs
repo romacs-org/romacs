@@ -55,9 +55,10 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
 
 // (romacs--agent-rows-window ROOT EXCLUDE LIMIT SETTLED WORDS NAMES): the
 // rows a list of the sessions under ROOT shows, but those EXCLUDE names:
-// those that need attention with their ancestors, and the newest LIMIT
-// roots, SETTLED or not, whose lower-case text holds every one of WORDS
-// (`parent:ID' there lists ID's children instead).  Return (:rows ROWS
+// those that need attention with their ancestors, and the first LIMIT
+// roots, SETTLED or not, the most urgent and then the newest, whose
+// lower-case text holds every one of WORDS (`parent:ID' there lists ID's
+// children instead).  Return (:rows ROWS
 // :more N :total TOTAL :claimed ROWS), N the matches left out and the
 // claimed rows those of a harness conversation id or transcript path in
 // NAMES.  A worker answers from its index, reading only sessions changed
