@@ -37,7 +37,7 @@
   "Run BODY with no toast shown and messages shown as toasts at once."
   (declare (indent 0))
   `(let ((romacs-layer--toasts nil) (romacs-layer--toast-lasting nil)
-         (romacs-layer-toast-max 1) (romacs-gui-pending nil))
+         (romacs-layer--question nil) (romacs-layer-toast-max 1) (romacs-gui-pending nil))
      ;; Batch has no window system for make-frame to dispatch to.
      (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
                ((symbol-function 'romacs-gui-echo) #'romacs-complete--message))
@@ -68,23 +68,42 @@
       (romacs-complete--message "More news")
       (should (equal (romacs-gui-confirm-tests--shown) (list "More news" question)))
       (romacs-gui-confirm-tests--time-up)
-      (should (equal (romacs-gui-confirm-tests--shown) (list question))))
-    ;; The answer's command clears the echo area.
-    (romacs-complete--message nil)
-    (should-not (romacs-gui-confirm-tests--shown))
-    (romacs-gui-answer-no)
-    (should (equal (romacs-gui-confirm-tests--shown) '("Cancelled")))
-    (romacs-gui-confirm-tests--time-up)
-    (should-not (romacs-gui-confirm-tests--shown))))
+      (should (equal (romacs-gui-confirm-tests--shown) (list question)))
+      ;; Another program's clearing takes only the news.
+      (romacs-complete--message "News")
+      (romacs-complete--message nil)
+      (should (equal (romacs-gui-confirm-tests--shown) (list question)))
+      (should romacs-gui-pending)
+      (romacs-gui-answer-no)
+      (should (equal (romacs-gui-confirm-tests--shown) '("Cancelled")))
+      ;; Once answered its text is a message like any other.
+      (romacs-complete--message question)
+      (romacs-gui-confirm-tests--time-up)
+      (should-not (romacs-gui-confirm-tests--shown)))))
 
 (ert-deftest romacs-gui-confirm-asks-one-question-at-a-time ()
   (romacs-gui-confirm-tests--with-toasts
-    (romacs-gui-confirm 'save)
-    (romacs-gui-confirm 'quit)
-    (let ((shown (romacs-gui-confirm-tests--shown)))
-      (should (string-match-p "discard unsaved changes" (car shown)))
-      (should-not (seq-some (lambda (text) (string-match-p "overwrite" text)) shown)))
-    (romacs-gui-answer-no)))
+    (let ((romacs-layer-toast-max 3))
+      (romacs-gui-confirm 'save)
+      (dolist (action '(quit quit))
+        (romacs-gui-confirm action)
+        (let ((shown (romacs-gui-confirm-tests--shown)))
+          (should (string-match-p "discard unsaved changes" (car shown)))
+          (should (= 1 (seq-count (lambda (text) (string-match-p "C-g" text)) shown)))))
+      (romacs-gui-answer-no)
+      (should-not (seq-some (lambda (text) (string-match-p "C-g" text)) (romacs-gui-confirm-tests--shown))))))
+
+(ert-deftest romacs-gui-confirm-question-keeps-its-place-over-news ()
+  ;; In a pane with room for one toast, the news waits, not the question.
+  (romacs-gui-confirm-tests--with-toasts
+    (cl-letf* ((height (+ 12 (* 2 romacs-layer--toast-padding) (* 2 (frame-char-height)) 1))
+               ((symbol-function 'romacs-layer--toast-area) (lambda () (list 0 0 400 height 40))))
+      (romacs-gui-confirm 'quit)
+      (let ((question (caar romacs-layer--toasts)))
+        (romacs-complete--message "News\nof two rows")
+        (should (frame-visible-p (romacs-layer--frame question)))
+        (should-not (frame-visible-p (romacs-layer--frame (caar romacs-layer--toasts)))))
+      (romacs-gui-answer-no))))
 
 (provide 'romacs-gui-confirm-tests)
 ;;; romacs-gui-confirm-tests.el ends here
