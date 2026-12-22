@@ -661,12 +661,23 @@ fn start_input(config: &Config, store: Store, seq: u64, mut stdin: Option<ChildS
 
 fn accept_clients(listener: UnixListener, accepting: Arc<Mutex<Shared>>, harness: bool) {
     std::thread::spawn(move || {
-        for stream in listener.incoming().map_while(Result::ok) {
+        for stream in accepted(listener.incoming()) {
             let shared = accepting.clone();
             std::thread::spawn(move || serve(&shared, stream, harness));
         }
     });
 }
+
+/// The connections INCOMING gives. An accept that fails (no descriptor
+/// left) is tried again shortly: the listener lives as long as its host.
+fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>) -> impl Iterator<Item = T> {
+    incoming.filter_map(|stream| stream.inspect_err(|error| {
+        let _ = writeln!(std::io::stderr(), "romacs-agent-host: accept: {error}");
+        std::thread::sleep(ACCEPT_RETRY);
+    }).ok())
+}
+
+const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
 
 fn read_output(stdout: std::process::ChildStdout, reading: Arc<Mutex<Shared>>) -> std::sync::mpsc::Receiver<()> {
     let (drained_tx, drained) = std::sync::mpsc::channel();
@@ -1322,6 +1333,15 @@ mod tests {
         let (server, _client) = UnixStream::pair().unwrap();
         assert!(attach(&shared, server, &json!({"attach": {"from": 1, "steal": true}}), true).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_accept_does_not_end_the_listener() {
+        const EMFILE: i32 = 24;
+        let incoming = [Ok(1), Err(std::io::Error::from_raw_os_error(EMFILE)), Ok(2)];
+        let began = std::time::Instant::now();
+        assert_eq!(accepted(incoming.into_iter()).collect::<Vec<_>>(), [1, 2]);
+        assert!(began.elapsed() >= ACCEPT_RETRY, "it waits before it tries again");
     }
 
     #[test]
