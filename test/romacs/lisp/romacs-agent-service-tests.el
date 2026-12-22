@@ -1428,7 +1428,7 @@ connected the way a machine is, and the one the board shows."
   ;; romacs-relay stdio'): what it says on stderr stays out of the stream,
   ;; and its exit ends the connection.
   (let* ((stderr (generate-new-buffer " *rsv-stderr*")) (ended nil)
-         (romacs-agent-client-ended-functions (list (lambda (client) (setq ended client))))
+         (romacs-agent-client-ended-functions (list (lambda (client) (push client ended))))
          (client (romacs-agent-client-connect
                   (list "sh" "-c" (concat "echo 'Warning: Permanently added' >&2; read hello; "
                                           "echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":"
@@ -1436,8 +1436,9 @@ connected the way a machine is, and the one the board shows."
                   stderr)))
     (unwind-protect
         (let ((deadline (+ (float-time) 5)))
-          (while (and (not ended) (< (float-time) deadline)) (accept-process-output nil 0.02))
-          (should (eq ended client))
+          ;; An earlier test's client may end meanwhile.
+          (while (and (not (memq client ended)) (< (float-time) deadline)) (accept-process-output nil 0.02))
+          (should (memq client ended))
           (should (equal (romacs-agent-client-minor client) 1))
           (should (string-search "Warning" (with-current-buffer stderr (buffer-string)))))
       (romacs-agent-client-close client)
