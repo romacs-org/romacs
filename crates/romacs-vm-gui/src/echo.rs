@@ -192,6 +192,7 @@ pub fn text(vm: &mut Vm) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_world::{Boot, editor};
     use super::*;
     use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, WindowEnd};
     use std::{cell::RefCell, collections::VecDeque, rc::Rc};
@@ -320,18 +321,15 @@ mod tests {
     }
 
     fn workspace() -> (Vm, crate::command::Commands, crate::presentation::Presentation) {
-        let mut vm = Vm::new();
+        let mut vm = editor(Boot::LOADUP.frame, "echo");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        crate::eval_last_sexp::install(&mut vm).unwrap();
         (vm, crate::command::Commands::default(), crate::presentation::Presentation::default())
     }
 
-    /// The workspace takes subr.el's `undefined` over keyboard.el's
+    /// The full session takes subr.el's `undefined` over keyboard.el's
     /// stand-in: while a macro is defined, an undefined key signals.
     #[test]
-    fn the_workspace_takes_gnu_undefined() {
+    fn the_session_takes_gnu_undefined() {
         let (mut vm, _, _) = workspace();
         let got = vm.eval_source("(let ((defining-kbd-macro t)) (condition-case nil (progn (undefined) 'messaged) (error 'signalled)))").unwrap();
         assert_eq!(got.display().unwrap(), "signalled");
