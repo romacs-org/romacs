@@ -226,5 +226,18 @@ when KNOWN already holds that exact running invocation and metadata."
         (t (and (equal (plist-get a :file) (plist-get b :file))
                 (equal (plist-get a :section) (plist-get b :section))))))
 
+(defun romacs-agent-watch--while-wanted (task function)
+  "Return what FUNCTION returns, or nil if TASK was stopped meanwhile.
+FUNCTION adds a watch.  Its argument is a function that says whether TASK
+is still to have it: a stop drops it, even if TASK is resumed since."
+  (let* ((id (romacs-agent-id task)) (key (cons id (make-symbol "adding")))
+         (wanted (lambda () (and (gethash key romacs-agent-watch--checking)
+                                 (not (romacs-agent-watch--stopped-p task))))))
+    (puthash key t romacs-agent-watch--checking)
+    (unwind-protect
+        (let ((value (funcall function wanted)))
+          (and (funcall wanted) value))
+      (remhash key romacs-agent-watch--checking))))
+
 (provide 'romacs-agent-watch-state)
 ;;; romacs-agent-watch-state.el ends here
