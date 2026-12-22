@@ -222,7 +222,9 @@ all transcripts."
 (defun romacs-agent-board--show-view (&optional listing-changed)
   "Draw the board's view, just chosen; LISTING-CHANGED is as in
 `romacs-agent-board--redraw'."
-  (unless (romacs-desktop-view-supersede) (romacs-agent-board--redraw listing-changed)))
+  (unless (romacs-desktop-view-supersede)
+    (setq romacs-agent-board--wanted nil)
+    (romacs-agent-board--redraw listing-changed)))
 
 (defun romacs-agent-board-filter ()
   "Show only threads whose title, project, provider, or model match every word.
@@ -280,7 +282,8 @@ A parent:ID term matches threads directly delegated by session ID."
 the store is now; what must be looked for, and the transcripts, are read
 after it."
   (setq romacs-agent-board--window-size nil romacs-agent-board--order nil
-        romacs-agent-board--history-stale t romacs-agent-board--listing nil)
+        romacs-agent-board--history-stale t romacs-agent-board--listing nil
+        romacs-agent-board--wanted nil)
   (romacs-agent-board--compare))
 
 (defun romacs-agent-board--revert (&rest _)
@@ -450,9 +453,7 @@ Another machine's is not: its connection is gone."
         romacs-agent-board--all-history (plist-get how :all-history)
         romacs-agent-board--window-size (plist-get how :window))
   (romacs-agent-board--render (current-buffer))
-  (let ((row (plist-get how :row)))
-    (unless (or (romacs-agent-board--return row) (not (romacs-agent-board--more-to-read-p)))
-      (setq romacs-agent-board--wanted (cons row (plist-get (romacs-list-row) :id)))))
+  (romacs-agent-board--await (plist-get how :row))
   (romacs-desktop-view-settle)
   (romacs-agent-board--catch-up))
 

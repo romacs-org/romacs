@@ -148,20 +148,62 @@ the readings of sessions and transcripts."
         (romacs--run-window-change-functions)
         (should (= listed before))))))
 
-(ert-deftest romacs-agent-board-desktop-settled-returns-to-its-row-not-the-top ()
-  (romacs-agent-board-desktop-tests--with
-    (setq romacs-agent-board--settled t
-          stored (mapcar (lambda (i) (romacs-agent-board-store-tests--row (format "d%d" i) (- 9e8 i) t)) '(0 1 2)))
-    (romacs-agent-board--redraw t)
+(defmacro romacs-agent-board-desktop-tests--with-settled (&rest body)
+  "BODY with BOARD, a Settled board of d0 to d2 restored from d2, unseen."
+  (declare (indent 0) (debug t))
+  `(romacs-agent-board-desktop-tests--with
+     (setq romacs-agent-board--settled t
+           stored (mapcar (lambda (i) (romacs-agent-board-store-tests--row (format "d%d" i) (- 9e8 i) t)) '(0 1 2)))
+     (romacs-agent-board--redraw t)
+     (romacs-agent-board-store-tests--after-paint)
+     (romacs-agent-board-desktop-tests--goto "d2")
+     (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer)))) ,@body)))
+
+;; The store, then the transcripts: each read draws, and its draw moves point.
+(ert-deftest romacs-agent-board-desktop-settled-returns-once-read ()
+  (romacs-agent-board-desktop-tests--with-settled
+    (setq unread t)
+    (romacs-agent-board-desktop-tests--show board)
+    (should-not (equal (plist-get (romacs-list-row) :kind) 'thread))
     (romacs-agent-board-store-tests--after-paint)
-    (romacs-agent-board-desktop-tests--goto "d2")
-    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
-      (setq unread 'stale stored (butlast stored))
+    (should (equal (romacs-agent-board-desktop-tests--at) "d2"))
+    (should-not romacs-agent-board--wanted)))
+
+(ert-deftest romacs-agent-board-desktop-settled-returns-past-a-newer-thread ()
+  (romacs-agent-board-desktop-tests--with-settled
+    (setq unread 'stale stored (butlast stored))
+    (romacs-agent-board-desktop-tests--show board)
+    (should (equal (romacs-agent-board-desktop-tests--at) "d0"))
+    (setq stored `(,(romacs-agent-board-store-tests--row "new" 9.5e8 t) ,@stored
+                   ,(romacs-agent-board-store-tests--row "d2" 8e8 t)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (romacs-agent-board-desktop-tests--at) "d2"))))
+
+(ert-deftest romacs-agent-board-desktop-returns-past-a-session-that-starts-meanwhile ()
+  (romacs-agent-board-desktop-tests--with
+    (romacs-agent-board-desktop-tests--goto "s2")
+    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))) (live (gethash "live1" romacs-agent--sessions)))
+      (clrhash romacs-agent--sessions)
+      (setq unread t)
       (romacs-agent-board-desktop-tests--show board)
-      (should (equal (romacs-agent-board-desktop-tests--at) "d0"))
-      (setq stored (append stored (list (romacs-agent-board-store-tests--row "d2" 8e8 t))))
+      (puthash "live1" live romacs-agent--sessions)
+      (romacs-agent-board--redraw t)
+      (should (equal (romacs-agent-board-desktop-tests--at) "live1"))
       (romacs-agent-board-store-tests--after-paint)
-      (should (equal (romacs-agent-board-desktop-tests--at) "d2")))))
+      (should (equal (romacs-agent-board-desktop-tests--at) "s2")))))
+
+(ert-deftest romacs-agent-board-desktop-a-view-chosen-before-the-read-stays-put ()
+  (romacs-agent-board-desktop-tests--with
+    (romacs-agent-board-desktop-tests--goto "s3")
+    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
+      (clrhash romacs-agent--sessions)
+      (setq unread t)
+      (romacs-agent-board-desktop-tests--show board)
+      (cl-letf (((symbol-function 'read-from-minibuffer) (lambda (&rest _) "s")))
+        (romacs-agent-board-filter))
+      (should-not romacs-agent-board--wanted)
+      (romacs-agent-board-store-tests--after-paint)
+      (should-not (equal (plist-get (romacs-list-row) :id) "s3")))))
 
 ;; A full view has read everything: no later read brings the row.
 (ert-deftest romacs-agent-board-desktop-saves-the-row-the-user-moved-to ()

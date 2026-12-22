@@ -485,6 +485,13 @@ to the row ID, while point is still on the row AT, nil for none.")
     (romacs-list-highlight)
     at))
 
+(defun romacs-agent-board--await (id)
+  "Return to the row ID now, or once more is read: from the row this draw
+left point on, unless the user moves off it.  With nil, give up."
+  (setq romacs-agent-board--wanted
+        (and id (not (romacs-agent-board--return id)) (romacs-agent-board--more-to-read-p)
+             (cons id (plist-get (romacs-list-row) :id)))))
+
 (defun romacs-agent-board--render (buffer &optional columns refresh)
   "Draw BUFFER's board COLUMNS wide, by default as wide as its windows.
 On REFRESH keep unchanged rows of the same source and layout."
@@ -507,6 +514,7 @@ On REFRESH keep unchanged rows of the same source and layout."
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
       (romacs-list-render buffer rows width reuse)
+      (when romacs-agent-board--wanted (romacs-agent-board--await (and (equal at (car romacs-agent-board--wanted)) at)))
       ;; Another turn may have held the board, a filter being typed, and the
       ;; draw have waited for it: these ROWS are then of the view before.
       (if (not (and (eq listing (cddr romacs-agent-board--listing)) (equal view (romacs-agent-board--view))))
@@ -515,9 +523,6 @@ On REFRESH keep unchanged rows of the same source and layout."
         (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
         (setq romacs-agent-board--drawn-source source
               header-line-format (romacs-agent-board--header width rows))
-        (when (and romacs-agent-board--wanted (not (romacs-agent-board--more-to-read-p)))
-          (setq romacs-agent-board--wanted nil)
-          (romacs-agent-board--return at))
         (force-mode-line-update)
         (when (or romacs-agent-board--unread (romacs-agent-board--history-wanted-p))
           (romacs-agent-board--catch-up))))))
@@ -529,8 +534,10 @@ On REFRESH keep unchanged rows of the same source and layout."
 (defun romacs-agent-board--draw-read ()
   "Draw the current board again, more of it read.  A Settled view still at
 the top of what it drew while it was read stays there, its newest thread
-selected, not the one that stood first meanwhile."
+selected, not the one that stood first meanwhile; a restored one is on its
+way to its row."
   (let ((top (and romacs-agent-board--settled (romacs-agent-board--reading-p)
+                  (not romacs-agent-board--wanted)
                   (seq-filter (lambda (window)
                                 (and (= (window-start window) (point-min))
                                      (eq (get-text-property (window-point window) 'romacs-list-row)
