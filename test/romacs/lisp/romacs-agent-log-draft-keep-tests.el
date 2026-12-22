@@ -263,6 +263,23 @@ timers left, those they leave too; `floating' says which."
         (should-not romacs-agent-log-queue--editing))
       (should (equal (draft chat) "gone image")))))
 
+(ert-deftest romacs-agent-draft-of-an-image-comes-though-the-redraw-fails ()
+  ;; The message is back in its queue, or it went.
+  (dolist (gone '(nil t))
+    (romacs-agent-draft-tests--with
+      (let ((chat (open)) (item (romacs-agent-item "queued")))
+        (unless gone (setf (romacs-agent-queue session) (list item)))
+        (with-current-buffer chat (setq romacs-agent-log-queue--editing item))
+        (type chat "queued")
+        (with-current-buffer chat
+          (romacs-agent-log--draft-from-image " image" 3000.0)
+          (cl-letf (((symbol-function 'romacs-agent-log-queue--change) #'always)
+                    ((symbol-function 'romacs-agent-log--separator) (lambda (&rest _) (error "No redraw"))))
+            (should (equal (should-error (romacs-agent-log-queue-put-back)) '(error "No redraw"))))
+          (should-not romacs-agent-log-queue--editing)
+          (should-not romacs-agent-log--draft-loose))
+        (should (equal (draft chat) (if gone "queued image" " image")))))))
+
 (ert-deftest romacs-agent-draft-a-directory-out-of-reach-is-tried-again ()
   (skip-unless (/= (user-uid) 0))
   (romacs-agent-draft-tests--with

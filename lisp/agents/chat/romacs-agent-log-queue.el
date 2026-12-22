@@ -246,10 +246,10 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
 
 (defun romacs-agent-log-queue--let-go ()
   "The composer holds no queued message any more: a draft that waited for
-it comes back."
+it comes back, before a redraw that may fail."
   (setq romacs-agent-log-queue--editing nil)
-  (romacs-agent-log--separator t)
-  (romacs-agent-log--draft-put-back (current-buffer)))
+  (romacs-agent-log--draft-put-back (current-buffer))
+  (romacs-agent-log--separator t))
 
 (defun romacs-agent-log-queue-put-back ()
   "Put the message the composer holds back in its place in the queue, said
