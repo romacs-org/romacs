@@ -1,12 +1,10 @@
+use crate::test_world::{Boot, editor};
 use crate::render::{self, Frame, Shown, changed_frame, frames_alike};
 use romacs_layout_input::{BandMarks, FaceHandle};
 use romacs_vm::Vm;
 
 fn workspace() -> Vm {
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
-    vm
+    editor(Boot::LOADUP.frame, "frame")
 }
 
 fn frame(vm: &mut Vm) -> Frame {
@@ -18,7 +16,7 @@ fn frame(vm: &mut Vm) -> Frame {
 #[test]
 fn frames_differ_exactly_when_the_paint_would() {
     let mut vm = workspace();
-    vm.eval_source("(insert \"(a b)\") (goto-char 1)").unwrap();
+    vm.eval_source("(insert \"(a b)\") (goto-char 1) (split-window-below)").unwrap();
     let first = frame(&mut vm);
     assert!(first.selected.is_some());
     assert!(frame(&mut vm) == first, "an unchanged frame repaints");
@@ -100,10 +98,9 @@ fn a_click_over_the_tab_bar_names_its_column() {
     assert_eq!(click(15.0, 25.0, 1, true), None, "below the tab bar");
 }
 
-/// The stock theme's own faces reach a launch without Custom, the bare
-/// workspace, as they reach one with it.
+/// The stock theme reaches the session through Custom.
 #[test]
-fn the_workspace_has_the_stock_theme_s_own_faces() {
+fn the_session_has_the_stock_theme_s_own_faces() {
     let mut vm = workspace();
     let attribute = |vm: &mut romacs_vm::Vm, face: &str, key: &str| {
         vm.eval_source(&format!("(internal-get-lisp-face-attribute '{face} {key})")).unwrap().display().unwrap()

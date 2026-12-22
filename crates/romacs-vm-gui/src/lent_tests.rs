@@ -1,3 +1,4 @@
+use crate::test_world::{Boot, editor};
 use super::*;
 use crate::render::{changed_frame, frame};
 
@@ -106,9 +107,7 @@ fn an_undrawn_prompt_paint_leaves_the_loops_in_flight() {
 /// presentation, not a copy taken before it.
 #[test]
 fn a_prompt_inside_any_entry_leaves_the_frame_to_repaint() {
-    let mut vm = romacs_vm::Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    crate::startup::initialize(&mut vm).unwrap();
+    let mut vm = editor(Boot::LOADUP.frame, "lent");
     let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared::default()));
     host.borrow_mut().presentation = 3;
     let shown = Shown { frame: frame(&mut vm, false, 1200, 800).unwrap(), ends: std::rc::Rc::default(), presentation: 3, tab_bar: vec![] };
