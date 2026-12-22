@@ -44,7 +44,11 @@ no live object rides in a property (a closure, a buffer)."
         ((consp value)
          (let* ((copy (list nil)) (end copy))
            (while (consp value)
-             (setq end (setcdr end (list (romacs-agent-summary--plain (pop value))))))
+             (let ((item (pop value)))
+               ;; Most of a summary is numbers, symbols and nil.
+               (setq end (setcdr end (list (if (or (stringp item) (consp item) (vectorp item))
+                                               (romacs-agent-summary--plain item)
+                                             item))))))
            (setcdr end (romacs-agent-summary--plain value))
            (cdr copy)))
         ((vectorp value) (vconcat (mapcar #'romacs-agent-summary--plain value)))
@@ -215,7 +219,7 @@ known of its parent."
          (selection (romacs-agent--selection session))
          (summary
           (romacs-agent-summary--plain
-           (romacs-agent-summary--make
+           (romacs-agent-summary--new
             :id id :dir (romacs-agent-dir session)
             :harness (romacs-agent-harness session) :provider (romacs-agent-provider session)
             :model (romacs-agent-model session) :title (romacs-agent-title session)
