@@ -282,10 +282,37 @@ Normally invoked by calling `savehist-mode' to unset the minor mode."
   (remove-hook 'kill-emacs-hook #'savehist-autosave)
   (savehist--manage-timer))
 
+(defun savehist--secret-p (value)
+  "Whether VALUE is, or holds anywhere, text marked `romacs-secret'."
+  (let ((todo (list value)) (seen (make-hash-table :test #'eq)) found)
+    (while (and todo (not found))
+      (let ((v (pop todo)))
+        (cond
+         ((or (symbolp v) (numberp v) (gethash v seen)))
+         (t
+          (puthash v t seen)
+          (cond
+           ((stringp v)
+            (setq found (text-property-not-all 0 (length v) 'romacs-secret nil v))
+            ;; Its other properties are printed too.
+            (push (object-intervals v) todo))
+           ((consp v) (push (cdr v) todo) (push (car v) todo))
+           ((hash-table-p v) (maphash (lambda (key val) (push key todo) (push val todo)) v))
+           ((or (vectorp v) (recordp v) (closurep v))
+            (dotimes (i (length v)) (push (aref v i) todo))))))))
+    found))
+
+(defun savehist--without-secrets (value)
+  "VALUE as it may be written: a list without its entries holding a secret.
+Another value holding one, a property list too, is nil.  VALUE stays as it is."
+  (cond ((and (proper-list-p value) (not (keywordp (car value)))) (seq-remove #'savehist--secret-p value))
+        ((not (savehist--secret-p value)) value)))
+
 (defvar savehist--has-given-file-warning nil)
 (defun savehist-save (&optional auto-save)
   "Save the values of minibuffer history variables.
-Unbound symbols referenced in `savehist-additional-variables' are ignored.
+Unbound symbols referenced in `savehist-additional-variables' are ignored,
+and no text marked `romacs-secret' is written (`savehist--without-secrets').
 If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
  and don't save the buffer if they are the same."
   (interactive)
@@ -322,7 +349,7 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
 	(dolist (symbol savehist-minibuffer-history-variables)
 	  (when (and (boundp symbol)
 		     (not (memq symbol savehist-ignored-variables)))
-	    (let ((value (symbol-value symbol))
+	    (let ((value (savehist--without-secrets (symbol-value symbol)))
 		  excess-space)
 	      (when value		; Don't save empty histories.
 		(insert "(setq ")
@@ -359,13 +386,16 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
 		(insert "))\n"))))))
       ;; Save the additional variables.
       (dolist (elem savehist-additional-variables)
-        (when (not (memq elem savehist-minibuffer-history-variables))
+        (when (not (and savehist-save-minibuffer-history
+                        (memq elem savehist-minibuffer-history-variables)))
           (let ((symbol (if (consp elem)
                             (car elem)
                           elem)))
 	    (when (boundp symbol)
-	      (let ((value (symbol-value symbol)))
-	        (when (savehist-printable value)
+	      (let ((value (savehist--without-secrets (symbol-value symbol))))
+	        ;; A nil where the variable has a value was a secret's.
+	        (when (and (or value (null (symbol-value symbol)))
+                           (savehist-printable value))
                   ;; When we have a max-size, chop off the last elements.
                   (when (and (consp elem)
                              (listp value)

@@ -137,15 +137,64 @@ file or of a buffer without one."
   ;; own file kept, stays, with a file closed since still first.
   (dolist (unseen '(nil t))
     (warm-restart-records-tests--with '("recent.txt")
-      (let ((file (expand-file-name "recent.txt" dir)) (recentf-list nil)
-            (find-file-hook '(recentf-track-opened-file)))
+      (let* ((file (expand-file-name "recent.txt" dir)) (find-file-hook '(recentf-track-opened-file))
+             (name (recentf-expand-file-name file)) (recentf-list (list "/closed-later" name "/older")))
         (write-region "seen" nil file nil 'silent)
-        (find-file-noselect file)
-        (should (= (length recentf-list) 1))
-        (let ((saved (cons "/closed-later" recentf-list)))
-          (setq recentf-list saved)
-          (warm-restart-records-tests--restart '("recent.txt") unseen)
-          (should (equal recentf-list saved)))))))
+        (let ((recentf-list nil))
+          (find-file-noselect file)
+          (should (equal recentf-list (list name))))
+        (warm-restart-records-tests--restart '("recent.txt") unseen)
+        (should (equal recentf-list (list "/closed-later" name "/older")))))))
+
+(ert-deftest warm-restart-records-recentf-first-loaded-by-a-restore-is-whole ()
+  ;; A restored file's own hook may be what loads recentf and its saved list.
+  (warm-restart-records-tests--with '("loads.txt")
+    (let ((file (expand-file-name "loads.txt" dir)) (saved (expand-file-name "recentf" dir)))
+      (write-region "seen" nil file nil 'silent)
+      (with-temp-file saved (insert "(setq recentf-list '(\"/one\" \"/two\"))"))
+      (with-temp-buffer
+        (call-process
+         (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
+         "-L" (file-name-directory (locate-library "warm-restart")) "--eval"
+         (format "%S"
+                 `(progn
+                    (require 'warm-restart)
+                    (setq warm-restart-directory ,(expand-file-name "images/" dir) make-backup-files nil)
+                    (find-file-noselect ,file)
+                    (let ((image (warm-restart-write)))
+                      (kill-buffer "loads.txt")
+                      (add-hook 'find-file-hook
+                                (lambda ()
+                                  (setq recentf-save-file ,saved recentf-auto-cleanup 'never)
+                                  (load ,(locate-library "recentf") nil t)
+                                  (recentf-mode 1)))
+                      (warm-restart-restore-image image))
+                    (princ (format "LIST %S\n" (and (boundp 'recentf-list) recentf-list))))))
+        (goto-char (point-min))
+        (should (search-forward "LIST (\"/one\" \"/two\")" nil t))))))
+
+(ert-deftest warm-restart-records-a-buffer-keeps-its-coding ()
+  ;; What a save would write is the buffer's, visiting a file or not.
+  (dolist (unseen '(nil t))
+    (warm-restart-records-tests--with '("wr-view" "wr-base" "wr-dos" "wr-unset")
+      (with-current-buffer (get-buffer-create "wr-dos")
+        (insert "two\nlines\n")
+        (set-buffer-file-coding-system 'utf-8-dos))
+      (with-current-buffer (get-buffer-create "wr-unset")
+        (insert "text")
+        (setq buffer-file-coding-system nil))
+      ;; A second view of a buffer's text saves as it says itself.
+      (with-current-buffer (get-buffer-create "wr-base")
+        (insert "shared\n")
+        (set-buffer-file-coding-system 'utf-8-unix))
+      (with-current-buffer (make-indirect-buffer "wr-base" "wr-view" t)
+        (set-buffer-file-coding-system 'utf-8-dos))
+      (warm-restart-records-tests--restart '("wr-view" "wr-base" "wr-dos" "wr-unset") unseen)
+      (should (eq (buffer-local-value 'buffer-file-coding-system (get-buffer "wr-base")) 'utf-8-unix))
+      (should (buffer-base-buffer (get-buffer "wr-view")))
+      (should (eq (buffer-local-value 'buffer-file-coding-system (get-buffer "wr-view")) 'utf-8-dos))
+      (should (eq (buffer-local-value 'buffer-file-coding-system (get-buffer "wr-dos")) 'utf-8-dos))
+      (should-not (buffer-local-value 'buffer-file-coding-system (get-buffer "wr-unset"))))))
 
 (ert-deftest warm-restart-records-an-undefined-mode-is-text-and-named ()
   ;; The new session has no such mode: its text comes back plain, the
@@ -182,7 +231,8 @@ file or of a buffer without one."
               :buffers (list (list :id "o" :name "wr-older" :strategy 'text :mode 'text-mode :library "no-such-library"
                                    :directory "/" :point 3 :modified t :blob 0
                                    :hash (with-current-buffer stage (buffer-hash)) :size (buffer-size stage)
-                                   :minor-modes '(visual-line-mode) :locals '((fill-column . 99) (truncate-lines . t))))
+                                   :minor-modes '(visual-line-mode) :locals '((fill-column . 99) (truncate-lines . t)
+                                                                            (buffer-file-coding-system . utf-8-dos))))
               :histories '((minibuffer-history "old")) :globals '((warm-restart-records-tests--setting . "old"))))
        (list stage))
       (kill-buffer stage)
@@ -192,6 +242,7 @@ file or of a buffer without one."
       (with-current-buffer "wr-older"
         (should (eq major-mode 'text-mode))
         (should (= (point) 3))
+        (should (eq buffer-file-coding-system 'utf-8-dos))
         (should-not visual-line-mode)
         (should-not (local-variable-p 'fill-column))
         (should-not (local-variable-p 'truncate-lines))))))

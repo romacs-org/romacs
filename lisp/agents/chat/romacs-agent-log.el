@@ -241,14 +241,15 @@ session, this editor's by default."
 ;; (desktop.el, warm-restart.el) carries which session it shows and the
 ;; composer's unsent text; its transcript is drawn from the records.
 (defun romacs-agent-log--unsent ()
-  "The composer's text, or nil when it is a queued message's.
+  "The composer's text to save (`romacs-agent-log--draft-saved'), or nil
+when it is a queued message's.
 Such a message, there to edit, is no draft: it waits where it was, as it
 was, for the next session.  Gone from the queue meanwhile, the composer's
 text is all there is of it: a draft."
   (unless (and romacs-agent-log-queue--editing
                (memq romacs-agent-log-queue--editing
                      (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
-    (romacs-agent-log--draft-raw)))
+    (romacs-agent-log--draft-saved)))
 
 (defun romacs-agent-log--desktop-save (_dirname)
   "Return desktop save metadata for the current agent chat buffer."

@@ -19,7 +19,7 @@
 (require 'warm-restart-text)
 
 (defvar vc-follow-symlinks)
-(defvar recentf-list)
+(defvar recentf-inhibit-tracking)
 
 (defvar warm-restart--defer nil
   "Non-nil while a record no window shows is restored: its buffer's modes
@@ -105,6 +105,16 @@ takes none of its shell's, only a header naming it."
             (with-demoted-errors "warm-restart: %S" (funcall handler locals)))))
       (pcase-dolist (`(,var . ,value) locals) (set (make-local-variable var) value)))))
 
+(defun warm-restart--put-coding (record)
+  "Give the current buffer RECORD's coding system, what a save writes with.
+An older image has it among the locals, but for a file's."
+  (let* ((recorded (or (plist-member record :coding)
+                       (when-let* ((local (assq 'buffer-file-coding-system (plist-get record :locals))))
+                         (list :coding (cdr local)))))
+         (coding (cadr recorded)))
+    (when (and recorded (coding-system-p coding))
+      (setq buffer-file-coding-system coding))))
+
 (defun warm-restart--apply-common (record)
   "Apply RECORD's positions, directory and read-only flag."
   (let ((clamp (lambda (n) (and n (max (point-min) (min n (1+ (buffer-size))))))))
@@ -140,14 +150,15 @@ takes none of its shell's, only a header naming it."
 
 (defun warm-restart--replaced-p (record)
   "Non-nil when RECORD's local file is not the one its buffer read, though
-its time may be the same (`romacs-checkpoint--unchanged-p').  Its buffer
-then takes a time no file has, so saving asks and no checkpoint takes the
-file on disk for the one read.  An older image's record does not say."
+its time may be the same (`romacs-checkpoint--unchanged-p'), or is
+missing, as another may come to take its place.  Its buffer then takes
+the time of no file, so saving asks and no checkpoint takes the file on
+disk for the one read.  An older image's record does not say."
   (when-let* ((file (plist-get record :file))
               ((plist-member record :disk-meta))
-              ((romacs-checkpoint--local-p file))
-              (state (romacs-checkpoint--disk-state file)))
-    (not (romacs-checkpoint--unchanged-p state record))))
+              ((romacs-checkpoint--local-p file)))
+    (let ((state (romacs-checkpoint--disk-state file)))
+      (not (and state (romacs-checkpoint--unchanged-p state record))))))
 
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer.
@@ -170,12 +181,11 @@ reported, not restored empty."
                          (interpreter-mode-alist nil) (enable-local-variables nil) (find-file-hook nil))
                      (find-file-noselect (plist-get record :file) t literal)))))
     (with-current-buffer buffer
-      (when-let* ((coding (plist-get record :coding)))
-        (when (coding-system-p coding) (set-buffer-file-coding-system coding t t)))
+      (warm-restart--put-coding record)
       (when text
         (warm-restart--put-text text (plist-get record :unibyte))
         (set-buffer-modified-p (plist-get record :modified))
-        (ignore-errors (set-visited-file-modtime (if (warm-restart--replaced-p record) '(0 1) (plist-get record :modtime))))
+        (ignore-errors (set-visited-file-modtime (if (warm-restart--replaced-p record) -1 (plist-get record :modtime))))
         (when (plist-get record :modified) (setq-local warm-restart-lock-pending t)))
       (warm-restart--put-properties (plist-get record :properties))
       (warm-restart--initialize-modes record text file-mode)
@@ -192,6 +202,7 @@ reported, not restored empty."
   "Recreate RECORD's buffer from its carried text and return it."
   (with-current-buffer (get-buffer-create (plist-get record :name))
     (setq default-directory (plist-get record :directory))
+    (warm-restart--put-coding record)
     (let ((text (warm-restart--carried-text record blobs))
           (record (warm-restart--with-known-mode record)))
       (warm-restart--put-text text (plist-get record :unibyte))
@@ -209,6 +220,7 @@ reported, not restored empty."
     (with-current-buffer (make-indirect-buffer base (generate-new-buffer-name (plist-get record :name)) nil t)
       (let ((inhibit-read-only t) (inhibit-modification-hooks t))
         (warm-restart--initialize-modes (warm-restart--with-known-mode record) nil nil))
+      (warm-restart--put-coding record)
       (warm-restart--apply-common record)
       (current-buffer))))
 
@@ -220,6 +232,7 @@ reported, not restored empty."
     (with-current-buffer result
       (unless (equal (buffer-name) (plist-get record :name)) (rename-buffer (plist-get record :name) t))
       (warm-restart--apply-package-state record)
+      (warm-restart--put-coding record)
       (when-let* ((point (plist-get record :point))) (goto-char (min point (point-max))))
       (setq buffer-read-only (plist-get record :read-only)))
     result))
@@ -278,16 +291,16 @@ it, and the problem names both."
 
 (defun warm-restart--prepare (form)
   "FORM's records, ready to restore.  An unedited file's record carries its
-text when the file was gone: gone still, its buffer comes back modified,
-so a checkpoint holds the one copy left.  An image written before shells were
+text only when the file was gone, which made it the one copy left: its
+buffer comes back modified, whatever took the file's place since, so a
+checkpoint holds it and saving asks.  An image written before shells were
 carried as transcripts (no `:transcripts') may name a shell's mode for a
 file, text or indirect buffer: each such record carries `:legacy-names',
 a table of the image's names shared by them all, for
 `warm-restart--legacy-destination' to choose its buffer's name from at
 its own turn, before its buffer is made."
   (let ((records (mapcar (lambda (record)
-                           (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob)
-                                    (not (or (plist-get record :modified) (file-exists-p (plist-get record :file)))))
+                           (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
                                (plist-put (copy-sequence record) :modified t)
                              record))
                          (plist-get form :buffers))))
@@ -390,7 +403,7 @@ buffer it would reuse that was edited here first is left as it is
 asking nothing, since no one may be there to answer (a prompt signals,
 and the buffer is rescued as text).  A file brought back is not one just
 opened: recentf's list stays.  Its problems."
-  (let ((recentf-list (bound-and-true-p recentf-list))
+  (let ((recentf-inhibit-tracking t)
         (warm-restart-passive t) (create-lockfiles nil) (inhibit-interaction t)
         (vc-follow-symlinks (warm-restart--follow-symlinks)) (warm-restart--problems nil))
     ;; Whatever fails in one record, the next ones are restored.
@@ -440,7 +453,7 @@ image names unless `vc-follow-symlinks' says to follow."
         (setq warm-restart--deferred nil)
         (let ((record (car deferred)) (modified (buffer-modified-p)) (inhibit-read-only t)
               (inhibit-interaction t) (vc-follow-symlinks (warm-restart--follow-symlinks))
-              (recentf-list (bound-and-true-p recentf-list)))
+              (recentf-inhibit-tracking t))
           (warm-restart--preserve-edits
            (and (plist-get record :blob) (save-restriction (widen) (buffer-string))) nil
            (lambda ()

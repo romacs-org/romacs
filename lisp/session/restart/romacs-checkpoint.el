@@ -211,26 +211,52 @@ warning, when their directory is no private one of this user's."
 ;;;; Recovering
 
 (defun romacs-checkpoint--claim-name (file)
-  "The name of this process's claim of FILE, in the checkpoint directory."
+  "A free name for this process's claim of FILE, in the checkpoint directory.
+One more of its prefix, which `romacs-checkpoint--original-name' takes
+off again, tells it from an earlier claim of a namesake."
   (romacs-checkpoint--own)
-  (expand-file-name (format "claiming-%d-%s-%s" (emacs-pid) romacs-checkpoint--token
-                            (romacs-checkpoint--original-name (file-name-nondirectory file)))
-                    (romacs-checkpoint--directory)))
+  (cl-loop with prefix = (format "claiming-%d-%s-" (emacs-pid) romacs-checkpoint--token)
+           with name = (romacs-checkpoint--original-name (file-name-nondirectory file))
+           for prefixes from 1
+           for claim = (expand-file-name (concat (string-join (make-list prefixes prefix)) name)
+                                         (romacs-checkpoint--directory))
+           unless (file-exists-p claim) return claim))
 
-(defun romacs-checkpoint--take (file)
-  "Rename FILE, a stale checkpoint or a restart's image, to a claim of
-this process's, stale once this process is gone; the claim.  Signal when
+(defun romacs-checkpoint--take (file &optional claim)
+  "Rename FILE, a stale checkpoint or a restart's image, to CLAIM, by
+default a free `romacs-checkpoint--claim-name': a claim of this
+process's, stale once this process is gone.  Return it.  Signal when
 FILE cannot be renamed or is no private file of this user's."
   (unless (romacs-checkpoint--trusted-file-p file) (error "%s is not a private file of yours" file))
   (romacs-checkpoint--private-directory)
-  (let ((claim (romacs-checkpoint--claim-name file)))
+  (let ((claim (or claim (romacs-checkpoint--claim-name file))))
     (rename-file file claim nil)
     claim))
 
-(defun romacs-checkpoint--claim (file)
-  "The claim of FILE (`romacs-checkpoint--take'), or nil when it cannot be
-made, as when another session claimed it first."
-  (condition-case nil (romacs-checkpoint--take file) (error nil)))
+;; An image from its claim to its end.  Where it is is read from the disk,
+;; never inferred from a name: a quit may land just after the rename.
+(cl-defstruct (romacs-checkpoint--image (:constructor romacs-checkpoint--image (source)))
+  "A session image under restore, or one that was.
+SOURCE is the name it was asked for by, CLAIM the name this process
+renames it to, nil until then, and CLAIMED non-nil once it did."
+  source claim claimed)
+
+(defun romacs-checkpoint--image-file (image)
+  "The file IMAGE is in now; nil once it is settled and gone."
+  (let ((source (romacs-checkpoint--image-source image)) (claim (romacs-checkpoint--image-claim image)))
+    (seq-find #'file-exists-p (cond ((romacs-checkpoint--image-claimed image) (list claim))
+                                    (claim (list source claim))
+                                    (t (list source))))))
+
+(defun romacs-checkpoint--claim (image)
+  "Claim IMAGE (`romacs-checkpoint--take'); the claim, or nil when it
+cannot be made, as when another session claimed it first."
+  (let* ((source (romacs-checkpoint--image-source image)) (claim (romacs-checkpoint--claim-name source)))
+    (setf (romacs-checkpoint--image-claim image) claim)
+    (ignore-errors (romacs-checkpoint--take source claim))
+    (when (file-exists-p claim)
+      (setf (romacs-checkpoint--image-claimed image) t)
+      claim)))
 
 (defun romacs-checkpoint--modified-p (buffer)
   "Non-nil when BUFFER is live and holds edits."
@@ -277,12 +303,12 @@ FILE cannot be read."
 checkpoint does; a restart's image also carries views, saved files and
 text nobody typed.  A view's record says what of its package's data is
 unsaved (`warm-restart-unsaved-data-function'); an older image's says
-nothing, and may hold some."
+nothing, and any data in it may be."
   (pcase (plist-get record :strategy)
     ;; Edited, or gone from the disk.
     ('file (plist-get record :blob))
     ('text (and (plist-get record :modified) (not (plist-get record :read-only))))
-    ('handler (or (plist-get record :unsaved) (not (plist-member record :unsaved))))))
+    ('handler (if (plist-member record :unsaved) (plist-get record :unsaved) (plist-get record :misc)))))
 
 (defun romacs-checkpoint--record-action (record)
   "Choose how to recover RECORD given its destination here and on disk.
@@ -357,23 +383,20 @@ One whose buffer a newer image brought back is `superseded'."
 
 (defun romacs-checkpoint--recover-image (claim)
   "Recover the buffers of checkpoint CLAIM: (:file CLAIM :records RESULTS
-:ok FLAG :left-out NAMES), NAMES the unsaved buffers it never held, or
-:error when it cannot be read."
+:ok FLAG :left-out NAMES), NAMES the unsaved buffers it never held."
   (require 'warm-restart)
-  (condition-case err
-      (pcase-let* ((`(,form . ,blobs) (warm-restart--read claim))
-                   (buffers (make-hash-table :test #'equal))
-                   (records (romacs-checkpoint--unsaved-records form))
-                   (results (mapcar (lambda (record) (romacs-checkpoint--recover-record record blobs buffers))
-                                    records))
-                   (problem (or (car (warm-restart--verify records buffers))
-                                (cl-loop for r in results for reason = (car (plist-get r :problems))
-                                         when reason return (list :buffer (plist-get r :buffer) :reason reason)))))
-        (list :file claim :records results :ok (not (or problem (cl-some (lambda (r) (plist-get r :lost)) results)))
-              :error (and problem (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason)))
-              :left-out (cl-loop for e in (plist-get form :lost) when (plist-get e :unsaved)
-                                 collect (plist-get e :buffer))))
-    (error (list :file claim :ok nil :error (error-message-string err)))))
+  (pcase-let* ((`(,form . ,blobs) (warm-restart--read claim))
+               (buffers (make-hash-table :test #'equal))
+               (records (romacs-checkpoint--unsaved-records form))
+               (results (mapcar (lambda (record) (romacs-checkpoint--recover-record record blobs buffers))
+                                records))
+               (problem (or (car (warm-restart--verify records buffers))
+                            (cl-loop for r in results for reason = (car (plist-get r :problems))
+                                     when reason return (list :buffer (plist-get r :buffer) :reason reason)))))
+    (list :file claim :records results :ok (not (or problem (cl-some (lambda (r) (plist-get r :lost)) results)))
+          :error (and problem (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason)))
+          :left-out (cl-loop for e in (plist-get form :lost) when (plist-get e :unsaved)
+                             collect (plist-get e :buffer)))))
 
 (defun romacs-checkpoint--hooks (on)
   "Add, when ON, else remove, the hooks deleting this session's checkpoint
@@ -418,13 +441,20 @@ stays.  RESULT, `:ok' nil and an `:error' if it stayed."
         (if (romacs-checkpoint--hold (romacs-checkpoint--recovered-buffers result))
             (progn (delete-file (plist-get result :file)) result)
           (append (list :ok nil :error "replacement checkpoint did not cover recovered buffers") result))
-      (error (append (list :ok nil :error (error-message-string err)) result)))))
+      ((error quit) (if (file-exists-p (plist-get result :file))
+                        (append (list :ok nil :error (error-message-string err)) result)
+                      result)))))
 
 (defun romacs-checkpoint--recover-file (file)
   "Claim stale checkpoint FILE and recover it; its result, or nil when
-another session claimed it first."
-  (when-let* ((claim (romacs-checkpoint--claim file)))
-    (romacs-checkpoint--settle (romacs-checkpoint--recover-image claim))))
+another session claimed it first.  Cut short, by a quit too, the result
+has an `:error' and names the file the text is in."
+  (let ((image (romacs-checkpoint--image file)))
+    (condition-case err
+        (when-let* ((claim (romacs-checkpoint--claim image)))
+          (romacs-checkpoint--settle (romacs-checkpoint--recover-image claim)))
+      ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))
+                      (list :file file :ok nil :error (error-message-string err)))))))
 
 ;;;; Reporting
 
