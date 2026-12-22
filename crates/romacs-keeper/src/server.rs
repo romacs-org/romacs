@@ -16,7 +16,6 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use romacs_record::{channel, hello, Decoder, Handle, Hello, Reader, Record, Writer};
 use rustix::event::{PollFd, PollFlags, Timespec};
 
-use rustix::process::Resource;
 
 use crate::proto::{self, count, kind};
 use crate::spawn::{self, Pidfd, Spec, Status};
@@ -118,9 +117,7 @@ impl Keeper {
         listener.set_nonblocking(true)?;
         // Orphaned descendants are reparented to this process, which reaps them.
         crate::sys::become_subreaper();
-        let mut limit = rustix::process::getrlimit(Resource::Nofile);
-        limit.current = limit.maximum;
-        let _ = rustix::process::setrlimit(Resource::Nofile, limit);
+        crate::process::raise_descriptor_limit(None);
         if table.idle_ms == 0 { table.idle_ms = DEFAULT_IDLE_MS; }
         let mut keeper = Self { table, listener, conns: Vec::new(), signals: crate::sys::child_signals()?, build,
                                 exe_hash: executable_hash(&crate::sys::own_executable()), idle_since: now_ms(), stop: false };

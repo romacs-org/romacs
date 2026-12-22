@@ -3676,6 +3676,7 @@ name = "romacs-mcp"
 version = "0.3.0"
 dependencies = [
  "romacs-json",
+ "romacs-keeper",
  "rustix",
  "serde_json",
 ]

@@ -94,15 +94,84 @@ pub fn uid() -> u32 {
 }
 
 /// Die with PARENT: SIGTERM when the thread that started this process
-/// ends, and exit now if PARENT is gone already. A child of a session
-/// thread then never outlives the session. macOS has no death signal, so
-/// there only a parent gone already is noticed.
+/// (on macOS the process itself) ends, and exit now if PARENT is gone
+/// already or its end cannot be learnt. A child of a session thread then
+/// never outlives the session.
 // HOST(escape): sets the kernel's death signal and may exit: a process attribute the host keeps
 pub fn die_with_parent(parent: u32) {
-    let _ = super::platform::parent_death_signal(rustix::process::Signal::TERM);
-    if std::os::unix::process::parent_id() != parent {
+    let armed = watch_parent(parent.cast_signed());
+    if let Err(why) = bound_to(parent, armed, std::os::unix::process::parent_id()) {
+        eprintln!("romacs: {why}");
         std::process::exit(1);
     }
+}
+
+/// Whether this process, whose parent is NOW, ends with PARENT: its end is
+/// watched for (ARMED), and it had not come before that.
+fn bound_to(parent: u32, armed: io::Result<()>, now: u32) -> Result<(), String> {
+    armed.map_err(|why| format!("cannot watch the parent process {parent}: {why}"))?;
+    if now == parent { Ok(()) } else { Err(format!("the parent process {parent} is gone")) }
+}
+
+/// Have SIGTERM sent to this process once its parent ends: the kernel's
+/// death signal, which follows the thread that started this process. The
+/// caller checks after this that PARENT is still its parent, and decides
+/// what a failure means.
+///
+/// # Errors
+/// The `prctl` error.
+#[cfg(target_os = "linux")]
+pub(super) fn watch_parent(_parent: i32) -> io::Result<()> {
+    super::platform::parent_death_signal(rustix::process::Signal::TERM).map_err(os)
+}
+
+/// Linux's twin, where macOS has no death signal: a thread waits for PARENT,
+/// the process itself, to end.
+///
+/// # Errors
+/// PARENT cannot be watched, or the thread cannot start.
+#[cfg(target_os = "macos")]
+pub(super) fn watch_parent(parent: i32) -> io::Result<()> {
+    when_ended(pidfd_open(parent), || { let _ = kill(pid().cast_signed(), libc::SIGTERM); })
+}
+
+/// Run THEN on a thread of its own once the process PIDFD names has ended;
+/// an error when there is none, its registration having failed.
+#[cfg(any(target_os = "macos", test))]
+fn when_ended(pidfd: Option<OwnedFd>, then: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let pidfd = pidfd.ok_or_else(|| io::Error::other("no descriptor for its end"))?;
+    std::thread::Builder::new().name("romacs-parent".into()).spawn(move || {
+        while poll(&mut [PollFd::new(&pidfd, PollFlags::IN)], None) == Err(rustix::io::Errno::INTR) {}
+        then();
+    }).map(drop)
+}
+
+/// Whether PID runs, neither a zombie nor dead, and is the process that
+/// started at STARTED, when that was recorded (`romacs_keeper::process`).
+// HOST(pure): a query of the kernel's process table
+#[must_use]
+pub fn process_alive(pid: u32, started: Option<u64>) -> bool {
+    romacs_keeper::process::alive(pid, started)
+}
+
+/// Raise the soft descriptor limit a Mac session starts with: launchd gives
+/// 256, which open files, their watches, shells and workers use up. 10240
+/// is `OPEN_MAX`, what macOS lets a process ask for; children inherit it, as
+/// a loop over every possible descriptor stays short at that. Linux's 1024
+/// stays, for the children that still use select.
+// HOST(escape): raises this process's descriptor limit, which its children inherit
+pub fn raise_descriptor_limit() {
+    if cfg!(target_os = "macos") {
+        romacs_keeper::process::raise_descriptor_limit(Some(10_240));
+    }
+}
+
+/// How many descriptors this process may open; `None` is no limit.
+// HOST(pure): a query of this process's own limit
+#[cfg(target_os = "macos")]
+pub(crate) fn descriptor_limit() -> Option<u64> {
+    rustix::process::getrlimit(rustix::process::Resource::Nofile).current
 }
 
 /// How far a background process steps back from the session.
@@ -117,19 +186,30 @@ pub enum Priority {
     Worker,
 }
 
-/// Lower the calling thread to PRIORITY; the threads and processes it
-/// starts afterwards inherit it, so a process calls it at the start of
-/// main. Best effort.
-// HOST(escape): lowers this thread's niceness and I/O class, which its children inherit: no inverse
+/// Lower this process to PRIORITY: called at the start of main, whose
+/// threads and children inherit it. Best effort.
+// HOST(escape): lowers this process's niceness and I/O class, which its children inherit: no inverse
 pub fn lower_priority(priority: Priority) {
-    const IOPRIO_CLASS_BE: libc::c_long = 2;
-    const IOPRIO_CLASS_IDLE: libc::c_long = 3;
-    let (nice, io) = match priority {
-        Priority::Idle => (19, IOPRIO_CLASS_IDLE << 13),
-        Priority::Worker => (10, (IOPRIO_CLASS_BE << 13) | 7),
-    };
-    let _ = rustix::process::setpriority_process(None, nice);
-    sys::set_io_priority(io);
+    let _ = rustix::process::setpriority_process(None, niceness(priority));
+    sys::step_back(priority);
+}
+
+/// Lower the calling thread alone to PRIORITY. Best effort. Niceness is a
+/// thread's on Linux and the whole process's on macOS, where a thread has a
+/// quality of service instead.
+// HOST(escape): lowers this thread's priority, which what it starts inherits: no inverse
+pub fn lower_thread_priority(priority: Priority) {
+    #[cfg(target_os = "linux")]
+    lower_priority(priority);
+    #[cfg(target_os = "macos")]
+    sys::step_thread_back(priority);
+}
+
+fn niceness(priority: Priority) -> i32 {
+    match priority {
+        Priority::Idle => 19,
+        Priority::Worker => 10,
+    }
 }
 
 /// Name the calling thread NAME (the kernel keeps 15 bytes). On a
@@ -676,6 +756,25 @@ pub fn foreign(what: impl FnOnce() -> String) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watched_process_is_told_of_once_it_ends_and_not_before() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        when_ended(pidfd_open(child.id().cast_signed()), move || told.send(()).unwrap()).unwrap();
+        assert!(heard.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "it runs");
+        child.kill().unwrap();
+        heard.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_process_that_cannot_watch_its_parent_or_lost_it_does_not_go_on() {
+        let unregistered = when_ended(None, || unreachable!());
+        assert!(bound_to(7, unregistered, 7).unwrap_err().starts_with("cannot watch the parent process 7: "));
+        assert_eq!(bound_to(7, Ok(()), 1), Err("the parent process 7 is gone".to_owned()));
+        assert_eq!(bound_to(7, Ok(()), 7), Ok(()));
+    }
 
     #[test]
     fn passwd_facts_keep_the_field_boundaries_and_absent_fields() {

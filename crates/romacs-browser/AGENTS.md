@@ -6,7 +6,7 @@ Chromium runs it again as each subprocess.
 ## Boundary
 - Romacs ships no CEF or Widevine CDM: it uses the user's. Only the binary
   loads CEF (Linux stub link, macOS staged framework via application.m).
-- Records and staging (`stage`) are `crates/romacs-browser-proto`'s; the
+- Records and staging (`stage`: leased, repaired) are `crates/romacs-browser-proto`'s; the
   bindings `crates/vendor/cef` and `crates/vendor/cef-dll-sys`.
 - No GPU code: the Wayland endpoint (`crates/romacs-browser/src/display.rs`)
   advertises the render node and formats the session's `Display` names.
@@ -32,7 +32,7 @@ Chromium runs it again as each subprocess.
 
 ## Tests
 - `cargo test --offline -p romacs-browser`: units, the staged helper (`crates/romacs-browser/tests/helper.rs`);
-  lacking `/usr/lib/cef`, a Vulkan GPU or an Xvfb (`ROMACS_TEST_XVFB`) prints `skipped:`.
+  lacking a CEF, a Vulkan GPU or an Xvfb (`ROMACS_TEST_XVFB`) prints `skipped:`, which fails the macOS CI.
 
 ## Traps
 - On Linux libcef must come before libc in the binary's needed list (`ffi.rs`'s

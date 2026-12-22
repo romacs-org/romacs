@@ -91,7 +91,7 @@ fn render_frame_window_contents_to_surface(
 ) -> Result<RenderedFrameSurface, FrameRenderFailure> {
     // Reserve interactive child composition before acquiring a swapchain,
     // sampling motion, publishing projections or consuming presentation hints.
-    let FrameLifecycle::Active { native, .. } = &window_state.lifecycle else {
+    let FrameLifecycle::Active { native, .. } = &mut window_state.lifecycle else {
         return Err(FrameRenderFailure::WindowNotReady);
     };
     let render = &mut window_state.render;
@@ -100,6 +100,7 @@ fn render_frame_window_contents_to_surface(
         return Err(FrameRenderFailure::AwaitingContent);
     }
     let targets = composition_targets::prepare_frame_targets(renderer, render, mapping.surface())?;
+    native.show_behind(targets.native.is_some());
     render.child_opacity_src = targets.picture;
     renderer.collect_referenced_surfaces();
     let result = render_reserved(

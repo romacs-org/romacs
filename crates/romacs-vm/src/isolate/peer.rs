@@ -390,9 +390,8 @@ pub(crate) fn job_memory_exit() -> ! {
 /// report outlives it, as after a crash (VM2-ISOLATE-MEMORY).
 pub(crate) fn child_spawned(pid: i32) {
     if let Some(socket) = parent_socket() {
-        // A Darwin kqueue cannot be passed or used to signal a
-        // grandchild safely. Report its pid with outcome unreachable.
-        let pidfd = if cfg!(target_os = "linux") { crate::host::pidfd_open(pid) } else { None };
+        // Without one the spawner reports the child as unreachable.
+        let pidfd = crate::host::passable_pidfd(pid);
         let bytes = packet(Kind::Child, 0, 0, &pid.to_le_bytes());
         let _ = deliver(socket.as_fd(), &bytes, pidfd.as_ref().map(AsFd::as_fd), Delivery::Until(crate::host::monotonic() + REPORT_WAIT));
     }

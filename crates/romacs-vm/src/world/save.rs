@@ -16,8 +16,9 @@
 //! Where it is written is the system's: Linux names a file in the images
 //! directory (`/dev/shm`), Darwin publishes an unlinked memory file this
 //! process alone holds (`arena::write_live`), handed to a worker by
-//! descriptor at its spawn (`Vm::live_image_handoff`). A session's copy
-//! never reaches a disk.
+//! descriptor at its spawn (`Vm::live_image_handoff`). Darwin's copy never
+//! reaches a disk; Linux's is where the directory Lisp names is, memory
+//! unless there is no `/dev/shm` or the user named a disk's.
 use super::arena;
 use crate::Vm;
 use romacs_snapshot::{Copier, Partial, Schema};
@@ -391,7 +392,7 @@ fn write(copy: Copy, asked: &Asked, generation: u32, replaced: Option<PathBuf>, 
     // Off a busy machine's CPUs while the session's threads want them: a
     // profile on a saturated host saw the session's threads wait on the run
     // queue behind the writer.
-    crate::host::lower_priority(crate::host::Priority::Idle);
+    crate::host::lower_thread_priority(crate::host::Priority::Idle);
     let published = publish(copy, &asked.dir, generation, live_key(&asked.world, generation), sweep);
     drop(closing);
     let image = published?;
@@ -451,20 +452,34 @@ fn write_copy(fields: arena::ImageFields, dir: &std::path::Path, generation: u32
     // HOST(thread): the writer's thread, which holds no session's Vm, makes the images' directory
     drop(crate::host::open_store_dir(dir, true).map_err(|e| format!("live image directory: {e}"))?);
     let path = image_path(dir, generation);
+    put_image(&path, |file| {
+        // UNSAFE(write_save's root is a promise only this caller can keep)
+        // SAFETY: FIELDS' root is the box `prepare_live` leaked in the arena for
+        // this image, which the image owns from here and its restore takes back.
+        unsafe { arena::write_save(file, fields) }.map(|_| ())
+    }).map_err(|e| format!("live image: {e}"))?;
+    Ok(path)
+}
+
+/// The image's file at PATH: filled by WRITE under a temporary name, then
+/// renamed. When either fails the temporary file is removed: each
+/// generation has a name of its own, so the copies that failed on a full
+/// `/dev/shm` would keep it full until a later session's sweep.
+#[cfg(not(target_os = "macos"))]
+fn put_image(path: &std::path::Path, write: impl FnOnce(&std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
     let temporary = path.with_extension("tmp");
     // HOST(thread): the writer's thread, which holds no session's Vm, makes the image's file
-    let file = crate::host::open_store_file(&temporary, crate::host::StoreOpen::Write { create: true, truncate: true })
-        .map_err(|e| format!("live image: {e}"))?;
-    // UNSAFE(write_save's root is a promise only this caller can keep)
-    // SAFETY: FIELDS' root is the box `prepare_live` leaked in the arena for
-    // this image, which the image owns from here and its restore takes back.
-    unsafe { arena::write_save(&file, fields) }.map_err(|e| format!("live image: {e}"))?;
+    let file = crate::host::open_store_file(&temporary, crate::host::StoreOpen::Write { create: true, truncate: true })?;
     // Never synced: an image serves only this session's workers, which a
     // crash ends with it. On a disk, a sync made the kernel's write-out
     // (compression, encryption) take the session's CPUs as it wrote.
     // HOST(thread): the writer's thread, which holds no session's Vm, puts the image in place
-    crate::host::rename(&temporary, &path).map_err(|e| format!("live image: {e}"))?;
-    Ok(path)
+    let put = write(&file).and_then(|()| crate::host::rename(&temporary, path));
+    if put.is_err() {
+        // HOST(thread): the writer's thread removes what it could not put in place
+        let _ = crate::host::remove_file(&temporary);
+    }
+    put
 }
 
 impl Vm {
@@ -475,10 +490,12 @@ impl Vm {
     }
 
     /// Remove this session's live images, as it ends cleanly: what a worker
-    /// may start from goes with the session. A writer still writing leaves
-    /// a temporary file, which the next session's sweep removes.
+    /// may start from goes with the session, an image its writer finished
+    /// that nothing asked about since included. A writer still writing
+    /// leaves its file, which the next session's sweep removes.
     pub fn live_image_forget(&mut self) {
         let saver = &mut self.live_image;
+        saver.poll_writer();
         for written in saver.last.take().into_iter().chain(saver.previous.take()) {
             // A private image closes with its last descriptor here.
             if let Published::File(path) = written.image {
@@ -706,4 +723,70 @@ fn only_a_held_private_generation_is_handed_to_a_worker() {
     vm.live_image_forget();
     assert!(vm.live_image_handoff(3).is_none(), "forgotten with the session");
     assert_eq!(std::sync::Arc::strong_count(&private), 1, "the session holds no descriptor of it");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_that_ends_removes_an_image_finished_since_it_last_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live-1.1.rwi");
+        std::fs::write(&path, b"image").unwrap();
+        let written = Written { image: Published::File(path.clone()), at: std::time::UNIX_EPOCH, generation: 1, pass: Report::default() };
+        let writer = std::thread::spawn(move || Ok(written));
+        while !writer.is_finished() {
+            std::thread::yield_now();
+        }
+        let mut vm = Vm::new();
+        vm.live_image.writer = Some((writer, 0));
+        vm.live_image_forget();
+        assert!(!path.exists());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn an_image_that_cannot_be_put_in_place_leaves_no_copy() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live-1.1.rwi");
+        let fill = |mut file: &std::fs::File| file.write_all(b"private");
+        let full = put_image(&path, |file| fill(file).and(Err(std::io::ErrorKind::StorageFull.into())));
+        assert_eq!(full.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "a write that failed");
+        // A directory in the image's place refuses the rename.
+        std::fs::create_dir(&path).unwrap();
+        assert!(put_image(&path, fill).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "a rename that failed leaves the directory alone");
+        std::fs::remove_dir(&path).unwrap();
+        put_image(&path, fill).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"private");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the image alone");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_sweep_removes_only_dead_sessions_images() {
+        for (name, pid) in [("live-42.3.rwi", 42), ("live-42.3.tmp", 42), ("live-2147483647.0.rwi", 2_147_483_647)] {
+            assert_eq!(image_pid(name), Some(pid), "{name}");
+        }
+        for name in ["live-0.1.rwi", "live-+5.1.rwi", "live-2147483648.1.rwi", "live-42.rwi", "live-42..rwi", "live-.3.rwi",
+                     "live-42.3.4.rwi", "live-42.4294967296.rwi", "live-42.3", "live-42.3.txt", "42.3.rwi"] {
+            assert_eq!(image_pid(name), None, "{name}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let own = format!("live-{}.1.rwi", std::process::id());
+        // The greatest PID is past any the kernel gives out; 1 always runs.
+        let kept = [own.as_str(), "live-1.1.rwi", "live-2147483647.rwi", "notes"];
+        for name in kept.iter().chain(&["live-2147483647.1.rwi", "live-2147483647.2.tmp"]) {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        sweep_dead(dir.path());
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let mut kept = kept.map(str::to_owned);
+        kept.sort();
+        assert_eq!(left, kept);
+    }
 }

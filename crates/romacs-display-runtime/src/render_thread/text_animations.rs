@@ -15,13 +15,15 @@
 //! overlaid kind (a mark, a sweep, a flash, a beacon) is drawn by the GPU
 //! over the frame that shows its window, the root frame or a child frame
 //! (`MotionOverlay`), and elsewhere not at all: its text shows.  A one-shot
-//! kind that has settled asks for no more frames.
+//! kind that has settled, the landing among them, asks for no more frames;
+//! the landing's mark moves again only while it turns to the pointer.
 //! Under `ROMACS_DIAGNOSTICS=1` each change of how an animation is drawn
 //! (scene and where, cells, or out of view) is a line on stderr.
 use super::frame_stats::write_message;
 use romacs_display_protocol::display_rows::{FrameRow, RowKind};
 use romacs_display_protocol::face::FaceAttributes;
 use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
+use romacs_display_protocol::types::Point;
 use romacs_display_protocol::text_animation::{MarkStyle, MotionOverlay, TextAnimation, TextAnimationKind, clear, paint};
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use rustc_hash::FxHashSet;
@@ -81,9 +83,11 @@ impl Running {
         self.drawn_as_scene() || self.animation.kind.overlaid()
     }
 
-    fn runs(&self, halted: bool) -> bool {
+    /// Whether it moves by itself, or turns to POINTER.
+    fn runs(&self, halted: bool, pointer: Option<Point>) -> bool {
         self.animation.moving && !halted
-            && self.animation.kind.settles_after().is_none_or(|end| self.moved < end)
+            && (self.animation.kind.settles_after().is_none_or(|end| self.moved < end)
+                || self.drawn_as_scene() && self.scene.as_ref().is_some_and(|scene| scene.leans(pointer)))
     }
 
     fn deadline(&self, now: Instant, rate: Option<NonZeroU16>) -> Option<Instant> {
@@ -127,8 +131,8 @@ impl Running {
 
     /// Whether it moves now: it runs (`Self::runs`) and is drawn.  One out
     /// of view asks for no frames until a frame shows it again.
-    fn moves(&self, halted: bool) -> bool {
-        self.drawable() && self.runs(halted)
+    fn moves(&self, halted: bool, pointer: Option<Point>) -> bool {
+        self.drawable() && self.runs(halted, pointer)
     }
 }
 
@@ -137,6 +141,8 @@ pub(crate) struct TextAnimations {
     running: BTreeMap<u64, Running>,
     unfocused: bool,
     occluded: bool,
+    /// Where the pointer is in the window, while it is inside.
+    pointer: Option<Point>,
     /// Whether the renderer draws motion (a GPU), as the last scenes
     /// prepared said: else an overlaid kind is not drawn.
     dynamic: bool,
@@ -178,8 +184,9 @@ impl TextAnimations {
     /// Bring the scene of every animation to its motion time in FRAME, where
     /// GPU allows it; the others are drawn as cells.
     pub(crate) fn prepare_scenes(&mut self, frame: &FrameGlyphBuffer, gpu: bool,
-                                 pointer: Option<romacs_display_protocol::types::Point>, scale: f32, renderer: &mut WgpuRenderer) {
+                                 pointer: Option<Point>, scale: f32, renderer: &mut WgpuRenderer) {
         self.dynamic = gpu;
+        self.pointer = pointer;
         for running in self.running.values_mut() {
             if !gpu || !running.animation.kind.scened() {
                 if let Some(scene) = running.scene.take() { scene.free(renderer); }
@@ -206,22 +213,25 @@ impl TextAnimations {
         if halted { for running in self.running.values_mut() { running.last = None; } }
     }
 
+    /// The pointer's place in the window, none outside it.
+    pub(super) fn point(&mut self, pointer: Option<Point>) { self.pointer = pointer; }
+
     fn halted(&self) -> bool { self.unfocused || self.occluded }
 
     fn needs_display_rate(&self) -> bool {
-        self.running.values().any(|r| r.gpu() && r.moves(self.halted()))
+        self.running.values().any(|r| r.gpu() && r.moves(self.halted(), self.pointer))
     }
 
     fn deadline(&self, now: Instant, rate: Option<NonZeroU16>) -> Option<Instant> {
-        self.running.values().filter(|r| r.moves(self.halted()))
+        self.running.values().filter(|r| r.moves(self.halted(), self.pointer))
             .filter_map(|r| r.deadline(now, rate)).min()
     }
 
     /// Advance every animation whose frame is due at NOW.
     pub(crate) fn tick(&mut self, now: Instant, rate: Option<NonZeroU16>) -> bool {
         let mut advanced = false;
-        let halted = self.halted();
-        for running in self.running.values_mut().filter(|r| r.moves(halted)) {
+        let (halted, pointer) = (self.halted(), self.pointer);
+        for running in self.running.values_mut().filter(|r| r.moves(halted, pointer)) {
             if let Some(due) = running.deadline(now, rate).filter(|&due| due <= now) {
                 running.advance(now, due);
                 advanced = true;
@@ -332,7 +342,7 @@ impl Running {
             self.report(Drawn::Cells);
             return None;
         }
-        let still = animation.still || !self.runs(halted);
+        let still = animation.still || !self.runs(halted, None);
         let Some(overlay) = animation.overlay(frame, self.moved, still) else {
             self.report(Drawn::Hidden);
             return None;
@@ -457,6 +467,8 @@ fn service_window(
     now: Instant,
     rate: impl FnOnce(&super::frame_windows::GuiFrameWindowState) -> NonZeroU16,
 ) -> Option<Instant> {
+    let pointer = window.render.pointer();
+    window.render.compositor.text_animations.point(pointer);
     let rate = window.render.compositor.text_animations.needs_display_rate().then(|| rate(window));
     let animations = &mut window.render.compositor.text_animations;
     let advanced = animations.tick(now, rate);

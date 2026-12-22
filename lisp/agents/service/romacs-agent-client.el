@@ -15,7 +15,8 @@
 ;; The list: its rows by id and its revision.
 ;; One watch at a time reads the list: its pages are staged apart and
 ;; the rows and revision published together once it is whole, then the
-;; notifications that came meanwhile are applied.  A gap or a stale
+;; notifications that came meanwhile are applied.  The first list's first
+;; page shows at once, with no revision yet.  A gap or a stale
 ;; notice is answered by watching again from the revision held, once the
 ;; watch under way, if any, is done.
 
@@ -241,10 +242,24 @@ first part said the list is all in the reply.  Its rows are staged
         (seq-doseq (row (gethash "rows" result)) (puthash (gethash "id" row) row stage))
         (seq-doseq (id (gethash "removed" result)) (puthash id :removed stage))
         (if (stringp (gethash "more" result))
-            (romacs-agent-client-request
-             client "agents/page" (romacs-agent-rpc-object "more" (gethash "more" result))
-             (lambda (result error) (romacs-agent-client--listed client result error reset)))
+            (progn
+              (romacs-agent-client-request
+               client "agents/page" (romacs-agent-rpc-object "more" (gethash "more" result))
+               (lambda (result error) (romacs-agent-client--listed client result error reset)))
+              (romacs-agent-client--preview client stage))
           (romacs-agent-client--publish client stage reset (gethash "revision" result))))))))
+
+(defun romacs-agent-client-answered-p (client)
+  "Whether CLIENT holds its list, or the first part of a long one."
+  (or (romacs-agent-client-revision client) (not (hash-table-empty-p (romacs-agent-client-rows client)))))
+
+(defun romacs-agent-client--preview (client stage)
+  "Show STAGE, the first part of CLIENT's first list, while the rest comes:
+the sessions at work and the newest.  Its revision is none until then."
+  (let ((rows (romacs-agent-client-rows client)))
+    (when (and (null (romacs-agent-client-revision client)) (hash-table-empty-p rows))
+      (maphash (lambda (id row) (unless (eq row :removed) (puthash id row rows))) stage)
+      (run-hook-with-args 'romacs-agent-client-rows-functions client (hash-table-keys rows) nil))))
 
 (defun romacs-agent-client--publish (client stage reset revision)
   "Make STAGE CLIENT's rows (all of them when RESET) at REVISION, then

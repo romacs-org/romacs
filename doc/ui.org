@@ -418,7 +418,7 @@ unit-tested in batch; internal line-scanning helpers stay private:
 - =(romacs-input-active-p &optional require-glass)= — non-nil when
   =romacs-input-floating=, =(not noninteractive)=, =(display-graphic-p)=, and
   (when =REQUIRE-GLASS= is non-nil) =romacs-layer-glass= hold.
-- =(romacs-input-geometry window-width window-height char-width char-height border text min-lines max-lines &key min-columns max-columns side-inset bottom-inset top-inset header-lines extra-lines-fn)= —
+- =(romacs-input-geometry window-width window-height char-width char-height border text min-lines max-lines &key min-columns max-columns side-inset bottom-inset top-inset header-lines window)= —
   fits *both* width and height to the owner window's text rectangle first,
   then counts wrapped rows up to the effective row limit (stopping a logical
   line scan as soon as the row cutoff is reached, honouring string =display=
@@ -508,7 +508,7 @@ long-form Gnosis =agent-eval= responses):
 (cl-defun romacs-input-create
     (&key owner buffer (min-lines 1) (max-lines 10)
           (align 'center) (side-inset 16) (bottom-inset 22)
-          header-fn rim-fn pill-fn extra-lines-fn
+          header-fn rim-fn pill-fn
           placeholder on-pill-click)
   ...)
 #+end_src
@@ -649,7 +649,9 @@ red.
 - Chips: =romacs-ui-chip= and =romacs-ui-chip-{accent,info,...}=: tone text
   at 4.5:1, a box of the tone mixed into the background at 2:1.
 - Hues: =romacs-ui-hue-faces=, 8 Oklch hues 45° apart (20° to 335°) at
-  5.5:1: they tell keys apart and mean nothing.  On a light background a
+  5.5:1: they tell keys apart and mean nothing.  =romacs-ui-hue-assign= keeps keys shown
+  together apart, where =romacs-ui-hue-face= goes by the hash alone.
+  =romacs-ui-hue-quiet= names a hue's calmer face, for what is at rest.  On a light background a
   hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
   lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
@@ -742,5 +744,9 @@ which keeps a =romacs-ui-section-heading= chevron true.
 - *Lists and agents:* =romacs-list='s group rules are GPU rules over their
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
   =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
-  a list's empty text: the agents board's "All settled" carries it.  Live
+  a list's empty text: the agents board's "All settled" carries it.  On
+  the board a project keeps one hue: a rail down each of its cards, its name
+  and its active sessions counted in the header.  Rows change in
+  place and move only when their thread needs you, fails, ends or starts work,
+  together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

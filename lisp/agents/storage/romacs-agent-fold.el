@@ -398,7 +398,8 @@ view asks again; STRICT, `romacs-agent-store-unread' says so."
     (dolist (dir (condition-case err
                      (pcase-let ((`(,dirs . ,few) (romacs-agent--recorded-since))) (romacs-agent--to-load dirs few))
                    (romacs-agent-store-unread (when strict (signal (car err) (cdr err))))))
-      (romacs-agent--load dir)
+      ;; One removed since is said too.
+      (when (file-directory-p dir) (romacs-agent--load dir))
       (when (gethash (file-name-nondirectory dir) romacs-agent--sessions) (setq loaded t)))
     loaded))
 

@@ -10,7 +10,7 @@ Agent sessions, chat, the board and the MCP bridge.
   The queue chooses the next item. Delivery checks whether it can be written.
 - `lisp/agents/chat/` draws events and edits drafts. In `lisp/agents/board/`,
   see `romacs-agent-board-mode.el` for commands, `romacs-agent-board-view.el`
-  for rows and `romacs-agent-history-read.el` for saved transcripts.
+  for rows, `romacs-agent-board-row.el` for their lines and `romacs-agent-history-read.el` for saved transcripts.
 - `lisp/agents/storage/` recovers queued messages. `romacs-agent-fold.el`
   checks delivery through `romacs-agent-events.el` and restores pending items.
   If a ring lost evidence of a write, keep the item and warn before resending.
@@ -37,7 +37,7 @@ Agent sessions, chat, the board and the MCP bridge.
 - Run hooks through `romacs-agent--run-hook` so draft admission can defer observers.
 - `romacs-agent-composer.el` owns floating drafts. Use `romacs-agent-log--draft-raw`
   and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el` for either view.
-- Opening a chat costs what it shows, however long its live ring or the session list.
+- A chat opens for what it shows, not its ring (`romacs-agent-ring-page`) or the session list.
 - Preserve reasoning bodies. `romacs-agent-log-faces.el` fits short bold headings
   on one line. `romacs-agent-log-blocks.el` folds text with `buffer-invisibility-spec`.
 - Read harness logs through their drivers. Keep the old SQLite store read-only.

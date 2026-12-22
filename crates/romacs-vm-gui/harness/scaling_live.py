@@ -84,7 +84,7 @@ PROBES = HERE / 'scaling' / 'probes.el'
 MIN_WORK = 1_000_000
 STACK_SLACK = 64 * 1024
 # Conses kept live before a batch probe's setup, one session each: a count
-# is their median (`run_batch_probe').
+# is their median (`run_batch_probes').
 HEAP_OFFSETS = (0, 1000, 5000)
 DEFAULT_BUDGET = 1.25
 # The share of an :idle GUI probe's steps a stray paint may set aside.
@@ -338,14 +338,28 @@ def median_run(results):
     return ordered[(len(ordered) - 1) // 2]
 
 
-def run_batch_probe(binary, home, store, probe, timeout):
-    """PROBE's row from batch sessions in HOME at N and K*N, both from STORE's
-    world: at each size the median of one session per HEAP_OFFSETS, so that
-    where the heap put the probe's objects moves no count."""
-    def at(n):
-        return median_run([batch(binary, home, f"(scaling-run '{probe['name']} {n} {offset})", timeout,
-                                 world=True, store=store)[-1] for offset in HEAP_OFFSETS])
-    return verdict(probe, at(probe['n']), at(probe['n'] * probe['k']))
+def batch_sessions(probe):
+    """The (size, heap offset) of each batch session that measures PROBE."""
+    return [(n, offset) for n in (probe['n'], probe['n'] * probe['k']) for offset in HEAP_OFFSETS]
+
+
+def run_batch_probes(session, probes, jobs):
+    """PROBES' rows, by name, JOBS sessions at a time: SESSION(probe, n, offset) is
+    one session's result, at each size the median of one per HEAP_OFFSETS, so that
+    where the heap put the probe's objects moves no count.  A probe's sessions run
+    side by side too: one slow probe never holds up the run alone."""
+    rows = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        running = [(probe, [pool.submit(session, probe, *at) for at in batch_sessions(probe)]) for probe in probes]
+        for probe, sessions in running:
+            try:
+                results = [done.result() for done in sessions]
+            except Refused as error:
+                rows[probe['name']] = refused(probe, error)
+                continue
+            half = len(HEAP_OFFSETS)
+            rows[probe['name']] = verdict(probe, median_run(results[:half]), median_run(results[half:]))
+    return rows
 
 
 def compositor_env():
@@ -495,7 +509,7 @@ def main():
     # One HOME per job: probes run side by side never share one (files,
     # locks, sockets). The batch world serves every HOME, so one store holds
     # it for all; each HOME's GUI world is in that HOME's own store. A job's
-    # probes run one after another.
+    # sessions run one after another.
     homes = [args.output / f'home-{job}' for job in range(max(1, args.jobs))]
     home = homes[0]
     store = args.output / 'worlds'
@@ -515,10 +529,11 @@ def main():
         for h in homes:
             free.put(h)
 
-        def run_in_own_home(probe):
+        def run_in_own_home(probe, n, offset):
             own = free.get()
             try:
-                return run_batch_probe(binary, own, store, probe, args.timeout)
+                return batch(binary, own, f"(scaling-run '{probe['name']} {n} {offset})", args.timeout,
+                             world=True, store=store)[-1]
             finally:
                 free.put(own)
         if args.only is not None:
@@ -528,14 +543,7 @@ def main():
             probes = [p for p in probes if p['name'] in args.only]
         batch_probes = [p for p in probes if not p['gui'] and args.mode != 'gui']
         gui_probes = [p for p in probes if p['gui'] and args.mode != 'batch']
-        rows = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = {pool.submit(run_in_own_home, p): p for p in batch_probes}
-            for future, probe in futures.items():
-                try:
-                    rows[probe['name']] = future.result()
-                except Refused as error:
-                    rows[probe['name']] = refused(probe, error)
+        rows = run_batch_probes(run_in_own_home, batch_probes, args.jobs)
         if gui_probes:
             rows.update(run_gui_probes(binary, homes, gui_probes, args.timeout))
         report['rows'] = [rows[p['name']] for p in batch_probes + gui_probes]

@@ -4,8 +4,9 @@
 //! nothing: the placement is transparent where neither draws, so the page's
 //! own background shows through at the frame's opacity.  Every motion is a property motion the host
 //! samples: the mark's assembly, its turn and its light cycle are uniforms
-//! with motions, the letters rise in succession.  Under
-//! reduced motion they all snap to their targets, which are the still frame.
+//! with motions, the letters rise in succession.  Each motion plays once and
+//! ends on its target, together the still frame, which reduced motion shows
+//! at once; on the loading screen the turn and the light go on ([`Turn`]).
 //!
 //! Pure: geometry in, a diff and WGSL out.  The mark and wordmark outlines
 //! and where a view puts them come from romacs-logo, so this rendition and
@@ -138,10 +139,19 @@ pub(crate) fn geometry(view: romacs_logo::View, cell: Size, ribbons: bool) -> Op
     })
 }
 
+/// How long the mark turns under its light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// Into its pose, once: the page's.
+    Once,
+    /// For as long as it shows: the loading screen's, while work goes on.
+    Forever,
+}
+
 /// The scene drawing GEOMETRY, from its first frame: the nodes at their
-/// starting values and the motions toward their targets; unless POLICY is
-/// `On`, the targets alone, the still frame.
-pub(crate) fn scene(g: &Geometry, colours: LogoColours, policy: Policy) -> Diff {
+/// starting values and the motions toward their targets, the mark turning
+/// as TURN says; unless POLICY is `On`, the targets alone, the still frame.
+pub(crate) fn scene(g: &Geometry, colours: LogoColours, policy: Policy, turn: Turn) -> Diff {
     let at = |spec: NodeSpec, r: Rect| {
         spec.with(|c| {
             c.transform.x = px::narrow(r.x0);
@@ -165,12 +175,15 @@ pub(crate) fn scene(g: &Geometry, colours: LogoColours, policy: Policy) -> Diff 
         value: Some(Value::Num(value)),
         animate: (policy == Policy::On).then_some(Animate::Motion { spec, repeat }),
     };
-    let forever = |alternate| Repeat::Forever { alternate };
+    let turning = |alternate| match turn {
+        Turn::Once => Repeat::Once,
+        Turn::Forever => Repeat::Forever { alternate },
+    };
     let mut ops = vec![
         Op::Insert { parent: NodeId::ROOT, index: 0, node: mark },
-        set(MARK, Prop::Uniform(0), YAW.1, tween(9000, None, TransitionEasing::EaseInOutCubic), forever(true)),
-        set(MARK, Prop::Uniform(1), PITCH.1, tween(13000, None, TransitionEasing::EaseInOutCubic), forever(true)),
-        set(MARK, Prop::Uniform(2), 1.0, tween(7000, None, TransitionEasing::Linear), forever(false)),
+        set(MARK, Prop::Uniform(0), YAW.1, tween(9000, None, TransitionEasing::EaseInOutCubic), turning(true)),
+        set(MARK, Prop::Uniform(1), PITCH.1, tween(romacs_logo::landing::MOTION_MS, None, TransitionEasing::EaseInOutCubic), turning(true)),
+        set(MARK, Prop::Uniform(2), 1.0, tween(7000, None, TransitionEasing::Linear), turning(false)),
         set(MARK, Prop::Uniform(3), 1.0, tween(romacs_logo::landing::ENTRANCE_MS, None, TransitionEasing::Linear), Repeat::Once),
     ];
     for (id, data) in letters().zip(wordmark(g.word.size())) {

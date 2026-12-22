@@ -498,12 +498,14 @@ last active at TIME; with UNLOADED, store it alone."
                                         (funcall unloaded parent))))
                              (apply #'romacs-agent-lead-tests--pages args)))
                    (whole (cl-letf (((symbol-function 'romacs-agent-tools--listing)
-                                     (lambda (&optional _) (funcall full))))
+                                     (lambda (&optional _) (funcall full)))
+                                    ((symbol-function 'romacs-agent-tools--list-scope)
+                                     (lambda (&rest _) (cons (funcall full) 0))))
                             (apply #'romacs-agent-lead-tests--pages args))))
               (should (equal scoped whole))
               ;; Rows read in Rust for the caller's children alone, unless
               ;; all or a caller that is no agent session (its roots).
-              (should (equal (delete-dups asked) (list (and who (not all) who))))
+              (should (equal (delete-dups asked) (and who (not all) (list who))))
               (setq asked nil)))))
       (let* ((answer (romacs-agent-tools--list (romacs-agent-lead-tests--args)))
              (mine (cl-remove-if-not (lambda (row) (string-prefix-p "c" (gethash "taskId" row)))
@@ -672,7 +674,8 @@ last active at TIME; with UNLOADED, store it alone."
 
 (ert-deftest romacs-agent-lead-root-send-only-suggests-an-answer-to-that-session ()
   (romacs-agent-lead-tests--with
-    (let* ((sender (romacs-agent-get (romacs-agent-tools--caller)))
+    (let* ((romacs-agent-contact nil)
+           (sender (romacs-agent-get (romacs-agent-tools--caller)))
            (target (romacs-agent-lead-tests--child sender (file-name-directory (romacs-agent-dir sender))))
            (target-id (romacs-agent-id target))
            (other "m-aaaaaaaa-0000-4000-8000-000000000001")
