@@ -219,5 +219,12 @@ when KNOWN already holds that exact running invocation and metadata."
       (list :unit (plist-get watch :unit) :output output
             :invocation invocation :collect collect))))
 
+(defun romacs-agent-watch--same-p (a b)
+  "Whether watches A and B watch the same: a unit, or a file's section."
+  (cond ((plist-get a :unit) (equal (plist-get a :unit) (plist-get b :unit)))
+        ((plist-get a :interval) (equal (plist-get a :interval) (plist-get b :interval)))
+        (t (and (equal (plist-get a :file) (plist-get b :file))
+                (equal (plist-get a :section) (plist-get b :section))))))
+
 (provide 'romacs-agent-watch-state)
 ;;; romacs-agent-watch-state.el ends here

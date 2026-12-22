@@ -473,13 +473,6 @@ and it neither cancelled, stopped by its user, nor settled (MANIFEST)."
 
 ;;; The tool
 
-(defun romacs-agent-watch--same-p (a b)
-  "Whether watches A and B watch the same: a unit, or a file's section."
-  (cond ((plist-get a :unit) (equal (plist-get a :unit) (plist-get b :unit)))
-        ((plist-get a :interval) (equal (plist-get a :interval) (plist-get b :interval)))
-        (t (and (equal (plist-get a :file) (plist-get b :file))
-                (equal (plist-get a :section) (plist-get b :section))))))
-
 (defun romacs-agent-watch--named (watch)
   (cond
    ((plist-get watch :unit) (plist-get watch :unit))
@@ -560,6 +553,26 @@ A unit watch keeps the invocation it watches and the unit's CollectMode."
                   (plist-get status :state))))
     (romacs-agent-watch--reply id watch stop)))
 
+(defun romacs-agent-watch--register-running (task caller watch status retire)
+  "Add TASK's unit WATCH, its unit in STATUS, for CALLER.  RETIRE ends its
+registration.  Return the tool reply, or signal that a stop came first."
+  (let* ((id (romacs-agent-id task)) (key (cons id (plist-get watch :unit)))
+         (token (gethash key romacs-agent-watch--checking))
+         (wanted (lambda ()
+                   (and token (eq (gethash key romacs-agent-watch--checking) token)
+                        (eq (gethash id romacs-agent--sessions) task)
+                        (not (romacs-agent-watch--stopped-p task)))))
+         (stopped t) reply)
+    (unwind-protect
+        (when (funcall wanted)
+          (unless (equal id caller) (romacs-agent-tools--own task caller "watch for it"))
+          (setq reply (romacs-agent-watch--update task watch nil status wanted)
+                stopped (not (funcall wanted))))
+      (funcall retire))
+    (when stopped
+      (user-error "The watch on unit %s or its task was stopped before it started" (plist-get watch :unit)))
+    reply))
+
 (defun romacs-agent-watch--register-unit (task caller watch)
   "Defer registering TASK's unit WATCH until systemd replies to CALLER's
 request, unless a stop of it comes meanwhile."
@@ -571,10 +584,6 @@ request, unless a stop of it comes meanwhile."
                    (when (eq (gethash key romacs-agent-watch--checking) token)
                      (remhash key romacs-agent-watch--checking)
                      t)))
-         (wanted (lambda ()
-                   (and (eq (gethash key romacs-agent-watch--checking) token)
-                        (eq (gethash id romacs-agent--sessions) task)
-                        (not (romacs-agent-watch--stopped-p task)))))
          (states nil) (adding nil)
          (deadline (+ (float-time) 10))
          (process nil))
@@ -595,16 +604,9 @@ request, unless a stop of it comes meanwhile."
        (cond (adding nil)
              (states
               (setq adding t)
-              (let ((stopped t) reply)
-                (unwind-protect
-                    (when (funcall wanted)
-                      (unless (equal id caller) (romacs-agent-tools--own task caller "watch for it"))
-                      (setq reply (romacs-agent-watch--update task watch nil (gethash unit states) wanted)
-                            stopped (not (funcall wanted))))
-                  (funcall retire))
-                (when stopped
-                  (user-error "The watch on unit %s or its task was stopped before it started" unit))
-                (list reply)))
+              (unless (eq (gethash key romacs-agent-watch--checking) token)
+                (user-error "The watch on unit %s was stopped before it started" unit))
+              (list (romacs-agent-watch--register-running task caller watch (gethash unit states) retire)))
              ((>= (float-time) deadline)
               (funcall retire)
               (when (process-live-p process) (delete-process process))
