@@ -14,6 +14,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-live)
+(require 'romacs-live-restart)
 
 ;; The fixtures' variables, defined as each test loads its files.
 (defvar rlt-km-map)
@@ -31,6 +32,7 @@
 (defvar rlt-lk-map)
 (defvar romacs-server-build-watch)
 (defvar warm-restart-directory)
+(defvar warm-restart-activate-functions)
 
 (declare-function romacs-runtime-epoch "crates/romacs-vm/src/prims/sysname.rs" ())
 
@@ -77,7 +79,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
   (declare (indent 2))
   `(let* ((,fixture (romacs-live-tests--fixture ,files))
           (load-path (cons (expand-file-name "lisp" (plist-get ,fixture :build)) load-path))
-          (romacs-live-ledger nil) (romacs-live--retired nil) (romacs-live-last-report nil) (romacs-live--running nil)
+          (romacs-live-ledger nil) (romacs-live-left nil) (romacs-live--retired nil) (romacs-live-last-report nil) (romacs-live--running nil)
           (romacs-live-mode-line nil) (global-mode-string nil)
           (romacs-live-directory (expand-file-name "store" (plist-get ,fixture :top)))
           (romacs-live-keymap-defaults-function nil))
@@ -894,11 +896,12 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
 
 (defun romacs-live-tests--restart (ledger)
   "Replay LEDGER as a restart's successor does, through its image part's
-reader; the report."
-  (let ((done nil))
+reader, then what waits for its buffers; the report."
+  (let ((done nil) (warm-restart-activate-functions nil))
     (cl-letf (((symbol-function 'message) #'ignore))
       (romacs-live-restore-ledger ledger (lambda () (setq done t))))
     (should done)
+    (mapc #'funcall warm-restart-activate-functions)
     romacs-live-last-report))
 
 (ert-deftest romacs-live-deletion-retires-only-that-file-from-restart ()
@@ -1036,6 +1039,61 @@ reader; the report."
         (should (equal (plist-get (car (plist-get romacs-live-ledger :entries)) :source)
                        (plist-get (car (plist-get ledger :entries)) :source)))))))
 
+(defun romacs-live-tests--build-of (program root)
+  "The `romacs-live-build' of a session PROGRAM runs on the runtime ROOT."
+  (let ((process-environment (cons (concat "ROMACS_RUNTIME_ROOT=" root) process-environment)))
+    (with-temp-buffer
+      (call-process program nil t nil "-Q" "--batch" "-l" (locate-library "romacs-build")
+                    "-l" (locate-library "romacs-live-source") "--eval" "(message \"BUILD %S\" (romacs-live-build))")
+      (goto-char (point-min))
+      (re-search-forward "^BUILD ")
+      (read (current-buffer)))))
+
+(ert-deftest romacs-live-a-rebuilt-executable-is-another-build ()
+  ;; Without a build.json too, as in a source tree where one was rebuilt.
+  (let* ((root (make-temp-file "romacs-live-exe-" t)) (program (expand-file-name "romacs" root))
+         (ours (file-truename (expand-file-name invocation-name invocation-directory))))
+    (unwind-protect
+        (cl-flet ((build () (romacs-live-tests--build-of program root))
+                  (same-p (theirs mine)
+                    (cl-letf (((symbol-function 'romacs-live-build) (lambda () mine))) (romacs-live--same-build-p theirs))))
+          (make-symbolic-link (directory-file-name lisp-directory) (expand-file-name "lisp" root))
+          (make-symbolic-link (directory-file-name data-directory) (expand-file-name "etc" root))
+          (copy-file ours program)
+          (let ((before (build)))
+            (should (same-p before (build)))
+            (delete-file program)
+            (copy-file ours program)
+            (should-not (same-p before (build)))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-live-one-build-by-another-path-is-the-same ()
+  ;; A restart may name the build by its link: its record says which it is.
+  (let ((ours (list :commit "c" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 2) (3 . 4)))))
+    (cl-letf (((symbol-function 'romacs-live-build) (lambda () ours)))
+      (should (romacs-live--same-build-p (list :commit "c" :tree "t" :root "/current" :epoch "e" :executable '((1 2) (3 . 4)))))
+      (should-not (romacs-live--same-build-p (list :commit "d" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 2) (3 . 4)))))
+      (should-not (romacs-live--same-build-p (list :commit "c" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 9) (3 . 4))))))))
+
+(ert-deftest romacs-live-a-build-without-a-commit-is-known-by-its-roots-true-name ()
+  (let* ((dir (file-name-as-directory (make-temp-file "romacs-live-root-" t)))
+         (real (concat dir "real")) (link (concat dir "link"))
+         (build (lambda (root) (list :commit nil :tree nil :root root :epoch "e" :executable '((1 2) (3 . 4))))))
+    (unwind-protect
+        (progn
+          (make-directory real)
+          (make-symbolic-link real link)
+          (cl-letf (((symbol-function 'romacs-live-build) (lambda () (funcall build (concat real "/")))))
+            (should (romacs-live--same-build-p (funcall build link)))
+            (should-not (romacs-live--same-build-p (funcall build dir)))
+            (should-not (romacs-live--same-build-p (funcall build nil)))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-live-an-unknown-executable-is-no-build-of-ours ()
+  (dolist (build (list nil (list :commit nil :tree nil :root nil :epoch nil) (list :commit "c" :tree "t" :root "/r" :epoch "e")))
+    (cl-letf (((symbol-function 'romacs-live-build) (lambda () build)))
+      (should-not (romacs-live--same-build-p build)))))
+
 (ert-deftest romacs-live-a-restart-drops-what-the-build-took-or-changed ()
   (romacs-live-tests--with fx
       `(("lisp/rlt-ld.el" . ,(romacs-live-tests--file "rlt-ld" "(defun rlt-ld-f () 1)"))
@@ -1058,6 +1116,69 @@ reader; the report."
                          '(("lisp/rlt-ld.el" landed) ("lisp/rlt-sp.el" superseded))))
           (should-not romacs-live-ledger))))))
 
+(defun romacs-live-tests--onto-another-build (fx paths)
+  "Make FX's build another commit's, the session's ledger gone, and load the
+build's own PATHS, as a restart onto a newer build does."
+  (romacs-live-tests--write (expand-file-name "build.json" (plist-get fx :build)) "{\"commit\":\"another\"}")
+  (setq romacs-live-ledger nil)
+  (dolist (path paths) (load (expand-file-name path (plist-get fx :build)) nil t)))
+
+(ert-deftest romacs-live-another-build-runs-no-live-file-until-asked ()
+  ;; The files a restart onto another build finds in the image are named
+  ;; with the command that loads them; one the build has needs none, and
+  ;; one it changed since is not put back even then.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-ob.el" . ,(romacs-live-tests--file "rlt-ob" "(defun rlt-ob-f () 1)"))
+        ("lisp/rlt-ol.el" . ,(romacs-live-tests--file "rlt-ol" "(defun rlt-ol-f () 1)"))
+        ("lisp/rlt-oc.el" . ,(romacs-live-tests--file "rlt-oc" "(defun rlt-oc-f () 1)")))
+    (let ((paths '("lisp/rlt-ob.el" "lisp/rlt-ol.el" "lisp/rlt-oc.el"))
+          (landed (romacs-live-tests--file "rlt-ol" "(defun rlt-ol-f () 2)"))
+          (warned nil))
+      (dolist (library '(rlt-ob rlt-ol rlt-oc)) (require library))
+      (romacs-live-tests--edit fx "lisp/rlt-ob.el" (romacs-live-tests--file "rlt-ob" "(defun rlt-ob-f () 2)"))
+      (romacs-live-tests--edit fx "lisp/rlt-ol.el" landed)
+      (romacs-live-tests--edit fx "lisp/rlt-oc.el" (romacs-live-tests--file "rlt-oc" "(defun rlt-oc-f () 2)"))
+      (romacs-live-tests--update fx)
+      (let ((ledger (copy-tree romacs-live-ledger)))
+        (romacs-live-tests--write (expand-file-name "lisp/rlt-ol.el" (plist-get fx :build)) landed)
+        (romacs-live-tests--write (expand-file-name "lisp/rlt-oc.el" (plist-get fx :build))
+                                  (romacs-live-tests--file "rlt-oc" "(defun rlt-oc-f () 3)"))
+        (romacs-live-tests--onto-another-build fx paths)
+        (cl-letf (((symbol-function 'display-warning) (lambda (_type message &rest _) (setq warned message))))
+          (let ((report (romacs-live-tests--restart ledger)))
+            (should-not romacs-live-ledger)
+            (should (= (funcall 'rlt-ob-f) 1))
+            (should (equal (sort (mapcar (lambda (d) (cons (plist-get d :path) (plist-get d :why))) (plist-get report :dropped))
+                                 (lambda (a b) (string< (car a) (car b))))
+                           '(("lisp/rlt-ob.el" . left) ("lisp/rlt-oc.el" . superseded) ("lisp/rlt-ol.el" . landed))))))
+        (should (string-match-p "rlt-ob\\.el.*romacs-live-reapply" warned))
+        (should (string-match-p "rlt-oc\\.el.*romacs-live-update" warned))
+        (should-not (string-search "rlt-ol" warned))
+        (with-temp-buffer
+          (romacs-live--insert-report romacs-live-last-report)
+          (should (string-search "romacs-live-reapply" (buffer-string))))
+        (cl-letf (((symbol-function 'message) #'ignore)) (romacs-live-reapply))
+        (should (= (funcall 'rlt-ob-f) 2))
+        (should (= (funcall 'rlt-oc-f) 3))
+        (should (equal (mapcar (lambda (e) (plist-get e :path)) (plist-get romacs-live-ledger :entries)) '("lisp/rlt-ob.el")))
+        (should-not romacs-live-left)
+        (should-error (romacs-live-reapply) :type 'user-error)))))
+
+(ert-deftest romacs-live-another-build-with-every-live-file-says-nothing ()
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-oa.el" . ,(romacs-live-tests--file "rlt-oa" "(defun rlt-oa-f () 1)")))
+    (require 'rlt-oa)
+    (let ((landed (romacs-live-tests--file "rlt-oa" "(defun rlt-oa-f () 2)")))
+      (romacs-live-tests--edit fx "lisp/rlt-oa.el" landed)
+      (romacs-live-tests--update fx)
+      (let ((ledger (copy-tree romacs-live-ledger)))
+        (romacs-live-tests--write (expand-file-name "lisp/rlt-oa.el" (plist-get fx :build)) landed)
+        (romacs-live-tests--onto-another-build fx '("lisp/rlt-oa.el"))
+        (cl-letf (((symbol-function 'display-warning) (lambda (&rest _) (ert-fail "Warned of a landed file"))))
+          (romacs-live-tests--restart ledger))
+        (should-not romacs-live-left)
+        (should (= (funcall 'rlt-oa-f) 2))))))
+
 (ert-deftest romacs-live-a-restart-after-two-updates-puts-the-last-back ()
   ;; build -> B -> C, then a restart into the same build: C's base is B,
   ;; but what is compared with the build is the build's own copy.
@@ -1076,7 +1197,8 @@ reader; the report."
 
 (ert-deftest romacs-live-a-session-with-live-files-keeps-them-over-an-image ()
   (let ((romacs-live-ledger '(:entries ((:path "lisp/x.el")))) (called nil))
-    (should-error (romacs-live-restore-ledger '(:entries nil) (lambda () (setq called t))) :type 'user-error)
+    (should-error (romacs-live-restore-ledger (list :build (romacs-live-build)) (lambda () (setq called t)))
+                  :type 'user-error)
     (should-not called)))
 
 (ert-deftest romacs-live-a-replay-that-puts-nothing-back-says-why ()
@@ -1112,9 +1234,9 @@ reader; the report."
       (delete-directory installed t))))
 
 (ert-deftest romacs-live-a-prune-keeps-what-a-session-or-image-needs ()
-  ;; Four blobs, three of them unused for ten days: the one a restart's
-  ;; image names stays, the ledger's stays, the recent one stays, the
-  ;; other goes.
+  ;; Five blobs, four of them unused for ten days: those a restart's
+  ;; image and a claimed one name stay, the ledger's stays, the recent
+  ;; one stays, the other goes.
   (let* ((top (file-name-as-directory (make-temp-file "romacs-live-prune-" t)))
          ;; A quote in the store's path: an image prints it escaped.
          (romacs-live-directory (expand-file-name "the \"live\" store/" top))
@@ -1125,15 +1247,16 @@ reader; the report."
          (romacs-live-ledger (list :entries (list (list :path "lisp/l.el" :new (funcall blob ?d))))))
     (unwind-protect
         (progn
-          (dolist (c '(?a ?b ?c ?d))
+          (dolist (c '(?a ?b ?c ?d ?e))
             (let ((dir (expand-file-name (funcall blob c) romacs-live-directory)))
               (make-directory dir t)
               (write-region "x" nil (expand-file-name "x.el" dir) nil 'silent)
               (unless (eq c ?c) (set-file-times dir old))))
-          (make-directory warm-restart-directory t)
-          (write-region (format "(:parts ((romacs-live-restore-ledger :entries ((:file %S)))))"
-                                (expand-file-name (concat (funcall blob ?b) "/x.el") romacs-live-directory))
-                        nil (expand-file-name "pending.image" warm-restart-directory) nil 'silent)
+          (make-directory (expand-file-name "checkpoints/" warm-restart-directory) t)
+          (pcase-dolist (`(,c . ,image) '((?b . "pending.image") (?e . "checkpoints/claiming-1-x-pending.image")))
+            (write-region (format "(:parts ((romacs-live-restore-ledger :entries ((:file %S)))))"
+                                  (expand-file-name (concat (funcall blob c) "/x.el") romacs-live-directory))
+                          nil (expand-file-name image warm-restart-directory) nil 'silent))
           ;; An image that cannot be read: nothing is known safe to go.
           (make-directory (expand-file-name "unreadable.image" warm-restart-directory))
           (should-not (romacs-live-prune-store))
@@ -1143,7 +1266,8 @@ reader; the report."
             (should (equal (mapcar #'file-name-nondirectory removed) (list (funcall blob ?a))))
             (should (file-directory-p (expand-file-name (funcall blob ?b) romacs-live-directory)))
             (should (file-directory-p (expand-file-name (funcall blob ?c) romacs-live-directory)))
-            (should (file-directory-p (expand-file-name (funcall blob ?d) romacs-live-directory)))))
+            (should (file-directory-p (expand-file-name (funcall blob ?d) romacs-live-directory)))
+            (should (file-directory-p (expand-file-name (funcall blob ?e) romacs-live-directory)))))
       (delete-directory top t))))
 
 (ert-deftest romacs-live-forms-diff-names-each-definition ()

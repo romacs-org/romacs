@@ -26,7 +26,7 @@ fn a_nested_compile_ends_with_the_killed_session() {
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-compile-parent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (store, lib) = (root.join("store"), root.join("lib"));
-    for dir in ["home", "tmp", "worlds"] {
+    for dir in ["home", "tmp", "worlds-2"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(dir)).unwrap();
     }
     std::fs::create_dir_all(&lib).unwrap();
@@ -46,7 +46,7 @@ fn a_nested_compile_ends_with_the_killed_session() {
     // A shell stands for the session: the compile is its child.
     let mut session = Command::new("/bin/sh")
         .args(["-c", "ROMACS_COMPILE_PARENT=$$ \"$@\" & wait", "sh", env!("CARGO_BIN_EXE_romacs-vm-gui"), "--world-store"])
-        .arg(store.join("worlds")).arg("--compile-lisp").arg(lib.join("t-parent-outer.el"))
+        .arg(store.join("worlds-2")).arg("--compile-lisp").arg(lib.join("t-parent-outer.el"))
         .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", store.join("home")).env("TMPDIR", store.join("tmp"))
         .env("LANG", "C.UTF-8").env("ROMACS_RUNTIME_ROOT", tree).env("ROMACS_COMPILED_LISP", "on")
         .env("ROMACS_COMPILED_LISP_STORE", &store)

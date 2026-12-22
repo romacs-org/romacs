@@ -77,7 +77,7 @@ const SIDES: &[(&str, Side)] = &[
     ("input.clipboard_offers", Through), ("input.clipboard_image", Through), ("input.display_animates", Through),
     ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.take_key_repeats", Through),
     ("input.top_level_frames", Through), ("input.focus_frame", Through), ("input.event_frame", Through),
-    ("input.peer_scene", Own), ("input.redisplay_peer", Through), ("input.keep_reading", Own),
+    ("input.peer_scene", Own), ("input.redisplay_peer", Through), ("input.keep_reading", Own), ("input.asks", Own),
     ("input.discard_input", Through), ("input.display_lost", Cross),
     // prompt.rs: a list kept for the next wait, and the images' own flag;
     // the keys' latency records, a diagnostic written only under
@@ -216,7 +216,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn set_frame_fullscreen(&mut self, frame: u64, state: romacs_display_protocol::FrameFullscreen);
         fn set_visual_config(&mut self, config: &romacs_display_protocol::VisualConfig);
         fn lose_device(&mut self) -> bool;
-        fn startup_progress(&mut self, stage: &str, label: &str, count: Option<(u64, u64)>, failed: bool) -> bool;
+        fn startup_progress(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) -> bool;
         fn decode_image(&mut self, query: ImageQuery) -> Result<ImageFacts, String>;
         fn release_image(&mut self, id: u64);
         fn begin_decode(&mut self, query: ImageQuery) -> Result<ImageFacts, String>;
@@ -266,6 +266,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn pointer(&mut self) -> Option<(i32, i32)>;
         fn take_key_repeats(&mut self) -> Option<romacs_display_protocol::key_repeat_log::KeyRepeatCounts>;
         fn top_level_frames(&mut self) -> bool;
+        fn asks(&mut self, prompt: Option<u64>);
         fn event_frame(&mut self) -> Option<u64>;
         fn focus_frame(&mut self, frame: u64);
         fn keep_reading(&mut self);

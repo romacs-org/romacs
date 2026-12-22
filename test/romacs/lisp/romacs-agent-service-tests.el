@@ -314,7 +314,8 @@ rows sent already or not made yet: it ends with what a later reader gets."
       (setq held (romacs-agent-service-tests--mirror
                   first
                   (lambda (page rows)
-                    (push (gethash "id" (aref rows 0)) sent)
+                    ;; A page whose one session is gone has no row.
+                    (seq-doseq (row rows) (push (gethash "id" row) sent))
                     (when (= page 2)
                       (let ((left (seq-remove (lambda (id) (member id sent)) '("a" "b" "c" "d"))))
                         (delete-directory (expand-file-name (pop left) (romacs-agent--state-root)) t)

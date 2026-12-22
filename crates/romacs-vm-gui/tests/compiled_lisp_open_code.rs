@@ -52,7 +52,7 @@ const NATIVE: &str = r#";;; -*- lexical-binding: t -*-
 /// evaluates EXPRESSION: what it prints.
 fn session(root: &Path, compiled: bool, expression: &str) -> String {
     let home = root.join(if compiled { "on" } else { "off" });
-    for dir in ["config", "cache/romacs/worlds", "tmp"] {
+    for dir in ["config", "cache/romacs/worlds-2", "tmp"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))

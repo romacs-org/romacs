@@ -31,7 +31,8 @@
 ;; - advice and the user's hook functions stay, as `load' keeps them.
 ;; A file the session has not loaded is staged: its directory goes first
 ;; on `load-path', so a later `require' gets it.  romacs-live-report.el
-;; shows the ledger and the changes, file by file and definition by definition.
+;; shows the ledger and the changes, file by file and definition by definition;
+;; romacs-live-restart.el takes the files across a restart.
 
 ;;; Code:
 
@@ -113,15 +114,17 @@ relative to its `load-path' directory); return its file."
 
 (declare-function warm-restart--directory "warm-restart-paths" ())
 (declare-function romacs-restart--directory "warm-restart-launch" ())
+(declare-function romacs-checkpoint--directory "romacs-checkpoint-write" ())
 
 (defvar romacs-live--touch-timer nil
   "The hourly timer marking the ledger's store directories used.")
 
 (defun romacs-live--touch-ledger ()
   "Mark the store directories the ledger names used now."
-  (dolist (entry (plist-get romacs-live-ledger :entries))
-    (when-let* ((dir (plist-get entry :dir)) ((file-directory-p dir)))
-      (ignore-errors (set-file-times dir)))))
+  (warm-restart-locally
+    (dolist (entry (plist-get romacs-live-ledger :entries))
+      (when-let* ((dir (plist-get entry :dir)) ((file-directory-p dir)))
+        (ignore-errors (set-file-times dir))))))
 
 (defun romacs-live--keep-touching ()
   "Mark the ledger's directories used now, and hourly while it has entries."
@@ -135,7 +138,7 @@ relative to its `load-path' directory); return its file."
 
 (defun romacs-live--imaged-blobs ()
   "The store blobs the session images on disk name: a restart's pending
-image, a kept one, a rollback's; `unreadable' when an image could not be
+image, a claimed one, a rollback's; `unreadable' when an image could not be
 read, whose blobs are then unknown."
   (require 'warm-restart)
   ;; The store's path as an image prints it: `prin1''s escapes in place.
@@ -143,7 +146,7 @@ read, whose blobs are then unknown."
                          "\\([0-9a-f]\\{40,64\\}\\)/"))
         (blobs nil))
     (catch 'unreadable
-      (dolist (dir (list (warm-restart--directory) (romacs-restart--directory)))
+      (dolist (dir (list (warm-restart--directory) (romacs-checkpoint--directory) (romacs-restart--directory)))
         (when (file-directory-p dir)
           (dolist (image (directory-files dir t "\\.image\\'"))
             (with-temp-buffer
@@ -162,8 +165,11 @@ read, whose blobs are then unknown."
 session image names, none the ledger names, none used in the last DAYS
 \(default `romacs-live-store-keep-days', at least one).  Nothing goes
 when a session image cannot be read.  The deleted directories."
+  (warm-restart-locally (romacs-live--prune (max 1 (or days romacs-live-store-keep-days)))))
+
+(defun romacs-live--prune (days)
+  "Prune the store of what was last used over DAYS ago (`romacs-live-prune-store')."
   (let* ((store (romacs-live--store))
-         (days (max 1 (or days romacs-live-store-keep-days)))
          (imaged (romacs-live--imaged-blobs))
          (named (append (and (listp imaged) imaged)
                         (mapcar (lambda (e) (plist-get e :new)) (plist-get romacs-live-ledger :entries))))
@@ -559,10 +565,13 @@ and UNBIND-GONE; the report (`romacs-live-apply')."
 
 (defun romacs-live--survey-then (request callback)
   "Survey REQUEST in a worker VM, or here in batch; CALLBACK gets the
-survey, or signals' text as (:error TEXT)."
+survey, or signals' text as (:error TEXT), in whatever buffer is current
+then: from a local directory."
   (let ((source (plist-get request :source))
-        (answer (lambda (thunk) (funcall callback (condition-case err (funcall thunk)
-                                                     (error (list :error (error-message-string err))))))))
+        (answer (lambda (thunk)
+                  (warm-restart-locally
+                    (funcall callback (condition-case err (funcall thunk)
+                                        (error (list :error (error-message-string err)))))))))
     (cond
      ((eq (plist-get source :kind) 'ledger)
       ;; A replay reads the store and the build's own files: no git.
@@ -611,7 +620,7 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
                   (funcall callback report))))
     (condition-case err
         (romacs-live--survey-then
-         (romacs-live--request source)
+         (warm-restart-locally (romacs-live--request source))
          (lambda (survey)
            (condition-case err
                (if (plist-get survey :error)
@@ -622,10 +631,11 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
                        (funcall finish (romacs-live--plan-report plan))
                      (romacs-live--defaults-then
                       plan (lambda (plan)
-                             (funcall finish (condition-case err
-                                                 (append (romacs-live-apply plan (plist-get options :unbind-gone))
-                                                         (list :dropped (plist-get plan :dropped)))
-                                               ((error quit) (list :stopped (romacs-live--stopped err))))))))))
+                             (warm-restart-locally
+                               (funcall finish (condition-case err
+                                                   (append (romacs-live-apply plan (plist-get options :unbind-gone))
+                                                           (list :dropped (plist-get plan :dropped)))
+                                                 ((error quit) (list :stopped (romacs-live--stopped err)))))))))))
              ((error quit) (funcall finish (list :refusals (list (romacs-live--stopped err))))))))
       ((error quit) (setq romacs-live--running nil) (signal (car err) (cdr err))))))
 
@@ -644,38 +654,16 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
 
 (defun romacs-live-source (text &optional repository)
   "The source TEXT names: an existing directory is a worktree, an existing
-file a file, anything else a branch or commit of REPOSITORY."
-  (let ((file (expand-file-name text)))
-    (cond ((and (file-directory-p file) (romacs-live--tree-p file))
-           (list :kind 'worktree :directory file))
-          ((file-regular-p file) (list :kind 'files :files (list file)))
-          (t (list :kind 'rev :rev text :repository (or repository (romacs-live--repository)))))))
+file a file, anything else a branch or commit of REPOSITORY: this
+machine's, whatever directory is current."
+  (warm-restart-locally
+    (let ((file (expand-file-name text)))
+      (cond ((and (file-directory-p file) (romacs-live--tree-p file))
+             (list :kind 'worktree :directory file))
+            ((file-regular-p file) (list :kind 'files :files (list file)))
+            (t (list :kind 'rev :rev text :repository (or repository (romacs-live--repository))))))))
 
-;;;; Across a restart, and back to the build
-
-(defun romacs-live--image-part ()
-  "The ledger as a session image's part (`warm-restart-image-part-functions'):
-the successor puts its files back (`romacs-live-restore-ledger')."
-  (and (plist-get romacs-live-ledger :entries)
-       (cons 'romacs-live-restore-ledger (copy-tree romacs-live-ledger))))
-
-(add-hook 'warm-restart-image-part-functions #'romacs-live--image-part)
-
-;;;###autoload
-(defun romacs-live-restore-ledger (ledger done)
-  "Put LEDGER's live files back over this session, then call DONE: a
-restart's successor does, from its image (`romacs-live--image-part'),
-before any buffer comes back.  The files the build has since taken, or
-whose base it no longer has, are left out, and the report
-\(`romacs-live-ledger') says so.  A session with live files or an update
-of its own refuses: its patches would run unrecorded."
-  (when (or romacs-live--running (plist-get romacs-live-ledger :entries))
-    (user-error "This session runs live files of its own: the image's ledger is not put back"))
-  (romacs-live-start (list :kind 'ledger :ledger ledger)
-                     (lambda (report)
-                       (message "%s" (romacs-live-summary report))
-                       (romacs-live--refresh-mode-line)
-                       (funcall done))))
+;;;; Back to the build
 
 ;;;###autoload
 (defun romacs-session-reset-target ()
@@ -684,26 +672,27 @@ of its own refuses: its patches would run unrecorded."
 its runtime (`warm-restart--target'): never another build, one a restart
 command names or one beside the runtime."
   (let ((watch (bound-and-true-p romacs-server-build-watch)))
-    (if (and (stringp watch) (file-exists-p watch))
+    (if (and (stringp watch) (warm-restart-locally (file-exists-p watch)))
         watch
       (expand-file-name invocation-name invocation-directory))))
 
 ;;;###autoload
 (defun romacs-session-reset (&optional keep-buffers)
   "Restart onto the installed build with a fresh session: its image and
-init only, no live files (`romacs-live-ledger'), kill ring, registers,
-histories or kept globals; the content store loses what no session needs
-\(`romacs-live-prune-store').  Unsaved text is carried, as every restart
-carries it, and so are agent sessions and the keeper's terminals, the
-user's work outside the session.  With a prefix argument, KEEP-BUFFERS:
-the file buffers and their windows too.  The same supervised restart as
+init only, no live files (`romacs-live-ledger'), kill ring or registers;
+histories and recent files are savehist's and recentf's, and stay.  The
+content store loses what no session needs (`romacs-live-prune-store').
+Unsaved text is carried, as every restart carries it, and so are agent
+sessions and the keeper's terminals, the user's work outside the session.
+With a prefix argument, KEEP-BUFFERS: the file buffers and their windows
+too.  The same supervised restart as
 `romacs-restart', once the editor is idle (`warm-restart-request')."
   (interactive (list current-prefix-arg))
   (require 'warm-restart)
   (let ((target (romacs-session-reset-target))
         (live (length (plist-get romacs-live-ledger :entries))))
     (when (or (not (called-interactively-p 'any))
-              (yes-or-no-p (format "Reset onto %s%s, dropping histories and the kill ring%s? "
+              (yes-or-no-p (format "Reset onto %s%s, dropping the kill ring and registers%s? "
                                    (abbreviate-file-name target)
                                    (if (> live 0) (format " without its %d live files" live) "")
                                    (if keep-buffers "" " and every buffer but unsaved ones"))))
@@ -769,7 +758,8 @@ The report is in the *romacs-live* buffer (`romacs-live-ledger')."
   (romacs-mcp-check-instance arguments)
   (let* ((files (gethash "files" arguments)) (text (gethash "source" arguments)) (repo (gethash "repository" arguments))
          (source (cond ((and files (> (length files) 0))
-                        (list :kind 'files :files (mapcar (lambda (f) (expand-file-name f repo)) (append files nil))))
+                        (list :kind 'files :files (warm-restart-locally
+                                                     (mapcar (lambda (f) (expand-file-name f repo)) (append files nil)))))
                        (text (romacs-live-source text repo))
                        (t (user-error "Give source or files"))))
          (done nil))

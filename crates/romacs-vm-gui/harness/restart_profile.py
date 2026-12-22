@@ -19,7 +19,9 @@ paints, loads its init and restores each buffer.
 
 first_usable is when a private F12 command runs in the focused, restored
 selection.  It includes discovery (the 25 ms probe timer) and input
-delivery, and does not measure pixel presentation.  restored is when
+delivery, and does not measure pixel presentation.  A restart ignores a
+key pressed before its windows are on screen (prompt/discard.rs), so F12
+is pressed again until it runs.  restored is when
 warm-restart-last-report is set, even if that happens first.  Instruction
 counts cover the successor's evaluator from the end of init.  /proc
 samples are taken when the harness observes each event, possibly later.
@@ -176,6 +178,10 @@ def hidden_text(engine: Engine, size: int, *, create: bool = False) -> str:
     return digest
 
 
+# Seconds between two F12s: past the pause that ends what a restart ignores.
+RESEND = .35
+
+
 def measure_restore(engine: Engine, window: list, pressed: float) -> dict:
     """Watch both milestones together. A fast restore can beat the key."""
     result = {}
@@ -192,8 +198,9 @@ def measure_restore(engine: Engine, window: list, pressed: float) -> dict:
                 result[name] = stamp[0] - pressed
                 result[name + '_instructions'] = stamp[1]
                 result['new_proc_' + name] = proc(engine.process.pid)
-        if selected == window and 'key_sent' not in result:
-            result['key_sent'] = time.time() - pressed
+        now = time.time() - pressed
+        if selected == window and not key and now - result.get('key_sent', -RESEND) >= RESEND:
+            result['key_sent'] = now
             engine.keys(K('F12'))
         return key and done
 

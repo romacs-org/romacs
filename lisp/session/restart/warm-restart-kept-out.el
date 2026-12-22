@@ -11,7 +11,8 @@
 ;; `auto-encryption-mode' on or since turned off), an Org entry org-crypt
 ;; decrypted, and a file in a memory-only directory (romacs-ram-files.el).
 ;; Asking costs no file name handler a call: a remote file is never a
-;; memory-only one.  ledger/divergences VM2-SESSION-IMAGE.
+;; memory-only one.  A secret in other text is starred
+;; (`warm-restart-redacted').  ledger/divergences VM2-SESSION-IMAGE.
 
 ;;; Code:
 
@@ -50,6 +51,21 @@ org-crypt), or a memory-only file (`romacs-ram-files-p')."
         ((or (and buffer-file-name (romacs-ram-files-p buffer-file-name))
              (and buffer-file-truename (romacs-ram-files-p buffer-file-truename)))
          "a memory-only file, kept off the disk")))
+
+(defun warm-restart-redacted (text)
+  "TEXT, a string, without its properties, each character marked
+`romacs-secret' replaced by `*', one for one, so every position stays
+where it was.  Text saved without its properties goes through this
+first: nothing tells its secrets afterwards."
+  (let ((pos 0) (end (length text)) pieces)
+    (while (< pos end)
+      (let ((next (or (next-single-property-change pos 'romacs-secret text) end)))
+        (push (if (get-text-property pos 'romacs-secret text)
+                  (make-string (- next pos) ?*)
+                (substring-no-properties text pos next))
+              pieces)
+        (setq pos next)))
+    (apply #'concat (nreverse pieces))))
 
 (provide 'warm-restart-kept-out)
 ;;; warm-restart-kept-out.el ends here

@@ -70,8 +70,8 @@ row and its journal, read one after the other, are of the same moment."
 (defun romacs-agent-index-tests--start-real-host (dir socket script)
   "Launch real `romacs-agent-host' (non-ring) for DIR and SOCKET running python SCRIPT."
   (make-directory (file-name-directory socket) t)
-  (let ((program (or (romacs-agent--program "romacs-agent-host")
-                     (ert-fail "romacs-agent-host binary not found on PATH"))))
+  (let ((program (or (romacs-agent--found-program "romacs-agent-host")
+                     (ert-fail "romacs-agent-host is neither beside this binary nor on PATH: build romacs-mcp"))))
     (make-process :name "idx-real-host" :noquery t :connection-type 'pipe
                   :command (list program "--dir" dir "--socket" socket
                                  "--" "python3" "-u" script))))
@@ -744,8 +744,8 @@ as a board of every session recorded would."
   "Table-driven parity: real `romacs-agent-host' status matches Lisp fold across harnesses."
   (romacs-agent-test-index-with-no-sqlite
     (let ((script (expand-file-name "parity-child.py" root))
-          (program (or (romacs-agent--program "romacs-agent-host")
-                       (ert-fail "romacs-agent-host binary not found on PATH")))
+          (program (or (romacs-agent--found-program "romacs-agent-host")
+                       (ert-fail "romacs-agent-host is neither beside this binary nor on PATH: build romacs-mcp")))
           (cases '((codex-ok codex "codex-ok" nil)
                    (codex-plan codex "codex-plan" t)
                    (codex-plan-mode codex "codex-plan" t)
@@ -851,8 +851,8 @@ as a board of every session recorded would."
   "SIGKILL on a live supervisor resolves busy rows to `ended' across all harnesses despite stale sockets."
   (romacs-agent-test-index-with-no-sqlite
     (let ((script (expand-file-name "dead-child.py" root))
-          (program (or (romacs-agent--program "romacs-agent-host")
-                       (ert-fail "romacs-agent-host binary not found on PATH"))))
+          (program (or (romacs-agent--found-program "romacs-agent-host")
+                       (ert-fail "romacs-agent-host is neither beside this binary nor on PATH: build romacs-mcp"))))
       (romacs-agent-index-tests--write-parity-script script)
       (cl-loop for (harness mode extras) in `((codex "hold" nil) (agy "hold" nil)
                                               (claude "claude-ring" ("--ring" "--log" ,(expand-file-name "d.jsonl" root))))

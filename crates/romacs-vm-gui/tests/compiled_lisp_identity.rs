@@ -14,7 +14,7 @@ use std::process::Command;
 /// tree TREE and diagnostics on: what it said on standard error.
 fn compile(store: &Path, tree: &Path, file: &Path) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
-        .arg("--world-store").arg(store.join("worlds")).arg("--compile-lisp").arg(file)
+        .arg("--world-store").arg(store.join("worlds-2")).arg("--compile-lisp").arg(file)
         .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", store.join("home")).env("TMPDIR", store.join("tmp"))
         .env("LANG", "C.UTF-8").env("ROMACS_RUNTIME_ROOT", tree).env("ROMACS_COMPILED_LISP", "on")
         .env("ROMACS_COMPILED_LISP_STORE", store).env("ROMACS_DIAGNOSTICS", "1")
@@ -33,7 +33,7 @@ fn fresh(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("romacs-compile-identity-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let store = root.join("store");
-    for dir in ["home", "tmp", "worlds"] {
+    for dir in ["home", "tmp", "worlds-2"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(dir)).unwrap();
     }
     std::fs::create_dir_all(root.join("lib")).unwrap();
@@ -80,7 +80,7 @@ fn a_compile_process_says_it_keys_by_the_world_it_restored() {
         .find(|event| event.get("compile_identity").is_some())
         .unwrap_or_else(|| panic!("the compile process said nothing of its identity: {said}"));
     assert_eq!(event["compile_identity"], "restored", "{said}");
-    let manifests: Vec<_> = std::fs::read_dir(store.join("worlds")).unwrap().filter_map(Result::ok).map(|e| e.path())
+    let manifests: Vec<_> = std::fs::read_dir(store.join("worlds-2")).unwrap().filter_map(Result::ok).map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json") && p.file_stem().is_some_and(|s| s.len() == 64))
         .collect();
     assert_eq!(manifests.len(), 1, "one compile world: {manifests:?}");

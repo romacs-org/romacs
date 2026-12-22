@@ -21,7 +21,9 @@
 ;;       the user's own (`romacs-usage-log-user-error-p': a C-g, the
 ;;       buffer's end, a refusing command);
 ;;   {"kind":"session","event":"start"|"init-done"|"kill","seconds":S}
-;;       S seconds after `before-init-time';
+;;       S seconds after `before-init-time'; a restart's session also has
+;;       "laid-out", its windows back, and "restored" or "restore-failed",
+;;       the restore's end (warm-restart-restore.el);
 ;;   {"kind":"slow","command":C,"mode":M,"n":N,"ms":TOTAL,"redisplay_ms":R,"max":MAX,"t":T}
 ;;       commands C in mode M whose command loop (from `pre-command-hook'
 ;;       to the end of `post-command-hook', its other functions too) and
@@ -394,8 +396,9 @@ The first of its kind carries the backtrace its signal left, if one was taken."
       (/ (round (* 1000 (float-time (time-subtract nil before-init-time)))) 1000.0)
     0))
 
-(defun romacs-usage-log--event (event)
-  (romacs-usage-log--push :kind "session" :event event :seconds (romacs-usage-log--seconds)))
+(defun romacs-usage-log-event (event)
+  "Put on record that the session reached EVENT, a string, and when."
+  (romacs-usage-log-note "session" :event event :seconds (romacs-usage-log--seconds)))
 
 (defun romacs-usage-log--collections ()
   "The lines of the collections since the last call, oldest first."
@@ -488,10 +491,10 @@ or repeated, or there is no display."
   (add-function :before command-error-function #'romacs-usage-log--command-error)
   ;; Another's hook stays: backtraces are only taken where none is set.
   (unless signal-hook-function (setq signal-hook-function #'romacs-usage-log--signal))
-  (romacs-usage-log--event "init-done"))
+  (romacs-usage-log-event "init-done"))
 
 (defun romacs-usage-log--kill ()
-  (romacs-usage-log--event "kill")
+  (romacs-usage-log-event "kill")
   ;; No redisplay comes now.
   (romacs-usage-log--charge)
   (let ((romacs-usage-log--ending t))
@@ -508,7 +511,7 @@ or repeated, or there is no display."
   (add-hook 'kill-emacs-hook #'romacs-usage-log--kill 90)
   (setq romacs-usage-log--timer
         (run-with-timer romacs-usage-log-interval romacs-usage-log-interval #'romacs-usage-log-flush))
-  (romacs-usage-log--event "start")
+  (romacs-usage-log-event "start")
   (romacs-usage-log-flush))
 
 (defun romacs-usage-log-stop ()

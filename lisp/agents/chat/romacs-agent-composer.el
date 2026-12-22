@@ -380,13 +380,19 @@ Keep it during history recall and let undo restore it with the text."
     (setq romacs-agent-log--draft-id id)))
 
 (defun romacs-agent-log--composer-plain (beg end _length)
-  "Strip properties from text inserted between BEG and END in the draft."
+  "Strip properties from text inserted between BEG and END in the draft.
+A secret stays marked, so no save writes it (`romacs-agent-log--draft-saved');
+what is typed after it is no part of it."
   (when (and (markerp romacs-agent-log--input) (< beg end) (>= beg romacs-agent-log--input)
              (or (text-properties-at beg)
                  (and (< (1+ beg) end)
                       (< (next-property-change beg nil end) end))))
     (let ((inhibit-modification-hooks t) (inhibit-read-only t))
-      (set-text-properties beg end nil))))
+      (while (< beg end)
+        (let ((next (next-single-property-change beg 'romacs-secret nil end)))
+          (set-text-properties beg next (and (get-text-property beg 'romacs-secret)
+                                             '(romacs-secret t rear-nonsticky (romacs-secret))))
+          (setq beg next))))))
 
 (defun romacs-agent-composer--open-p ()
   "Whether the current composer has an open input session."

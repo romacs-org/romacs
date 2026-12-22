@@ -15,8 +15,6 @@ single entry.
 
 ## Observable by a package: save batch (WIP, not accepted)
 
-## Observable by a package: executable image immutability
-
 ## Observable by a package: isolates and frozen values
 
 ## Font selection order

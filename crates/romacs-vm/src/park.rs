@@ -229,6 +229,7 @@ impl Vm {
         let call_deadline = turn.call_deadline.take();
         self.owner_turns.record_buried(&turn);
         let own = turn.selection;
+        let command = turn.owner().is_some();
         let presses = turn.quit_presses;
         // The one quit signal goes back to the turn, in place before its state is.
         std::mem::swap(&mut turn.mutator.quit, &mut self.mutator.quit);
@@ -238,9 +239,9 @@ impl Vm {
         // It runs in its own window again, the user's selection kept to give
         // back. The window it began in stays the one it may park in
         // (`turn_blocks_at`): a prompt it resumed in is left at its end.
-        // With its window gone and none to stand in, it wakes as a C-g does,
+        // With a command's window gone and none to stand in, it wakes as a C-g does,
         // each wait's own cleanup run, and its quit look signals the loss.
-        let woke = if self.swap_in_selection(own, background) { woke } else { Woke::Quit };
+        let woke = if self.swap_in_selection(own, background, command) { woke } else { Woke::Quit };
         if self.owner_turns.owner.is_some() { self.mutator.quit.resume_owner(id.0, self.selected_root_id()); }
         if self.mutator.turn_window.and_then(|began| self.live_window_with_id(began)).is_none() {
             self.mutator.turn_window = self.selection_now();

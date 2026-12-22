@@ -223,6 +223,8 @@ def run(args, base, name, output):
                                   ' :lost (mapcar (lambda (e) (format "%S" e)) (plist-get warm-restart-last-report :lost))'
                                   ' :error (plist-get warm-restart-last-report :error))'))
         state = root / 'home/.local/state/romacs/warm-restart'
+        # The successor deletes the image once its own checkpoint holds the text.
+        left = [p.name for p in state.rglob('*.image') if not p.name.startswith('checkpoint-')]
         entry.update(after=after, report=report, status=status, asked=asking, old_pid=old_pid, new_pid=new_pid,
                      restart_seconds=seconds, images=sorted(p.name for p in state.iterdir()) if state.exists() else [])
         same = lambda key: before[key] == after[key]
@@ -242,7 +244,7 @@ def run(args, base, name, output):
             'files on disk untouched': (root / 'work/a.txt').read_text() == A_TEXT
                                        and (root / 'work/b.el').read_text() == B_TEXT,
             'restore without problems': report['problems'] == 0 and report['error'] is None,
-            'image consumed': 'restored.image' in entry['images'],
+            'image consumed, its text checkpointed': not left and len(list(state.glob('checkpoints/checkpoint-*.image'))) == 1,
             'the expected build': after['exe'] == str(Path(expected_exe).resolve()) or after['exe'] == expected_exe,
         }
         if name == 'newer':

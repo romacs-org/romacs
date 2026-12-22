@@ -346,7 +346,56 @@ timers left, those they leave too; `floating' says which."
         (should (equal (romacs-agent-log--draft-unsent) "mine")))
       (type chat "!")
       (with-current-buffer chat
-        (should (equal (romacs-agent-log--draft-unsent) "older prompt!"))))))
+        ;; Edited, that prompt is the user's too: neither is lost.
+        (should (equal (romacs-agent-log--draft-unsent) "mine\n\nolder prompt!")))
+      (later)
+      (should (equal (kept) "mine\n\nolder prompt!")))))
+
+(ert-deftest romacs-agent-draft-keeps-no-secret-on-disk ()
+  (romacs-agent-draft-tests--with
+    (let ((chat (open)) (answer nil))
+      (type chat (concat "log in with " (propertize "hunter2" 'romacs-secret t)))
+      (later)
+      (should (equal (kept) "log in with *******"))
+      (should (equal (draft chat) "log in with hunter2"))
+      ;; Sent and closed before the answer: the starred one kept goes too.
+      (cl-letf (((symbol-function 'romacs-agent-log--act)
+                 (lambda (act &optional intent then)
+                   (when (eq act #'romacs-agent-log-source-submit)
+                     (should (equal (plist-get intent :text) "log in with hunter2"))
+                     (setq answer (lambda () (funcall then (list :status 'accepted :draft-id (plist-get intent :draft-id)))))))))
+        (with-current-buffer chat (romacs-agent-log--submit 'send)))
+      (kill-buffer chat)
+      (later)
+      (should (equal (kept) "log in with *******"))
+      (funcall answer)
+      (later)
+      (should (equal (kept) "")))))
+
+(ert-deftest romacs-agent-draft-of-another-secret-is-not-the-one-sent ()
+  ;; The stars of two secrets of one length are the same: a late answer
+  ;; for one gives up no draft with the other, in a chat or closed again.
+  (dolist (closed '(nil t))
+    (romacs-agent-draft-tests--with
+      (let ((chat (open)) (answer nil))
+        (type chat (concat "draft " (propertize "first" 'romacs-secret t)))
+        (later)
+        (cl-letf (((symbol-function 'romacs-agent-log--act)
+                   (lambda (act &optional intent then)
+                     (when (eq act #'romacs-agent-log-source-submit)
+                       (setq answer (lambda () (funcall then (list :status 'accepted :draft-id (plist-get intent :draft-id)))))))))
+          (with-current-buffer chat (romacs-agent-log--submit 'send)))
+        (kill-buffer chat)
+        (later)
+        (setq chat (open))
+        (with-current-buffer chat
+          (romacs-agent-log--edit-draft (lambda () (delete-region (- (point-max) 5) (point-max)))))
+        (type chat (propertize "other" 'romacs-secret t))
+        (if closed (kill-buffer chat) (later))
+        (funcall answer)
+        (later)
+        (should (equal (kept) "draft *****"))
+        (unless closed (should (equal (draft chat) "draft other")))))))
 
 (ert-deftest romacs-agent-draft-of-a-deleted-session-is-dropped-quietly ()
   (romacs-agent-draft-tests--with

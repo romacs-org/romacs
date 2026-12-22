@@ -131,7 +131,7 @@ def main():
                     env[key] = os.environ[key]
             if 'ROMACS_GATE_FONTCONFIG' in env:
                 env['FONTCONFIG_FILE'] = env['ROMACS_GATE_FONTCONFIG']
-            store = home / 'cache/romacs/worlds'
+            store = home / 'cache/romacs/worlds-2'
             init_dir = home / 'config/romacs'
             init_dir.mkdir(parents=True)
             my_lisp = home / 'my-lisp'

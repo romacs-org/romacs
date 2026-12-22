@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'romacs-build)
 (require 'romacs-live-forms)
+(require 'warm-restart-paths)
 
 (declare-function romacs-runtime-epoch "crates/romacs-vm/src/prims/sysname.rs" ())
 (declare-function cl-struct-slot-info "cl-macs" (struct-type))
@@ -40,12 +41,22 @@ Local to this session.  No entry here is staged or replayed.")
         (getenv "ROMACS_RUNTIME_ROOT"))))
 
 (defun romacs-live-build ()
-  "This session's build as a plist with `:commit', `:tree', `:root' and `:epoch'.
-The commit is nil when the runtime root has no build.json."
-  (let* ((root (romacs-live--runtime-root))
-         (record (romacs-build-record root)))
-    (list :commit (plist-get record :commit) :tree (plist-get record :tree) :root root
-          :epoch (and (fboundp 'romacs-runtime-epoch) (romacs-runtime-epoch)))))
+  "This session's build as a plist with `:commit', `:tree', `:root', `:epoch'
+and `:executable' (`romacs-live--executable').  The commit is nil when the
+runtime root has no build.json."
+  (warm-restart-locally
+    (let* ((root (romacs-live--runtime-root))
+           (record (romacs-build-record root)))
+      (list :commit (plist-get record :commit) :tree (plist-get record :tree) :root root
+            :epoch (and (fboundp 'romacs-runtime-epoch) (romacs-runtime-epoch))
+            :executable (romacs-live--executable)))))
+
+(defun romacs-live--executable ()
+  "The file this session's program is, as its number and time, or nil when
+it cannot be told, as on Linux once it was replaced."
+  (warm-restart-locally
+    (when-let* ((file (file-attributes (file-truename (romacs-build-running-program)))))
+      (list (file-attribute-file-identifier file) (file-attribute-modification-time file)))))
 
 (defun romacs-live--lisp-roots (root)
   "The directory names under which ROOT's Lisp tree is loaded from."

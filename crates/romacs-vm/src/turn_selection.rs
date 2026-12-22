@@ -7,8 +7,10 @@
 //!
 //! A turn whose window was deleted while it waited runs in a live window
 //! showing its current buffer, one on its frame first, never the user's.
-//! With none, it signals at its first quit look, before its continuation
-//! goes on (`Vm::take_window_lost`), and unwinds as any error does.
+//! With none, a command signals at its first quit look, before its
+//! continuation goes on (`Vm::take_window_lost`), and unwinds as any error
+//! does. A timer, a filter or a hook had no window of its own, only the
+//! user's when it began: it goes on in the one the user has now.
 use crate::{Known, Value, Vm, data::{LispString, Object}, threaded::Escape};
 
 /// A window and its frame, by their stable ids: no heap reference to trace.
@@ -98,15 +100,15 @@ impl Vm {
     }
 
     /// The resuming turn's OWN selection in place of the user's, noted to
-    /// give back (`swap_out_selection`). False when its window went and no
-    /// other shows its buffer: the user's stays selected, and the turn
-    /// must not run on in it.
-    pub(crate) fn swap_in_selection(&mut self, own: Option<Selection>, background: bool) -> bool {
+    /// give back (`swap_out_selection`). False when the window of a COMMAND
+    /// went and no other shows its buffer: the user's stays selected, and
+    /// the command must not run on in it.
+    pub(crate) fn swap_in_selection(&mut self, own: Option<Selection>, background: bool, command: bool) -> bool {
         let Some(user) = self.selection_now() else { return true };
         let window = own.map(|own| self.own_window(own, user));
         let writer = window.flatten().and_then(|window| self.writer_s_point(window));
         if let Some(Some(window)) = window { self.select_quietly(window); }
-        let window_lost = matches!(window, Some(None));
+        let window_lost = command && matches!(window, Some(None));
         self.owner_turns.swapped = Some(Swapped { user, background, own: self.selected_window_id_peek(), window_lost, writer });
         !window_lost
     }

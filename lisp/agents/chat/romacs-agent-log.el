@@ -21,6 +21,7 @@
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-source)
+(require 'romacs-agent-log-place)
 (require 'romacs-agent-log-fill)
 (require 'romacs-agent-log-draft)
 (require 'romacs-agent-log-draft-keep)
@@ -102,6 +103,8 @@ says what the chat's session says after each."
 (defvar desktop-buffer-mode-handlers)
 (defvar warm-restart-left-out)
 (defvar warm-restart-handler-skipped)
+(defvar warm-restart-regenerable)
+(defvar warm-restart-unsaved-data-function)
 
 (defun romacs-agent-log-settle-recorded (id &optional undo)
   "Settle session ID (or undo with UNDO) via `romacs-agent-settle-recorded'.
@@ -148,12 +151,6 @@ where the chat reads and acts on SESSION, this editor by default
     (unless later (with-current-buffer buffer (romacs-agent-log--ensure-filled)))
     buffer))
 
-(defun romacs-agent-log--show-end (window)
-  "WINDOW at the chat's end, its composer, on its bottom line."
-  (with-selected-window window
-    (goto-char (point-max))
-    (recenter -1)))
-
 (defun romacs-agent-log--ensure-filled ()
   "Draw the chat when it is not; non-nil when it drew it now."
   (unless romacs-agent-log--filled
@@ -176,11 +173,10 @@ where the chat reads and acts on SESSION, this editor by default
 
 (defun romacs-agent-log--shown (_window)
   "A window shows this chat: drawn now, when it was not, each window
-showing it then at its end (a restored chat's windows are put back before
-it is drawn), its header made again, and its clock going while its turn
-runs."
-  (when (romacs-agent-log--ensure-filled)
-    (mapc #'romacs-agent-log--show-end (get-buffer-window-list nil nil t)))
+showing it then where it was before a restart or at its end (a restored
+chat's windows are put back before it is drawn), its header made again,
+and its clock going while its turn runs."
+  (when (romacs-agent-log--ensure-filled) (romacs-agent-log-place-show))
   (romacs-agent-log--activity-refresh)
   (romacs-agent-log--header-show)
   (when (memq (romacs-agent-state romacs-agent-log--session) '(starting running waiting-approval))
@@ -251,7 +247,8 @@ session, this editor's by default."
 (defun romacs-agent-log--desktop-save (_dirname)
   "Return desktop save metadata for the current agent chat buffer."
   (list :session (romacs-agent-id romacs-agent-log--session)
-        :draft (romacs-agent-log--draft-unsent) :at (float-time)))
+        :draft (romacs-agent-log--draft-saved) :at (float-time)
+        :places (romacs-agent-log-places)))
 
 (defun romacs-agent-log-desktop-restore (_file _name misc)
   "The chat of MISC's session with its draft, drawn when a window first
@@ -265,7 +262,9 @@ Return nil when the session is gone or settled without a non-blank draft."
                  (setq warm-restart-handler-skipped t))
                nil)
       (when-let* ((buffer (romacs-agent-log-chat session t)))
-        (with-current-buffer buffer (romacs-agent-log--draft-from-image draft (plist-get misc :at)))
+        (with-current-buffer buffer
+          (romacs-agent-log-place-carry (plist-get misc :places))
+          (romacs-agent-log--draft-from-image draft (plist-get misc :at)))
         buffer))))
 
 (add-to-list 'desktop-buffer-mode-handlers '(romacs-agent-log-mode . romacs-agent-log-desktop-restore))
@@ -554,6 +553,7 @@ When MODE is one of those symbols, set it directly."
                (when (cdr full) (insert "\nOutput:\n" (cdr full) "\n"))
                (goto-char (point-min)))
              (view-mode 1)
+             (setq-local warm-restart-regenerable "an agent's tool output")
              (romacs-agent-display (current-buffer)))))
         (t (user-error "Nothing to open here"))))
 
@@ -761,6 +761,7 @@ On the transcript's text:
   (setq-local scroll-conservatively 101)
   (setq-local header-line-format "")
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
+  (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)
   (setq-local pending-undo-list nil undo-in-region nil)
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)

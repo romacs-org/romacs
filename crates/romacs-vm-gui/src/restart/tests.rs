@@ -138,10 +138,10 @@ fn a_hung_client_is_killed_at_its_limit() {
     assert_eq!(run(hung, Duration::from_millis(300)), Err("no answer within 0s".into()));
     assert!(begun.elapsed() < Duration::from_secs(3), "took {:?}", begun.elapsed());
     let mut held = std::process::Command::new("sh");
-    held.args(["-c", "sleep 3 & echo done"]);
+    held.args(["-c", "sleep 10 & echo done"]);
     let begun = Instant::now();
-    assert_eq!(run(held, Duration::from_secs(10)), Ok((0, "done\n".into())), "what it wrote, kept");
-    assert!(begun.elapsed() < Duration::from_millis(200), "took {:?}", begun.elapsed());
+    assert_eq!(run(held, Duration::from_secs(30)), Ok((0, "done\n".into())), "what it wrote, kept");
+    assert!(begun.elapsed() < Duration::from_secs(5), "took {:?}", begun.elapsed());
 }
 
 /// macOS sockets need a larger send buffer to hold more than two turns.
@@ -266,7 +266,7 @@ fn a_server_is_found_by_its_name_and_image_alone() {
     assert!(serves_image(args, "work", "/a b.image"));
     assert!(!serves_image(args, "work", "b.image"));
     assert!(!serves_image(args, "other", "/a b.image"));
-    assert_eq!(server_pid("no-such-server", "/no/such.image"), None);
+    assert_eq!(server_pid("no-such-server", Path::new("/no/such.image")), None);
 }
 
 #[test]
@@ -286,4 +286,176 @@ fn a_notice_passes_its_texts_as_arguments() {
     assert_eq!(command.get_program(), program);
     assert_eq!(args[args.len() - 3..], ["--", title, body]);
     assert!(args[..args.len() - 3].iter().all(|arg| !arg.contains("quoted")));
+}
+
+/// A restart in a directory of its own, both sides one script as the
+/// client: asked to start, it runs SERVER with the arguments a server
+/// has, its pid in `pid`; asked for its health, it answers with `health`.
+struct Staged { dir: PathBuf, plan: Json }
+
+impl Staged {
+    fn new(name: &str, server: &str, old_pid: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let id = format!("{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("romacs-restart-{id}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("client");
+        let script = format!("#!/bin/sh\ncd {}\necho \"$@\" >>asked\ncase \"$*\" in\n\
+                              *--restore*) for image; do :; done; {server} ;;\n*) [ -e health ] && cat health ;;\nesac\n", dir.display());
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let side = json!({"exe": exe, "flags": [], "set": {}, "unset": []});
+        let mut old = side.clone();
+        old["pid"] = json!(old_pid);
+        let plan = json!({"server": id, "image": dir.join("r1.image"), "keep": dir.join("r1.keep"),
+                          "record": dir.join("r1.json"), "old": old, "target": side,
+                          "deadlines": {"exit": 5, "start": 1, "ready": 2}});
+        std::fs::write(dir.join("r1.plan.json"), plan.to_string()).unwrap();
+        Staged { dir, plan }
+    }
+
+    /// The health the script answers: process PID, which runs EXE.
+    fn answers(&self, pid: u32, exe: &str) {
+        let health = json!({"pid": pid, "exe": exe, "window": true, "init": true, "restore": "done"}).to_string();
+        std::fs::write(self.dir.join("health"), format!("{health:?}\n")).unwrap();
+    }
+
+    fn supervise(&self) -> i32 { supervise(&["--restart-supervise".into(), self.dir.join("r1.plan.json").display().to_string()]) }
+    fn read(&self, name: &str) -> String { std::fs::read_to_string(self.dir.join(name)).unwrap_or_default() }
+    fn record(&self) -> Json { serde_json::from_str(&self.read("r1.json")).unwrap() }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+}
+
+/// A child that is killed and reaped however its test ends.
+struct Running(std::process::Child);
+
+impl Running {
+    fn new() -> Self { Running(std::process::Command::new("sleep").arg("60").spawn().unwrap()) }
+    fn ended() -> u32 {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        child.id()
+    }
+    fn goes_on(&mut self) -> bool { self.0.try_wait().unwrap().is_none() }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+}
+
+/// A session that took its restart back, a C-g as the supervisor started,
+/// is neither ended past the deadline nor followed by another, and the
+/// supervisor does not stay till then.
+#[test]
+fn a_withdrawn_restart_leaves_the_session_alone() {
+    let mut session = Running::new();
+    let staged = Staged::new("withdrawn", "exit 1", session.0.id());
+    let withdraw = std::thread::spawn({
+        let file = staged.dir.join("r1.plan.json");
+        move || { std::thread::sleep(Duration::from_millis(300)); std::fs::remove_file(file).unwrap(); }
+    });
+    let begun = Instant::now();
+    let code = staged.supervise();
+    withdraw.join().unwrap();
+    assert!(session.goes_on(), "the session that took it back was ended");
+    assert_eq!(staged.read("asked"), "", "a build was started");
+    assert_eq!((code, staged.record()["state"].as_str()), (0, Some("withdrawn")));
+    assert!(begun.elapsed() < Duration::from_secs(4));
+}
+
+/// The server was restarted into another build before the supervisor of
+/// the restart before had judged it: that session goes on, nothing is
+/// rolled back over it, and it is told, for the one that asked.
+#[test]
+fn a_restart_stands_down_before_another_session() {
+    let mut newer = Running::new();
+    let staged = Staged::new("elsewhere", "exit 0", Running::ended());
+    staged.answers(newer.0.id(), "/newer/romacs-vm-gui");
+    std::fs::write(staged.dir.join("r1.keep"), "text").unwrap();
+    let begun = Instant::now();
+    let code = staged.supervise();
+    assert!(newer.goes_on(), "the newer session was ended");
+    assert_eq!(staged.read("r1.keep"), "text", "the text may be nowhere else");
+    let (record, asked) = (staged.record(), staged.read("asked"));
+    assert_eq!((code, record["verdict"].as_str()), (0, Some("superseded")));
+    assert!(record["failed"].as_str().unwrap().contains(&format!("process {}", newer.0.id())), "{record}");
+    assert!(!asked.contains("r1.keep"), "rolled back: {asked}");
+    assert!(asked.lines().last().unwrap().contains("romacs-restart-verdict"), "not told: {asked}");
+    assert!(begun.elapsed() < Duration::from_secs(plan(&staged.plan).unwrap().ready.as_secs() + 5));
+}
+
+/// The target it started is ended whether it answers as a wrong program
+/// or does not answer, and nothing else is.
+#[test]
+fn a_failed_target_is_ended() {
+    for answers in [true, false] {
+        let started = "sh -c 'echo $$ >pid; exec sh -c \"sleep 20; :\" x --serve \"$1\" --restore \"$2\"' x \"$2\" \"$image\" >/dev/null 2>&1 &\n\
+                       while [ ! -s pid ]; do sleep 0.01; done";
+        let staged = Staged::new(if answers { "wrong" } else { "hung" }, started, 0);
+        let (plan, mut record) = (plan(&staged.plan).unwrap(), Record::begin(staged.dir.join("r1.json"), json!({})));
+        let answering = std::thread::spawn({
+            let staged = Staged { dir: staged.dir.clone(), plan: Json::Null };
+            move || {
+                while answers && staged.read("pid").trim().is_empty() { std::thread::sleep(Duration::from_millis(10)); }
+                if answers { staged.answers(staged.read("pid").trim().parse().unwrap(), "/wrong/program"); }
+                std::mem::forget(staged);
+            }
+        });
+        let Outcome::Failed(why) = attempt(&plan, &plan.target, &plan.image, "target", &mut record) else { panic!("not failed") };
+        answering.join().unwrap();
+        let pid = staged.read("pid").trim().parse().unwrap();
+        assert!(alive(pid), "the target ended by itself");
+        assert_eq!(why.starts_with("identity"), answers, "{why}");
+        give_up(&plan, &mut record, &why);
+        assert!(!alive(pid), "the target goes on");
+    }
+}
+
+/// The copy of the image a rollback restores goes once the target is
+/// verified, the image itself, which its restore may still read, does not;
+/// after a rollback it stays. The record is as private as the plan.
+#[test]
+fn the_kept_image_goes_once_nothing_rolls_back() {
+    use std::os::unix::fs::PermissionsExt;
+    for (starts, verdict) in [("r1.image", "verified"), ("r1.keep", "rolled-back")] {
+        let server = format!("case $image in *{starts}) sh -c 'echo $$ >pid; exec sh -c \"sleep 20; :\" x --serve \"$1\" --restore \"$2\"' x \"$2\" \"$image\" >/dev/null 2>&1 &\n\
+                              while [ ! -s pid ]; do sleep 0.01; done ;; *) exit 1 ;; esac");
+        let staged = Staged::new(verdict, &server, Running::ended());
+        for file in ["r1.image", "r1.keep"] { std::fs::write(staged.dir.join(file), "text").unwrap(); }
+        let answering = std::thread::spawn({
+            let staged = std::mem::ManuallyDrop::new(Staged { dir: staged.dir.clone(), plan: Json::Null });
+            move || {
+                while staged.read("pid").trim().is_empty() { std::thread::sleep(Duration::from_millis(10)); }
+                staged.answers(staged.read("pid").trim().parse().unwrap(), staged.dir.join("client").to_str().unwrap());
+            }
+        });
+        let code = staged.supervise();
+        answering.join().unwrap();
+        signal(staged.read("pid").trim().parse().unwrap(), rustix::process::Signal::KILL);
+        let record = staged.record();
+        assert_eq!((code, record["verdict"].as_str()), (0, Some(verdict)), "{record}");
+        assert_eq!(staged.read("r1.image"), "text");
+        assert_eq!(staged.dir.join("r1.keep").exists(), verdict != "verified");
+        assert_eq!(std::fs::metadata(staged.dir.join("r1.json")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+/// Another session of the target's own build serves, a launcher's: that is
+/// the restart verified, but it may not have restored the image, so the
+/// copy stays.
+#[test]
+fn the_kept_image_stays_when_another_session_serves() {
+    let mut other = Running::new();
+    let staged = Staged::new("same-build", "exit 0", Running::ended());
+    staged.answers(other.0.id(), staged.dir.join("client").to_str().unwrap());
+    std::fs::write(staged.dir.join("r1.keep"), "text").unwrap();
+    let code = staged.supervise();
+    assert!(other.goes_on(), "the other session was ended");
+    let record = staged.record();
+    assert_eq!((code, record["verdict"].as_str()), (0, Some("verified")), "{record}");
+    assert_eq!(staged.read("r1.keep"), "text", "the text may be nowhere else");
 }

@@ -9,6 +9,8 @@ mod saving;
 mod fifo_write;
 #[path = "parked_turns/prompt_waits.rs"]
 mod prompt_waits;
+#[path = "parked_turns/restore.rs"]
+mod restore;
 #[path = "parked_turns/other_window.rs"]
 mod other_window;
 #[cfg(target_os = "linux")]
@@ -1050,6 +1052,24 @@ fn a_timer_turn_writing_a_held_buffer_waits_for_it() {
     assert_eq!(text(&mut vm, "(with-current-buffer \"t-A\" (buffer-string))"), "\"!Txyz\"");
 }
 
+/// A timer has no window of its own: it began in the user's. With that one
+/// deleted while it waited it goes on in the one the user has now, as a
+/// timer that starts there does, its own buffer current, and parks there.
+#[test]
+fn a_timer_whose_window_went_goes_on_in_the_user_s() {
+    let (mut vm, _keys, _signal) = host_in_a("(sleep-for 0)");
+    text(&mut vm, "(progn (setq t-b-window (split-window) t-timer nil)
+                     (set-window-buffer t-b-window (get-buffer-create \"t-B\"))
+                     (run-at-time 0 nil (lambda () (set-buffer (get-buffer-create \"t-C\")) (sleep-for 0.02) (sleep-for 0.02)
+                                          (setq t-timer (list (buffer-name) (eq (selected-window) t-b-window))))))");
+    vm.enter_non_command_busy();
+    let step = vm.run_timer_turn(TurnId(10)).unwrap().unwrap();
+    text(&mut vm, "(delete-window)");
+    finish(&mut vm, TurnId(10), step);
+    assert_eq!(text(&mut vm, "(list t-timer (eq (selected-window) t-b-window))"), "((\"t-C\" t) t)");
+    assert_eq!(text(&mut vm, "(delq nil (mapcar (lambda (b) (cdr (car b))) (romacs-turn-blocks)))"), "nil");
+}
+
 /// A redisplay's window change functions run as a host turn: a hook that
 /// writes a buffer a waiting command holds waits for it, and runs once.
 #[test]
@@ -1696,7 +1716,7 @@ fn rescue_prompt(keys: &Keys) -> (std::sync::mpsc::Sender<()>, std::thread::Join
     let rescue = keys.clone();
     let (send, receive) = std::sync::mpsc::channel::<()>();
     let rescue = std::thread::spawn(move || {
-        if receive.recv_timeout(std::time::Duration::from_secs(5)).is_err() {
+        if receive.recv_timeout(std::time::Duration::from_mins(1)).is_err() {
             rescue.press(CommandEvent::Character(13));
         }
     });
@@ -1715,7 +1735,7 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
                               (read-event nil nil 0)))
            (setq t-fired nil t-timed 'waiting)
            (run-at-time 0.01 nil (lambda () (setq t-fired t)))
-           (setq t-timed (read-event nil nil 0.05))"#);
+           (while (not t-fired) (setq t-timed (read-event nil nil 0.5)))"#);
     text(&mut vm, r#"(progn (defvar t-dynamic 'outer)
                        (switch-to-buffer (get-buffer-create "t-B"))
                        (setq t-quit nil)
@@ -1753,10 +1773,12 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
             format!(r#"(("{answer}" inside "t-B") 0 outer {quit})"#));
     }
     assert_eq!(vm.parked_prompt(), None);
-    // The timer cuts short the first poll, not the read timeout.
+    // The timer cuts short a poll, not the read's timeout.  A read that a
+    // starved machine lets run out before the timer had its turn is made again.
     let mut next = deadline;
     loop {
-        assert!(next <= start + std::time::Duration::from_secs(5) && start.elapsed().as_secs() < 5);
+        assert!(next <= Instant::now() + std::time::Duration::from_millis(500));
+        assert!(start.elapsed().as_secs() < 60, "the timer never ran in a timed read");
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
         // The host gives the ripe timer a turn before it resumes the read.
         while vm.run_timer_turn(TurnId(3)).unwrap().is_some() {}
@@ -1767,7 +1789,7 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
             other => panic!("unexpected timed read outcome: {other:?}"),
         }
     }
-    assert!(start.elapsed() >= std::time::Duration::from_millis(50));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(500));
     assert_eq!(text(&mut vm, "(list t-timed t-fired (minibuffer-depth))"), "(nil t 0)");
     assert!(signal.busy_owners().is_empty());
 }

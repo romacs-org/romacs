@@ -46,11 +46,14 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
                         (should romacs-agent-index-held)
                         (push (append (list limit group) words) asked)
                         (when (eq unread t) (signal 'romacs-agent-store-unread nil))
-                        (let* ((parent (and (string-prefix-p "parent:" (or (car words) "")) (substring (car words) 7)))
+                        (let* ((parent (and (stringp (car words)) (string-prefix-p "parent:" (car words)) (substring (car words) 7)))
                                (rows (seq-filter
                                       (lambda (row)
                                         (and (equal (nth 7 row) parent) (eq (and (nth 14 row) 'settled) group)
-                                             (or parent (seq-every-p (lambda (word) (string-search (downcase word) (nth 4 row))) words))))
+                                             (or parent (seq-every-p (lambda (word)
+                                                                       (if (consp word) (member (car word) row)
+                                                                         (string-search (downcase word) (nth 4 row))))
+                                                                     words))))
                                       (unloaded))))
                           (list :rows (if limit (seq-take rows limit) rows) :total (length rows) :stale unread
                                 :more (if limit (max 0 (- (length rows) limit)) 0)))))

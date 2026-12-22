@@ -152,6 +152,21 @@ fn presentation_activation_roundtrips_without_losing_frame_identity() {
 // RenderComms::send_input()
 // ===================================================================
 
+/// The launch screen asks for the initial frame's size before any scene
+/// or `realize` has given the primary window that name.
+#[test]
+fn a_size_before_the_primary_is_adopted_is_the_initial_frames() {
+    let (emacs, render) = ThreadComms::new().split();
+    let resize = |frame, width| InputEvent::WindowResize { width, height: 600, scale_factor: 1.0, emacs_frame_id: frame };
+    render.send_input(resize(0, 800));
+    render.send_input(resize(7, 900));
+    let told: Vec<_> = emacs.facts_rx.try_iter().filter_map(|fact| match fact {
+        Fact::WindowSize { frame, width, .. } => Some((frame, width)),
+        _ => None,
+    }).collect();
+    assert_eq!(told, [(crate::paint_host::INITIAL_FRAME, 800), (7, 900)]);
+}
+
 #[test]
 fn render_comms_send_input_delivers_event() {
     let comms = ThreadComms::new();

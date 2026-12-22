@@ -13,17 +13,15 @@
 //! written. A worker of the image sees the session as it was when the
 //! pass began: what was written since, it does not.
 //!
-//! Where it is written is the system's: Linux names a file in the images
-//! directory (`/dev/shm`), Darwin publishes an unlinked memory file this
-//! process alone holds (`arena::write_live`), handed to a worker by
-//! descriptor at its spawn (`Vm::live_image_handoff`). Darwin's copy never
-//! reaches a disk; Linux's is where the directory Lisp names is, memory
-//! unless there is no `/dev/shm` or the user named a disk's.
+//! It is an unlinked memory file only this process holds
+//! (`arena::write_live`), handed to a worker by descriptor at its spawn
+//! (`Saver::handoff`). A session's copy never reaches a disk, and
+//! ends with the last process that holds it, however that process ends.
 use super::arena;
 use crate::Vm;
 use romacs_snapshot::{Copier, Partial, Schema};
 use std::mem::ManuallyDrop;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// What a step did (`Vm::live_image_step`).
@@ -40,32 +38,10 @@ pub enum Stepped {
     Copied,
 }
 
-/// Where an image was published.
-#[derive(Clone, Debug)]
-pub enum Published {
-    /// A file of the images directory, which a worker opens by name.
-    File(PathBuf),
-    /// An unlinked memory file only this process holds, which a worker
-    /// spawned for it receives by descriptor. The worker can still write
-    /// it, as this process can: a worker copies, never trusts, what it maps.
-    Private(std::sync::Arc<std::fs::File>),
-}
-
-impl Published {
-    /// The file it names, for a file.
-    #[must_use]
-    pub fn file(&self) -> Option<&std::path::Path> {
-        match self {
-            Self::File(path) => Some(path),
-            Self::Private(_) => None,
-        }
-    }
-}
-
 /// One image written, and how its pass went.
 #[derive(Clone, Debug)]
 pub struct Written {
-    pub image: Published,
+    pub image: Arc<std::fs::File>,
     /// When it was written.
     pub at: std::time::SystemTime,
     pub generation: u32,
@@ -80,14 +56,6 @@ pub struct Report {
     pub steps: usize,
     pub cpu: [u32; 3],
     pub shared: usize,
-}
-
-/// The live image a session asks for (`romacs--live-image-start`): where
-/// it goes, and the world it derives from.
-#[derive(Clone)]
-struct Asked {
-    dir: PathBuf,
-    world: [u8; 32],
 }
 
 /// A pass under way: the copy so far, in the save arena, and what the VM
@@ -125,7 +93,8 @@ impl Guard {
 /// (`Vm::live_image`).
 #[derive(Default)]
 pub(crate) struct Saver {
-    asked: Option<Asked>,
+    /// The world the image asked for derives from (`romacs--live-image-start`).
+    asked: Option<[u8; 32]>,
     pass: Option<Pass>,
     /// The writer of the last pass copied, and the features its pass began with.
     writer: Option<(std::thread::JoinHandle<Result<Written, String>>, u64)>,
@@ -146,15 +115,22 @@ pub(crate) struct Saver {
     /// The collection epoch at which the last pass was refused as it began
     /// (`Vm::copy_at_rest`): none is due again until a collection.
     refused: Option<u64>,
-    /// Whether this session's writer has swept the images directory of the
-    /// images of sessions no longer running (`sweep`).
-    swept: bool,
     /// Passes abandoned, and why the last one was.
     abandoned: u64,
     why: Option<String>,
 }
 
 impl Saver {
+    /// The image of GENERATION, the last or the one before, for a worker
+    /// spawned to boot from it (`romacs--isolate-start`); None for any
+    /// other generation. Only a spawn that asks for that generation gets it.
+    /// Borrowed, so a spawn never holds an image's last descriptor
+    /// (`retire`).
+    pub(crate) fn handoff(&mut self, generation: u32) -> Option<&std::fs::File> {
+        self.poll_writer();
+        self.last.iter().chain(&self.previous).find(|written| written.generation == generation).map(|written| &*written.image)
+    }
+
     /// Whether a pass should start: asked for, none running or writing.
     fn wants_start(&self) -> bool {
         self.asked.is_some() && self.pass.is_none() && self.writer.is_none()
@@ -198,8 +174,9 @@ impl Saver {
         self.attempted = Some(features);
         match writer.join() {
             Ok(Ok(written)) => {
-                self.previous = self.last.take();
-                self.last = Some(written);
+                if let Some(replaced) = std::mem::replace(&mut self.previous, self.last.replace(written)) {
+                    retire(replaced);
+                }
             }
             Ok(Err(why)) => self.why = Some(why),
             Err(_) => self.why = Some("the live image's writer panicked".into()),
@@ -247,7 +224,7 @@ impl Saver {
     /// on: handed to a writer with the pass's bookkeeping, which the writer
     /// frees.
     fn finish(&mut self, copy: Vm, cpu: Duration) {
-        let (Some(pass), Some(asked)) = (self.pass.take(), self.asked.take()) else { return };
+        let (Some(pass), Some(world)) = (self.pass.take(), self.asked.take()) else { return };
         let Pass { copier, partial, generation, features, cpu: mut steps, .. } = pass;
         let shared = copier.shared_count();
         let copy = {
@@ -256,13 +233,9 @@ impl Saver {
         };
         steps.push(cpu_since(cpu));
         let report = Report { steps: steps.len(), cpu: quantiles(steps), shared };
-        // The image before the last: the last stays while a worker may still
-        // be starting from it. A private one goes as the next is taken.
-        let replaced = self.previous.as_ref().and_then(|previous| previous.image.file()).map(std::path::Path::to_path_buf);
-        let sweep = !std::mem::replace(&mut self.swept, true);
         let spawned = std::thread::Builder::new().name("romacs-live-image".into())
             // HOST(pure): starts a thread of this process, no outside resource (rule 5)
-            .spawn(move || write(copy, &asked, generation, replaced, sweep, report));
+            .spawn(move || write(copy, &world, generation, report));
         match spawned {
             Ok(writer) => self.writer = Some((writer, features)),
             Err(error) => {
@@ -273,6 +246,19 @@ impl Saver {
             }
         }
     }
+}
+
+/// Let go of REPLACED on a thread of its own: closing an image's last
+/// descriptor frees its pages, tens of milliseconds for a session's.
+fn retire(replaced: Written) {
+    let retiring = std::thread::Builder::new().name("romacs-live-image-end".into())
+        // HOST(pure): starts a thread of this process, no outside resource (rule 5)
+        .spawn(move || {
+            crate::host::lower_thread_priority(crate::host::Priority::Idle);
+            drop(replaced);
+        });
+    // With no thread to be had the image went here, with the closure.
+    drop(retiring);
 }
 
 /// This thread's CPU time since FROM, in whole microseconds, saturated.
@@ -326,50 +312,6 @@ pub fn live_key(world: &[u8; 32], generation: u32) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// Remove from DIR the live images, and the files their writers left, of
-/// sessions no longer running: `live-PID.GENERATION.rwi` or `.tmp`, PID no
-/// process of this machine. A session removes its own as it ends
-/// (`Vm::live_image_forget`); one that crashed left them.
-#[cfg(not(target_os = "macos"))]
-fn sweep_dead(dir: &std::path::Path) {
-    // HOST(thread): the writer's thread, which holds no session's Vm, lists the images' directory
-    let Ok(entries) = crate::host::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(image_pid) else { continue };
-        // HOST(std::process::id, pure): this session's images are its own, never swept
-        let alive = pid == std::process::id() || i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw).is_none_or(|pid| {
-            // HOST(rustix::process, pure): signal 0 asks only whether PID is a process; it sends nothing
-            rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
-        });
-        if !alive {
-            // HOST(thread): the writer's thread removes an image no running session holds
-            let _ = crate::host::remove_file(entry.path());
-        }
-    }
-}
-
-/// The PID a live image's file NAME names, `live-PID.GENERATION.rwi` or
-/// `.tmp`, each number decimal digits alone, and the PID one a process may
-/// have (above 0, within an i32); None for any other name. A session names
-/// its images by its own PID (`image_path`).
-#[cfg(not(target_os = "macos"))]
-fn image_pid(name: &str) -> Option<u32> {
-    let rest = name.strip_prefix("live-")?;
-    let rest = rest.strip_suffix(".rwi").or_else(|| rest.strip_suffix(".tmp"))?;
-    let (pid, generation) = rest.split_once('.')?;
-    let digits = |text: &str| (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse::<u32>().ok()).flatten();
-    digits(generation)?;
-    digits(pid).filter(|&pid| pid > 0 && i32::try_from(pid).is_ok())
-}
-
-/// The file of this session's live image at GENERATION in DIR.
-#[cfg(not(target_os = "macos"))]
-fn image_path(dir: &std::path::Path, generation: u32) -> PathBuf {
-    // HOST(std::process::id, pure): the session's process names its images
-    dir.join(format!("live-{}.{generation}.rwi", std::process::id()))
-}
-
 /// The save arena, given back when this goes: as its writer ends, or as a
 /// panic unwinds it, so a later pass may hold it.
 pub(super) struct Closing;
@@ -380,11 +322,10 @@ impl Drop for Closing {
     }
 }
 
-/// Write COPY as the live image ASKED for, at GENERATION, replacing the
-/// image file REPLACED: settled in the arena and published (`publish`), at
-/// idle priority. The arena is emptied either way. With SWEEP, the images
-/// directory is swept first where images are files (`sweep_dead`).
-fn write(copy: Copy, asked: &Asked, generation: u32, replaced: Option<PathBuf>, sweep: bool, pass: Report) -> Result<Written, String> {
+/// Write COPY as the live image of WORLD at GENERATION: settled in the
+/// arena and published (`publish`), at idle priority. The arena is emptied
+/// either way.
+fn write(copy: Copy, world: &[u8; 32], generation: u32, pass: Report) -> Result<Written, String> {
     let closing = Closing;
     // Declared after the guard, so a panic drops the copy, whose blocks are
     // the arena's, before the arena is given back.
@@ -393,13 +334,9 @@ fn write(copy: Copy, asked: &Asked, generation: u32, replaced: Option<PathBuf>, 
     // profile on a saturated host saw the session's threads wait on the run
     // queue behind the writer.
     crate::host::lower_thread_priority(crate::host::Priority::Idle);
-    let published = publish(copy, &asked.dir, generation, live_key(&asked.world, generation), sweep);
+    let published = publish(copy, live_key(world, generation));
     drop(closing);
     let image = published?;
-    if let Some(replaced) = replaced.filter(|replaced| image.file() != Some(replaced.as_path())) {
-        // HOST(thread): the writer's thread, which holds no session's Vm, removes the image it replaces
-        let _ = crate::host::remove_file(replaced);
-    }
     // HOST(SystemTime::now, pure): when the image was written, for its report
     Ok(Written { image, at: std::time::SystemTime::now(), generation, pass })
 }
@@ -418,105 +355,23 @@ fn settle(copy: Copy, key: [u8; 32]) -> Result<arena::ImageFields, String> {
     prepared.map_err(|why| why.as_str().to_owned())
 }
 
-/// COPY published as the image KEY: a file of DIR at GENERATION, which a
-/// worker opens by name, DIR swept first with SWEEP.
-#[cfg(not(target_os = "macos"))]
-fn publish(copy: Copy, dir: &std::path::Path, generation: u32, key: [u8; 32], sweep: bool) -> Result<Published, String> {
-    if sweep {
-        sweep_dead(dir);
-    }
-    write_copy(settle(copy, key)?, dir, generation).map(Published::File)
-}
-
 /// COPY published as the image KEY: an unlinked memory file this process
 /// alone holds, which only a worker spawned for it receives
-/// (`Vm::live_image_handoff`). The images directory is never touched: on
-/// Darwin it would be a disk's.
-#[cfg(target_os = "macos")]
-fn publish(copy: Copy, _dir: &std::path::Path, _generation: u32, key: [u8; 32], _sweep: bool) -> Result<Published, String> {
+/// (`Saver::handoff`).
+fn publish(copy: Copy, key: [u8; 32]) -> Result<Arc<std::fs::File>, String> {
     let fields = settle(copy, key)?;
     // UNSAFE(write_live's root is a promise only this caller can keep)
     // SAFETY: FIELDS' root is the box `prepare_live` leaked in the arena for
     // this image, which the image owns from here and its restore takes back.
     let file = unsafe { arena::write_live(fields) }.map_err(|e| format!("live image: {e}"))?;
-    Ok(Published::Private(std::sync::Arc::new(file)))
-}
-
-/// FIELDS, settled in the save arena, written as a file of DIR at
-/// GENERATION: its path.
-#[cfg(not(target_os = "macos"))]
-fn write_copy(fields: arena::ImageFields, dir: &std::path::Path, generation: u32) -> Result<PathBuf, String> {
-    // Private as a world store is (under /dev/shm, any user may make a
-    // directory): made 0700 where missing, never through a symlink, and in
-    // no directory another user owns or may write.
-    // HOST(thread): the writer's thread, which holds no session's Vm, makes the images' directory
-    drop(crate::host::open_store_dir(dir, true).map_err(|e| format!("live image directory: {e}"))?);
-    let path = image_path(dir, generation);
-    put_image(&path, |file| {
-        // UNSAFE(write_save's root is a promise only this caller can keep)
-        // SAFETY: FIELDS' root is the box `prepare_live` leaked in the arena for
-        // this image, which the image owns from here and its restore takes back.
-        unsafe { arena::write_save(file, fields) }.map(|_| ())
-    }).map_err(|e| format!("live image: {e}"))?;
-    Ok(path)
-}
-
-/// The image's file at PATH: filled by WRITE under a temporary name, then
-/// renamed. When either fails the temporary file is removed: each
-/// generation has a name of its own, so the copies that failed on a full
-/// `/dev/shm` would keep it full until a later session's sweep.
-#[cfg(not(target_os = "macos"))]
-fn put_image(path: &std::path::Path, write: impl FnOnce(&std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
-    let temporary = path.with_extension("tmp");
-    // HOST(thread): the writer's thread, which holds no session's Vm, makes the image's file
-    let file = crate::host::open_store_file(&temporary, crate::host::StoreOpen::Write { create: true, truncate: true })?;
-    // Never synced: an image serves only this session's workers, which a
-    // crash ends with it. On a disk, a sync made the kernel's write-out
-    // (compression, encryption) take the session's CPUs as it wrote.
-    // HOST(thread): the writer's thread, which holds no session's Vm, puts the image in place
-    let put = write(&file).and_then(|()| crate::host::rename(&temporary, path));
-    if put.is_err() {
-        // HOST(thread): the writer's thread removes what it could not put in place
-        let _ = crate::host::remove_file(&temporary);
-    }
-    put
+    Ok(Arc::new(file))
 }
 
 impl Vm {
-    /// Ask for a live image written to DIR, derived from the world WORLD
+    /// Ask for a live image derived from the world WORLD
     /// (`romacs--live-image-start`): `live_image_begin` begins its pass.
-    pub(crate) fn live_image_ask(&mut self, dir: PathBuf, world: [u8; 32]) {
-        self.live_image.asked = Some(Asked { dir, world });
-    }
-
-    /// Remove this session's live images, as it ends cleanly: what a worker
-    /// may start from goes with the session, an image its writer finished
-    /// that nothing asked about since included. A writer still writing
-    /// leaves its file, which the next session's sweep removes.
-    pub fn live_image_forget(&mut self) {
-        let saver = &mut self.live_image;
-        saver.poll_writer();
-        for written in saver.last.take().into_iter().chain(saver.previous.take()) {
-            // A private image closes with its last descriptor here.
-            if let Published::File(path) = written.image {
-                // HOST(thread): the session's end removes the images it wrote
-                let _ = crate::host::remove_file(path);
-            }
-        }
-    }
-
-    /// The private image of GENERATION, the last or the one before, for a
-    /// worker spawned to boot from it (`romacs--isolate-start`); None for
-    /// any other generation, or one published as a file, which a worker
-    /// opens by name. Only a spawn that asks for that generation gets it.
-    pub(crate) fn live_image_handoff(&mut self, generation: u32) -> Option<std::sync::Arc<std::fs::File>> {
-        self.live_image.poll_writer();
-        let saver = &self.live_image;
-        saver.last.iter().chain(&saver.previous).find(|written| written.generation == generation)
-            .and_then(|written| match &written.image {
-                Published::Private(file) => Some(std::sync::Arc::clone(file)),
-                Published::File(_) => None,
-            })
+    pub(crate) fn live_image_ask(&mut self, world: [u8; 32]) {
+        self.live_image.asked = Some(world);
     }
 
     /// The last live image's generation, None before one is written: what
@@ -652,11 +507,12 @@ impl Vm {
             ("unwinding", self.mutator.unwinding == 0),
             ("rooted_write", !self.mutator.rooted_write),
             ("deferred_writes", self.mutator.deferred_writes.is_empty()),
-            // A frozen region's values point into a mapping of this process.
-            ("regions", self.regions.none_attached()),
             // What the copy carries as it is, which a restore needs at rest:
             // no entry running.
             ("entries", self.mutator.entries == 0),
+            // Too many, and its workers would lack ids: they boot from the
+            // last image that fitted, or from the world.
+            ("regions", self.regions.fit_an_image()),
         ];
         if let Some((field, _)) = checks.iter().find(|(_, ok)| !ok) {
             return Err(format!("no live image: {field} is not at rest"));
@@ -708,85 +564,48 @@ fn live_image_delay_accepts_only_nonnegative_fixnums_and_finite_durations() {
     assert_eq!(vm.live_image_delay(max), Some(Duration::from_secs(1 << 61)));
 }
 
+/// The image a new one replaces is closed off the VM's thread: closing the
+/// last descriptor frees its pages, which costs with their number.
+#[cfg(target_os = "linux")]
 #[test]
-fn only_a_held_private_generation_is_handed_to_a_worker() {
+fn a_replaced_image_is_closed_off_the_vm_thread() {
+    const BYTES: usize = 64 << 20;
+    let image = |bytes, generation| Written { image: Arc::new(crate::host::sealed_memfd(&vec![1; bytes]).unwrap()),
+                                              at: std::time::UNIX_EPOCH, generation, pass: Report::default() };
+    let own = image(BYTES, 0);
+    let from = thread_cpu();
+    drop(own);
+    let own = cpu_since(from);
     let mut vm = Vm::new();
-    let written = |generation, image| Written { image, at: std::time::UNIX_EPOCH, generation, pass: Report::default() };
-    let private = std::sync::Arc::new(tempfile::tempfile().unwrap());
-    vm.live_image.previous = Some(written(2, Published::File(PathBuf::from("/dev/shm/live-1.2.rwi"))));
-    vm.live_image.last = Some(written(3, Published::Private(std::sync::Arc::clone(&private))));
-    assert!(vm.live_image_handoff(3).is_some_and(|handed| std::sync::Arc::ptr_eq(&handed, &private)));
-    assert!(vm.live_image_handoff(2).is_none(), "a file is opened by name, never handed");
-    assert!(vm.live_image_handoff(1).is_none(), "a generation no longer held");
-    assert!(vm.live_image_handoff(4).is_none(), "a generation not yet written");
-    vm.live_image.previous = None;
-    vm.live_image_forget();
-    assert!(vm.live_image_handoff(3).is_none(), "forgotten with the session");
-    assert_eq!(std::sync::Arc::strong_count(&private), 1, "the session holds no descriptor of it");
+    let (replaced, last, written) = (image(BYTES, 1), image(1, 2), image(1, 3));
+    let closed = Arc::downgrade(&replaced.image);
+    vm.live_image.previous = Some(replaced);
+    vm.live_image.last = Some(last);
+    let writer = std::thread::spawn(move || Ok(written));
+    while !writer.is_finished() { std::thread::yield_now(); }
+    vm.live_image.writer = Some((writer, 1));
+    let from = thread_cpu();
+    vm.live_image_poll();
+    let taken = cpu_since(from);
+    assert_eq!(vm.live_image_generation(), Some(3));
+    assert!(taken < own / 4, "replacing an image took the VM's thread {taken} us, closing one takes {own} us");
+    for _ in 0..3000 {
+        if closed.strong_count() == 0 { return; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the replaced image stays open");
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_session_that_ends_removes_an_image_finished_since_it_last_asked() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("live-1.1.rwi");
-        std::fs::write(&path, b"image").unwrap();
-        let written = Written { image: Published::File(path.clone()), at: std::time::UNIX_EPOCH, generation: 1, pass: Report::default() };
-        let writer = std::thread::spawn(move || Ok(written));
-        while !writer.is_finished() {
-            std::thread::yield_now();
-        }
-        let mut vm = Vm::new();
-        vm.live_image.writer = Some((writer, 0));
-        vm.live_image_forget();
-        assert!(!path.exists());
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn an_image_that_cannot_be_put_in_place_leaves_no_copy() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("live-1.1.rwi");
-        let fill = |mut file: &std::fs::File| file.write_all(b"private");
-        let result = put_image(&path, |file| fill(file).and(Err(std::io::ErrorKind::StorageFull.into())));
-        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "a write that failed");
-        // A directory in the image's place refuses the rename.
-        std::fs::create_dir(&path).unwrap();
-        assert!(put_image(&path, fill).is_err());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "a rename that failed leaves the directory alone");
-        std::fs::remove_dir(&path).unwrap();
-        put_image(&path, fill).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"private");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the image alone");
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn a_sweep_removes_only_dead_sessions_images() {
-        for (name, pid) in [("live-42.3.rwi", 42), ("live-42.3.tmp", 42), ("live-2147483647.0.rwi", 2_147_483_647)] {
-            assert_eq!(image_pid(name), Some(pid), "{name}");
-        }
-        for name in ["live-0.1.rwi", "live-+5.1.rwi", "live-2147483648.1.rwi", "live-42.rwi", "live-42..rwi", "live-.3.rwi",
-                     "live-42.3.4.rwi", "live-42.4294967296.rwi", "live-42.3", "live-42.3.txt", "42.3.rwi"] {
-            assert_eq!(image_pid(name), None, "{name}");
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let own = format!("live-{}.1.rwi", std::process::id());
-        // The greatest PID is past any the kernel gives out; 1 always runs.
-        let kept = [own.as_str(), "live-1.1.rwi", "live-2147483647.rwi", "notes"];
-        for name in kept.iter().chain(&["live-2147483647.1.rwi", "live-2147483647.2.tmp"]) {
-            std::fs::write(dir.path().join(name), b"").unwrap();
-        }
-        sweep_dead(dir.path());
-        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
-        left.sort();
-        let mut kept = kept.map(str::to_owned);
-        kept.sort();
-        assert_eq!(left, kept);
-    }
+#[test]
+fn only_a_held_generation_is_handed_to_a_worker() {
+    let mut vm = Vm::new();
+    let [before, last] = [2, 3].map(|generation| Written { image: Arc::new(tempfile::tempfile().unwrap()), at: std::time::UNIX_EPOCH, generation, pass: Report::default() });
+    vm.live_image.previous = Some(before.clone());
+    vm.live_image.last = Some(last.clone());
+    assert!(vm.live_image.handoff(3).is_some_and(|handed| std::ptr::eq(handed, &raw const *last.image)));
+    assert!(vm.live_image.handoff(2).is_some_and(|handed| std::ptr::eq(handed, &raw const *before.image)));
+    assert!(vm.live_image.handoff(1).is_none(), "a generation no longer held");
+    assert!(vm.live_image.handoff(4).is_none(), "a generation not yet written");
+    drop(vm);
+    assert_eq!(Arc::strong_count(&last.image), 1, "an ended session holds no descriptor of it");
 }

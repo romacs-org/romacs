@@ -167,7 +167,7 @@ pub(crate) fn fork_refusal() -> Option<String> {
 impl Isolates {
     /// Spawn a worker: PROGRAM with ARGS, its id. The first frame it sends
     /// is its hello, which `isolate_take` returns for the Lisp half to check.
-    /// With LIVE, the private live image of a generation, the image goes
+    /// With LIVE, the live image of a generation, the image goes
     /// first on its socket (`hand_live_image`), queued before the worker
     /// exists, and the worker is told to take it (`--live-image-fd`); an
     /// image that cannot be queued is not offered, and the worker boots

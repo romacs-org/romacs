@@ -1454,6 +1454,9 @@ Also removes any out-of-date entries in `vc-dir-buffers'."
 
 (defvar use-vc-backend)  ;; dynamically bound
 
+(defvar vc-dir--unread nil
+  "Non-nil while a VC-Dir buffer starts without asking for any status.")
+
 (define-derived-mode vc-dir-mode special-mode "VC dir"
   "Major mode for VC directory buffers.
 Marking/Unmarking key bindings and actions: \\<vc-dir-mode-map>
@@ -1493,7 +1496,7 @@ the *vc-dir* buffer.
   ;; modes are activated before the calls to `substitute-command-keys'
   ;; in `vc-dir-headers'.  Then any bindings shadowed by minor modes
   ;; won't be included in the key binding hints.
-  :after-hook (vc-dir-refresh)
+  :after-hook (unless vc-dir--unread (vc-dir-refresh))
   (setq-local vc-dir-backend use-vc-backend)
   (setq-local desktop-save-buffer 'vc-dir-desktop-buffer-misc-data)
   (setq-local bookmark-make-record-function #'vc-dir-bookmark-make-record)
@@ -2087,6 +2090,10 @@ These are the commands available for use in the file status buffer:
     (setq backend (vc-responsible-backend dir)))
   (let (pop-up-windows)		      ; based on cvs-examine; bug#6204
     (pop-to-buffer (vc-dir-prepare-status-buffer "*vc-dir*" dir backend)))
+  (vc-dir--start backend))
+
+(defun vc-dir--start (backend)
+  "Show BACKEND's status of the directory the current buffer was made for."
   (if (derived-mode-p 'vc-dir-mode)
       (vc-dir-refresh t)
     ;; FIXME: find a better way to pass the backend to `vc-dir-mode'.
@@ -2179,13 +2186,26 @@ These are the commands available for use in the file status buffer:
   "Restore a `vc-dir' buffer specified in a desktop file."
   (let ((dir (car misc-data))
 	(backend (cdr misc-data)))
-    (if (file-directory-p dir)
-	(progn
-	  (vc-dir dir backend)
-	  (current-buffer))
-      (message "Desktop: Directory %s no longer exists." dir)
-      (when desktop-missing-file-warning (sit-for 1))
-      nil)))
+    (cond
+     ((file-remote-p dir) (vc-dir--unread-buffer dir backend))
+     ((file-directory-p dir)
+      (with-current-buffer (vc-dir-prepare-status-buffer "*vc-dir*" dir backend)
+        (vc-dir--start backend)
+        (current-buffer)))
+     (t (message "Desktop: Directory %s no longer exists." dir)
+        (when desktop-missing-file-warning (sit-for 1))
+        nil))))
+
+(defun vc-dir--unread-buffer (dir backend)
+  "BACKEND's VC-Dir buffer of the remote DIR that asks its host nothing.
+It says so, and refreshing it shows the status."
+  (with-current-buffer (vc-dir-prepare-status-buffer "*vc-dir*" dir backend)
+    (let ((vc-dir--unread t) (vc-dir-show-key-binding-hints nil)) (vc-dir--start backend))
+    (ewoc-set-hf vc-ewoc
+                 (format "VC backend : %s\nWorking dir: %s\n%s\n" backend dir
+                         (substitute-command-keys "Not read yet: \\[revert-buffer] asks the host"))
+                 "")
+    (current-buffer)))
 
 (add-to-list 'desktop-buffer-mode-handlers
 	     '(vc-dir-mode . vc-dir-restore-desktop-buffer))

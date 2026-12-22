@@ -169,15 +169,17 @@ impl Vm {
     fn complete_store_roots(&self, state: &MarkState, pending: &mut Vec<Value>,
                             key: impl FnMut() -> bool) -> bool {
         let mut due = super::poll_after(KEY_POLL, key);
+        let verify = self.gc.stress.verify;
         self.external_store_roots(pending,
             |v| self.survives(&state.obarray_symbols_live, &state.region_marks, v),
-            // Verification must count even the handles of live objects.
-            // Treating an overlooked property as an external root would
-            // hide a missing trace from the independent marker.
-            |i| !self.gc.stress.verify && self.objects.marked(i), || due(1)).is_some()
+            // Verification must count even the handles of live objects
+            // and regions. Treating an overlooked property as an external
+            // root would hide a missing trace from the independent marker.
+            |i| !verify && self.objects.marked(i),
+            if verify { &[] } else { &state.region_marks }, || due(1)).is_some()
     }
-    /// Start with the executable image, the regions and symbols a minor
-    /// keeps, and the char-table nodes held by traversal cursors.
+    /// Start with the regions and symbols a minor keeps, and the char-table
+    /// nodes held by traversal cursors.
     fn initial_mark_state(&mut self, purpose: MarkFor, pending: &mut Vec<Value>) -> MarkState {
         let undo_strong = matches!(purpose, MarkFor::Only { keep_weak: true } | MarkFor::Minor);
         let minor = matches!(purpose, MarkFor::Minor);

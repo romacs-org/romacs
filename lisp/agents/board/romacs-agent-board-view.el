@@ -21,6 +21,7 @@
 (require 'romacs-truncate)
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-board-store)
+(require 'romacs-desktop-view)
 (require 'romacs-agent-board-row)
 (require 'romacs-agent-board-project)
 (require 'romacs-agent-board-news)
@@ -392,6 +393,12 @@ directory may not expand back to it (`directory-abbrev-alist')."
           (plist-get (plist-get row :item) :cwd))
         (expand-file-name romacs-agent-board--project))))
 
+(defun romacs-agent-board--project-saved ()
+  "The row of the only project shown as plain data: what names it."
+  (when romacs-agent-board--project
+    (list :project (plist-get romacs-agent-board--project-row :project)
+          :item (list :cwd (romacs-agent-board--project-recorded)))))
+
 (defun romacs-agent-board--scope (source)
   "What the view shown lists of SOURCE, as (LIMIT GROUP WORDS) for
 `romacs-agent-summary-window', or nil for all another machine has."
@@ -436,7 +443,7 @@ another machine's, listed for every view at once, always do."
 (defun romacs-agent-board--draw-soon ()
   "Draw this board for what threads did: paced, but at once from a new source."
   (let* ((buffer (current-buffer))
-         (draw (lambda () (romacs-agent-board--render buffer nil t))))
+         (draw (lambda () (with-current-buffer buffer (romacs-agent-board--redraw)))))
     (if (eq romacs-agent-board-source romacs-agent-board--drawn-source)
         (romacs-agent-board--draw-paced draw)
       (funcall draw))))
@@ -456,6 +463,35 @@ another machine's, listed for every view at once, always do."
         (mapcar (lambda (entry) (cons (car entry) (copy-sequence (cdr entry))))
                 romacs-agent-glyph-alist)))
 
+(defvar-local romacs-agent-board--wanted nil
+  "Where a restored board returns once the store is read, as (ID . AT):
+to the row ID, while point is still on the row AT, nil for none.")
+
+(defun romacs-agent-board--more-to-read-p ()
+  "Whether rows of the view may still come from the store or transcripts."
+  (or romacs-agent-board--unread (romacs-agent-board--reading-p)))
+
+(defun romacs-agent-board--row-id ()
+  "The id of the row at point, or the one it is to return to."
+  (let ((id (plist-get (romacs-list-row) :id)))
+    (pcase romacs-agent-board--wanted
+      (`(,wanted . ,(pred (equal id))) wanted)
+      (_ id))))
+
+(defun romacs-agent-board--return (id)
+  "Go to the row ID here and in the windows; nil when it does not show."
+  (when-let* ((at (romacs-list-goto id)))
+    (romacs-desktop-view-goto at)
+    (romacs-list-highlight)
+    at))
+
+(defun romacs-agent-board--await (id)
+  "Return to the row ID now, or once more is read: from the row this draw
+left point on, unless the user moves off it.  With nil, give up."
+  (setq romacs-agent-board--wanted
+        (and id (not (romacs-agent-board--return id)) (romacs-agent-board--more-to-read-p)
+             (cons id (plist-get (romacs-list-row) :id)))))
+
 (defun romacs-agent-board--render (buffer &optional columns refresh)
   "Draw BUFFER's board COLUMNS wide, by default as wide as its windows.
 On REFRESH keep unchanged rows of the same source and layout."
@@ -468,6 +504,7 @@ On REFRESH keep unchanged rows of the same source and layout."
                    (romacs-agent-board--listing-rows listing view)
                    (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project))))
            (width (or columns (romacs-list-columns buffer)))
+           (at (romacs-agent-board--row-id))
            (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
                        (equal-including-properties glyphs romacs-agent-board--drawn-glyphs))))
@@ -477,6 +514,7 @@ On REFRESH keep unchanged rows of the same source and layout."
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
       (romacs-list-render buffer rows width reuse)
+      (when romacs-agent-board--wanted (romacs-agent-board--await (and (equal at (car romacs-agent-board--wanted)) at)))
       ;; Another turn may have held the board, a filter being typed, and the
       ;; draw have waited for it: these ROWS are then of the view before.
       (if (not (and (eq listing (cddr romacs-agent-board--listing)) (equal view (romacs-agent-board--view))))
@@ -496,8 +534,10 @@ On REFRESH keep unchanged rows of the same source and layout."
 (defun romacs-agent-board--draw-read ()
   "Draw the current board again, more of it read.  A Settled view still at
 the top of what it drew while it was read stays there, its newest thread
-selected, not the one that stood first meanwhile."
+selected, not the one that stood first meanwhile; a restored one is on its
+way to its row."
   (let ((top (and romacs-agent-board--settled (romacs-agent-board--reading-p)
+                  (not romacs-agent-board--wanted)
                   (seq-filter (lambda (window)
                                 (and (= (window-start window) (point-min))
                                      (eq (get-text-property (window-point window) 'romacs-list-row)
@@ -523,8 +563,9 @@ selected, not the one that stood first meanwhile."
       (plist-put (copy-sequence row) :summary summary))))
 
 (defun romacs-agent-board--shown ()
-  "The board's buffer, while it shows."
+  "The board's buffer, while it shows and is not a restored one to fill."
   (when-let* ((buffer (get-buffer romacs-agent-board--name))
+              ((not (with-current-buffer buffer (romacs-desktop-view-recipe))))
               ((romacs-list-windows buffer)))
     buffer))
 
@@ -540,9 +581,10 @@ selected, not the one that stood first meanwhile."
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when
-LISTING-CHANGED is non-nil."
+LISTING-CHANGED is non-nil.  A restored one not read yet stays as it is."
   (when listing-changed (setq romacs-agent-board--listing nil))
-  (romacs-agent-board--render (current-buffer) nil t))
+  (unless (romacs-desktop-view-recipe)
+    (romacs-agent-board--render (current-buffer) nil t)))
 
 (provide 'romacs-agent-board-view)
 ;;; romacs-agent-board-view.el ends here

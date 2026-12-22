@@ -1895,7 +1895,7 @@ def build_dir(a, commit):
 
 
 def restart_rollback(args, base):
-    """`romacs_restart' into a build that cannot start: its supervisor finds
+    """`romacs_restart' into a build that passes its check but cannot start: its supervisor finds
     it never serves, starts this build again with the session, and the
     requester is told it rolled back and why, once."""
     a = Agents(args, base, 'rb')
@@ -1906,7 +1906,7 @@ def restart_rollback(args, base):
         for sub in ('etc', 'lisp'):
             (target / sub).mkdir(parents=True)
         exe = target / 'romacs-vm-gui'
-        exe.write_text('#!/bin/sh\necho "this build cannot start" >&2\nexit 1\n')
+        exe.write_text('#!/bin/sh\n[ "$2" = --world-census ] && exit\necho "this build cannot start" >&2\nexit 1\n')
         exe.chmod(0o755)
         a.eval('(with-current-buffer (get-buffer-create "notes") (erase-buffer) (insert "carried across\\n") t)')
         requester = a.start('say ready')

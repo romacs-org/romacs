@@ -14,7 +14,7 @@
 #                  command did not load, a romacs stand-in named romacs-...
 #                  With ROMACS_DIAGNOSTICS=1 the log lists every load
 #                  site's outcome (romacs-loadup:) and every paint.
-#                  It boots from its world in $XDG_CACHE_HOME/romacs/worlds:
+#                  It boots from its world in $XDG_CACHE_HOME/romacs/worlds-2:
 #                  the first launch after a build or an input change builds
 #                  it, about a boot from source, and later launches restore it
 #                  in well under a second. ROMACS_WORLD=off boots from source;
@@ -77,7 +77,8 @@ for arg in "$@"; do
     if "$value"; then value=false; continue; fi
     case "$arg" in
         --) break ;;
-        --help|--help-all|--version|--batch|-batch) exec "$bin" "$@" ;;
+        --help|--help-all|--version|--batch|-batch|\
+        --world-census|--terminal-versions|--loadup-report|--compile-lisp|--compile-lisp-tree) exec "$bin" "$@" ;;
         --server|--server=*) export ROMACS_BUILD_WATCH="$bin"; exec "$bin" "$@" ;;
         --world-build|--world-reset|--world-reset=all) server=off ;;
         --wayland) server=off; value=true ;;

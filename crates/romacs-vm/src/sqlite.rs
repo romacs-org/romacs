@@ -15,7 +15,9 @@
 //! progress handler watches (`sqlite3_stmt_busy`).
 use crate::quit::{NativeStop, Stopped};
 use libsqlite3_sys as ffi;
+use std::cell::{Ref, RefCell, RefMut};
 use std::ffi::{CStr, c_int, c_void};
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 /// The database's virtual machine instructions between two asks of a quit
@@ -202,8 +204,7 @@ pub(crate) struct Statement {
     stmt: std::sync::atomic::AtomicPtr<ffi::sqlite3_stmt>,
     connection: Arc<Connection>,
 }
-// A handle in the arena is read through a shared borrow from other threads.
-const _: fn() = || { fn shared<T: Send + Sync>() {} shared::<Statement>(); shared::<Handle>(); };
+const _: fn() = || { fn shared<T: Send + Sync>() {} shared::<Statement>(); };
 impl Drop for Statement {
     fn drop(&mut self) {
         // UNSAFE(this module is libsqlite3-sys's one boundary: see the module doc)
@@ -622,18 +623,45 @@ impl Connection {
 pub(crate) struct Handle {
     /// The database's file or `:memory:N` name; a set shares its database's.
     pub(crate) name: String,
-    pub(crate) state: State,
+    /// In a cell for `Open`, which closes a handle Lisp still holds. Only
+    /// the VM's thread reaches it: a mark's threads read no more of the
+    /// object than its kind, a sweep drops it on the collecting thread, and
+    /// a live image's copy holds a handle of its own. No lock, whose first
+    /// taking may allocate, in the save arena while a copy is made.
+    // CELL(Plain)
+    state: RefCell<State>,
+}
+
+/// The sqlite objects a VM's heap holds, so that a session's end closes
+/// their databases without reading the heap (`Vm::leave_heap`).
+#[derive(Default)]
+pub(crate) struct Open(Vec<Weak<Handle>>);
+
+impl Open {
+    /// A handle for the heap, noted here. The dead are forgotten when the
+    /// list is full, which grows it by as much as lives.
+    pub(crate) fn handle(&mut self, name: String, state: State) -> Rc<Handle> {
+        if self.0.len() == self.0.capacity() {
+            self.0.retain(|handle| handle.strong_count() > 0);
+            self.0.reserve(self.0.len().max(4));
+        }
+        let handle = Rc::new(Handle { name, state: RefCell::new(state) });
+        self.0.push(Rc::downgrade(&handle));
+        handle
+    }
+
+    /// Finalize every statement and close every database Lisp still holds,
+    /// as `sqlite-finalize` and `sqlite-close` do.
+    pub(crate) fn close(&mut self) {
+        for handle in std::mem::take(&mut self.0).iter().filter_map(Weak::upgrade) { handle.close(); }
+    }
 }
 
 /// A copy owns nothing: `copy-sequence` refuses sqlite objects, so no Lisp
 /// operation copies one, and a copy cannot share the statement.
 impl Clone for Handle {
     fn clone(&self) -> Self {
-        let state = match &self.state {
-            State::Database(_) => State::Database(None),
-            State::Set { eof, .. } => State::Set { statement: None, eof: *eof },
-        };
-        Handle { name: self.name.clone(), state }
+        Handle { name: self.name.clone(), state: RefCell::new(self.state().closed()) }
     }
 }
 
@@ -644,10 +672,43 @@ pub(crate) enum State {
     Set { statement: Option<Statement>, eof: bool },
 }
 
+impl State {
+    /// What closing leaves of it.
+    fn closed(&self) -> Self {
+        match self {
+            State::Database(_) => State::Database(None),
+            State::Set { eof, .. } => State::Set { statement: None, eof: *eof },
+        }
+    }
+}
+
 impl Handle {
+    pub(crate) fn state(&self) -> Ref<'_, State> {
+        self.state.borrow()
+    }
+    pub(crate) fn state_mut(&self) -> RefMut<'_, State> {
+        self.state.borrow_mut()
+    }
+    /// A set's statement, out of it for a step; None once the set ended.
+    pub(crate) fn take_statement(&self) -> Option<Statement> {
+        match &mut *self.state_mut() {
+            State::Set { statement, eof: false } => statement.take(),
+            _ => None,
+        }
+    }
+    /// The statement back after its step, and whether the set ended with it.
+    pub(crate) fn put_statement(&self, statement: Statement, eof: bool) {
+        *self.state_mut() = State::Set { statement: Some(statement), eof };
+    }
+    /// Drop its connection or statement: the database closes unless a live
+    /// set still holds it.
+    pub(crate) fn close(&self) {
+        let closed = self.state().closed();
+        drop(self.state.replace(closed));
+    }
     /// Whether it still holds `SQLite`'s connection or statement.
     pub(crate) fn is_live(&self) -> bool {
-        match &self.state {
+        match &*self.state() {
             State::Database(db) => db.is_some(),
             State::Set { statement, .. } => statement.is_some(),
         }
@@ -659,7 +720,7 @@ impl Handle {
     /// glibc's `(nil)`.
     pub(crate) fn describe(&self) -> String {
         let pointer = |p: usize| if p == 0 { "(nil)".to_string() } else { format!("{p:#x}") };
-        match &self.state {
+        match &*self.state() {
             State::Database(db) => format!("#<sqlite db={} name={}>", pointer(db.as_ref().map_or(0, |d| d.address())), self.name),
             State::Set { statement, .. } => format!(
                 "#<sqlite db={} stmt={} name={}>",
