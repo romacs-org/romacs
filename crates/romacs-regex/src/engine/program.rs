@@ -161,8 +161,9 @@ impl Inst {
     }
 }
 
-fn index(n: usize) -> u32 {
-    u32::try_from(n).expect("a program is shorter than its pattern by far")
+/// N instructions, classes, slots or literal bytes of one program.
+pub(super) fn index(n: usize) -> u32 {
+    u32::try_from(n).expect("a pattern is far shorter than 2^32 bytes")
 }
 
 /// Turn displacements into indices, then follow jumps to jumps.

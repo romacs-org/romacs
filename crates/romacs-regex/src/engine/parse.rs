@@ -4,7 +4,7 @@
 //! instructions before the atom it repeats.
 
 use super::one_char::{Class, Fold, Kind};
-use super::program::{Draft, Inst, Mode, Program};
+use super::program::{Draft, Inst, Mode, Program, index};
 use super::subject::Assertion;
 use crate::emacs_char;
 use crate::engine::charset::parse_charset;
@@ -105,7 +105,7 @@ pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Opt
     let (mut draft, fold) = (parser.draft, parser.fold);
     let captures = 2 * (draft.groups.min(MAX_GROUP) + 1);
     draft.slots = captures + parser.loops as usize;
-    let base = u32::try_from(captures).expect("at most 512 capture slots");
+    let base = index(captures);
     for inst in &mut draft.insts {
         if let Inst::Check { slot, .. } | Inst::Open(slot) | Inst::Zero(slot) | Inst::Need { slot, .. }
             | Inst::Full { slot, .. } | Inst::Inc { slot, .. } = inst
@@ -173,7 +173,7 @@ impl Parser<'_> {
     fn class(&mut self, kind: Kind) -> u32 {
         self.draft.reads_lookup |= kind.reads_lookup();
         self.draft.classes.push(Class::new(kind, self.fold.as_ref()));
-        u32::try_from(self.draft.classes.len() - 1).expect("one class per pattern byte at most")
+        index(self.draft.classes.len() - 1)
     }
 
     fn one(&mut self, kind: Kind) {
@@ -267,7 +267,7 @@ impl Parser<'_> {
 
     fn save(&mut self, group: usize, end: usize) {
         if group <= MAX_GROUP {
-            self.draft.insts.push(Inst::Save(u32::try_from(2 * group + end).expect("at most 512 slots")));
+            self.draft.insts.push(Inst::Save(index(2 * group + end)));
         }
     }
 
@@ -497,7 +497,7 @@ impl Parser<'_> {
             };
             1
         };
-        let at = u32::try_from(self.draft.pool.len()).expect("the pool is no longer than the pattern");
+        let at = index(self.draft.pool.len());
         self.draft.pool.extend_from_slice(&encoded[..usize::from(len)]);
         self.atom(Inst::Lit { at, len: u32::from(len) }, false);
     }

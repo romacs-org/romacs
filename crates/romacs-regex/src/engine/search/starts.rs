@@ -56,7 +56,11 @@ impl ByteScan {
             [a] => Self::One(a),
             [a, b] => Self::Two(a, b),
             [a, b, c] => Self::Three(a, b, c),
-            _ => Self::Table(Box::new(std::array::from_fn(|i| first.has(u8::try_from(i).expect("below 256"))))),
+            _ => {
+                let mut table = [false; 256];
+                for byte in 0..=u8::MAX { table[usize::from(byte)] = first.has(byte); }
+                Self::Table(Box::new(table))
+            }
         })
     }
 
