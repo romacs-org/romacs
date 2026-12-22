@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 ;; The old process publishes an image for a named server.  The new
-;; process claims the pending file when it starts.
+;; process claims the image when it starts, then removes the pending file.
 
 ;;; Code:
 
@@ -40,6 +40,14 @@
 restart of it is under way."
   (warm-restart--pending-path server (warm-restart--directory)))
 
+(defun warm-restart--pending-image (server)
+  "The image SERVER's pending record names, or nil: once that image is
+claimed, its text is its claim's, which crash recovery finds."
+  (let ((record (warm-restart--pending-path server)))
+    (when (file-readable-p record)
+      (let ((image (with-temp-buffer (insert-file-contents record) (buffer-string))))
+        (and (file-regular-p image) image)))))
+
 (defun warm-restart--publish-pending (image server)
   "Name IMAGE as what the next server SERVER restores.  Beside IMAGE,
 its .server file names SERVER, so its restore removes just this record."
@@ -51,7 +59,7 @@ its .server file names SERVER, so its restore removes just this record."
     (ignore-errors (delete-file file))))
 
 (defun warm-restart--claim-pending (file)
-  "Remove the pending record naming image FILE: this process restores it."
+  "Remove the pending record naming image FILE, which this process claimed."
   (let ((sidecar (concat (file-name-sans-extension file) ".server")))
     (when (file-readable-p sidecar)
       (let ((record (warm-restart-pending-file (with-temp-buffer (insert-file-contents sidecar) (buffer-string)))))

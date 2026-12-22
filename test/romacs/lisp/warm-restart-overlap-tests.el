@@ -75,7 +75,7 @@
          next)
     (unwind-protect
         (progn
-          (with-temp-file image (insert "broken image"))
+          (with-file-modes #o600 (with-temp-file image (insert "broken image")))
           (warm-restart--publish-pending image "overlap")
           (warm-restart-request :force t :delay 0)
           (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 2 0 0)))
@@ -90,7 +90,7 @@
             (should-error (warm-restart-overlap--restart) :type 'user-error)
             (apply (car next) (cdr next))
             (should (plist-get warm-restart-last-report :error))
-            (should (file-exists-p image))
+            (should (file-exists-p (plist-get warm-restart-last-report :file)))
             (should-not (file-exists-p (warm-restart-pending-file "overlap")))
             (warm-restart--request-check warm-restart--request)
             (should (plist-get warm-restart--request :since))))

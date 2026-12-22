@@ -212,14 +212,19 @@ regular file, no symlink (`romacs-checkpoint--private-attrs-p')."
   "Non-nil when FILE is this user's own regular file, private and no symlink."
   (romacs-checkpoint--private-p file nil))
 
-(defun romacs-checkpoint--own-file ()
-  "This session's checkpoint file, its directory made private when new.
-Signal an error when the directory is not this user's private one."
+(defun romacs-checkpoint--private-directory ()
+  "The checkpoint directory, made private when new.
+Signal an error when it is not this user's private one."
   (let ((directory (romacs-checkpoint--directory)))
     (unless (file-exists-p directory) (with-file-modes #o700 (make-directory directory t)))
     (unless (romacs-checkpoint--trusted-dir-p directory)
       (error "Not writing a checkpoint: %s is not a private directory of yours" directory))
-    (expand-file-name (format "checkpoint-%d-%s.image" (emacs-pid) romacs-checkpoint--token) directory)))
+    directory))
+
+(defun romacs-checkpoint--own-file ()
+  "This session's checkpoint file, in `romacs-checkpoint--private-directory'."
+  (expand-file-name (format "checkpoint-%d-%s.image" (emacs-pid) romacs-checkpoint--token)
+                    (romacs-checkpoint--private-directory)))
 
 ;;;; Which buffers
 
@@ -308,17 +313,17 @@ file's would): asked without calling one."
       attributes)))
 
 (defun romacs-checkpoint--disk-meta (record)
-  "Add `:disk-meta' to RECORD if the visited file still matches.
+  "Add `:disk-meta' to RECORD, nil unless the visited file still matches.
 An atomic replacement can preserve the modification time, so also
 check the inode and device against `buffer-file-number'."
   (let* ((file (plist-get record :file))
          (attributes (and file (eq (plist-get record :strategy) 'file) (romacs-checkpoint--local-p file)
                           (verify-visited-file-modtime (current-buffer))
                           (romacs-checkpoint--visited-attributes file))))
-    (if (and attributes (equal buffer-file-number (file-attribute-file-identifier attributes)))
-        (plist-put record :disk-meta (list :size (file-attribute-size attributes)
-                                           :inode (file-attribute-inode-number attributes)))
-      record)))
+    (plist-put record :disk-meta
+               (and attributes (equal buffer-file-number (file-attribute-file-identifier attributes))
+                    (list :size (file-attribute-size attributes)
+                          :inode (file-attribute-inode-number attributes))))))
 
 (defun romacs-checkpoint--record (entry blobs)
   "Plan ENTRY's image record (`warm-restart--record-or-companion'), its undo

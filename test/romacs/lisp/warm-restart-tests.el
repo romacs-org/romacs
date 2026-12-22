@@ -1729,6 +1729,58 @@ and wait for it to end."
       (dolist (b buffers) (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))
       (delete-directory warm-restart-directory t))))
 
+(ert-deftest warm-restart-an-image-with-no-globals-leaves-this-sessions ()
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+         (kill-ring (list "one" "two")) (kill-ring-yank-pointer (cdr kill-ring))
+         (register-alist (list (cons ?a "kept")))
+         (fresh (let ((warm-restart-fresh 'unsaved)) (warm-restart-write (list :buffers nil) (expand-file-name "f.image" warm-restart-directory))))
+         (empty (let ((kill-ring nil) (kill-ring-yank-pointer nil) (register-alist nil))
+                  (warm-restart-write (list :buffers nil) (expand-file-name "e.image" warm-restart-directory)))))
+    (unwind-protect
+        (progn
+          (should-not (plist-member (car (warm-restart--read fresh)) :kill-ring))
+          (warm-restart-restore-image fresh)
+          (should (equal (list kill-ring kill-ring-yank-pointer register-alist) '(("one" "two") ("two") ((?a . "kept")))))
+          ;; An empty kill ring that is carried empties this one.
+          (should (plist-member (car (warm-restart--read empty)) :kill-ring))
+          (warm-restart-restore-image empty)
+          (should (equal (list kill-ring kill-ring-yank-pointer) '(nil nil))))
+      (delete-directory warm-restart-directory t))))
+
+(ert-deftest warm-restart-an-image-goes-once-this-sessions-checkpoint-holds-its-text ()
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+         (romacs-checkpoint--owner-pid nil) (kill-emacs-hook kill-emacs-hook) (after-save-hook after-save-hook)
+         (claims (lambda () (directory-files (romacs-checkpoint--directory) t "\\`claiming-")))
+         (carry (lambda ()
+                  (with-current-buffer (generate-new-buffer "wr-settle") (insert "typed")
+                    (prog1 (warm-restart-write (list :buffers (list (list :name (buffer-name) :strategy 'text :modified t :buffer (current-buffer)))))
+                      (kill-buffer))))))
+    (unwind-protect
+        (progn
+          ;; No checkpoint can be written: the claim stays, and the report names it.
+          (let ((report (cl-letf (((symbol-function 'romacs-checkpoint-now) (lambda () (error "disk full"))))
+                          (warm-restart-restore-image (funcall carry)))))
+            (should (equal (funcall claims) (list (plist-get report :file))))
+            (should (warm-restart--keep-p report))
+            (should (cl-some (lambda (p) (equal (plist-get p :reason) "disk full")) (plist-get report :problems)))
+            (delete-file (plist-get report :file)))
+          (kill-buffer "wr-settle")
+          ;; An unreadable image stays too.
+          (let ((image (funcall carry)))
+            (write-region "cut" nil image t)
+            (let ((report (warm-restart-restore-image image)))
+              (should (plist-get report :error))
+              (should (equal (funcall claims) (list (plist-get report :file))))
+              (delete-file (plist-get report :file))))
+          (let ((image (funcall carry)))
+            (should-not (warm-restart--keep-p (warm-restart-restore-image image)))
+            (should-not (or (file-exists-p image) (funcall claims)))
+            (should (equal (mapcar (lambda (r) (plist-get r :name)) (plist-get (car (warm-restart--read romacs-checkpoint--file)) :buffers))
+                           '("wr-settle")))))
+      (when (get-buffer "wr-settle") (with-current-buffer "wr-settle" (set-buffer-modified-p nil)) (kill-buffer "wr-settle"))
+      (romacs-checkpoint--clear)
+      (delete-directory warm-restart-directory t))))
+
 (ert-deftest warm-restart-a-part-that-never-finishes-restores-no-buffer ()
   ;; Past `warm-restart-part-wait' the restore stops before any buffer:
   ;; none comes back under code its part did not finish changing.

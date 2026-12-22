@@ -147,8 +147,8 @@ a reset refuses as a restart does."
 
 (defun warm-restart--carried-string (string)
   "STRING with only the `warm-restart-buffer-properties' that are data,
-each secret's characters starred (`warm-restart--redacted')."
-  (let ((out (warm-restart--redacted string)))
+each secret's characters starred (`warm-restart-redacted')."
+  (let ((out (warm-restart-redacted string)))
     (dolist (prop warm-restart-buffer-properties)
       (let ((pos 0))
         (while (< pos (length string))
@@ -264,6 +264,13 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
                  (list :file buffer-file-name :modtime (visited-file-modtime) :coding buffer-file-coding-system))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
 
+(defun warm-restart--unsaved-data ()
+  "The current buffer's `warm-restart-unsaved-data-function' text, each
+secret starred, or nil when it is blank."
+  (when-let* ((text (and warm-restart-unsaved-data-function (funcall warm-restart-unsaved-data-function)))
+              ((not (string-blank-p text))))
+    (warm-restart--strip text t)))
+
 (defun warm-restart--record (entry blobs)
   "The image record of plan ENTRY's buffer, or a `lost' entry when its data
 is not portable."
@@ -279,7 +286,9 @@ is not portable."
                             (warm-restart--strip (funcall desktop-save-buffer desktop-dirname) t)))
                          ((warm-restart--gnosis-view-descriptor)))))
          (if (warm-restart--portable-p misc)
-             (append (warm-restart--common) (list :strategy 'handler :misc misc :file buffer-file-name))
+             (append (warm-restart--common)
+                     (list :strategy 'handler :misc misc :file buffer-file-name
+                           :unsaved (warm-restart--unsaved-data)))
            (list :lost (buffer-name) :reason (format "%s data is not portable" major-mode))))))))
 
 ;;;; Capturing the session
@@ -302,13 +311,13 @@ blobs (`warm-restart--starred-copy'), killed once it is written.")
 
 (defun warm-restart--starred-copy (buffer)
   "A staging buffer holding BUFFER's whole text, each secret's characters
-starred one for one (`warm-restart--redacted')."
+starred one for one (`warm-restart-redacted')."
   (let ((stage (generate-new-buffer " *warm-restart staged*" t))
         (text (with-current-buffer buffer (save-restriction (widen) (buffer-string)))))
     (when warm-restart--staging (push stage (car warm-restart--staging)))
     (with-current-buffer stage
       (set-buffer-multibyte (buffer-local-value 'enable-multibyte-characters buffer))
-      (insert (warm-restart--redacted text)))
+      (insert (warm-restart-redacted text)))
     stage))
 
 (defun warm-restart--companion (buffer label header blobs)

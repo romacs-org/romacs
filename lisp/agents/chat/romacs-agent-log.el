@@ -96,6 +96,7 @@ says what the chat's session says after each."
 (defvar desktop-buffer-mode-handlers)
 (defvar warm-restart-left-out)
 (defvar warm-restart-handler-skipped)
+(defvar warm-restart-unsaved-data-function)
 
 (defun romacs-agent-log-settle-recorded (id &optional undo)
   "Settle session ID (or undo with UNDO) via `romacs-agent-settle-recorded'.
@@ -241,17 +242,21 @@ session, this editor's by default."
 ;; A session outlives the editor in its supervisor: a restored chat
 ;; (desktop.el, warm-restart.el) carries which session it shows and the
 ;; composer's unsent text; its transcript is drawn from the records.
+(defun romacs-agent-log--unsent ()
+  "The composer's text to save (`romacs-agent-log--draft-saved'), or nil
+when it is a queued message's.
+Such a message, there to edit, is no draft: it waits where it was, as it
+was, for the next session.  Gone from the queue meanwhile, the composer's
+text is all there is of it: a draft."
+  (unless (and romacs-agent-log-queue--editing
+               (memq romacs-agent-log-queue--editing
+                     (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
+    (romacs-agent-log--draft-saved)))
+
 (defun romacs-agent-log--desktop-save (_dirname)
   "Return desktop save metadata for the current agent chat buffer."
-  ;; A queued message in the composer to edit is no draft: it waits
-  ;; where it was, as it was, for the next session.  Gone from the queue
-  ;; meanwhile, the composer's text is all there is of it: a draft.
   (list :session (romacs-agent-id romacs-agent-log--session)
-        :draft (if (and romacs-agent-log-queue--editing
-                        (memq romacs-agent-log-queue--editing
-                              (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
-                   ""
-                 (romacs-agent-log--draft-raw))))
+        :draft (or (romacs-agent-log--unsent) "")))
 
 (defun romacs-agent-log-desktop-restore (_file _name misc)
   "The chat of MISC's session with its draft, drawn when a window first
@@ -767,6 +772,7 @@ On the transcript's text:
   (setq-local scroll-conservatively 101)
   (setq-local header-line-format "")
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
+  (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--unsent)
   (setq-local pending-undo-list nil undo-in-region nil)
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)

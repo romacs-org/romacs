@@ -1112,9 +1112,9 @@ reader; the report."
       (delete-directory installed t))))
 
 (ert-deftest romacs-live-a-prune-keeps-what-a-session-or-image-needs ()
-  ;; Four blobs, three of them unused for ten days: the one a restart's
-  ;; image names stays, the ledger's stays, the recent one stays, the
-  ;; other goes.
+  ;; Five blobs, four of them unused for ten days: those a restart's
+  ;; image and a claimed one name stay, the ledger's stays, the recent
+  ;; one stays, the other goes.
   (let* ((top (file-name-as-directory (make-temp-file "romacs-live-prune-" t)))
          ;; A quote in the store's path: an image prints it escaped.
          (romacs-live-directory (expand-file-name "the \"live\" store/" top))
@@ -1125,15 +1125,16 @@ reader; the report."
          (romacs-live-ledger (list :entries (list (list :path "lisp/l.el" :new (funcall blob ?d))))))
     (unwind-protect
         (progn
-          (dolist (c '(?a ?b ?c ?d))
+          (dolist (c '(?a ?b ?c ?d ?e))
             (let ((dir (expand-file-name (funcall blob c) romacs-live-directory)))
               (make-directory dir t)
               (write-region "x" nil (expand-file-name "x.el" dir) nil 'silent)
               (unless (eq c ?c) (set-file-times dir old))))
-          (make-directory warm-restart-directory t)
-          (write-region (format "(:parts ((romacs-live-restore-ledger :entries ((:file %S)))))"
-                                (expand-file-name (concat (funcall blob ?b) "/x.el") romacs-live-directory))
-                        nil (expand-file-name "pending.image" warm-restart-directory) nil 'silent)
+          (make-directory (expand-file-name "checkpoints/" warm-restart-directory) t)
+          (pcase-dolist (`(,c . ,image) '((?b . "pending.image") (?e . "checkpoints/claiming-1-x-pending.image")))
+            (write-region (format "(:parts ((romacs-live-restore-ledger :entries ((:file %S)))))"
+                                  (expand-file-name (concat (funcall blob c) "/x.el") romacs-live-directory))
+                          nil (expand-file-name image warm-restart-directory) nil 'silent))
           ;; An image that cannot be read: nothing is known safe to go.
           (make-directory (expand-file-name "unreadable.image" warm-restart-directory))
           (should-not (romacs-live-prune-store))
@@ -1143,7 +1144,8 @@ reader; the report."
             (should (equal (mapcar #'file-name-nondirectory removed) (list (funcall blob ?a))))
             (should (file-directory-p (expand-file-name (funcall blob ?b) romacs-live-directory)))
             (should (file-directory-p (expand-file-name (funcall blob ?c) romacs-live-directory)))
-            (should (file-directory-p (expand-file-name (funcall blob ?d) romacs-live-directory)))))
+            (should (file-directory-p (expand-file-name (funcall blob ?d) romacs-live-directory)))
+            (should (file-directory-p (expand-file-name (funcall blob ?e) romacs-live-directory)))))
       (delete-directory top t))))
 
 (ert-deftest romacs-live-forms-diff-names-each-definition ()

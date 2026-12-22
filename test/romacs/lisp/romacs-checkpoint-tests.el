@@ -27,10 +27,11 @@ checkpoint, and every buffer BODY made killed afterwards."
           (romacs-checkpoint--inhibit-recovery nil) (romacs-checkpoint-last-report nil)
           (romacs-checkpoint-auto-recover t) (romacs-checkpoint-undo-limit 2000)
           (romacs-checkpoint--exit-confirmed nil)
-          (warm-restart-last-report nil)
-          (rct-before (buffer-list)))
+          (warm-restart-last-report nil) (warm-restart--operation nil)
+          (rct-before (buffer-list)) (rct-timers (copy-sequence timer-list)))
      (unwind-protect (progn ,@body)
        (when romacs-checkpoint-mode (romacs-checkpoint-mode -1))
+       (mapc #'cancel-timer (seq-difference timer-list rct-timers #'eq))
        (dolist (buffer (buffer-list))
          (when (and (buffer-live-p buffer) (not (memq buffer rct-before)))
            (with-current-buffer buffer (set-buffer-modified-p nil))
@@ -569,12 +570,358 @@ knows; and an indirect buffer of it, edited."
     (rct--text "rct-notes" "notes typed")
     (let ((old (rct--crash)))
       (rct--forget (get-buffer "rct-notes"))
-      (let ((claim (romacs-checkpoint--claim old)))
+      (let ((claim (romacs-checkpoint--claim (romacs-checkpoint--image old))))
         (should (file-exists-p claim))
         ;; The other session's rename finds it gone.
-        (should-not (romacs-checkpoint--claim old))
+        (should-not (romacs-checkpoint--claim (romacs-checkpoint--image old)))
         ;; While this session lives, its claim is its own.
         (should-not (romacs-checkpoint-stale))))))
+
+(ert-deftest romacs-checkpoint-tests-a-dead-restarts-claim-gives-back-its-unsaved-text-alone ()
+  ;; A session restoring a planned restart's image died before its own
+  ;; checkpoint held the text.  Its claim carries a whole session.
+  (rct--with
+    (let* ((warm-restart-directory rct-root) (kill-ring '("this session's"))
+           (saved (rct--file "saved.txt" "saved\n")) (gone (rct--file "gone.txt" "gone\n")) (edited (rct--file "edited.txt" "disk\n"))
+           (visits (mapcar #'find-file-noselect (list saved gone edited)))
+           (view (rct--text "rct-view" "a page"))
+           (dead (expand-file-name (format "claiming-%d-1-s.image" rct--dead-pid) (romacs-checkpoint--private-directory)))
+           (names (lambda () (sort (mapcar #'buffer-name (cl-set-difference (buffer-list) rct-before)) #'string<))))
+      (with-current-buffer (nth 2 visits) (goto-char (point-max)) (insert "typed\n"))
+      (with-current-buffer view (set-buffer-modified-p nil))
+      (delete-file gone)
+      (warm-restart-write nil dead)
+      (mapc #'rct--forget (cons view visits))
+      (let ((result (car (romacs-checkpoint-recover))))
+        (should (plist-get result :ok))
+        (should (equal (funcall names) '("edited.txt" "gone.txt"))))
+      (should (equal kill-ring '("this session's")))
+      (with-current-buffer "edited.txt"
+        (should (equal (list buffer-file-name (buffer-string) (buffer-modified-p)) (list edited "disk\ntyped\n" t))))
+      (with-current-buffer "gone.txt" (should (equal (list (buffer-string) (buffer-modified-p)) '("gone\n" t))))
+      (should-not (file-exists-p dead)))))
+
+(define-derived-mode rct-view-mode special-mode "View" "A view with a text field its package saves.")
+(defvar-local rct-typed nil "What a user typed in the view's field.")
+
+(defun rct--view (name typed)
+  "A view NAME whose package saves TYPED as data of its own."
+  (with-current-buffer (get-buffer-create name)
+    (rct-view-mode)
+    (setq rct-typed typed)
+    (setq-local desktop-save-buffer (lambda (_dir) (list :page 1 :field rct-typed)))
+    (setq-local warm-restart-unsaved-data-function (lambda () rct-typed))
+    (current-buffer)))
+
+(ert-deftest romacs-checkpoint-tests-a-dead-restarts-claim-gives-back-a-views-unsaved-data ()
+  ;; As its package wrote it: a view is never `buffer-modified-p' for it.
+  (rct--with
+    (let* ((warm-restart-directory rct-root)
+           (desktop-buffer-mode-handlers (cons (cons 'rct-view-mode #'ignore) desktop-buffer-mode-handlers))
+           (views (list (rct--view "rct-typed" "typed in a view") (rct--view "rct-idle" nil)))
+           (dead (expand-file-name (format "claiming-%d-1-s.image" rct--dead-pid) (romacs-checkpoint--private-directory))))
+      (warm-restart-write nil dead)
+      (mapc #'rct--forget views)
+      (let ((records (plist-get (car (romacs-checkpoint-recover)) :records)))
+        (should (equal (mapcar (lambda (r) (plist-get r :action)) records) '(data-beside)))
+        (with-current-buffer (plist-get (car records) :into)
+          (should (equal (buffer-string) "typed in a view"))
+          (should (buffer-modified-p))))
+      (should-not (get-buffer "rct-idle (recovered)"))
+      (should-not (file-exists-p dead)))))
+
+(ert-deftest romacs-checkpoint-tests-an-older-images-view-data-comes-back-whole ()
+  ;; Its writer could not say whether the data was saved anywhere else.
+  (rct--with
+    (let* ((record (list :id "view" :name "rct-view" :strategy 'handler :mode 'rct-view-mode
+                         :directory rct-root :misc '(:page 1 :field "typed")))
+           (result (romacs-checkpoint--recover-record record [] (make-hash-table :test #'equal))))
+      (should (romacs-checkpoint--unsaved-record-p record))
+      (should-not (romacs-checkpoint--unsaved-record-p (append record '(:unsaved nil))))
+      ;; A view that saved nothing has nothing to lose, nor to keep a claim for.
+      (should-not (romacs-checkpoint--unsaved-record-p (plist-put (copy-sequence record) :misc nil)))
+      (with-current-buffer (plist-get result :into)
+        (should (string-search ":field \"typed\"" (buffer-string)))))))
+
+;;;; A planned restart's image
+
+(defun rct--hand-over (server)
+  "Write this session's image and name it as SERVER's next; the image."
+  (let ((image (warm-restart-write)))
+    (warm-restart--publish-pending image server)
+    image))
+
+(defun rct--claims ()
+  "The claims in the checkpoint directory."
+  (directory-files romacs-checkpoint-directory t "\\`claiming-"))
+
+(ert-deftest romacs-checkpoint-tests-an-image-that-cannot-be-claimed-keeps-its-record ()
+  (rct--with
+    (let* ((warm-restart-directory rct-root) (warning-minimum-log-level :emergency)
+           (notes (rct--text "rct-notes" "typed")) (image (rct--hand-over "rct")))
+      (rct--forget notes)
+      (make-directory romacs-checkpoint-directory)
+      (set-file-modes romacs-checkpoint-directory #o755)
+      (warm-restart-adopt-pending "rct")
+      (should (equal (warm-restart--pending-image "rct") image))
+      (should (equal (plist-get warm-restart-last-report :file) image))
+      (should (warm-restart--keep-p warm-restart-last-report))
+      ;; Its next start, the directory put right, settles it.
+      (rct--forget (get-buffer "rct-notes"))
+      (set-file-modes romacs-checkpoint-directory #o700)
+      (warm-restart-adopt-pending "rct")
+      (should (equal (with-current-buffer "rct-notes" (buffer-string)) "typed"))
+      (should-not (or (file-exists-p (warm-restart-pending-file "rct")) (file-exists-p image) (rct--claims))))))
+
+(ert-deftest romacs-checkpoint-tests-no-restart-whose-image-no-start-would-find ()
+  (rct--with
+    (let ((warm-restart-directory rct-root) (romacs-server-name nil) (kill-emacs-hook nil)
+          (notes (rct--text "rct-notes" "typed")) ended)
+      (make-directory romacs-checkpoint-directory)
+      (set-file-modes romacs-checkpoint-directory #o755)
+      (cl-letf (((symbol-function 'romacs-restart--spawn) (lambda (&rest _) (setq ended t)))
+                ((symbol-function 'kill-emacs) (lambda (&rest _) (setq ended t))))
+        (let ((err (should-error (romacs-restart t) :type 'user-error)))
+          (should (string-search "not a private directory" (cadr err)))))
+      (should-not (or ended warm-restart--operation))
+      ;; This session goes on with its text: no copy of it stays behind.
+      (should (buffer-live-p notes))
+      (with-current-buffer notes (should (equal (list (buffer-string) (buffer-modified-p)) '("typed" t))))
+      (should-not (directory-files rct-root nil "\\.image\\'")))))
+
+(ert-deftest romacs-checkpoint-tests-a-vanished-files-text-is-held-before-its-image-goes ()
+  (rct--with
+    (let* ((warm-restart-directory rct-root) (file (rct--file "gone.txt" "gone\n"))
+           (buffer (find-file-noselect file)))
+      (delete-file file)
+      (rct--hand-over "rct")
+      (rct--forget buffer)
+      (warm-restart-adopt-pending "rct")
+      (with-current-buffer "gone.txt"
+        (should (equal (list buffer-file-name (buffer-string) (buffer-modified-p)) (list file "gone\n" t))))
+      (should-not (plist-get warm-restart-last-report :problems))
+      (should-not (rct--claims))
+      (should (equal (rct--names romacs-checkpoint--file) '("gone.txt"))))))
+
+(defun rct--save-asks-p ()
+  "Whether saving this buffer asks first, as nobody is there to answer."
+  (condition-case nil (let ((inhibit-interaction t)) (save-buffer) nil) (inhibited-interaction t)))
+
+(ert-deftest romacs-checkpoint-tests-a-vanished-files-text-outlives-what-took-its-place ()
+  (rct--with
+    (let* ((warm-restart-directory rct-root) (file (rct--file "gone.txt" "gone\n"))
+           (buffer (find-file-noselect file)))
+      (delete-file file)
+      (rct--hand-over "rct")
+      (rct--forget buffer)
+      (rct--file "gone.txt" "another's\n")
+      (warm-restart-adopt-pending "rct")
+      (with-current-buffer "gone.txt"
+        (should (equal (list buffer-file-name (buffer-string) (buffer-modified-p)) (list file "gone\n" t)))
+        (should (rct--save-asks-p)))
+      (should (equal (rct--bytes file) "another's\n"))
+      (should (equal (rct--names romacs-checkpoint--file) '("gone.txt"))))))
+
+(ert-deftest romacs-checkpoint-tests-a-file-back-after-its-buffer-is-a-change ()
+  ;; Absent at the restore, then made anew with the time and size it had:
+  ;; nobody read that one.  Until then a save writes, unasked.
+  (dolist (back '(nil t))
+    (rct--with
+      (let* ((warm-restart-directory rct-root) (file (rct--file "a.txt" "disk\n"))
+             (buffer (find-file-noselect file)) (time (file-attribute-modification-time (file-attributes file))))
+        (with-current-buffer buffer (goto-char (point-max)) (insert "typed\n"))
+        (rct--hand-over "rct")
+        (rct--forget buffer)
+        (delete-file file)
+        (warm-restart-adopt-pending "rct")
+        (when back
+          (rct--file "a.txt" "DISK\n")
+          (set-file-times file time))
+        (with-current-buffer "a.txt"
+          (should (equal (buffer-string) "disk\ntyped\n"))
+          (should (eq (rct--save-asks-p) back)))
+        (should (equal (rct--bytes file) (if back "DISK\n" "disk\ntyped\n")))))))
+
+(ert-deftest romacs-checkpoint-tests-a-file-replaced-during-a-restart-is-a-change ()
+  ;; With the size it had, and its time or any other: 1 is the time of each
+  ;; file in a Nix store.  A buffer whose file nobody touched saves unasked.
+  (dolist (replaced '(nil same (0 1)))
+    (rct--with
+      (let* ((warm-restart-directory rct-root) (file (rct--file "a.txt" "disk\n"))
+             (buffer (find-file-noselect file)) (time (file-attribute-modification-time (file-attributes file))))
+        (with-current-buffer buffer (goto-char (point-max)) (insert "typed\n"))
+        (rct--hand-over "rct")
+        (rct--forget buffer)
+        (when replaced
+          (let ((other (rct--file "other.txt" "DISK\n")))
+            (set-file-times other (if (eq replaced 'same) time replaced))
+            (rename-file other file t)))
+        (warm-restart-adopt-pending "rct")
+        (with-current-buffer "a.txt"
+          (should (equal (buffer-string) "disk\ntyped\n"))
+          ;; Nor does this session's own checkpoint take it for the file read.
+          (should (eq (and (plist-get (car (plist-get (rct--form romacs-checkpoint--file) :buffers)) :disk-meta) t)
+                      (not replaced)))
+          (should (eq (rct--save-asks-p) (and replaced t))))
+        (should (equal (rct--bytes file) (if replaced "DISK\n" "disk\ntyped\n")))))))
+
+(ert-deftest romacs-checkpoint-tests-restoring-an-image-kept-elsewhere-deletes-no-namesake ()
+  (rct--with
+    (let* ((warm-restart-directory rct-root) (elsewhere (expand-file-name "kept/" rct-root))
+           (notes (rct--text "rct-notes" "mine")) (kept (expand-file-name "s.image" elsewhere))
+           (namesake (expand-file-name "s.image" rct-root))
+           (claim (expand-file-name (format "claiming-%d-1-s.image" rct--dead-pid) (romacs-checkpoint--private-directory))))
+      (make-directory elsewhere)
+      (warm-restart-write nil kept)
+      (with-current-buffer notes (insert ", and another's"))
+      (warm-restart-write nil namesake)
+      (copy-file namesake claim)
+      (warm-restart--publish-pending namesake "rct")
+      (rct--forget notes)
+      (should-not (warm-restart--keep-p (warm-restart-restore-image kept)))
+      (dolist (file (list kept namesake claim)) (should (file-exists-p file)))
+      (should (equal (warm-restart--pending-image "rct") namesake)))))
+
+(ert-deftest romacs-checkpoint-tests-a-quit-while-claiming-names-the-claim ()
+  (dolist (startup '(nil t))
+    (rct--with
+      (let* ((warm-restart-directory rct-root) (warning-minimum-log-level :emergency)
+             (notes (rct--text "rct-notes" "typed")) (image (rct--hand-over "rct")))
+        (rct--forget notes)
+        (cl-letf (((symbol-function 'warm-restart--claim-pending) (lambda (_) (signal 'quit nil))))
+          (condition-case nil
+              (progn (warm-restart-restore-image image startup)
+                     (when startup (sleep-for 0.1)))
+            (quit nil)))
+        (should-not warm-restart--operation)
+        (should (plist-get warm-restart-last-report :error))
+        (should (equal (list (plist-get warm-restart-last-report :file)) (rct--claims)))))))
+
+(defun rct--namesakes ()
+  "An image of \"second\" named as one of \"first\" this process claimed and
+kept: (CLAIM . IMAGE)."
+  (let* ((image (expand-file-name "s.image" rct-root)) (notes (rct--text "rct-notes" "first")) claim)
+    (warm-restart-write nil image)
+    (setq claim (romacs-checkpoint--take image))
+    (with-current-buffer notes (erase-buffer) (insert "second"))
+    (warm-restart-write nil image)
+    (rct--forget notes)
+    (cons claim image)))
+
+(ert-deftest romacs-checkpoint-tests-a-kept-claim-is-no-namesakes ()
+  ;; Each image is settled as the file it was taken as.
+  (rct--with
+    (pcase-let* ((warm-restart-directory rct-root) (`(,claim . ,image) (rct--namesakes))
+                 (before (rct--bytes claim)))
+      (should-not (warm-restart--keep-p (warm-restart-restore-image image)))
+      (should (equal (with-current-buffer "rct-notes" (buffer-string)) "second"))
+      (should-not (file-exists-p image))
+      (should (equal (rct--claims) (list claim)))
+      (should (equal (rct--bytes claim) before)))))
+
+(ert-deftest romacs-checkpoint-tests-a-claim-cut-short-names-where-the-image-is ()
+  (let ((rename (symbol-function 'rename-file)))
+    (dolist (renamed '(nil t))
+      (rct--with
+        (pcase-let* ((warm-restart-directory rct-root) (warning-minimum-log-level :emergency)
+                     (`(,claim . ,image) (rct--namesakes)) (image-bytes (rct--bytes image)))
+          (cl-letf (((symbol-function 'rename-file)
+                     (lambda (&rest args) (when renamed (apply rename args)) (signal 'quit nil))))
+            (warm-restart-restore-image image))
+          (let ((named (plist-get warm-restart-last-report :file)))
+            (should (plist-get warm-restart-last-report :error))
+            (should-not (equal named claim))
+            (should (eq (equal named image) (not renamed)))
+            (should (equal (rct--bytes named) image-bytes))))))))
+
+(ert-deftest romacs-checkpoint-tests-a-quit-while-settling-is-reported ()
+  ;; Before the image went, which then stays, or after it did.
+  (pcase-dolist (`(,function ,how ,kept) '((romacs-checkpoint-now :before t) (warm-restart--discard-image :after nil)
+                                           (warm-restart--activate :before t)))
+    (dolist (startup '(nil t))
+      (rct--with
+        (let* ((warm-restart-directory rct-root) (warning-minimum-log-level :emergency)
+               (notes (rct--text "rct-notes" "typed")) (image (rct--hand-over "rct"))
+               (quit (lambda (&rest _) (signal 'quit nil))))
+          (rct--forget notes)
+          (unwind-protect
+              (progn (advice-add function how quit)
+                     (condition-case nil
+                         (let ((deadline (+ (float-time) 5)))
+                           (warm-restart-restore-image image startup)
+                           (while (and warm-restart--operation (< (float-time) deadline)) (sleep-for 0.02)))
+                       (quit nil)))
+            (advice-remove function quit))
+          (should-not warm-restart--operation)
+          (should warm-restart-last-report)
+          (should (equal (with-current-buffer "rct-notes" (buffer-string)) "typed"))
+          (should (eq (and (warm-restart--keep-p warm-restart-last-report) t) kept))
+          (should (eq (and (rct--claims) t) kept))
+          (when kept (should (equal (rct--claims) (list (plist-get warm-restart-last-report :file))))))))))
+
+(ert-deftest romacs-checkpoint-tests-a-quit-while-settling-a-recovery-is-reported ()
+  (rct--with
+    (let ((notes (rct--text "rct-notes" "typed")))
+      (rct--crash)
+      (rct--forget notes)
+      (cl-letf (((symbol-function 'romacs-checkpoint-now) (lambda () (signal 'quit nil))))
+        (let ((result (car (condition-case nil (romacs-checkpoint-recover) (quit nil)))))
+          (should (and result (not (plist-get result :ok)) (plist-get result :error)))
+          (should (equal (list (plist-get result :file)) (rct--claims))))))))
+
+(ert-deftest romacs-checkpoint-tests-a-recovery-cut-short-names-its-claim ()
+  ;; The claim is this process's, which no retry here finds: the result has
+  ;; to say where the text is.
+  (dolist (cut '((rename-file quit) (warm-restart--read quit) (warm-restart--read error "cut")))
+    (rct--with
+      (let ((notes (rct--text "rct-notes" "typed")))
+        (rct--crash)
+        (rct--forget notes)
+        (pcase-let ((`(,function . ,condition) cut)
+                    (cutting (lambda (original &rest arguments)
+                               (when (eq (car cut) 'rename-file) (apply original arguments))
+                               (signal (nth 1 cut) (cddr cut)))))
+          (advice-add function :around cutting)
+          (let ((result (unwind-protect (car (condition-case nil (romacs-checkpoint-recover) (quit nil)))
+                          (advice-remove function cutting))))
+            (should (= (length (rct--claims)) 1))
+            (should (equal (plist-get result :file) (car (rct--claims))))
+            (should-not (plist-get result :ok))
+            (should (equal (plist-get result :error) (error-message-string condition)))
+            (should (string-search (car (rct--claims)) (car (romacs-checkpoint--summary (list result)))))))))))
+
+(ert-deftest romacs-checkpoint-tests-an-error-after-the-claim-loses-nothing ()
+  ;; The rename was made: what comes next finds the text there.
+  (rct--with
+    (let ((notes (rct--text "rct-notes" "typed")))
+      (rct--crash)
+      (rct--forget notes)
+      (cl-letf* ((rename (symbol-function 'rename-file)) (cut nil)
+                 ((symbol-function 'rename-file)
+                  (lambda (&rest arguments)
+                    (apply rename arguments)
+                    (unless cut (setq cut t) (error "Cut")))))
+        (should (plist-get (car (romacs-checkpoint-recover)) :ok)))
+      (should (equal (with-current-buffer "rct-notes" (buffer-string)) "typed"))
+      (should-not (rct--claims)))))
+
+(ert-deftest romacs-checkpoint-tests-one-buffer-in-two-stale-files-comes-back-once ()
+  ;; The newer one's text, though the older one differs.
+  (rct--with
+    (let ((notes (rct--text "rct-notes" "first")) older)
+      (setq older (concat (rct--crash) ".older.image"))
+      (rename-file (car (directory-files romacs-checkpoint-directory t "\\.image\\'")) older)
+      (with-current-buffer notes (insert ", then more"))
+      (rct--crash)
+      (set-file-times older (time-subtract nil 60))
+      (rct--forget notes)
+      (should (= (length (romacs-checkpoint-stale)) 2))
+      (let ((results (romacs-checkpoint-recover)))
+        (should (equal (mapcar (lambda (r) (plist-get (car (plist-get r :records)) :action)) results)
+                       '(restore-text superseded))))
+      (should (equal (with-current-buffer "rct-notes" (buffer-string)) "first, then more"))
+      (should-not (get-buffer "rct-notes (recovered)"))
+      (should-not (romacs-checkpoint-stale)))))
 
 (ert-deftest romacs-checkpoint-tests-recovery-names-the-unsaved-buffers-it-never-held ()
   (rct--with
@@ -626,8 +973,12 @@ knows; and an indirect buffer of it, edited."
           (unwind-protect (should (romacs-checkpoint-restart-under-way-p)) (cancel-timer timer)))
         (let ((romacs-server-name "probe"))
           (should-not (romacs-checkpoint-restart-under-way-p))
-          (write-region "x.image" nil (expand-file-name "pending-probe" rct-root))
-          (should (romacs-checkpoint-restart-under-way-p))))
+          ;; The record of an image claimed already is no restart's.
+          (let ((image (expand-file-name "x.image" rct-root)))
+            (write-region image nil (expand-file-name "pending-probe" rct-root))
+            (should-not (romacs-checkpoint-restart-under-way-p))
+            (write-region "image" nil image)
+            (should (romacs-checkpoint-restart-under-way-p)))))
       ;; This process's own command line.
       (should-not (romacs-checkpoint-restart-under-way-p)))))
 
@@ -646,6 +997,7 @@ knows; and an indirect buffer of it, edited."
           (should-not (file-exists-p dir))
           (should (equal (warm-restart-pending-file "probe") pending))
           (should (= (file-modes dir) #o700))
+          (write-region "image" nil image)
           (warm-restart--publish-pending image "probe")
           (should (romacs-checkpoint-restart-under-way-p))
           (warm-restart--claim-pending image)
@@ -851,7 +1203,7 @@ knows; and an indirect buffer of it, edited."
       (rct--forget (get-buffer "rct-notes"))
       (set-file-modes old #o644)
       (should-not (romacs-checkpoint-stale))
-      (should-not (romacs-checkpoint--claim old))
+      (should-not (romacs-checkpoint--claim (romacs-checkpoint--image old)))
       (should (eq (romacs-checkpoint--file-status old) 'untrusted))
       ;; Nor is a symlink to a private one.
       (set-file-modes old #o600)
