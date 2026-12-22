@@ -1,7 +1,7 @@
 //! Frame and child-frame snapshots, pane chrome, cursor/style
 //! extraction, font selection/alternative/fontset state, and diagnostics.
 #[cfg(test)]
-use super::BUSY_COLOR_RESOLUTIONS;
+use super::{BUSY_COLOR_RESOLUTIONS, FONT_ALTERNATIVE_READS};
 use crate::{Result, Value, Vm, data::Object, prim};
 use romacs_display_protocol::px;
 use romacs_layout_input::{Face, FaceHandle, Style};
@@ -351,6 +351,8 @@ impl Vm {
         state
     }
     /// The current alternative font families, including in-place Lisp edits.
+    /// Their names are read again only once the list differs from what was
+    /// published (`font_alternatives_moved`).
     ///
     /// # Errors
     /// Rejects circular or improper lists and non-symbol family names.
@@ -370,6 +372,9 @@ impl Vm {
             }
             Ok(values)
         }
+        if !self.font_alternatives_moved() { return Ok(self.display_state.font_alternatives.clone()); }
+        #[cfg(test)]
+        FONT_ALTERNATIVE_READS.with(|count| count.set(count.get() + 1));
         let mut rows = Vec::new();
         for row in spine(self, self.font_alternative_family_value())? {
             let mut names = Vec::new();
@@ -379,18 +384,16 @@ impl Vm {
             }
             rows.push(names);
         }
-        if rows != self.display_state.font_alternatives.family_alist() {
-            // Direct setcar/setcdr bypasses the setter. Invalidate when its
-            // changed effective state is first observed, before publication.
-            self.display_state.set_font_alternative_families(rows);
-        }
+        // Direct setcar/setcdr bypasses the setter. Invalidate when its
+        // changed effective state is first observed, before publication.
+        self.display_state.set_font_alternative_families(rows);
         Ok(self.display_state.font_alternatives.clone())
     }
     /// A snapshot remembers the conses whose names it already checked.
     /// A collection can move those cells without changing any family.
     /// Recheck names only when the saved bits differ. Never dereference
     /// the saved bits, only the live list rooted in the variable.
-    pub(crate) fn font_alternatives_moved(&mut self) -> bool {
+    fn font_alternatives_moved(&mut self) -> bool {
         let root = self.font_alternative_family_value();
         if let Some((seen, cells)) = &self.display_state.alternative_cells && *seen == root.0 {
             let mut kept = cells.iter();
@@ -520,5 +523,22 @@ mod tests {
         vm.eval_source("(progn (setcdr families families) nil)").unwrap();
         assert!(vm.font_alternatives_moved());
         assert!(vm.font_alternative_state().is_err());
+    }
+
+    /// Reading an unchanged list again makes no list of its names.
+    #[test]
+    fn unchanged_alternative_families_are_read_once() {
+        let mut vm = Vm::new();
+        vm.eval_source(r#"(setq families (internal-set-alternative-font-family-alist '(("A" "B") nil)))"#).unwrap();
+        let reads = |vm: &mut Vm| {
+            let before = super::FONT_ALTERNATIVE_READS.get();
+            for _ in 0..3 { vm.font_alternative_state().unwrap(); }
+            super::FONT_ALTERNATIVE_READS.get() - before
+        };
+        assert_eq!(reads(&mut vm), 0, "the setter published its own names");
+        vm.collect_garbage();
+        assert_eq!(reads(&mut vm), 0, "a collection moves no name");
+        vm.eval_source("(setcar (car families) 'Changed)").unwrap();
+        assert_eq!(reads(&mut vm), 1);
     }
 }

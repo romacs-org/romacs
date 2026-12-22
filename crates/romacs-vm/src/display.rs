@@ -49,6 +49,7 @@ use romacs_layout_input::{FaceHandle, FaceRun, TextSlice, WindowSnapshot};
 #[cfg(test)]
 thread_local! {
     static BUSY_COLOR_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FONT_ALTERNATIVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A cons of `FONT_ALTERNATIVES`' spines, with the car and cdr it held, as bits.

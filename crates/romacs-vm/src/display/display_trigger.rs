@@ -108,7 +108,7 @@ impl Vm {
     fn frame_stamps(&mut self) -> Result<FrameStamps> {
         // An in-place edit of the alternative families' alist bypasses its
         // setter: observing it invalidates, as a snapshot would.
-        if self.font_alternatives_moved() { self.font_alternative_state()?; }
+        self.font_alternative_state()?;
         self.ensure_windows()?;
         let frame = self.frame(self.selected_top_frame())?.id;
         let state = &self.display_state;

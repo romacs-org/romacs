@@ -417,10 +417,9 @@ impl Vm {
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
             prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome,
         };
-        if self.font_alternatives_moved() { self.font_alternative_state()?; }
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
-            font_alternatives: self.display_state.font_alternatives.clone(),
+            font_alternatives: self.font_alternative_state()?,
             fontsets: self.fontset_state(), width, height, background_alpha: 1.0,
             id: { let frame = self.window(window)?.frame; self.frame(frame)?.id },
             children: vec![], tab_bar: None, chrome: FrameChrome::default(), pane_headers: None,
