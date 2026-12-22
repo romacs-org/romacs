@@ -48,7 +48,7 @@ impl Pace {
             Outcome::Acked if self.on_time + 1 >= RUN => Self { rate: (self.rate * 2).min(FULL), on_time: 0 },
             Outcome::Acked => Self { on_time: self.on_time + 1, ..self },
             Outcome::Late | Outcome::Skipped => Self { rate: (self.rate / 2).max(FLOOR), on_time: 0 },
-            Outcome::Dropped | Outcome::Closed(_) => self,
+            Outcome::Dropped | Outcome::TooLarge { .. } | Outcome::Closed(_) => self,
         }
     }
 
@@ -141,6 +141,8 @@ impl Upkeep {
     pub fn after(self, element: Element, outcome: &Outcome) -> (Self, Due) {
         let pace = self.pace.step(outcome);
         let owed = match outcome {
+            // A software view includes the popup. Neither can be retried.
+            Outcome::TooLarge { .. } => Owed::default(),
             Outcome::Late | Outcome::Skipped => self.owed.with(element),
             Outcome::Acked if element == Element::Popup && self.owed.has(Element::View) => self.owed.with(element),
             Outcome::Acked | Outcome::Dropped | Outcome::Closed(_) => self.owed.without(element),

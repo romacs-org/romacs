@@ -220,6 +220,22 @@ wait ends at once on the new address."
     (romacs-browser-navigate page (concat url "#there"))
     (should (equal (plist-get (romacs-browser-wait-load page 5) :url) (concat url "#there")))))
 
+(ert-deftest romacs-browser-fragment-history-settles-cef ()
+  "Back between fragments, Back to the bare URL and Forward each end a wait."
+  (romacs-browser-tests--with 'cef
+    (let* ((url (romacs-browser-tests--page dir "a.html" "A"))
+           (there (concat url "#there"))
+           (page (romacs-browser-open-page url)))
+      (romacs-browser-wait-load page 30)
+      (dolist (target (list there (concat url "#here")))
+        (romacs-browser-navigate page target)
+        (should (equal (plist-get (romacs-browser-wait-load page 5) :url) target)))
+      (dolist (move (list (cons 'back there) (cons 'back url) (cons 'forward there)))
+        (romacs-browser--go page (car move))
+        (let ((state (romacs-browser-wait-load page 5)))
+          (should-not (plist-get state :loading))
+          (should (equal (plist-get state :url) (cdr move))))))))
+
 (romacs-browser-tests--deftest romacs-browser-call-evaluates
   "A DevTools call answers with its result as Lisp data."
   (let ((page (romacs-browser-open-page (romacs-browser-tests--page dir "a.html" "A"))))
