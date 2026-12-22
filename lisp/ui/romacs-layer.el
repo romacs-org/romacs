@@ -378,7 +378,7 @@ outer position in its parent, and text size in columns and lines."
 (defcustom romacs-layer-toast-timeout 2.5
   "Seconds a message toast shows before it hides, unless the next command
 clears the echo area first.  A command that leaves the same message
-again keeps it up this long from then."
+again keeps it up this long from then.  A question stays until answered."
   :type 'number)
 
 (defcustom romacs-layer-toast-max 1
@@ -682,6 +682,28 @@ downward, newest on top; a toast that would pass its bottom waits hidden."
   (romacs-layer-hide buffer)
   (romacs-layer--toast-stack))
 
+(defun romacs-layer--question-p (text)
+  "Whether TEXT, by its property `romacs-layer-question', asks for a key.
+Its toast then outlasts its time: only a question shown may be answered."
+  (get-text-property 0 'romacs-layer-question text))
+
+(defun romacs-layer--toast-time-up (buffer)
+  "Hide the toast showing BUFFER, whose time is up, unless it is a question."
+  (unless (romacs-layer--question-p (or (nth 3 (assq buffer romacs-layer--toasts)) ""))
+    (romacs-layer--toast-expire buffer)))
+
+(defun romacs-layer--toast-make-room (text)
+  "Take down the toasts TEXT's leaves no room for, a question only for another.
+Return the buffer of the newest taken, its layer still up for TEXT, or nil."
+  (let ((gone (nthcdr (1- (max 1 romacs-layer-toast-max))
+                      (if (romacs-layer--question-p text) romacs-layer--toasts
+                        (seq-remove (lambda (toast) (romacs-layer--question-p (nth 3 toast))) romacs-layer--toasts)))))
+    (mapc (lambda (toast) (cancel-timer (nth 2 toast))) gone)
+    (mapc (lambda (toast) (romacs-layer-hide (car toast))) (cdr gone))
+    (setq romacs-layer--toasts (seq-difference romacs-layer--toasts gone #'eq)
+          romacs-layer--toast-lasting (delq (caar gone) romacs-layer--toast-lasting))
+    (caar gone)))
+
 (defun romacs-layer-toast-clear ()
   "Hide every toast but the lasting ones (`romacs-layer-notify') as the
 echo area clears.  Nothing to do when none shows: the echo area clears
@@ -720,33 +742,24 @@ TEXT in its place."
   (if (and (equal-including-properties text (nth 3 (car romacs-layer--toasts))) (eq kind (nth 5 (car romacs-layer--toasts))))
       (timer-set-time (nth 2 (car romacs-layer--toasts))
                       (timer-relative-time nil romacs-layer-toast-timeout))
-    (let ((reused nil))
-      (while (>= (length romacs-layer--toasts) (max 1 romacs-layer-toast-max))
-        (let ((oldest (car (last romacs-layer--toasts))))
-          (cancel-timer (nth 2 oldest))
-          (setq romacs-layer--toasts (butlast romacs-layer--toasts))
-          (if (or reused (> (length romacs-layer--toasts) (1- (max 1 romacs-layer-toast-max))))
-              (romacs-layer-hide (car oldest))
-            (setq reused (car oldest)
-                  romacs-layer--toast-lasting (delq reused romacs-layer--toast-lasting)))))
-      (let* ((buffer (or reused (romacs-layer--toast-buffer)))
-             (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
-             (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
-             (columns (nth 4 (romacs-layer--toast-area)))
-             ;; An error leads with the error glyph, shaped with its text in
-             ;; one budget; the text keeps the toast's foreground.
-             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
-        (with-current-buffer buffer
-          (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
-        (let ((frame (romacs-layer--frame buffer)))
-          (modify-frame-parameters frame `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-layer-toast)
-                                           (romacs-layer-glow-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))
-                                           (romacs-layer-outline-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))))
-          (set-window-start (frame-root-window frame) 1))
-        (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-expire buffer) text
-                    (romacs-layer--toast-columns shown columns) kind)
-              romacs-layer--toasts)
-        (romacs-layer--toast-stack)))))
+    (let* ((buffer (or (romacs-layer--toast-make-room text) (romacs-layer--toast-buffer)))
+           (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
+           (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
+           (columns (nth 4 (romacs-layer--toast-area)))
+           ;; An error leads with the error glyph, shaped with its text in
+           ;; one budget; the text keeps the toast's foreground.
+           (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
+      (let ((frame (romacs-layer--frame buffer)))
+        (modify-frame-parameters frame `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-layer-toast)
+                                         (romacs-layer-glow-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))
+                                         (romacs-layer-outline-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))))
+        (set-window-start (frame-root-window frame) 1))
+      (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text
+                  (romacs-layer--toast-columns shown columns) kind)
+            romacs-layer--toasts)
+      (romacs-layer--toast-stack))))
 
 ;; A command's error, reported by the command loop, and an undefined key's
 ;; message show as error toasts (`romacs-complete--message').
