@@ -245,6 +245,26 @@ fn an_image_read_returns_the_owners_bytes_unchanged() {
 }
 
 #[test]
+fn arboard_outcomes_classify_alike_on_every_platform() {
+    let read = ArboardClipboard::text_result;
+    assert_eq!(read(Ok(String::new())), Ok(text_policy::TextRead::Text(String::new())));
+    // arboard reports empty and unreadable-format with one error, so the
+    // policy must not claim to know which one it was.
+    assert_eq!(
+        read(Err(arboard::Error::ContentNotAvailable)),
+        Ok(text_policy::TextRead::Indeterminate)
+    );
+    for failure in [
+        arboard::Error::ClipboardNotSupported,
+        arboard::Error::ClipboardOccupied,
+        arboard::Error::ConversionFailure,
+    ] {
+        let message = failure.to_string();
+        assert_eq!(read(Err(failure)), Err(message));
+    }
+}
+
+#[test]
 fn an_unoffered_image_type_is_absence_not_failure() {
     let (service, result, _) = mixed_service(vec![1]);
     service.submit(read_image("image/jpeg", 1024, 4));

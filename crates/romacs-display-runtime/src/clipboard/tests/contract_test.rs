@@ -10,10 +10,14 @@
 //! 2. text round-trips where the backend can read the selection it set;
 //! 3. `Text("")` is text, not absence.
 //!
-//! What these tests cannot see: the real X11 owner/requestor exchange, the
-//! Wayland data-control protocol against a compositor, and cross-process
-//! ownership.  The live check at the bottom is opt-in.
+//! `assert_image_contract` states the same for offers and image reads.  The
+//! wl-paste, X11 and `AppKit` tests run it against their own readers.
+//!
+//! What these tests cannot see: the Wayland data-control protocol against a
+//! compositor, and cross-process ownership.  The live check at the bottom is
+//! opt-in, as is the X11 reader's.
 
+use super::image::Transfer;
 use super::*;
 
 /// The smallest backend that honours the contract: one owned string per
@@ -108,6 +112,65 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         text_policy::TextRead::Text(String::new()),
         "a cleared selection must not read as empty text"
     );
+}
+
+/// Assert the offer and image contract for an owner that publishes PNG as
+/// `image/png` and no `image/x-absent`.
+pub(super) fn assert_image_contract(
+    png: &[u8],
+    offer: impl Fn() -> ClipboardOffer,
+    read: impl Fn(&ImageRequest) -> ImageRead,
+) {
+    let read = |mime: &str, limit| read(&ImageRequest::new(mime, limit).unwrap());
+    let mimes = offer().into_mimes();
+
+    // 1. What is offered can be read, under the name it was offered by.
+    assert!(mimes.iter().any(|mime| mime == "image/png"), "PNG missing from {mimes:?}");
+    for mime in mimes.iter().filter(|mime| mime.starts_with("image/")) {
+        assert!(
+            matches!(read(mime, MAX_IMAGE_BYTES), ImageRead::Image { .. }),
+            "offered {mime} must read back"
+        );
+    }
+
+    // 2. The owner's bytes, whatever the case of the name.
+    assert_eq!(read("IMAGE/PNG", MAX_IMAGE_BYTES).into_bytes(), Ok(Some(png.to_vec())));
+
+    // 3. An image is whole or refused, never cut short.
+    assert_eq!(read("image/png", png.len()).into_bytes(), Ok(Some(png.to_vec())));
+    let limit = png.len() - 1;
+    assert_eq!(read("image/png", limit), ImageRead::TooLarge { limit });
+
+    // 4. A type nobody offers is absence.
+    assert_eq!(read("image/x-absent", MAX_IMAGE_BYTES), ImageRead::NotOffered);
+}
+
+fn png_offer() -> ClipboardOffer {
+    ClipboardOffer::from_targets(&["UTF8_STRING".to_owned(), "image/png".to_owned()])
+}
+
+#[test]
+fn an_owner_read_through_the_shared_policy_satisfies_the_image_contract() {
+    assert_image_contract(b"\x89PNG", png_offer, |request| {
+        request
+            .read_offered(png_offer().into_mimes(), |_| Ok(Transfer::Complete(b"\x89PNG".to_vec())))
+            .unwrap()
+    });
+}
+
+#[test]
+#[should_panic(expected = "offered image/png must read back")]
+fn an_offer_that_cannot_be_read_fails_the_image_contract() {
+    assert_image_contract(b"\x89PNG", png_offer, |_| ImageRead::NotOffered);
+}
+
+#[test]
+#[should_panic(expected = "TooLarge")]
+fn an_image_cut_short_at_its_limit_fails_the_image_contract() {
+    assert_image_contract(b"\x89PNG", png_offer, |request| {
+        let sent = b"\x89PNG".iter().copied().take(request.limit()).collect();
+        request.read_offered(png_offer().into_mimes(), |_| Ok(Transfer::Complete(sent))).unwrap()
+    });
 }
 
 #[test]

@@ -26,11 +26,10 @@ const TIFF: &str = "image/tiff";
 /// `image/png` is listed when only TIFF is offered, since a PNG read
 /// converts it.
 pub(super) fn offer() -> ClipboardOffer {
-    autoreleasepool(|_| offer_in_pool())
+    autoreleasepool(|_| offer_in_pool(&NSPasteboard::generalPasteboard()))
 }
 
-fn offer_in_pool() -> ClipboardOffer {
-    let pasteboard = NSPasteboard::generalPasteboard();
+fn offer_in_pool(pasteboard: &NSPasteboard) -> ClipboardOffer {
     let names: Vec<String> = pasteboard
         .types()
         .map(|types| types.iter().map(|name| name.to_string()).collect())
@@ -44,12 +43,11 @@ fn offer_in_pool() -> ClipboardOffer {
 
 /// REQUEST's image type from the general pasteboard, bounded by its limit.
 pub(super) fn read_image(request: &ImageRequest) -> ImageRead {
-    autoreleasepool(|_| read_image_in_pool(request))
+    autoreleasepool(|_| read_image_in_pool(&NSPasteboard::generalPasteboard(), request))
 }
 
-fn read_image_in_pool(request: &ImageRequest) -> ImageRead {
-    let pasteboard = NSPasteboard::generalPasteboard();
-    let transfer = match image_data(&pasteboard, request.mime()) {
+fn read_image_in_pool(pasteboard: &NSPasteboard, request: &ImageRequest) -> ImageRead {
+    let transfer = match image_data(pasteboard, request.mime()) {
         // The pasteboard has already materialized DATA; checking its length
         // first only avoids a second copy of an oversized image.
         Some(data) if data.len() > request.limit() => Transfer::TooLarge,
@@ -78,3 +76,7 @@ fn tiff_to_png(tiff: &NSData) -> Option<Retained<NSData>> {
     // SAFETY: an empty property dictionary holds no object of a wrong type.
     unsafe { image.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }
 }
+
+#[cfg(test)]
+#[path = "tests/appkit_pasteboard_test.rs"]
+mod tests;
