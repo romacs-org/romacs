@@ -552,6 +552,7 @@ pub(super) mod wait_tests {
     fn a_quick_file_call_ends_in_its_turn() {
         let tmp = tempfile::TempDir::new().unwrap();
         let mut vm = vm();
+        vm.set_host_parking(true);
         let ended = (0..10).any(|n| {
             let root = tmp.path().join(n.to_string());
             std::fs::create_dir(&root).unwrap();

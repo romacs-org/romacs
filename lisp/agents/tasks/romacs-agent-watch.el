@@ -510,13 +510,17 @@ watched file may be gone)."
           (t (user-error "Name a unit, a file or an interval to watch")))))
 
 (defun romacs-agent-watch--add (task watch &optional wanted)
-  "Watch WATCH for TASK and keep it in its directory, while WANTED, a
-function when given, returns non-nil."
+  "Watch WATCH for TASK and keep it in its directory, unless it does so
+already or WANTED, a function when given, returns nil."
   (let* ((unit (plist-get watch :unit))
          (forge (and unit (string-prefix-p "forge-watch-" unit))))
     (romacs-agent-watch--change
      task (lambda (watches)
-            (if (and wanted (not (funcall wanted))) watches
+            (if (or (and wanted (not (funcall wanted)))
+                    (cl-some (lambda (w) (and (romacs-agent-watch--same-p w watch)
+                                              (equal (plist-get w :invocation) (plist-get watch :invocation))))
+                             watches))
+                watches
               (append (cl-remove-if (lambda (w) (and forge (romacs-agent-watch--reassessment-p w unit))) watches)
                       (list watch)))))))
 
@@ -543,12 +547,11 @@ A unit watch keeps the invocation it watches and the unit's CollectMode."
      (stop (when known (romacs-agent-watch--change task (lambda (watches) (cl-remove-if same watches)))))
      ((plist-get watch :interval)
       (romacs-agent-watch--change task (lambda (watches) (append (cl-remove-if same watches) (list watch)))))
-     ((null unit) (unless known (romacs-agent-watch--add task watch)))
+     ((null unit) (romacs-agent-watch--add task watch))
      ((romacs-agent-watch--running-p (plist-get status :state))
-      (unless (cl-find (plist-get status :invocation) known :test #'equal :key (lambda (w) (plist-get w :invocation)))
-        (romacs-agent-watch--add task (append watch (list :invocation (plist-get status :invocation)
-                                                     :collect (plist-get status :collect)))
-                                 wanted)))
+      (romacs-agent-watch--add task (append watch (list :invocation (plist-get status :invocation)
+                                                   :collect (plist-get status :collect)))
+                               wanted))
      ((null known)
       (user-error "Unit %s is not running (%s): start it first, or read its end yourself" unit
                   (plist-get status :state))))

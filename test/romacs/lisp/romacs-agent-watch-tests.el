@@ -620,6 +620,17 @@ the child's watch KEY NAME."
        ,@body)
      (should stopped)))
 
+(ert-deftest romacs-agent-watch-two-adds-at-once-keep-one ()
+  (romacs-agent-watch-tests--with
+    (let ((make (symbol-function 'make-temp-file)) (nested nil)
+          (add (lambda () (romacs-agent-watch--add child (list :unit "check.service" :invocation "one")))))
+      (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (&rest args)
+                   (unless nested (setq nested t) (funcall add))
+                   (apply make args))))
+        (funcall add))
+      (should (= 1 (length (gethash "child" romacs-agent-watch--watches)))))))
+
 (ert-deftest romacs-agent-watch-a-stop-during-a-tick-tells-nothing ()
   (dolist (ticks '(1 2))
     (romacs-agent-watch-tests--with

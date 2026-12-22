@@ -330,8 +330,8 @@ Calls DONE with `(ok t)' or `(error ERR)'."
                (progn
                  (romacs-agent-store--require-owner)
                  (let ((file (romacs-agent-store--queued-file id)))
-                   ;; This read migrates legacy rows into FILE.
-                   (when (or (romacs-agent-store-queued id) (not skip-when-missing) (file-exists-p file))
+                   ;; With no FILE, the read migrates legacy rows into it.
+                   (when (or (file-exists-p file) (romacs-agent-store-queued id) (not skip-when-missing))
                      (romacs-agent-store--queued-change id file fn))
                    '(ok t)))
              (error (list 'error err))))))
