@@ -360,10 +360,16 @@ a stop before that copies it again."
     (unless (equal from to)
       (dolist (file (funcall (or (romacs-agent--harness-get session :conversation-files) #'ignore) from session))
         (let ((source (expand-file-name file from)) (target (expand-file-name file to)))
-          (make-directory (file-name-directory (directory-file-name target)) t)
-          (if (file-directory-p source)
-              (copy-directory source target t t t)
-            (copy-file source target t t)))))
+          ;; Two accounts may share one directory of conversations.
+          (unless (file-equal-p source target)
+            (make-directory (file-name-directory (directory-file-name target)) t)
+            (if (file-directory-p source)
+                (copy-directory source target t t t)
+              (copy-file source target t t)
+              ;; The copy an earlier move left there is older, and a harness
+              ;; that finds both reads the plain one.
+              (when (string-suffix-p ".zst" target)
+                (delete-file (file-name-sans-extension target))))))))
     (setf (romacs-agent-provider session) provider (romacs-agent-config-dir session) config-dir
           (romacs-agent-limited session) nil)
     (romacs-agent--changed session)))
