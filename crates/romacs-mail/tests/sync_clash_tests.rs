@@ -7,7 +7,7 @@ use romacs_mail::model::{MailConfig, MailError};
 use romacs_mail::net::{ImapClient, SyncMode};
 use romacs_mail::sync::SyncHost;
 use romacs_mail::sync::flags::Flags;
-use romacs_mail::sync::folder::{FolderJob, Run, sync_folder};
+use romacs_mail::sync::folder::{FolderError, FolderJob, Run, sync_folder};
 use romacs_mail::sync::store::{CommitOutcome, SyncCommit, apply_commit, load_folder};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -112,6 +112,12 @@ impl World {
 
     /// One pass over the inbox: what the server was asked.
     fn pass(&self) -> Vec<String> {
+        let (done, asked) = self.try_pass();
+        done.expect("pass");
+        asked
+    }
+
+    fn try_pass(&self) -> (Result<(), FolderError>, Vec<String>) {
         let job = FolderJob {
             account: "A".into(),
             server: "INBOX".into(),
@@ -125,9 +131,9 @@ impl World {
         std::thread::scope(|scope| {
             let asked = scope.spawn(|| serve(theirs, &self.server));
             let (mut client, _) = ImapClient::from_connected_stream(ours, Duration::from_secs(5)).expect("client");
-            sync_folder(&mut client, &reader, &job, &Run::Real(&self.writer)).expect("pass");
+            let done = sync_folder(&mut client, &reader, &job, &Run::Real(&self.writer)).map(|_| ());
             drop(client);
-            asked.join().expect("server")
+            (done, asked.join().expect("server"))
         })
     }
 
@@ -135,7 +141,7 @@ impl World {
     fn files(&self) -> Vec<(String, String)> {
         let mut found = Vec::new();
         for folder in ["All", "Inbox"] {
-            for path in romacs_mail::maildir::list_message_files(&self.path(folder)) {
+            for path in romacs_mail::maildir::list_message_files(&self.path(folder)).expect("list").unwrap_or_default() {
                 let text = std::fs::read_to_string(&path).expect("read");
                 let id = text.split_once('<').and_then(|(_, rest)| rest.split_once('@')).expect("id").0.to_owned();
                 found.push((format!("{folder}/{}", path.file_name().expect("name").to_string_lossy()), id));
@@ -253,4 +259,42 @@ fn files_with_one_base_are_not_adopted() {
             assert!(world.rows().0.iter().all(|row| row.1 != "one"));
         }
     }
+}
+
+/// A folder that cannot be listed is no folder without mail: its pairs stay,
+/// and flags go both ways again once it is back.
+#[test]
+fn a_folder_that_is_gone_or_unreadable_forgets_no_pair() {
+    let mut world = World::new(SyncMode::TwoWay, &[("Inbox/cur/one:2,", "one")], &[(1, "one", "")]);
+    assert_eq!(world.pass(), NOTHING);
+    let known = (vec![row(1, "one", "")], 1);
+    let (inbox, away) = (world.path("Inbox"), world.path("away"));
+    let stopped = |world: &World, why: &str| {
+        let (done, asked) = world.try_pass();
+        assert!(matches!(&done, Err(FolderError::Folder(said)) if said.contains(why)), "{done:?}");
+        assert_eq!(asked, NOTHING);
+        assert_eq!(world.rows(), known);
+    };
+
+    std::fs::rename(&inbox, &away).expect("unmount");
+    stopped(&world, "mounted");
+    // The mount point is left, empty.
+    std::fs::create_dir(&inbox).expect("mount point");
+    stopped(&world, "mounted");
+    // A file is no directory to read, whoever asks.
+    std::fs::write(inbox.join("cur"), "").expect("write");
+    stopped(&world, "Inbox");
+    std::fs::remove_dir_all(&inbox).expect("remove");
+    std::fs::rename(&away, &inbox).expect("mount");
+
+    world.server.insert(1, ("one", "S"));
+    assert_eq!(world.pass(), NOTHING);
+    assert!(world.path("Inbox/cur/one:2,S").is_file());
+    // The last file gone, the folder still there: that is for good.
+    world.remove("Inbox/cur/one:2,S");
+    assert_eq!(world.pass(), NOTHING);
+    assert_eq!(world.rows(), (vec![], 1));
+    // Without pairs there is nothing to lose with it.
+    std::fs::remove_dir_all(&inbox).expect("remove");
+    assert_eq!(world.pass(), NOTHING);
 }

@@ -112,8 +112,8 @@ pub fn sync_folder<S: Read + Write>(
     let uidvalidity = selected
         .uid_validity
         .ok_or_else(|| folder_err("server sent no UIDVALIDITY"))?;
-    let local = list_folder(&job.dir);
     let stored = load_folder(reader, &job.account, &job.server).map_err(folder_err)?;
+    let local = job.local_files(stored.as_ref())?;
     let (state, remote, adopted) = if let Some(state) = stored {
         check_uidvalidity(&state, uidvalidity).map_err(FolderError::Folder)?;
         let remote = fetch_flags(client, selected.exists, state.fetch_floor(job.mode))?;
@@ -158,6 +158,18 @@ impl FolderJob {
         match opened {
             Err(e) if e.kind == ErrorKind::Imap => Err(folder_err(e)),
             other => other.map_err(FolderError::Net),
+        }
+    }
+
+    /// The folder's files.  A Maildir that is missing or unreadable though
+    /// `stored` pairs files of it stops the pass: taken for an empty one it
+    /// would have every pair forgotten.
+    fn local_files(&self, stored: Option<&FolderState>) -> Result<Vec<LocalFile>, FolderError> {
+        let failed = |why: String| FolderError::Folder(format!("{}: {why}", self.dir.display()));
+        match list_folder(&self.dir).map_err(|e| failed(e.to_string()))? {
+            Some(files) => Ok(files),
+            None if stored.is_none_or(|state| state.pairs.is_empty()) => Ok(Vec::new()),
+            None => Err(failed("the synced folder is missing; is it mounted?".into())),
         }
     }
 

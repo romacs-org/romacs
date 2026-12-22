@@ -245,17 +245,11 @@ pub fn try_list_maildir_files(dir: &Path, ignores: &IgnoreSet) -> std::io::Resul
         if name_str.starts_with('.') || ignores.is_ignored(&name_str) {
             continue;
         }
-        if entry.file_type().is_ok_and(|ft| ft.is_file()) {
+        if entry.file_type()?.is_file() {
             files.push(entry.path());
         }
     }
     Ok(files)
-}
-
-/// List regular message files directly inside a `cur/` or `new/` directory.
-#[must_use]
-pub fn list_maildir_files(dir: &Path, ignores: &IgnoreSet) -> Vec<PathBuf> {
-    try_list_maildir_files(dir, ignores).unwrap_or_default()
 }
 
 /// Decode initial tags implied by a Maildir filename's `:2,FLAGS` suffix.
@@ -537,13 +531,21 @@ pub fn deliver(dir: &Path, base: &str, flags: &str, bytes: &[u8]) -> std::io::Re
     staged.publish()
 }
 
-/// List the message files in a Maildir's `cur/` and `new/` (missing: none).
-#[must_use]
-pub fn list_message_files(dir: &Path) -> Vec<PathBuf> {
+/// List the message files in a Maildir's `cur/` and `new/`.  One of them may
+/// be missing.  With neither there is no Maildir, which is `None` and not an
+/// empty one: its file system may not be mounted.
+///
+/// # Errors
+/// Any I/O error from looking for or reading either directory.
+pub fn list_message_files(dir: &Path) -> std::io::Result<Option<Vec<PathBuf>>> {
     let ignores = IgnoreSet::new(&[]);
-    let mut files = list_maildir_files(&dir.join("cur"), &ignores);
-    files.extend(list_maildir_files(&dir.join("new"), &ignores));
-    files
+    let mut files = None;
+    for sub in [dir.join("cur"), dir.join("new")] {
+        if sub.try_exists()? {
+            files.get_or_insert_with(Vec::new).extend(try_list_maildir_files(&sub, &ignores)?);
+        }
+    }
+    Ok(files)
 }
 
 fn extract_info_flags(name: &str) -> Option<&str> {
