@@ -277,13 +277,12 @@ FRONTIERS = {
     'ert_require_chain': 'ordered_real_ert_dependency_frontier',
     'real_ert_load': 'file_name_handlers_match_gnu',
 }
-WORKSPACE_FORMS = ('romacs-vm-gui', 'startup::tests::runtime_tree::a_workspace_runs_the_lisp_of_the_tree_it_was_given')
 BOOTSTRAP_READERS = {
     'lisp/elisp/subr.el': (
         ('romacs-vm', 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'),
-        WORKSPACE_FORMS,
         ('romacs-vm-gui', 'startup::tests::session::loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock')),
-    'lisp/files/files.el': (WORKSPACE_FORMS,),
+    # No unit test's: the frontiers alone.
+    'lisp/files/files.el': (),
 }
 
 
