@@ -1043,7 +1043,9 @@ TYPE indicates the namespace and is `fun' or `var'."
 
 (defun help-fns--filename (file)
   (let ((f (abbreviate-file-name (expand-file-name file))))
-    (if (file-name-case-insensitive-p f) (downcase f) f)))
+    (if (and (not (equal f (downcase f))) (file-name-case-insensitive-p f))
+        (downcase f)
+      f)))
 
 (defun help-fns--radix-tree (dirs)
   (with-memoization (gethash dirs help-fns--radix-trees)
