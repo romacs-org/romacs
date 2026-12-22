@@ -59,6 +59,7 @@ fn every_push_reads_back() {
         Push::PopupOpened { opener: POPUP_BASE + 1, page: POPUP_BASE + 2, url: String::new(), disposition: PopupDisposition::ForegroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 3, url: "about:blank".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 4, url: "x".into(), disposition: PopupDisposition::NewWindow },
+        Push::Mailto { page: 1, url: "mailto:a%2Bb@example.org?subject=x%20y".into() },
     ];
     for push in pushes {
         let (kind, payload) = push.encode();

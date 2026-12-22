@@ -305,6 +305,7 @@ pub mod kind {
     /// Helper: opener u64, page u64, url str, disposition u8 (0 popup,
     /// 1 foreground tab, 2 background tab, 3 new window).
     pub const POPUP_OPENED: u16 = 28;
+    pub const MAILTO: u16 = 29; // Helper: page u64, url str.
 }
 
 impl Request {
@@ -502,6 +503,8 @@ pub enum Push {
     /// yet), which wants to be shown as DISPOSITION says: it comes before
     /// anything else of PAGE's, whose first load's serial is 1.
     PopupOpened { opener: u64, page: u64, url: String, disposition: PopupDisposition },
+    /// The user followed a `mailto:` link in PAGE, which stays where it is.
+    Mailto { page: u64, url: String },
 }
 
 impl Push {
@@ -518,6 +521,7 @@ impl Push {
             Push::PromptGone { page, prompt } => (kind::PROMPT_GONE, w.u64(*page).u64(*prompt)),
             Push::Download { page, download } => (kind::DOWNLOAD_STATE, download.write(w.u64(*page))),
             Push::PopupOpened { opener, page, url, disposition } => (kind::POPUP_OPENED, w.u64(*opener).u64(*page).str(url).u8(disposition.code())),
+            Push::Mailto { page, url } => (kind::MAILTO, w.u64(*page).str(url)),
         };
         (kind, w.finish())
     }
@@ -547,6 +551,7 @@ impl Push {
                 let Some(disposition) = PopupDisposition::of(r.u8()?) else { return Ok(None) };
                 Push::PopupOpened { opener, page, url, disposition }
             }
+            kind::MAILTO => Push::Mailto { page: r.u64()?, url: r.str()?.to_owned() },
             _ => return Ok(None),
         }))
     }

@@ -15,7 +15,8 @@ call, and says the download completed at /tmp/data.bin.  `Stub.popup'
 opens a page of the page's own, as `window.open' does, at its params'
 :url (the page's own when they give none), with the disposition
 `Stub.popup-tab' names instead (a foreground tab), and answers with its
-id, counted past the base `PopupIds' gave; `Stub.close-self' closes the
+id, counted past the base `PopupIds' gave; `Stub.mailto' says the user
+followed the mailto: link its params' :url gives; `Stub.close-self' closes the
 page, as its `window.close()' does, saying it closed itself.  Its hello is the session's own, echoed, so it
 needs no copy of the framing hash.  Started with --frames-fd it wants the
 display (`Display' or `SoftwareDisplay') first, as the helper does, and writes on the frame socket
@@ -52,6 +53,7 @@ MOUSE = 13
 PROMPT_REPLY, DOWNLOAD, POPUP_IDS = 14, 15, 16
 READY, STATE, EVENT, REPLY, CLOSED = range(20, 25)
 PROMPT, PROMPT_GONE, DOWNLOAD_STATE, POPUP_OPENED = 25, 26, 27, 28
+MAILTO = 29
 POPUP_BASE = 1 << 32
 POPUPS = [POPUP_BASE, 0]
 PAGES = {}
@@ -185,6 +187,10 @@ def call(sock, page, request, method, params):
     if method in ('Stub.popup', 'Stub.popup-tab'):
         url = json.loads(params or '{}').get('url') or PAGES.get(page, '')
         popup(sock, page, request, url, method == 'Stub.popup-tab')
+        return
+    if method == 'Stub.mailto':
+        record(sock, CLASS, MAILTO, u64(page) + text(json.loads(params)['url']))
+        record(sock, CLASS, REPLY, u64(request) + u8(1) + text('{}'))
         return
     if method == 'Stub.close-self':
         record(sock, CLASS, REPLY, u64(request) + u8(1) + text('{}'))

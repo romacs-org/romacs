@@ -1416,6 +1416,64 @@ hints, and C-q f reaches the listener."
         (should (romacs-browser-tests--until (lambda () (equal (romacs-browser-tests--js "seen") ["k" "f"])))))
       (kill-buffer buffer))))
 
+;;;; Mail links
+
+(defvar browse-url-mailto-function)
+
+(defmacro romacs-browser-tests--composing (composed &rest body)
+  "Run BODY with the URLs `browse-url-mailto-function' gets in COMPOSED,
+newest first; no mail is composed."
+  (declare (indent 1))
+  `(let* ((,composed nil)
+          (browse-url-mailto-function (lambda (url &rest _) (push url ,composed))))
+     ,@body))
+
+(ert-deftest romacs-browser-followed-mail-link-composes-once ()
+  "A `mailto:' link followed in a shown page goes, as the page wrote it,
+to the user's mailto function; the page's buffer and window stay."
+  (romacs-browser-tests--with-stub
+    (save-window-excursion
+      (let* ((opener (romacs-browser-tests--opener dir))
+             (page (buffer-local-value 'romacs-browser-page opener))
+             (url "mailto:a%2Bb@example.org?subject=x%20%26%20y&body=1%0D%0A2"))
+        (romacs-browser-tests--composing composed
+          (romacs-browser-call page "Stub.mailto" (list :url url) 30)
+          (should (romacs-browser-tests--until (lambda () composed)))
+          (should (equal composed (list url))))
+        (should (eq (window-buffer (selected-window)) opener))
+        (should (eql (buffer-local-value 'romacs-browser-page opener) page))
+        (kill-buffer opener)))))
+
+(ert-deftest romacs-browser-only-the-users-page-composes ()
+  "A page no window shows, or one shown beside the selected window (an
+agent clicks there), composes nothing, and neither does a URL that is no
+`mailto:' one."
+  (with-temp-buffer
+    (let ((romacs-browser--buffers (make-hash-table)))
+      (puthash 5 (current-buffer) romacs-browser--buffers)
+      (romacs-browser-tests--composing composed
+        (romacs-browser--deliver 5 'mailto '(:url "mailto:a@example.org"))
+        (romacs-browser--deliver 6 'mailto '(:url "mailto:a@example.org"))
+        (should-not composed)
+        (save-window-excursion
+          (delete-other-windows)
+          (display-buffer (current-buffer) '(display-buffer-pop-up-window))
+          (should (get-buffer-window (current-buffer)))
+          (romacs-browser--deliver 5 'mailto '(:url "mailto:a@example.org"))
+          (should-not composed)
+          (switch-to-buffer (current-buffer))
+          (romacs-browser--deliver 5 'mailto '(:url "man:ls"))
+          (should-not composed)
+          (romacs-browser--deliver 5 'mailto '(:url "MAILTO:a@example.org"))
+          (should (equal composed '("MAILTO:a@example.org"))))))))
+
+(ert-deftest romacs-browser-opening-a-mail-url-composes ()
+  "A `mailto:' URL given at the prompt or by a hint makes no page."
+  (cl-letf (((symbol-function 'romacs-browser-make-buffer) (lambda (_) (error "A page"))))
+    (romacs-browser-tests--composing composed
+      (romacs-browser-open-url "mailto:a@example.org" t)
+      (should (equal composed '("mailto:a@example.org"))))))
+
 ;;;; Pages a page opens
 
 (ert-deftest romacs-browser-popup-actions-by-disposition ()

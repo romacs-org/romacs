@@ -19,6 +19,7 @@ Chromium runs it again as each subprocess.
   or `frames-closed:`.
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
+- A `mailto:` navigation never loads: a followed one is a `Push::Mailto`.
 - A page's pending state is pushed before each of its events, changed
   state at most once per loop turn. Requests wait in one queue: a start
   (not `chrome-error:`) serves the oldest, a failure the one of its URL
@@ -37,8 +38,7 @@ Chromium runs it again as each subprocess.
 ## Traps
 - On Linux libcef must come before libc in the binary's needed list (`ffi.rs`'s
   `#[link]`): its `close` finds libc's through `dlsym(RTLD_NEXT)`.
-- No CEF call while the UI thread's state is borrowed (`state::with`): CEF
-  calls handlers back from inside its calls.
+- No CEF call while the state is borrowed (`state::with`): CEF calls back.
 - Copying the helper while another thread forks can fail its exec with
   ETXTBSY: stage and spawn under one lock.
 - Linux `PR_SET_PDEATHSIG` fires when the spawning thread ends: spawn from a
