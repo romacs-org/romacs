@@ -13,7 +13,7 @@ The standard library is rustup's (`rustup target add aarch64-apple-darwin'),
 else the release archive for rust-toolchain.toml's version, verified against
 STD_SHA256 and kept in ROMACS_MACOS_STD_DIR or ~/.cache/romacs-macos-std.
 
-Usage: tools/check-macos [PACKAGE...]    (default: PACKAGES)
+Usage: tools/check-macos [PACKAGE...]    (default: the workspace)
 Exits 0 when it type-checks, 1 when it does not, 2 when it could not run.
 """
 import hashlib
@@ -31,11 +31,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = 'aarch64-apple-darwin'
 # A toolchain bump adds its line: https://static.rust-lang.org/dist/rust-std-VERSION-TARGET.tar.xz.sha256
 STD_SHA256 = {'1.96.1': '0d433a74c303febc915f8fa1091ef166445706461d0c96984ecb7303aa8208f5'}
-# What the Mac runs: the editor, the browser helper and the processes beside them.
-PACKAGES = ('romacs-vm-gui', 'romacs-vm', 'romacs-display-runtime', 'romacs-browser', 'romacs-browser-proto',
-            'romacs-mcp', 'romacs-keeper', 'romacs-remote', 'romacs-mail', 'romacs-media')
 # Cargo takes these in place of the build scripts of the packages with that `links'.
 NATIVE = {'ffi': ('rustc-link-lib=["ffi"]',), 'jemalloc': ('rustc-link-lib=["jemalloc"]', 'rustc-cfg=["prefixed"]')}
+RUSTFLAGS = (('CARGO_ENCODED_RUSTFLAGS', '\x1f'), ('RUSTFLAGS', ' '), ('CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS', ' '))
 STAND_IN = '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n'
 
 
@@ -105,16 +103,18 @@ def environment(environ, library, compiler, target_dir):
            'DOCS_RS': '1', 'BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_darwin': '--target=x86_64-unknown-linux-gnu'}
     env.update({f'{tool}_aarch64_apple_darwin': str(compiler) for tool in ('CC', 'CXX', 'AR')})
     if library:
-        env['CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS'] = f'-L {library}/lib/rustlib/{TARGET}/lib'
+        # Cargo reads the first of these that is set, and no other.
+        name, joint = next((flags for flags in RUSTFLAGS if flags[0] in environ), RUSTFLAGS[-1])
+        env[name] = joint.join(filter(None, [environ.get(name), f'-L{library}/lib/rustlib/{TARGET}/lib']))
     return env
 
 
 def command(packages):
-    """The cargo check of PACKAGES, their tests included."""
+    """The cargo check of PACKAGES, else of the workspace, their tests included."""
     overrides = [arg for name, settings in NATIVE.items() for setting in settings
                  for arg in ('--config', f'target.{TARGET}.{name}.{setting}')]
     return ['cargo', 'check', '--locked', '--all-targets', '--target', TARGET, *overrides,
-            *(arg for package in packages for arg in ('-p', package))]
+            *(arg for package in packages for arg in ('-p', package))] + ([] if packages else ['--workspace'])
 
 
 def installed():
@@ -126,16 +126,27 @@ def installed():
     return done.returncode == 0 and any(Path(done.stdout.strip()).glob('libstd-*.rlib'))
 
 
+def fetch_dependencies(env):
+    """Have the crates the target needs: one that cannot be had is no type error."""
+    try:
+        done = subprocess.run(['cargo', 'fetch', '--locked', '--target', TARGET], cwd=ROOT, env=env, capture_output=True, text=True, errors='replace')
+    except OSError as error:
+        raise Unavailable(f'no cargo: {error}; fix: put the pinned toolchain on PATH') from None
+    if done.returncode:
+        raise Unavailable(f'cargo fetch: {done.stderr.strip()}')
+
+
 def main(packages):
     cache = Path(os.environ.get('ROMACS_MACOS_STD_DIR') or Path.home() / '.cache/romacs-macos-std')
     target_dir = Path(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'target') / 'check-macos'
     try:
         library = None if installed() else standard_library(pinned_version((ROOT / 'rust-toolchain.toml').read_text()), cache)
         env = environment(os.environ, library, stand_in(cache), target_dir)
+        fetch_dependencies(env)
     except Unavailable as error:
         print(f'check-macos: {error}', file=sys.stderr)
         return 2
-    return 1 if subprocess.run(command(packages or PACKAGES), cwd=ROOT, env=env).returncode else 0
+    return 1 if subprocess.run(command(packages), cwd=ROOT, env=env).returncode else 0
 
 
 if __name__ == '__main__':

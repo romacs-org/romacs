@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import io
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -57,12 +58,27 @@ class Cargo(unittest.TestCase):
         command = check.command(['romacs-browser', 'romacs-vm-gui'])
         self.assertEqual(command[:6], ['cargo', 'check', '--locked', '--all-targets', '--target', check.TARGET])
         self.assertEqual(command[-4:], ['-p', 'romacs-browser', '-p', 'romacs-vm-gui'])
+        self.assertEqual(check.command([])[-1], '--workspace')
 
     def test_only_a_fetched_library_changes_the_flags(self):
         flags = 'CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS'
         self.assertNotIn(flags, check.environment({}, None, Path('/cc'), Path('/t')))
         env = check.environment({'HOME': '/h'}, Path('/std'), Path('/cc'), Path('/t'))
-        self.assertEqual((env['HOME'], env[flags]), ('/h', f'-L /std/lib/rustlib/{check.TARGET}/lib'))
+        self.assertEqual((env['HOME'], env[flags]), ('/h', f'-L/std/lib/rustlib/{check.TARGET}/lib'))
+
+    def test_the_library_joins_the_flags_cargo_reads(self):
+        library = f'-L/std/lib/rustlib/{check.TARGET}/lib'
+        flags = lambda **environ: check.environment(environ, Path('/std'), Path('/cc'), Path('/t'))
+        self.assertEqual(flags(RUSTFLAGS='-Cdebuginfo=0')['RUSTFLAGS'], f'-Cdebuginfo=0 {library}')
+        both = flags(RUSTFLAGS='-Ca', CARGO_ENCODED_RUSTFLAGS='-Cb\x1f-Cc')
+        self.assertEqual((both['RUSTFLAGS'], both['CARGO_ENCODED_RUSTFLAGS']), ('-Ca', f'-Cb\x1f-Cc\x1f{library}'))
+
+    def test_a_missing_cargo_or_crate_is_unavailable(self):
+        with self.assertRaisesRegex(check.Unavailable, 'no cargo'), patch.object(check.subprocess, 'run', side_effect=FileNotFoundError('cargo')):
+            check.fetch_dependencies({})
+        offline = subprocess.CompletedProcess([], 101, '', 'error: no matching package')
+        with self.assertRaisesRegex(check.Unavailable, 'no matching package'), patch.object(check.subprocess, 'run', return_value=offline):
+            check.fetch_dependencies({})
 
 
 if __name__ == '__main__':
