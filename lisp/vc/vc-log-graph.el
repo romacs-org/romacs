@@ -499,7 +499,7 @@ each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
                 :parse (vc-log-graph--bisect-parse (vc-find-backend-function vc-log-graph--backend 'log-graph-parse)
                                                    (vc-log-graph-bisect-refs (ignore-errors (vc-ops-bisect-state vc-log-graph--root))))
                 :width (lambda () (and (buffer-live-p buffer) (with-current-buffer buffer (vc-log-graph--fill-width)))))))
-    (setq vc-log-graph--feed feed vc-log-graph--fitted nil
+    (setq vc-log-graph--feed feed vc-log-graph--fitted nil vc-ops-stale nil
           romacs-list-rows-columns (vc-log-graph--columns 9))
     (push (vc-call-backend vc-log-graph--backend 'log-graph vc-log-graph--root vc-log-graph--scope
                            (vc-log-graph--current buffer feed #'vc-log-graph--arrived)
@@ -586,12 +586,12 @@ or nil with no commit marked."
   (and vc-log-graph--mark (vc-log-graph--commit-at-point) (vc-log-graph--marked-range)))
 
 (defun vc-log-graph--repository-changed (key)
-  "An operation ended in the repository KEY names: list its logs anew."
+  "The repository KEY names changed: list its logs anew, once shown."
   (dolist (buffer (buffer-list))
     (when (and (eq (buffer-local-value 'major-mode buffer) 'vc-log-graph-mode)
                (buffer-local-value 'vc-log-graph--root buffer)
                (equal (vc-ops-repository (buffer-local-value 'vc-log-graph--root buffer)) key))
-      (with-current-buffer buffer (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))))
+      (vc-ops-view-changed buffer))))
 
 (add-hook 'vc-ops-changed-functions #'vc-log-graph--repository-changed)
 
@@ -706,8 +706,8 @@ without the rows between; any command meanwhile stays where it is."
               vc-ops-shows-function #'vc-log-graph--shows-p)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)
-  (add-hook 'kill-buffer-hook #'vc-log-graph--stop nil t)
-  (add-hook 'change-major-mode-hook #'vc-log-graph--stop nil t))
+  (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))
+  (dolist (hook '(kill-buffer-hook change-major-mode-hook)) (add-hook hook #'vc-log-graph--stop nil t)))
 
 ;; Across a restart: what the log lists and the commit at point.
 (romacs-desktop-view-define 'vc-log-graph-mode

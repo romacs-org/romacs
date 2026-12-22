@@ -51,7 +51,6 @@
 (defvar-local vc-status--tree-summary nil
   "Cached (DATA FILES . SUMMARY) working-tree summary for `vc-status--data'.")
 (defvar-local vc-status--error nil "Why the status could not be read, or nil.")
-(defvar-local vc-status--stale nil "Non-nil when a file of the repository was saved while hidden.")
 (defvar-local vc-status--waiting nil "The backend's queries the read under way still waits on.")
 (defvar-local vc-status--slow nil "Non-nil once the read under way took `vc-status-slow-after'.")
 (defvar-local vc-status--slow-timer nil "The timer telling the read under way is slow.")
@@ -336,7 +335,7 @@ new one comes, folds and point kept."
     (vc-change-stop)
     (vc-status--settled)
     (when slow (vc-status--show-header))
-    (setq vc-status--reading nil vc-status--stale nil vc-change--refine-queue nil
+    (setq vc-status--reading nil vc-ops-stale nil vc-change--refine-queue nil
           vc-change--refined (make-hash-table :test #'eq :weakness 'key))
     (let ((buffer (current-buffer)) (generation vc-change--generation))
       (cl-flet ((current (fn) (when (buffer-live-p buffer)
@@ -389,29 +388,20 @@ A write under way is never stopped; the read after one is, ending it."
   (message "Stopped reading the status"))
 
 (defun vc-status--saved ()
-  "A file was saved: refresh the status buffers of its repository."
+  "A file was saved: refresh the status buffers of its repository, once shown."
   (when-let* ((file (and buffer-file-name (expand-file-name buffer-file-name))))
     (dolist (buffer vc-status--buffers)
       (when (and (buffer-live-p buffer)
                  (string-prefix-p (buffer-local-value 'default-directory buffer) file))
-        (if (get-buffer-window buffer 'visible)
-            (with-current-buffer buffer (vc-change-read-changed))
-          (with-current-buffer buffer (setq vc-status--stale t)))))))
-
-(defun vc-status--shown (window)
-  "WINDOW shows a status buffer again: refresh it if a save made it stale."
-  (with-current-buffer (window-buffer window)
-    (when (and (derived-mode-p 'vc-status-mode) vc-status--stale) (vc-change-read-changed))))
+        (vc-ops-view-changed buffer)))))
 
 (defun vc-status--repository-changed (key)
-  "An operation ended in repository KEY: refresh its status buffers."
+  "An operation ended in repository KEY: refresh its status buffers, once shown."
   (dolist (buffer vc-status--buffers)
     (when (and (buffer-live-p buffer)
                (buffer-local-value 'vc-change--change buffer)
                (equal (vc-ops-repository (buffer-local-value 'default-directory buffer)) key))
-      (if (get-buffer-window buffer 'visible)
-          (with-current-buffer buffer (vc-change-read-changed))
-        (with-current-buffer buffer (setq vc-status--stale t))))))
+      (vc-ops-view-changed buffer))))
 
 (add-hook 'vc-ops-changed-functions #'vc-status--repository-changed)
 
@@ -731,7 +721,7 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-shows-function #'vc-status--shows-p)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
-  (add-hook 'window-buffer-change-functions #'vc-status--shown nil t)
+  (vc-ops-refresh-when-shown #'vc-change-read-changed)
   (add-hook 'vc-change-patch-functions #'vc-status--patch-came nil t)
   (add-hook 'kill-buffer-hook #'vc-status--forget nil t)
   (add-hook 'change-major-mode-hook #'vc-status--forget nil t))
