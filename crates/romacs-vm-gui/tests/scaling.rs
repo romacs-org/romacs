@@ -116,3 +116,53 @@ fn a_gui_probe_waits_for_setup_ready_before_starting_steps() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains("CODE=0 POLLS=3 RAN=3"), "stdout={stdout}\nstderr={stderr}");
 }
+
+/// Every GUI probe waits for its setup's redisplay to settle before marking
+/// start or running step 0, even without `:setup-ready': under parallel load,
+/// a slow initial paint would otherwise bill setup layout into step 0.
+#[test]
+fn a_gui_probe_without_setup_ready_waits_for_setup_redisplay() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scaling-setup-redisplay-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("probes")).unwrap();
+    std::fs::write(
+        dir.join("probes/plain.el"),
+        "(defvar scaling--plain-ran nil)\n\
+         (scaling-probe plain :gui t :n 1 :steps 1\n\
+           :setup (setq scaling--plain-ran nil)\n\
+           :body (setq scaling--plain-ran t))\n",
+    ).unwrap();
+    let out = dir.join("out.json");
+    let form = format!(
+        "(let ((scaling--probe-directory {:?}) (marks 0) (reads 0) (ran-at nil) (next nil))\n\
+           (cl-letf (((symbol-function 'romacs--redisplay-since-mark)\n\
+                      (lambda (&optional mark)\n\
+                        (if mark (progn (setq marks (1+ marks)) nil)\n\
+                          (setq reads (1+ reads))\n\
+                          (when (>= reads 3) 0))))\n\
+                     ((symbol-function 'run-with-timer)\n\
+                      (lambda (_secs _rep fn &rest args) (setq next (cons fn args))))\n\
+                     ((symbol-function 'kill-emacs)\n\
+                      (lambda (&optional code)\n\
+                        (princ (format \"CODE=%s MARKS=%s READS=%s RAN=%s\" code marks reads ran-at)))))\n\
+             (timer-event-handler (scaling-gui-start 'plain 1 {:?}))\n\
+             (dotimes (_ 10)\n\
+               (when next\n\
+                 (let ((cur next)) (setq next nil) (apply (car cur) (cdr cur)))\n\
+                 (when (and scaling--plain-ran (null ran-at)) (setq ran-at reads))))))",
+        dir.join("probes"),
+        out
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+        .arg("-Q").arg("--batch")
+        .arg("-l").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling/probes.el"))
+        .args(["--eval", &form])
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("CODE=0 MARKS=2 READS=4 RAN=3"), "stdout={stdout}\nstderr={stderr}");
+}

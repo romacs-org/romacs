@@ -760,15 +760,19 @@ writes (:error MESSAGE) to OUT and exits 1 (`scaling--guard')."
                     (scaling--quiet)
                     (let* ((it (funcall (plist-get plist :setup) n))
                            (setup-ready (plist-get plist :setup-ready))
+                           (settle (and (plist-get plist :settle)
+                                        (not (plist-get plist :idle))))
                            (gap (or (plist-get plist :gap) 0.1))
                            begin)
                       (garbage-collect)
-                      (when setup-ready (romacs--redisplay-since-mark t))
+                      (romacs--redisplay-since-mark t)
                       (setq begin
                             (scaling--guard
                              out (lambda ()
-                                   (if (or (not setup-ready)
-                                           (and (romacs--redisplay-since-mark)
+                                   (if (and (romacs--redisplay-since-mark)
+                                            (or (not settle)
+                                                (not (eql (romacs--timer-delay) 0)))
+                                            (or (not setup-ready)
                                                 (funcall setup-ready)))
                                        (progn
                                          (scaling--mark (list :scaling "start"))
