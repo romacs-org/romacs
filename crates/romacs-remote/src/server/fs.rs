@@ -567,8 +567,8 @@ fn grep_file(
         if let Some(col) = pos {
             out.push(GrepMatch {
                 path: rel.clone(),
-                line: (idx + 1) as u32,
-                column: (col + 1) as u32,
+                line: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                column: u32::try_from(col + 1).unwrap_or(u32::MAX),
                 text: line.chars().take(240).collect(),
             });
             if out.len() >= limit {

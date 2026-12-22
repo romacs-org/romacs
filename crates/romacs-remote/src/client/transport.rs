@@ -15,12 +15,13 @@ use romacs_remote_proto::msg::{ErrorCode, RpcError};
 use romacs_remote_proto::path::{Hop, Method, RemotePath};
 
 use crate::FALLBACK_PYTHON_AGENT;
+use crate::endpoint::Endpoint;
 use crate::server::daemon::private_runtime_dir;
 
 use super::conn::{self, EventSink, Quit, RemoteConn};
 use super::link::{Attempt, Link};
 use super::tailscale::{
-    CachedEndpoint, EndpointState, load_endpoint_state, mark_endpoint_unreachable,
+    EndpointState, load_endpoint_state, mark_endpoint_unreachable,
     resolve_tailscale_ip, save_cached_endpoint,
 };
 
@@ -226,7 +227,7 @@ fn connect_tailscale(dial: &Dial, remote: &RemotePath, script: &str) -> Result<A
         && let Ok(ep) = bootstrap_tailscale_daemon(&dial.attempt, target, ip)
     {
         if let Ok(conn) = connect_tailscale_endpoint(dial, &ep) {
-            save_cached_endpoint(&ep_key, &ep);
+            save_cached_endpoint(&ep_key, ep);
             return Ok(conn);
         }
         mark_endpoint_unreachable(&ep_key);
@@ -242,19 +243,14 @@ fn connect_tailscale(dial: &Dial, remote: &RemotePath, script: &str) -> Result<A
     connect_stdio_child(dial, "tailscale-ssh".to_owned(), cmd)
 }
 
-fn connect_tailscale_endpoint(dial: &Dial, ep: &CachedEndpoint) -> Result<Arc<RemoteConn>, RpcError> {
-    let token = hex_decode_32(&ep.token_hex)
-        .ok_or_else(|| RpcError::new(ErrorCode::Io, "invalid tailscale token"))?;
-    let addr: std::net::SocketAddr = format!("{}:{}", ep.addr, ep.port)
-        .parse()
-        .map_err(|e: std::net::AddrParseError| RpcError::new(ErrorCode::Io, e.to_string()))?;
-    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300))
+fn connect_tailscale_endpoint(dial: &Dial, endpoint: &Endpoint) -> Result<Arc<RemoteConn>, RpcError> {
+    let stream = TcpStream::connect_timeout(&endpoint.address, Duration::from_millis(300))
         .map_err(|e| RpcError::from_io(&e))?;
     let _ = stream.set_nodelay(true);
-    dial.greet_socket("tailscale-direct", stream.into(), &token)
+    dial.greet_socket("tailscale-direct", stream.into(), &endpoint.token)
 }
 
-fn bootstrap_tailscale_daemon(attempt: &Attempt, target: &Hop, ts_ip: &str) -> Result<CachedEndpoint, RpcError> {
+fn bootstrap_tailscale_daemon(attempt: &Attempt, target: &Hop, ts_ip: &str) -> Result<Endpoint, RpcError> {
     let bootstrap = format!(
         "BIN=\"\"; \
          if command -v romacs-remote >/dev/null 2>&1; then BIN=\"$(command -v romacs-remote)\"; \
@@ -266,16 +262,9 @@ fn bootstrap_tailscale_daemon(attempt: &Attempt, target: &Hop, ts_ip: &str) -> R
     let out = attempt
         .output(&mut cmd)
         .ok_or_else(|| RpcError::new(ErrorCode::Io, "tailscale daemon bootstrap failed"))?;
-    let line = String::from_utf8_lossy(&out);
-    let val: serde_json::Value = serde_json::from_str(line.trim())
+    let banner = serde_json::from_slice(&out)
         .map_err(|e| RpcError::new(ErrorCode::Io, format!("bad tailscale banner: {e}")))?;
-    let addr = val.get("addr").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
-    let port = val.get("port").and_then(serde_json::Value::as_u64).unwrap_or(0) as u16;
-    let token_hex = val.get("token").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
-    if addr.is_empty() || port == 0 || token_hex.len() != 64 {
-        return Err(RpcError::new(ErrorCode::Io, "incomplete tailscale banner"));
-    }
-    Ok(CachedEndpoint { addr, port, token_hex })
+    Endpoint::from_json(&banner).ok_or_else(|| RpcError::new(ErrorCode::Io, "incomplete tailscale banner"))
 }
 
 fn connect_stdio_child(dial: &Dial, kind: String, mut cmd: Command) -> Result<Arc<RemoteConn>, RpcError> {
@@ -402,28 +391,6 @@ fn control_path_arg() -> Result<String, RpcError> {
 
 fn ssh_config_has_host(host: &str) -> bool {
     super::tailscale::discover_ssh_config_hosts().iter().any(|h| h == host)
-}
-
-fn hex_decode_32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-        let hi = char::from(pair[0]).to_digit(16)?;
-        let lo = char::from(pair[1]).to_digit(16)?;
-        *byte = u8::try_from((hi << 4) | lo).ok()?;
-    }
-    Some(out)
-}
-
-#[test]
-fn endpoint_token_requires_exactly_64_hex_digits() {
-    let prefix = "aB".repeat(31);
-    assert_eq!(hex_decode_32(&format!("{prefix}Ab")), Some([0xab; 32]));
-    for suffix in ["f", "fff", "+1", "f+", "é"] {
-        assert_eq!(hex_decode_32(&format!("{prefix}{suffix}")), None);
-    }
 }
 
 /// Connecting to a host that never answers ends at the limit and on a quit,

@@ -8,9 +8,9 @@
 #![expect(clippy::must_use_candidate, reason = "internal helpers do not require must_use boilerplate")]
 #![expect(clippy::similar_names, reason = "POSIX atime/mtime/ctime and uid/gid pairs follow standard OS naming")]
 #![expect(clippy::too_many_arguments, reason = "RPC wrappers mirror Emacs primitive argument lists")]
-#![expect(clippy::cast_possible_truncation, reason = "bounded lengths, microsecond RTTs, and line counts fit target integer widths")]
 
 pub mod client;
+mod endpoint;
 pub mod server;
 mod sys;
 

@@ -7,20 +7,15 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::endpoint::Endpoint;
+
 use super::link::Attempt;
 
 const UNREACHABLE_TTL_SECS: u64 = 600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CachedEndpoint {
-    pub addr: String,
-    pub port: u16,
-    pub token_hex: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EndpointState {
-    Reachable(CachedEndpoint),
+    Reachable(Endpoint),
     Unreachable,
     Missing,
 }
@@ -44,10 +39,7 @@ pub fn load_endpoint_state(key: &str) -> EndpointState {
     if let Some(until) = entry.get("unreachable_until").and_then(serde_json::Value::as_u64) {
         return if until > now_epoch_secs() { EndpointState::Unreachable } else { EndpointState::Missing };
     }
-    let Some(addr) = entry.get("addr").and_then(serde_json::Value::as_str) else { return EndpointState::Missing };
-    let Some(port) = entry.get("port").and_then(serde_json::Value::as_u64) else { return EndpointState::Missing };
-    let Some(token) = entry.get("token").and_then(serde_json::Value::as_str) else { return EndpointState::Missing };
-    EndpointState::Reachable(CachedEndpoint { addr: addr.to_owned(), port: port as u16, token_hex: token.to_owned() })
+    Endpoint::from_json(entry).map_or(EndpointState::Missing, EndpointState::Reachable)
 }
 
 fn write_endpoint_entry(key: &str, value: serde_json::Value) {
@@ -68,9 +60,7 @@ fn write_endpoint_entry(key: &str, value: serde_json::Value) {
     }
 }
 
-pub fn save_cached_endpoint(key: &str, ep: &CachedEndpoint) {
-    write_endpoint_entry(key, serde_json::json!({ "addr": ep.addr, "port": ep.port, "token": ep.token_hex }));
-}
+pub fn save_cached_endpoint(key: &str, endpoint: Endpoint) { write_endpoint_entry(key, endpoint.to_json()); }
 
 pub fn mark_endpoint_unreachable(key: &str) {
     write_endpoint_entry(key, serde_json::json!({ "unreachable_until": now_epoch_secs() + UNREACHABLE_TTL_SECS }));

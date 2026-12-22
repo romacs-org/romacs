@@ -16,10 +16,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::endpoint::{Endpoint, TOKEN_LEN};
+
 use super::pty::PtyRegistry;
 use super::serve_session;
 
-const TOKEN_LEN: usize = 32;
 const ENDPOINT_FILE: &str = "tailscale-endpoint.json";
 static EPOCH_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -238,11 +239,8 @@ pub fn ensure_tailscale_daemon(bind_ip: Option<&str>, port: u16) -> Result<(), S
     let ep_path = private_runtime_dir()?.join(ENDPOINT_FILE);
     if let Ok(text) = std::fs::read_to_string(&ep_path)
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
-        && let (Some(addr), Some(p)) = (val.get("addr").and_then(serde_json::Value::as_str), val.get("port").and_then(serde_json::Value::as_u64))
-        && TcpStream::connect_timeout(
-            &SocketAddr::new(addr.parse::<IpAddr>().map_err(|e| e.to_string())?, p as u16),
-            Duration::from_millis(250),
-        ).is_ok()
+        && let Some(endpoint) = Endpoint::from_json(&val)
+        && TcpStream::connect_timeout(&endpoint.address, Duration::from_millis(250)).is_ok()
     {
         println!("{}", text.trim());
         let _ = io::stdout().flush();
@@ -290,14 +288,9 @@ pub fn run_tailscale_direct(bind_ip: Option<&str>, port: u16) -> Result<(), Stri
     };
     let listener = TcpListener::bind(SocketAddr::new(ip, port))
         .map_err(|e| format!("bind {ip}:{port}: {e}"))?;
-    let bound = listener.local_addr().map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
     let token = generate_token()?;
-    let token_hex = hex_encode(&token);
-    let banner = serde_json::json!({
-        "addr": bound.ip().to_string(),
-        "port": bound.port(),
-        "token": token_hex,
-    });
+    let banner = Endpoint { address, token }.to_json();
     write_private_file(&ep_path, &banner.to_string()).map_err(|e| format!("write {}: {e}", ep_path.display()))?;
     println!("{banner}");
     let _ = io::stdout().flush();
@@ -370,16 +363,6 @@ fn generate_token() -> Result<[u8; TOKEN_LEN], String> {
     let mut token = [0u8; TOKEN_LEN];
     getrandom::fill(&mut token).map_err(|e| format!("getrandom: {e}"))?;
     Ok(token)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }
 
 fn constant_time_eq(a: &[u8; TOKEN_LEN], b: &[u8; TOKEN_LEN]) -> bool {
