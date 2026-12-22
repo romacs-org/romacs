@@ -43,3 +43,6 @@ mod test_world;
 #[cfg(test)]
 #[path = "../tests/support/evaluator.rs"]
 mod evaluator;
+
+#[cfg(test)]
+mod tests;

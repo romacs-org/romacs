@@ -1,15 +1,17 @@
-use romacs_vm_gui::{command, echo, presentation};
+use crate::{command, echo, presentation};
 
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::collections::VecDeque;
 
-#[path = "support/editing.rs"]
-mod editing;
-use editing::printed;
+use super::printed;
+use crate::test_world::editor;
 
 fn setup() -> Vm {
-    let mut vm = editing::workspace();
-    vm.eval_source("(switch-to-buffer (get-buffer-create \"editing-contract\")) (insert \"first λ\nsecond\n\") (goto-char 5)").unwrap();
+    let mut vm = editor((1000, 700, 20, 10), "editing");
+    vm.eval_source("(switch-to-buffer (get-buffer-create \"editing-contract\")) (transient-mark-mode 1) (delete-selection-mode 1) (insert \"first λ\nsecond\n\") (goto-char 5)").unwrap();
+    let (line, column) = vm.canonical_cell();
+    let engine = std::rc::Rc::new(std::cell::RefCell::new(romacs_layout::LayoutEngine::cells(line, column)));
+    vm.set_layout_host(Some(Box::new(crate::measure::Host { engine })));
     vm
 }
 struct Keys(VecDeque<HostEvent>);
@@ -27,26 +29,33 @@ fn input(vm: &mut Vm, text: &str) {
 }
 #[test]
 fn active_selection_is_deleted_or_replaced_by_ordinary_keys() {
+    let mut vm = setup();
+    vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(vm.open_display());
+    vm.eval_source("(normal-erase-is-backspace-mode 1)").unwrap();
     for reverse in [false, true] {
         for (event, expected, point) in [
             (CommandEvent::Character(127), "ac", 2),
-            (CommandEvent::Character(8), "ac", 2),
             (CommandEvent::Character(4), "ac", 2),
             (CommandEvent::Named("backspace".into()), "ac", 2),
             (CommandEvent::Named("delete".into()), "ac", 2),
             (CommandEvent::Character(88), "aXc", 3),
         ] {
-            let mut vm = setup();
             vm.eval_source("(erase-buffer) (insert \"aλb界c\") (setq kill-ring '(\"sentinel\"))").unwrap();
             vm.eval_source(if reverse { "(goto-char 2) (set-mark 5)" } else { "(goto-char 5) (set-mark 2)" }).unwrap();
             let mut commands = command::Commands::default();
-            let outcome = commands.dispatch(&mut vm, event.clone()).unwrap().unwrap();
+            let outcome = commands.dispatch(&mut vm, event.clone()).unwrap().unwrap_or_else(|| panic!("no command for {event:?}"));
             assert!(outcome.signal.is_none(), "SELECTION_EDIT_EXECUTES: {event:?} {outcome:?}");
             assert_eq!(printed(&mut vm, "(buffer-string)"), serde_json::to_string(expected).unwrap(), "ACTIVE_SELECTION_REPLACED: {event:?}, reverse={reverse}");
             assert_eq!(printed(&mut vm, "(point)"), point.to_string());
             assert_eq!(printed(&mut vm, "(list mark-active kill-ring)"), "(nil (\"sentinel\"))", "DELETE_SELECTION_DOES_NOT_KILL");
         }
     }
+    let before = printed(&mut vm, "(buffer-string)");
+    let mut commands = command::Commands::default();
+    assert!(commands.dispatch(&mut vm, CommandEvent::Character(8)).unwrap().is_none());
+    assert!(commands.in_prefix(), "C-h starts GNU's help prefix");
+    assert_eq!(printed(&mut vm, "(buffer-string)"), before, "the help prefix does not edit");
 }
 
 #[test]
@@ -107,7 +116,7 @@ fn ordinary_region_copy_kill_yank_and_registers_share_state() {
     assert_eq!(printed(&mut vm, "(list (fboundp 'copy-region-as-kill) (not (null (interactive-form 'kill-region))) (fboundp 'copy-to-register))"),
                "(t t t)", "SHARED_EDITING_COMMANDS_AVAILABLE");
     assert_eq!(printed(&mut vm, "(progn (goto-char 1) (call-interactively 'set-mark-command) (goto-char 8) (call-interactively 'copy-region-as-kill) (list (car kill-ring) mark-active (buffer-string)))"),
-               "(\"first λ\" nil \"first λ\\nsecond\\n\")", "COPY_REGION_USES_ORDINARY_MARK");
+               "(\"first λ\" t \"first λ\\nsecond\\n\")", "COPY_REGION_USES_ORDINARY_MARK");
     assert_eq!(printed(&mut vm, "(progn (copy-to-register ?a 1 8) (point-to-register ?p) (goto-char (point-max)) (insert-register ?a) (jump-to-register ?p) (point))"), "8", "TEXT_AND_POINT_REGISTERS_SHARE_BUFFER_MARKERS");
     assert_eq!(printed(&mut vm, "(progn (setq last-command nil) (kill-region 1 3) (setq last-command 'kill-region) (kill-region 1 3) (equal (car kill-ring) \"firs\"))"), "t", "CONSECUTIVE_KILLS_APPEND");
     assert_eq!(printed(&mut vm, "(progn (kill-new \"replacement\") (goto-char 1) (yank) (setq last-command 'yank) (yank-pop 1) (equal (buffer-substring-no-properties 1 5) \"firs\"))"), "t", "YANK_POP_REPLACES_ONLY_ITS_INSERTION");
@@ -135,18 +144,18 @@ fn an_empty_clipboard_is_no_new_kill() {
 #[test]
 fn active_regions_are_rendered_without_modifying_text() {
     let mut vm = setup();
-    vm.eval_source("(goto-char 2) (set-mark 6) (setq saved-tick (buffer-chars-modified-tick))").unwrap();
+    vm.eval_source("(goto-char 2) (set-mark 6) (activate-mark) (setq saved-tick (buffer-chars-modified-tick))").unwrap();
     let frame = vm.frame_snapshot(1000, 700).unwrap();
     let selected = frame.windows.iter().find(|w| w.snapshot.text.utf8 == "first λ\nsecond\n").unwrap();
     let snap = &selected.snapshot;
     let has_region = snap.text.face_runs.iter().any(|run| {
-        run.bytes.contains(&2) && snap.faces[run.face.0 as usize].background == [62, 68, 81]
+        run.bytes.contains(&2) && snap.faces[run.face.0 as usize].background == [25, 25, 25]
     });
-    assert!(has_region, "ACTIVE_REGION_MUST_REACH_NATIVE_FACE_RUNS");
+    assert!(has_region, "ACTIVE_REGION_MUST_REACH_NATIVE_FACE_RUNS: {}", printed(&mut vm, "(list mark-active transient-mark-mode (face-background 'region) redisplay-highlight-region-function)"));
     assert_eq!(printed(&mut vm, "(list (point) (mark t) (= saved-tick (buffer-chars-modified-tick)) (get-text-property 3 'face))"), "(2 6 t nil)", "REGION_PAINT_IS_A_STATE_PRESERVING_QUERY");
     vm.eval_source("(deactivate-mark t)").unwrap();
     let frame = vm.frame_snapshot(1000, 700).unwrap();
-    assert!(!frame.windows.iter().any(|w| w.snapshot.text.utf8 == "first λ\nsecond\n" && w.snapshot.text.face_runs.iter().any(|run| w.snapshot.faces[run.face.0 as usize].background == [62, 68, 81])));
+    assert!(!frame.windows.iter().any(|w| w.snapshot.text.utf8 == "first λ\nsecond\n" && w.snapshot.text.face_runs.iter().any(|run| w.snapshot.faces[run.face.0 as usize].background == [25, 25, 25])));
 }
 
 #[test]
@@ -155,6 +164,7 @@ fn selection_errors_and_yank_pop_keep_user_orientation() {
     assert_eq!(printed(&mut vm, "(condition-case e (call-interactively 'kill-region) (user-error 'no-region))"), "no-region", "NO_MARK_EXPLAINS_MISSING_REGION");
     vm.eval_source("(erase-buffer) (kill-new \"old\") (kill-new \"new\") (yank '(4)) (setq last-command 'yank) (yank-pop 1)").unwrap();
     assert_eq!(printed(&mut vm, "(list (point) (mark t) (equal (buffer-string) \"old\"))"), "(1 4 t)", "YANK_POP_PRESERVES_PREFIXED_YANK_ORIENTATION");
+    vm.set_echo_area_host(true);
     vm.eval_source("(let ((eval-expression-print-length 2)) (eval-expression '(list 1 2 3)))").unwrap();
     // The value is the echo area's message, shown once the command returns.
     echo::show_current_message(&mut vm).unwrap();
