@@ -62,6 +62,11 @@ const REGION_BITS: u32 = 12;
 const INDEX_MASK: usize = (1 << REGION_SHIFT) - 1;
 /// Ids `0..MAX_REGIONS`; 0 is reserved.
 const MAX_REGIONS: usize = 1 << REGION_BITS;
+/// The most regions a live image may bring. A worker keeps them for good,
+/// so the last quarter of the ids is for what it takes and makes: a region
+/// for each job, message and result, until a collection frees them. With
+/// no id left a worker ends at its next job.
+const MAX_IMAGE_REGIONS: usize = MAX_REGIONS / 4 * 3;
 /// Linux backs this many encoded bytes or more with a sealed memfd.
 pub(crate) const INLINE_LIMIT: usize = 4096;
 const MAGIC: &[u8; 8] = b"VM2FRZ01";

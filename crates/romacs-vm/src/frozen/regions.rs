@@ -2,7 +2,7 @@
 //! either in an immutable region or as a private copy in the VM's arenas.
 use super::{
     Arc, Decoded, DecodedObject, Edge, FreezeError, IMAGE, INDEX_MASK, INLINE_LIMIT,
-    MAX_REGIONS, Object, READ_ONLY, REGION_SHIFT, Result, Taken, Value, Vm,
+    MAX_IMAGE_REGIONS, MAX_REGIONS, Object, READ_ONLY, REGION_SHIFT, Result, Taken, Value, Vm,
     char_table, code, data, decode, hash, pressure, prim, region_of,
 };
 use crate::threaded;
@@ -218,6 +218,11 @@ impl Regions {
 
     pub(crate) fn none_attached(&self) -> bool {
         self.live() == 0
+    }
+
+    /// Whether a live image may bring these regions (`MAX_IMAGE_REGIONS`).
+    pub(crate) fn fit_an_image(&self) -> bool {
+        self.live() <= MAX_IMAGE_REGIONS
     }
 
     /// Attached regions, excluding empty slots.

@@ -325,6 +325,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     drop(vm);
     // One save arena a process: the next VMs' passes after this one's.
     due();
+    crowded();
     #[cfg(target_os = "linux")]
     after_a_zygote(&dir);
     let _ = std::fs::remove_dir_all(&dir);
@@ -347,6 +348,37 @@ fn due() {
     assert_eq!(vm.live_image_due(), Some(Duration::ZERO), "a feature loaded makes the next due");
     eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 30) (romacs--set-idle t) t)");
     assert!(vm.live_image_due().is_some_and(|left| left > Duration::from_secs(20)), "due once the delay has passed");
+}
+
+/// Three quarters of the 4,096 region ids are the most an image may bring,
+/// since its workers keep them for good. One more and the pass is refused:
+/// the last image, which fitted, is still the last, and none is due again
+/// until a collection. One fewer and the next is made.
+fn crowded() {
+    const MOST: usize = 3072;
+    let mut vm = Vm::new();
+    vm.eval_source("(setq gc-cons-threshold 1000000000 romacs-live-image-idle-delay 0 isolate-world '(\"store\" . \"key\") live-many nil)").unwrap();
+    let hold = |vm: &mut Vm, n: usize| eval(vm, &format!("(progn (dotimes (_ {n}) (setq live-many (cons (freeze (list 1)) live-many))) (length (romacs--frozen-regions)))"));
+    let due = |vm: &mut Vm| { eval(vm, "(progn (provide (make-symbol \"new\")) (romacs--set-idle t) t)"); vm.live_image_due() };
+    assert_eq!(hold(&mut vm, MOST), MOST.to_string());
+    ask(&mut vm);
+    let fitted = pass(&mut vm, Duration::from_millis(1)).1.generation;
+    assert_eq!(hold(&mut vm, 1), (MOST + 1).to_string());
+    vm.collect_garbage();
+    for _ in 0..2 {
+        assert_eq!(due(&mut vm), Some(Duration::ZERO), "tried once after a collection");
+        eval(&mut vm, &format!("(romacs--live-image-start {:?})", hex(&WORLD)));
+        assert!(!vm.live_image_begin(Vm::live_image_clock()), "one region too many");
+        let state = eval(&mut vm, "(romacs--live-image-state)");
+        assert!(state.contains("regions is not at rest"), "{state}");
+        assert_eq!(due(&mut vm), None, "refused, whatever loads, until a collection");
+        assert_eq!(vm.live_image_last().map(|last| last.generation), Some(fitted), "the image that fitted stays");
+        vm.collect_garbage();
+    }
+    eval(&mut vm, "(progn (setq live-many (cdr live-many)) nil)");
+    vm.collect_garbage();
+    ask(&mut vm);
+    assert!(pass(&mut vm, Duration::from_millis(1)).1.generation > fitted, "it fits again");
 }
 
 /// A VM whose zygote is ready, having loaded a file of DIR's to prepare.

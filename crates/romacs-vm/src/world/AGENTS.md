@@ -18,13 +18,13 @@ World builds, capture and restore, and idle copies for workers
 - Off a pass, an allocation or a free reads the one word it read before
   (`ROUTE`): an adopted process tells its route by one comparison.
 - A worker of a live image has the session as it was when the pass began,
-  its frozen regions too, which no collection there frees. What was set
-  since, it gets as arguments; a job whose `:require` names a feature the
-  image lacks starts from the world. One zygote serves every feature set.
+  its frozen regions too, which it keeps for good: over 3,072 refuse the
+  pass. What was set since, it gets as arguments; a job whose `:require`
+  names a feature the image lacks starts from the world. One zygote serves all.
 - A worker runs nothing of the session's process: its processes read as
   killed with no sentinel or filter, its exit hooks are gone. The image
-  before the last stays while a worker may start from it, and one that
-  is handed no image boots from the world, which stays.
+  before the last stays while a worker may start from it, and one handed
+  no image boots from the world, which stays.
 
 ## Tests
 - `cargo test -p romacs-vm --test live_image`: a copy in steps, the VM

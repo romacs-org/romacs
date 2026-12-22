@@ -510,6 +510,9 @@ impl Vm {
             // What the copy carries as it is, which a restore needs at rest:
             // no entry running.
             ("entries", self.mutator.entries == 0),
+            // Too many, and its workers would lack ids: they boot from the
+            // last image that fitted, or from the world.
+            ("regions", self.regions.fit_an_image()),
         ];
         if let Some((field, _)) = checks.iter().find(|(_, ok)| !ok) {
             return Err(format!("no live image: {field} is not at rest"));
