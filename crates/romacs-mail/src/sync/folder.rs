@@ -368,18 +368,19 @@ struct StoreBatch {
 }
 
 fn record_flag_sync(fs: &FlagSync, commit: &mut SyncCommit) {
-    if let Some(local) = fs.local {
-        commit.flag_pulls.push(FlagPull {
-            base: fs.base.clone(),
-            path: fs.path.clone(),
-            flags: local,
-        });
-    }
-    commit.rows.push(Pair {
+    let agreed = Pair {
         uid: fs.uid,
         base: fs.base.clone(),
         flags: fs.merged,
-    });
+    };
+    match fs.local {
+        Some(flags) => commit.flag_pulls.push(FlagPull {
+            agreed,
+            path: fs.path.clone(),
+            flags,
+        }),
+        None => commit.rows.push(agreed),
+    }
 }
 
 fn append_uid_token(buf: &mut String, start: u32, end: u32) {
@@ -745,7 +746,10 @@ mod tests {
         assert_eq!(cmds.len(), 2);
         assert!(cmds[0].ends_with("UID STORE 1:3,5:6 +FLAGS.SILENT (\\Seen)"));
         assert!(cmds[1].ends_with("UID STORE 6 -FLAGS.SILENT (\\Flagged)"));
-        let mut committed_uids: Vec<u32> = commit.rows.iter().map(|r| r.uid).collect();
+        let agreed = |commit: &SyncCommit| -> Vec<u32> {
+            commit.rows.iter().chain(commit.flag_pulls.iter().map(|p| &p.agreed)).map(|r| r.uid).collect()
+        };
+        let mut committed_uids = agreed(&commit);
         committed_uids.sort_unstable();
         assert_eq!(committed_uids, vec![1, 2, 3, 5, 6, 10]);
         assert_eq!(commit.flag_pulls.len(), 2);
@@ -761,7 +765,7 @@ mod tests {
         drop(client2);
         let cmds2 = srv2.join().expect("srv2");
         assert_eq!(cmds2.len(), 2);
-        let mut partial_uids: Vec<u32> = partial.rows.iter().map(|r| r.uid).collect();
+        let mut partial_uids = agreed(&partial);
         partial_uids.sort_unstable();
         assert_eq!(partial_uids, vec![1, 2, 3, 5, 10]);
         assert_eq!(partial.flag_pulls.len(), 1);

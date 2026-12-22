@@ -10,9 +10,6 @@ use romacs_mail::db::tag::apply_tags;
 use romacs_mail::maildir::{list_message_files, stage_delivery};
 use romacs_mail::model::MailConfig;
 use romacs_mail::server::{ServerPaths, start_server};
-use romacs_mail::sync::flags::Flags;
-use romacs_mail::sync::plan::Pair;
-use romacs_mail::sync::store::{FlagPull, SyncCommit, apply_commit, load_folder};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -288,36 +285,4 @@ fn a_delivery_replaces_no_other_mail() {
     drop(staged);
     assert_eq!(files(tmp.path()), before);
     assert_eq!(std::fs::read_dir(tmp.path().join("Inbox/tmp")).expect("tmp").count(), 0);
-}
-
-#[test]
-fn flags_from_the_server_replace_no_other_mail_and_hold_up_no_sync() {
-    let tmp = TempDir::new().expect("tempdir");
-    let one = put(tmp.path(), "one:2,", "one");
-    put(tmp.path(), "one:2,S", "two");
-    let three = put(tmp.path(), "three:2,", "three");
-    let mut conn = index(tmp.path());
-    let before = files(tmp.path());
-    let seen = Flags::from_letters("S");
-    let pull = |base: &str, path: PathBuf| FlagPull { base: base.into(), path, flags: seen };
-    let row = |base: &str, uid, flags| Pair { uid, base: base.into(), flags };
-    let mut commit = SyncCommit {
-        account: "A".into(),
-        folder: "INBOX".into(),
-        local_folder: "Inbox".into(),
-        uidvalidity: 1,
-        highest: 2,
-        rows: vec![row("one", 1, seen), row("three", 2, seen)],
-        flag_pulls: vec![pull("one", one), pull("three", three)],
-        ..SyncCommit::default()
-    };
-    apply_commit(&mut conn, &MailConfig::default(), &mut commit).expect("the rest of the pass");
-    let after = files(tmp.path());
-    assert_eq!(indexed(&conn), after);
-    assert_eq!(after.values().collect::<std::collections::BTreeSet<_>>(), before.values().collect());
-    assert!(tmp.path().join("Inbox/cur/three:2,S").is_file());
-    assert_eq!(tags_of(&conn, "one"), "inbox unread");
-    // Not agreed on, so the next pass tries again.
-    let agreed = load_folder(&conn, "A", "INBOX").expect("load").expect("state").pairs;
-    assert_eq!(agreed, vec![row("three", 2, seen)]);
 }

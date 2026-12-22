@@ -79,6 +79,7 @@ pub struct SyncCommit {
     pub local_folder: String,
     pub uidvalidity: u32,
     pub highest: u32,
+    /// Rows to write, but for what flag pulls change in them.
     pub rows: Vec<Pair>,
     pub drop_rows: Vec<String>,
     /// Files delivered (or recovered) by this pass, to index.
@@ -92,7 +93,8 @@ pub struct SyncCommit {
 /// A server flag change for one paired local file.
 #[derive(Debug, Clone)]
 pub struct FlagPull {
-    pub base: String,
+    /// The row once the file has its flags, and not before.
+    pub agreed: Pair,
     pub path: PathBuf,
     pub flags: Flags,
 }
@@ -212,21 +214,17 @@ pub fn apply_commit_with_partial(
         index_commit_files(conn, config, &commit.local_folder, &published.all_new, &mut out)?;
         // A file renamed since the pass listed it (the user retagged it) keeps
         // its old agreed flags, so the next pass merges both changes.
-        let mut stale: Vec<&str> = Vec::new();
+        let mut agreed: Vec<&Pair> = Vec::new();
         if published.err.is_none() {
             for pull in &commit.flag_pulls {
-                if !pull_flags(conn, &pull.path, pull.flags, &mut out.changed_threads)? {
-                    stale.push(&pull.base);
+                if pull_flags(conn, &pull.path, pull.flags, &mut out.changed_threads)? {
+                    agreed.push(&pull.agreed);
                 }
-            }
-        } else {
-            for pull in &commit.flag_pulls {
-                stale.push(&pull.base);
             }
         }
         out.changed_threads.sort_unstable();
         out.changed_threads.dedup();
-        persist_sync_rows(conn, commit, &stale, &published.unpublished_bases, published.err.is_none())?;
+        persist_sync_rows(conn, commit, &agreed, &published.unpublished_bases, published.err.is_none())?;
         if let Some(err) = published.err {
             return Err(err);
         }
@@ -238,7 +236,7 @@ pub fn apply_commit_with_partial(
 fn persist_sync_rows(
     conn: &mut Connection,
     commit: &SyncCommit,
-    stale: &[&str],
+    agreed: &[&Pair],
     unpublished_bases: &FxHashSet<String>,
     advance_highest: bool,
 ) -> Result<(), MailError> {
@@ -259,7 +257,8 @@ fn persist_sync_rows(
         for row in commit
             .rows
             .iter()
-            .filter(|r| !stale.contains(&r.base.as_str()) && !unpublished_bases.contains(&r.base))
+            .filter(|r| !unpublished_bases.contains(&r.base))
+            .chain(agreed.iter().copied())
         {
             up.execute(params![
                 commit.account,
@@ -551,16 +550,9 @@ mod tests {
 
         // The server flagged and read it: retagged, renamed into cur/, row moved on.
         commit.new_files.clear();
-        commit.rows = vec![Pair {
-            uid: 7,
-            base: "b1".into(),
-            flags: Flags::from_letters("FS"),
-        }];
-        commit.flag_pulls = vec![FlagPull {
-            base: "b1".into(),
-            path,
-            flags: Flags::from_letters("FS"),
-        }];
+        let row = |flags| Pair { uid: 7, base: "b1".into(), flags: Flags::from_letters(flags) };
+        commit.rows.clear();
+        commit.flag_pulls = vec![FlagPull { agreed: row("FS"), path, flags: Flags::from_letters("FS") }];
         let out = apply_commit(&mut conn, &MailConfig::default(), &mut commit).expect("commit");
         assert_eq!(out.changed_threads.len(), 1);
         assert_eq!(tags(&conn), "flagged inbox");
@@ -575,15 +567,11 @@ mod tests {
                 .expect("load")
                 .expect("st")
                 .pairs,
-            commit.rows
+            [row("FS")]
         );
 
         // Retagged locally since the pass listed it: the agreed flags stay.
-        commit.rows = vec![Pair {
-            uid: 7,
-            base: "b1".into(),
-            flags: Flags::from_letters("S"),
-        }];
+        commit.flag_pulls[0].agreed = row("S");
         commit.flag_pulls[0].flags = Flags::from_letters("S");
         apply_commit(&mut conn, &MailConfig::default(), &mut commit).expect("commit");
         let st = load_folder(&conn, "A", "INBOX").expect("load").expect("st");
