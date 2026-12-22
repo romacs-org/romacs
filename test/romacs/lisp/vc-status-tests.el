@@ -568,7 +568,7 @@ that holds the git whose command line has the word `hold' names, until
       (switch-to-buffer file)
       (should-not (get-buffer-window status))
       (with-current-buffer file (goto-char (point-max)) (insert "hive\n") (save-buffer))
-      (should (buffer-local-value 'vc-status--stale status))
+      (should (buffer-local-value 'vc-ops-stale status))
       (should-not (vc-change-busy-p status))
       (switch-to-buffer status)
       ;; What redisplay runs as the buffer shows, from wherever it is.
@@ -577,7 +577,7 @@ that holds the git whose command line has the word `hold' names, until
           (let ((hook (buffer-local-value 'window-buffer-change-functions status)))
             (with-current-buffer file (mapc (lambda (f) (when (functionp f) (funcall f (get-buffer-window status)))) hook)))))
       (vc-status-tests--settle status)
-      (should-not (buffer-local-value 'vc-status--stale status))
+      (should-not (buffer-local-value 'vc-ops-stale status))
       (with-current-buffer status (should (vc-status-tests--file 'unstaged "b.txt"))))))
 
 (ert-deftest vc-status-or-dir-picks-status ()
