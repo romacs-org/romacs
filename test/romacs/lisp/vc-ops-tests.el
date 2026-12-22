@@ -13,6 +13,7 @@
 (require 'vc-status)
 (require 'vc-log-graph)
 (require 'vc-review)
+(require 'vc-reflog)
 
 (defvar vc-ops-tests--scratch nil "The scratch directory of the test running.")
 
@@ -906,6 +907,51 @@ come from the backend as the prompt shows, hold it."
             (vc-ops-tests--show log)
             (should (= listings 1)))
         (advice-remove 'vc-git-log-graph counter)))))
+
+(defun vc-ops-tests--read-once-shown (view read)
+  "Check that operations leave VIEW unread while hidden, and one show reads it.
+READ is the backend function reading it."
+  (let* ((reads 0) (counter (lambda (&rest _) (cl-incf reads)))
+         (settle (lambda ()
+                   (let ((deadline (+ (float-time) 20)))
+                     (with-current-buffer view
+                       (while (and (or vc-reflog--stop vc-review--loading) (< (float-time) deadline))
+                         (accept-process-output nil 0.02)))))))
+    (funcall settle)
+    (delete-other-windows)
+    (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+    (advice-add read :before counter)
+    (unwind-protect
+        (progn
+          (should-not (vc-ops-tests--do t #'vc-ops-tag "one" "HEAD"))
+          (should (= reads 0))
+          (vc-ops-tests--show view)
+          (funcall settle)
+          (should (= reads 1))
+          (vc-ops-tests--show view)
+          (should (= reads 1))
+          ;; On show, an operation reads it at once.
+          (should-not (vc-ops-tests--do t #'vc-ops-tag "two" "HEAD"))
+          (funcall settle)
+          (should (= reads 2)))
+      (advice-remove read counter))))
+
+(ert-deftest vc-ops-hidden-reflogs-are-read-once-shown ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--read-once-shown (vc-reflog-show root "HEAD") 'vc-git-reflog)))
+
+(ert-deftest vc-ops-hidden-reviews-are-read-once-shown ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--read-once-shown (vc-ops-tests--review root) 'vc-git-review-work)))
+
+(ert-deftest vc-ops-view-changed-ignores-a-buffer-that-is-no-view ()
+  (save-window-excursion
+    (with-temp-buffer
+      (vc-ops-view-changed (current-buffer))
+      (should-not vc-ops-stale)
+      (set-window-buffer (selected-window) (current-buffer))
+      (vc-ops-view-changed (current-buffer))
+      (should-not vc-ops-stale))))
 
 (defun vc-ops-tests--settle-log (buffer)
   "Wait until BUFFER's log has its rows as text."
