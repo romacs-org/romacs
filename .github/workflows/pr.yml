@@ -85,18 +85,19 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/shared-tests.log"
+          # One filter a run, so that none can match nothing unseen. The first
+          # failure ends the group, and its status the step.
           {
-            # One filter a run, so that none can match nothing unseen.
             for tests in file_watch:: isolate:: system_process:: world::save::; do
-              cargo test --locked -p romacs-vm --lib -- "$tests"
+              cargo test --locked -p romacs-vm --lib -- "$tests" || exit
             done
-            cargo test --locked -p romacs-vm --test clipboard --test inotify
+            cargo test --locked -p romacs-vm --test clipboard --test inotify &&
             cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
-              --test live_image -- --test-threads=1
+              --test live_image -- --test-threads=1 &&
             # The live tests take the clipboard of a private display.
             xvfb-run -a bash -c 'ROMACS_CLIPBOARD_LIVE_TEST=1 ROMACS_TEST_X11_DISPLAY=$DISPLAY \
               cargo test --locked -p romacs-display-runtime --lib -- clipboard:: --test-threads=1 --nocapture'
-          } 2>&1 | tee "$log"
+          } 2>&1 | tee "$log" || exit
           if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
 
   macos:
@@ -148,16 +149,17 @@ jobs:
                     environment::the_keepers_socket_lies_in_the_sessions_runtime_directory
                     external_surfaces:: fileio:: filesave:: gc_payload:: line_events::
                     process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace::)
+          # The first failure ends the group, and its status the step.
           {
-            cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact
-            cargo test --locked -p romacs-vm --test buffer_order -- --skip pinned_gnu
-            cargo test --locked -p romacs-vm --test inotify
+            cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact &&
+            cargo test --locked -p romacs-vm --test buffer_order -- --skip pinned_gnu &&
+            cargo test --locked -p romacs-vm --test inotify &&
             cargo test --locked -p romacs-vm --test all -- "${selected[@]}" \
-              --skip line_events::a_quit_stops_between_runs_after_batching_starts
-            cargo test --locked -p romacs-vm --test o7m_frozen_code
+              --skip line_events::a_quit_stops_between_runs_after_batching_starts &&
+            cargo test --locked -p romacs-vm --test o7m_frozen_code &&
             cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
               --test live_image -- --test-threads=1
-          } 2>&1 | tee "$log"
+          } 2>&1 | tee "$log" || exit
           # A run of no tests passes, as does a filter that names none.
           if grep '^test result: ok\. 0 passed' "$log"; then exit 1; fi
           for name in "${selected[@]}"; do
