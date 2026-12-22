@@ -60,10 +60,11 @@ pub(super) type Known = HashMap<String, (Stamps, bool)>;
 /// FEED could not watch it.
 fn read(root: &Path, fd: &OwnedFd, id: &str, feed: Option<&Feed>, known: Option<&(Stamps, bool)>) -> io::Result<Option<(Watched, Option<Read>)>> {
     let watch = match feed {
-        Some(feed) => match feed.place(id, true)? {
-            Watched::None => return Ok(None),
-            on => on,
-        },
+        Some(feed) => {
+            let watch = feed.place(id, true)?;
+            if matches!(watch, Watched::None) { return Ok(None); }
+            watch
+        }
         None if super::super::statx_exists(fd, &format!("{id}/.")) => Watched::None,
         None => return Ok(None),
     };

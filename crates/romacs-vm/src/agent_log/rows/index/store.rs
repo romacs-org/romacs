@@ -34,7 +34,7 @@ pub(crate) enum State {
 
 /// A look at the whole store, made on the worker.
 enum Look {
-    First(Index, Option<Feed>),
+    First(Box<Index>, Option<Feed>),
     /// What differs from the index held.
     Again(scan::Scan),
 }
@@ -90,7 +90,7 @@ fn look(root: &Path, first: i64, known: Option<&Known>, stop: Stop<'_>) -> io::R
         let mut scan = scan::scan(root, &Known::new(), stop)?;
         let (feed, mut index) = (scan.feed.take(), Index::new(first));
         index.absorb(scan, &HashSet::new());
-        return Ok(Look::First(index, feed));
+        return Ok(Look::First(Box::new(index), feed));
     };
     scan::scan(root, known, stop).map(Look::Again)
 }
@@ -194,7 +194,7 @@ impl Store {
             (Look::First(index, feed), _) => {
                 #[cfg(test)]
                 self.reads.extend(index.entries.keys().cloned());
-                (self.index, self.feed) = (Some(index), feed);
+                (self.index, self.feed) = (Some(*index), feed);
             }
             (Look::Again(mut scan), Some(index)) => {
                 #[cfg(test)]

@@ -188,12 +188,10 @@ impl Leaf<'_> {
     /// for the few matched, not read: it may hold every session loaded.
     fn agent_rows_skips(&mut self, skip: Value) -> Result<impl FnMut(&str) -> bool> {
         let listed = if self.kind(skip) == Kind::HashTable { None } else { Some(self.agent_rows_exclude(skip)?) };
-        Ok(move |id: &str| match &listed {
-            Some(ids) => ids.contains(id),
-            None => {
-                let key = self.string(id);
-                matches!(self.vm.declaration_hash_get(skip, key), Ok(Some(_)))
-            }
+        Ok(move |id: &str| {
+            if let Some(ids) = &listed { return ids.contains(id); }
+            let key = self.string(id);
+            matches!(self.vm.declaration_hash_get(skip, key), Ok(Some(_)))
         })
     }
 

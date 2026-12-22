@@ -145,11 +145,11 @@ fn retries_track_new_tied_replaced_removed_and_renamed_manifests() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     let ask = |dir: &str, request: &str, time: u64| {
-        let temp = root.join(dir).join("new");
+        let new = root.join(dir).join("new");
         fs::create_dir_all(root.join(dir)).unwrap();
-        fs::write(&temp, json!({"options": {"parent": "lead", "clientRequestId": request}}).to_string()).unwrap();
-        fs::File::open(&temp).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(time)).unwrap();
-        fs::rename(temp, root.join(dir).join("manifest.json")).unwrap();
+        fs::write(&new, json!({"options": {"parent": "lead", "clientRequestId": request}}).to_string()).unwrap();
+        fs::File::open(&new).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(time)).unwrap();
+        fs::rename(new, root.join(dir).join("manifest.json")).unwrap();
     };
     let mut store = Store::default();
     let mut found = |request: &str| requested(&mut store, root, Some("lead"), request);
@@ -217,7 +217,7 @@ fn a_lost_or_absent_feed_compares_and_reads_only_what_moved() {
     assert_eq!(requested(&mut store, root, Some("s01"), "ask-s06").as_deref(), Some("s06"), "none is said only of a look since");
     store.feed = None;
     manifest(root, "s07", "claude", Some("s01"), None);
-    store.looked = Instant::now().checked_sub(Duration::from_secs(60));
+    store.looked = Instant::now().checked_sub(Duration::from_mins(1));
     assert_eq!(children(&mut store, root, "s01"), ["s07", "s06", "s05"], "too old to answer from");
     assert!(store.reads.iter().all(|id| ["s05", "s06", "s07"].contains(&id.as_str())), "{:?}", store.reads);
 }
