@@ -33,6 +33,21 @@ pub fn workers_possible() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
+/// Whether a worker can fork here. macOS's are always spawned.
+// HOST(pure): a constant of the system it was built for
+#[must_use]
+pub(crate) fn forks_possible() -> bool {
+    cfg!(target_os = "linux")
+}
+
+/// Whether a worker's socket reads its end once the worker is gone.
+/// macOS's datagrams have none: only the exit watch tells of a death.
+// HOST(pure): a constant of the system it was built for
+#[must_use]
+pub(crate) fn worker_sockets_end() -> bool {
+    cfg!(target_os = "linux")
+}
+
 /// A close-on-exec nonblocking packet channel. Darwin lacks seqpacket:
 /// connected local datagrams preserve packet boundaries and `SCM_RIGHTS`,
 /// while the process watches supply the death notifications.
@@ -201,14 +216,54 @@ pub fn pidfd_send_signal(pidfd: BorrowedFd<'_>, signal: i32, group: bool) -> io:
     sys::pidfd_send_signal(pidfd, signal, if group { PIDFD_SIGNAL_PROCESS_GROUP } else { 0 })
 }
 
+/// SIGNAL to the worker PID, a child this VM has not reaped or a zygote's,
+/// through its exit watch WATCH where that names the process for a signal.
+/// macOS's kqueue only watches, so there the unreaped child's pid does.
+///
+/// # Errors
+/// A world build returns `EPERM`. Otherwise propagates the kernel's error.
+// HOST(escape): a signal to a process
+pub(crate) fn signal_worker(pid: i32, watch: Option<BorrowedFd<'_>>, signal: i32) -> io::Result<()> {
+    match watch {
+        Some(pidfd) if cfg!(target_os = "linux") => pidfd_send_signal(pidfd, signal, false),
+        _ => super::kill(pid, signal),
+    }
+}
+
+/// A descriptor for PID that a worker can pass its spawner, to signal PID's
+/// group through once the worker is gone. None on macOS, whose kqueue can
+/// be neither passed nor signalled through.
+// HOST(acquisition): a pidfd: a descriptor made
+#[must_use]
+pub(crate) fn passable_pidfd(pid: i32) -> Option<OwnedFd> {
+    if cfg!(target_os = "linux") { super::pidfd_open(pid) } else { None }
+}
+
+/// Have SIGTERM sent to this process once PARENT ends: by the kernel's
+/// death signal, or on macOS by a thread that watches PARENT. False when
+/// PARENT is not, or by now no longer is, this process's parent, as in a
+/// world build, which has none.
+///
+/// # Errors
+/// The system cannot watch PARENT.
+// HOST(escape): sets the kernel's death signal, or starts the thread that signals this process
+pub(crate) fn end_with_parent(parent: i32) -> io::Result<bool> {
+    if parent_pid() != parent { return Ok(false); }
+    #[cfg(target_os = "linux")]
+    set_parent_death_signal(libc::SIGTERM)?;
+    #[cfg(target_os = "macos")]
+    super::watch_parent(parent)?;
+    // It may have ended before the watch began.
+    Ok(parent_pid() == parent)
+}
+
 /// `prctl(PR_SET_PDEATHSIG)`: SIGNAL once the thread that made this process
 /// exits. The caller checks `parent_pid` after, for a parent gone before.
 ///
 /// # Errors
 /// A world build returns `EPERM`. An unknown signal gives `EINVAL`. Otherwise
 /// propagates the `prctl` error.
-// HOST(escape): sets the kernel's death signal: a process attribute the host keeps
-pub fn set_parent_death_signal(signal: i32) -> io::Result<()> {
+fn set_parent_death_signal(signal: i32) -> io::Result<()> {
     gate(|| "pdeathsig".into())?;
     let signal = rustix::process::Signal::from_named_raw(signal).ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
     super::platform::parent_death_signal(signal).map_err(os)
@@ -436,8 +491,8 @@ pub fn take_terminate_quit() -> bool {
 /// `princ` to t) is no one's, and this process's may be a session's log.
 /// It runs this process's runtime tree, named to it as `ROMACS_RUNTIME_ROOT`,
 /// wherever PROGRAM lies: workers are accepted by build, not by place.
-/// Its pid and exit watch. The caller reaps. On Darwin a datagram
-/// socket has no EOF, so the watch is mandatory.
+/// Its pid and exit watch. The caller reaps. Where the socket has no end
+/// (`worker_sockets_end`) the watch is mandatory.
 /// Spawned, never forked, as a world builder is (`World::start_builder`):
 /// no `pre_exec`, so no driver's atfork handler runs.
 ///
@@ -452,7 +507,7 @@ pub fn spawn_isolate(program: &Path, args: &[OsString], socket: OwnedFd) -> io::
     let mut child = command.spawn()?;
     let pid = child.id().cast_signed();
     let watch = super::process::pidfd_open(pid);
-    if cfg!(target_os = "macos") && watch.is_none() {
+    if !worker_sockets_end() && watch.is_none() {
         if let Err(error) = child.kill() && error.raw_os_error() != Some(libc::ESRCH) {
             return Err(error);
         }
@@ -503,7 +558,7 @@ pub fn other_threads() -> io::Result<Vec<i32>> {
 /// restoring the signal mask.
 // HOST(acquisition): starts a child process (a spawn)
 pub fn fork_isolate() -> io::Result<i32> {
-    if cfg!(target_os = "macos") { return Err(io::ErrorKind::Unsupported.into()); }
+    if !forks_possible() { return Err(io::ErrorKind::Unsupported.into()); }
     // Every signal is blocked across the fork: the parent puts its mask back
     // at once, the child only at the end of `forked_child_reset`, so a signal
     // sent the child meanwhile (its spawner's held SIGTERM, at the fork
@@ -601,8 +656,7 @@ pub fn forked_child_reset(zygote: i32) -> io::Result<()> {
     }
     catch_isolate_signals()?;
     reset_instruction_counter();
-    set_parent_death_signal(libc::SIGTERM)?;
-    if parent_pid() != zygote {
+    if !end_with_parent(zygote)? {
         return Err(io::Error::other(format!("zygote {zygote} is gone")));
     }
     Ok(())
