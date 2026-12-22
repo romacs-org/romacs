@@ -755,6 +755,15 @@ and `fake-toasts'."
         (should (equal (romacs-mail-tests--filter-status 7) "failed"))
         (should (string-match-p "nowhere failed" (romacs-mail-tree--header-filter)))
         (should (= (length romacs-mail-tree--visible) all))
+        ;; A tag for what is shown must not go to the whole thread.
+        (cl-letf* ((tagged nil)
+                   ((symbol-function 'romacs-mail-tag-query)
+                    (lambda (query &rest _) (push query tagged))))
+          (should-error (romacs-mail-tag-all '(("x"))) :type 'user-error)
+          (should-not tagged)
+          (romacs-mail-toggle-flag)
+          (should (= (length tagged) 1))
+          (should (string-prefix-p "id:" (car tagged))))
         ;; Rows fetched again change none of that.
         (romacs-mail-tree--redisplay 'keep)
         (should (= (length romacs-mail-tree--visible) all))
@@ -765,6 +774,7 @@ and `fake-toasts'."
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
         (should (= asked 2))
         (should (= (length romacs-mail-tree--visible) 0))
+        (should-not (romacs-mail-tree--all-target "thread:7"))
         (should (string-match-p "0 matches\\|no match" (downcase (romacs-mail-tests--filter-status 7))))))))
 
 (ert-deftest romacs-mail-search-asks-again-why-threads-matched-after-an-error ()

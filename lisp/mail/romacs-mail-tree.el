@@ -353,6 +353,20 @@ Falls back to TREE's row at point when ID is nil."
   (with-current-buffer tree
     (romacs-mail-tree--target (or id (romacs-mail-tree--id-at-point)))))
 
+(defun romacs-mail-tree--all-target (thread)
+  "What `*' tags of the query THREAD, as `romacs-mail-target-function' says."
+  (cond
+   ;; All are shown then, but not as what was asked for.
+   ((romacs-mail-tree--filter-failed-p)
+    (lambda (_apply) (user-error "The filter failed: filter again or clear it to tag all shown")))
+   ((or romacs-mail-tree--filter romacs-mail-tree--only)
+    ;; A filter's matches; its dim context rows are not.
+    (romacs-mail-query-within
+     thread (cl-loop for shown across romacs-mail-tree--visible
+                     when (romacs-mail-tree--matching-p shown)
+                     collect (format "id:%S" (gethash "message_id" shown)))))
+   (t thread)))
+
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."
   (let* ((row (if id
@@ -362,13 +376,7 @@ Falls back to TREE's row at point when ID is nil."
          (shown (romacs-mail-tree--viewer-message (gethash "id" row))))
     (list :query (format "id:%S" (gethash "message_id" row))
           :tags (romacs-mail-message-tags row)
-          :all (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                   ;; A filter's matches; its dim context rows are not.
-                   (romacs-mail-query-within
-                    thread (cl-loop for shown across romacs-mail-tree--visible
-                                    when (romacs-mail-tree--matching-p shown)
-                                    collect (format "id:%S" (gethash "message_id" shown))))
-                 thread)
+          :all (romacs-mail-tree--all-target thread)
           :with-message (let ((tree (current-buffer)) (id (gethash "id" row)))
                           (lambda (fn) (with-current-buffer tree (romacs-mail-tree--with-message fn id))))
           :stash (list :id (gethash "message_id" row) :from (gethash "from" row)
