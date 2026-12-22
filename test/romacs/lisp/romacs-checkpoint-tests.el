@@ -21,7 +21,7 @@ checkpoint, and every buffer BODY made killed afterwards."
           (romacs-checkpoint-directory (expand-file-name "checkpoints/" rct-root))
           (romacs-checkpoint--owner-pid nil) (romacs-checkpoint--token nil)
           (romacs-checkpoint--file nil) (romacs-checkpoint--last-signature nil)
-          (romacs-checkpoint--last-ids nil)
+          (romacs-checkpoint--last-ids nil) (romacs-checkpoint--writing nil)
           (after-save-hook (default-value 'after-save-hook))
           (kill-emacs-hook (default-value 'kill-emacs-hook))
           (romacs-checkpoint--inhibit-recovery nil) (romacs-checkpoint-last-report nil)
@@ -961,6 +961,7 @@ kept: (CLAIM . IMAGE)."
       (cl-letf (((symbol-function 'minibuffer-depth) (lambda () 1))) (romacs-checkpoint--on-idle))
       (should-not (rct--directory-files))
       (romacs-checkpoint--on-idle)
+      (should (romacs-checkpoint--collect t))
       (should (= (length (rct--directory-files)) 1)))))
 
 (ert-deftest romacs-checkpoint-tests-a-planned-restart-is-told-from-a-crash ()

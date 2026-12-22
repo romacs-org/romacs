@@ -18,7 +18,7 @@
 (require 'warm-restart-kept-out)
 (require 'warm-restart-gnosis)
 
-(declare-function romacs--session-image-write "session_image.rs" (file form buffers))
+(declare-function romacs--session-image-write "session_image.rs" (file form buffers &optional background))
 
 (defvar uniquify-managed)
 (defvar warm-restart--deferred)
@@ -412,10 +412,12 @@ and the renames of the windows that showed those buffers, as (RECORDS
                   records)
           renames)))
 
-(defun warm-restart--write-records (file entries capture assemble)
-  "Write ENTRIES to FILE and return the image form.
+(defun warm-restart--write-records (file entries capture assemble &optional background)
+  "Write ENTRIES to FILE and return the image form and the image's size.
 CAPTURE takes a plan entry and the blob list.  ASSEMBLE takes the
-resulting records and window renames.  Both session images and idle
+resulting records and window renames.  With BACKGROUND, return a ticket
+in place of the size, the image still on its way to the disk
+\(`romacs--session-image-settle').  Both session images and idle
 checkpoints discard temporary copies even when a write fails."
   (let ((blobs (cons 0 nil))
         (warm-restart--staging (list nil)))
@@ -423,8 +425,8 @@ checkpoints discard temporary copies even when a write fails."
         (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
                (named (warm-restart--name-companions records))
                (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
-          (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs)))
-          form)
+          (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs))
+                                                  background)))
       (mapc #'kill-buffer (car warm-restart--staging)))))
 
 (provide 'warm-restart-capture)

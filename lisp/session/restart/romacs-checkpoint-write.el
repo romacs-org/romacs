@@ -15,6 +15,11 @@
 ;; carried by a planned restart.  An end nobody confirmed (a signal, a
 ;; logout) writes it afresh and keeps it, as GNU auto-saves then.
 ;;
+;; The idle session does not wait for the disk: its checkpoint counts as
+;; written only once it is there (`romacs-checkpoint--collect').  Whoever
+;; relies on one (a recovery about to delete another, the session's end)
+;; waits for it.
+;;
 ;; What warm restart leaves out never reaches a checkpoint: decrypted and
 ;; memory-only text (warm-restart-kept-out.el), buffers a
 ;; `warm-restart-blocker-functions' entry blocks (an unsaved
@@ -36,7 +41,8 @@
 (declare-function warm-restart--classify "warm-restart-capture" ())
 (declare-function warm-restart--buffer-id "warm-restart-image" ())
 (declare-function warm-restart--record-or-companion "warm-restart-capture" (entry blobs))
-(declare-function warm-restart--write-records "warm-restart-capture" (file entries capture assemble))
+(declare-function warm-restart--write-records "warm-restart-capture" (file entries capture assemble &optional background))
+(declare-function romacs--session-image-settle "session_image.rs" (ticket &optional how))
 (defvar warm-restart-exclude-reason)
 (defvar warm-restart-blocker-functions)
 (defvar warm-restart--schema)
@@ -85,6 +91,10 @@ or a session adopting its image, starts afresh (`romacs-checkpoint--own').")
 
 (defvar romacs-checkpoint--last-ids nil
   "The ids of the buffers the last checkpoint holds, as written.")
+
+(defvar romacs-checkpoint--writing nil
+  "The checkpoint on its way to the disk, as (TICKET FILE SIGNATURE IDS), or nil.
+The three above say what is on the disk, never this.")
 
 (defvar romacs-checkpoint--timer nil "The idle timer writing checkpoints.")
 
@@ -182,7 +192,8 @@ writing or deleting it, and takes a token of its own."
                                        (format "t%sr%d" (format-time-string "%s") (random 1000000)))
           romacs-checkpoint--file nil
           romacs-checkpoint--last-signature nil
-          romacs-checkpoint--last-ids nil)))
+          romacs-checkpoint--last-ids nil
+          romacs-checkpoint--writing nil)))
 
 (defun romacs-checkpoint--meta ()
   "The `:checkpoint' plist naming this process."
@@ -346,33 +357,58 @@ the process META describes: no window, no global, no part."
         :lost (append lost (cl-loop for r in records when (plist-member r :lost)
                                     collect (list :buffer (plist-get r :lost) :reason (plist-get r :reason))))))
 
-(defun romacs-checkpoint--write-image (file scan)
-  "Write SCAN's buffers to FILE, whole or not at all; the ids of the
-buffers it holds."
-  (let ((form (warm-restart--write-records
-               file (plist-get scan :entries) #'romacs-checkpoint--record
-               (lambda (records _renames)
-                 (romacs-checkpoint--form records (plist-get scan :lost) (romacs-checkpoint--meta))))))
-    (mapcar (lambda (record) (plist-get record :id)) (plist-get form :buffers))))
+(defun romacs-checkpoint--write-image (file scan &optional background)
+  "Write SCAN's buffers to FILE, whole or not at all: the ids of the
+buffers it holds, and with BACKGROUND the write's ticket
+\(`warm-restart--write-records')."
+  (pcase-let ((`(,form . ,ticket)
+               (warm-restart--write-records
+                file (plist-get scan :entries) #'romacs-checkpoint--record
+                (lambda (records _renames)
+                  (romacs-checkpoint--form records (plist-get scan :lost) (romacs-checkpoint--meta)))
+                background)))
+    (cons (mapcar (lambda (record) (plist-get record :id)) (plist-get form :buffers)) ticket)))
+
+(defun romacs-checkpoint--wrote (file signature ids)
+  "Note that FILE, on the disk, holds the buffers IDS as SIGNATURE says."
+  (setq romacs-checkpoint--file file romacs-checkpoint--last-signature signature
+        romacs-checkpoint--last-ids ids))
+
+(defun romacs-checkpoint--collect (&optional wait)
+  "Note the checkpoint on its way once it is on the disk, with WAIT waiting
+for it.  Non-nil when none is on its way any more.  Signal an error when
+it could not be written: the one before it stays this session's."
+  (or (null romacs-checkpoint--writing)
+      (pcase-let ((`(,ticket . ,checkpoint) romacs-checkpoint--writing))
+        (when (condition-case err (romacs--session-image-settle ticket (and wait 'wait))
+                (error (setq romacs-checkpoint--writing nil) (signal (car err) (cdr err))))
+          (setq romacs-checkpoint--writing nil)
+          (apply #'romacs-checkpoint--wrote checkpoint)
+          t))))
 
 (defun romacs-checkpoint--clear ()
-  "Delete this session's checkpoint, if it has one."
+  "Delete this session's checkpoint, if it has one, also one on its way."
   (romacs-checkpoint--own)
-  (when romacs-checkpoint--file
-    (ignore-error file-missing (delete-file romacs-checkpoint--file))
-    (setq romacs-checkpoint--file nil))
-  (setq romacs-checkpoint--last-signature nil romacs-checkpoint--last-ids nil))
+  (pcase-let ((`(,ticket ,file . ,_) romacs-checkpoint--writing))
+    (when ticket (romacs--session-image-settle ticket 'cancel))
+    (dolist (file (delete-dups (delq nil (list romacs-checkpoint--file file))))
+      (ignore-error file-missing (delete-file file))))
+  (setq romacs-checkpoint--writing nil)
+  (romacs-checkpoint--wrote nil nil nil))
 
 ;;;###autoload
-(defun romacs-checkpoint-now ()
+(defun romacs-checkpoint-now (&optional background)
   "Checkpoint the buffers holding unsaved text now, unless nothing changed.
 Write this session's checkpoint when an unsaved buffer's text changed
 since the last one, delete it when none is left, and do nothing
 otherwise.  Return (:status written, cleared or skipped :file FILE
 :buffers COUNT :ids IDS), IDS those of the buffers the checkpoint on
-disk holds."
+disk holds.  From Lisp, with BACKGROUND, do not wait for the disk: the
+status is then `writing'."
   (interactive)
   (romacs-checkpoint--own)
+  ;; One that failed is no loss: this one is written in its place.
+  (ignore-error file-error (romacs-checkpoint--collect t))
   (let* ((scan (romacs-checkpoint--scan))
          (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))
          (action (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
@@ -381,33 +417,55 @@ disk holds."
     (pcase action
       ('clear (romacs-checkpoint--clear) (list :status 'cleared :file nil :buffers 0 :ids nil))
       ('skip (list :status 'skipped :file romacs-checkpoint--file :buffers count :ids romacs-checkpoint--last-ids))
-      (_ (let* ((file (romacs-checkpoint--own-file)) (ids (romacs-checkpoint--write-image file scan)))
-           (setq romacs-checkpoint--file file romacs-checkpoint--last-signature signature
-                 romacs-checkpoint--last-ids ids)
-           (list :status 'written :file file :buffers count :ids ids))))))
+      (_ (pcase-let* ((file (romacs-checkpoint--own-file))
+                      (`(,ids . ,ticket) (romacs-checkpoint--write-image file scan background)))
+           (if background
+               (setq romacs-checkpoint--writing (list ticket file signature ids))
+             (romacs-checkpoint--wrote file signature ids))
+           (list :status (if background 'writing 'written) :file file :buffers count :ids ids))))))
+
+(defun romacs-checkpoint--step (write)
+  "Collect the checkpoint on its way; when none is and WRITE is non-nil,
+start the next.  Look again in a second while one is.  A failure is said
+once, and the next idle time tries again."
+  (with-demoted-errors "Checkpoint not written: %S"
+    (when (and (romacs-checkpoint--collect) write) (romacs-checkpoint-now t)))
+  (when romacs-checkpoint--writing
+    (cancel-function-timers #'romacs-checkpoint--follow)
+    (run-with-timer 1 nil #'romacs-checkpoint--follow)))
+
+(defun romacs-checkpoint--busy-p ()
+  "Non-nil when a key, a prompt or a recursive edit waits."
+  (or (input-pending-p) (> (minibuffer-depth) 0) (> (recursion-depth) 0)))
 
 (defun romacs-checkpoint--on-idle ()
-  "Checkpoint from the idle timer, unless a key, a prompt or a recursive
-edit waits."
-  (unless (or noninteractive (input-pending-p) (> (minibuffer-depth) 0) (> (recursion-depth) 0))
-    (with-demoted-errors "Checkpoint not written: %S" (romacs-checkpoint-now))))
+  "Checkpoint from the idle timer, in the background."
+  (unless noninteractive (romacs-checkpoint--step (not (romacs-checkpoint--busy-p)))))
+
+(defun romacs-checkpoint--follow ()
+  "Look what became of the checkpoint on its way.  Text typed since, when
+the session is idle again, may have found it still there."
+  (romacs-checkpoint--step (and (not (romacs-checkpoint--busy-p)) (current-idle-time)
+                                (>= (float-time (current-idle-time)) romacs-checkpoint-idle-delay))))
 
 (defun romacs-checkpoint--at-exit ()
   "On `kill-emacs-hook': delete this session's checkpoint when its text is
 saved, let go or carried (`romacs-checkpoint--exit-action'); else write
-it afresh and keep it for the next session to recover."
+it afresh and keep it for the next session to recover: no C-g cuts that
+short."
   (romacs-checkpoint--own)
-  (with-demoted-errors "Checkpoint at exit: %S"
-    (pcase (romacs-checkpoint--exit-action (plist-get (romacs-checkpoint--scan) :entries)
-                                           romacs-checkpoint--exit-confirmed
-                                           (bound-and-true-p romacs-keeper-restarting))
-      ('clear (romacs-checkpoint--clear))
-      (_ (romacs-checkpoint-now)))))
+  (let ((inhibit-quit t))
+    (with-demoted-errors "Checkpoint at exit: %S"
+      (pcase (romacs-checkpoint--exit-action (plist-get (romacs-checkpoint--scan) :entries)
+                                             romacs-checkpoint--exit-confirmed
+                                             (bound-and-true-p romacs-keeper-restarting))
+        ('clear (romacs-checkpoint--clear))
+        (_ (romacs-checkpoint-now))))))
 
 (defun romacs-checkpoint--after-save ()
   "Delete this session's checkpoint once a save leaves no unsaved buffer."
   (romacs-checkpoint--own)
-  (when (and romacs-checkpoint--file
+  (when (and (or romacs-checkpoint--file romacs-checkpoint--writing)
              (null (plist-get (romacs-checkpoint--scan) :entries)))
     (romacs-checkpoint--clear)))
 

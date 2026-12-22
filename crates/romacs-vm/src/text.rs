@@ -231,9 +231,16 @@ pub(crate) fn store_chunk_before(text: &romacs_store::Text, end: usize) -> (&[u8
 pub(crate) struct FrozenText(romacs_store::Text);
 
 impl FrozenText {
+    pub(crate) fn of(text: &romacs_store::Text) -> Self { Self(text.clone()) }
     /// Underlying store text.
     pub(crate) fn store_text(&self) -> &romacs_store::Text {
         &self.0
+    }
+    pub(crate) fn multibyte(&self) -> bool { self.0.is_multibyte() }
+    /// The whole text in GNU's internal form, a unibyte one's as it is.
+    pub(crate) fn internal_bytes(&self) -> Vec<u8> {
+        let all = 0..self.0.len_bytes();
+        if self.multibyte() { self.0.internal(all) } else { self.0.bytes(all).into_owned() }
     }
 }
 

@@ -64,7 +64,7 @@ impl Vm {
     /// # Errors
     /// Names the first VM field still in use, including process state and caches.
     pub fn world_quiescent(&self) -> Result<(), String> {
-        let checks: [(&str, bool); 40] = [
+        let checks: [(&str, bool); 41] = [
             ("stack", self.mutator.stack.is_empty()),
             ("site_leaf", self.mutator_rest.site_leaf == (0, 0)),
             ("images", self.images.is_empty()),
@@ -101,7 +101,9 @@ impl Vm {
             ("pane_headers", self.pane_headers.is_empty()),
             ("idle_since", self.ui.idle_since.is_none()),
             ("profiler", self.profiler.is_idle()),
-            // A thread of this process: the running parse of a visit.
+            // Threads of this process sharing a store's reference counts: a
+            // session image on its way to the disk, the parse of a visit.
+            ("session_writer", crate::session_writer::SESSION.idle()),
             ("treesit_early", crate::treesit::early_idle() && !self.objects.iter().any(|o| matches!(o, crate::data::Object::Buffer(b) if b.treesit.early.is_some()))),
             // The collector's reentry state: no engine running or suspended,
             // no frame holding Values out of its sight.

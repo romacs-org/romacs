@@ -1,7 +1,7 @@
 //! A session image's container (lisp/session/restart/warm-restart.el): a printed Lisp form
 //! and a table of text blobs, each the raw internal bytes of one buffer's
 //! whole text. Lisp prints and reads the form; only the text, which is the
-//! bulk, crosses here, as memory copies, never through a coding system.
+//! bulk, crosses here, as snapshots, never through a coding system.
 //! Not in GNU (ledger/divergences VM2-SESSION-IMAGE).
 //!
 //! The file is `ROMACS-SESSION 1`, one header line per part (`FORM` first,
@@ -9,16 +9,15 @@
 //! SHA-1 of its bytes), an empty line, then the parts' bytes in that
 //! order. It is written to a temporary name in its directory (mode 0600,
 //! as it holds buffer text), synced, renamed over FILE and the directory
-//! synced, so a reader sees a whole image or none; a reader refuses an
+//! synced, on a thread of its own (`session_writer.rs`), so a reader sees a
+//! whole image or none; a reader refuses an
 //! image any part of which differs from its digest, before any of it is
 //! used.
 use super::{Fault, Leaf, Value};
 use crate::prim::leaf::io_text;
 use crate::host;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
-
-const MAGIC: &[u8] = b"ROMACS-SESSION 1\n";
+use crate::session_writer::{Failure, Image, MAGIC, SESSION};
+use std::io::{BufRead, BufReader, Read};
 
 /// Validated text ready to move into a Lisp string. Multibyte parts
 /// carry the character count and UTF-8 validity from validation.
@@ -41,49 +40,36 @@ fn file_fault(cx: &mut Leaf<'_>, operation: &str, file: Value, message: &str) ->
     super::file_error::file_condition(cx, "file-error", Some(operation), &[file], message)
 }
 
-fn sha1(bytes: &[u8]) -> String {
-    use sha1::Digest;
-    crate::digest::hex(&sha1::Sha1::digest(bytes))
-}
+/// How long a wait goes without looking whether a key quits it.
+const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
-fn header(parts: &[(&str, usize, bool, String)]) -> Vec<u8> {
-    let mut out = MAGIC.to_vec();
-    for (kind, len, multibyte, digest) in parts {
-        out.extend_from_slice(format!("{kind} {len} {} {digest}\n", u8::from(*multibyte)).as_bytes());
-    }
-    out.push(b'\n');
-    out
-}
-
-/// Write HEAD, the form's bytes and each buffer's text to a temporary file
-/// beside PATH, sync it, and rename it over PATH.
-fn publish(cx: &Leaf<'_>, path: &Path, head: &[u8], form: &[u8], buffers: &[Value]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let (temporary, mut file) = host::temp_file(&parent.join(".session-XXXXXX"))?;
-    let written = (|| {
-        // HOST(escape): writes and syncs the session image file
-        file.write_all(head)?;
-        // HOST(escape): writes and syncs the session image file
-        file.write_all(form)?;
-        for &buffer in buffers {
-            // HOST(escape): writes and syncs the session image file
-            cx.with_buffer_text(buffer, |bytes, _| file.write_all(bytes))
-                .map_err(|_| std::io::Error::other("buffer killed while writing"))??;
+/// What became of image TICKET, its size: waited for with WAIT, else none
+/// while it is on its way. A quit leaves it on its way.
+fn outcome(cx: &mut Leaf<'_>, ticket: u64, wait: bool) -> Result<Option<Value>, Fault> {
+    let ended = cx.quittable(|cx| loop {
+        let ended = SESSION.take(ticket).map_err(|_| Fault::Error("No such session image on its way".into()))?;
+        if ended.is_some() || !wait { return Ok(ended); }
+        cx.native_poll()?;
+        // HOST(block): waits for this process's own writer, a poll at a time
+        host::blocking("session-image", "block", || SESSION.wait(ticket, POLL));
+    })?;
+    match ended {
+        None => Ok(None),
+        Some(Ok(size)) => Value::fixnum(size).map(Some).ok_or_else(|| Fault::Error("session image size exceeds fixnum range".into())),
+        Some(Err(Failure { file, error })) => {
+            let file = cx.file_name_value(std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()));
+            Err(file_fault(cx, "Writing session image", file, &io_text(&error)))
         }
-        // HOST(escape): writes and syncs the session image file
-        file.sync_all()?;
-        host::rename(&temporary, path)?;
-        host::sync_dir(parent)
-    })();
-    if written.is_err() { let _ = host::remove_file(&temporary); }
-    written
+    }
 }
 
 // Write the session image FILE: FORM, a string (the printed plist), and
-// the whole text of each buffer of BUFFERS, a list, narrowing aside.
-// Return the file's size in bytes.
+// the whole text of each buffer of BUFFERS, a list, narrowing aside, as
+// they are now. Return the file's size in bytes once it is on the disk.
+// With BACKGROUND, return at once a ticket for `romacs--session-image-settle'.
+// Images reach the disk in the order they were written, whichever way.
 defsubr! { name = "romacs--session-image-write", gnu = "romacs:session-image", effect = Global,
-fn session_image_write(cx, file: Value, form: Value, buffers: Value) {
+fn session_image_write(cx, file: Value, form: Value, buffers: Value; optional background: Value) {
     let path = cx.file_name_path(file)?;
     // Validate FORM first. Borrow its bytes only after the list walk,
     // which can poll quit and needs exclusive access to the leaf.
@@ -92,18 +78,38 @@ fn session_image_write(cx, file: Value, form: Value, buffers: Value) {
         Fault::Wrong("listp", _) => Fault::Wrong("listp", buffers),
         other => other,
     })?;
-    let form_view = cx.string_ref(form).ok_or_else(|| Fault::Wrong("stringp", form))?;
-    let mut parts = vec![("FORM", form_view.bytes().len(), form_view.multibyte, sha1(form_view.bytes()))];
-    for &buffer in &list {
+    let mut texts = Vec::with_capacity(list.len());
+    for buffer in list {
         if !cx.lifecycle_live_p(buffer) { return Err(Fault::Wrong("buffer-live-p", buffer)); }
-        let (len, multibyte, digest) = cx.with_buffer_text(buffer, |bytes, multibyte| (bytes.len(), multibyte, sha1(bytes)))?;
-        parts.push(("BLOB", len, multibyte, digest));
+        texts.push(cx.frozen_buffer_text(buffer)?);
     }
-    let head = header(&parts);
-    publish(cx, &path, &head, form_view.bytes(), &list)
-        .map_err(|e| file_fault(cx, "Writing session image", file, &io_text(&e)))?;
-    let size = parts.iter().try_fold(head.len(), |sum, (_, len, _, _)| sum.checked_add(*len));
-    size.and_then(Value::fixnum).ok_or_else(|| Fault::Error("session image size exceeds fixnum range".into()))
+    let view = cx.string_ref(form).ok_or_else(|| Fault::Wrong("stringp", form))?;
+    let image = Image { file: path, form: view.bytes().to_vec(), form_multibyte: view.multibyte, texts };
+    let ticket = SESSION.start(image).map_err(|e| file_fault(cx, "Writing session image", file, &io_text(&e)))?;
+    if background != Value::NIL {
+        return Value::fixnum(ticket).ok_or_else(|| Fault::Error("session image tickets exhausted".into()));
+    }
+    match outcome(cx, ticket, true) {
+        Ok(size) => Ok(size.unwrap_or(Value::NIL)),
+        // A quit: the caller's image is not wanted any more.
+        Err(fault) => { SESSION.cancel(ticket); Err(fault) }
+    }
+}}
+
+// Say what became of TICKET, an image written in the background: nil while
+// it is on its way, unless HOW is `wait'; its size once it is on the disk;
+// an error when it could not be written, the file it would have replaced
+// left as it was. Each is told once. With HOW `cancel', return nil: from
+// then on the image replaces no file, though it may have before.
+defsubr! { name = "romacs--session-image-settle", gnu = "romacs:session-image", effect = Global,
+fn session_image_settle(cx, ticket: Value; optional how: Value) {
+    let id = ticket.integer_value().and_then(|id| u64::try_from(id).ok()).ok_or_else(|| Fault::Wrong("natnump", ticket))?;
+    if how == cx.intern("cancel") {
+        SESSION.cancel(id);
+        return Ok(Value::NIL);
+    }
+    let wait = how == cx.intern("wait");
+    Ok(outcome(cx, id, wait)?.unwrap_or(Value::NIL))
 }}
 
 /// A header line with a 20-digit length needs at most 69 bytes.
@@ -252,6 +258,7 @@ fn session_image_read(cx, file: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_writer::{header, sha1};
 
     fn image(parts: &[(&str, &[u8], bool)]) -> Vec<u8> {
         let mut out = header(&parts.iter().map(|(k, b, m)| (*k, b.len(), *m, sha1(b))).collect::<Vec<_>>());

@@ -514,6 +514,7 @@ Return how many were deleted."
 said in the echo area when called interactively."
   (interactive)
   (romacs-checkpoint--own)
+  (ignore-error file-error (romacs-checkpoint--collect))
   (let ((status (list :mode romacs-checkpoint-mode :file romacs-checkpoint--file
                       :stale (length (romacs-checkpoint-stale)))))
     (when (called-interactively-p 'any)
