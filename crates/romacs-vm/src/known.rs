@@ -578,7 +578,6 @@ known! {
     AnimateElements = "romacs-animate--elements",
     FontifyAfterFrame = "romacs-fontify-after-frame",
     FontificationFunctions = "fontification-functions",
-    SelfInsertCommand = "self-insert-command",
     // Startup-captured core slots (previously ad-hoc `*_slot` fields on `Vm`).
     CurrentBuffer = "#:vm2-current-buffer",
     ChangeHold = crate::change_hold::HOLD,
