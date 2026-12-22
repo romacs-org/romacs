@@ -5,15 +5,14 @@
 //! image runs none of the session's sentinels or exit hooks, and an image
 //! is due again only once a feature is loaded.
 //!
-//! On Linux the image is a file; on Darwin a private memory file. Either
-//! way the child is handed it as a worker is: queued first on its socket,
+//! The child is handed the image as a worker is: queued first on its socket,
 //! its standard input here (`isolate_hand_live_image`), and taken from it
 //! without a wait (`isolate_take_live_image`).
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use romacs_vm::Vm;
 use romacs_vm::world::arena::{self, Arena};
-use romacs_vm::world::save::{Published, Stepped, Written};
+use romacs_vm::world::save::{Stepped, Written};
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,9 +38,14 @@ fn eval(vm: &mut Vm, source: &str) -> String {
 fn counts(vm: &Vm) -> Vec<(String, u64)> {
     let census = romacs_vm::world::image::census(vm, &());
     let scalar = |name: &str| !name.contains([':', '<', '[', '(']);
+    // The session's own, never copied: a frozen region's encoded bytes, and
+    // the entry left until a collection by the handle that carried a literal
+    // from the reader to its evaluation. No live handle may be missed here.
+    let own = |name: &str| name.ends_with("frozen::regions::Backing") || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
+    assert!(!census["kinds"].as_array().unwrap().iter().any(|kind| kind["type"].as_str().unwrap().ends_with("handle::Rooted")), "no handle is live");
     let mut counts: Vec<_> = census["kinds"].as_array().unwrap().iter()
         .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap()))
-        .filter(|(name, _)| !scalar(name)).collect();
+        .filter(|(name, _)| !scalar(name) && !own(name)).collect();
     counts.sort();
     counts
 }
@@ -73,15 +77,41 @@ fn session(marks: &Path) -> Vm {
                    (put-text-property 1 5 'face (list 'bold 'live))
                    (setq live-str-key (make-symbol \"live-str-k\")
                          live-str (propertize \"prop-str\" 'face (cons 'str 'live) live-str-key '(7 8))) t)");
+    let frozen = "(let ((s (make-symbol \"live-frozen-s\"))) (freeze (list (propertize \"frozen\" 'face '(bold live)) s s [1 2.5] #s(hash-table data (k v)) (make-string 5000 ?z))))";
+    eval(&mut vm, &format!("(progn (setq live-frozen (list {frozen}) live-frozen-keys (make-hash-table :test 'eq))
+                                   (puthash (nth 3 (car live-frozen)) 'found live-frozen-keys) (set (nth 1 (car live-frozen)) 'valued) t)"));
     vm.collect_garbage_until_key();
     eval(&mut vm, "(dotimes (i 500) (setq live-garbage (list i)))");
+    // A reply taken since the last collection, as most a session holds are.
+    eval(&mut vm, &format!("(progn (setq live-frozen-young (list {frozen})) (set (nth 1 (car live-frozen-young)) 'valued) nil)"));
     vm
 }
 
-/// Ask VM for a live image in DIR, and begin its pass, as the GUI's quiet
+/// The frozen values `session` keeps for good, one its last collection saw
+/// and one attached since, are the worker's too: the same values, as frozen
+/// and as shared, whatever it collects. Each is named by a cons of the image
+/// alone, which no collection there reads.
+fn frozen_values_last(vm: &mut Vm) {
+    const READ: &str = "(mapcar (lambda (f) (list (frozen-p f) (car f) (get-text-property 0 'face (car f)) (eq (nth 1 f) (nth 2 f))
+                                                  (symbol-value (nth 1 f)) (intern-soft (symbol-name (nth 1 f))) (nth 3 f)
+                                                  (gethash 'k (nth 4 f)) (length (nth 5 f)) (gethash (nth 3 f) live-frozen-keys)
+                                                  (condition-case e (setcar f 1) (error (car (cdr e)))) (length (thaw f))))
+                                (list (car live-frozen) (car live-frozen-young)))";
+    let whole = |found: &str| format!("(t \"frozen\" (bold live) t valued nil [1 2.5] v 5000 {found} \"Attempt to modify read-only object\" 6)");
+    let whole = format!("({} {})", whole("found"), whole("nil"));
+    assert_eq!(eval(vm, READ), whole, "as adopted");
+    eval(vm, "(dotimes (i 200000) (make-symbol (number-to-string i)))");
+    assert_eq!(eval(vm, READ), whole, "after minor collections");
+    eval(vm, "(progn (garbage-collect) (dotimes (i 1000) (freeze (list (make-symbol \"young\") i))) (garbage-collect))");
+    assert_eq!(eval(vm, READ), whole, "after full collections");
+    eval(vm, "(garbage-collect)");
+    assert_eq!(eval(vm, "(length (romacs--frozen-regions))"), "2", "a region of the worker's own goes");
+}
+
+/// Ask VM for a live image, and begin its pass, as the GUI's quiet
 /// moment does.
-fn ask(vm: &mut Vm, dir: &Path) {
-    eval(vm, &format!("(romacs--live-image-start {:?} {:?})", dir.to_str().unwrap(), hex(&WORLD)));
+fn ask(vm: &mut Vm) {
+    eval(vm, &format!("(romacs--live-image-start {:?})", hex(&WORLD)));
     // The last pass's arena may still be being emptied: begin once it is.
     let start = Instant::now();
     loop {
@@ -90,7 +120,7 @@ fn ask(vm: &mut Vm, dir: &Path) {
         }
         assert!(start.elapsed() < Duration::from_secs(10), "no pass began: {}", eval(vm, "(romacs--live-image-state)"));
         std::thread::sleep(Duration::from_millis(5));
-        eval(vm, &format!("(romacs--live-image-start {:?} {:?})", dir.to_str().unwrap(), hex(&WORLD)));
+        eval(vm, &format!("(romacs--live-image-start {:?})", hex(&WORLD)));
     }
 }
 
@@ -118,11 +148,7 @@ fn pass(vm: &mut Vm, budget: Duration) -> (usize, Written) {
 fn child(role: &str, written: &Written, tz: Option<&str>) -> std::process::Output {
     use std::os::fd::AsFd;
     let (ours, theirs) = romacs_vm::host::socketpair().unwrap();
-    let file = match &written.image {
-        Published::File(path) => std::fs::File::open(path).unwrap(),
-        Published::Private(file) => file.try_clone().unwrap(),
-    };
-    romacs_vm::isolate_hand_live_image(ours.as_fd(), written.generation, file.as_fd()).unwrap();
+    romacs_vm::isolate_hand_live_image(ours.as_fd(), written.generation, written.image.as_fd()).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     let image = json!({"generation": written.generation});
     command.args(["--exact", NAME, "--nocapture", "--test-threads=1"]).env(ROLE, role).env("ROMACS_LIVE_IMAGE", image.to_string())
@@ -135,13 +161,10 @@ fn child(role: &str, written: &Written, tz: Option<&str>) -> std::process::Outpu
     output
 }
 
-/// Whether the session still holds the image WRITTEN: its file is there,
-/// or someone but this test holds its private descriptor.
+/// Whether the session still holds the image WRITTEN: someone but this test
+/// holds its descriptor.
 fn held(written: &Written) -> bool {
-    match &written.image {
-        Published::File(path) => path.exists(),
-        Published::Private(file) => std::sync::Arc::strong_count(file) > 1,
-    }
+    std::sync::Arc::strong_count(&written.image) > 1
 }
 
 /// The worker's side of IMAGE: taken from the socket on standard input as
@@ -184,6 +207,7 @@ fn adopt(image: &Json) {
           (setcar (aref (syntax-table) ?x) 5)
           (list (car (aref (syntax-table) ?x)) (- (romacs--syntax-cons-writes) before))))");
     assert_eq!(changed, "(5 1)", "the worker observes a write to an inherited syntax descriptor");
+    frozen_values_last(&mut vm);
     // And it runs: what it makes now is its own.
     let fresh = eval(&mut vm, "(progn (setq live-new (make-list 3 'y)) (garbage-collect) (list live-new (funcall 'live-function)))");
     println!("LIVE-IMAGE {}", json!({"counts": counts, "held": held, "fresh": fresh, "ended": ended}));
@@ -214,8 +238,8 @@ fn act_in_role() -> bool {
     true
 }
 
-fn scratch() -> PathBuf {
-    let scratch = std::env::temp_dir().join(format!("romacs-live-image-{}", std::process::id()));
+fn scratch(name: &str) -> PathBuf {
+    let scratch = std::env::temp_dir().join(format!("romacs-live-image-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     scratch
@@ -226,10 +250,10 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     if act_in_role() {
         return;
     }
-    let dir = scratch();
+    let dir = scratch("session");
     let mut vm = session(&dir);
     assert_eq!(eval(&mut vm, "(progn (set-time-zone-rule 19800) (car (current-time-zone 0)))"), "19800");
-    ask(&mut vm, &dir);
+    ask(&mut vm);
     let before = counts(&vm);
     // A budget that ends each step at its first look at the clock: many steps.
     let (steps, image) = pass(&mut vm, Duration::ZERO);
@@ -249,7 +273,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     assert_eq!(eval(&mut vm, "(process-status live-sleeper)"), "run", "the session's process lives on");
     // Something runs between two steps: the pass is abandoned, and the VM
     // is as the run left it.
-    ask(&mut vm, &dir);
+    ask(&mut vm);
     assert_eq!(vm.live_image_step(Duration::ZERO), Stepped::Copying);
     eval(&mut vm, "(setq live-list (list 4))");
     let ran = counts(&vm);
@@ -259,10 +283,10 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     // Input abandons a pass at once, its arena emptied by a thread of its
     // own, which the next pass waits for. Meanwhile one save arena a
     // process: another VM's pass is refused while this one's holds it.
-    ask(&mut vm, &dir);
+    ask(&mut vm);
     assert_eq!(vm.live_image_step(Duration::ZERO), Stepped::Copying);
     let mut other = Vm::new();
-    eval(&mut other, &format!("(romacs--live-image-start {:?} {:?})", dir.to_str().unwrap(), hex(&WORLD)));
+    eval(&mut other, &format!("(romacs--live-image-start {:?})", hex(&WORLD)));
     assert!(!other.live_image_begin(Vm::live_image_clock()), "a second pass in one process is refused");
     assert!(eval(&mut other, "(plist-get (romacs--live-image-state) :why)").contains("another pass holds the save arena"));
     drop(other);
@@ -275,7 +299,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     // profiler (`at_rest`) and must resync `Vm::call_flags` before entering
     // a closure.
     eval(&mut vm, "(profiler-memory-start)");
-    ask(&mut vm, &dir);
+    ask(&mut vm);
     let (_, next) = pass(&mut vm, Duration::from_millis(1));
     eval(&mut vm, "(profiler-memory-stop)");
     assert!(next.generation > image.generation);
@@ -288,19 +312,23 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
         .find_map(|l| l.split_once("LIVE-IMAGE-PROFILED ").map(|(_, out)| out))
         .unwrap_or_else(|| panic!("no profiled outcome: {profiled_text}{}", String::from_utf8_lossy(&profiled.stderr)));
     assert_eq!(profiled_out, "(nil 42 42)");
-    ask(&mut vm, &dir);
+    ask(&mut vm);
     let (_, third) = pass(&mut vm, Duration::from_millis(1));
-    assert!(!held(&image) && held(&next), "two images are kept: {third:?}");
-    // Darwin's are private memory: nothing of the session's is written to
-    // the images directory.
-    if cfg!(target_os = "macos") {
-        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with("live-")));
+    // The image replaced is closed by a thread of its own.
+    let start = Instant::now();
+    while held(&image) {
+        assert!(start.elapsed() < Duration::from_secs(30), "two images are kept: {third:?}");
+        std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(held(&next), "two images are kept: {third:?}");
     eval(&mut vm, "(delete-process live-sleeper)");
     drop(vm);
-    // One save arena a process: the next VM's passes after this one's.
-    due(&dir);
-    first_used_after_passes(&dir);
+    // One save arena a process: the next VMs' passes after this one's.
+    due();
+    first_used_after_passes();
+    crowded();
+    #[cfg(target_os = "linux")]
+    after_a_zygote(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -308,11 +336,11 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
 /// are first used after two passes: a copy leaves nothing of theirs in the
 /// save arena, which the second pass fills again and its end empties. (A
 /// lock's native state, made at its first taking on Darwin, would be there.)
-fn first_used_after_passes(dir: &Path) {
+fn first_used_after_passes() {
     let mut vm = Vm::new();
     eval(&mut vm, "(progn (setq live-db (sqlite-open) live-set (sqlite-select (sqlite-open) \"select 7\" nil 'set)) t)");
     for _ in 0..2 {
-        ask(&mut vm, dir);
+        ask(&mut vm);
         pass(&mut vm, Duration::from_millis(1));
     }
     assert_eq!(eval(&mut vm, "(list (sqlite-select live-db \"select 6\") (sqlite-next live-set) (sqlite-close live-db))"), "(((6)) (7) t)");
@@ -321,13 +349,13 @@ fn first_used_after_passes(dir: &Path) {
 /// An image is due once the session has been idle for its delay, restored
 /// from a world, with a feature loaded since its last image; not again
 /// until another is. Native: nothing of it runs Lisp.
-fn due(dir: &Path) {
+fn due() {
     let mut vm = Vm::new();
     eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 0) (romacs--set-idle t) t)");
     assert_eq!(vm.live_image_due(), None, "not restored from a world");
     eval(&mut vm, "(progn (setq isolate-world '(\"store\" . \"key\")) (romacs--set-idle t) t)");
     assert_eq!(vm.live_image_due(), Some(Duration::ZERO), "the first is due");
-    ask(&mut vm, dir);
+    ask(&mut vm);
     pass(&mut vm, Duration::from_millis(1));
     eval(&mut vm, "(romacs--set-idle t)");
     assert_eq!(vm.live_image_due(), None, "an image written is not due again");
@@ -335,6 +363,67 @@ fn due(dir: &Path) {
     assert_eq!(vm.live_image_due(), Some(Duration::ZERO), "a feature loaded makes the next due");
     eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 30) (romacs--set-idle t) t)");
     assert!(vm.live_image_due().is_some_and(|left| left > Duration::from_secs(20)), "due once the delay has passed");
+}
+
+/// Three quarters of the 4,096 region ids are the most an image may bring,
+/// since its workers keep them for good. One more and the pass is refused:
+/// the last image, which fitted, is still the last, and none is due again
+/// until a collection. One fewer and the next is made.
+fn crowded() {
+    const MOST: usize = 3072;
+    let mut vm = Vm::new();
+    vm.eval_source("(setq gc-cons-threshold 1000000000 romacs-live-image-idle-delay 0 isolate-world '(\"store\" . \"key\") live-many nil)").unwrap();
+    let hold = |vm: &mut Vm, n: usize| eval(vm, &format!("(progn (dotimes (_ {n}) (setq live-many (cons (freeze (list 1)) live-many))) (length (romacs--frozen-regions)))"));
+    let due = |vm: &mut Vm| { eval(vm, "(progn (provide (make-symbol \"new\")) (romacs--set-idle t) t)"); vm.live_image_due() };
+    assert_eq!(hold(&mut vm, MOST), MOST.to_string());
+    ask(&mut vm);
+    let fitted = pass(&mut vm, Duration::from_millis(1)).1.generation;
+    assert_eq!(hold(&mut vm, 1), (MOST + 1).to_string());
+    vm.collect_garbage();
+    for _ in 0..2 {
+        assert_eq!(due(&mut vm), Some(Duration::ZERO), "tried once after a collection");
+        eval(&mut vm, &format!("(romacs--live-image-start {:?})", hex(&WORLD)));
+        assert!(!vm.live_image_begin(Vm::live_image_clock()), "one region too many");
+        let state = eval(&mut vm, "(romacs--live-image-state)");
+        assert!(state.contains("regions is not at rest"), "{state}");
+        assert_eq!(due(&mut vm), None, "refused, whatever loads, until a collection");
+        assert_eq!(vm.live_image_last().map(|last| last.generation), Some(fitted), "the image that fitted stays");
+        vm.collect_garbage();
+    }
+    eval(&mut vm, "(progn (setq live-many (cdr live-many)) nil)");
+    vm.collect_garbage();
+    ask(&mut vm);
+    assert!(pass(&mut vm, Duration::from_millis(1)).1.generation > fitted, "it fits again");
+}
+
+/// A VM whose zygote is ready, having loaded a file of DIR's to prepare.
+#[cfg(target_os = "linux")]
+fn session_with_zygote(dir: &Path) -> Vm {
+    let feature = dir.join("live-image-zygote.el");
+    std::fs::write(&feature, ";;; -*- lexical-binding: t -*-\n(provide 'live-image-zygote)\n").unwrap();
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let ready = eval(&mut vm, &format!("(progn (setq isolate-worker-program {:?} isolate-pool-size 2 isolate-zygotes t)
+        (push {:?} load-path)
+        (isolate-zygote '(live-image-zygote))
+        (let ((end (+ (float-time) 60)) (zygote (gethash '(live-image-zygote) romacs--isolate-zygotes)))
+          (while (and (eq (aref zygote 3) 'preparing) (< (float-time) end)) (romacs--isolate-pump 0.02))
+          (list (aref zygote 3) (and (member {:?} (aref zygote 6)) t))))",
+        env!("CARGO_BIN_EXE_romacs-vm-isolate"), dir.to_str().unwrap(), feature.to_str().unwrap()));
+    assert_eq!(ready, "(ready t)", "the zygote records the file it loaded");
+    vm
+}
+
+/// A session with a ready zygote, whose record keeps the worker's frozen
+/// reply for as long as it lives, still makes its next live image. Zygotes
+/// are Linux's.
+#[cfg(target_os = "linux")]
+fn after_a_zygote(dir: &Path) {
+    let mut vm = session_with_zygote(dir);
+    assert_ne!(eval(&mut vm, "(length (romacs--frozen-regions))"), "0", "the record keeps the reply");
+    ask(&mut vm);
+    pass(&mut vm, Duration::from_millis(1));
+    eval(&mut vm, "(isolate-kill-all)");
 }
 
 // Linux's: a resumed session is captured into sealed memfds.

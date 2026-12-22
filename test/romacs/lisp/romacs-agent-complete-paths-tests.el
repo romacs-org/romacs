@@ -113,6 +113,21 @@
       (funcall (car callbacks) "disposed")
       (should-not (romacs-agent-complete-state-paths state)))))
 
+(ert-deftest romacs-agent-complete-paths-drops-an-older-listing-uncopied ()
+  "Typing `/' while an older listing waits cancels it, which delivers what
+its worker sent already.  No key pays for a copy of rows nobody will see."
+  (let ((state (romacs-agent-complete-state-create)) callback
+        (reply (record 'isolate-future nil 0 'done
+                       (freeze (cons 'project (mapcar #'number-to-string (number-sequence 1 10000)))) nil nil nil)))
+    (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) reply))
+              ((symbol-function 'isolate-on-done) (lambda (future done) (setq callback done) future))
+              ((symbol-function 'isolate-future-cancel) (lambda (future) (funcall callback future))))
+      (romacs-agent-complete--files state "/tmp/" nil)
+      (let ((before (car (memory-use-counts))))
+        (should-not (romacs-agent-complete--files state "/elsewhere/" "src/"))
+        (should (< (- (car (memory-use-counts)) before) 1000)))
+      (should (romacs-agent-complete-pending-p state ?@)))))
+
 (ert-deftest romacs-agent-complete-paths-subdirectory ()
   (let* ((dir (file-name-as-directory (make-temp-file "agent-folder" t)))
          (default-directory dir))

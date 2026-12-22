@@ -471,8 +471,8 @@ fn boot(store: Option<PathBuf>, wait: bool) -> Result<Vm, String> {
         }
         Launch::Build => {
             // Room for this world among its family's (its lock file there
-            // makes it the current one), before the build begins; no other
-            // family's world goes.
+            // makes it the current one), before the build begins; of other
+            // families, only the unused worlds of a missing executable go.
             match world.prune_family() {
                 Ok(deleted) if deleted.is_empty() => {}
                 Ok(deleted) => romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "pruned", "worlds": deleted})),

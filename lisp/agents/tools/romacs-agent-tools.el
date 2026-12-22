@@ -351,7 +351,8 @@ wake file says `verdict' is told by the restart's supervisor instead
 (defun romacs-agent-tools--option-value (arguments)
   "The value ARGUMENTS give, Lisp syntax read and never evaluated."
   (let* ((text (gethash "value" arguments))
-         (parsed (condition-case failure (read-from-string text)
+         ;; The user's buffer is current: its shorthands are not the client's.
+         (parsed (condition-case failure (let ((read-symbol-shorthands nil)) (read-from-string text))
                    (error (user-error "Value does not read as Lisp: %s"
                                       (error-message-string failure)))))
          (rest (substring text (cdr parsed))))

@@ -266,7 +266,7 @@ struct Closure {
 
 // What a world image may hold of a VM (`world::safe`): every field, each
 // SnapshotSafe or, at rest, checked by `world_quiescent`: the hosts, the
-// children and jobs, the mapped code image, the tracking, the lowered code
+// children and jobs, the tracking, the lowered code
 // (function pointers), the suspended engines (pointers into it), the
 // compiled patterns (their SIMD searchers hold function pointers) and the
 // idle clock reading (process-relative). The restoring process remakes the
@@ -431,8 +431,8 @@ pub struct Vm {
     /// (`macro_record`).
     // GC_CLASS(Free)
     macro_record: macro_record::MacroRecord,
-    /// Frozen regions by id (`frozen.rs`); index 0 is unused.
-    #[snapshot(at_rest)]
+    /// Frozen regions by id (`frozen.rs`); index 0 is unused. A live image
+    /// carries them, less what is this process's (`Region::backing`).
     // A frozen region's symbols, read once it is marked. Written when it is
     // placed and when its hash tables are put in, both before it is returned
     // and before any heap Value names it, with no collection between

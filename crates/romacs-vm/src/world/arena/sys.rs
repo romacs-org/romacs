@@ -44,6 +44,42 @@ pub(super) fn builder_file() -> rustix::io::Result<OwnedFd> {
     memory_file(c"romacs-world")
 }
 
+/// A live image's memory file of LEN bytes, written once, then sealed
+/// (`seal`): only this user may open it again, and only to read.
+#[cfg(target_os = "linux")]
+pub(super) fn live_file(len: u64) -> std::io::Result<OwnedFd> {
+    // HOST(rustix::file, pure): in-process memory: an unlinked file no other process sees until it is handed one
+    let fd = rustix::fs::memfd_create(c"romacs-live-image", rustix::fs::MemfdFlags::CLOEXEC | rustix::fs::MemfdFlags::ALLOW_SEALING)?;
+    // HOST(rustix::file, pure): in-process memory: that file's own mode
+    rustix::fs::fchmod(&fd, rustix::fs::Mode::RUSR)?;
+    // HOST(rustix::file, pure): in-process memory: that file's own length
+    rustix::fs::ftruncate(&fd, len)?;
+    Ok(fd)
+}
+
+/// Its size is fixed (`romacs_record::fixed_file`); its bytes are not, so a
+/// worker copies them (`LIVE_COPIES`).
+#[cfg(target_os = "macos")]
+pub(super) fn live_file(len: u64) -> std::io::Result<OwnedFd> { romacs_record::fixed_file(len) }
+
+/// Seal the live image FD holds: nobody can write, resize or unseal it.
+#[cfg(target_os = "linux")]
+pub(super) fn seal(fd: BorrowedFd<'_>) -> std::io::Result<()> {
+    Ok(rustix::fs::fcntl_add_seals(fd, LIVE_SEALS)?)
+}
+
+/// What `seal` adds.
+#[cfg(target_os = "linux")]
+pub(super) const LIVE_SEALS: rustix::fs::SealFlags = rustix::fs::SealFlags::WRITE.union(rustix::fs::SealFlags::SHRINK)
+    .union(rustix::fs::SealFlags::GROW).union(rustix::fs::SealFlags::SEAL);
+
+/// No seal keeps shared memory from being written: only its size is fixed,
+/// which is checked.
+#[cfg(target_os = "macos")]
+pub(super) fn seal(fd: BorrowedFd<'_>) -> std::io::Result<()> {
+    if romacs_record::is_fixed(fd) { Ok(()) } else { Err(std::io::ErrorKind::Unsupported.into()) }
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn memory_file(_name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> {
     Err(rustix::io::Errno::NOSYS)

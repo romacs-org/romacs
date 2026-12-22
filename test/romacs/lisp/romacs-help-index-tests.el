@@ -141,7 +141,8 @@ on an indexed variable whose name is a function too loads its library."
   "Run BODY recording the libraries and path sent to workers in `requests'."
   (declare (indent 0))
   `(let ((noninteractive nil) (romacs-help-index--asked nil)
-         (romacs-help-index--future nil) (romacs-help-index-last-error nil)
+         (romacs-help-index--future nil) (romacs-help-index--taking nil)
+         (romacs-help-index-last-error nil)
          (definition-prefixes (make-hash-table :test 'equal))
          (requests nil))
      (cl-letf (((symbol-function 'isolate-main-p) (lambda () t))
@@ -190,26 +191,113 @@ on an indexed variable whose name is a function too loads its library."
                      '(("/two/" "/two/relative") ("/one/" "/one/relative")
                        ("/absolute")))))))
 
+(defun romacs-help-index-tests--take (pieces)
+  "Take the index of PIECES from a done job's frozen reply.  Return the
+steps it took.  Nothing here outlives the reply."
+  (let* ((future (record 'isolate-future nil 0 'done (freeze pieces) nil nil nil))
+         (romacs-help-index--future future) (steps 1) next)
+    (cl-letf (((symbol-function 'run-at-time)
+               (lambda (_time _repeat function taking) (setq next (cons function taking)))))
+      (romacs-help-index--done future)
+      (while next
+        (let ((step next))
+          (setq next nil steps (1+ steps))
+          (funcall (car step) (cdr step)))))
+    steps))
+
+(ert-deftest romacs-help-index-is-taken-in-steps-and-kept-as-the-sessions-own ()
+  "The index read from a worker's pieces is the one the worker made.  It
+takes many steps, and nothing of the reply stays once it is read."
+  (let ((before (progn (garbage-collect) (mapcar #'car (romacs--frozen-regions))))
+        (cache (make-temp-file "romacs-help-index-cache-"))
+        (libraries '("battery" "apropos" "python"))
+        (romacs-help-index nil) (romacs-help-index-last-error nil)
+        (romacs-help-index--step 0.0))
+    (unwind-protect
+        (let ((made (romacs-help-index-build libraries load-path cache))
+              (steps (romacs-help-index-tests--take
+                      (romacs-help-index-pieces libraries load-path cache))))
+          (should (> steps 5))
+          (should-not romacs-help-index-last-error)
+          (should (= (hash-table-count made) (hash-table-count romacs-help-index)))
+          (maphash (lambda (name entry)
+                     (should (equal (sort (copy-sequence entry) #'value<)
+                                    (sort (copy-sequence (gethash name romacs-help-index)) #'value<))))
+                   made)
+          (garbage-collect)
+          (should (equal (mapcar #'car (romacs--frozen-regions)) before)))
+      (delete-file cache))))
+
+(ert-deftest romacs-help-index-drops-a-job-another-replaced ()
+  "The steps left of a job end once another job is asked for."
+  (romacs-help-index-tests--with-requests
+    (let* ((romacs-help-index 'kept) (romacs-help-index--step 0.0) (romacs-help-index--taking nil) left
+           (old (record 'isolate-future nil 0 'done (make-list 2 "((face . \"a\") \"b\")") nil nil nil)))
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_time _repeat function taking) (setq left (cons function taking)))))
+        (setq romacs-help-index--future old)
+        (romacs-help-index--done old)
+        (should (cadr left))
+        (romacs-help-index-request)
+        (funcall (car left) (cdr left))
+        (should-not (cadr left))
+        (should (eq romacs-help-index 'kept))))))
+
+(ert-deftest romacs-help-index-asks-again-after-a-step-fails ()
+  "A piece that cannot be read, in whichever step, ends the job: the next
+listing asks again, and nothing of the reply is kept."
+  (let ((romacs-help-index 'kept) (romacs-help-index--step 0.0) (romacs-help-index--taking nil)
+        (romacs-help-index--asked '(("a") ("/"))) (romacs-help-index-last-error nil))
+    (should (= 2 (romacs-help-index-tests--take '("((face . \"a\") \"b\")" "((face" "((face . \"a\") \"c\")"))))
+    (should (eq (car romacs-help-index-last-error) 'end-of-file))
+    (should-not romacs-help-index--asked)
+    (should-not romacs-help-index--taking)
+    (should (eq romacs-help-index 'kept))))
+
+(ert-deftest romacs-help-index-is-read-with-no-buffers-shorthands ()
+  "The steps run in whichever buffer the user is in: a source's symbol
+shorthands do not rename what the pieces hold."
+  (let ((romacs-help-index nil) (romacs-help-index-last-error nil))
+    (with-temp-buffer
+      (setq-local read-symbol-shorthands '(("fa" . "other-fa")))
+      (romacs-help-index-tests--take '("((face . \"a\") \"b\")")))
+    (should-not romacs-help-index-last-error)
+    (should (equal (gethash "b" romacs-help-index) '((face . "a"))))))
+
+(defun romacs-help-index-tests--wait ()
+  "Wait for the job making the index, then until its index is taken."
+  (isolate-await romacs-help-index--future 60)
+  (with-timeout (10 (ert-fail "The index was not taken"))
+    (while romacs-help-index--taking (sleep-for 0.02)))
+  nil)
+
 (ert-deftest romacs-help-index-is-made-by-a-worker ()
   "The first help listing asks a worker for the index and returns at once;
 the index arrives when the job does."
+  (skip-unless (and (fboundp 'isolate-spawn) (isolate-main-p)))
   ;; A worker repeats its spawner's boot: a bare batch VM's has no GNU Lisp.
-  (skip-unless (and (fboundp 'isolate-spawn) (isolate-main-p) (eq isolate-boot 'world)))
-  (let ((noninteractive nil) (romacs-help-index nil) (romacs-help-index--asked nil)
-        (romacs-help-index--future nil) (romacs-help-index-last-error nil)
+  (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
+        (noninteractive nil) (romacs-help-index nil) (romacs-help-index--asked nil)
+        (romacs-help-index--future nil) (romacs-help-index--taking nil)
+        (romacs-help-index-last-error nil) (romacs-help-index--step 0.0)
         (definition-prefixes (make-hash-table :test 'equal))
-        (cache (make-temp-file "romacs-help-index-cache-")))
+        (cache (make-temp-file "romacs-help-index-cache-"))
+        (before (progn (garbage-collect) (mapcar #'car (romacs--frozen-regions)))))
     (cl-letf (((symbol-function 'romacs-help-index--cache-file) (lambda () cache)))
       (unwind-protect
           (progn
             (puthash "battery-" '("battery") definition-prefixes)
             (all-completions "battery-" #'help--symbol-completion-table romacs-help-index-tests--function-p)
-            (should romacs-help-index--future)
+            ;; Its value only: ERT keeps what a `should' saw.
+            (should (and romacs-help-index--future t))
             (should-not romacs-help-index)
-            (isolate-await romacs-help-index--future 120)
+            (romacs-help-index-tests--wait)
             (should-not romacs-help-index-last-error)
             (should (gethash "battery--files" romacs-help-index))
-            (should-not (featurep 'battery)))
+            (should-not (featurep 'battery))
+            ;; Not even the last timer run keeps the reply.
+            (garbage-collect)
+            (should (equal (mapcar #'car (romacs--frozen-regions)) before)))
         (delete-file cache)))))
 
 ;;; romacs-help-index-tests.el ends here

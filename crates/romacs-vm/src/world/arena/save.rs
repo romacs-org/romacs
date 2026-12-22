@@ -341,10 +341,11 @@ pub unsafe fn write_save(file: &std::fs::File, fields: ImageFields) -> std::io::
 
 /// Publish the save arena as an image with FIELDS (its length is set here)
 /// in a fresh, unlinked memory file of exactly its length, for the session
-/// to hand to a worker (`restore::adopt_live`): a memfd the kernel copies
-/// into on Linux, a POSIX shared memory object copied into through a
-/// shared mapping on Darwin. Nothing touches a disk. The caller owns the
-/// file; the arena keeps no reference to it.
+/// to hand to a worker (`restore::adopt_live`): on Linux a memfd the kernel
+/// copies into, then sealed, so no holder can write the pages the others
+/// map; on Darwin a POSIX shared memory object copied into through a shared
+/// mapping, which a worker copies. Nothing touches a disk. The caller owns
+/// the file; the arena keeps no reference to it.
 ///
 /// # Errors
 /// No save arena is open, the image does not fit its reservation, or the
@@ -358,7 +359,7 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
     let backing = backing();
     let Some(backing) = backing.as_ref() else { return Err(std::io::Error::other("no save arena is open")) };
     let image = settle(backing, fields)?;
-    let out = romacs_record::fixed_file(image.len as u64)?;
+    let out = super::sys::live_file(image.len as u64)?;
     match backing {
         SaveBacking::File(fd) => super::write::copy_extents(fd.as_fd(), out.as_fd(), image.len)?,
         // UNSAFE(raw arena bytes, some never initialized, leave by a raw copy)
@@ -366,6 +367,7 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
         // nothing writes them.
         SaveBacking::Private => unsafe { super::write::copy_mapped(image.base, image.data, out.as_fd(), image.len) }?,
     }
+    super::sys::seal(out.as_fd())?;
     Ok(std::fs::File::from(out))
 }
 
@@ -387,4 +389,13 @@ fn a_live_image_is_published_in_a_fresh_memory_file_of_its_length() {
     assert_eq!(super::restore::image_key(&file), Some([5; 32]));
     // No name anywhere: a memfd has no directory entry.
     assert!(stat.st_nlink <= 1);
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(stat.st_mode & 0o777, 0o400, "opened again (/proc), it is read only, and its user's");
+        assert!(rustix::fs::fcntl_get_seals(&file).unwrap().contains(super::sys::LIVE_SEALS));
+        // HOST(rustix::file, pure): the image's own memory file refuses a new size
+        assert!(rustix::fs::ftruncate(&file, 0).is_err());
+        // HOST(pure): the image's own memory file refuses a write
+        assert!(rustix::io::pwrite(&file, b"x", 0).is_err());
+    }
 }

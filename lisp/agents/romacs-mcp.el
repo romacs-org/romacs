@@ -537,7 +537,8 @@ Return a bounded printed value; effects are not rolled back on failure."
   "Evaluate every form in the string CODE and return the last value printed.
 The printed value is bounded; effects are not rolled back on failure."
   (let* ((wrapped (concat "(progn\n" code "\n)"))
-         (parsed (read-from-string wrapped))
+         ;; The buffer it runs in is the user's: its shorthands are not CODE's.
+         (parsed (let ((read-symbol-shorthands nil)) (read-from-string wrapped)))
          (form (car parsed))
          (_complete
           (unless (= (cdr parsed) (length wrapped))
