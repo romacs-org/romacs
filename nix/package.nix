@@ -225,7 +225,7 @@ craneLib.buildPackage (
     };
 
     meta = {
-      description = "GPU-accelerated Emacs-compatible editor written in Rust";
+      description = "Programmable environment for people and agents, extensible in any language";
       homepage = "https://git.thanosapollo.org/romacs";
       license = lib.licenses.gpl3Plus;
       mainProgram = "romacs";
