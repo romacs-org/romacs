@@ -342,12 +342,13 @@ and descriptors held by the keeper.  Unless FORCE, ask about processes
 that would query on exit.  A blocked buffer or an ongoing restore always
 prevents restart.  See `romacs-restart-command' for running a newer build."
   (interactive)
-  (warm-restart--begin 'restart)
-  (unwind-protect
-      (let ((romacs-restart--checked
-             (or romacs-restart--checked (romacs-restart--identity (romacs-restart--side)))))
-        (warm-restart--handover force))
-    (setq warm-restart--operation nil)))
+  (warm-restart--locally
+    (warm-restart--begin 'restart)
+    (unwind-protect
+        (let ((romacs-restart--checked
+               (or romacs-restart--checked (romacs-restart--identity (romacs-restart--side)))))
+          (warm-restart--handover force))
+      (setq warm-restart--operation nil))))
 
 (defun warm-restart--claim-own (image)
   "Claim IMAGE, just written by this session, which is no server; the claim.
@@ -501,14 +502,15 @@ A pending one's :check is the state of its build's check
 
 (defun warm-restart--request-check (request)
   "Restart for REQUEST when it is time, or say what it waits for."
-  (when (eq request warm-restart--request)
-    (condition-case err
-        (let ((check (warm-restart--request-target-check request)))
-          (if (eq 'failed (warm-restart-check-state check))
-              (warm-restart--request-fail request (warm-restart-check-describe check)
-                                          :check 'failed :failure (warm-restart-check-failure check))
-            (warm-restart--request-advance request check)))
-      (error (warm-restart--request-fail request (error-message-string err))))))
+  (warm-restart--locally
+    (when (eq request warm-restart--request)
+      (condition-case err
+          (let ((check (warm-restart--request-target-check request)))
+            (if (eq 'failed (warm-restart-check-state check))
+                (warm-restart--request-fail request (warm-restart-check-describe check)
+                                            :check 'failed :failure (warm-restart-check-failure check))
+              (warm-restart--request-advance request check)))
+        (error (warm-restart--request-fail request (error-message-string err)))))))
 
 (defun warm-restart--request-advance (request check)
   "Take REQUEST, whose build CHECK has not refused, a step further."
@@ -620,19 +622,20 @@ is called with the error when the restart fails (the session goes on),
 and without it the echo area says so.  FRESH, `buffers' or `unsaved',
 makes it a reset (`warm-restart-fresh').  A new request replaces a
 pending one.  Return `warm-restart-last-result'."
-  (when target (warm-restart--target target))
-  (warm-restart-cancel)
-  ;; Every key the checks set is present: `setf' of a missing one would
-  ;; cons a new head the timer's copy never sees.
-  (let ((request (list :timer nil :since nil :since-request (float-time) :ready ready :target target :force force
-                       :side (romacs-restart--side) :check nil
-                       :approved approved :before before :failed failed :fresh fresh
-                       :delay (or delay warm-restart-request-delay)
-                       :deadline (+ (float-time) (or expiry warm-restart-request-expiry)))))
-    (warm-restart--request-target-check request)
-    (warm-restart--request-schedule request)
-    (setq warm-restart--request request
-          warm-restart-last-result (list :status 'scheduled :target target))))
+  (warm-restart--locally
+    (when target (warm-restart--target target))
+    (warm-restart-cancel)
+    ;; Every key the checks set is present: `setf' of a missing one would
+    ;; cons a new head the timer's copy never sees.
+    (let ((request (list :timer nil :since nil :since-request (float-time) :ready ready :target target :force force
+                         :side (romacs-restart--side) :check nil
+                         :approved approved :before before :failed failed :fresh fresh
+                         :delay (or delay warm-restart-request-delay)
+                         :deadline (+ (float-time) (or expiry warm-restart-request-expiry)))))
+      (warm-restart--request-target-check request)
+      (warm-restart--request-schedule request)
+      (setq warm-restart--request request
+            warm-restart-last-result (list :status 'scheduled :target target)))))
 
 (defun warm-restart-cancel ()
   "Cancel a pending `warm-restart-request'."

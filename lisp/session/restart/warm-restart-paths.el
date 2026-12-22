@@ -12,6 +12,21 @@
 
 (defvar warm-restart-directory)
 
+;; A file name operation, on an absolute local name too, goes to the host
+;; of a remote `default-directory'.
+(defmacro warm-restart--locally (&rest body)
+  "Run BODY where a local file name names a local file.
+From a buffer whose directory is remote that is a temporary buffer: the
+image records each buffer's own directory, so none is bound."
+  (declare (indent 0) (debug t))
+  (let ((run (make-symbol "run")))
+    `(let ((,run (lambda () ,@body)))
+       (if (not (and default-directory (file-remote-p default-directory)))
+           (funcall ,run)
+         (with-temp-buffer
+           (setq default-directory "/")
+           (funcall ,run))))))
+
 (defun warm-restart--base-directory ()
   "Return the image directory without creating it or loading warm restart."
   (file-name-as-directory
@@ -20,10 +35,11 @@
 
 (defun warm-restart--directory ()
   "The image directory, made private when new."
-  (let ((dir (warm-restart--base-directory)))
-    (unless (file-directory-p dir)
-      (with-file-modes #o700 (make-directory dir t)))
-    dir))
+  (warm-restart--locally
+    (let ((dir (warm-restart--base-directory)))
+      (unless (file-directory-p dir)
+        (with-file-modes #o700 (make-directory dir t)))
+      dir)))
 
 (defun warm-restart--image-name ()
   "A new image's file name."

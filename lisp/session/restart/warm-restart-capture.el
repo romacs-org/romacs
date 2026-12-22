@@ -232,12 +232,20 @@ recorded: the new session's init and mode hooks decide it."
   (push buffer (cdr blobs))
   (1- (cl-incf (car blobs))))
 
+(defun warm-restart--file-gone-p ()
+  "Whether the visited file is gone, or may be: its existence could not be
+checked.  A remote file counts as there: asking its host could hold the
+restart, and let others edit the session while it is captured."
+  (when-let* ((file buffer-file-name) ((not (file-remote-p file))))
+    (warm-restart--locally
+      (condition-case nil (not (file-exists-p file)) (error t)))))
+
 (defun warm-restart--text-record (strategy blobs)
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
 onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
   (let* ((undo (warm-restart--portable-undo buffer-undo-list))
-         (carry (or (eq strategy 'text) (buffer-modified-p) (not (file-exists-p buffer-file-name)))))
+         (carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
     ;; Its text would go as it is, a secret's too, and its stars, would it
     ;; go starred, could come back in its file's buffer: a companion takes
     ;; it (`warm-restart--record-or-companion').
@@ -283,10 +291,9 @@ is not portable."
 
 (defun warm-restart--text-at-risk-p ()
   "Whether the current buffer's text is nowhere else: typed and not saved
-\(`warm-restart-unsaved-p'), or a file's whose file is gone, or may be:
-its existence could not be checked."
-  (or (warm-restart-unsaved-p)
-      (and buffer-file-name (condition-case nil (not (file-exists-p buffer-file-name)) (error t)))))
+\(`warm-restart-unsaved-p'), or a file's whose file is gone
+\(`warm-restart--file-gone-p')."
+  (or (warm-restart-unsaved-p) (warm-restart--file-gone-p)))
 
 (defun warm-restart--failure (condition)
   "CONDITION as an image or a refusal may name it: its kind's message,
