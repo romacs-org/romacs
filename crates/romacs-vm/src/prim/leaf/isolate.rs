@@ -5,7 +5,7 @@ use std::time::Duration;
 
 impl Leaf<'_> {
     /// With LIVE, a generation, the worker is handed this session's
-    /// live image of it when the session holds one (`Vm::live_image_handoff`):
+    /// live image of it when the session holds one (`Saver::handoff`):
     /// a generation it does not hold, or a stale one, hands nothing.
     pub(crate) fn isolate_start(&mut self, program: Value, args: Value, live: Value) -> Out {
         if !crate::host::workers_possible() {
@@ -20,10 +20,9 @@ impl Leaf<'_> {
         }
         let live = if live == Value::NIL { None } else {
             let generation = u32::try_from(natural_number(live)?).map_err(|_| Fault::Wrong("natnump", live))?;
-            self.vm.live_image_handoff(generation).map(|image| (generation, image))
+            self.vm.live_image.handoff(generation).map(|image| (generation, image))
         };
-        let id = self.vm.isolates.start(&program, &strings, live.as_ref().map(|(generation, image)| (*generation, &**image)))
-            .map_err(Fault::Error)?;
+        let id = self.vm.isolates.start(&program, &strings, live).map_err(Fault::Error)?;
         Value::integer(id.cast_signed()).map_err(Fault::Error)
     }
 
