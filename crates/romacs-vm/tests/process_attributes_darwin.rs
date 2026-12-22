@@ -29,3 +29,18 @@ fn the_vm_and_its_child_have_gnus_darwin_attributes() {
         .and_then(romacs_vm::Local::display).unwrap();
     assert_eq!(got, r#"((args pmem thcount rss vsize pcpu etime start nice majflt time stime utime tpgid pgrp ppid state comm group egid user euid) t t "R" t t "sleep" "/bin/sleep 30" t t nil)"#);
 }
+
+/// GNU conses the kernel's records in order, so the last is first: launchd
+/// and this process, which both outlive the test, are listed the other way
+/// round from the kernel's own list.
+#[test]
+fn processes_are_listed_last_record_first() {
+    let me = i32::try_from(std::process::id()).unwrap();
+    let kernel = romacs_vm::host::process_ids().unwrap();
+    let at = |pid| kernel.iter().position(|&p| p == pid).unwrap();
+    let launchd_first = at(1) < at(me);
+    let mut vm = Vm::new();
+    let got = vm.eval_source("(let ((pids (list-system-processes))) (list (and (memq 1 pids) t) (and (memq (emacs-pid) (memq 1 pids)) t)))")
+        .and_then(romacs_vm::Local::display).unwrap();
+    assert_eq!(got, if launchd_first { "(t nil)" } else { "(t t)" });
+}
