@@ -300,7 +300,22 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     drop(vm);
     // One save arena a process: the next VM's passes after this one's.
     due(&dir);
+    first_used_after_passes(&dir);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A database and a result set the session has not used since it made them
+/// are first used after two passes: a copy leaves nothing of theirs in the
+/// save arena, which the second pass fills again and its end empties. (A
+/// lock's native state, made at its first taking on Darwin, would be there.)
+fn first_used_after_passes(dir: &Path) {
+    let mut vm = Vm::new();
+    eval(&mut vm, "(progn (setq live-db (sqlite-open) live-set (sqlite-select (sqlite-open) \"select 7\" nil 'set)) t)");
+    for _ in 0..2 {
+        ask(&mut vm, dir);
+        pass(&mut vm, Duration::from_millis(1));
+    }
+    assert_eq!(eval(&mut vm, "(list (sqlite-select live-db \"select 6\") (sqlite-next live-set) (sqlite-close live-db))"), "(((6)) (7) t)");
 }
 
 /// An image is due once the session has been idle for its delay, restored

@@ -53,13 +53,13 @@ impl Vm {
 mod tests {
     use super::*;
     use crate::{data::Object, sqlite::State};
-    use std::sync::Arc;
+    use std::rc::Rc;
 
     /// The owners of a heap object left once the VM in END has dropped.
     fn owners_left<T>(end: impl FnOnce(Vm) -> T) -> usize {
         let mut vm = Vm::new();
         let handle = vm.sqlite_open.handle("closed".into(), State::Database(None));
-        let object = Arc::downgrade(&handle);
+        let object = Rc::downgrade(&handle);
         vm.allocate_object(Object::Sqlite(handle));
         drop(end(vm));
         object.strong_count()

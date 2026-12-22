@@ -385,7 +385,7 @@ impl Leaf<'_> {
 
     pub(crate) fn sqlite_columns(&mut self, set: Value) -> Out {
         self.sqlite_check(set, true)?;
-        let names = match &mut *self.sqlite_checked(set).state() {
+        let names = match &mut *self.sqlite_checked(set).state_mut() {
             State::Set { statement: Some(statement), .. } => statement.column_names(),
             _ => unreachable!("checked"),
         };
