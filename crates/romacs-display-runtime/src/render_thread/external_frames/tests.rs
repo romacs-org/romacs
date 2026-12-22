@@ -49,7 +49,7 @@ fn attach(app: &RenderApp, emacs: &EmacsComms) -> UnixStream {
     ours
 }
 
-/// As the peer: read the display's hello, send a shared-memory paint of
+/// As the peer: read the display's hello, send ours and a shared-memory paint of
 /// producer 1 (bound to nothing), and time its ack.
 fn paint_and_time_the_ack(helper: &UnixStream) -> Duration {
     helper.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
@@ -66,6 +66,7 @@ fn paint_and_time_the_ack(helper: &UnixStream) -> Duration {
     assert!(Hello::read(&next(&mut decoder)).is_ok(), "the display greets first");
     let paint = ShmPaint { producer: 1, seq: 1, region: 1, offset: 0, width: 4, height: 4, stride: 16, format: PixelFormat::Bgra8Srgb };
     let mut bytes = Vec::new();
+    Hello { epoch: 0, pid: 1, classes: vec![surface::surface_class()] }.record().encode_into(&mut bytes);
     romacs_record::record::encode(1, SURFACE_CLASS, surface::SHM_PAINT, &paint.encode(), &mut bytes);
     // CLOCK: a stopwatch around one paint's round trip, in a test.
     let start = Instant::now();

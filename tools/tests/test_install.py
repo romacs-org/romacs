@@ -1540,6 +1540,8 @@ class MacInstallerTests(unittest.TestCase):
         (bundle / 'Resources').mkdir(parents=True)
         (bundle / 'Chromium Embedded Framework').write_bytes(b'framework')
         (bundle / 'Resources/icudtl.dat').write_bytes(b'icu')
+        (bundle / 'Libraries').mkdir()
+        (bundle / 'Libraries/libcef_sandbox.dylib').write_bytes(b'sandbox')
         (bundle / 'alias').symlink_to('Resources/icudtl.dat')
         with tarfile.open(self.archive, 'w:bz2') as archive:
             archive.add(bundle, arcname=f'dist/Release/{self.framework}')

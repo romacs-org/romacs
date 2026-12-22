@@ -69,11 +69,15 @@ fn macos_framework_discovery_finds_direct_nested_and_release_layouts() {
     let dir_bin = root.join("dir-bin").join(FRAMEWORK);
     std::fs::create_dir_all(dir_bin.join(FRAMEWORK_BINARY)).expect("dir bin");
     write_file(&dir_bin.join("Resources/icudtl.dat"), b"icu");
+    let missing_sandbox = root.join("missing-sandbox").join(FRAMEWORK);
+    make_framework(&missing_sandbox);
+    std::fs::remove_file(missing_sandbox.join(SANDBOX_DYLIB)).expect("no sandbox");
     let empty = root.join("empty");
     std::fs::create_dir_all(&empty).expect("empty");
 
     let found = find(&[
         empty,
+        missing_sandbox,
         missing_bin,
         missing_icu,
         dir_bin,

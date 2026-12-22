@@ -12,18 +12,11 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
 
 (declare-function romacs-browser--focus "prims/browser.rs" (id flag))
-
-(defun romacs-browser-kill-tests--cef-helper ()
-  "Return the real `romacs-browser' helper path if present, else nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil ""))
-                     (expand-file-name "romacs-browser" invocation-directory)
-                   named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
 
 (defun romacs-browser-kill-tests--wait-until (pred &optional seconds)
   "Poll PRED until it returns non-nil or SECONDS (default 5) elapse."
@@ -36,14 +29,12 @@
 (defmacro romacs-browser-kill-tests--with-page (html &rest body)
   "Run BODY in a real-CEF browser buffer loaded with HTML."
   (declare (indent 1))
-  `(let ((helper (romacs-browser-kill-tests--cef-helper)))
-     (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-     (unless helper (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+  `(let ((helper (romacs-test-cef-required)))
      (let* ((dir (make-temp-file "romacs-kill-test" t))
             (file (expand-file-name "page.html" dir))
             (url (concat "file://" file))
             (romacs-browser-helper-program helper)
-            (romacs-browser-cef-path '("/usr/lib/cef"))
+            (romacs-browser-cef-path (list (romacs-test-cef-directory)))
             (romacs-browser-adblock-lists nil)
             (romacs-browser-adblock--synced t))
        (write-region ,html nil file nil 'silent)

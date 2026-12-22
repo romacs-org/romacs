@@ -29,26 +29,18 @@ let
   dependencies = import ./dependencies.nix {
     inherit lib pkgs;
   };
-  cargoPackages = [
+  # What a release ships, as tools/package-release reads it: each line a
+  # Cargo package, then its programs.
+  releaseLines = map (lib.splitString " ") (
+    lib.filter (line: line != "") (lib.splitString "\n" (builtins.readFile ../tools/lib/release-binaries))
+  );
+  # The editor runs these from beside its own binary.
+  helperPrograms = lib.remove "romacs-vm-gui" (lib.concatMap builtins.tail releaseLines);
+  # VM2's CLI is this package's alone.
+  cargoPackages = lib.concatMap (name: [
     "-p"
-    "romacs-vm-gui"
-    "-p"
-    "romacs-vm"
-    "-p"
-    "romacs-mcp"
-    "-p"
-    "romacs-mail"
-    "-p"
-    "romacs-media"
-    "-p"
-    "romacs-keeper"
-    "-p"
-    "romacs-remote"
-    "-p"
-    "romacs-relay"
-    "-p"
-    "romacs-attach"
-  ];
+    name
+  ]) ([ "romacs-vm" ] ++ map builtins.head releaseLines);
   cargoBuildArgs = lib.concatStringsSep " " ([ "--locked" ] ++ cargoPackages);
   runtimeLibs = dependencies.baseBuildInputs;
   # Crates.io sources live read-only in the store. mupdf-sys's build script
@@ -168,7 +160,7 @@ craneLib.buildPackage (
     postInstall = ''
       # Helpers the editor finds beside its own binary (invocation-directory),
       # as tools/package-release ships them; none goes through the wrapper.
-      for helper in romacs-keeper romacs-mcp romacs-agent-host romacs-mail romacs-media romacs-remote romacs-relay romacs-attach-tool; do
+      for helper in ${toString helperPrograms}; do
         install -m 0755 "target/release/$helper" "$out/bin/$helper"
       done
       # Stand-ins for romacs-keeper's integration tests, not programs.
@@ -219,7 +211,7 @@ craneLib.buildPackage (
     '';
 
     passthru = {
-      inherit productionCapabilities cargoArtifacts;
+      inherit productionCapabilities cargoArtifacts helperPrograms;
       cargoSource = cargoSrc;
       fullSource = source;
     };

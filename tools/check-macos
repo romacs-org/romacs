@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Type-check the workspace's macOS side on Linux, before a landing.
+
+A Linux build never compiles `cfg(target_os = "macos")', so an edit that
+breaks it would show only on a hosted Mac. `cargo check' for
+aarch64-apple-darwin links nothing: it needs Rust's own standard library for
+the target and no Mac SDK. Native code is stood in for: the C compiler writes
+empty objects, and the libraries whose build scripts configure C are named
+to Cargo instead. It proves types, not behavior: the hosted Mac jobs of
+.github/workflows/pr.yml run the tests.
+
+The standard library is rustup's (`rustup target add aarch64-apple-darwin'),
+else the release archive for rust-toolchain.toml's version, verified against
+STD_SHA256 and kept in ROMACS_MACOS_STD_DIR or ~/.cache/romacs-macos-std.
+
+Usage: tools/check-macos [PACKAGE...]    (default: the workspace)
+Exits 0 when it type-checks, 1 when it does not, 2 when it could not run.
+"""
+import hashlib
+import io
+import os
+import platform
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = 'aarch64-apple-darwin'
+# A toolchain bump adds its line: https://static.rust-lang.org/dist/rust-std-VERSION-TARGET.tar.xz.sha256
+STD_SHA256 = {'1.96.1': '0d433a74c303febc915f8fa1091ef166445706461d0c96984ecb7303aa8208f5'}
+# Cargo takes these in place of the build scripts of the packages with that `links'.
+NATIVE = {'ffi': ('rustc-link-lib=["ffi"]',), 'jemalloc': ('rustc-link-lib=["jemalloc"]', 'rustc-cfg=["prefixed"]')}
+RUSTFLAGS = (('CARGO_ENCODED_RUSTFLAGS', '\x1f'), ('RUSTFLAGS', ' '), ('CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS', ' '))
+STAND_IN = '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n'
+
+
+class Unavailable(Exception):
+    """The check could not run."""
+
+
+def pinned_version(text):
+    """The release rust-toolchain.toml's TEXT pins."""
+    found = re.search(r'^channel\s*=\s*"([0-9.]+)"', text, re.MULTILINE)
+    if not found:
+        raise Unavailable('rust-toolchain.toml pins no release')
+    return found[1]
+
+
+def archive(version, digest):
+    """The bytes of Rust VERSION's macOS standard library, which must hash to DIGEST."""
+    url = f'https://static.rust-lang.org/dist/rust-std-{version}-{TARGET}.tar.xz'
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+    except OSError as error:
+        raise Unavailable(f'{url}: {error}') from None
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise Unavailable(f'{url}: not the pinned SHA-256')
+    return data
+
+
+def standard_library(version, cache, fetch=archive):
+    """The directory holding VERSION's lib/rustlib/TARGET, fetched into CACHE once."""
+    home = cache / f'{version}-{TARGET}'
+    if home.is_dir():
+        return home
+    if version not in STD_SHA256:
+        raise Unavailable(f'no pin for Rust {version}; fix: add its SHA-256 to STD_SHA256 in tools/check-macos')
+    data = fetch(version, STD_SHA256[version])
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as scratch:
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            tar.extractall(scratch, filter='data')
+        whole = next(Path(scratch).glob(f'*/rust-std-{TARGET}'))
+        try:
+            whole.rename(home)
+        except OSError:
+            if not home.is_dir():  # Another check put it there first.
+                raise
+    return home
+
+
+def stand_in(cache):
+    """A C compiler, and archiver, that makes empty files, in CACHE."""
+    path = cache / 'cc'
+    if not path.is_file() or path.read_text() != STAND_IN:
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile('w', dir=cache, delete=False) as partial:
+            partial.write(STAND_IN)
+        os.chmod(partial.name, 0o755)
+        os.replace(partial.name, path)
+    return path
+
+
+def environment(environ, library, compiler, target_dir):
+    """ENVIRON for the check: LIBRARY's crates found beside the toolchain's own
+    (none for rustup's), native code stood in for by COMPILER."""
+    env = {**environ, 'CARGO_TARGET_DIR': str(target_dir), 'PKG_CONFIG_ALLOW_CROSS': '1',
+           # mupdf-sys then builds no C and only binds its headers, here with this host's libc.
+           'DOCS_RS': '1', 'BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_darwin': f'--target={platform.machine()}-unknown-linux-gnu'}
+    env.update({f'{tool}_aarch64_apple_darwin': str(compiler) for tool in ('CC', 'CXX', 'AR')})
+    if library:
+        # Cargo reads the first of these that is set, and no other.
+        name, joint = next((flags for flags in RUSTFLAGS if flags[0] in environ), RUSTFLAGS[-1])
+        env[name] = joint.join(filter(None, [environ.get(name), f'-L{library}/lib/rustlib/{TARGET}/lib']))
+    return env
+
+
+def command(packages):
+    """The cargo check of PACKAGES, else of the workspace, their tests included."""
+    overrides = [arg for name, settings in NATIVE.items() for setting in settings
+                 for arg in ('--config', f'target.{TARGET}.{name}.{setting}')]
+    return ['cargo', 'check', '--locked', '--all-targets', '--target', TARGET, *overrides,
+            *(arg for package in packages for arg in ('-p', package))] + ([] if packages else ['--workspace'])
+
+
+def installed():
+    """Whether the toolchain has the target's standard library itself."""
+    try:
+        done = subprocess.run(['rustc', '--print', 'target-libdir', '--target', TARGET], cwd=ROOT, capture_output=True, text=True)
+    except OSError as error:
+        raise Unavailable(f'no rustc: {error}; fix: put the pinned toolchain on PATH') from None
+    return done.returncode == 0 and any(Path(done.stdout.strip()).glob('libstd-*.rlib'))
+
+
+def fetch_dependencies(env):
+    """Have the crates the target needs: one that cannot be had is no type error."""
+    try:
+        done = subprocess.run(['cargo', 'fetch', '--locked', '--target', TARGET], cwd=ROOT, env=env, capture_output=True, text=True, errors='replace')
+    except OSError as error:
+        raise Unavailable(f'no cargo: {error}; fix: put the pinned toolchain on PATH') from None
+    if done.returncode:
+        raise Unavailable(f'cargo fetch: {done.stderr.strip()}')
+
+
+def main(packages):
+    cache = Path(os.environ.get('ROMACS_MACOS_STD_DIR') or Path.home() / '.cache/romacs-macos-std')
+    target_dir = Path(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'target') / 'check-macos'
+    try:
+        library = None if installed() else standard_library(pinned_version((ROOT / 'rust-toolchain.toml').read_text()), cache)
+        env = environment(os.environ, library, stand_in(cache), target_dir)
+        fetch_dependencies(env)
+    except (Unavailable, OSError, tarfile.TarError) as error:
+        print(f'check-macos: {error}', file=sys.stderr)
+        return 2
+    return 1 if subprocess.run(command(packages), cwd=ROOT, env=env).returncode else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

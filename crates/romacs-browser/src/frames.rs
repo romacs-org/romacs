@@ -67,6 +67,8 @@ pub enum Outcome {
     /// Not sent, nor would it be again: the socket is closed, or the paint
     /// is one this helper cannot carry.
     Dropped,
+    /// A software view that cannot fit in a surface region.
+    TooLarge { width: u32, height: u32 },
     /// The socket broke, for this reason, and is closed; every later paint
     /// is [`Outcome::Dropped`].
     Closed(String),
@@ -187,10 +189,12 @@ impl Frames {
     /// accelerated. A picture skipped is kept as changed.
     pub fn present(&mut self, page: u64, change: Change<'_>) -> Option<Outcome> {
         let Mode::Software(pictures) = &mut self.mode else { return None };
-        if !pictures.apply(page, change) {
-            return None;
-        }
-        let result = if self.link.closed { Ok(Outcome::Dropped) } else { self.send_picture(page) };
+        let result = match pictures.apply(page, change) {
+            Err((width, height)) => Ok(Outcome::TooLarge { width, height }),
+            Ok(false) => return None,
+            Ok(true) if self.link.closed => Ok(Outcome::Dropped),
+            Ok(true) => self.send_picture(page),
+        };
         Some(self.settle(result))
     }
 

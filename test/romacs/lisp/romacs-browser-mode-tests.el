@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-browser-mode)
@@ -913,28 +914,19 @@ its body."
 
 ;;;; Pages on the real helper
 
-(defun romacs-browser-tests--cef-helper ()
-  "The real helper to test, or nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil "")) (expand-file-name "romacs-browser" invocation-directory) named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
-
 (defmacro romacs-browser-tests--with-cef (&rest body)
   "Run BODY on a fresh real helper, with `dir' a temporary directory and
 the history in it; skip without CEF."
   (declare (indent 0))
   `(let* ((dir (make-temp-file "romacs-browser-mode-tests" t))
-          (romacs-browser-helper-program (romacs-browser-tests--cef-helper))
+          (romacs-browser-helper-program (romacs-test-cef-helper))
           (existing-pages (romacs-mode-buffers 'romacs-browser-mode))
-          (romacs-browser-cef-path (list (or (getenv "ROMACS_TEST_CEF") "/usr/lib/cef")))
+          (romacs-browser-cef-path (list (romacs-test-cef-directory)))
           (romacs-browser-history-file (expand-file-name "history" dir))
           (romacs-browser--history nil)
           (romacs-browser--history-cells (make-hash-table :test #'equal))
           (romacs-browser--history-loaded nil))
-     (if (getenv "ROMACS_TEST_CEF")
-         (should romacs-browser-helper-program)
-       (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef")))
-     (unless romacs-browser-helper-program (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+     (romacs-test-cef-required)
      (romacs-browser-shutdown)
      (unwind-protect (progn ,@body)
        ;; A failed assertion must not leave a page for the next popup test.
@@ -1230,8 +1222,10 @@ element index gives it, follows the link."
       (kill-buffer buffer))))
 
 (ert-deftest romacs-browser-held-input-keeps-its-order-cef ()
-  "Keys, a click and a navigation sent before the page has painted reach
-it in the order they were sent."
+  "Keys and a click sent before the page has painted reach it in the
+order they were sent, and the navigation sent after them does too.
+Chromium takes a move within the document on another channel than input,
+so when it lands among them is not the helper's to say."
   (unless (fboundp 'romacs-browser--mouse) (ert-skip "no romacs-browser--mouse in this build"))
   (romacs-browser-tests--with-cef
     (let* ((url (romacs-browser-tests--file
@@ -1249,8 +1243,11 @@ it in the order they were sent."
           (romacs-browser-mouse-down (list 'down-mouse-1 posn))
           (romacs-browser-mouse-up (list 'mouse-1 posn))
           (romacs-browser-navigate page (concat url "#after"))
-          (should (romacs-browser-tests--until
-                   (lambda () (equal (ignore-errors (romacs-browser-tests--js "log.join(' ')")) "a b click hash"))))))
+          (let ((log nil))
+            (romacs-browser-tests--until
+             (lambda () (= 4 (length (setq log (append (ignore-errors (romacs-browser-tests--js "log")) nil))))))
+            (should (equal (remove "hash" log) '("a" "b" "click")))
+            (should (member "hash" log)))))
       (kill-buffer buffer))))
 
 (ert-deftest romacs-browser-wheel-scrolls-the-page-cef ()
