@@ -103,8 +103,9 @@ board drawn is no longer this turn's, which holds up no key as it waits."
       (draw-if #'romacs-agent-board--list-history))))
 
 (defun romacs-agent-board--buffer-p (buffer)
-  "Whether BUFFER is live and a board still, after a wait."
-  (and (buffer-live-p buffer) (eq (buffer-local-value 'major-mode buffer) 'romacs-agent-board-mode)))
+  "Whether BUFFER, whose look this is, is live and a board still after a
+wait: another mode would have forgotten its timer."
+  (and (buffer-live-p buffer) (local-variable-p 'romacs-agent-board--know-timer buffer)))
 
 (defun romacs-agent-board--know-stop ()
   "Cancel the board's pending timer: its buffer goes or changes mode."

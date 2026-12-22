@@ -613,20 +613,6 @@ unstarted if none did."
             ((or per-turn (romacs-agent--recorded-p session)) 'detached)
             (t 'unstarted)))))
 
-(defconst romacs-agent--resume-reach (* 4 1024 1024)
-  "How far back from its journal's end a resume looks for the last record
-it has seen (`romacs-agent--journal-after'): further, it reads on from
-where its last run began.")
-
-(defun romacs-agent--read-on-from-seen (session)
-  "What SESSION's last supervisor journaled is read on, as it attaches,
-from the last record it has seen, not from where that run began: a long
-run is not read again.  Its records' place now, moved or not."
-  (when-let* ((from (and (> (romacs-agent-seq session) 0)
-                         (romacs-agent--journal-after session (romacs-agent-seq session) romacs-agent--resume-reach)))
-              ((integerp from)))
-    (setf (romacs-agent-journal-start session) from)))
-
 (defun romacs-agent-resume (session)
   "Run SESSION's harness again on its conversation, after it ended, in the
 configuration directory its instance had when it started: the harness
