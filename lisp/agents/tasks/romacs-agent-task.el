@@ -328,16 +328,12 @@ there, never the user's word.  Nil: only to the session your message's
 last line names, as /contact ID, once."
   :type 'boolean :group 'romacs-agent)
 
-(defun romacs-agent-tools--contact-p (sender task arguments)
-  "Whether `romacs-agent-contact' lets SENDER write to TASK by ARGUMENTS.
-Both are independent, and TASK's turn is not SENDER's to cut short."
-  (when (and romacs-agent-contact sender (not (eq sender task))
-             (not (plist-get (romacs-agent-options sender) :parent))
-             (not (plist-get (romacs-agent-options task) :parent)))
-    (when (equal (romacs-agent-tools--send-mode arguments) "interrupt")
-      (user-error "Session %s is independent: send with mode auto or queue, its turn is not yours to interrupt"
-                  (romacs-agent-id task)))
-    t))
+(defun romacs-agent-tools--contact-p (sender task)
+  "Whether `romacs-agent-contact' lets SENDER write to TASK: both are
+independent sessions."
+  (and romacs-agent-contact sender (not (eq sender task))
+       (not (plist-get (romacs-agent-options sender) :parent))
+       (not (plist-get (romacs-agent-options task) :parent))))
 
 (defun romacs-agent-tools--take-contact (sender task arguments)
   "Consume SENDER's permission for one introduction to TASK by ARGUMENTS.
@@ -362,7 +358,8 @@ Claim it before delivery can wait or let another call through."
 (defun romacs-agent-tools--message-to (sender target text mode &optional in-reply-to by-user)
   "Send TEXT from SENDER (a session, or nil) to TARGET as a message by MODE
 \(`romacs-agent-tools--send-modes'), answering IN-REPLY-TO when given;
-BY-USER, SENDER's user wrote it.  A sibling's parent gets a copy with
+BY-USER, SENDER's user wrote it: an agent never interrupts a session
+independent of its own.  A sibling's parent gets a copy with
 its next wake.  Answer TARGET's task record (`romacs-agent-tools--ack')
 and the message's id and number."
   (when (string-empty-p (string-trim (or text ""))) (user-error "message is empty"))
@@ -370,6 +367,9 @@ and the message's id and number."
     (user-error "mode must be one of %s" (string-join romacs-agent-tools--send-modes ", ")))
   (let* ((caller (and sender (romacs-agent-id sender)))
          (kind (romacs-agent-tools--kind sender target))
+         (_ (when (and sender (not by-user) (equal kind "external") (equal mode "interrupt"))
+              (user-error "Session %s is independent: its turn is not yours to interrupt, use mode auto or queue"
+                          (romacs-agent-id target))))
          (numbered (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (message (if (equal mode "queue") (plist-put (copy-sequence numbered) :explicit-queue t) numbered))
          (replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller)))
@@ -393,7 +393,7 @@ Copy a sibling message to the common parent."
          (sender (and caller (romacs-agent-get caller)))
          (target (romacs-agent-summary-held task)))
     (pcase (romacs-agent-tools--send-route target caller (and sender (romacs-agent-summary-held sender)))
-      ('reply (unless (or (romacs-agent-tools--contact-p sender task arguments)
+      ('reply (unless (or (romacs-agent-tools--contact-p sender task)
                           (romacs-agent-tools--take-contact sender task arguments))
                 (user-error "You cannot send messages to session %s. %s"
                             (romacs-agent-id task)

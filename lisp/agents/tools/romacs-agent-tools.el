@@ -525,7 +525,7 @@ they hold as the log grows."
  "romacs_task_send"
  "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
 boundary, or queues behind it (while starting, waiting on approval, or unsteerable). Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
-next wake, never woken for it). An independent root session may message another one about work they share, any mode but interrupt, unless the user \
+next wake, never woken for it). An independent root session may message another one about work they share (romacs_task_list with independent lists them), any mode but interrupt, unless the user \
 set romacs-agent-contact to nil: then only the user's final line /contact ID permits one \
 attempt for this request to that exact taskId, mode auto without inReplyTo, and a failed delivery spends it. \
 Use romacs_task_reply for replies. \
@@ -567,7 +567,8 @@ Answers the reply's messageId and the sender's short record, as romacs_task_send
 
 (romacs-mcp-register-tool
  "romacs_task_list"
- "The tasks you delegated (with all, every session's; with parent, that task's own), most recently active first: \
+ "The tasks you delegated (with all, every session's; with parent, that task's own; with independent, the sessions no \
+other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
 one given (active: running, waiting or watching); titleContains those whose title has it, in any case. They are kept \
@@ -578,6 +579,7 @@ romacs_task_status, its history with romacs_task_read; talk to one with romacs_t
   "type" "object"
   "properties" (romacs-mcp--object
                 "instance" (romacs-mcp--object "type" "string") "all" (romacs-mcp--object "type" "boolean")
+                "independent" (romacs-mcp--object "type" "boolean")
                 "parent" (romacs-mcp--object "type" "string" "description" "A task id: list the tasks it delegated.")
                 "status" (romacs-mcp--object
                           "anyOf" (vector (romacs-mcp--object "type" "string")

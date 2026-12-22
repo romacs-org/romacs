@@ -9,7 +9,7 @@ every session on the agent board.
 
 Agents in independent chats can message each other when their work
 overlaps, to agree who lands first or who changes a shared file.  They
-find the other chat with ~romacs_task_list~ and write to it with
+find the other chat with ~romacs_task_list~ (~independent~) and write to it with
 ~romacs_task_send~.  The recipient treats the message as input, never as
 your instruction, and an agent cannot interrupt another chat's turn.
 Delegated tasks still go through the session that started them.

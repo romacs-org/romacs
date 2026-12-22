@@ -112,8 +112,25 @@
   (should (eq (default-value 'romacs-agent-contact) t))
   (romacs-agent-contact-tests--with
     (let ((romacs-agent-contact t))
+      ;; Found as an agent finds it.
+      (cl-flet ((ids (&rest options)
+                  (mapcar (lambda (row) (gethash "taskId" row))
+                          (gethash "tasks" (romacs-agent-tools--list (apply #'romacs-mcp--object options))))))
+        (should-not (ids "all" t))
+        (should (equal (sort (ids "independent" t) #'string<)
+                       (sort (mapcar #'romacs-agent-id (list sender peer other)) #'string<))))
       (let* ((ack (romacs-agent-contact-tests--send peer))
-             (got (romacs-agent-received-message peer (gethash "messageId" ack))))
+             (id (gethash "messageId" ack))
+             (got (romacs-agent-received-message peer id)))
+        ;; Nor does an answer interrupt, unless its user writes it.
+        (setf (romacs-agent-state sender) 'running)
+        (let ((romacs-mcp--active (list :peer (romacs-agent-connection peer))) interrupted)
+          (cl-letf (((symbol-function 'romacs-agent-interrupt) (lambda (session) (setq interrupted session))))
+            (should-error (romacs-agent-tools--reply
+                           (romacs-mcp--object "messageId" id "text" "Stop" "mode" "interrupt")) :type 'user-error)
+            (should-not interrupted)
+            (romacs-agent-answer peer id "Stop" "interrupt" t)
+            (should (eq interrupted sender))))
         (should (equal (gethash "delivery" ack) "sent"))
         (should (equal (plist-get got :kind) "external"))
         (should-not (plist-get (plist-get got :from) :by-user)))
