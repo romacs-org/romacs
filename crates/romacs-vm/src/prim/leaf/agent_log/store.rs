@@ -2,6 +2,7 @@
 //! the VM's index of it. Until that is read the asking turn parks behind
 //! its worker; where a turn cannot wait it gets t, never a scan in place,
 //! but for a prefix's ids, which the names and a stat for each match tell.
+use super::super::Kind;
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
 use rows::index::{Group, Index, Name, State, Store, queue_behind};
 use rows::{IdQuery, Prefixes};
@@ -159,14 +160,16 @@ impl Leaf<'_> {
     }
 
     fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value) -> Out {
-        let skip = self.agent_rows_exclude(skip)?;
         match query {
             Query::Window(group, limit) => {
-                let window = index.window(*group, *limit, &skip);
+                let window = index.window(*group, *limit, &self.agent_rows_exclude(skip)?);
                 let rows = self.agent_rows_list(&window.rows)?;
                 Ok(self.plist(&[(":rows", rows), (":more", Value::from_bool(window.more)), (":total", number(window.total as u64)?)]))
             }
-            Query::Rows(parent, limit) => self.agent_rows_list(&index.rows(parent.as_deref(), *limit, &skip)),
+            Query::Rows(parent, limit) => {
+                let rows = index.rows(parent.as_deref(), *limit, self.agent_rows_skips(skip)?);
+                self.agent_rows_list(&rows)
+            }
             Query::Named(kind, name) => Ok(self.agent_ids_list(&index.named(*kind, name))),
             Query::Since(place) => {
                 let ids = self.agent_ids_list(&place.map(|place| index.since(place)).unwrap_or_default());
@@ -174,8 +177,24 @@ impl Leaf<'_> {
                 Ok(self.cons(ids, place))
             }
             Query::Ids(query) => Ok(self.agent_ids_list(&index.ids(query))),
-            Query::Requested(parent, request) => Ok(self.opt_str(index.requested(parent.as_deref(), request, &skip).as_deref())),
+            Query::Requested(parent, request) => {
+                let id = index.requested(parent.as_deref(), request, self.agent_rows_skips(skip)?);
+                Ok(self.opt_str(id.as_deref()))
+            }
         }
+    }
+
+    /// Whether SKIP, a list of ids or a table, has an id. A table is asked
+    /// for the few matched, not read: it may hold every session loaded.
+    fn agent_rows_skips(&mut self, skip: Value) -> Result<impl FnMut(&str) -> bool> {
+        let listed = if self.kind(skip) == Kind::HashTable { None } else { Some(self.agent_rows_exclude(skip)?) };
+        Ok(move |id: &str| match &listed {
+            Some(ids) => ids.contains(id),
+            None => {
+                let key = self.string(id);
+                matches!(self.vm.declaration_hash_get(skip, key), Ok(Some(_)))
+            }
+        })
     }
 
     pub(super) fn agent_ids_list(&mut self, ids: &[String]) -> Value {

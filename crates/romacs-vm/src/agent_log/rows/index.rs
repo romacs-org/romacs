@@ -221,12 +221,12 @@ impl Index {
     }
 
     /// The LIMIT newest of PARENT's children, or with none of every
-    /// session, but for SKIP, newest first.
-    pub(crate) fn rows(&self, parent: Option<&str>, limit: usize, skip: &HashSet<String>) -> Vec<SessionRow> {
+    /// session, but for those SKIP holds of, newest first.
+    pub(crate) fn rows(&self, parent: Option<&str>, limit: usize, mut skip: impl FnMut(&str) -> bool) -> Vec<SessionRow> {
         let mut rows: Vec<SessionRow> = match parent {
             Some(parent) => self.children.get(parent).into_iter().flatten()
-                .filter(|id| !skip.contains(*id)).filter_map(|id| self.row(id)).cloned().collect(),
-            None => self.newest(Group::All).filter(|(id, _)| !skip.contains(*id)).take(limit).map(|(_, row)| row.clone()).collect(),
+                .filter(|id| !skip(id)).filter_map(|id| self.row(id)).cloned().collect(),
+            None => self.newest(Group::All).filter(|(id, _)| !skip(id)).take(limit).map(|(_, row)| row.clone()).collect(),
         };
         sort_newest(&mut rows);
         rows.truncate(limit);
@@ -270,10 +270,11 @@ impl Index {
         self.names.get(&(kind, name.to_owned())).into_iter().flatten().cloned().collect()
     }
 
-    /// The newest session PARENT asked for as REQUEST, but for SKIP.
-    pub(crate) fn requested(&self, parent: Option<&str>, request: &str, skip: &HashSet<String>) -> Option<String> {
+    /// The newest session PARENT asked for as REQUEST, but for those SKIP
+    /// holds of.
+    pub(crate) fn requested(&self, parent: Option<&str>, request: &str, mut skip: impl FnMut(&str) -> bool) -> Option<String> {
         let key = (parent.map(str::to_owned), request.to_owned());
-        let (_, id) = self.requests.get(&key)?.iter().rev().find(|(_, id)| !skip.contains(id))?;
+        let (_, id) = self.requests.get(&key)?.iter().rev().find(|(_, id)| !skip(id))?;
         self.row(id).map(|row| row.id.clone())
     }
 }

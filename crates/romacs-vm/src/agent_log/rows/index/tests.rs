@@ -56,13 +56,13 @@ fn window(store: &mut Store, root: &Path, limit: usize) -> Vec<String> {
 
 fn children(store: &mut Store, root: &Path, parent: &str) -> Vec<String> {
     ready(store, root);
-    listed(store.index().unwrap().rows(Some(parent), usize::MAX, &none()))
+    listed(store.index().unwrap().rows(Some(parent), usize::MAX, |_| false))
 }
 
 fn requested(store: &mut Store, root: &Path, parent: Option<&str>, request: &str) -> Option<String> {
     let asked = Instant::now();
     while store.ask(root, Some(asked), false).unwrap() == State::Reading { std::thread::sleep(Duration::from_millis(1)); }
-    store.index().unwrap().requested(parent, request, &none())
+    store.index().unwrap().requested(parent, request, |_| false)
 }
 
 fn changed(store: &mut Store, root: &Path, place: &mut i64) -> Vec<String> {
@@ -283,7 +283,7 @@ fn a_window_holds_what_waits_the_sessions_above_it_and_the_newest_roots() {
     assert_eq!(skipped(Group::All, 2), ("r5 r3".into(), true, 6));
     assert_eq!(skipped(Group::Delegated, 2), ("quiet".into(), false, 1));
     assert!(!index.window(Group::Recent, 5, &none()).more);
-    assert_eq!(listed(index.rows(None, 3, &skip)), ["r5", "r3", "r2"]);
+    assert_eq!(listed(index.rows(None, 3, |id| skip.contains(id))), ["r5", "r3", "r2"]);
     assert!(index.row("quiet").unwrap().owed);
     let ids = |prefixes: Option<&[&str]>, unrecorded| {
         let prefixes = prefixes.map(|texts| super::super::Prefixes::new(texts.iter().map(ToString::to_string).collect()));
@@ -324,15 +324,15 @@ fn a_kept_index_says_what_a_new_one_does() {
         let mut fresh = opened(root);
         ready(&mut store, root);
         let (kept, anew) = (store.index().unwrap(), fresh.index().unwrap());
-        assert_eq!(kept.rows(None, 30, &none()), anew.rows(None, 30, &none()), "step {step}");
+        assert_eq!(kept.rows(None, 30, |_| false), anew.rows(None, 30, |_| false), "step {step}");
         for group in [Group::All, Group::Recent, Group::Roots, Group::Delegated] {
             let window = |index: &Index| { let w = index.window(group, 4, &none()); (w.rows, w.more, w.total) };
             assert_eq!(window(kept), window(anew), "step {step}: {group:?}");
         }
         for n in 0..24 {
             let id = format!("s{n:02}");
-            assert_eq!(kept.rows(Some(&id), 30, &none()), anew.rows(Some(&id), 30, &none()), "step {step}: under {id}");
-            let ask = |index: &Index| (index.requested(Some(&id), &format!("ask-{id}"), &none()), index.named(Name::Title, &id));
+            assert_eq!(kept.rows(Some(&id), 30, |_| false), anew.rows(Some(&id), 30, |_| false), "step {step}: under {id}");
+            let ask = |index: &Index| (index.requested(Some(&id), &format!("ask-{id}"), |_| false), index.named(Name::Title, &id));
             assert_eq!(ask(kept), ask(anew));
         }
         fresh.reads.clear();
