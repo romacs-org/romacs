@@ -40,6 +40,8 @@
   (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -108,7 +110,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
   (dolist (name (and (proper-list-p arglist) arglist))
     (unless (memq name '(&optional &rest))
       (setq env (romacs-lint--bind name t env special emit))))
-  (dolist (form body) (romacs-lint--walk form env known special emit)))
+  (dolist (form body)
+    ;; `(:documentation VALUE)' gives the docstring and is no call.
+    (romacs-lint--walk (pcase form (`(:documentation ,value) value) (_ form)) env known special emit)))
 
 (defun romacs-lint--walk-let (form env known special emit)
   "Walk FORM's initializers and body, then report unused bindings above ENV."
@@ -678,6 +682,7 @@ revision its struct layouts are held to."
          (append
           pins
           (romacs-lint-modules-source-findings forms)
+          (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
