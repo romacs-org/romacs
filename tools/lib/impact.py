@@ -83,6 +83,12 @@ STRUCTURAL = ('romacs-vm::reentry_sites', 'romacs-vm::compile_boundaries', 'roma
 # is built. tools/dev-check leaves them to tools/gate.
 SLOW_RULES = ('romacs-vm::compile_boundaries', 'romacs-vm::primitive_gc_boundary')
 
+# The structural rules that only read sources. The edit loop runs them for a
+# change to romacs-vm, each in its own small target: they link the library its
+# unit tests build anyway, where `all' would build every integration test.
+SOURCE_RULES = tuple(f'romacs-vm::{name}' for name in (
+    'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
+
 NONINCREMENTAL_TESTS = 'tools/lib/nonincremental_tests.txt'
 
 
@@ -230,18 +236,54 @@ PYTHON_ONLY = {
 # The fast loop can test the gate itself without recursively running a gate.
 # These paths still reach everything for acceptance.
 QUICK_TOOLS = {
+    'tools/lib/nonincremental_ert.txt': ('test_nonincremental_ert',),
+    'tools/lib/nonincremental_harnesses.txt': ('test_nonincremental_harnesses',),
+    'tools/lib/smells.py': ('test_smells', 'test_smells_functions'),
     'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
     'tools/romacs-lint': ('test_romacs_lint',),
-    'tools/dev-check': ('test_dev_check', 'test_dev_receipt'),
+    'tools/dev-check': ('test_dev_check', 'test_dev_receipt', 'test_quick_selection'),
     'tools/lib/gate_evidence.py': ('test_gate_evidence', 'test_dev_receipt'),
     'tools/gate': ('gate_test', 'gate_vm_test', 'test_gate_changed', 'test_gate_features'),
     'tools/lib/agents_md.py': ('test_agents_md',),
     'tools/lib/ert_index.py': ('test_impact', 'test_module_ert'),
     'tools/lib/git_changes.py': ('test_gate_changed', 'test_dev_check', 'test_agents_md', 'test_impact'),
-    'tools/lib/impact.py': ('test_impact', 'test_gate_changed', 'test_dev_check', 'test_gate_evidence'),
+    'tools/lib/impact.py': ('test_impact', 'test_gate_changed', 'test_dev_check', 'test_gate_evidence', 'test_quick_selection'),
     'tools/lib/python_tests.py': ('test_python_tests',),
     'tools/lib/test_modules.py': ('test_test_modules', 'test_impact'),
+}
+# Python suites that judge the tree's layout, and the paths they judge, for the edit loop.
+QUICK_LAYOUT = (
+    (re.compile(r'^test/.*\.el$'), 'test_nonincremental_ert'),
+    (re.compile(r'^crates/romacs-vm-gui/harness/.*_live\.py$'),
+     'test_nonincremental_harnesses'),
+    (re.compile(r'^lisp/'), 'test_lisp_layout'),
+    (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
+    (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
+)
+# The source inventories dev-check compares with the tree, and what each reads.
+QUICK_INVENTORIES = {
+    'agents': re.compile(r'(?:^|/)AGENTS\.md$'),
+    'epoch': re.compile(r'^etc/romacs-runtime-epoch\.d/'),
+    'gaps': re.compile(r'^(?:lisp/.*\.el$|ledger/defun-gaps/)'),
+}
+# Bootstrap Lisp whose text Rust unit tests read, and those tests, (PACKAGE,
+# TEST): forms cut out of the file by name, or its first screen. The edit loop
+# runs them for that file alone. Integration tests that only use the file as a
+# sample (syntax_corpus, isolates_gnu, compiled_lisp_world_key) wait for the gate.
+FRONTIERS = {
+    'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
+    'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',
+    'ert_require_chain': 'ordered_real_ert_dependency_frontier',
+    'real_ert_load': 'file_name_handlers_match_gnu',
+}
+WORKSPACE_FORMS = ('romacs-vm-gui', 'startup::tests::runtime_tree::a_workspace_runs_the_lisp_of_the_tree_it_was_given')
+BOOTSTRAP_READERS = {
+    'lisp/elisp/subr.el': (
+        ('romacs-vm', 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'),
+        WORKSPACE_FORMS,
+        ('romacs-vm-gui', 'startup::tests::session::loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock')),
+    'lisp/files/files.el': (WORKSPACE_FORMS,),
 }
 
 
@@ -332,9 +374,15 @@ def python_files(paths, quick=False):
     if quick:
         for path in paths:
             files.update(f'tools/tests/{test}.py' for test in QUICK_TOOLS.get(path, ()))
+            files.update(f'tools/tests/{test}.py' for rx, test in QUICK_LAYOUT if rx.match(path))
             if re.fullmatch(r'tools/tests/(test[_-].+|.+_test)\.py', path):
                 files.add(path)
     return sorted(files)
+
+
+def quick_inventories(paths):
+    """The QUICK_INVENTORIES that PATHS can leave stale."""
+    return [name for name, rx in QUICK_INVENTORIES.items() if any(map(rx.search, paths))]
 
 
 def rust_needed(paths):
@@ -645,41 +693,66 @@ def runs(answer, root, leave=(), structural=None):
     return [(package, flags(package), ' | '.join(found)) for package, found in sorted(terms.items())]
 
 
+def quick_units(targets, whole, readers):
+    """(cargo flags, filter terms) of a package's unit tests: every one of its
+    TARGETS when WHOLE, else the library's named READERS."""
+    if not whole:
+        return (['--lib'], [f'test(={test})' for test in readers]) if readers else ([], [])
+    kinds = {kind for t in targets if t['test'] for kind in t['kind']}
+    flags = ['--lib'] if kinds & {'lib', 'proc-macro', 'rlib'} else []
+    flags += ['--bins'] if 'bin' in kinds else []
+    return flags, ['kind(lib) | kind(bin) | kind(proc-macro)'] if flags else []
+
+
+def quick_files(root, package, targets, names, bootstrap=False):
+    """(cargo flags, filter terms) of PACKAGE's live test files among NAMES, in
+    their folded targets, the source rules in their own."""
+    folded = test_modules.package(root, package)[0] if names and package in test_modules.PACKAGES else {}
+    live = {t['name'] for t in targets if 'test' in t['kind']}
+    homes = {}
+    for name in sorted(names):
+        if name in folded or name in live:
+            target = name if f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
+            homes.setdefault(target, []).append(name)
+    flags, terms = [], []
+    for target, held in sorted(homes.items()):
+        flags += ['--test', target]
+        modules = f" & test(/^({'|'.join(held)})::/)" if held != [target] else ''
+        terms.append(f'binary_id(={package}::{target}){modules}')
+    if bootstrap and package == 'romacs-vm':
+        for name, test in FRONTIERS.items():
+            if name not in names:  # A directly selected file already runs in full.
+                flags += ['--test', name]
+                terms.append(f'binary_id(={package}::{name}) & test(={test})')
+    return flags, terms
+
+
 def quick_runs(paths, root, metadata):
     """Return (focused runs, packages without a focused target).
-    Select unit targets of directly changed crates and directly reached test files.
-    Keep folded identities. No automatic structural or downstream expansion."""
-    answer = select(paths, root, metadata, direct=True)
+    Select unit targets of directly changed crates, directly reached test
+    files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
+    romacs-vm changed, its SOURCE_RULES. No downstream expansion."""
+    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
     if answer['everything']:
         return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
-    files = {}
-    for key in answer['files']:
+    readers, files = {}, {}
+    bootstrap = bool(BOOTSTRAP_READERS.keys() & set(paths))
+    if bootstrap:
+        files['romacs-vm'] = set()
+    for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
+        readers.setdefault(package, []).append(test)
+    rules = [rule for rule in SOURCE_RULES if rule.split('::')[0] in answer['packages']]
+    for key in [*answer['files'], *rules]:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)
     runs, missing = [], []
-    for package in sorted(answer['packages'].keys() | files.keys()):
-        flags = []
-        if package in answer['packages']:
-            kinds = {kind for t in targets[package] if t['test'] for kind in t['kind']}
-            if kinds & {'lib', 'proc-macro', 'rlib'}:
-                flags.append('--lib')
-            if 'bin' in kinds:
-                flags.append('--bins')
-        names = sorted(files.get(package, ()))
-        folded = test_modules.package(root, package)[0] if names and package in test_modules.PACKAGES else {}
-        live = {t['name'] for t in targets[package] if 'test' in t['kind']}
-        names = [name for name in names if name in folded or name in live]
-        terms = ['kind(lib) | kind(bin) | kind(proc-macro)'] if flags else []
-        for target in sorted({folded.get(name, name) for name in names}):
-            flags.extend(['--test', target])
-            modules = [name for name in names if folded.get(name) == target]
-            term = f'binary_id(={package}::{target})'
-            if modules:
-                term += f" & test(/^({'|'.join(modules)})::/)"
-            terms.append(term)
-        if flags:
-            runs.append((package, flags, ' | '.join(terms) if names else 'all()'))
+    for package in sorted(answer['packages'].keys() | files.keys() | readers.keys()):
+        units, unit_terms = quick_units(targets[package], package in answer['packages'], readers.get(package))
+        tests, test_terms = quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
+        if units or tests:
+            everything = package in answer['packages'] and not tests
+            runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))
         else:
             missing.append(package)
     return runs, missing
