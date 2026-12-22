@@ -8,6 +8,10 @@
 
 <p align="center">A programmable personal computing environment in the tradition of Lisp machines, Smalltalk and Emacs.</p>
 
+<p align="center">
+  <a href="https://latchkey.dev/open-source?utm_source=oss-badge"><img src="https://raw.githubusercontent.com/latchkey-dev/badges/main/latchkey-open-source-badge.png" alt="Latchkey Open Source Program" height="28"></a>
+</p>
+
 > [!WARNING]
 > **Romacs is not a replacement for GNU Emacs.** It feels like Emacs because I like Emacs. Your config and packages may not work here.
 >
