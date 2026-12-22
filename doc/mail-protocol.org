@@ -16,8 +16,8 @@ service, NDJSON).
   taken and no socket waits for it.
 - A daemon retires when a =client= request comes from an editor with
   another program (below), or by =romacs-mail stop [--socket PATH]=.  It
-  stops sync, closes its socket, reads nothing more, answers all it has read, a =send= too,
-  and exits; the editors' reconnect starts theirs.  A request it had not
+  stops sync, closes its socket, reads nothing more, answers all it has
+  read, a =send= too, and exits; the editors' reconnect starts theirs.  A request it had not
   read fails there as disconnected, and was not acted on.
 - A daemon of before =client= cannot retire.  Lisp asks it for nothing;
   =stop= ends the process at its socket at once, which can cut a =send=
@@ -39,7 +39,13 @@ One JSON object a line, JSON-RPC 2.0 shapes, as
 =lisp/agents/romacs-agent-rpc.el= frames them.  The longest line is
 1 MiB; bodies larger than that travel as a file path.
 
-- First line, from the daemon on accept:
+- The socket is there before the index is ready, so a client that is
+  connected waits for a daemon that lives, however long.  When an index of
+  before is upgraded the daemon first says
+  ={"jsonrpc":"2.0","method":"upgrading","params":{}}=, once.  Lisp then
+  refuses requests with that reason.  An =error= event before the next line
+  says why there will be no daemon, and the socket closes.
+- First line otherwise, once the index is ready:
   ={"hello":"romacs-mail","version":[1,1],"capabilities":[...],"max_line":1048576,"index":PATH}=.
   =capabilities= names the requests it serves.
   =index= is the SQLite file Lisp reads lists from (below).
@@ -80,7 +86,8 @@ other and with events (=changed=).
   ID, which are in one thread.  As =message=, and in what =tag= changes, it is
   =kind= =invalid= when several have it, and the error names them.
 - An index from before names gets them at the first start, before the daemon
-  answers, in one transaction.  A row that held files of different mails
+  answers, in one transaction: one that breaks off, as on a full disk,
+  leaves the index as it was.  A row that held files of different mails
   becomes one for each, all with its tags.  The build of before still opens
   that index, shows such mails as it did and may add mail.  The next start
   names what it added and gives each mail back the tags it had.

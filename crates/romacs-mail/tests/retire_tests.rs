@@ -41,9 +41,12 @@ impl Home {
         command
     }
 
-    /// Start a daemon, as an editor does that finds none; its place here.
+    /// Start a daemon, as an editor does that finds none: nobody reads what
+    /// it prints.  Its place here.
     fn serve(&mut self) -> usize {
-        self.daemons.push(self.command(&["serve"]).spawn().expect("serve"));
+        let mut daemon = self.command(&["serve"]).stderr(std::process::Stdio::piped()).spawn().expect("serve");
+        drop(daemon.stderr.take());
+        self.daemons.push(daemon);
         self.daemons.len() - 1
     }
 
@@ -112,6 +115,67 @@ fn a_second_daemon_leaves_the_first_alone() {
     within("the second ends", || (!home.runs(second)).then_some(()));
     assert!(client.call("status", &json!({})).is_ok());
     assert!(home.runs(first));
+}
+
+/// The index as a build from before names left it, held so that its upgrade
+/// cannot go on until this is dropped.
+fn held_index_of_before(home: &mut Home) -> rusqlite::Connection {
+    std::fs::write(home.at("Mail/Inbox/cur/1:2,"), "Message-ID: <one@x>\r\nFrom: ann@example.org\r\n\r\nText\r\n").expect("deliver");
+    let first = home.serve();
+    let mut client = home.connect();
+    client.call("configure", &json!({"root": home.at("Mail")})).expect("configure");
+    within("the mail is read", || (client.call("count", &json!({"query": "*"})).expect("count")["count"] == 1).then_some(()));
+    assert!(home.command(&["stop"]).output().expect("stop").status.success());
+    within("it ends", || (!home.runs(first)).then_some(()));
+    let held = rusqlite::Connection::open(home.at("romacs/mail/index.sqlite")).expect("open");
+    held.execute_batch("UPDATE messages SET name = NULL; BEGIN IMMEDIATE").expect("hold");
+    held
+}
+
+fn unnamed(index: &rusqlite::Connection) -> i64 {
+    index.query_row("SELECT COUNT(*) FROM messages WHERE name IS NULL", [], |r| r.get(0)).expect("count")
+}
+
+/// Whoever comes meanwhile is told, and answered when it is done.
+#[test]
+fn an_upgrade_is_told_and_waited_for() {
+    let mut home = Home::new();
+    let held = held_index_of_before(&mut home);
+    let daemon = home.serve();
+    let socket = home.at("romacs/services/mail.sock");
+    for _ in 0..2 {
+        let mut stream = BufReader::new(within("its socket is there", || UnixStream::connect(&socket).ok()));
+        let mut line = String::new();
+        stream.read_line(&mut line).expect("read");
+        assert_eq!(serde_json::from_str::<Value>(&line).expect("json")["method"], "upgrading");
+    }
+    let second = home.serve();
+    within("no second one stays", || (!home.runs(second)).then_some(()));
+    let asked = home.command(&["count", "*"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("count");
+    assert_eq!(unnamed(&held), 1);
+    held.execute_batch("ROLLBACK").expect("let go");
+    let output = asked.wait_with_output().expect("answer");
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stderr).contains("being upgraded"), "{output:?}");
+    assert_eq!(unnamed(&held), 0);
+    assert!(home.runs(daemon));
+}
+
+/// It ends, says why, and leaves the index as it was.
+#[test]
+fn an_upgrade_that_fails_is_told() {
+    let mut home = Home::new();
+    let held = held_index_of_before(&mut home);
+    let daemon = home.serve();
+    let socket = home.at("romacs/services/mail.sock");
+    let mut stream = within("its socket is there", || UnixStream::connect(&socket).ok());
+    let mut said = String::new();
+    stream.read_to_string(&mut said).expect("read");
+    let last: Value = serde_json::from_str(said.lines().last().expect("a line")).expect("json");
+    assert_eq!((&last["method"], &last["params"]["op"]), (&json!("error"), &json!("index upgrade")));
+    assert!(last["params"]["message"].as_str().expect("message").contains("The index is whole"));
+    within("it ends", || (!home.runs(daemon)).then_some(()));
+    assert_eq!(unnamed(&held), 1);
+    assert!(!socket.exists());
 }
 
 /// Sends `spool` through the server at `port`; the request is not waited for.

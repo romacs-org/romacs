@@ -131,12 +131,24 @@ CREATE INDEX IF NOT EXISTS idx_search_results_id ON search_results (search_id, i
 /// # Errors
 /// Returns `MailError::Io` or `MailError::Db` if opening or schema setup fails.
 pub fn open_writer(path: &Path) -> Result<Connection, MailError> {
+    open_writer_telling(path, || {})
+}
+
+/// [`open_writer`], which calls `upgrading` before it upgrades the index of a
+/// build from before: that can take minutes.
+///
+/// # Errors
+/// As [`open_writer`].
+pub fn open_writer_telling(path: &Path, upgrading: impl FnOnce()) -> Result<Connection, MailError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut conn = Connection::open(path)?;
     configure_connection(&conn, true)?;
     conn.execute_batch(BASE_SCHEMA)?;
+    if crate::db::migrate::is_old(&conn)? {
+        upgrading();
+    }
     crate::db::split::add_columns(&conn)?;
     conn.execute_batch(SECONDARY_INDEXES)?;
     conn.execute_batch(crate::sync::store::SYNC_SCHEMA)?;

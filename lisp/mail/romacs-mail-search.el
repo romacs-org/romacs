@@ -20,6 +20,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
+(require 'romacs-mail-desktop)
 (require 'romacs-desktop-view)
 (require 'romacs-mail-find)
 (require 'romacs-working)

@@ -302,12 +302,12 @@ thread's snippets by message id, read after its `tree' reply.")
 
 (cl-defstruct (romacs-mail--conn (:constructor romacs-mail--conn-make) (:copier nil))
   "State of the single connection to the `romacs-mail' daemon.
-REFUSED is the error every request gets of a daemon too old to be asked.
+REFUSED is the error every request gets of a daemon that cannot be asked.
 RETIRING is t for one that ends: what is queued goes to the next."
   rpc ready refused retiring hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  queued retry-timer (retry-left 0) spawned)
+  queued retry-timer (retry-left 0))
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -322,6 +322,11 @@ RETIRING is t for one that ends: what is queued goes to the next."
   "The mail daemon that runs is older than this Romacs and could act on the wrong mail: \
 the command romacs-mail-restart-daemon replaces it"
   "Why nothing is asked of a daemon without the `client' request.")
+
+(defconst romacs-mail--upgrading
+  "The mail index is being upgraded, which can take some minutes.  \
+Nothing was done: ask again when it is finished"
+  "Why nothing is asked of a daemon that is not ready for that.")
 
 (defvar romacs-mail--replaced nil
   "Non-nil once a daemon of another program retired for this session.
@@ -507,10 +512,7 @@ Only one does: two editors with different programs would take turns.")
     (let ((conn (romacs-mail--conn-make)))
       (setq romacs-mail--conn conn)
       (unless (romacs-mail--try-socket conn)
-        (unless (romacs-mail--conn-spawned conn)
-          (setf (romacs-mail--conn-spawned conn) t)
-          (romacs-mail--spawn-daemon))
-        (setf (romacs-mail--conn-retry-left conn) romacs-mail--retry-max
+        (setf (romacs-mail--conn-retry-left conn) (if (romacs-mail--spawn-daemon) romacs-mail--retry-max 0)
               (romacs-mail--conn-retry-timer conn)
               (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
       conn)))
@@ -601,24 +603,36 @@ A daemon that cannot take that is asked for nothing."
        (unless romacs-mail--replaced
          (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
        (lambda (result err)
-         (cond (err (romacs-mail--refuse conn))
+         (cond (err (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
                ((eq t (gethash "retiring" result))
                 (setq romacs-mail--replaced t)
                 (setf (romacs-mail--conn-retiring conn) t))
                (t (romacs-mail--ready conn)))))
-    (romacs-mail--refuse conn)))
+    (romacs-mail--refuse conn "outdated" romacs-mail--outdated)))
 
-(defun romacs-mail--refuse (conn)
-  "Answer every request on CONN, whose daemon is too old, with why."
-  (let ((err (romacs-mail--error "outdated" romacs-mail--outdated)))
+(defun romacs-mail--refuse (conn kind why)
+  "Answer every request on CONN with WHY, of KIND, until it is ready."
+  (let ((err (romacs-mail--error kind why)))
     (setf (romacs-mail--conn-refused conn) err)
-    (setq romacs-mail--was-connected t) ; Views read once it is replaced.
+    (setq romacs-mail--was-connected t) ; Views read once it is ready or replaced.
     (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err)))
+
+(defun romacs-mail--handle-early (conn method params)
+  "Take METHOD with PARAMS, what the daemon on CONN says before its `hello'.
+It upgrades the index, or cannot: each request is then answered with that."
+  (if (equal method "upgrading")
+      (progn (romacs-mail--refuse conn "upgrading" romacs-mail--upgrading)
+             (romacs-mail--notify "The mail index is being upgraded.  Mail is back when that is done"))
+    (romacs-mail--handle-event method params)
+    (romacs-mail--refuse conn "unavailable" (format "Mail %s failed: %s" (gethash "op" params) (gethash "message" params)))))
 
 (defun romacs-mail--ready (conn)
   "Send `configure' and the queued calls on CONN, which takes them now."
   (let ((reconnected romacs-mail--was-connected))
-    (setf (romacs-mail--conn-ready conn) t)
+    (when (romacs-mail--conn-refused conn)
+      (romacs-mail--notify "The mail index is upgraded"))
+    (setf (romacs-mail--conn-ready conn) t
+          (romacs-mail--conn-refused conn) nil)
     (setq romacs-mail--was-connected t
           romacs-mail--reconnect-delay 0.25)
     (romacs-mail--dispatch-request conn "configure" (romacs-mail--configure-params) nil)
@@ -663,21 +677,30 @@ A daemon that cannot take that is asked for nothing."
             (funcall cb (gethash "result" msg) (gethash "error" msg))
           (error (romacs-mail--notify (error-message-string err) 'error)))))
      ((stringp method)
-      (romacs-mail--handle-event method (or (gethash "params" msg) (romacs-agent-rpc-object)))))))
+      (let ((params (or (gethash "params" msg) (romacs-agent-rpc-object))))
+        (if (romacs-mail--conn-hello conn)
+            (romacs-mail--handle-event method params)
+          (romacs-mail--handle-early conn method params)))))))
 
 (defun romacs-mail--drop (conn)
   "Handle an unexpected drop on CONN: keep open SQLite handles and reconnect.
-What waited for a daemon that retires is asked of the next one."
+What waited for a daemon that retires is asked of the next one.  One that
+ended before it was ready would end so again: the next request starts it."
   (when (eq conn romacs-mail--conn)
-    (let* ((retiring (romacs-mail--conn-retiring conn))
+    (let* ((unready (and (not (romacs-mail--conn-hello conn)) (romacs-mail--conn-refused conn)))
+           (retiring (romacs-mail--conn-retiring conn))
            (waiting (and retiring (romacs-mail--take-queued conn))))
       (setq romacs-mail--conn nil)
       (romacs-mail--teardown conn nil)
-      (if (not retiring)
-          (romacs-mail--schedule-reconnect)
+      (cond
+       (retiring
         (let ((next (romacs-mail-connect)))
           (setf (romacs-mail--conn-queued next)
-                (append (romacs-mail--conn-queued next) (nreverse waiting))))))))
+                (append (romacs-mail--conn-queued next) (nreverse waiting)))))
+       ((null unready) (romacs-mail--schedule-reconnect))
+       ((equal "upgrading" (gethash "kind" (gethash "data" unready)))
+        (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
+                             'error))))))
 
 (defun romacs-mail--filter (process chunk)
   "Process filter for the `romacs-mail' socket PROCESS receiving CHUNK."

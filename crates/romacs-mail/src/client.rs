@@ -24,16 +24,23 @@ impl MailClient {
         let stream = UnixStream::connect(socket_path)?;
         let writer = stream.try_clone()?;
         let mut reader = BufReader::new(stream);
-        let line = match read_bounded_line(&mut reader, MAX_LINE_BYTES)? {
-            ReadLineResult::Line(l) => l,
-            ReadLineResult::Eof => {
-                return Err(MailError::Internal("daemon closed socket before hello".into()));
-            }
-            ReadLineResult::TooLong => {
-                return Err(MailError::Invalid("daemon hello exceeded max line".into()));
+        let hello = loop {
+            let line = match read_bounded_line(&mut reader, MAX_LINE_BYTES)? {
+                ReadLineResult::Line(l) => l,
+                ReadLineResult::Eof => {
+                    return Err(MailError::Internal("daemon closed socket before hello".into()));
+                }
+                ReadLineResult::TooLong => {
+                    return Err(MailError::Invalid("daemon hello exceeded max line".into()));
+                }
+            };
+            let said: Value = serde_json::from_str(&line)?;
+            match said["method"].as_str() {
+                Some("upgrading") => eprintln!("romacs-mail: the mail index is being upgraded, this waits until it is done"),
+                Some(_) => return Err(MailError::Internal(format!("mail {}: {}", said["params"]["op"], said["params"]["message"]).replace('"', ""))),
+                None => break serde_json::from_value::<HelloBanner>(said)?,
             }
         };
-        let hello: HelloBanner = serde_json::from_str(&line)?;
         Ok(Self {
             hello,
             reader,

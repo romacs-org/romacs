@@ -3,7 +3,7 @@
 //! and a file it adds is not `sorted`, so this also puts right an index that
 //! was used with one in between.
 
-use crate::db::files::{par_map, read_head};
+use crate::db::files::{par_map, read_headers};
 use crate::db::index::{forget_message, insert_message_with_tags, mail_named, parse_one_file, sync_maildir_flag_tags};
 use crate::db::name::{message_id, name};
 use crate::db::threads::{refresh_one_thread, regroup_threads};
@@ -14,8 +14,8 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use rustc_hash::FxHashSet;
 use std::path::Path;
 
-/// Bytes of a file read for its headers.
-const HEAD_BYTES: u64 = 256 * 1024;
+/// Rows held at once: an index can have a million.
+const BATCH: usize = 4096;
 
 /// A build from before takes a renamed file of a mail for one of the mail that
 /// has the plain Message-ID, and drops the row left without files.  What tags
@@ -36,13 +36,16 @@ END;
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn add_columns(conn: &Connection) -> Result<(), MailError> {
     for (table, column, kind) in [("messages", "name", "TEXT"), ("files", "sorted", "INTEGER NOT NULL DEFAULT 0")] {
-        let has = conn.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?.exists([table, column])?;
-        if !has {
+        if !has_column(conn, table, column)? {
             conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
         }
     }
     conn.execute_batch(LEFT_TAGS)?;
     Ok(())
+}
+
+pub(super) fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, MailError> {
+    Ok(conn.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?.exists([table, column])?)
 }
 
 /// A row without a name, or with files not known to be of its mail.
@@ -68,48 +71,54 @@ struct Told {
 }
 
 /// Name every mail that has no name, and give different mails in one row a
-/// row each: files are read first, then all is changed in one transaction.
+/// row each, all in one transaction.
 /// A file that cannot be read stays where it is, for the next start to try.
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn name_mails(conn: &mut Connection) -> Result<(), MailError> {
-    let started = std::time::Instant::now();
-    let rows = unsorted(conn)?;
-    let told = par_map(&rows, tell);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let ids = unsorted(&tx)?;
     let mut several = Vec::new();
-    for (row, told) in rows.iter().zip(&told) {
-        if !name_row(&tx, row, told)? {
-            several.push((row, told));
+    for batch in ids.chunks(BATCH) {
+        for (row, told) in rows(&tx, batch)? {
+            if !name_row(&tx, &row, &told)? {
+                several.push(row.id);
+            }
         }
     }
     let mut threads = Vec::new();
-    for (row, told) in &several {
-        threads.push(row.thread);
-        separate(&tx, row, told, &mut threads)?;
+    for batch in several.chunks(BATCH) {
+        for (row, told) in rows(&tx, batch)? {
+            threads.push(row.thread);
+            separate(&tx, &row, &told, &mut threads)?;
+        }
     }
     for thread in regroup_threads(&tx, threads)? {
         refresh_one_thread(&tx, thread)?;
     }
     tx.execute("DELETE FROM left_tags", [])?;
     tx.commit()?;
-    if !rows.is_empty() {
-        eprintln!("romacs-mail: named {} mails, {} rows held several, in {} ms", rows.len(), several.len(), started.elapsed().as_millis());
-    }
     Ok(())
 }
 
-fn unsorted(conn: &Connection) -> Result<Vec<Row>, MailError> {
-    let mut stmt = conn.prepare(
+/// The numbers of the rows to name or sort.
+fn unsorted(conn: &Connection) -> Result<Vec<i64>, MailError> {
+    let mut stmt = conn.prepare("SELECT id FROM messages WHERE name IS NULL UNION SELECT message_id FROM files WHERE sorted = 0")?;
+    Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+/// The rows `ids`, and what their files tell.
+fn rows(conn: &Connection, ids: &[i64]) -> Result<Vec<(Row, Told)>, MailError> {
+    let mut stmt = conn.prepare_cached(
         "SELECT m.id, m.thread_id, m.message_id, m.name, m.from_addr, m.date,
                 json_group_array(json_array(f.folder, f.path) ORDER BY f.path) FILTER (WHERE f.path IS NOT NULL),
                 COUNT(f.path) <= 1 AND TOTAL(f.size <> m.size OR f.mtime = m.date) = 0
          FROM messages m LEFT JOIN files f ON f.message_id = m.id
-         WHERE m.name IS NULL OR m.id IN (SELECT message_id FROM files WHERE sorted = 0)
+         WHERE m.id IN (SELECT value FROM json_each(?1))
          GROUP BY m.id",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map([serde_json::to_string(ids)?], |r| {
         Ok(Row {
             id: r.get(0)?,
             thread: r.get(1)?,
@@ -121,7 +130,9 @@ fn unsorted(conn: &Connection) -> Result<Vec<Row>, MailError> {
             plain: r.get(7)?,
         })
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let rows: Vec<Row> = rows.collect::<Result<_, _>>()?;
+    let told = par_map(&rows, tell);
+    Ok(rows.into_iter().zip(told).collect())
 }
 
 fn tell(row: &Row) -> Told {
@@ -132,7 +143,7 @@ fn tell(row: &Row) -> Told {
     }
     let undated = name(id, &row.from, None);
     let of_file = |(_, path): &(String, String)| {
-        let said = envelope_in(&read_head(path, HEAD_BYTES)?);
+        let said = envelope_in(&read_headers(path)?);
         Some(name(id, &said.from, said.date))
     };
     let files: Vec<_> = row.files.iter().map(of_file).collect();

@@ -33,7 +33,7 @@ a daemon with an empty index that the editor finds by itself."
   `(let ((root (make-temp-file "rmail-identity-" t)) (romacs-mail-thread-view 'flat))
      (unwind-protect
          (romacs-mail-e2e--with-daemon root "allowed@example.org"
-           (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'ignore))
+           (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'always))
              (cl-labels
                  ((index (mails &optional count)
                     (dolist (mail mails) (apply #'romacs-mail-e2e--message root mail))
@@ -593,6 +593,101 @@ of it; the send was asked of the last one, and only the user repeats it."
           (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
           (romacs-mail-show-archive-thread)
           (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived"))))))))
+
+;;; An index of before is upgraded first
+
+(defmacro romacs-mail-identity-tests--upgrading (&rest body)
+  "BODY while the daemon upgrades the index and cannot go on: (go) lets it.
+The editor has asked for its mail, by `romacs-mail-connect'."
+  (declare (indent 0) (debug t))
+  `(romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+     (let ((romacs-mail-program prog) (writer (sqlite-open (romacs-mail--conn-index-path romacs-mail--conn))))
+       (romacs-mail-identity-tests--open "subject:plans")
+       (romacs-mail-disconnect)
+       (delete-process daemon-proc)
+       (delete-file sock)
+       (sqlite-execute writer "update messages set name = null")
+       (sqlite-execute writer "begin immediate")
+       (setq e2e-toasts nil)
+       (cl-flet ((go () (sqlite-execute writer "rollback") (sqlite-close writer)))
+         (ignore #'go)
+         (romacs-mail-identity-tests--spawning prog
+           (romacs-mail-connect)
+           (should (romacs-mail-e2e--wait (lambda () (romacs-mail--conn-refused romacs-mail--conn))))
+           ,@body)))))
+
+(ert-deftest romacs-mail-identity-an-upgrade-is-waited-for ()
+  "Said once, and why each request is refused.  Views then read by themselves."
+  (romacs-mail-identity-tests--upgrading
+    (let ((daemon daemon-proc) (errors nil) (list nil))
+      (dolist (method '("status" "tag" "send"))
+        (romacs-mail-request method nil (lambda (_ err) (push (gethash "message" err) errors))))
+      (should (equal (make-list 3 romacs-mail--upgrading) errors))
+      (should (equal '(("The mail index is being upgraded.  Mail is back when that is done")) e2e-toasts))
+      ;; Another editor, or this one started again, finds the same daemon.
+      (romacs-mail-disconnect)
+      (romacs-mail-connect)
+      (should (romacs-mail-e2e--wait (lambda () (romacs-mail--conn-refused romacs-mail--conn))))
+      (should (eq daemon daemon-proc))
+      (setq e2e-toasts nil)
+      (save-window-excursion
+        (romacs-mail-search "plans")
+        (setq list (current-buffer))
+        (should (string-search romacs-mail--upgrading (buffer-string))))
+      (go)
+      (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
+      (should (equal '(("The mail index is upgraded")) e2e-toasts))
+      (should-not (romacs-mail--conn-refused romacs-mail--conn))
+      (save-window-excursion
+        (switch-to-buffer list)
+        (romacs--run-window-change-functions)
+        (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (romacs-list-shown-rows))))))
+      (kill-buffer list)
+      (romacs-mail-show-archive-thread)
+      (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived"))))))
+
+(ert-deftest romacs-mail-identity-a-list-needs-no-other-view ()
+  "The first list of a session shows its rows, or why it has none."
+  (with-temp-buffer
+    (should (equal 0 (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
+                            (append (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
+                                    '("-l" "romacs-mail-search" "--eval"
+                                      "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused-p)) (kill-emacs 1))")))))))
+
+(ert-deftest romacs-mail-identity-an-upgrade-that-ends-early-is-told ()
+  "At once, and it is not begun again and again."
+  (romacs-mail-identity-tests--upgrading
+    (setq e2e-toasts nil)
+    (delete-process daemon-proc)
+    (should (romacs-mail-e2e--wait (lambda () (null romacs-mail--conn))))
+    (should (string-search "ended before the index was upgraded" (caar e2e-toasts)))
+    (should-not romacs-mail--reconnect-timer)
+    (go)
+    (romacs-mail-connect)
+    (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))))
+
+(ert-deftest romacs-mail-identity-an-upgrade-that-fails-says-why ()
+  "As when the disk is full."
+  (romacs-mail-identity-tests--upgrading
+    (setq e2e-toasts nil)
+    ;; It waits five seconds for the lock.
+    (should (romacs-mail-e2e--wait (lambda () (null romacs-mail--conn)) 20))
+    (should (= 1 (length e2e-toasts)))
+    (should (string-match-p "\\`Mail index upgrade failed: .*locked.*The index is whole" (caar e2e-toasts)))
+    (should-not romacs-mail--reconnect-timer)
+    (should (sqlite-select writer "select 1 from messages where name is null"))
+    (go)))
+
+(ert-deftest romacs-mail-identity-a-daemon-that-cannot-start-is-told-at-once ()
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (romacs-mail-disconnect)
+    (delete-process daemon-proc)
+    (delete-file sock)
+    (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'ignore))
+      (let ((error nil) (start (float-time)))
+        (romacs-mail-request "status" nil (lambda (_ err) (setq error err)))
+        (should (romacs-mail-e2e--wait (lambda () error)))
+        (should (< (- (float-time) start) 5))))))
 
 ;;; Asked once
 

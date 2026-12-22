@@ -293,6 +293,19 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
     (romacs-agent-mail-tests--ok "mail_tag" "action" "flag" "query" "subject:plans")
     (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "flagged")))))
 
+(ert-deftest romacs-agent-mail-an-upgrade-is-no-broken-daemon ()
+  "Each tool says what goes on, and that nothing was done."
+  (romacs-mail-identity-tests--upgrading
+    (dolist (call '(("mail_status") ("mail_search" "query" "plans") ("mail_read" "thread" "start@example.org")
+                    ("mail_tag" "thread" "start@example.org" "action" "delete") ("mail_contacts" "query" "a")))
+      (should (equal (concat romacs-mail--upgrading " (upgrading)") (apply #'romacs-agent-mail-tests--error call))))
+    ;; Also the first question of all.
+    (romacs-mail-disconnect)
+    (should (string-search "being upgraded" (romacs-agent-mail-tests--error "mail_tag" "thread" "start@example.org" "action" "delete")))
+    (go)
+    (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
+    (should-not (romacs-mail-identity-tests--tagged "deleted"))))
+
 (ert-deftest romacs-agent-mail-a-target-is-one-that-was-given ()
   "Two, or one with nothing in it, are refused by name.  The view that is open
 is read only when there is none."

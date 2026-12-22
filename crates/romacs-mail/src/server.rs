@@ -3,7 +3,7 @@
 use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
-use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer};
+use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
 use crate::db::search::{clear_search_results, execute_count};
 use crate::db::tags::{folders, tag_counts};
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -23,6 +23,7 @@ use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
 use retire::{Retirement, Session};
+use waiting::Waiting;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -40,6 +41,7 @@ mod identity;
 mod parts;
 mod rescan;
 mod retire;
+mod waiting;
 #[cfg(test)]
 mod tests;
 mod writer;
@@ -310,12 +312,16 @@ pub fn start_server_with_rescan(
     if paths.socket_path.exists() {
         let _ = std::fs::remove_file(&paths.socket_path);
     }
-    let conn = open_writer(&paths.index_path)?;
-    clear_search_results(&conn)?;
-    let initial_cfg = load_config(&conn)?.unwrap_or_default();
+    let waiting = Waiting::open(&paths.socket_path)?;
+    let (conn, initial_cfg, fast_index) = match open_index(&paths.index_path, || waiting.say_upgrading()) {
+        Ok(index) => index,
+        Err(err) => {
+            waiting.fail(&err);
+            return Err(err);
+        }
+    };
     let counts = rescan::read_counts(&conn);
-    let fast_index = FastIndex::load(&conn)?;
-    let listener = UnixListener::bind(&paths.socket_path)?;
+    let (listener, early) = waiting.close()?;
     crate::warm::spawn(&paths.index_path);
     crate::temp_files::remove_old(&paths.tmp_dir);
 
@@ -329,13 +335,21 @@ pub fn start_server_with_rescan(
     let writer = writer::Writer::new(conn, Arc::clone(&shared));
     let writer_thread = thread::spawn(move || writer.run(writer_rx, rescan_interval));
     let accept_shared = Arc::clone(&shared);
-    let accept_thread = thread::spawn(move || accept_loop(&listener, &accept_shared));
+    let accept_thread = thread::spawn(move || accept_loop(&listener, early, &accept_shared));
     Ok(Some(ServerHandle {
         accept_thread,
         writer_thread,
         shared,
         lock,
     }))
+}
+
+fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<(Connection, MailConfig, FastIndex), MailError> {
+    let conn = open_writer_telling(path, upgrading)?;
+    clear_search_results(&conn)?;
+    let config = load_config(&conn)?.unwrap_or_default();
+    let fast_index = FastIndex::load(&conn)?;
+    Ok((conn, config, fast_index))
 }
 
 /// Run the daemon in the foreground until it is replaced (exits `Ok(())` if already running).
@@ -362,10 +376,10 @@ fn ensure_socket_dir(socket_path: &Path) -> Result<(), MailError> {
     Ok(())
 }
 
-/// Serve every client until `closing`; those there are then.
-fn accept_loop(listener: &UnixListener, shared: &Arc<SharedState>) -> Vec<Session> {
+/// Serve `early` and every client until `closing`; those there are then.
+fn accept_loop(listener: &UnixListener, early: Vec<UnixStream>, shared: &Arc<SharedState>) -> Vec<Session> {
     let mut sessions: Vec<Session> = Vec::new();
-    for stream in listener.incoming() {
+    for stream in early.into_iter().map(Ok).chain(listener.incoming()) {
         if shared.closing.load(Ordering::SeqCst) {
             break;
         }

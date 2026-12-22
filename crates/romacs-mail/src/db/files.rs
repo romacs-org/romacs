@@ -45,6 +45,17 @@ pub fn read_head(path: &str, max: u64) -> Option<Vec<u8>> {
     Some(head)
 }
 
+/// The headers of the file at `path`, and some of what follows.
+#[must_use]
+pub fn read_headers(path: &str) -> Option<Vec<u8>> {
+    let mut head = read_head(path, 8 * 1024)?;
+    let ends = |head: &[u8]| [&b"\n\r\n"[..], b"\n\n"].iter().any(|end| memchr::memmem::find(head, end).is_some());
+    if !ends(&head) {
+        head = read_head(path, 256 * 1024)?;
+    }
+    Some(head)
+}
+
 /// When the file at `path` was written, which dates a message without `Date`.
 #[must_use]
 pub fn modified(path: &str) -> i64 {

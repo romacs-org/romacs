@@ -2,6 +2,7 @@
 
 use crate::db::authors::{drop_stored_authors, sender_addresses};
 use crate::db::name::message_id;
+use crate::db::split::has_column;
 use crate::db::threads::rebuild_all_threads_in;
 use crate::mime::{msgid, parse_thread_ids};
 use crate::model::MailError;
@@ -24,10 +25,9 @@ pub fn upgrade(conn: &mut Connection) -> Result<(), MailError> {
     if version(conn)? >= THREAD_IDS_VERSION {
         return Ok(());
     }
-    let started = std::time::Instant::now();
     let senders = sender_addresses(conn)?;
     let shared = shared_dangling(conn)?;
-    let suspects = load_suspects(conn, &senders, &shared.messages)?;
+    let suspects = load_suspects(conn, &senders, &shared)?;
     let total = suspects.len();
     let reread: Vec<_> = suspects.into_iter().filter_map(Suspect::reread).collect();
     let failed = total - reread.len();
@@ -52,17 +52,13 @@ pub fn upgrade(conn: &mut Connection) -> Result<(), MailError> {
         tx.pragma_update(None, "user_version", THREAD_IDS_VERSION)?;
     }
     tx.commit()?;
-    if has_messages {
-        eprintln!(
-            "romacs-mail: rethreaded index ({} messages re-read, {} shared dangling ids, {} files unreadable{}) in {} ms",
-            reread.len(),
-            shared.tokens,
-            failed,
-            if failed > 0 { ", tried again next start" } else { "" },
-            started.elapsed().as_millis()
-        );
-    }
     Ok(())
+}
+
+/// Whether the index has mail as a build from before left it.
+pub(super) fn is_old(conn: &Connection) -> Result<bool, MailError> {
+    let old = version(conn)? < THREAD_IDS_VERSION || !has_column(conn, "messages", "name")?;
+    Ok(conn.prepare(if old { "SELECT 1 FROM messages" } else { "SELECT 1 FROM messages WHERE name IS NULL" })?.exists([])?)
 }
 
 fn version(conn: &Connection) -> Result<i64, MailError> {
@@ -88,17 +84,11 @@ impl Suspect {
     }
 }
 
-/// Ids no indexed message has that two or more messages refer to, and
-/// those messages.  Older parsing took such tokens from prose (an alias, a
-/// list address); one shared joins replies that have nothing else in
-/// common.  A real parent missing from the index is one too: re-reading
+/// The messages that refer to an id no indexed message has, as others do.
+/// Older parsing took such tokens from prose (an alias, a list address); one
+/// shared joins replies that have nothing else in common.  A real parent missing from the index is one too: re-reading
 /// its replies finds the same ids again.
-struct SharedDangling {
-    tokens: usize,
-    messages: FxHashSet<i64>,
-}
-
-fn shared_dangling(conn: &Connection) -> Result<SharedDangling, MailError> {
+fn shared_dangling(conn: &Connection) -> Result<FxHashSet<i64>, MailError> {
     let mut known = FxHashSet::default();
     {
         let mut stmt = conn.prepare("SELECT name FROM messages")?;
@@ -118,12 +108,7 @@ fn shared_dangling(conn: &Connection) -> Result<SharedDangling, MailError> {
             }
         }
     }
-    let mut out = SharedDangling { tokens: 0, messages: FxHashSet::default() };
-    for ids in by_token.into_values().filter(|ids| ids.len() >= 2) {
-        out.tokens += 1;
-        out.messages.extend(ids);
-    }
-    Ok(out)
+    Ok(by_token.into_values().filter(|ids| ids.len() >= 2).flatten().collect())
 }
 
 /// Messages whose stored ids older parsing got wrong, or that share a
