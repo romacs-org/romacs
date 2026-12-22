@@ -172,9 +172,7 @@ impl RemoteManager {
         }
         match conn.ask(Request::Stat { path: remote.localname.clone(), follow_links: follow }, quit)? {
             Response::Stat { attr, watched } => {
-                let mut cache = lock(&conn.cache);
-                let watched = cache.promised(watched, asked);
-                cache.put_stat(&remote.localname, follow, attr.clone(), watched);
+                conn.keep(asked, |cache| cache.put_stat(&remote.localname, follow, attr.clone(), watched));
                 Ok(attr)
             }
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected stat reply: {other:?}"))),
@@ -191,12 +189,13 @@ impl RemoteManager {
 
     pub fn truename(&self, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<String, RpcError> {
         let conn = self.get_or_connect(remote, quit)?;
-        if let Some(cached) = lock(&conn.cache).get_truename(&remote.localname) {
+        let (cached, asked) = conn.recall(|cache| cache.get_truename(&remote.localname));
+        if let Some(cached) = cached {
             return Ok(cached);
         }
         match conn.ask(Request::Truename { path: remote.localname.clone() }, quit)? {
             Response::Text(t) => {
-                lock(&conn.cache).put_truename(&remote.localname, t.clone());
+                conn.keep(asked, |cache| cache.put_truename(&remote.localname, t.clone()));
                 Ok(t)
             }
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected truename reply: {other:?}"))),
@@ -211,9 +210,7 @@ impl RemoteManager {
         }
         match conn.ask(Request::OpenProbe { path: remote.localname.clone(), find_vc }, quit)? {
             Response::OpenProbe { probe, watched } => {
-                let mut cache = lock(&conn.cache);
-                let watched = cache.promised(watched, asked);
-                cache.put_probe(&remote.localname, probe.clone(), watched);
+                conn.keep(asked, |cache| cache.put_probe(&remote.localname, probe.clone(), watched));
                 Ok(probe)
             }
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected probe reply: {other:?}"))),
@@ -230,10 +227,8 @@ impl RemoteManager {
         }
         match conn.ask(Request::ReadDir { path: remote.localname.clone(), with_attrs, watch: true }, quit)? {
             Response::DirListing { entries, uid_names, gid_names, watched } => {
-                let mut cache = lock(&conn.cache);
-                let watched = cache.promised(watched, asked);
                 let listing = CachedDir { entries, uid_names, gid_names, watched };
-                cache.put_dir(&remote.localname, listing.clone());
+                conn.keep(asked, |cache| cache.put_dir(&remote.localname, listing.clone()));
                 Ok(listing)
             }
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected dir reply: {other:?}"))),
@@ -269,9 +264,7 @@ impl RemoteManager {
                 };
                 if full_read {
                     let cached = CachedFile { data: bytes.clone(), total_size, mtime_sec, mtime_nsec, sha256 };
-                    let mut cache = lock(&conn.cache);
-                    let watched = cache.promised(watched, asked);
-                    cache.put_file(&remote.localname, cached, watched);
+                    conn.keep(asked, |cache| cache.put_file(&remote.localname, cached, watched));
                 }
                 Ok((bytes, total_size, mtime_sec, mtime_nsec))
             }
@@ -291,12 +284,13 @@ impl RemoteManager {
     ) -> Result<(u64, Option<FileAttr>), RpcError> {
         let conn = self.get_or_connect(remote, quit)?;
         let path = remote.localname.clone();
+        let ((), asked) = conn.recall(|_| ());
         let resp = conn.ask_within(Request::WriteFile { path, data, offset, append, atomic, mode }, LONG_CALL, quit);
         lock(&conn.cache).invalidate_path(&remote.localname);
         match resp? {
             Response::WriteOk { written, attr } => {
                 if let Some(ref a) = attr {
-                    lock(&conn.cache).put_stat(&remote.localname, false, Some(a.clone()), false);
+                    conn.keep(asked, |cache| cache.put_stat(&remote.localname, false, Some(a.clone()), false));
                 }
                 Ok((written, attr))
             }

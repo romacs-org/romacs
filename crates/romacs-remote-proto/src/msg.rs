@@ -482,7 +482,8 @@ pub enum Response {
     OptText(Option<String>),
     TextList(Vec<String>),
     /// Here and below, `watched` promises a `CacheInvalidate` for any change
-    /// to the answer, so that it stays good until one.
+    /// to the answer, so that it stays good until one. Renaming a directory
+    /// above the one read is no such change: none of those is watched.
     Stat {
         attr: Option<FileAttr>,
         watched: bool,

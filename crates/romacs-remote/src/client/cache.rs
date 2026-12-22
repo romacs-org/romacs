@@ -3,6 +3,11 @@
 //! An answer the agent calls `watched` stays valid until a pushed
 //! `CacheInvalidate` or `CacheUnwatched`, or a local mutating RPC. Only the
 //! agent knows what it watches, so anything else expires after `soft_ttl`.
+//! An answer that a push overtook is not kept at all.
+//!
+//! The promise is about names: the agent watches the directory it read, not
+//! those above it. Renaming one of those gives the names to other files
+//! unseen, until something is asked about that directory again.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -67,16 +72,9 @@ impl RemoteCache {
         }
     }
 
-    /// The pushes so far, for [`Self::promised`] once the answer to a call
-    /// made now arrives.
+    /// The pushes so far.
     pub fn pushes(&self) -> u64 {
         self.pushes
-    }
-
-    /// Whether an answer the agent calls WATCHED can be kept until a push. A
-    /// push that arrived since the call, at ASKED, may have been about it.
-    pub fn promised(&self, watched: bool, asked: u64) -> bool {
-        watched && self.pushes == asked
     }
 
     /// The agent saw PATHS change.
@@ -303,14 +301,5 @@ mod tests {
         let kept = |path| cache.get_file_fresh(path).is_some() && cache.get_stat(path, false).is_some();
         assert_eq!(["/a", "/a/f", "/a/b/f", "/c/f"].map(kept), [false, false, true, true]);
         assert_eq!(cache.files_bytes, 8);
-    }
-
-    #[test]
-    fn a_push_during_the_call_voids_its_promise() {
-        let mut cache = RemoteCache::new(Duration::ZERO);
-        let asked = cache.pushes();
-        assert!(cache.promised(true, asked));
-        cache.pushed_changes(&["/a/f".to_owned()]);
-        assert!(!cache.promised(true, asked));
     }
 }

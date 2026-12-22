@@ -160,7 +160,7 @@ fn watch_loop(fd: &OwnedFd, stop: &AtomicBool, watches: &Mutex<Watches>, tx: &Se
         let mut pfds = [rustix::event::PollFd::new(fd, rustix::event::PollFlags::IN)];
         let timeout = rustix::event::Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
         match rustix::event::poll(&mut pfds, Some(&timeout)) {
-            Ok(0) => continue,
+            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
             Ok(_) => {}
             Err(_) => break,
         }

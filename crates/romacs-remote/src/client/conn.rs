@@ -204,10 +204,19 @@ impl RemoteConn {
     }
 
     /// What GET finds in the cache, and the time of asking to pass to
-    /// [`RemoteCache::promised`] with the answer to a call.
+    /// [`Self::keep`] with the answer to a call.
     pub(super) fn recall<T>(&self, get: impl FnOnce(&RemoteCache) -> T) -> (T, u64) {
         let cache = lock(&self.cache);
         (get(&cache), cache.pushes())
+    }
+
+    /// PUT the answer to a call made at ASKED into the cache. If the agent has
+    /// pushed a change since, the answer may be older than that, and is not kept.
+    pub(super) fn keep(&self, asked: u64, put: impl FnOnce(&mut RemoteCache)) {
+        let mut cache = lock(&self.cache);
+        if cache.pushes() == asked {
+            put(&mut cache);
+        }
     }
 
     /// Issue a synchronous RPC with the usual timeout.
@@ -341,5 +350,24 @@ fn read_initial_hello(reader: &mut impl Read, codec: Codec) -> Result<HelloOk, R
         Frame::Response { res: Response::Hello(h), .. } => Ok(h),
         Frame::Response { res: Response::Error(e), .. } => Err(e),
         other => Err(RpcError::new(ErrorCode::Io, format!("expected initial Hello, got {other:?}"))),
+    }
+}
+
+/// Whatever the agent promised, a push may have been about an answer it
+/// overtook, which even its short life in the cache would outlast.
+#[test]
+fn an_answer_that_a_push_overtook_is_not_kept() {
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
+    thread::spawn(move || crate::server::serve_stream(theirs.try_clone().expect("clone"), theirs, 1));
+    let ttl = Duration::from_mins(1);
+    let conn = RemoteConn::from_streams("k".into(), "pair".into(), reader, ours, link, ttl, Arc::new(|_| {})).expect("greeting");
+    for (path, overtaken) in [("/a/f", false), ("/a/g", true)] {
+        let ((), asked) = conn.recall(|_| ());
+        if overtaken {
+            lock(&conn.cache).pushed_changes(&["/a".to_owned()]);
+        }
+        conn.keep(asked, |cache| cache.put_stat(path, false, None, false));
+        assert_eq!(lock(&conn.cache).get_stat(path, false).is_some(), !overtaken, "{path}");
     }
 }
