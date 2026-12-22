@@ -4,6 +4,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'dired)
+(require 'vc-dir)
 (require 'warm-restart)
 (require 'romacs-usage-log)
 
@@ -98,6 +99,113 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (should (= (length states) (plist-get warm-restart-last-report :records)))
       (dolist (state states) (should (equal state before)))
       (should (equal (car (warm-restart-windows-tests--state)) '("wr-left" "wr-right"))))))
+
+(defun warm-restart-windows-tests--layout ()
+  "What each window of every frame shows, the selected one's first."
+  (cons (buffer-name (window-buffer))
+        (cl-loop for (_frame _state . windows) in (warm-restart--windows)
+                 collect (mapcar (lambda (entry) (buffer-name (nth 1 entry))) windows))))
+
+(defun warm-restart-windows-tests--called (handler)
+  "Call HANDLER as a restore does; the buffer it made."
+  (let ((desktop-buffer-mode-handlers (list (cons 'warm-restart-windows-tests--view-mode handler))))
+    (warm-restart--call-desktop-handler
+     (list :id 1 :mode 'warm-restart-windows-tests--view-mode :name "wr-view" :directory default-directory)
+     default-directory (make-hash-table))))
+
+(ert-deftest warm-restart-a-handler-runs-free-to-wait ()
+  ;; A turn that holds a window configuration cannot wait aside: a slow
+  ;; directory would stop the editor.
+  (cl-letf* ((held nil) (real (symbol-function 'current-window-configuration))
+             ((symbol-function 'current-window-configuration) (lambda (&rest args) (setq held t) (apply real args))))
+    (unwind-protect
+        (warm-restart-windows-tests--called (lambda (_file name _misc) (should-not held) (get-buffer-create name)))
+      (kill-buffer "wr-view"))
+    (should-not held)))
+
+(ert-deftest warm-restart-a-handler-s-windows-go-and-the-user-s-stay ()
+  (let ((user (get-buffer-create "wr-user")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (let* ((selected (selected-window)) (other (split-window)) (layout (warm-restart-windows-tests--layout)))
+            (warm-restart-windows-tests--called
+             (lambda (_file name _misc)
+               (select-window other)
+               (switch-to-buffer (get-buffer-create name))
+               (set-window-buffer (split-window) name)
+               (current-buffer)))
+            (should (equal (warm-restart-windows-tests--layout) layout))
+            (should (eq (selected-window) selected))
+            ;; What the user showed while it waited stays.
+            (warm-restart-windows-tests--called
+             (lambda (_file name _misc) (set-window-buffer other user) (get-buffer-create name)))
+            (should (eq (window-buffer other) user))))
+      (kill-buffer user)
+      (when (get-buffer "wr-view") (kill-buffer "wr-view")))))
+
+(ert-deftest warm-restart-a-handler-that-fails-leaves-the-windows-alone ()
+  (let ((layout (warm-restart-windows-tests--layout)))
+    (unwind-protect
+        (progn
+          (should-error (warm-restart-windows-tests--called
+                         (lambda (_file name _misc) (switch-to-buffer (get-buffer-create name)) (error "Unreadable"))))
+          (should (equal (warm-restart-windows-tests--layout) layout)))
+      (when (get-buffer "wr-view") (kill-buffer "wr-view")))))
+
+(defmacro warm-restart-windows-tests--unasked (&rest body)
+  "Run BODY, where asking a remote host anything is an error."
+  `(let ((file-name-handler-alist
+          (cons (cons "\\`/wr:" (lambda (operation &rest args)
+                                  (pcase operation
+                                    ('file-remote-p "/wr:host:")
+                                    ((or 'expand-file-name 'abbreviate-file-name 'substitute-in-file-name 'file-name-directory
+                                         'file-name-nondirectory 'file-name-as-directory 'directory-file-name 'file-name-case-insensitive-p
+                                         'unhandled-file-name-directory)
+                                     (let ((file-name-handler-alist nil))
+                                       (if (and (eq operation 'expand-file-name) (string-prefix-p "/wr:" (car args))) (car args)
+                                         (apply operation args))))
+                                    (_ (error "Asked the host: %s" operation)))))
+                file-name-handler-alist)))
+     ,@body))
+
+(ert-deftest warm-restart-a-remote-directory-asks-its-host-nothing ()
+  (warm-restart-windows-tests--unasked
+   (let* ((misc '("/wr:host:/srv/" "/wr:host:/srv/a/" "/wr:host:/srv/a/b/")) (listed nil)
+          (dired (dired-restore-desktop-buffer nil "srv" misc))
+          (vc (vc-dir-restore-desktop-buffer nil "*vc-dir*" '("/wr:host:/srv/" . Git))))
+     (unwind-protect
+         (progn
+           (with-current-buffer dired
+             (should (derived-mode-p 'dired-mode))
+             (should (string-match-p "Not read yet" (buffer-string)))
+             ;; The next restart carries it on, subdirectories and all,
+             (should (equal (plist-get (warm-restart--record (list :buffer dired :strategy 'handler) nil) :misc) misc))
+             ;; and a revert lists them.
+             (cl-letf (((symbol-function 'dired-readin) (lambda () (push dired-directory listed)))
+                       ((symbol-function 'dired-uncache) #'ignore)
+                       ((symbol-function 'dired-insert-old-subdirs) (lambda (old) (setq listed (append (mapcar #'car old) listed)))))
+               (revert-buffer))
+             (should (equal listed '("/wr:host:/srv/a/" "/wr:host:/srv/a/b/" "/wr:host:/srv/"))))
+           (with-current-buffer vc
+             (should (derived-mode-p 'vc-dir-mode))
+             (should (string-match-p "Not read yet" (buffer-string)))
+             (let ((desktop-file-name-format 'absolute))
+               (should (equal (vc-dir-desktop-buffer-misc-data "/") '("/wr:host:/srv/" . Git))))
+             (let ((refreshed nil))
+               (cl-letf (((symbol-function 'vc-dir-refresh) (lambda (&rest _) (setq refreshed t)))) (revert-buffer))
+               (should refreshed))))
+       (kill-buffer dired)
+       (kill-buffer vc)))))
+
+(ert-deftest warm-restart-vc-dir-comes-back-unshown ()
+  (let ((layout (warm-restart-windows-tests--layout)) (buffer nil))
+    (cl-letf (((symbol-function 'vc-dir-refresh) #'ignore))
+      (setq buffer (vc-dir-restore-desktop-buffer nil "*vc-dir*" (cons default-directory 'Git))))
+    (unwind-protect
+        (progn (should (with-current-buffer buffer (derived-mode-p 'vc-dir-mode)))
+               (should (equal (warm-restart-windows-tests--layout) layout)))
+      (kill-buffer buffer))))
 
 (ert-deftest warm-restart-a-shown-view-activates-before-the-unseen-return ()
   ;; A terminal or a page a window shows is of no use until it is
