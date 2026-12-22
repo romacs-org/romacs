@@ -21,8 +21,7 @@
 //! locally special, as in GNU: the form's `let` bindings of it, and those of
 //! the closures it makes, are dynamic, while an alist binding of the same
 //! name stays lexical.
-use super::{Binding, Closure, Form, Name, NameMap, NameSet, Result, Value, Vm, threaded};
-use std::ops::ControlFlow;
+use super::{Binding, Closure, Form, Name, NameMap, NameSet, Result, Value, Vm, prim::Fault, tails::TailWalk, threaded};
 
 #[derive(Default)]
 struct EvalEnvironment {
@@ -79,65 +78,54 @@ impl Vm {
             // eval_sub checks the argument list, then a non-symbol head,
             // before looking at the rest of the form (which may be circular).
             let lambda = self.cons_pair(head).is_ok_and(|(car, _)| car == self.intern("lambda"));
-            let failure = if tail != Value::NIL && tail.tag() != 3 {
-                Some(("wrong-type-argument", vec![self.intern("listp"), tail]))
+            if tail != Value::NIL && tail.tag() != 3 {
+                return Err(self.eval_signal(Fault::Wrong("listp", tail)));
             } else if !(head == Value::NIL || head == Value::TRUE || matches!(self.sympos_bare(head).tag(), 4 | 6 | 7) || lambda) {
-                Some(("invalid-function", vec![head]))
-            } else {
-                None
-            };
-            if let Some((name, data)) = failure {
-                let condition = self.intern(name);
-                let data = self.list_value(&data);
-                self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
-                return Err(format!("{name} in eval form"));
+                let fault = Fault::Signal(self.intern("invalid-function"), self.list_value(&[head]));
+                return Err(self.eval_signal(fault));
             }
         }
-        match self.eval_environment(lexical, symbol.then_some(datum))? {
-            ControlFlow::Break(value) => Ok(Evaluation::Value(value)),
-            ControlFlow::Continue(_) if symbol => {
-                if matches!(datum, Value::NIL | Value::TRUE) { return Ok(Evaluation::Value(datum)); }
-                let slot = datum.index(7)?.checked_sub(1).ok_or("symbol required")?;
-                let value = self.variable_value(slot)?;
-                if value != Value::UNBOUND { return Ok(Evaluation::Value(value)); }
-                // The compiler can make an interned keyword a constant without binding its cell.
-                if self.interned_keyword_slot(slot) { return Ok(Evaluation::Value(datum)); }
-                let condition = self.intern("void-variable");
-                let data = self.list_value(&[datum]);
-                self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
-                Err("unbound variable".into())
-            }
-            ControlFlow::Continue(environment) => {
-                let form = self.eval_datum_form(datum)?;
-                self.compile_eval(&form, lexical == Value::NIL, environment)
-            }
-        }
+        if symbol { return self.eval_symbol(datum, lexical).map(Evaluation::Value); }
+        let environment = self.eval_environment(lexical)?;
+        let form = self.eval_datum_form(datum)?;
+        self.compile_eval(&form, lexical == Value::NIL, environment)
     }
 
-    fn eval_environment(&mut self, lexical: Value, symbol: Option<Value>)
-        -> Result<ControlFlow<Value, EvalEnvironment>>
-    {
-        let mut env = EvalEnvironment::default();
-        if lexical.tag() != 3 {
-            return Ok(ControlFlow::Continue(env));
-        }
-        let mut tail = lexical;
-        let mut steps = 0;
-        let limit = self.list_limit();
-        while let Ok((entry, next)) = self.cons_pair(tail) {
-            steps += 1;
-            if steps > limit {
-                return if symbol.is_some() {
-                    Err(self.eval_environment_error("circular-list", lexical))
-                } else {
-                    env.pairs.clear();
-                    Ok(ControlFlow::Continue(env))
-                };
+    /// `eval_sub` of SYMBOL: its binding in the alist LEXICAL, else its value.
+    fn eval_symbol(&mut self, symbol: Value, lexical: Value) -> Result<Value> {
+        if lexical.tag() == 3 {
+            let conses = self.conses();
+            let bound = conses.find_in_list(lexical, |entry| conses.pair_if(entry).is_some_and(|(name, _)| name == symbol));
+            match bound {
+                Ok(Some(binding)) => return self.cons_pair(binding).map(|(_, value)| value),
+                Ok(None) => {}
+                Err(fault) => return Err(self.eval_signal(fault)),
             }
-            if let Ok((name, value)) = self.cons_pair(entry) {
-                if symbol == Some(name) {
-                    return Ok(ControlFlow::Break(value));
-                }
+        }
+        if matches!(symbol, Value::NIL | Value::TRUE) { return Ok(symbol); }
+        let slot = symbol.index(7)?.checked_sub(1).ok_or("symbol required")?;
+        let value = self.variable_value(slot)?;
+        if value != Value::UNBOUND { return Ok(value); }
+        // The compiler can make an interned keyword a constant without binding its cell.
+        if self.interned_keyword_slot(slot) { return Ok(symbol); }
+        Err(self.eval_signal(Fault::VoidVariable(symbol)))
+    }
+
+    /// Leave FAULT pending for the caller's engine: the text it returns with.
+    fn eval_signal(&mut self, fault: Fault) -> String {
+        let (condition, data) = self.fault(fault);
+        self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
+        "signal in eval".into()
+    }
+
+    /// The bindings and local specials LEXICAL gives a compiled form, which
+    /// a circular one binds nothing in.
+    fn eval_environment(&mut self, lexical: Value) -> Result<EvalEnvironment> {
+        let mut env = EvalEnvironment::default();
+        let mut tail = lexical;
+        let mut walk = TailWalk::new(lexical);
+        while let Some((entry, next)) = self.cons_pair_if(tail) {
+            if let Some((name, value)) = self.cons_pair_if(entry) {
                 if name.tag() == 7 && name != Value::UNBOUND {
                     let name = self.expansion_form(name, 0)?.name()?;
                     env.pairs.entry(name).or_insert((entry, value));
@@ -148,23 +136,12 @@ impl Vm {
                 env.specials.insert(name.to_owned());
             }
             tail = next;
+            if walk.cycle(tail) {
+                env.pairs.clear();
+                break;
+            }
         }
-        if symbol.is_some() && tail != Value::NIL {
-            return Err(self.eval_environment_error("wrong-type-argument", lexical));
-        }
-        Ok(ControlFlow::Continue(env))
-    }
-
-    fn eval_environment_error(&mut self, name: &str, lexical: Value) -> String {
-        let condition = self.intern(name);
-        let data = if name == "circular-list" {
-            self.list_value(&[lexical])
-        } else {
-            let predicate = self.intern("listp");
-            self.list_value(&[predicate, lexical])
-        };
-        self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
-        format!("{name} in eval lexical environment")
+        Ok(env)
     }
 
     /// FORM compiled as request code: its entry and the capture cells of

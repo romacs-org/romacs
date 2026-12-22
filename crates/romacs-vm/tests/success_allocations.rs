@@ -263,6 +263,17 @@ fn a_circular_form_costs_its_circle_not_the_heap() {
     assert!(large <= small + 4096, "{small} bytes, then {large} with 200000 unrelated conses");
 }
 
+/// `eval` of a symbol looks its value up in LEXICAL, copying none of it.
+#[test]
+fn eval_of_a_symbol_does_not_copy_its_environment() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    vm.eval_source("(progn (setq env nil) (dotimes (i 1000) (setq env (cons (cons (intern (format \"v%d\" i)) i) env))))").unwrap();
+    let first = count_calls(&mut vm, "(eval 'v999 env)", "999");
+    let last = count_calls(&mut vm, "(eval 'v0 env)", "0");
+    assert!(last <= first + 8, "{first} allocations for the first binding, {last} for the last");
+}
+
 /// A clause or a condition list that does not match costs no error text.
 #[test]
 fn handler_clauses_that_do_not_match_allocate_nothing() {
