@@ -1039,6 +1039,39 @@ reader, then what waits for its buffers; the report."
         (should (equal (plist-get (car (plist-get romacs-live-ledger :entries)) :source)
                        (plist-get (car (plist-get ledger :entries)) :source)))))))
 
+(defun romacs-live-tests--build-of (program root)
+  "The `romacs-live-build' of a session PROGRAM runs on the runtime ROOT."
+  (let ((process-environment (cons (concat "ROMACS_RUNTIME_ROOT=" root) process-environment)))
+    (with-temp-buffer
+      (call-process program nil t nil "-Q" "--batch" "-l" (locate-library "romacs-build")
+                    "-l" (locate-library "romacs-live-source") "--eval" "(message \"BUILD %S\" (romacs-live-build))")
+      (goto-char (point-min))
+      (re-search-forward "^BUILD ")
+      (read (current-buffer)))))
+
+(ert-deftest romacs-live-a-rebuilt-executable-is-another-build ()
+  ;; Without a build.json too, as in a source tree where one was rebuilt.
+  (let* ((root (make-temp-file "romacs-live-exe-" t)) (program (expand-file-name "romacs" root))
+         (ours (file-truename (expand-file-name invocation-name invocation-directory))))
+    (unwind-protect
+        (cl-flet ((build () (romacs-live-tests--build-of program root))
+                  (same-p (theirs mine)
+                    (cl-letf (((symbol-function 'romacs-live-build) (lambda () mine))) (romacs-live--same-build-p theirs))))
+          (make-symbolic-link (directory-file-name lisp-directory) (expand-file-name "lisp" root))
+          (make-symbolic-link (directory-file-name data-directory) (expand-file-name "etc" root))
+          (copy-file ours program)
+          (let ((before (build)))
+            (should (same-p before (build)))
+            (delete-file program)
+            (copy-file ours program)
+            (should-not (same-p before (build)))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-live-an-unknown-executable-is-no-build-of-ours ()
+  (dolist (build (list nil (list :commit nil :tree nil :root nil :epoch nil) (list :commit "c" :tree "t" :root "/r" :epoch "e")))
+    (cl-letf (((symbol-function 'romacs-live-build) (lambda () build)))
+      (should-not (romacs-live--same-build-p build)))))
+
 (ert-deftest romacs-live-a-restart-drops-what-the-build-took-or-changed ()
   (romacs-live-tests--with fx
       `(("lisp/rlt-ld.el" . ,(romacs-live-tests--file "rlt-ld" "(defun rlt-ld-f () 1)"))

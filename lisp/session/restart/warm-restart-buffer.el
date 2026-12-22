@@ -19,7 +19,7 @@
 (require 'warm-restart-text)
 
 (defvar vc-follow-symlinks)
-(defvar recentf-list)
+(defvar recentf-inhibit-tracking)
 
 (defvar warm-restart--defer nil
   "Non-nil while a record no window shows is restored: its buffer's modes
@@ -105,6 +105,16 @@ takes none of its shell's, only a header naming it."
             (with-demoted-errors "warm-restart: %S" (funcall handler locals)))))
       (pcase-dolist (`(,var . ,value) locals) (set (make-local-variable var) value)))))
 
+(defun warm-restart--put-coding (record)
+  "Give the current buffer RECORD's coding system, what a save writes with.
+An older image has it among the locals, but for a file's."
+  (let* ((recorded (or (plist-member record :coding)
+                       (when-let* ((local (assq 'buffer-file-coding-system (plist-get record :locals))))
+                         (list :coding (cdr local)))))
+         (coding (cadr recorded)))
+    (when (and recorded (coding-system-p coding))
+      (setq buffer-file-coding-system coding))))
+
 (defun warm-restart--apply-common (record)
   "Apply RECORD's positions, directory and read-only flag."
   (let ((clamp (lambda (n) (and n (max (point-min) (min n (1+ (buffer-size))))))))
@@ -170,8 +180,7 @@ reported, not restored empty."
                          (interpreter-mode-alist nil) (enable-local-variables nil) (find-file-hook nil))
                      (find-file-noselect (plist-get record :file) t literal)))))
     (with-current-buffer buffer
-      (when-let* ((coding (plist-get record :coding)))
-        (when (coding-system-p coding) (set-buffer-file-coding-system coding t t)))
+      (warm-restart--put-coding record)
       (when text
         (warm-restart--put-text text (plist-get record :unibyte))
         (set-buffer-modified-p (plist-get record :modified))
@@ -192,6 +201,7 @@ reported, not restored empty."
   "Recreate RECORD's buffer from its carried text and return it."
   (with-current-buffer (get-buffer-create (plist-get record :name))
     (setq default-directory (plist-get record :directory))
+    (warm-restart--put-coding record)
     (let ((text (warm-restart--carried-text record blobs))
           (record (warm-restart--with-known-mode record)))
       (warm-restart--put-text text (plist-get record :unibyte))
@@ -220,6 +230,7 @@ reported, not restored empty."
     (with-current-buffer result
       (unless (equal (buffer-name) (plist-get record :name)) (rename-buffer (plist-get record :name) t))
       (warm-restart--apply-package-state record)
+      (warm-restart--put-coding record)
       (when-let* ((point (plist-get record :point))) (goto-char (min point (point-max))))
       (setq buffer-read-only (plist-get record :read-only)))
     result))
@@ -390,7 +401,7 @@ buffer it would reuse that was edited here first is left as it is
 asking nothing, since no one may be there to answer (a prompt signals,
 and the buffer is rescued as text).  A file brought back is not one just
 opened: recentf's list stays.  Its problems."
-  (let ((recentf-list (bound-and-true-p recentf-list))
+  (let ((recentf-inhibit-tracking t)
         (warm-restart-passive t) (create-lockfiles nil) (inhibit-interaction t)
         (vc-follow-symlinks (warm-restart--follow-symlinks)) (warm-restart--problems nil))
     ;; Whatever fails in one record, the next ones are restored.
@@ -440,7 +451,7 @@ image names unless `vc-follow-symlinks' says to follow."
         (setq warm-restart--deferred nil)
         (let ((record (car deferred)) (modified (buffer-modified-p)) (inhibit-read-only t)
               (inhibit-interaction t) (vc-follow-symlinks (warm-restart--follow-symlinks))
-              (recentf-list (bound-and-true-p recentf-list)))
+              (recentf-inhibit-tracking t))
           (warm-restart--preserve-edits
            (and (plist-get record :blob) (save-restriction (widen) (buffer-string))) nil
            (lambda ()

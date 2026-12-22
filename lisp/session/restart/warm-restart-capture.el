@@ -212,7 +212,8 @@ recorded: the new session's init and mode hooks decide it."
          (package (or pending (warm-restart--package-state))))
     (list :id (warm-restart--buffer-id) :name (buffer-name)
           :mode (if pending (plist-get pending :mode) major-mode)
-          :directory default-directory :point (point) :mark (mark t) :mark-active (and mark-active t)
+          :directory default-directory :coding buffer-file-coding-system
+          :point (point) :mark (mark t) :mark-active (and mark-active t)
           :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
           :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
           :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
@@ -247,7 +248,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
                   :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
-                 (list :file buffer-file-name :modtime (visited-file-modtime) :coding buffer-file-coding-system))
+                 (list :file buffer-file-name :modtime (visited-file-modtime)))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
 
 (defun warm-restart--unsaved-data ()

@@ -650,8 +650,9 @@ chat instead; a request answered already is refused."
 
 (romacs-mcp-register-tool
  "romacs_restart"
- "Restart Romacs into a new process, supervised: the session (buffers, windows, histories) and its agent sessions \
-carry over, live Lisp files too when it is this build again, and the new process must show its socket, a window, \
+ "Restart Romacs into a new process, supervised: the session (buffers, windows) and its agent sessions \
+carry over, histories and recent files as savehist-mode and recentf-mode save them, live Lisp files too when it is \
+this build again, and the new process must show its socket, a window, \
 its init done and its restore done within deadlines, or the old build is started again with the same session. target is a build directory (one holding \
 romacs-vm-gui and lisp/) or a binary; omitted, this build again. It starts once this call's reply is out and the \
 editor is between commands. This session is told the verdict (verified, rolled back and why) when it is known; \
@@ -669,8 +670,9 @@ checks that failed and the verdict (verified, rolled-back, rollback-failed)."
 
 (romacs-mcp-register-tool
  "romacs_restart_request"
- "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows, histories) \
-and its agent sessions: after an install, the new build runs, without the live Lisp files. target is a build \
+ "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows; \
+histories and recent files as savehist-mode and recentf-mode save them) and its agent sessions: after an install, the \
+new build runs, without the live Lisp files. target is a build \
 directory (one holding romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
 command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
 when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \

@@ -31,10 +31,8 @@ which the successor takes (`romacs-live-restore-ledger')."
 
 (defun romacs-live--same-build-p (build)
   "Non-nil when BUILD, a ledger's, is the one this session runs.
-One without a build.json is known by its runtime root."
-  (let ((ours (romacs-live-build)))
-    (cl-every (lambda (key) (equal (plist-get build key) (plist-get ours key)))
-              (if (plist-get ours :commit) '(:commit :tree :epoch) '(:commit :root :epoch)))))
+A build whose executable is not known, an older ledger's too, is not."
+  (and (plist-get build :executable) (equal build (romacs-live-build))))
 
 (defun romacs-live--replay (ledger done)
   "Load LEDGER's files over this session, then call DONE.
