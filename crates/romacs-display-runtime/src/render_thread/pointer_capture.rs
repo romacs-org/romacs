@@ -141,12 +141,8 @@ impl RenderApp {
     /// focus change, and the quit key, focus loss, occlusion or the
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
-        // A retired primary can still send Destroyed after its replacement
-        // has requested a grab. During startup the GPU owns the native id.
         if let Some(reason) = escape_reason(event, self.modifiers)
-            && (reason == PointerResetReason::Quit
-                || self.frame_windows.is_primary_winit(window_id)
-                || self.gpu_startup.as_ref().is_some_and(|pending| pending.window_id() == window_id))
+            && (reason == PointerResetReason::Quit || self.escapes_in(window_id))
         {
             let refusal = match reason {
                 PointerResetReason::Quit => "a quit came before the capture was taken",
@@ -159,6 +155,19 @@ impl RenderApp {
         // Nothing waits when the release reset a capture or press.
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(false) | WindowEvent::Ime(winit::event::Ime::Commit(_))) {
             self.flush_surface_pointer_now();
+        }
+    }
+
+    /// Whether the window's own escapes (all but the quit) end a capture or
+    /// a press: while captured, those of the capture's window, primary or
+    /// not; else the primary's.
+    fn escapes_in(&self, window_id: WindowId) -> bool {
+        match self.surface_pointers.capture {
+            Some(capture) => capture.window_id == window_id,
+            // A retired primary can still send Destroyed after its replacement
+            // has requested a grab. During startup the GPU owns the native id.
+            None => self.frame_windows.is_primary_winit(window_id)
+                || self.gpu_startup.as_ref().is_some_and(|pending| pending.window_id() == window_id),
         }
     }
 
