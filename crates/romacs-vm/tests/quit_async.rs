@@ -162,6 +162,30 @@ fn a_pathological_regexp_quits() {
     assert_eq!(eval(&mut vm, "quit-flag"), "nil");
 }
 
+/// Every repetition matches at once, so no matcher runs long enough to look.
+#[test]
+fn a_search_repeated_many_times_quits() {
+    let (mut vm, signal) = busy_vm();
+    for source in [
+        r#"(re-search-forward "a*" nil t most-positive-fixnum)"#,
+        r#"(re-search-backward "a*" nil t most-positive-fixnum)"#,
+    ] {
+        assert_eq!(quit_into(&mut vm, &signal, &format!(
+            "(with-temp-buffer (insert \"x\") (goto-char (point-min)) (condition-case nil {source} (quit 'quit)))")), "quit", "{source}");
+    }
+}
+
+/// Patterns that take seconds together, none of them twice.
+#[test]
+fn compiling_patterns_quits() {
+    let (mut vm, signal) = busy_vm();
+    assert_eq!(quit_into(&mut vm, &signal,
+        r#"(let ((n 0)) (condition-case nil
+             (while t (setq n (1+ n))
+               (string-match (concat (mapconcat #'identity (make-list 5000 "\\(?:a\\|b*\\)") "") (number-to-string n)) ""))
+             (quit 'quit)))"#), "quit");
+}
+
 #[test]
 fn a_buffer_completion_regexp_quits() {
     let (mut vm, signal) = busy_vm();

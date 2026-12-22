@@ -40,9 +40,9 @@ registers are GNU's. Three things differ:
 | `\(a*\)*b` | 40 | no answer in 20 s | nil |
 
 **Compilation.** GNU refuses a pattern whose compiled code passes 32,768
-bytes ("Regular expression too big"). Here the limit is 32,768 instructions
-within one repeated or alternated part, so more patterns compile: 70,000
-literal characters do.
+bytes ("Regular expression too big"). Here the same error comes past 32,768
+instructions, where a run of literal characters is one, so more patterns
+compile: 70,000 literal characters do. `C-g` stops a compilation.
 
 **Captures.** The odd rule for a loop whose body matches empty (one empty
 iteration runs and keeps its registers) is reproduced, and no pattern is
@@ -69,5 +69,6 @@ over `\W` or `\S_` that `\_<` follows (`mutually_exclusive_one`), so
 `condition-case` around a search to notice a hard pattern.
 
 **Tests**: `loops_test` (GNU's empty iterations, searches GNU gives up),
+`differential_test` (against a matcher that tries everything),
 `bound_test` (work and memory), `romacs-regex/tools/regex_oracle.py`
 (against live GNU), `test/romacs/lisp/regexp-host-tests.el`.

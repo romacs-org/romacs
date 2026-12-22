@@ -59,9 +59,14 @@ impl Vm {
             && let Some(id) = cache.touch(slot, None) {
             return Ok(id);
         }
-        let compiled = regex::regex_compile_lisp_with_translation(
-            &pattern, posix, translation(),
-        ).map_err(|e| Fault::Text("invalid-regexp", e.to_string()))?;
+        let armed = self.arm_regexp_quit();
+        let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation());
+        self.regexp_quit(armed)?;
+        let compiled = compiled.map_err(|e| if e.is_quit() {
+            Fault::Signal("quit", Vec::new())
+        } else {
+            Fault::Text("invalid-regexp", e.to_string())
+        })?;
         let entry = CachedPattern { multibyte: pattern.is_multibyte(), posix, translation: key,
             compiled: Box::new(compiled), used: 0, serial: 0 };
         Ok(self.mutator_rest.regexp_cache.insert(pattern.emacs_bytes(), entry))

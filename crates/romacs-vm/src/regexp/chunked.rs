@@ -196,6 +196,8 @@ impl<'a> ChunkSearch<'a> {
         let mut point = self.point;
         let (mut cur, mut matched) = (self.text.cursor(), None);
         for _ in 0..count.unsigned_abs() {
+            // A match that never fails need not look.
+            if regex::host::quit_pending() { return (matched, None); }
             self.gave_up = None;
             let found = if looking { self.match_at(&mut cur, q, point, self.high) }
                 else if count > 0 { self.search_forward(&mut cur, q, point, limit) }
