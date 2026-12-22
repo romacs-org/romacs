@@ -170,13 +170,15 @@ its plan gone, and leaves this session alone."
 (defun romacs-restart--plan (image side server)
   "Write the plan of a supervised restart of server SERVER into SIDE
 \=(`romacs-restart--side'), restoring IMAGE; return its file."
-  (let* ((dir (progn (make-directory (romacs-restart--directory) t) (romacs-restart--directory)))
+  (let* ((dir (romacs-restart--directory))
          (id (file-name-base image))
          (files (romacs-restart--plan-files image)) (file (car files)) (keep (cadr files))
          (set (let ((table (make-hash-table :test #'equal)))
                 (dolist (entry (plist-get side :set) table)
                   (when (string-match "\\`\\([^=]+\\)=\\(.*\\)\\'" entry)
                     (puthash (match-string 1 entry) (match-string 2 entry) table))))))
+    ;; Its files hold a session's text, its paths and its environment.
+    (with-file-modes #o700 (make-directory dir t))
     (condition-case nil (add-name-to-file image keep t) (file-error (copy-file image keep t)))
     (with-temp-file file
       (insert (json-serialize

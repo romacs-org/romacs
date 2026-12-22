@@ -144,10 +144,8 @@ impl Record {
         self.save();
     }
 
-    fn save(&self) {
-        let temporary = self.path.with_extension("json.tmp");
-        if std::fs::write(&temporary, format!("{}\n", self.json)).is_ok() { let _ = std::fs::rename(&temporary, &self.path); }
-    }
+    /// As private as the plan, which it holds.
+    fn save(&self) { let _ = keep_private(&self.path, &format!("{}\n", self.json)); }
 }
 
 #[cfg(target_os = "macos")]
@@ -547,8 +545,9 @@ fn inspect(server: &str, keep: &Path) -> Json {
 }
 
 /// Write TEXT to PATH whole and private (it holds a session's stack, its
-/// arguments too): a new temporary file only this user reads, never
-/// through a link, then renamed over PATH.
+/// arguments and environment too): a new temporary file only this user
+/// reads, never through a link, then renamed over PATH. Not synced: each
+/// phase is written so, and none may wait for a slow disk.
 fn keep_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -557,7 +556,7 @@ fn keep_private(path: &Path, text: &str) -> std::io::Result<()> {
     let _ = std::fs::remove_file(&temporary);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
         .custom_flags(libc::O_NOFOLLOW).open(&temporary)?;
-    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    let written = file.write_all(text.as_bytes());
     drop(file);
     written.and_then(|()| std::fs::rename(&temporary, path)).inspect_err(|_| { let _ = std::fs::remove_file(&temporary); })
 }
@@ -680,6 +679,9 @@ pub fn supervise(argv: &[String]) -> i32 {
         Outcome::Up => {
             record.json["verdict"] = json!("verified");
             record.note("verified", json!({"seconds": record.begun.elapsed().as_secs_f64()}));
+            // Nothing rolls back from here, and the restore reads its own
+            // file: no reader is left for a copy of every unsaved text.
+            let _ = std::fs::remove_file(&plan.keep);
             tell(&plan.target, &plan.server, &plan.record);
             return 0;
         }

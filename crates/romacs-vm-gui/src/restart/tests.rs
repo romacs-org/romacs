@@ -375,9 +375,11 @@ fn a_restart_stands_down_before_another_session() {
     let mut newer = Running::new();
     let staged = Staged::new("elsewhere", "exit 0", Running::ended());
     staged.answers(newer.0.id(), "/newer/romacs-vm-gui");
+    std::fs::write(staged.dir.join("r1.keep"), "text").unwrap();
     let begun = Instant::now();
     let code = staged.supervise();
     assert!(newer.goes_on(), "the newer session was ended");
+    assert_eq!(staged.read("r1.keep"), "text", "the text may be nowhere else");
     let (record, asked) = (staged.record(), staged.read("asked"));
     assert_eq!((code, record["verdict"].as_str()), (0, Some("superseded")));
     assert!(record["failed"].as_str().unwrap().contains(&format!("process {}", newer.0.id())), "{record}");
@@ -410,5 +412,34 @@ fn a_failed_target_is_ended() {
         assert_eq!(why.starts_with("identity"), answers, "{why}");
         give_up(&plan, &mut record, &why);
         assert!(!alive(pid), "the target goes on");
+    }
+}
+
+/// The copy of the image a rollback restores goes once the target is
+/// verified, the image itself, which its restore may still read, does not;
+/// after a rollback it stays. The record is as private as the plan.
+#[test]
+fn the_kept_image_goes_once_nothing_rolls_back() {
+    use std::os::unix::fs::PermissionsExt;
+    for (starts, verdict) in [("r1.image", "verified"), ("r1.keep", "rolled-back")] {
+        let server = format!("case $image in *{starts}) sh -c 'echo $$ >pid; exec sh -c \"sleep 20; :\" x --serve \"$1\" --restore \"$2\"' x \"$2\" \"$image\" >/dev/null 2>&1 &\n\
+                              while [ ! -s pid ]; do sleep 0.01; done ;; *) exit 1 ;; esac");
+        let staged = Staged::new(verdict, &server, Running::ended());
+        for file in ["r1.image", "r1.keep"] { std::fs::write(staged.dir.join(file), "text").unwrap(); }
+        let answering = std::thread::spawn({
+            let staged = std::mem::ManuallyDrop::new(Staged { dir: staged.dir.clone(), plan: Json::Null });
+            move || {
+                while staged.read("pid").trim().is_empty() { std::thread::sleep(Duration::from_millis(10)); }
+                staged.answers(staged.read("pid").trim().parse().unwrap(), staged.dir.join("client").to_str().unwrap());
+            }
+        });
+        let code = staged.supervise();
+        answering.join().unwrap();
+        signal(staged.read("pid").trim().parse().unwrap(), rustix::process::Signal::KILL);
+        let record = staged.record();
+        assert_eq!((code, record["verdict"].as_str()), (0, Some(verdict)), "{record}");
+        assert_eq!(staged.read("r1.image"), "text");
+        assert_eq!(staged.dir.join("r1.keep").exists(), verdict != "verified");
+        assert_eq!(std::fs::metadata(staged.dir.join("r1.json")).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }
