@@ -324,7 +324,7 @@ the count done and the problems."
         (romacs-startup-progress 'restore (if (plist-get report :error) "Session restore failed" "Session restored")
                                  (list :status (if (plist-get report :error) 'failed 'done)
                                        :done (warm-restart--accounted report) :of (plist-get report :records)
-                                       :error (plist-get report :error) :seconds (plist-get report :seconds)))
+                                       :error (plist-get report :error) :warned t :seconds (plist-get report :seconds)))
         (warm-restart--log-event (if (plist-get report :error) "restore-failed" "restored"))
         report)
     (setq warm-restart--operation nil warm-restart-windows-awaited nil)))

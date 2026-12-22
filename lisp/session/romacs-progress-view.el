@@ -12,7 +12,8 @@
 ;; in a card in the frame's corner, a line and a bar per step, once one has
 ;; run for `romacs-progress-view-delay': a quick step shows nothing.  The
 ;; card goes once every step is done; a step that failed shows at once and
-;; stays a while, and its error is in *Messages* too.
+;; stays a while, and its error is in *Messages* too.  One a warning says
+;; (:warned) is not repeated: *Warnings* stays, and says what to do.
 
 ;;; Code:
 
@@ -103,8 +104,11 @@ ellipsis (the error is whole in *Messages*)."
 
 (defun romacs-progress-view--steps ()
   "The steps of `romacs-progress-state' with a state, as (STEP . STATE),
-in the order they first reported."
-  (seq-filter (lambda (entry) (plist-get (cdr entry) :status)) (reverse (bound-and-true-p romacs-progress-state))))
+in the order they first reported; not a failed one a warning says."
+  (seq-filter (lambda (entry)
+                (let ((status (plist-get (cdr entry) :status)))
+                  (and status (not (and (eq status 'failed) (plist-get (cdr entry) :warned))))))
+              (reverse (bound-and-true-p romacs-progress-state))))
 
 (defun romacs-progress-view--card ()
   "Show every step with a state in the card, in the frame's bottom-right
@@ -172,7 +176,9 @@ there: the host calls this without ON-SCREEN as the screen goes."
       (cancel-timer romacs-progress-view--slow-timer)
       (setq romacs-progress-view--slow-timer nil))
     (when (and (display-graphic-p) (not noninteractive))
-      (cond ((or (get-buffer-window romacs-progress-view--name 'visible)
+      (cond ((and (null (romacs-progress-view--steps)) (get-buffer-window romacs-progress-view--name 'visible))
+             (romacs-progress-view--hide))
+            ((or (get-buffer-window romacs-progress-view--name 'visible)
                  (and (not on-screen) (romacs-progress-view--any 'failed)))
              (romacs-progress-view--card))
             ((and running (not romacs-progress-view--slow-timer))
