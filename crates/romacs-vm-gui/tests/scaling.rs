@@ -70,7 +70,7 @@ fn a_gui_probe_error_ends_its_session_at_once() {
         "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 }
 
-/// A GUI probe with `:setup-ready' waits for its setup redisplay and
+/// A GUI probe with `:setup-ready` waits for its setup redisplay and
 /// predicate to settle before marking start or running step 0.
 #[test]
 fn a_gui_probe_waits_for_setup_ready_before_starting_steps() {
