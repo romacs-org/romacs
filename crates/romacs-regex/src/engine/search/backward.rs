@@ -1,7 +1,7 @@
 //! Candidate starts from right to left.
 
 use super::starts::StartAnchor;
-use super::{End, Scan, filters_off};
+use super::{End, Scan};
 use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 use memchr::memmem::FinderRev;
 
@@ -9,7 +9,7 @@ impl Scan<'_, '_> {
     pub(super) fn backward(&mut self, start: usize) -> Option<End> {
         let subject = self.subject;
         let program = &subject.pattern.program;
-        if filters_off() { return self.every_backward(start); }
+        if self.matcher.filters_off() { return self.every_backward(start); }
         match program.anchor {
             StartAnchor::Text => return if self.last == 0 { self.candidate(0) } else { None },
             StartAnchor::Line => return self.lines_backward(start),
@@ -22,7 +22,7 @@ impl Scan<'_, '_> {
             return if plain { self.syntax_backward(start, lead) } else { self.every_backward(start) };
         }
         if let Some(finder) = subject.pattern.literals.backward(subject.pattern)
-            && (!self.horizon || finder.needle().len() <= subject.text.len() - start)
+            && (!self.more || finder.needle().len() <= subject.text.len() - start)
         {
             return self.literal_backward(start, finder);
         }

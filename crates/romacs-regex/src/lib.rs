@@ -7,8 +7,9 @@
 //! - [`SyntaxLookup`]: syntax classes (per character and, for `syntax-table`
 //!   text properties, per position) and categories;
 //! - [`CaseTable`]: a case-canon table, wrapped in a [`CaseTranslation`];
-//! - [`EmacsText`]: a pattern's bytes and multibyteness;
-//! - [`host::set_quit_probe`]: the per-thread `C-g` poll.
+//! - [`EmacsText`]: a pattern's bytes and multibyteness.
+//!
+//! A search and a compilation take the host's probe for `C-g`, a plain `fn`.
 //!
 //! No Lisp value crosses these traits, so nothing the engine retains can be a
 //! stale handle into a moving heap.
@@ -17,20 +18,18 @@
 //!
 //! GNU's backtracker is exponential on patterns that can match the same text
 //! many ways (`\(a*\)*`), and trying candidates one by one makes a failing
-//! scan quadratic even when each attempt is linear.  This one tries matches in
-//! the same order, so it gives the same answer, and remembers what has failed
-//! once a search has done more work than an ordinary one.  A search without
-//! back references then costs at most pattern times text over all its
-//! candidates, in either direction.  With one it gives up after a fixed amount
-//! of work.  Its stacks and its record have fixed limits.  A search that gives
-//! up says why ([`take_matcher_error`]).  The differences from GNU are in
+//! scan quadratic even when each attempt is linear. This one tries matches in
+//! the same order and remembers most of what has failed, once a search has
+//! done more work than an ordinary one. It promises the right answer or an
+//! explicit [`Stop`], within fixed limits on work and memory, and it can be
+//! interrupted throughout. The differences from GNU are in
 //! `ledger/divergences` (RX1).
 //!
 //! ## The API is the seam
 //!
 //! Compile ([`regex_compile_lisp_with_translation`] and friends) to an opaque
-//! [`CompiledPattern`], then [`re_search`] / [`re_match`] for
-//! [`MatchRegisters`] (per-group byte spans).
+//! [`CompiledPattern`], then ask a [`Search`] for a match at a position or the
+//! first in a direction, as [`MatchRegisters`] (per-group byte spans).
 
 // Every unsafe block says why it holds (the unsafe census keeps the count).
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -49,7 +48,6 @@ let _ = pattern.program;
 pub mod case_table;
 pub mod emacs_char;
 mod engine;
-pub mod host;
 pub mod syntax_class;
 #[cfg(test)]
 mod test_utils;
@@ -66,11 +64,8 @@ pub use engine::pattern::{
     regex_compile_lisp_with_translation,
 };
 // Match.
-pub use engine::run::{matcher_work, take_matcher_error};
-pub use engine::search::{
-    HorizonMatch, HorizonSearch, re_match, re_match_horizon, re_search, re_search_bounded,
-    re_search_horizon,
-};
+pub use engine::run::Stop;
+pub use engine::search::{Answer, Search, Window};
 // Host boundary: syntax and case.
 pub use engine::class::{char_class_bit, char_in_classes};
 pub use engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};

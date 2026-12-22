@@ -2,10 +2,9 @@
 //! matches, and the tighter bound for a pattern that ends at point.
 
 use crate::engine::pattern::{regex_compile, register_position};
-use crate::engine::search::{re_match, re_search, re_search_bounded};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::test_utils::{attempts, every_start, find_within, re_match, re_search};
 use crate::syntax_class::SyntaxClass;
-use crate::test_utils::{attempts, every_start};
 
 const COMMENT_END: &str = "\\(?:[ \t]*\\(\\s>\\|\n\\)\\)\\=";
 
@@ -107,7 +106,7 @@ let search = || re_search(&pat, bytes, start, range, &DefaultSyntaxLookup, start
 }
 
 #[test]
-fn re_search_bounded_agrees_with_exhaustive_re_match() {
+fn a_bounded_search_agrees_with_exhaustive_re_match() {
     let patterns = ["foobar", "^\\s(", "a+b", ".*foo", "\\bbar\\b", "\\`xx"];
     let text = b"xx\n  (foo) foobar aaab\n(bar baz) foobar\n";
     for src in patterns {
@@ -122,15 +121,16 @@ fn re_search_bounded_agrees_with_exhaustive_re_match() {
                                 .map(|(_, r)| (c, r))
                         });
                         let search = || {
-                            re_search_bounded(
+                            find_within(
                                 &pat,
                                 text,
                                 start,
                                 range,
-                                stop,
+                                (stop, false),
                                 &DefaultSyntaxLookup,
                                 stop,
                             )
+                            .expect("an answer")
                         };
                         assert_eq!(search(), expected, "{src:?} fold={fold} lo={lo} start={start} stop={stop}");
                     }
@@ -147,7 +147,7 @@ fn bounded_literal_extends_past_last_candidate() {
     // Exercise both the cached required byte and the literal scanners.
     for (start, range) in [(1, 1), (2, -2), (2, 0)] {
         let search =
-            |stop| re_search_bounded(&pat, text, start, range, stop, &DefaultSyntaxLookup, stop);
+            |stop| find_within(&pat, text, start, range, (stop, false), &DefaultSyntaxLookup, stop).expect("an answer");
         assert_eq!(search(7), None);
         let found = search(8).map(|(pos, regs)| (pos, regs.end[0]));
         assert_eq!(found, Some((2, 8)), "start={start} range={range}");
@@ -201,15 +201,16 @@ fn backward_syntax_lead_honors_property_right_at_start() {
     };
     for src in ["\\sw", "^\\sw"] {
         let pat = regex_compile(src, false, false).unwrap();
-        let found = re_search_bounded(
+        let found = find_within(
             &pat,
             bytes,
             start,
             -start.cast_signed(),
-            bytes.len(),
+            (bytes.len(), false),
             &lookup,
             bytes.len(),
-        );
+        )
+        .expect("an answer");
         assert_eq!(
             found.map(|(p, r)| (p, r.start[0], r.end[0])),
             Some((

@@ -4,8 +4,8 @@
 //! from the pinned GNU with `(string-match RE "")`.
 
 use crate::engine::pattern::regex_compile;
-use crate::engine::search::re_match;
 use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::test_utils::{re_match};
 
 const UNMATCHED: &str = "Unmatched \\{";
 const INVALID: &str = "Invalid content of \\{\\}";

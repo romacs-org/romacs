@@ -3,10 +3,9 @@
 //! table alone gives the classes.
 
 use crate::engine::pattern::{MatchRegisters, regex_compile};
-use crate::engine::search::re_search;
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
+use crate::test_utils::{attempts, every_start, re_search};
 use crate::syntax_class::SyntaxClass;
-use crate::test_utils::{attempts, every_start};
 
 fn lead_of(pattern: &str, fold: bool) -> Option<(Vec<u8>, u16)> {
     let compiled = regex_compile(pattern, false, fold).expect("pattern compiles");

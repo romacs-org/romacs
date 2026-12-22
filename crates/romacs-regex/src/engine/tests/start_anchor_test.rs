@@ -2,10 +2,9 @@
 //! only, and one that begins with `` \` `` the start of the text.
 
 use crate::engine::pattern::{MatchRegisters, regex_compile};
-use crate::engine::search::re_search;
 use crate::engine::search::starts::StartAnchor;
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{attempts, every_start};
+use crate::test_utils::{attempts, every_start, re_search};
 
 fn anchor_of(pattern: &str) -> StartAnchor {
     regex_compile(pattern, false, false).expect("pattern compiles").program.anchor

@@ -20,13 +20,11 @@ use super::memo::Memo;
 use super::one_char::{Reader, char_equal};
 use super::parse::MAX_GROUP;
 use super::program::{Inst, NO_NODE, Node, Program};
-use super::search::filters_off;
 use super::subject::{Subject, text_char};
 use crate::emacs_char;
 use crate::engine::class::regex_unibyte_to_char;
 use crate::engine::pattern::{MatchRegisters, register_position};
 use crate::engine::translate::re_tr;
-use std::cell::Cell;
 
 /// Bytes the record of failures may take.
 const RECORD_LIMIT: usize = 16 << 20;
@@ -34,19 +32,23 @@ const RECORD_LIMIT: usize = 16 << 20;
 const STACK_LIMIT: usize = 1 << 20;
 /// Entries whose storage is kept for the next search.
 const STACK_KEPT: usize = 1 << 14;
-/// Work between looks at the clock: `C-g`, and the budgets below.
+/// Work between looks for `C-g`, and at the budgets below. One unit is an
+/// instruction run, a character a loop passes or a start tried.
 const QUANTUM: i64 = 4096;
 /// Characters a loop or comparison passes between looks for `C-g`.
 const STRETCH: usize = 4096;
+/// A literal longer than this is work by its length too.
+const LONG_LITERAL: usize = 64;
 /// Work a search may do before it starts the record: a base, and so much
 /// per byte it has covered.
-const PLAIN_WORK: u64 = 8192;
-const PLAIN_WORK_PER_BYTE: u64 = 8;
-/// Work a search may do per state and byte with the record, which keeps it
-/// far below this unless the record has to drop blocks.
-const RECORD_WORK_PER_STATE: u64 = 64;
-/// Work a pattern with a backreference may do.
+const PLAIN_WORK: u64 = 32 << 10;
+const PLAIN_WORK_PER_BYTE: u64 = 32;
+/// Work a search may do per state and byte of its text, which the record
+/// keeps it far below unless blocks of it had to go.
+const WORK_PER_STATE: u64 = 64;
+/// Work a pattern with a backreference may do, and per byte of its text.
 const BACKREF_WORK: u64 = 1 << 28;
+const BACKREF_WORK_PER_BYTE: u64 = 64;
 
 const UNSET: usize = usize::MAX;
 
@@ -63,6 +65,9 @@ struct Frame {
 
 const BRANCH: usize = usize::MAX;
 const VISIT: usize = usize::MAX - 1;
+/// In a frame's `pc`: what is tried there may fail for this path alone, so
+/// the record must not hear of it.
+const PRIVATE: u32 = 1 << 31;
 
 /// When to record failures, and in how much room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,73 +85,24 @@ impl Recording {
     /// One block: failures are mostly forgotten.
     #[cfg(test)]
     pub(crate) const TINY: Self = Self { after: None, limit: 1 };
-
-    #[cfg(not(test))]
-    fn current() -> Self {
-        Self::WHEN_BUSY
-    }
-
-    #[cfg(test)]
-    fn current() -> Self {
-        RECORDING.get()
-    }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How the searches of a test record.
-    pub(crate) static RECORDING: Cell<Recording> = const { Cell::new(Recording::WHEN_BUSY) };
-    /// Starts tried.
-    pub(crate) static ATTEMPTS: Cell<u64> = const { Cell::new(0) };
-    /// The most bytes a search has held.
-    pub(crate) static PEAK_STORAGE: Cell<usize> = const { Cell::new(0) };
-}
-
+/// Why a search has no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stop {
+pub enum Stop {
+    /// It depends on text past the window. Every start searched before this
+    /// one fails.
+    More(usize),
+    /// The host's probe asked for it.
     Quit,
-    /// The stack is full.
-    Memory,
-    /// The work limit is spent.
-    Work,
-    /// The match depends on text past a tentative end.
-    Horizon,
-}
-
-impl Stop {
-    /// What the user is told, of a pattern with BACKREFS or without.
-    fn message(self, backrefs: bool) -> Option<&'static str> {
-        match self {
-            Self::Memory => Some(STACK_FULL),
-            Self::Work if backrefs => Some("Regexp search gave up: its back reference takes too many tries on this text"),
-            Self::Work => Some("Regexp search gave up: too much backtracking on this text"),
-            Self::Quit | Self::Horizon => None,
-        }
-    }
-}
-
-thread_local! {
-    static SPENT: Cell<u64> = const { Cell::new(0) };
-    static GAVE_UP: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// A limit on work or memory is reached, for the user to read.
+    GaveUp(&'static str),
 }
 
 /// GNU's message, for the same event: no room for another choice.
 const STACK_FULL: &str = "Stack overflow in regexp matcher";
-
-/// Why the last search gave up, if it did: a message for the user. Asking
-/// forgets it. Such a search has reported no match.
-#[must_use]
-pub fn take_matcher_error() -> Option<&'static str> {
-    GAVE_UP.take()
-}
-
-/// Work this thread's searches have done so far: candidates and choices
-/// tried, and characters scanned. It counts across calls, so that a host
-/// search made of several can be held to a bound as a whole.
-#[must_use]
-pub fn matcher_work() -> u64 {
-    SPENT.get()
-}
+const BACKREF_SPENT: &str = "Regexp search gave up: its back reference takes too many tries on this text";
+const WORK_SPENT: &str = "Regexp search gave up: too much backtracking on this text";
 
 enum End {
     Found(usize),
@@ -156,9 +112,11 @@ enum End {
     Record(usize, usize),
 }
 
-/// One search's state, its storage reused by the next.
-#[derive(Default)]
+/// One logical search: its limits, what it has spent of them and its
+/// storage, over all the windows of text it looks at.
 pub(crate) struct Matcher {
+    pub(super) quit: fn() -> bool,
+    recording: Recording,
     frames: Vec<Frame>,
     undo: Vec<(u32, usize)>,
     slots: Vec<usize>,
@@ -168,123 +126,175 @@ pub(crate) struct Matcher {
     /// What `fuel` was last filled to.
     filled: i64,
     work: u64,
-    budget: u64,
+    /// The bytes of this window, and of all until now.
     span: usize,
-    /// Where the first candidate was.
-    origin: Option<usize>,
+    bytes: u64,
+    /// Those the windows before this one have covered.
+    covered: usize,
+    /// Where the window's search began.
+    origin: usize,
     /// The candidate being tried.
     at: usize,
     dirty: bool,
-    record_limit: usize,
-    pub(crate) stopped: Option<Stop>,
+    #[cfg(test)]
+    pub(crate) tried: u64,
+    #[cfg(test)]
+    pub(crate) peak: usize,
+    /// Run the program from every start: what the filters are compared with.
+    #[cfg(test)]
+    pub(crate) every_start: bool,
 }
 
 impl Matcher {
-    /// Begin a search of PATTERN over candidates and matches within SPAN bytes.
-    pub(crate) fn begin(&mut self, program: &Program, span: usize) {
-        let recording = Recording::current();
-        GAVE_UP.set(None);
+    pub(crate) fn new(quit: fn() -> bool) -> Self {
+        Self {
+            quit, recording: Recording::WHEN_BUSY,
+            frames: Vec::new(), undo: Vec::new(), slots: Vec::new(), best: None, memo: None,
+            fuel: 0, filled: 0, work: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
+            #[cfg(test)]
+            tried: 0,
+            #[cfg(test)]
+            peak: 0,
+            #[cfg(test)]
+            every_start: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_as(&mut self, how: Recording) {
+        self.recording = how;
+    }
+
+    /// Whether to try every start.
+    #[inline]
+    #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test turns them off"))]
+    pub(crate) fn filters_off(&self) -> bool {
+        #[cfg(test)]
+        return self.every_start;
+        #[cfg(not(test))]
+        false
+    }
+
+    /// Start another search, with nothing spent.
+    pub(crate) fn renew(&mut self) {
+        (self.fuel, self.filled) = (0, 0);
+        (self.work, self.bytes, self.covered) = (0, 0, 0);
+    }
+
+    /// Go on at START in a window of SPAN bytes. What has failed in another window
+    /// does not hold here: a position is another one, and so is the end.
+    pub(crate) fn enter(&mut self, program: &Program, start: usize, span: usize) {
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
         self.dirty = false;
-        self.stopped = None;
         self.span = span;
-        self.record_limit = recording.limit;
-        self.work = 0;
-        self.fuel = 0;
-        self.filled = 0;
-        self.origin = None;
-        self.budget = if program.backrefs { BACKREF_WORK + 64 * span as u64 } else { recording.after.unwrap_or(0) };
-        if recording.after.is_none() && !program.backrefs { self.start_record(program); }
+        self.bytes += span as u64;
+        (self.origin, self.at) = (start, start);
+        if self.recording.after.is_none() && !program.backrefs { self.start_record(program); }
     }
 
-    fn start_record(&mut self, program: &Program) {
-        self.memo = Some(Memo::new(program.states, self.span, self.record_limit));
-        self.work = 0;
-        let size = (program.states + program.size) as u64;
-        self.budget = RECORD_WORK_PER_STATE.saturating_mul(size).saturating_mul(self.span as u64 + 1024);
-    }
-
-    /// Move the fuel burnt into `work`, and refill.
-    fn settle(&mut self, fuel: i64) {
-        let burnt = (self.filled - self.fuel).cast_unsigned();
-        self.work = self.work.saturating_add(burnt);
-        SPENT.set(SPENT.get().wrapping_add(burnt));
-        self.fuel = fuel;
-        self.filled = fuel;
-    }
-
-    pub(crate) fn finish(&mut self) {
-        #[cfg(test)]
-        PEAK_STORAGE.set(PEAK_STORAGE.get().max(self.storage()));
+    /// Done with a window. Keep a little storage for the next.
+    pub(crate) fn leave(&mut self) {
         self.settle(0);
+        #[cfg(test)]
+        { self.peak = self.peak.max(self.storage()); }
+        self.covered += self.at.abs_diff(self.origin);
         self.memo = None;
+        self.best = None;
         self.frames.clear();
         self.undo.clear();
         if self.frames.capacity() > STACK_KEPT { self.frames.shrink_to(STACK_KEPT); }
         if self.undo.capacity() > STACK_KEPT { self.undo.shrink_to(STACK_KEPT); }
     }
 
+    fn start_record(&mut self, program: &Program) {
+        self.memo = Some(Memo::new(program.states, self.span, self.recording.limit));
+    }
+
+    /// Work spent, up to the last look at it.
+    pub(crate) fn work(&self) -> u64 {
+        self.work
+    }
+
+    /// Move the fuel burnt into `work`, and refill.
+    fn settle(&mut self, fuel: i64) {
+        let burnt = (self.filled - self.fuel).cast_unsigned();
+        let cleared = self.memo.as_mut().map_or(0, Memo::take_cleared);
+        self.work = self.work.saturating_add(burnt).saturating_add(cleared);
+        self.fuel = fuel;
+        self.filled = fuel;
+    }
+
+    /// Whether the search may go on working, and in this way.
+    fn check(&mut self, program: &Program, d: usize) -> Result<(), Spent> {
+        self.settle(QUANTUM);
+        self.poll().map_err(Spent::Stop)?;
+        let per_byte = if program.backrefs { BACKREF_WORK_PER_BYTE } else {
+            WORK_PER_STATE.saturating_mul((program.states + program.size) as u64)
+        };
+        let limit = per_byte.saturating_mul(self.bytes + 1024).saturating_add(if program.backrefs { BACKREF_WORK } else { 0 });
+        if self.work > limit {
+            return Err(Spent::Stop(Stop::GaveUp(if program.backrefs { BACKREF_SPENT } else { WORK_SPENT })));
+        }
+        if program.backrefs || self.memo.is_some() { return Ok(()); }
+        let here = self.at.abs_diff(self.origin) + d.abs_diff(self.at);
+        let plain = self.recording.after.unwrap_or(0) + PLAIN_WORK_PER_BYTE * (self.covered + here) as u64;
+        if self.work > plain { Err(Spent::Plain) } else { Ok(()) }
+    }
+
+    pub(super) fn poll(&self) -> Result<(), Stop> {
+        if (self.quit)() { Err(Stop::Quit) } else { Ok(()) }
+    }
+
     #[cfg(test)]
     fn storage(&self) -> usize {
+        let slots = self.slots.capacity() + self.best.as_ref().map_or(0, |(_, slots)| slots.capacity());
         self.frames.capacity() * size_of::<Frame>()
             + self.undo.capacity() * size_of::<(u32, usize)>()
+            + slots * size_of::<usize>()
             + self.memo.as_ref().map_or(0, Memo::bytes)
     }
 
-    /// Match at POS, filling REGS. `None` with `stopped` set is no answer.
-    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, horizon: bool, pos: usize, regs: &mut MatchRegisters) -> Option<usize> {
+    /// The end of a match at POS, its groups left in `slots`.
+    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, more: bool, pos: usize) -> Result<Option<usize>, Stop> {
         let program = &subject.pattern.program;
         #[cfg(test)]
-        ATTEMPTS.set(ATTEMPTS.get() + 1);
-        if self.stopped.is_some() { return None; }
-        if !filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos]) {
-            return self.pass_over();
+        { self.tried += 1; }
+        // The bytes a filter has passed over are cheap, but not free.
+        self.fuel -= 1 + (pos.abs_diff(self.at) / 64).cast_signed() as i64;
+        self.at = pos;
+        if !self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos]) {
+            // Many in a row must still hear `C-g`.
+            if self.fuel < -QUANTUM {
+                self.settle(0);
+                self.poll()?;
+            }
+            return Ok(None);
         }
-        self.start_at(pos);
+        self.reset();
         let reader = Reader {
             translate: subject.pattern.translation(),
             syntax: subject.syntax,
             multibyte: subject.pattern.target_multibyte(),
         };
         let exact = reader.translate.is_none() && subject.pattern.multibyte() == reader.multibyte;
-        let mut machine = Machine { matcher: self, program, subject, reader, horizon, exact };
+        let mut machine = Machine { matcher: self, program, subject, reader, more, exact };
         let mut end = if machine.matcher.memo.is_some() { machine.run::<true>(0, pos) } else { machine.run::<false>(0, pos) };
         if let End::Record(pc, d) = end {
             machine.matcher.start_record(program);
+            for frame in &mut machine.matcher.frames { frame.pc |= PRIVATE; }
             end = machine.run::<true>(pc, d);
         }
         match end {
-            End::Found(end) => {
-                self.publish(program, pos, end, regs);
-                Some(end)
-            }
-            End::Stopped(stop) => {
-                self.stopped = Some(stop);
-                GAVE_UP.set(stop.message(program.backrefs));
-                None
-            }
-            End::Failed | End::Record(..) => None,
+            End::Found(end) => Ok(Some(end)),
+            End::Stopped(stop) => Err(stop),
+            End::Failed | End::Record(..) => Ok(None),
         }
     }
 
-    /// A candidate that must fail. Many in a row must still hear `C-g`.
+    /// Forget the candidate before this one.
     #[inline]
-    fn pass_over(&mut self) -> Option<usize> {
-        self.fuel -= 1;
-        if self.fuel < -QUANTUM {
-            self.settle(0);
-            if crate::host::quit_pending() { self.stopped = Some(Stop::Quit); }
-        }
-        None
-    }
-
-    /// Forget the candidate before the one at POS.
-    #[inline]
-    fn start_at(&mut self, pos: usize) {
-        self.fuel -= 1;
-        self.origin.get_or_insert(pos);
-        self.at = pos;
+    fn reset(&mut self) {
         self.frames.clear();
         self.undo.clear();
         self.best = None;
@@ -294,20 +304,26 @@ impl Matcher {
         }
     }
 
-    fn publish(&self, program: &Program, pos: usize, end: usize, regs: &mut MatchRegisters) {
-        regs.start.clear();
-        regs.end.clear();
+    /// The registers of the match from POS to END just found.
+    pub(crate) fn registers(&self, program: &Program, pos: usize, end: usize) -> MatchRegisters {
+        let position = |slot: usize| if slot == UNSET { -1 } else { register_position(slot) };
+        let mut regs = MatchRegisters::default();
         regs.start.push(register_position(pos));
         regs.end.push(register_position(end));
-        let position = |slot: usize| if slot == UNSET { -1 } else { register_position(slot) };
         // Later groups count but capture nothing, and need no room.
         for group in 1..=program.groups.min(MAX_GROUP) {
-            let (start, end) = (self.slots[2 * group], self.slots[2 * group + 1]);
-            // An end is only meaningful once its group has begun again.
-            regs.start.push(position(start));
-            regs.end.push(position(end));
+            regs.start.push(position(self.slots[2 * group]));
+            regs.end.push(position(self.slots[2 * group + 1]));
         }
+        regs
     }
+}
+
+/// Why a search cannot go on as it does.
+enum Spent {
+    Stop(Stop),
+    /// It has done more work than an ordinary one: start the record.
+    Plain,
 }
 
 struct Machine<'a> {
@@ -315,13 +331,20 @@ struct Machine<'a> {
     program: &'a Program,
     subject: &'a Subject<'a>,
     reader: Reader<'a>,
-    horizon: bool,
+    /// More text follows `subject.stop`.
+    more: bool,
     /// Literals compare as bytes.
     exact: bool,
 }
 
 /// `Break` ends the run.
 type Flow<T> = Result<T, End>;
+
+impl From<Stop> for End {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
 
 impl Machine<'_> {
     // SMELL(long-function): one arm per instruction, each a line or two or a
@@ -335,6 +358,7 @@ impl Machine<'_> {
             ($e:expr) => { match $e { Ok(value) => value, Err(end) => return end } };
         }
         loop {
+            self.matcher.fuel -= 1;
             let mut go = !RECORD || flow!(self.arrive(pc, d));
             if go {
                 match program.insts[pc] {
@@ -377,15 +401,19 @@ impl Machine<'_> {
                     }
                     Inst::Jump(to) => {
                         pc = to as usize;
-                        self.matcher.fuel -= 1;
-                        if self.matcher.fuel < 0 { flow!(self.refuel::<RECORD>(pc, d)); }
+                        if self.matcher.fuel < 0 { flow!(self.refuel(pc, d)); }
                     }
                     Inst::Save(slot) | Inst::Open(slot) => {
                         flow!(self.set(slot, d));
                         pc += 1;
                     }
                     Inst::Check { slot, exit } => {
-                        pc = if self.matcher.slots[slot as usize] == d { exit as usize } else { pc + 1 };
+                        pc = if self.matcher.slots[slot as usize] == d {
+                            if RECORD && program.counted { self.keep_private(slot); }
+                            exit as usize
+                        } else {
+                            pc + 1
+                        };
                     }
                     Inst::Zero(slot) => {
                         flow!(self.set(slot, 0));
@@ -411,9 +439,10 @@ impl Machine<'_> {
                         pc += 1;
                     }
                     Inst::Match => {
-                        if self.horizon && d >= stop { return End::Stopped(Stop::Horizon); }
+                        if self.more && d >= stop { return self.wants_more(); }
                         if !program.posix || d >= stop { return End::Found(d); }
                         if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
+                            self.matcher.fuel -= (program.slots / 8).cast_signed() as i64;
                             self.matcher.best = Some((d, self.matcher.slots.clone()));
                         }
                         go = false;
@@ -422,26 +451,26 @@ impl Machine<'_> {
                 }
             }
             if !go {
-                if self.horizon && d >= stop { return End::Stopped(Stop::Horizon); }
-                self.matcher.fuel -= 1;
-                if self.matcher.fuel < 0 { flow!(self.refuel::<RECORD>(program.insts.len() - 1, d)); }
+                if self.more && d >= stop { return self.wants_more(); }
+                if self.matcher.fuel < 0 { flow!(self.refuel(program.insts.len() - 1, d)); }
                 (pc, d) = flow!(self.retry::<RECORD>());
             }
         }
     }
 
+    /// The answer depends on what follows the window.
+    fn wants_more(&self) -> End {
+        End::Stopped(Stop::More(self.matcher.at))
+    }
+
     /// Account for a quantum of work, off the fast path.
     #[cold]
     #[inline(never)]
-    fn refuel<const RECORD: bool>(&mut self, pc: usize, d: usize) -> Flow<()> {
-        let matcher = &mut *self.matcher;
-        matcher.settle(QUANTUM);
-        if crate::host::quit_pending() { return Err(End::Stopped(Stop::Quit)); }
-        let covered = if RECORD { 0 } else { matcher.at.abs_diff(matcher.origin.unwrap_or(d)) + d.abs_diff(matcher.at) };
-        let earned = PLAIN_WORK_PER_BYTE * covered as u64;
-        if matcher.work <= matcher.budget.saturating_add(QUANTUM.cast_unsigned() + earned) { return Ok(()); }
-        if RECORD || self.program.backrefs { return Err(End::Stopped(Stop::Work)); }
-        Err(End::Record(pc, d))
+    fn refuel(&mut self, pc: usize, d: usize) -> Flow<()> {
+        self.matcher.check(self.program, d).map_err(|spent| match spent {
+            Spent::Stop(stop) => End::Stopped(stop),
+            Spent::Plain => End::Record(pc, d),
+        })
     }
 
     /// The matches to try next, or the end of the candidate.
@@ -459,15 +488,15 @@ impl Machine<'_> {
             }
             if frame.lo == BRANCH {
                 self.matcher.frames.pop();
-                return Ok((frame.pc as usize, frame.d));
+                return Ok(((frame.pc & !PRIVATE) as usize, frame.d));
             }
             if RECORD && frame.lo == VISIT {
                 self.matcher.frames.pop();
-                self.record(frame.pc as usize, frame.d);
+                if frame.pc & PRIVATE == 0 { self.record(frame.pc as usize, frame.d); }
                 continue;
             }
             if let Some(d) = self.next_exit::<RECORD>(frame)? {
-                return Ok((frame.pc as usize + 1, d));
+                return Ok(((frame.pc & !PRIVATE) as usize + 1, d));
             }
         }
     }
@@ -492,6 +521,17 @@ impl Machine<'_> {
             matcher.undo.push((slot, old));
         }
         Ok(())
+    }
+
+    /// The loop whose body SLOT marks is left without another iteration here,
+    /// since it has begun one here. With other counts around it, that one was
+    /// another state: what fails since then may match on a path without it.
+    fn keep_private(&mut self, slot: u32) {
+        let matcher = &mut *self.matcher;
+        let begun = matcher.undo.iter().rposition(|&(of, _)| of == slot).map_or(0, |at| at + 1);
+        for frame in matcher.frames.iter_mut().rev().take_while(|frame| frame.undo as usize >= begun) {
+            frame.pc |= PRIVATE;
+        }
     }
 
     fn state(&self, node: Node) -> usize {
@@ -521,16 +561,22 @@ impl Machine<'_> {
     }
 
     #[inline]
-    fn literal(&self, literal: &[u8], d: usize) -> (bool, usize) {
+    fn literal(&mut self, literal: &[u8], d: usize) -> (bool, usize) {
         let text = &self.subject.text[d..self.subject.stop.max(d)];
         if self.exact {
             if let Some(window) = text.get(..literal.len()) {
+                // Most differ early: only a long one that agrees is dear.
+                if literal.len() > LONG_LITERAL && window[..LONG_LITERAL] == literal[..LONG_LITERAL] {
+                    self.matcher.fuel -= (literal.len() / LONG_LITERAL).cast_signed() as i64;
+                }
                 return if window == literal { (true, d + literal.len()) } else { (false, d) };
             }
             // Report the end of the text only if all before it matched.
             return (false, if literal.starts_with(text) { d + text.len() } else { d });
         }
-        self.folded_literal(literal, d)
+        let (same, end) = self.folded_literal(literal, d);
+        self.matcher.fuel -= ((end - d) / 4).cast_signed() as i64;
+        (same, end)
     }
 
     fn folded_literal(&self, literal: &[u8], mut d: usize) -> (bool, usize) {
@@ -584,22 +630,17 @@ impl Machine<'_> {
             };
             if x != y && re_tr(self.reader.translate, x) != re_tr(self.reader.translate, y) { return Ok(false); }
             (at, other, seen) = (at + width, other + wide, seen + 1);
-            if seen.is_multiple_of(STRETCH) { poll()?; }
+            if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
             if seen.is_multiple_of(16) { self.matcher.fuel -= 1; }
         }
     }
-}
-
-/// Stop for a pending `C-g`.
-fn poll() -> Flow<()> {
-    if crate::host::quit_pending() { Err(End::Stopped(Stop::Quit)) } else { Ok(()) }
 }
 
 #[cold]
 #[inline(never)]
 fn grow<T>(stack: &mut Vec<T>) -> Flow<()> {
     let len = stack.len();
-    if len >= STACK_LIMIT { return Err(End::Stopped(Stop::Memory)); }
+    if len >= STACK_LIMIT { return Err(End::Stopped(Stop::GaveUp(STACK_FULL))); }
     stack.reserve_exact(len.max(64).min(STACK_LIMIT - len));
     Ok(())
 }

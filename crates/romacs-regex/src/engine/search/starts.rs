@@ -1,7 +1,7 @@
 //! Where a search tries a match: the starts a pattern's first characters
 //! or anchor allow, in search order.
 
-use super::{End, Scan, filters_off};
+use super::{End, Scan};
 use crate::engine::literals::{LITERAL_SCAN_SPAN, LiteralScan};
 use crate::engine::program::{First, Inst, Program};
 use crate::engine::subject::Assertion;
@@ -84,7 +84,7 @@ impl Scan<'_, '_> {
         let pattern = self.subject.pattern;
         let program = &pattern.program;
         if start > self.last { return None; }
-        if filters_off() { return self.every(start); }
+        if self.matcher.filters_off() { return self.every(start); }
         match program.anchor {
             StartAnchor::Text => return if start == 0 { self.candidate(0) } else { None },
             StartAnchor::Line => return self.lines(start),
@@ -142,7 +142,7 @@ impl Scan<'_, '_> {
         let text = self.subject.text;
         // A shorter, complete literal must not outrank an earlier one cut
         // short by the horizon: from there on, try every start.
-        let tail = if self.horizon { self.subject.stop.saturating_sub(scan.longest - 1).max(start) } else { self.last + 1 };
+        let tail = if self.more { self.subject.stop.saturating_sub(scan.longest - 1).max(start) } else { self.last + 1 };
         let mut window = Span { start, end: self.last.saturating_add(scan.longest).min(self.subject.stop) };
         while let Some(hit) = scan.find(text, window) {
             if hit >= tail { break; }

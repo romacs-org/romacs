@@ -5,8 +5,8 @@
 //! alone.
 
 use crate::engine::pattern::regex_compile;
-use crate::engine::search::re_search;
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::test_utils::{re_search};
 use crate::syntax_class::SyntaxClass;
 
 /// The standard table inverted: a word constituent is punctuation, anything

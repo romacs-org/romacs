@@ -93,7 +93,7 @@ pub(crate) const NO_NODE: u32 = u32::MAX;
 const MAX_STATES: usize = 4096;
 /// States a program may have, one word each in a block of the record.
 /// Instructions past it are tried without a record.
-const MAX_ALL_STATES: usize = 1 << 17;
+const MAX_ALL_STATES: usize = 1 << 14;
 /// Passes over a program for its first bytes. Each settles one more level
 /// of nested loops.
 const MAX_PASSES: usize = 32;
@@ -116,6 +116,8 @@ pub(crate) struct Program {
     /// Some loop can iterate without consuming, so an instruction can be
     /// reached again before its first visit has failed.
     pub(crate) reentrant: bool,
+    /// Some loop counts its iterations.
+    pub(crate) counted: bool,
     pub(crate) backrefs: bool,
     pub(crate) posix: bool,
     pub(crate) groups: usize,
@@ -314,6 +316,7 @@ impl Program {
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
         let mut program = Self {
             reentrant: has(|inst| matches!(inst, Inst::Open(_))),
+            counted: has(|inst| matches!(inst, Inst::Inc { .. })),
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
             nodes: Vec::new(),
             stars: Vec::new(),

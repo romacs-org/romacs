@@ -3,10 +3,9 @@
 //! regex corpus and font-lock keywords must agree with whole-slice search
 //! however the search finds its starts and records failures.
 use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile, register_position};
-use crate::engine::run::Recording;
-use crate::engine::search::{HorizonMatch, HorizonSearch, re_match, re_match_horizon, re_search, re_search_horizon};
+use crate::engine::run::{Recording, Stop};
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{every_start, recording};
+use crate::test_utils::{every_start, find, match_at, re_match, re_search, recording};
 
 const MARGIN: usize = 16;
 
@@ -40,8 +39,8 @@ fn chunked_fwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
     while cur <= limit {
         if cur == limit {
             let (ws, we) = (floor_b(t, cur.saturating_sub(MARGIN)), ceil_b(t, limit + MARGIN));
-            return match re_search_horizon(pat, &t[ws..we], cur - ws, 0, &syn, rel_pt(point, ws, we), false) {
-                HorizonSearch::Found(p, r) => Some((ws + p, rebase(r, ws))),
+            return match find(pat, &t[ws..we], cur - ws, 0, &syn, rel_pt(point, ws, we), false) {
+                Ok(Some((p, r))) => Some((ws + p, rebase(r, ws))),
                 _ => None,
             };
         }
@@ -52,24 +51,26 @@ fn chunked_fwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
         } else {
             (floor_b(t, cur.saturating_sub(MARGIN)), if horizon { reach } else { ceil_b(t, limit + MARGIN) })
         };
-        match re_search_horizon(pat, &t[ws..we], cur - ws, (reach - cur).cast_signed(), &syn, rel_pt(point, ws, we), horizon) {
-            HorizonSearch::Found(p, r) => return Some((ws + p, rebase(r, ws))),
-            HorizonSearch::NotFound => if horizon { cur = reach; } else { return None; }
-            HorizonSearch::HitHorizon(rel) => {
+        match find(pat, &t[ws..we], cur - ws, (reach - cur).cast_signed(), &syn, rel_pt(point, ws, we), horizon) {
+            Ok(Some((p, r))) => return Some((ws + p, rebase(r, ws))),
+            Ok(None) => if horizon { cur = reach; } else { return None; }
+            Err(Stop::More(rel)) => {
                 let (cand, mut span) = (ws + rel, (reach - (ws + rel)).max(16) * 2);
                 let ws2 = floor_b(t, cand.saturating_sub(MARGIN));
                 loop {
                     let target = (cand + span).min(limit);
                     let h = target < limit;
                     let we2 = ceil_b(t, if h { target } else { limit + MARGIN });
-                    match re_search_horizon(pat, &t[ws2..we2], cand - ws2, (target - cand).cast_signed(), &syn, rel_pt(point, ws2, we2), h) {
-                        HorizonSearch::Found(p, r) => return Some((ws2 + p, rebase(r, ws2))),
-                        HorizonSearch::NotFound => if h { cur = target; break; } else { return None; }
-                        HorizonSearch::HitHorizon(r2) if ws2 + r2 > cand => { cur = ws2 + r2; break; }
-                        HorizonSearch::HitHorizon(_) => { assert!(h); span = span.saturating_mul(2); }
+                    match find(pat, &t[ws2..we2], cand - ws2, (target - cand).cast_signed(), &syn, rel_pt(point, ws2, we2), h) {
+                        Ok(Some((p, r))) => return Some((ws2 + p, rebase(r, ws2))),
+                        Ok(None) => if h { cur = target; break; } else { return None; }
+                        Err(Stop::More(r2)) if ws2 + r2 > cand => { cur = ws2 + r2; break; }
+                        Err(Stop::More(_)) => { assert!(h); span = span.saturating_mul(2); }
+                        Err(stop) => panic!("{stop:?}"),
                     }
                 }
             }
+            Err(stop) => panic!("{stop:?}"),
         }
     }
     None
@@ -88,18 +89,19 @@ fn chunked_bwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
         } else {
             (floor_b(t, lo.saturating_sub(MARGIN)), if at_orig { ceil_b(t, origin + MARGIN) } else { ce }, !at_orig)
         };
-        match re_search_horizon(pat, &t[ws..we], cur - ws, -(cur - lo).cast_signed(), &syn, rel_pt(point, ws, we), h) {
-            HorizonSearch::Found(p, r) => return Some((ws + p, rebase(r, ws))),
-            HorizonSearch::NotFound => { if lo <= limit { return None; } cur = floor_b(t, lo - 1).max(limit); }
-            HorizonSearch::HitHorizon(rel) => {
+        match find(pat, &t[ws..we], cur - ws, -(cur - lo).cast_signed(), &syn, rel_pt(point, ws, we), h) {
+            Ok(Some((p, r))) => return Some((ws + p, rebase(r, ws))),
+            Ok(None) => { if lo <= limit { return None; } cur = floor_b(t, lo - 1).max(limit); }
+            Err(Stop::More(rel)) => {
                 let cand = ws + rel;
                 let (ws2, we2) = (floor_b(t, cand.saturating_sub(MARGIN)), ceil_b(t, origin + MARGIN));
-                if let HorizonMatch::Found(_, r) = re_match_horizon(pat, &t[ws2..we2], cand - ws2, origin - ws2, &syn, rel_pt(point, ws2, we2), false) {
+                if let Ok(Some((_, r))) = match_at(pat, &t[ws2..we2], cand - ws2, origin - ws2, &syn, rel_pt(point, ws2, we2), false) {
                     return Some((cand, rebase(r, ws2)));
                 }
                 if cand <= limit { return None; }
                 cur = floor_b(t, cand - 1).max(limit);
             }
+            Err(stop) => panic!("{stop:?}"),
         }
     }
 }
@@ -109,20 +111,22 @@ fn chunked_look(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize
     let (cs, ce) = if origin < t.len() { chunk_of(bounds, origin) } else { (t.len(), t.len()) };
     if origin < t.len() && (origin == 0 || origin > cs) {
         let h = ce < t.len();
-        match re_match_horizon(pat, &t[cs..ce], origin - cs, ce - cs, &syn, rel_pt(point, cs, ce), h) {
-            HorizonMatch::Found(e, r) => return Some((cs + e, rebase(r, cs))),
-            HorizonMatch::NotFound => return None,
-            HorizonMatch::HitHorizon => {}
+        match match_at(pat, &t[cs..ce], origin - cs, ce - cs, &syn, rel_pt(point, cs, ce), h) {
+            Ok(Some((e, r))) => return Some((cs + e, rebase(r, cs))),
+            Ok(None) => return None,
+            Err(Stop::More(_)) => {}
+            Err(stop) => panic!("{stop:?}"),
         }
     }
     let (ws, mut span) = (floor_b(t, origin.saturating_sub(MARGIN)), (ce - origin).max(16) * 2);
     loop {
         let target = (origin + span).min(t.len());
         let (h, we) = (target < t.len(), ceil_b(t, target));
-        match re_match_horizon(pat, &t[ws..we], origin - ws, we - ws, &syn, rel_pt(point, ws, we), h) {
-            HorizonMatch::Found(e, r) => return Some((ws + e, rebase(r, ws))),
-            HorizonMatch::NotFound => return None,
-            HorizonMatch::HitHorizon => { assert!(h); span = span.saturating_mul(2); }
+        match match_at(pat, &t[ws..we], origin - ws, we - ws, &syn, rel_pt(point, ws, we), h) {
+            Ok(Some((e, r))) => return Some((ws + e, rebase(r, ws))),
+            Ok(None) => return None,
+            Err(Stop::More(_)) => { assert!(h); span = span.saturating_mul(2); }
+            Err(stop) => panic!("{stop:?}"),
         }
     }
 }

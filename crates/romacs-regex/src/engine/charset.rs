@@ -16,10 +16,11 @@ pub(crate) fn parse_charset<'a>(
     pos: &mut usize,
     multibyte: bool,
     translate: Option<&'a CaseTranslation>,
+    quit: fn() -> bool,
 ) -> Result<(bool, Charset<'a>), RegexCompileError> {
     let negate = pattern.get(*pos) == Some(&b'^');
     *pos += usize::from(negate);
-    let mut set = Charset { bitmap: [0; 32], ranges: Vec::new(), classes: 0, multibyte, translate };
+    let mut set = Charset { bitmap: [0; 32], ranges: Vec::new(), classes: 0, multibyte, translate, quit };
     set.parse(pattern, pos)?;
     Ok((negate, set))
 }
@@ -30,6 +31,7 @@ pub(crate) struct Charset<'a> {
     pub(crate) classes: u32,
     multibyte: bool,
     translate: Option<&'a CaseTranslation>,
+    quit: fn() -> bool,
 }
 
 impl Charset<'_> {
@@ -137,7 +139,7 @@ impl Charset<'_> {
         let Some(table) = self.translate else { return };
         for code in lo..=hi {
             // The compiler asks again, and stops.
-            if code > lo && (code - lo).is_multiple_of(1 << 14) && crate::host::quit_pending() { return; }
+            if code > lo && (code - lo).is_multiple_of(1 << 14) && (self.quit)() { return; }
             let translated = table.translate(code);
             if let Some(byte) = regex_char_to_unibyte(translated) {
                 self.set(byte);

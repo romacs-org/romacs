@@ -3,10 +3,9 @@
 
 use crate::emacs_char;
 use crate::engine::pattern::regex_compile;
-use crate::engine::search::re_search;
 use crate::engine::syntax::DefaultSyntaxLookup;
 use crate::engine::translate::CaseTranslation;
-use crate::test_utils::{attempts, every_start};
+use crate::test_utils::{attempts, every_start, re_search};
 
 /// The first-byte sets of folded patterns rest on this: the standard
 /// translation keeps ASCII in ASCII and all else out of it.

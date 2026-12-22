@@ -1,11 +1,9 @@
 //! A search's work is bounded by its pattern times its text, counted (not
 //! timed) through the entries the host calls, in both directions.
 use crate::engine::pattern::regex_compile;
-use crate::engine::run::{PEAK_STORAGE, Recording};
-use crate::engine::search::{HorizonSearch, re_search, re_search_horizon};
+use crate::engine::run::{Recording, Stop};
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::recording;
-use crate::{matcher_work, take_matcher_error};
+use crate::test_utils::{Lab, find, gave_up, lab};
 
 /// Five doublings from FIRST.
 fn sizes(first: usize) -> [usize; 6] {
@@ -38,13 +36,20 @@ fn texts(size: usize) -> [String; 4] {
     [of("a"), of("ab"), of("aab a\n"), of("aaaa'aé\"b")]
 }
 
-fn work(pattern: &str, text: &str, forward: bool, mode: Recording) -> (u64, bool) {
+/// What a search over TEXT did, and whether it gave up.
+fn run(pattern: &str, text: &str, forward: bool, mode: Recording) -> (Lab, bool) {
     let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
     let size = text.len().cast_signed();
     let (start, range) = if forward { (0, size) } else { (text.len(), -size) };
-    let before = matcher_work();
-    let _ = recording(mode, || re_search(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0));
-    (matcher_work() - before, take_matcher_error().is_some())
+    let (answer, done) = lab(|lab| lab.recording = mode, || {
+        find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false)
+    });
+    (done, gave_up(&answer).is_some())
+}
+
+fn work(pattern: &str, text: &str, forward: bool, mode: Recording) -> (u64, bool) {
+    let (done, gave_up) = run(pattern, text, forward, mode);
+    (done.work, gave_up)
 }
 
 /// Report each doubling that costs more than 2.5 times as much. Under 32
@@ -125,10 +130,9 @@ fn the_ceiling_stops_a_search_whose_record_is_too_small() {
 fn a_tentative_end_stops_at_the_first_candidate_that_reaches_it() {
     let compiled = regex_compile("a*a*a*;", false, false).expect("pattern compiles");
     let text = "a".repeat(131_072);
-    let before = matcher_work();
-    let found = re_search_horizon(&compiled, text.as_bytes(), 0, 131_072, &DefaultSyntaxLookup, 0, true);
-    assert_eq!(found, HorizonSearch::HitHorizon(0));
-    assert!(matcher_work() - before < 4 * 131_072);
+    let (found, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 131_072, &DefaultSyntaxLookup, 0, true));
+    assert_eq!(found, Err(Stop::More(0)));
+    assert!(done.work < 4 * 131_072);
 }
 
 /// Whatever the pattern and however long the text, a search holds at most
@@ -143,9 +147,7 @@ fn memory_is_under_a_fixed_limit() {
     let mut full = 0;
     for pattern in patterns {
         for text in ["a".repeat(1_100_000), "ab".repeat(550_000)] {
-            PEAK_STORAGE.set(0);
-            let (_, gave_up) = work(pattern, &text, true, Recording::WHEN_BUSY);
-            let peak = PEAK_STORAGE.get();
+            let (Lab { peak, .. }, gave_up) = run(pattern, &text, true, Recording::WHEN_BUSY);
             assert!(peak <= LIMIT, "{pattern}: {peak} bytes");
             full += usize::from(gave_up && peak > LIMIT / 2);
         }
@@ -153,15 +155,13 @@ fn memory_is_under_a_fixed_limit() {
     assert!(full > 0, "no search filled its stacks");
 }
 
-/// So does a pattern with millions of states, which get no more room in the
-/// record than a block of a megabyte.
+/// So does a pattern whose counts would need millions of states: those past
+/// the program's limit are not recorded.
 #[test]
 fn a_program_of_many_states_keeps_to_the_limit() {
     let wide = format!(r"\(?:a*\)*z\(?:{}\)\{{4095\}}", "b?".repeat(2048));
-    PEAK_STORAGE.set(0);
-    let (_, gave_up) = work(&wide, &"a".repeat(1000), true, Recording::ALWAYS);
-    let peak = PEAK_STORAGE.get();
-    assert!(!gave_up && (1 << 20..=17 << 20).contains(&peak), "{peak} bytes");
+    let (Lab { peak, .. }, gave_up) = run(&wide, &"a".repeat(1000), true, Recording::ALWAYS);
+    assert!(!gave_up && peak <= 17 << 20, "{peak} bytes");
 }
 
 /// A back reference cannot use the record: its work limit ends it, and the
@@ -170,11 +170,9 @@ fn a_program_of_many_states_keeps_to_the_limit() {
 fn a_back_reference_gives_up_and_says_why() {
     let compiled = regex_compile(r"\(a*\)*\1b", false, false).expect("pattern compiles");
     let text = "a".repeat(3000);
-    let before = matcher_work();
-    assert_eq!(re_search(&compiled, text.as_bytes(), 0, 3000, &DefaultSyntaxLookup, 0), None);
-    assert!(matcher_work() - before < 1 << 29);
-    assert!(take_matcher_error().is_some_and(|why| why.contains("back reference")));
-    assert_eq!(take_matcher_error(), None, "asking forgets it");
+    let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 3000, &DefaultSyntaxLookup, 0, false));
+    assert!(done.work < 1 << 29);
+    assert!(gave_up(&answer).is_some_and(|why| why.contains("back reference")), "{answer:?}");
 }
 
 /// More of the above: `SEED=N cargo test ... -- --ignored many_random`.

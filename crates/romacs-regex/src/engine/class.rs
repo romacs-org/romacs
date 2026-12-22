@@ -87,9 +87,7 @@ pub(crate) fn parse_posix_char_class(
     let Some(end) = rest.windows(2).position(|pair| pair == b":]") else {
         return Ok(None);
     };
-    let kind = PosixCharClassKind::parse(&rest[..end]).ok_or_else(|| RegexCompileError {
-        message: "Invalid character class name".to_owned(),
-    })?;
+    let kind = PosixCharClassKind::parse(&rest[..end]).ok_or_else(|| RegexCompileError::new("Invalid character class name"))?;
     Ok(Some((kind, end + 4)))
 }
 

@@ -4,9 +4,8 @@
 use crate::engine::pattern::regex_compile;
 use crate::engine::pattern::CompiledPattern;
 use crate::engine::required::{Required, derive};
-use crate::engine::search::re_search;
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::every_start;
+use crate::test_utils::{every_start, re_search};
 
 fn required(pattern: &CompiledPattern) -> Option<u8> {
     derive(&pattern.program)

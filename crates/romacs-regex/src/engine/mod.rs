@@ -2,8 +2,8 @@
 //!
 //! A pattern compiles ([`regex_compile`](crate::regex_compile)) to a flat
 //! program in a [`CompiledPattern`](crate::CompiledPattern). A search
-//! ([`re_search`](crate::re_search)) finds candidate starts, and one matcher
-//! runs the program from each, filling [`MatchRegisters`](crate::MatchRegisters).
+//! ([`Search`](crate::Search)) finds candidate starts, and one matcher runs
+//! the program from each, filling [`MatchRegisters`](crate::MatchRegisters).
 //!
 //! | Module | Contents | GNU regex-emacs.c |
 //! |---|---|---|
@@ -51,8 +51,6 @@ mod bound_tests;
 #[path = "tests/compile_test.rs"]
 mod compile_tests;
 #[cfg(test)]
-#[path = "tests/differential_test.rs"]
-mod differential_tests;
 #[cfg(test)]
 #[path = "tests/emacs_test.rs"]
 mod construct_tests;
@@ -71,6 +69,9 @@ mod loops_tests;
 #[cfg(test)]
 #[path = "tests/reads_lookup_test.rs"]
 mod reads_lookup_tests;
+#[cfg(test)]
+#[path = "tests/reference_test.rs"]
+mod reference_tests;
 #[cfg(test)]
 #[path = "tests/required_literals_test.rs"]
 mod required_literals_tests;

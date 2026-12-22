@@ -29,6 +29,8 @@ thread_local! {
     /// The buffer positions this thread's searches converted between bytes
     /// and characters, and the strings they copied to read.
     static CONVERTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The matcher's work.
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The syntax this thread's searches prepared (`regexp_syntax`).
     static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -85,10 +87,13 @@ enum Fault {
     Wrong(&'static str, Value),
     Internal(String),
 }
-impl Fault {
-    /// The matcher gave up a search, for the reason WHY.
-    fn gave_up(why: &str) -> Self {
-        Self::Text("error", why.into())
+impl From<regex::Stop> for Fault {
+    fn from(stop: regex::Stop) -> Self {
+        match stop {
+            regex::Stop::Quit => Self::Signal("quit", Vec::new()),
+            regex::Stop::GaveUp(why) => Self::Text("error", why.into()),
+            regex::Stop::More(_) => Self::Internal("a search left its text unread".into()),
+        }
     }
 }
 fn fixnum(v: Value) -> SearchResult<i64> {
@@ -386,8 +391,7 @@ impl Vm {
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let found = search::string_match(compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
         self.regexp_quit(armed)?;
-        search::check_matcher()?;
-        let Some((at, registers)) = found else { return Ok(Value::NIL) };
+        let Some((at, registers)) = found? else { return Ok(Value::NIL) };
         if save { self.regexp_save(&registers, Value::NIL); }
         Ok(Value::integer(at)?)
     }
@@ -425,8 +429,7 @@ impl Vm {
         self.regexp_quit(armed)?;
         // Even a failed repetition, or a search given up, publishes its last match.
         if let Some(registers) = registers { self.regexp_save(&registers, self.buffer_cell()); }
-        let (point, result) = match outcome {
-            Outcome::GaveUp(why) => return Err(Fault::gave_up(why)),
+        let (point, result) = match outcome? {
             Outcome::Looking(found) => return Ok(Value::from_bool(found)),
             Outcome::Found(point, at) => (point, at),
             Outcome::Missing if noerror == Value::NIL => return Err(Fault::Signal("search-failed", vec![pattern])),
@@ -536,22 +539,19 @@ struct Armed {
     /// For the search's extent, what an inspection reads: the matcher
     /// touches neither, and the search runs no Lisp.
     frames: Option<(*const crate::backtrace::Backtrace, *const Vec<crate::threaded::Frame>, *const Vec<String>)>,
-    /// Whether this thread's matcher polls `regexp_quit_probe`: installed
-    /// at the thread's first armed search, and left.
-    probing: bool,
 }
 impl Armed {
     /// No search armed.
-    const fn idle(probing: bool) -> Self {
-        Self { quit: std::ptr::null(), debug_events: 0, frames: None, probing }
+    const fn idle() -> Self {
+        Self { quit: std::ptr::null(), debug_events: 0, frames: None }
     }
 }
 thread_local! {
-    static ARMED: std::cell::Cell<Armed> = const { std::cell::Cell::new(Armed::idle(false)) };
+    static ARMED: std::cell::Cell<Armed> = const { std::cell::Cell::new(Armed::idle()) };
 }
 
-/// The matcher's quit probe (`romacs_regex::host`): a C-g the host
-/// counted for the searching VM, or a debug event.
+/// The probe every search and compilation asks: a C-g the host counted for
+/// the searching VM, or a debug event. No while none is armed.
 fn regexp_quit_probe() -> bool {
     let armed = ARMED.with(std::cell::Cell::get);
     if !armed.quit.is_null() { crate::gap_probe::safepoint(None); }
@@ -576,7 +576,7 @@ pub(crate) struct ArmedQuit(bool);
 impl Drop for ArmedQuit {
     fn drop(&mut self) {
         if self.0 {
-            ARMED.with(|armed| armed.set(Armed::idle(true)));
+            ARMED.with(|armed| armed.set(Armed::idle()));
         }
     }
 }
@@ -600,11 +600,8 @@ impl Vm {
             quit: if presses { std::sync::Arc::as_ptr(&self.mutator.quit) } else { std::ptr::null() },
             debug_events,
             frames: inspected.then_some((&raw const self.mutator.backtrace, &raw const self.mutator_rest.frames, &raw const self.symbol_names)),
-            probing: true,
         };
-        if !ARMED.with(|cell| cell.replace(armed)).probing {
-            let _ = regex::host::set_quit_probe(Some(regexp_quit_probe));
-        }
+        ARMED.with(|cell| cell.set(armed));
         ArmedQuit(true)
     }
     /// After an ARMED search: the host's C-g or a debug event, if the

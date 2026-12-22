@@ -1,8 +1,8 @@
 //! The limits a pattern compiles under, and positions out of range.
 
 use crate::engine::pattern::regex_compile;
-use crate::engine::search::{re_match, re_search};
 use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::test_utils::{re_match, re_search};
 
 fn too_big(source: &str) -> bool {
     match regex_compile(source, false, false) {
@@ -44,7 +44,7 @@ fn states_are_bounded() {
     let nest = format!("{}a{}", r"\(?:".repeat(8000), r"*b\)*".repeat(8000));
     for source in [optional, nest] {
         let program = regex_compile(&source, false, false).expect("compiles").program;
-        assert!(program.states <= 1 << 17, "{}", program.states);
+        assert!(program.states <= 1 << 14, "{}", program.states);
     }
 }
 

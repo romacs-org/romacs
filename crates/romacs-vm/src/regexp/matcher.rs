@@ -140,8 +140,7 @@ impl Vm {
             let syntax = source.map(|source| syntax::VmSyntax::new(vm, source));
             let found = search::find(compiled, syntax::lookup(syntax.as_ref()), bytes, 0);
             vm.regexp_quit(armed)?;
-            search::check_matcher()?;
-            Ok(found)
+            Ok(found?)
         };
         let found = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) };
         found.map_err(|fault| self.regexp_fault(fault))
@@ -238,7 +237,7 @@ impl Vm {
             if !text.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
             let compiled = ids.iter().map(|&id| vm.mutator_rest.regexp_cache.pattern(id)).collect::<SearchResult<Vec<_>>>()?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            Ok(chunked::ChunkSearch::new(text).with_bidi(&compiled, &syntax, &|base| syntax.set_base(base),
+            Ok(chunked::ChunkSearch::new(text, super::regexp_quit_probe).with_bidi(&compiled, &syntax, &|base| syntax.set_base(base),
                 &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks)))
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
@@ -260,9 +259,7 @@ impl Vm {
             vm.mutator_rest.regexp_cache.aim(id, multibyte)?;
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = search::find(compiled, &syntax, bytes, 0).is_some();
-            search::check_matcher()?;
-            Ok(found)
+            Ok(search::find(compiled, &syntax, bytes, 0)?.is_some())
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
     }
@@ -292,10 +289,9 @@ impl Vm {
             let input = vm.regexp_subject(string)?;
             let mut position = search::string_positions(input, (at_byte, at));
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = regex::re_match(compiled, input.bytes, at_byte, input.bytes.len(), &syntax, usize::MAX);
+            let found = regex::Search::new(super::regexp_quit_probe).match_at(compiled, search::whole(input.bytes, &syntax), at_byte);
             // As in GNU, a match given up is no composition, not an error.
-            let _ = regex::take_matcher_error();
-            Ok(found.map(|(end, _)| position(end)))
+            Ok(found.ok().flatten().map(|(end, _)| position(end)))
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
     }

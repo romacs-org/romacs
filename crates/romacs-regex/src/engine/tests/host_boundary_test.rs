@@ -1,17 +1,16 @@
-//! The host boundary itself: what the engine reads through `host`,
+//! The host boundary itself: what the engine reads through its quit probe,
 //! `SyntaxLookup`, and `CaseTable`.
 
 use crate::CaseTable;
 use crate::SyntaxClass;
 use crate::engine::pattern::regex_compile;
-use crate::engine::search::re_search;
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
 use crate::engine::translate::CaseTranslation;
-use crate::host;
+use crate::engine::run::Stop;
+use crate::test_utils::{find, lab, re_search};
 use std::cell::Cell;
 
-/// C-g stops a long search wherever it is, forward and backward, and the
-/// search reports no error of its own.
+/// C-g stops a long search wherever it is, forward and backward.
 #[test]
 fn a_quit_stops_a_long_search_soon() {
     thread_local! {
@@ -21,41 +20,30 @@ fn a_quit_stops_a_long_search_soon() {
     let compiled = regex_compile(r"\(\(a*\)*\)*b", false, false).unwrap();
     let text = "a".repeat(200_000);
     let size = text.len().cast_signed();
-    let previous = host::set_quit_probe(Some(|| {
+    let quit = || {
         if LEFT.get() == 0 { AFTER.set(AFTER.get() + 1); return true; }
         LEFT.set(LEFT.get() - 1);
         false
-    }));
+    };
     let mut seen = Vec::new();
     for (start, range) in [(0, size), (text.len(), -size)] {
         for left in [0, 1, 5] {
             LEFT.set(left);
             AFTER.set(0);
-            let found = re_search(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0);
-            seen.push((found, AFTER.get(), crate::take_matcher_error()));
+            let search = || find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false);
+            seen.push((lab(|lab| lab.quit = quit, search).0, AFTER.get()));
         }
     }
-    let _ = host::set_quit_probe(previous);
-    assert!(seen.iter().all(|seen| *seen == (None, 1, None)), "{seen:?}");
+    assert!(seen.iter().all(|seen| *seen == (Err(Stop::Quit), 1)), "{seen:?}");
 }
 
-/// Whether RUN asked for a quit within its first LEFT + 1 looks, and
-/// stopped at it.
-fn stops<R>(left: usize, run: impl FnOnce() -> R) -> (R, bool) {
+/// A probe that asks for a quit once it has been asked LEFT times.
+fn quits_after(left: usize) -> fn() -> bool {
     thread_local! {
         static LEFT: Cell<usize> = const { Cell::new(0) };
-        static SAID: Cell<usize> = const { Cell::new(0) };
     }
     LEFT.set(left);
-    SAID.set(0);
-    let previous = host::set_quit_probe(Some(|| {
-        if LEFT.get() == 0 { SAID.set(SAID.get() + 1); return true; }
-        LEFT.set(LEFT.get() - 1);
-        false
-    }));
-    let result = run();
-    let _ = host::set_quit_probe(previous);
-    (result, SAID.get() > 0)
+    || LEFT.replace(LEFT.get().saturating_sub(1)) == 0
 }
 
 /// Work that never fails, or fails without a try, looks for a quit too:
@@ -69,8 +57,9 @@ fn long_scans_stop_at_a_quit() {
         (r"\(?:a*\)*;", false, &run), (r"\(a*\)!\1", true, &twice), (r"a\{60000\}c", false, &other),
     ] {
         let pattern = regex_compile(source, false, fold).unwrap();
-        let search = || re_search(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
-        assert_eq!(stops(100, search), (None, true), "{source}");
+        let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false);
+        let quit = quits_after(100);
+        assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source}");
     }
 }
 
@@ -78,21 +67,9 @@ fn long_scans_stop_at_a_quit() {
 #[test]
 fn a_long_compilation_stops_at_a_quit() {
     for (source, left) in [(r"\(?:ab\)\{2\}".repeat(3000), 100), ("[é-\u{10ffff}]".to_owned(), 20)] {
-        let (compiled, asked) = stops(left, || regex_compile(&source, false, true));
-        assert!(asked && compiled.is_err_and(|error| error.is_quit()), "{} bytes", source.len());
-    }
-}
-
-/// A thread without a probe, or with no quit pending, runs to the answer.
-#[test]
-fn a_probe_with_no_quit_pending_changes_nothing() {
-    let compiled = regex_compile("a*a*a*ab", false, false).unwrap();
-    let text = format!("{}cab", "a".repeat(2000));
-    for probe in [None, Some((|| false) as fn() -> bool)] {
-        let previous = host::set_quit_probe(probe);
-        let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
-        let _ = host::set_quit_probe(previous);
-        assert_eq!(found.map(|(at, _)| at), Some(2001));
+        let text = crate::EmacsStr::multibyte(source.as_bytes());
+        let compiled = crate::regex_compile_lisp_with_translation(&text, false, Some(CaseTranslation::standard()), quits_after(left));
+        assert!(compiled.is_err_and(|error| error.is_quit()), "{} bytes", source.len());
     }
 }
 
@@ -146,7 +123,7 @@ fn a_host_case_table_is_what_folds() {
     }
     let table = CaseTranslation::from_case_table(std::sync::Arc::new(Swapped));
     let source = crate::EmacsStr::multibyte("\u{436} e".as_bytes());
-    let compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table)).unwrap();
+    let compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), || false).unwrap();
     for (text, at) in [("x\u{416}~\u{e9}", Some(1)), ("\u{436} e", Some(0)), ("\u{436} E", None)] {
         let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
         assert_eq!(found.map(|(at, _)| at), at, "{text:?}");

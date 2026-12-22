@@ -72,8 +72,12 @@ impl Scan for Worker<'_> {
     fn matches(&mut self, name: &[u8]) -> Result<bool, GaveUp> {
         let Some(compiled) = &mut self.pattern else { return Ok(true) };
         compiled.set_target_multibyte(!name.is_ascii());
-        let found = regex::re_search(compiled, name, 0, name.len().cast_signed(), &regex::DefaultSyntaxLookup, usize::MAX).is_some();
-        regex::take_matcher_error().map_or(Ok(found), |why| Err(GaveUp(why)))
+        let window = regex::Window { text: name, stop: name.len(), more: false, syntax: &regex::DefaultSyntaxLookup, point: usize::MAX };
+        match regex::Search::new(|| false).find(compiled, window, 0, name.len()) {
+            Ok(found) => Ok(found.is_some()),
+            Err(regex::Stop::GaveUp(why)) => Err(GaveUp(why)),
+            Err(stop) => unreachable!("a whole text and no quit: {stop:?}"),
+        }
     }
 }
 

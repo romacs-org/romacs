@@ -41,6 +41,8 @@ pub(crate) struct LineScan {
     /// that straddles a chunk boundary.
     window: Option<Window>,
     scratch: Vec<u8>,
+    /// The search under way, over all its windows.
+    search: regex::Search,
     pub(crate) plan: Planned,
 }
 
@@ -53,7 +55,7 @@ struct Window { from: usize, stop: usize, copied: Option<Copied> }
 #[derive(Clone, Copy)]
 struct Copied { base: usize, begv: usize }
 
-/// The scan stopped short, its matcher having given up.
+/// The scan stopped short, its matcher having given up or been stopped.
 pub(crate) struct Declined;
 
 /// What one window of a search found.
@@ -62,7 +64,8 @@ enum Seek { Found((usize, usize), Registers), Absent, More }
 impl LineScan {
     pub(crate) fn new(kind: LineKind, lines: &Lines<'_>, at: usize, start: usize, end: usize) -> Self {
         Self { kind, at, end, cursor: at, start, begv: lines.low, skip: kind == LineKind::Keep, skipping: false,
-               done: at >= end, window: None, scratch: Vec::new(), plan: Planned::default() }
+               done: at >= end, window: None, scratch: Vec::new(),
+               search: regex::Search::new(super::regexp_quit_probe), plan: Planned::default() }
     }
 
     /// Run the loop with PATTERN until done or BUDGET is spent: whether it
@@ -161,8 +164,9 @@ impl LineScan {
     }
 
     fn run_window(&mut self, pattern: &regex::CompiledPattern, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
-        let found = regex::re_search(pattern, text, self.cursor - base, (stop_at - self.cursor).cast_signed(), &regex::DefaultSyntaxLookup, 0);
-        if regex::take_matcher_error().is_some() { return Err(Declined); }
+        let window = regex::Window { text, stop: stop_at - base, more: false, syntax: &regex::DefaultSyntaxLookup, point: 0 };
+        let found = self.search.find(pattern, window, self.cursor - base, stop_at - base).map_err(|_| Declined)?;
+        if found.is_some() || stop_at == self.end { self.search.renew().map_err(|_| Declined)?; }
         Ok(match found {
             Some((_, registers)) => {
                 let registers: Registers = super::registers::spans(&registers, |byte| base + byte).collect();

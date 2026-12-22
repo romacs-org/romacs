@@ -4,11 +4,9 @@
 //! under the standard syntax table. `tools/regex_oracle.py` records them live.
 
 use crate::engine::pattern::{MatchRegisters, regex_compile, register_position};
-use crate::engine::run::Recording;
-use crate::engine::search::re_search;
+use crate::engine::run::{Recording, Stop};
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::take_matcher_error;
-use crate::test_utils::recording;
+use crate::test_utils::{find, recording};
 
 const WAYS: [Recording; 3] = [Recording::WHEN_BUSY, Recording::ALWAYS, Recording::TINY];
 
@@ -34,10 +32,10 @@ fn match_data(text: &[u8], registers: &MatchRegisters) -> Vec<i64> {
 }
 
 /// The match data of a forward search, or why it gave up.
-fn string_match(pattern: &str, text: &str) -> Result<Option<Vec<i64>>, &'static str> {
+fn string_match(pattern: &str, text: &str) -> Result<Option<Vec<i64>>, Stop> {
     let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
-    let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
-    take_matcher_error().map_or(Ok(found.map(|(_, regs)| match_data(text.as_bytes(), &regs))), Err)
+    let found = find(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false)?;
+    Ok(found.map(|(_, regs)| match_data(text.as_bytes(), &regs)))
 }
 
 /// A capture inside a loop whose body can match empty: GNU runs ONE empty
@@ -127,5 +125,5 @@ fn searches_gnu_gives_up_are_answered() {
 #[test]
 fn a_full_stack_is_an_error() {
     let text = "ab".repeat(2_000_000);
-    assert_eq!(string_match("\\(\\(a\\|b\\|ab\\)\\)*\\2c", &text), Err("Stack overflow in regexp matcher"));
+    assert_eq!(string_match("\\(\\(a\\|b\\|ab\\)\\)*\\2c", &text), Err(Stop::GaveUp("Stack overflow in regexp matcher")));
 }

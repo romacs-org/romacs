@@ -10,13 +10,13 @@ use crate::emacs_char;
 use crate::engine::charset::parse_charset;
 use crate::engine::class::{regex_char_to_unibyte, regex_unibyte_to_char};
 use crate::engine::translate::CaseTranslation;
-use crate::host::quit_pending;
 use crate::syntax_class::SyntaxClass;
 
 /// Error from regex compilation.
 #[derive(Debug, Clone)]
 pub struct RegexCompileError {
     pub message: String,
+    quit: bool,
 }
 
 impl std::fmt::Display for RegexCompileError {
@@ -29,6 +29,7 @@ impl RegexCompileError {
     pub(crate) fn new(message: &str) -> Self {
         Self {
             message: message.to_owned(),
+            quit: false,
         }
     }
 
@@ -37,13 +38,13 @@ impl RegexCompileError {
     }
 
     fn quit() -> Self {
-        Self::new("Quit")
+        Self { quit: true, ..Self::new("Quit") }
     }
 
     /// Whether the host's quit stopped the compiler, not the pattern.
     #[must_use]
     pub fn is_quit(&self) -> bool {
-        self.message == "Quit"
+        self.quit
     }
 
     fn invalid() -> Self {
@@ -90,6 +91,7 @@ struct Atom {
 }
 
 struct Parser<'a> {
+    quit: fn() -> bool,
     bytes: &'a [u8],
     pos: usize,
     multibyte: bool,
@@ -116,10 +118,10 @@ const MAX_INSTS: usize = 1 << 15;
 /// Characters or operators read between looks for a quit.
 const POLL: usize = 64;
 
-pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Option<&CaseTranslation>) -> Result<Program, RegexCompileError> {
+pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Option<&CaseTranslation>, quit: fn() -> bool) -> Result<Program, RegexCompileError> {
     let draft = Draft { insts: Vec::new(), pool: Vec::new(), classes: Vec::new(), groups: 0, slots: 0, posix, nullable: false, reads_lookup: false };
     let mut parser = Parser {
-        bytes, pos: 0, multibyte, translate, fold: translate.map(Fold::new), draft, open: Vec::new(), arms: Arms::at(0), last: None, loops: 0,
+        quit, bytes, pos: 0, multibyte, translate, fold: translate.map(Fold::new), draft, open: Vec::new(), arms: Arms::at(0), last: None, loops: 0,
     };
     parser.parse()?;
     let (mut draft, fold) = (parser.draft, parser.fold);
@@ -147,7 +149,7 @@ impl Parser<'_> {
         while let Some(&c) = self.bytes.get(self.pos) {
             self.pos += 1;
             steps += 1;
-            if steps % POLL == 0 && quit_pending() { return Err(RegexCompileError::quit()); }
+            if steps % POLL == 0 && (self.quit)() { return Err(RegexCompileError::quit()); }
             if self.here() > MAX_INSTS { return Err(RegexCompileError::too_big()); }
             match c {
                 b'^' if self.pos == 1 || at_begline_loc_p(self.bytes, self.pos) => self.anchor(Assertion::LineStart),
@@ -208,9 +210,9 @@ impl Parser<'_> {
     }
 
     fn charset(&mut self) -> Result<(), RegexCompileError> {
-        let (negate, set) = parse_charset(self.bytes, &mut self.pos, self.multibyte, self.translate)?;
+        let (negate, set) = parse_charset(self.bytes, &mut self.pos, self.multibyte, self.translate, self.quit)?;
         // Folding a wide range is long, and a quit cuts it short.
-        if quit_pending() { return Err(RegexCompileError::quit()); }
+        if (self.quit)() { return Err(RegexCompileError::quit()); }
         self.one(Kind::Set { negate, bitmap: set.bitmap, ranges: set.ranges, classes: set.classes });
         Ok(())
     }

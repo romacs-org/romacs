@@ -14,18 +14,25 @@ pub(super) struct Memo {
     words: Vec<u64>,
     width: usize,
     mask: usize,
+    /// Words cleared since last asked.
+    cleared: usize,
 }
 
 impl Memo {
     /// A record for STATES over at most SPAN bytes of text in LIMIT bytes, or
-    /// in one block, which a program's own limit on states keeps to 1 MB.
+    /// in one block, which a program's own limit on states keeps to 128 KB.
     /// The kernel supplies zeroed pages as they are touched.
     pub(super) fn new(states: usize, span: usize, limit: usize) -> Self {
         let width = states + 1;
         let most = (limit / (width * size_of::<u64>())).max(1);
         let wanted = (span / BLOCK + 2).next_power_of_two();
         let blocks = if wanted <= most { wanted } else { (most / 2 + 1).next_power_of_two() };
-        Self { words: vec![0; blocks * width], width, mask: blocks - 1 }
+        Self { words: vec![0; blocks * width], width, mask: blocks - 1, cleared: 0 }
+    }
+
+    /// The work of clearing blocks since last asked.
+    pub(super) fn take_cleared(&mut self) -> u64 {
+        std::mem::take(&mut self.cleared) as u64 / 16
     }
 
     #[cfg(test)]
@@ -39,6 +46,7 @@ impl Memo {
         let at = (number & self.mask) * self.width;
         if self.words[at] != number as u64 + 1 {
             self.words[at..at + self.width].fill(0);
+            self.cleared += self.width;
             self.words[at] = number as u64 + 1;
         }
         at

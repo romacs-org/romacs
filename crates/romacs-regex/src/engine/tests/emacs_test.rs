@@ -3,8 +3,8 @@
 use crate::SyntaxClass;
 use crate::case_table::EmacsStr;
 use crate::engine::pattern::{CompiledPattern, regex_compile, regex_compile_lisp};
-use crate::engine::search::{re_match, re_search};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::test_utils::{re_match, re_search};
 use smallvec::SmallVec;
 
 type MatchSnapshot = Option<(usize, SmallVec<[i64; 8]>, SmallVec<[i64; 8]>)>;

@@ -44,20 +44,22 @@ pub fn regex_compile(pattern: &str, posix: bool, case_fold: bool) -> Result<Comp
 /// # Errors
 /// GNU's message for an invalid pattern.
 pub fn regex_compile_lisp(pattern: &(impl EmacsText + ?Sized), posix: bool, case_fold: bool) -> Result<CompiledPattern, RegexCompileError> {
-    regex_compile_lisp_with_translation(pattern, posix, case_fold.then(CaseTranslation::standard))
+    regex_compile_lisp_with_translation(pattern, posix, case_fold.then(CaseTranslation::standard), || false)
 }
 
-/// [`regex_compile_lisp`] with the host's case translation, if any.
+/// [`regex_compile_lisp`] with the host's case translation, if any. It asks
+/// QUIT as it goes, which must not run Lisp.
 ///
 /// # Errors
-/// GNU's message for an invalid pattern.
+/// GNU's message for an invalid pattern, or a quit.
 pub fn regex_compile_lisp_with_translation(
     pattern: &(impl EmacsText + ?Sized),
     posix: bool,
     translate: Option<CaseTranslation>,
+    quit: fn() -> bool,
 ) -> Result<CompiledPattern, RegexCompileError> {
     let multibyte = pattern.is_multibyte();
-    let program = parse::compile(pattern.emacs_bytes(), multibyte, posix, translate.as_ref())?;
+    let program = parse::compile(pattern.emacs_bytes(), multibyte, posix, translate.as_ref(), quit)?;
     Ok(CompiledPattern {
         program,
         source: multibyte,
