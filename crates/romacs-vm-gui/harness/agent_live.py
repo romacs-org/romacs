@@ -3618,8 +3618,8 @@ def history(args, base):
         result['ok'] = bool(
             home[0].split() == ['Agents', '0'] and 'All settled' in home[1] and '◇' not in home[1]
             and settled[0].split() == ['Settled', '2'] and 'AGENTS.md' not in settled[1]
-            and re.search(rf'◇ list the files here .*\n +{a.work.name} · claude', settled[1])
-            and re.search(rf'◇ count the lines of a\.txt .*\n +{a.work.name} · codex', settled[1])
+            and re.search(rf'◇ ▌list the files here .*\n +▌{re.escape(a.work.name)} · claude', settled[1])
+            and re.search(rf'◇ ▌count the lines of a\.txt .*\n +▌{re.escape(a.work.name)} · codex', settled[1])
             and all(v.split('|')[1] == 't' for v in views.values())
             and views[cid].startswith('*history: list the files here*')
             and order(views[cid], '❯ list the files here', 'Two files') and '\n  $ ls' in views[cid]
