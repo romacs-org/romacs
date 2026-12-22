@@ -69,6 +69,64 @@
       (should (eq view (vc-change-marks-read file)))
       (should-not (gethash '("new" . "2") (plist-get view :reviewed))))))
 
+;; Making the temporary file can let another turn run: its mark is kept.
+(ert-deftest romacs-marks-read-keeps-a-mark-made-during-a-write ()
+  (romacs-marks-read-tests--with-file
+    (let ((make (symbol-function 'make-temp-file)) (nested nil))
+      (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (&rest args)
+                   (unless nested
+                     (setq nested t)
+                     (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks '("peer" . "1") t))))
+                   (apply make args))))
+        (vc-change-marks-update file #'romacs-marks-read-tests--mark)))
+    (clrhash vc-change-marks--cache)
+    (should (= 2 (hash-table-count (plist-get (vc-change-marks-read file) :reviewed))))))
+
+;; Asking the file's time can let another turn read or publish the marks, or quit.
+(ert-deftest romacs-marks-read-around-a-publish-shares-its-table ()
+  (dolist (case '(read-during-publish publish-during-read quit-in-publish))
+    (romacs-marks-read-tests--with-file
+      (with-temp-file file (insert "(:reviewed ((a . 1)) :changes nil)\n"))
+      (let* ((view (vc-change-marks-read file)) (table (plist-get view :reviewed))
+             (time (symbol-function 'vc-change-marks--time)) (nested nil)
+             (update (lambda () (vc-change-marks-update file #'romacs-marks-read-tests--mark))))
+        (cl-letf (((symbol-function 'vc-change-marks--time)
+                   (lambda (path)
+                     (let ((asked (funcall time path)))
+                       (unless nested
+                         (setq nested t)
+                         (pcase case
+                           ('read-during-publish (vc-change-marks-read path))
+                           ('publish-during-read (sleep-for 0.01) (funcall update))
+                           ('quit-in-publish (signal 'quit nil))))
+                       asked))))
+          (pcase case
+            ('publish-during-read (vc-change-marks-read file))
+            ('quit-in-publish (should (condition-case nil (progn (funcall update) nil) (quit t))))
+            (_ (funcall update))))
+        (should nested)
+        (should (eq (plist-get (vc-change-marks-read file) :reviewed) table))
+        (should (gethash '("new" . "2") table))
+        (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks '("new" . "2") nil)))
+        (should-not (gethash '("new" . "2") table))))))
+
+;; The file was missing when its time was asked, and there when it was read.
+(ert-deftest romacs-marks-read-while-the-file-is-made-keeps-its-marks ()
+  (romacs-marks-read-tests--with-file
+    (let* ((table (plist-get (vc-change-marks-read file) :reviewed))
+           (time (symbol-function 'vc-change-marks--time)) (nested nil))
+      (cl-letf (((symbol-function 'vc-change-marks--time)
+                 (lambda (path)
+                   (prog1 (funcall time path)
+                     (unless nested
+                       (setq nested t)
+                       (vc-change-marks-update file #'romacs-marks-read-tests--mark))))))
+        (setcar (gethash file vc-change-marks--cache) 'stale)
+        (should (eq (plist-get (vc-change-marks-read file) :reviewed) table)))
+      (should nested)
+      (should (gethash '("new" . "2") table)))))
+
 (ert-deftest romacs-marks-read-create-and-merge-despite-stale-cache ()
   (romacs-marks-read-tests--with-file
     (vc-change-marks-update file #'romacs-marks-read-tests--mark)

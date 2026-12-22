@@ -79,6 +79,9 @@ pub(super) struct Turns {
     /// The same, by the turn that blocked, until it takes them
     /// (`Turns::take_blocks`) or ends.
     by_turn: BTreeMap<TurnId, Blocks>,
+    /// How long the running turn has held its peers for quick file answers
+    /// since it began or resumed (`Leaf::job_hold`).
+    pub(super) held: Duration,
     /// Waiting turns resumed after a fallback block saw them ready: how many,
     /// and the total and longest time from ready to resumed.
     pub(super) buried: (u64, Duration, Duration),
