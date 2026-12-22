@@ -695,12 +695,6 @@ when clientRequestId is absent."
   (let ((host (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session)))))
     (and host (gethash "pid" host))))
 
-(defun romacs-agent--host-pid-gone-p (session)
-  "Whether SESSION's `host.json' names a supervisor pid that is no longer alive."
-  (when-let* ((pid (romacs-agent--host-pid session))
-              ((integerp pid)))
-    (not (eql (signal-process pid 0) 0))))
-
 (defun romacs-agent-harness-pid (session)
   "The pid of SESSION's harness, from its supervisor's record."
   (let ((host (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session)))))
@@ -725,7 +719,8 @@ Return non-nil when an existing stop marker was removed."
   (when-let* ((dir (romacs-agent-dir session)))
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
-          (with-temp-file file (when (eq stopped 'reaped) (insert "reaped")))
+          ;; Replaced whole, as every file of a session is: none reads half of it.
+          (romacs-mcp-write-private file (lambda () (when (eq stopped 'reaped) (insert "reaped"))))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

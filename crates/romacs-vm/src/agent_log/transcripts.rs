@@ -277,10 +277,11 @@ pub fn scan_transcripts<S: BuildHasher>(
     places: &[TranscriptPlace],
     limit: usize,
     cache: &HashMap<String, (u64, f64), S>,
+    stop: crate::worker_jobs::Stop<'_>,
 ) -> Vec<ScannedTranscript> {
     if limit == 0 { return Vec::new(); }
     let (mut slots, mut uncached) = (Vec::new(), Vec::new());
-    for place in places {
+    for place in places.iter().take_while(|_| !stop()) {
         let files = match place.harness {
             TranscriptHarness::Claude => discover_claude(&place.dir, limit),
             TranscriptHarness::Codex => discover_codex(&place.dir, limit),
@@ -303,7 +304,7 @@ pub fn scan_transcripts<S: BuildHasher>(
         }
     }
     for part in super::par_map_chunks(&uncached, 16, |chunk| {
-        chunk.iter().map(|c| {
+        chunk.iter().take_while(|_| !stop()).map(|c| {
             let h = describe_file(&c.path, c.size, c.harness);
             (c.slot, ScannedTranscript {
                 cached: false, unreadable: h.unreadable, path: c.path_str.clone(), size: c.size, mtime: c.mtime,

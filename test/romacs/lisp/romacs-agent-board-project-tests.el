@@ -98,6 +98,28 @@
           (should (string-search "one · " (buffer-string)))
           (should (equal (plist-get (romacs-list-row) :id) "c")))))))
 
+(ert-deftest romacs-agent-board-project-alone-is-the-one-its-sessions-record ()
+  "It keeps the label that told it from a namesake, and is asked for by the
+directory recorded, which the abbreviation shown may not expand back to."
+  (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+        (romacs-agent--summaries (make-hash-table :test #'equal))
+        (romacs-agent--children (make-hash-table :test #'equal))
+        (romacs-agent-event-functions nil)
+        (directory-abbrev-alist '(("\\`/mnt/src/" . "/s/"))))
+    (cl-loop for (id . cwd) in '(("a" . "/mnt/src/a/api") ("b" . "/mnt/src/b/api"))
+             do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle
+                                                :done-seq 1 :cwd cwd :last-time (float-time))
+                         romacs-agent--sessions))
+    (with-temp-buffer
+      (romacs-agent-board-mode)
+      (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_) 80)))
+        (romacs-agent-board--redraw)
+        (romacs-list-goto "a")
+        (romacs-agent-board-narrow-project)
+        (should (equal (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)) '("a")))
+        (should (string-search "Agents › a/api " (substring-no-properties header-line-format)))
+        (should (equal (nth 2 (romacs-agent-board--scope romacs-agent-log-local)) '(("/mnt/src/a/api"))))))))
+
 (ert-deftest romacs-agent-board-project-is-quiet-at-rest ()
   (cl-flet ((face (key) (romacs-agent-board--project-face (list :hue 'romacs-ui-hue-3 :key key))))
     (should (eq (car (face 'working)) 'romacs-ui-hue-3))

@@ -14,6 +14,9 @@ answer from it.
   wait and leaves the look running.
 - A held question (NOW `held`) is answered as of the last look and says so
   when one is due: a board keeps its rows and draws again after it.
+- `crates/romacs-vm/src/agent_log/rows/index/view.rs` ranks and matches as
+  `romacs-agent-board--sorted` and `romacs-agent-board--matches-p` do. A
+  state either of them learns is told to the other.
 - `crates/romacs-vm/src/agent_log/rows/index/feed.rs` is drained on the asking thread, so a write made before
   a question, by any process, is in its answer.
 - An index is a process's own: read once on a worker, never in a saved
@@ -22,6 +25,8 @@ answer from it.
 ## Tests
 
 - `cargo test -p romacs-vm --lib agent_log::rows` and `--lib leaf::agent_log`.
+- `test/romacs/lisp/romacs-agent-index-window-tests.el` compares the board's
+  views of random stores with a full read, watched and not.
 - `crates/romacs-vm-gui/harness/scaling/probes/agent-store-unloaded.el`
   grows the sessions not loaded.
 
@@ -31,5 +36,6 @@ answer from it.
   question: 5,600 sessions cost nothing while none is written. A journal's
   appends are watched only where no host status says the session's time.
 - Where there is no watch (macOS, or past the system's limit) stamps are
-  compared on the worker, at most each 10 s while asked. A row asked for by
-  id, or a request, is looked at then.
+  compared on the worker, at most each 10 s while asked, and at once when a
+  board opens or is refreshed. A row asked for by id, or a request, is
+  looked at then.

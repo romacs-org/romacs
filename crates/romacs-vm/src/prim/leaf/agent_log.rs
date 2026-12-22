@@ -42,6 +42,7 @@ pub(crate) enum Scanned {
     Ids(std::io::Result<Vec<String>>),
     /// The store was read: its question is asked again.
     Store(store::Ask),
+    Transcripts(Vec<ScannedTranscript>),
     Failed,
 }
 
@@ -55,6 +56,7 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         match self {
             Scanned::Ids(ids) => Ok(Step::Done(cx.agent_ids_list(&ids.map_err(|error| store::failed(&error))?))),
+            Scanned::Transcripts(found) => cx.agent_transcripts_list(&found).map(Step::Done),
             Scanned::Store(ask) => cx.agent_answer(ask, args[0], store::Wait::Park),
             Scanned::Failed => Err(Fault::Error("Agent rows: the scan failed".into())),
         }
@@ -66,6 +68,13 @@ fn names() -> Result<&'static crate::worker_jobs::Pool> {
     static POOL: std::sync::OnceLock<Option<crate::worker_jobs::Pool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-rows", 1)).as_ref()
         .ok_or_else(|| Fault::Error("Agent rows: could not start the worker".into()))
+}
+
+/// One worker for the harnesses' transcripts, which holds up no session.
+fn transcript_scans() -> Result<&'static crate::worker_jobs::Pool> {
+    static POOL: std::sync::OnceLock<Option<crate::worker_jobs::Pool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-transcripts", 1)).as_ref()
+        .ok_or_else(|| Fault::Error("Agent transcripts: could not start the worker".into()))
 }
 
 /// The crate's ERROR as Lisp's `error`.
@@ -222,7 +231,7 @@ impl Leaf<'_> {
     }
 
     /// The ID strings of a Lisp list, or a table's keys.
-    fn agent_rows_exclude(&self, value: Value) -> Result<HashSet<String>> {
+    fn agent_rows_ids_of(&self, value: Value) -> Result<HashSet<String>> {
         if value == Value::NIL {
             return Ok(HashSet::new());
         }
@@ -388,15 +397,21 @@ impl Leaf<'_> {
         Ok(self.plist(&fields))
     }
 
-    /// Scan configured Claude/Codex transcript places up to LIMIT newest per place.
-    pub(crate) fn agent_transcripts_scan(&mut self, places: Value, limit: i64, cache: Value) -> Out {
+    /// Scan configured Claude/Codex transcript places up to LIMIT newest per
+    /// place, on a worker while the turn waits.
+    pub(crate) fn agent_transcripts_scan(&mut self, places: Value, limit: i64, cache: Value) -> Next {
         gated()?;
         let places = self.decode_transcript_places(places)?;
         let limit = usize::try_from(limit.max(0)).unwrap_or(0);
         let cache = self.decode_transcript_cache(cache)?;
-        let items = transcripts::scan_transcripts(&places, limit, &cache);
+        let ticket = transcript_scans()?.start(
+            move |stop| Scanned::Transcripts(transcripts::scan_transcripts(&places, limit, &cache, stop)), || Scanned::Failed);
+        self.job_park(ticket.map_err(|error| Fault::Error(format!("Agent transcripts: {error}")))?, &[])
+    }
+
+    fn agent_transcripts_list(&mut self, items: &[ScannedTranscript]) -> Out {
         let mut out = Vec::with_capacity(items.len());
-        for item in &items {
+        for item in items {
             out.push(self.encode_scanned_transcript(item)?);
         }
         Ok(self.vm.list_value(&out))
