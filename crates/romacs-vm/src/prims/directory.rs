@@ -549,6 +549,52 @@ pub(super) mod wait_tests {
         assert_eq!(text(&mut vm, &check), r#"("xxx" (97 4194303 122) 3 12 t t)"#);
     }
 
+    /// The answer comes 5 ms after the worker has the call. A loaded
+    /// machine may take past the hold, so one try in ten is enough.
+    #[test]
+    fn a_quick_file_call_ends_in_its_turn() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut vm = vm();
+        vm.set_host_parking(true);
+        let ended = (0..10).any(|n| {
+            let root = tmp.path().join(n.to_string());
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("test-hold"), "").unwrap();
+            let path = root.join("held");
+            let step = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    appears(&root.join("held.holding"));
+                    std::thread::sleep(Duration::from_millis(5));
+                    std::fs::write(root.join("release"), "").unwrap();
+                });
+                vm.run_turn(TurnId(n), &format!("(setq r (file-attributes {path:?}))")).unwrap()
+            });
+            let ended = step == Step::Done;
+            if !ended { resumed(&mut vm, TurnId(n), step); }
+            ended
+        });
+        assert!(ended, "every quick call parked");
+        assert!(vm.owner_turns.blocks().is_empty(), "a hold counts as no refused park");
+    }
+
+    #[test]
+    fn a_turn_holds_its_peers_no_longer_than_its_share() {
+        use std::os::fd::AsRawFd;
+        let share = crate::prim::leaf::job_wait::HOLD;
+        let mut vm = vm();
+        let never = crate::host::eventfd().unwrap();
+        for _ in 0..2 {
+            let began = Instant::now();
+            crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
+            assert!((share..share * 20).contains(&began.elapsed()));
+            let held = vm.owner_turns.held;
+            crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
+            assert_eq!(vm.owner_turns.held, held, "a spent share holds no more");
+            assert_eq!(vm.run_turn(TurnId(1), "(+ 1 2)").unwrap(), Step::Done);
+            assert_eq!(vm.owner_turns.held, Duration::ZERO, "each run has its own share");
+        }
+    }
+
     #[test]
     fn file_attributes_quits_while_held_then_answers_nil_for_a_missing_file() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -688,9 +734,9 @@ pub(super) mod wait_tests {
             let path = tmp.path().join("held-plain");
             std::fs::write(&path, "").unwrap();
             std::fs::write(tmp.path().join("test-hold"), "").unwrap();
-            std::fs::write(tmp.path().join("release"), "").unwrap();
             let mut vm = vm();
             let step = parked(&mut vm, TurnId(1), &format!("(setq r (file-attributes {path:?} 'string))"), &path);
+            std::fs::write(tmp.path().join("release"), "").unwrap();
             resumed(&mut vm, TurnId(1), step);
             assert_eq!(text(&mut vm, r#"(list (stringp (nth 2 r)) (intern-soft "romacs--file-attribute-names"))"#), "(t nil)");
         }

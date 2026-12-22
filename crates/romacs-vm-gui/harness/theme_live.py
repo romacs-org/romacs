@@ -214,7 +214,7 @@ def main():
     ap.add_argument('--tools', help='directories with labwc, wlr-randr and wtype, PATH-style')
     args = ap.parse_args()
     args.binary, args.output = args.binary.resolve(), args.output.resolve()
-    args.regime, args.lines, args.classic, args.state, args.gap, args.populate, args.split = 'loadup', 20, False, False, .25, False, 1
+    args.lines, args.classic, args.state, args.gap, args.populate, args.split = 20, False, False, .25, False, 1
     args.output.mkdir(parents=True, exist_ok=True)
     themes = [t for t in args.themes.split(',') if t]
     report = {'binary': str(args.binary), 'themes': themes, 'budget': args.budget, 'slack': args.slack, 'rounds': []}

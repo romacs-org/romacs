@@ -33,7 +33,6 @@ ELSEWHERE = {
     **{f'test/gnu/tests/{name}.py': 'crates/romacs-gnu-tests/tests/python_contract.rs'
        for name in ('test_run', 'test_ert_report', 'test_real_romacs', 'test_ert_adapter',
                     'test_scoreboard')},
-    'crates/romacs-vm-gui/harness/test_fileio_live.py': 'crates/romacs-vm-gui/tests/fileio_observer.rs',
     'crates/romacs-vm-gui/harness/test_find_file_live.py': 'crates/romacs-vm-gui/tests/find_file.rs',
     'crates/romacs-vm-gui/harness/test_perkey_ab.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_perkey_live.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',

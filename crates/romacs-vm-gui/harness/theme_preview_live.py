@@ -117,7 +117,7 @@ def main():
     ap.add_argument('--magick', default='/usr/bin/magick')
     args = ap.parse_args()
     args.binary, args.output = args.binary.resolve(), args.output.resolve()
-    args.regime, args.lines, args.classic, args.state, args.gap, args.populate, args.split = 'loadup', 20, False, False, .25, False, 1
+    args.lines, args.classic, args.state, args.gap, args.populate, args.split = 20, False, False, .25, False, 1
     args.output.mkdir(parents=True, exist_ok=True)
     report, failures = {'binary': str(args.binary)}, []
 

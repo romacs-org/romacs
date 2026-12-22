@@ -119,14 +119,15 @@ malformed: a corrupt record is dropped, the rest restored."
 told TICKS times, ended after MAX-TICKS when that is non-nil."
   (list :interval name :every every :prompt prompt :next-at next-at :ticks ticks :max-ticks max-ticks))
 
-(defun romacs-agent-watch--write (session watches)
-  "Keep WATCHES in SESSION's directory, or remove its watch file."
+(defun romacs-agent-watch--write (session watches &optional temporary)
+  "Keep WATCHES in SESSION's directory, or remove its watch file.
+TEMPORARY is as for `romacs-mcp-write-private'."
   (let ((file (romacs-agent-watch--file session)))
     ;; Marked before its file is written, unmarked after it goes: a stop
     ;; between leaves a mark too many, which a load sees through.
     (when watches (romacs-agent-mark (romacs-agent-id session) 'watches t))
     (if watches
-        (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-watch--encode watches)))
+        (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-watch--encode watches)) temporary)
       (when (file-exists-p file) (delete-file file)))
     (unless watches
       (with-demoted-errors "romacs_task_watch: clearing the watch mark: %S"
@@ -137,6 +138,49 @@ told TICKS times, ended after MAX-TICKS when that is non-nil."
 follows (`romacs-agent-watch-unit')."
   (if watches (puthash id watches romacs-agent-watch--watches) (remhash id romacs-agent-watch--watches))
   (romacs-agent--summary-stale id))
+
+(defun romacs-agent-watch--keep (session change)
+  "Make what CHANGE returns, given SESSION's watches, its watches, on disk
+first; return those it had.  Only making the temporary file can let another
+turn run, and CHANGE is asked again after it: none changes the watches
+between CHANGE and their new value."
+  (let* ((id (romacs-agent-id session)) (file (romacs-agent-watch--file session))
+         (temporary (and (funcall change (gethash id romacs-agent-watch--watches))
+                         (romacs-mcp-private-temporary file))))
+    (unwind-protect
+        (let* ((previous (gethash id romacs-agent-watch--watches))
+               (next (funcall change previous)))
+          (romacs-agent-watch--write session next temporary)
+          (romacs-agent-watch--put id next)
+          previous)
+      (when (and temporary (file-exists-p temporary)) (delete-file temporary)))))
+
+(defun romacs-agent-watch--set (session watches)
+  "Make WATCHES, already on disk, SESSION's, and notify observers of a change."
+  (let ((previous (gethash (romacs-agent-id session) romacs-agent-watch--watches)))
+    (romacs-agent-watch--put (romacs-agent-id session) watches)
+    (romacs-agent-watch--notify session previous)))
+
+(defun romacs-agent-watch--notify (session previous)
+  "Tell observers when SESSION's watches are no longer PREVIOUS."
+  (unless (equal previous (gethash (romacs-agent-id session) romacs-agent-watch--watches))
+    (romacs-agent--run-hook 'romacs-agent-event-functions session '(:type watch-changed))))
+
+(defun romacs-agent-watch--described-interval (arguments name stop)
+  "The interval watch NAME ARGUMENTS describe, its first tick a period
+from now; with STOP, only its name."
+  (let ((every (gethash "everySeconds" arguments))
+        (prompt (gethash "prompt" arguments))
+        (max (romacs-agent--value (gethash "maxTicks" arguments))))
+    (cond (stop (list :interval name))
+          ((not (and (integerp every) (>= every romacs-agent-watch--fewest-seconds)))
+           (user-error "everySeconds must be a whole number of seconds, at least %d"
+                       romacs-agent-watch--fewest-seconds))
+          ((not (and (stringp prompt) (not (string-blank-p prompt))))
+           (user-error "prompt is required: the message sent on each tick"))
+          ((not (or (null max) (and (integerp max) (> max 0))))
+           (user-error "maxTicks must be a positive whole number"))
+          (t (romacs-agent-watch--interval name every prompt (+ (float-time) every) 0 max)))))
 
 (defun romacs-agent-watch--drop-checking (id)
   "Drop every pending unit registration check belonging to task ID."
@@ -174,6 +218,26 @@ when KNOWN already holds that exact running invocation and metadata."
                  (equal collect (plist-get same :collect)))
       (list :unit (plist-get watch :unit) :output output
             :invocation invocation :collect collect))))
+
+(defun romacs-agent-watch--same-p (a b)
+  "Whether watches A and B watch the same: a unit, or a file's section."
+  (cond ((plist-get a :unit) (equal (plist-get a :unit) (plist-get b :unit)))
+        ((plist-get a :interval) (equal (plist-get a :interval) (plist-get b :interval)))
+        (t (and (equal (plist-get a :file) (plist-get b :file))
+                (equal (plist-get a :section) (plist-get b :section))))))
+
+(defun romacs-agent-watch--while-wanted (task function)
+  "Return what FUNCTION returns, or nil if TASK was stopped meanwhile.
+FUNCTION adds a watch.  Its argument is a function that says whether TASK
+is still to have it: a stop drops it, even if TASK is resumed since."
+  (let* ((id (romacs-agent-id task)) (key (cons id (make-symbol "adding")))
+         (wanted (lambda () (and (gethash key romacs-agent-watch--checking)
+                                 (not (romacs-agent-watch--stopped-p task))))))
+    (puthash key t romacs-agent-watch--checking)
+    (unwind-protect
+        (let ((value (funcall function wanted)))
+          (and (funcall wanted) value))
+      (remhash key romacs-agent-watch--checking))))
 
 (provide 'romacs-agent-watch-state)
 ;;; romacs-agent-watch-state.el ends here

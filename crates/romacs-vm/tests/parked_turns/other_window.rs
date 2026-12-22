@@ -1,7 +1,7 @@
 //! A command that waits in a window other than the one it began in keeps its
 //! wait in place; one that waits in its own finds it as it left it.
-use super::{Keys, events_turn, host_in_a, polled_until, step_of, text, typed};
-use romacs_core::{Step, TurnId, Wait, Woke};
+use super::{Keys, events_turn, host_in_a, host_wait, polled_until, step_of, text, typed};
+use romacs_core::{Step, TurnId, Wait};
 use romacs_vm::{CommandEvent, CommandStep, Vm};
 
 /// F12 in window A runs COMMAND, `t-b-window` showing t-B beside it and
@@ -67,10 +67,11 @@ fn a_command_resumed_beside_a_writer_leaves_its_point() {
         assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "{step:?}");
         text(&mut vm, "(select-window t-b-window)");
         let writer = r#"(with-current-buffer "t-C" (goto-char (point-max)) (insert "1") (sleep-for 0.05) (insert "2"))"#;
-        assert!(matches!(vm.run_turn(TurnId(2), writer).unwrap(), Step::Waiting(_)));
+        let writer_step = vm.run_turn(TurnId(2), writer).unwrap();
+        assert!(matches!(writer_step, Step::Waiting(_)));
         assert!(matches!(step_of(polled_until(&mut vm, 1, step, |_| false)), Ok(Wait::Claim(_))), "it waits for the writer");
         assert_eq!(text(&mut vm, "(list t-sel (window-point t-a-window))"), "((3 2) 3)", "{prompt}");
-        assert_eq!(vm.resume_turn(TurnId(2), Woke::Polled(Vec::new())).unwrap(), Step::Done);
+        assert_eq!(vm.resume_turn(TurnId(2), host_wait(&writer_step)).unwrap(), Step::Done);
         assert_eq!(super::handed(&mut vm, 1), Err(None));
         assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (buffer-string))"), r#""!menu12""#, "{prompt}");
     }

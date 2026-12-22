@@ -89,7 +89,7 @@ def main():
     ap.add_argument('--tools', help='directories with labwc, wlr-randr and wtype, PATH-style')
     args = ap.parse_args()
     args.binary, args.output = args.binary.resolve(), args.output.resolve()
-    args.regime, args.lines, args.classic, args.state, args.gap, args.populate = 'loadup', 20, False, False, .25, False
+    args.lines, args.classic, args.state, args.gap, args.populate = 20, False, False, .25, False
     args.output.mkdir(parents=True, exist_ok=True)
     report = {'deadline': args.deadline, 'steps': [], 'failures': []}
     failures = report['failures']

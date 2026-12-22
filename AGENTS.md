@@ -32,7 +32,9 @@ your branch, as does `romacs_dev_guide` given a worktree.
   could weaken that guarantee.
 - The main VM owns every live buffer. Turns hold FIFO write claims across
   waits. A blocking host call, process wait or redisplay can admit another
-  turn. Guard shared globals where a real interleaving breaks them.
+  turn, and so can a slow file call. Guard shared globals where a real
+  interleaving breaks them. A `let` is no guard, it leaves with its waiting
+  turn. Set the global before the wait and release it in `unwind-protect`.
 - The render thread draws immutable snapshots. Worker VMs run pure Lisp over
   snapshots and return results to the main VM at batch boundaries. Keep
   stateful protocols, PTYs, foreign runtimes and crash-prone services out of
@@ -197,7 +199,9 @@ still apply.
   Promotion and release each require explicit authorization. Unless the
   promotion is README-only as defined above, run `python3 tools/gate full`
   on frozen `beta` and verify the receipt. Push that `beta` to the canonical
-  remote and wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
+  remote. Dispatch `pr.yml` on that beta for full checks. Until master has
+  dispatch, push the same commit to GitHub branch ci/full for promotion.
+  Wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
   failed or never got a runner is no pass. Always verify both tips, then
   fast-forward master with the expected old tip.
 
