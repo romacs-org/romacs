@@ -35,16 +35,18 @@ how long until it, or that it is past."
         (t (format "%s (in %s)" (format-time-string (if (< (- resets now) 86400) "%H:%M" "%a %H:%M") resets)
                    (romacs-agent-limits--in (- resets now))))))
 
-(defun romacs-agent-limits--sessions (name)
-  "The sessions running under instance NAME now: how many, and how many
-of them are in a turn."
-  (let ((live 0) (busy 0))
-    (dolist (session (romacs-agent-sessions))
-      (when (and (equal (romacs-agent-provider session) name)
-                 (process-live-p (romacs-agent-connection session)))
-        (cl-incf live)
-        (when (memq (romacs-agent-state session) '(running waiting-approval)) (cl-incf busy))))
-    (cons live busy)))
+(defun romacs-agent-limits--sessions ()
+  "Each instance's name to its sessions running now, (LIVE . BUSY): how
+many, and how many of them are in a turn."
+  (let ((counts (make-hash-table :test #'equal)))
+    (maphash (lambda (_id session)
+               (when (process-live-p (romacs-agent-connection session))
+                 (let ((count (or (gethash (romacs-agent-provider session) counts)
+                                  (puthash (romacs-agent-provider session) (cons 0 0) counts))))
+                   (cl-incf (car count))
+                   (when (memq (romacs-agent-state session) '(running waiting-approval)) (cl-incf (cdr count))))))
+             romacs-agent--sessions)
+    counts))
 
 (defun romacs-agent-limits--window (window now)
   "WINDOW, an (ID . WINDOW) of an account's limits, as a row as of NOW:
@@ -56,15 +58,15 @@ longer known) and :pace (`romacs-agent-usage-pace')."
           :past (romacs-agent-usage-past-p props now)
           :pace (romacs-agent-usage-pace props now))))
 
-(defun romacs-agent-limits-account (instance pick now)
+(defun romacs-agent-limits-account (instance pick counts now)
   "INSTANCE's account as a row as of NOW, PICK the name of its pool's
-pick: :name, :pick, :room, :status, :reason (its sign-in refused), :live
-and :busy (its sessions), :plan, :time (last checked, nil for never),
-:paused (why it cannot be asked now) and :windows
-\(`romacs-agent-limits--window')."
+pick, COUNTS every account's sessions (`romacs-agent-limits--sessions'):
+:name, :pick, :room, :status, :reason (its sign-in refused), :live and
+:busy (its sessions), :plan, :time (last checked, nil for never), :paused
+\(why it cannot be asked now) and :windows (`romacs-agent-limits--window')."
   (let* ((name (plist-get instance :name))
          (room (romacs-agent-room-of name))
-         (sessions (romacs-agent-limits--sessions name))
+         (sessions (gethash name counts '(0 . 0)))
          (time (plist-get room :time)))
     (list :name name :harness (plist-get instance :harness) :pick (equal name pick)
           :room (romacs-agent-room name) :status (plist-get room :status) :reason (plist-get room :reason)
@@ -75,8 +77,8 @@ and :busy (its sessions), :plan, :time (last checked, nil for never),
 (defun romacs-agent-limits-accounts (harness now)
   "HARNESS's accounts in their pool's order as rows as of NOW
 \(`romacs-agent-limits-account')."
-  (let ((pick (plist-get (romacs-agent-pool-pick harness) :name)))
-    (mapcar (lambda (i) (romacs-agent-limits-account i pick now)) (romacs-agent-pool harness))))
+  (let ((pick (plist-get (romacs-agent-pool-pick harness) :name)) (counts (romacs-agent-limits--sessions)))
+    (mapcar (lambda (i) (romacs-agent-limits-account i pick counts now)) (romacs-agent-pool harness))))
 
 (defun romacs-agent-limits-harnesses ()
   "Every harness with an enabled account, in the order they were defined."

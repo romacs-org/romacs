@@ -333,6 +333,21 @@ root, their limits in a fresh table; `kept' counts writes to disk."
             (funcall report 6.0)
             (should (equal (list watched resumed (sort changed #'string<)) '(1 nil ("claude" "claude2"))))))))))
 
+(ert-deftest romacs-agent-limits-counts-every-account-s-sessions-at-once ()
+  (romacs-agent-limits-tests--with
+    (cl-loop for (id provider state live) in '(("a" "claude" running t) ("b" "claude" idle t) ("c" "claude" idle nil)
+                                               ("d" "claude2" waiting-approval t))
+             do (puthash id (romacs-agent--make :id id :harness 'claude :provider provider :state state :connection live)
+                         romacs-agent--sessions))
+    (let ((passes 0) (count (symbol-function 'romacs-agent-limits--sessions)))
+      (cl-letf (((symbol-function 'process-live-p) #'identity)
+                ((symbol-function 'romacs-agent-sessions) (lambda () (ert-fail "No order is needed")))
+                ((symbol-function 'romacs-agent-limits--sessions) (lambda () (cl-incf passes) (funcall count))))
+        (should (equal (mapcar (lambda (row) (list (plist-get row :name) (plist-get row :live) (plist-get row :busy)))
+                               (romacs-agent-limits-accounts 'claude (float-time)))
+                       '(("claude" 2 1) ("claude2" 1 1))))
+        (should (= passes 1))))))
+
 (ert-deftest romacs-agent-limits-a-live-session-is-asked-first ()
   ;; Its Claude Code says its account's usage: no sign-in of Romacs's is
   ;; read, no curl run.  With none, the endpoint; failing that, paused.
