@@ -53,7 +53,7 @@ mod host_ring;
 
 use serde_json::{Value as Json, json};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
@@ -213,6 +213,29 @@ fn ring_batch(records: &[Record]) -> Vec<host_ring::RingRecord<'_>> {
     records.iter().map(|r| host_ring::RingRecord { seq: r.seq, kind: r.kind, text: &r.text }).collect()
 }
 
+/// The least of a journal's end that is read to find a record.
+const TAIL: u64 = 1 << 16;
+
+/// Move JOURNAL to a line at or before its record FROM, its seqs rising
+/// through it, looking back from its end over twice as much each time: an
+/// attachment costs what it replays, not the journal.
+fn seek_record(journal: &mut File, from: u64) -> std::io::Result<()> {
+    let len = journal.metadata()?.len();
+    let mut span = TAIL;
+    while span < len {
+        journal.seek(SeekFrom::Start(len - span))?;
+        let mut tail = BufReader::new(&mut *journal);
+        let cut = tail.skip_until(b'\n')?;
+        let mut line = Vec::new();
+        tail.read_until(b'\n', &mut line)?;
+        if serde_json::from_slice::<Json>(&line).is_ok_and(|record| record["seq"].as_u64().is_some_and(|seq| seq <= from)) {
+            return journal.seek(SeekFrom::Start(len - span + cut as u64)).map(drop);
+        }
+        span *= 2;
+    }
+    journal.rewind()
+}
+
 impl Store {
     /// The journal FILE at PATH, appended to from its end: its length
     /// known, or none (a failed write is cut back to where it began).
@@ -303,7 +326,8 @@ impl Store {
                     return ring.replay(from, each);
                 }
                 let _ = file.flush();
-                let Ok(read) = File::open(&*path) else { return false };
+                let Ok(mut read) = File::open(&*path) else { return false };
+                let Ok(()) = seek_record(&mut read, from) else { return false };
                 for line in BufReader::new(read).lines() {
                     let Ok(line) = line else { return false };
                     let seq = serde_json::from_str::<Json>(&line).ok().and_then(|r| r.get("seq")?.as_u64()).unwrap_or(0);
@@ -358,7 +382,9 @@ fn attach(shared: &Mutex<Shared>, mut stream: UnixStream, request: &Json, harnes
         return None;
     }
     if stream.set_write_timeout(Some(ATTACHED_WRITE)).is_err() { return None; }
-    if !shared.store.replay(from, |line| writeln!(stream, "{line}").is_ok()) { return None; }
+    let mut replay = BufWriter::new(&stream);
+    if !shared.store.replay(from, |line| writeln!(replay, "{line}").is_ok()) || replay.flush().is_err() { return None; }
+    drop(replay);
     let id = shared.next_attachment + 1;
     // Kept: the server may now act as this session's (its relays' route).
     // Told first, then published: a server gone before it hears this is
@@ -1332,6 +1358,37 @@ mod tests {
         std::fs::remove_file(dir.join("journal.jsonl")).unwrap();
         let (server, _client) = UnixStream::pair().unwrap();
         assert!(attach(&shared, server, &json!({"attach": {"from": 1, "steal": true}}), true).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reattach_reads_a_long_journal_from_its_end() {
+        let dir = test_session("tail-seek");
+        let path = dir.join("journal.jsonl");
+        let line = |seq: u64| {
+            // One record longer than the first look back.
+            let pad = "x".repeat(if seq == 2990 { 3 * usize::try_from(TAIL).unwrap() } else { 300 });
+            format!("{{\"out\":\"{pad}\",\"seq\":{seq},\"t\":1.0}}\n")
+        };
+        std::fs::write(&path, (1..=3000).map(line).collect::<String>()).unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        let start = |from: u64| {
+            let mut journal = File::open(&path).unwrap();
+            seek_record(&mut journal, from).unwrap();
+            journal.stream_position().unwrap()
+        };
+        assert!(len - start(3000) <= TAIL, "at its last seq, its end alone");
+        assert!(len - start(2990) <= 8 * TAIL);
+        assert_eq!(start(1), 0);
+        let mut store = Store::open(&dir).unwrap();
+        for from in [1, 2, 1500, 2989, 2990, 2991, 3000, 3001] {
+            let mut seqs = Vec::new();
+            assert!(store.replay(from, |line| {
+                seqs.push(serde_json::from_str::<Json>(line).unwrap()["seq"].as_u64().unwrap());
+                true
+            }));
+            assert_eq!(seqs, (from..=3000).collect::<Vec<_>>(), "every record from {from} on");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
