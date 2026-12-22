@@ -1,7 +1,7 @@
 //! What a retained layout keeps and shares. Under test the engine also
 //! lays each refreshed frame out whole and compares (`Store::check`).
 use super::{Color, Face, FaceHandle, FaceRun, LayoutEngine, Rng, TextSlice, WindowSnapshot, barred, face, frame, snapshot};
-use romacs_display_protocol::FrameGlyphBuffer;
+use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer, Px};
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, WindowEnd};
 use std::rc::Rc;
 
@@ -168,6 +168,29 @@ fn a_child_frame_is_laid_out_again_only_when_its_glyphs_change() {
     let moved = engine.counts().0;
     assert!(moved.lines_served > laid.lines_served, "the cursor is placed again");
     assert_eq!((moved.lines_laid, moved.rows_wrapped), (laid.lines_laid, laid.rows_wrapped), "from the lines kept");
+}
+
+/// A rounded layer of two windows, a picker's input over its list, shows the
+/// line between them without copying the rows it keeps.
+#[test]
+fn a_blink_shares_the_rows_of_a_layer_of_two_windows() {
+    let mut engine = crate::test_fonts::engine();
+    let mut root = frame(vec![multilingual()]);
+    let mut picker = layer(7, WindowSnapshot { id: 2, ..multilingual() });
+    let mut list = layer(7, WindowSnapshot { id: 3, ..multilingual() }).windows.remove(0);
+    list.y += picker.windows[0].snapshot.height;
+    picker.height += list.snapshot.height;
+    let line = f32::from(u16::try_from(list.y).unwrap()) - 1.0;
+    picker.windows.push(list);
+    root.children = vec![picker];
+    let (first, _) = children(&mut engine, &root, 1, 2);
+    std::sync::Arc::make_mut(&mut root.children[0].windows[0].snapshot).cursor_off = true;
+    let (blinked, _) = children(&mut engine, &root, 2, 2);
+    for frame in [&first[0], &blinked[0]] {
+        assert!(frame.rows.shares(&engine.children[0].frame.rows), "the kept rows were copied");
+        let Some(FrameGlyph::Background { bounds, .. }) = frame.rows.last() else { panic!("no line between the windows") };
+        assert_eq!((Px(bounds.y), Px(bounds.height)), (Px(line), Px(1.0)));
+    }
 }
 
 /// Change something of CHILD: its place, its dressing, its windows' size,

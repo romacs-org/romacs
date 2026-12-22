@@ -318,6 +318,8 @@ fn separate_windows(child: &ChildFrameSnapshot, frame: &mut FrameGlyphBuffer) {
     // Mix 3/20 foreground and round to the nearest channel, ties up.
     let channel = |i: usize| (17 * u32::from(child.background[i]) + 3 * u32::from(fg[i]) + 10) / 20;
     let line = Color::from_pixel(channel(0) << 16 | channel(1) << 8 | channel(2));
+    // Over the windows' rows, as bars are: those stay shared with the layout kept.
+    frame.rows.begin_bars();
     let mut frame = FrameGlyphBuilder::new(frame);
     for placed in child.windows.iter().filter(|w| w.y > top && w.snapshot.height > 0) {
         frame.add_background(0.0, px::of(placed.y) - 1.0, px::of(child.width), 1.0, line);
