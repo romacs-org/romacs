@@ -4,7 +4,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Wash the title of a thread once, in its new state's colour, when that
+;; Wash the card of a thread once, in its new state's colour, when that
 ;; state starts to concern the user while the board shows.
 
 ;;; Code:
@@ -14,7 +14,7 @@
 (require 'romacs-ui-motion)
 
 (defcustom romacs-agent-board-flash t
-  "Whether a thread's title is washed once when it needs you or ends."
+  "Whether a thread's card is washed once when it needs you or ends."
   :type 'boolean
   :group 'romacs-agent)
 
@@ -36,16 +36,35 @@
                        (not (eq (romacs-agent-ui--chip-kind before) (romacs-agent-ui--chip-kind key))))))
               rows))
 
+(defvar-local romacs-agent-board--washed nil
+  "The thread whose card is washed and the marker of its title, (ID . MARKER).")
+
+(defun romacs-agent-board--title-of (id)
+  "Where the title of the thread named ID starts, or nil."
+  (save-excursion
+    (when-let* ((start (romacs-list-goto id)))
+      (text-property-any start (pos-eol) 'romacs-agent-board-title t))))
+
+(defun romacs-agent-board--wash (id key)
+  "Wash the card of the thread named ID, right of its rail, in KEY's colour."
+  (when-let* ((title (romacs-agent-board--title-of id))
+              (marker (copy-marker title)))
+    (setq romacs-agent-board--washed (cons id marker))
+    (romacs-ui-flash marker (save-excursion (goto-char title) (pos-eol 2)) :duration-ms 700
+                     :cols (- (1+ romacs-list-drawn-width)
+                              (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
+                     :face (nth 2 (assq (romacs-agent-ui--chip-kind key) romacs-agent-ui--marks)))))
+
 (defun romacs-agent-board--show-news (rows)
-  "Wash the title of what is new in ROWS, drawn, since this board's last draw."
+  "Wash the card of what is new in ROWS, drawn, since this board's last draw.
+A wash under way stays on its thread, wherever the draw put it."
+  (when-let* ((washed romacs-agent-board--washed))
+    (set-marker (cdr washed) (romacs-agent-board--title-of (car washed))))
   (let ((news (and romacs-agent-board-flash romacs-agent-board--states
                    (romacs-list-windows (current-buffer))
                    (romacs-agent-board--news rows romacs-agent-board--states))))
     (setq romacs-agent-board--states (romacs-agent-board--states-of rows))
-    (when-let* ((start (and news (romacs-list--find (plist-get news :id)))))
-      (romacs-ui-flash start (save-excursion (goto-char start) (pos-eol)) :duration-ms 700
-                       :face (nth 2 (assq (romacs-agent-ui--chip-kind (plist-get news :key))
-                                          romacs-agent-ui--marks))))))
+    (when news (romacs-agent-board--wash (plist-get news :id) (plist-get news :key)))))
 
 (provide 'romacs-agent-board-news)
 ;;; romacs-agent-board-news.el ends here

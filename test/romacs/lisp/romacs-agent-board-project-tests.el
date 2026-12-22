@@ -18,11 +18,13 @@
 (ert-deftest romacs-agent-board-project-hues-differ-and-stay ()
   (with-temp-buffer
     (let* ((rows (cl-loop for name in '("romacs" "gnosis" "forge" "nix" "tracker" "site" "dotfiles")
-                          collect (romacs-agent-board-project-tests--row name (concat "~/src/" name))))
+                          repeat 6 collect (romacs-agent-board-project-tests--row name (concat "~/src/" name))))
            (hues (romacs-agent-board-project-tests--hues rows)))
-      ;; As many projects as hues: none shares one, none looks like an error.
+      ;; As many projects as hues: none shares one, none looks like an
+      ;; error or an approval.
       (should (= (length (delete-dups (copy-sequence hues))) (length rows)))
       (should-not (memq (aref romacs-ui-hue-faces 0) hues))
+      (should-not (memq (aref romacs-ui-hue-faces 1) hues))
       ;; Reordered, with one more project before them, each keeps its own.
       (should (equal (cdr (romacs-agent-board-project-tests--hues
                            (cons (romacs-agent-board-project-tests--row "new" "~/src/new") (reverse rows))))
@@ -40,9 +42,9 @@
                        (romacs-agent-board-project-tests--row "b" "~/src/romacs")
                        (romacs-agent-board-project-tests--row "c" "~/src/romacs")))))
       (let ((chips (romacs-agent-board--project-chips rows 40)))
-        (should (equal (substring-no-properties chips) "romacs 2  gnosis 1  "))
+        (should (equal (substring-no-properties chips) "romacs 2  gnosis 1"))
         (should (eq (get-text-property 0 'face chips) (plist-get (nth 1 rows) :hue))))
-      (should (equal (substring-no-properties (romacs-agent-board--project-chips rows 14)) "romacs 2  +1 "))
+      (should (equal (substring-no-properties (romacs-agent-board--project-chips rows 14)) "romacs 2 …"))
       (should (equal (romacs-agent-board--project-chips rows 5) ""))
       ;; One project: the header's total says it.
       (should (equal (romacs-agent-board--project-chips (cdr rows) 40) "")))))
@@ -64,7 +66,7 @@
         (romacs-agent--summaries (make-hash-table :test #'equal))
         (romacs-agent--children (make-hash-table :test #'equal))
         (romacs-agent-event-functions nil))
-    (cl-loop for (id . cwd) in '(("a" . "~/src/one/") ("b" . "~/src/two/") ("c" . "~/src/one/"))
+    (cl-loop for (id . cwd) in '(("a" . "~/src/one/") ("b" . "~/src/one-more/") ("c" . "~/src/one/"))
              for age from 1
              do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle
                                                 :cwd (expand-file-name cwd) :last-time (- (float-time) age))
@@ -75,10 +77,12 @@
         (romacs-agent-board--redraw)
         (cl-flet ((ids () (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
           (should (equal (ids) '("a" "b" "c")))
-          (should (string-search "one 2  two 1" (substring-no-properties header-line-format)))
+          (should (string-search "one 2  one-more 1" (substring-no-properties header-line-format)))
           (romacs-list-goto "c")
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "."))
+          ;; The project alone, not one whose name starts as its does.
           (should (equal (ids) '("a" "c")))
+          (should (string-search "Agents › one " (substring-no-properties header-line-format)))
           (should (equal (plist-get (romacs-list-row) :id) "c"))
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "."))
           (should (equal (ids) '("a" "b" "c")))

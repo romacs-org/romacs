@@ -240,10 +240,9 @@ A parent:ID term matches threads directly delegated by session ID."
   "Show only the threads of this item's project, or all of them again."
   (interactive nil romacs-agent-board-mode)
   (let ((id (plist-get (romacs-list-row) :id)))
-    (setq romacs-agent-board--words
-          (unless romacs-agent-board--words
-            (list (romacs-agent-board--project-term
-                   (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))))
+    (setq romacs-agent-board--project
+          (unless romacs-agent-board--project
+            (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))
     (romacs-agent-board--redraw)
     (romacs-list-goto id)
     (romacs-list-highlight)))
@@ -329,12 +328,13 @@ The store is read again after it paints."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            (list (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
+            (list (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
+                  (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (when (and finished (> finished 0))
                     (cons 'romacs-agent-board-settle-finished (format "settle %d" finished)))
-                  (cons 'romacs-agent-board-narrow-project (if romacs-agent-board--words "all" "project"))
+                  (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
                   '(romacs-agent-board-filter . "filter")
@@ -353,7 +353,7 @@ The store is read again after it paints."
          (width (or romacs-list-drawn-width 55))
          (undo (and romacs-agent-board--settled-undo t))
          (key (list (romacs-key-hint-generation) romacs-agent-board--settled
-                    romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
+                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
             (cons key (romacs-agent-board--footer-string width row romacs-agent-board--finished-count))))
@@ -397,7 +397,7 @@ The store is read again after it paints."
               hl-line-face 'romacs-agent-board-row
               mode-line-format '((:eval (romacs-agent-board--footer)))
               romacs-list-multiline t
-              romacs-list-selection-bar (propertize "▎" 'face 'romacs-agent-board-bar)
+              romacs-list-selection-bar (romacs-ui-rail 'romacs-agent-board-bar)
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-rule-face 'romacs-agent-rule
@@ -406,6 +406,7 @@ The store is read again after it paints."
               romacs-list-banner t
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
+  (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--store-stop nil t)

@@ -96,6 +96,7 @@ always takes precedence."
   "The board's view, from its buffer's choices, for `romacs-agent-board-rows'."
   (list :settled romacs-agent-board--settled
         :words romacs-agent-board--words
+        :project romacs-agent-board--project
         :all-history romacs-agent-board--all-history))
 
 ;;; Session sources
@@ -236,12 +237,15 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
 (defun romacs-agent-board--history-rows (history view projects now)
   "Project newest-first HISTORY for VIEW using PROJECTS at NOW."
   (let* ((words (plist-get view :words))
+         (only (plist-get view :project))
          (items (seq-filter (lambda (item)
                               (or (null words)
                                   (romacs-agent-board--text-matches-p
                                    (romacs-agent-board--history-text item (car (gethash (plist-get item :cwd) projects)))
                                    words)))
-                            history))
+                            (if only (seq-filter (lambda (item) (equal only (car (gethash (plist-get item :cwd) projects))))
+                                                 history)
+                              history)))
          (limit (if (and (boundp 'romacs-agent-history-per-project)
                          (< romacs-agent-history-per-project romacs-agent-board-history-limit)
                          (not (eql romacs-agent-history-per-project 3)))
@@ -277,9 +281,12 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                (now (float-time))
                (words (plist-get view :words))
                (settled-view (and (plist-get view :settled) t))
+               (only (plist-get view :project))
                (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))
                (threads (cl-loop for session in pool
                                  when (and (eq (eq (gethash session keys) 'settled) settled-view)
+                                           (or (null only)
+                                               (equal only (car (gethash (romacs-agent-summary-cwd session) projects))))
                                            (romacs-agent-board--matches-p session words))
                                  collect (romacs-agent-board--thread-row session children keys projects now))))
     (append threads
@@ -337,6 +344,9 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
          (raw-title (concat " " (propertize (if romacs-agent-board--settled "Settled" "Agents")
                                             'face 'romacs-agent-board-header)
                             (if machine (propertize (concat " · " machine) 'face 'romacs-popup-also) "")
+                            (if romacs-agent-board--project
+                                (concat (propertize " › " 'face 'romacs-popup-also) (romacs-agent-board--project-heading rows))
+                              "")
                             (if romacs-agent-board--words
                                 (concat "  " (propertize (concat "/ " (string-join romacs-agent-board--words " "))
                                                          'face 'romacs-agent-board-filter))
@@ -350,7 +360,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
          (summary (propertize (number-to-string count) 'face 'romacs-popup-also))
          (right (concat (if rollup (concat rollup (propertize " · " 'face 'romacs-agent-dim)) "") summary))
          (room (max 8 (- width (string-width right) 3)))
-         (chips (if romacs-agent-board--words ""
+         (chips (if (or romacs-agent-board--words romacs-agent-board--project) ""
                   (romacs-agent-board--project-chips rows (- room (string-width raw-title) 2))))
          (title (romacs-truncate (if (string-empty-p chips) raw-title (concat raw-title "  " chips)) room)))
     (romacs-agent-board--align-right title right width 1)))
@@ -369,6 +379,7 @@ then a quiet one; the footer names the commands."
 (defun romacs-agent-board--full-needed-p (source)
   "Whether the current board view requires reading every session on disk."
   (or romacs-agent-board--words
+      romacs-agent-board--project
       romacs-agent-board--settled
       (null romacs-agent-board-window-limit)
       (not (romacs-agent-log-local-source-p source))))
@@ -461,7 +472,15 @@ Return `outdated' when a newer read was kept meanwhile."
   "Make the listing again from SOURCE's new store read; draw it if shown."
   (setq romacs-agent-board--listing nil)
   (when (and (romacs-list-windows (current-buffer)) (not (romacs-agent-board--full-needed-p source)))
-    (romacs-agent-board--render (current-buffer) nil t)))
+    (romacs-agent-board--draw-soon)))
+
+(defun romacs-agent-board--draw-soon ()
+  "Draw this board for what threads did: paced, but at once from a new source."
+  (let* ((buffer (current-buffer))
+         (draw (lambda () (romacs-agent-board--render buffer nil t))))
+    (if (eq romacs-agent-board-source romacs-agent-board--drawn-source)
+        (romacs-agent-board--draw-paced draw)
+      (funcall draw))))
 
 (defvar-local romacs-agent-board--drawn-glyphs nil "Snapshot of the glyph settings at the last draw.")
 
@@ -487,7 +506,7 @@ On REFRESH keep unchanged rows of the same source and layout."
                   (romacs-agent-board--in-order
                    (romacs-agent-board--listing-rows (romacs-agent-board--listing source)
                                                      (romacs-agent-board--view))
-                   (list source romacs-agent-board--settled romacs-agent-board--words))))
+                   (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project))))
            (width (or columns (romacs-list-columns buffer)))
            (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
@@ -527,9 +546,7 @@ store is read after a paint while shown, so what changed on disk shows."
       (with-current-buffer buffer
         (setq romacs-agent-board--listing nil)
         (romacs-agent-board--store-wanted))
-      (when shown
-        (with-current-buffer buffer
-          (romacs-agent-board--draw-paced (lambda () (romacs-agent-board--render buffer nil t))))))))
+      (when shown (with-current-buffer buffer (romacs-agent-board--draw-soon))))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when

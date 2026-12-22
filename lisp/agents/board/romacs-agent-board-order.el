@@ -30,6 +30,7 @@ They stay as long again after each key in the board.  0 moves them at once."
 
 (defvar-local romacs-agent-board--order-timer nil "The timer of moves held back.")
 (defvar-local romacs-agent-board--draw-timer nil "The timer of a draw held back.")
+(defvar-local romacs-agent-board--key-at 0 "When a command was last run in this board.")
 (defvar-local romacs-agent-board--drawn-at 0 "When threads at work last had the board drawn.")
 
 (defun romacs-agent-board--group (row)
@@ -61,9 +62,11 @@ They stay as long again after each key in the board.  0 moves them at once."
 
 (defun romacs-agent-board--picking-p ()
   "Whether the user pressed a key in this board just now."
-  (and (eq (window-buffer (selected-window)) (current-buffer))
-       (let ((idle (current-idle-time)))
-         (or (null idle) (< (float-time idle) romacs-agent-board-still-seconds)))))
+  (< (- (float-time) romacs-agent-board--key-at) romacs-agent-board-still-seconds))
+
+(defun romacs-agent-board--key-pressed ()
+  "Note a command run in this board: its rows stay put a while longer."
+  (setq romacs-agent-board--key-at (float-time)))
 
 (defun romacs-agent-board--may-move-p (moved-at)
   "Whether rows last moved at MOVED-AT may move again now."
@@ -100,8 +103,9 @@ others in a while."
 
 (defun romacs-agent-board--move-later ()
   "Draw this board again once its rows may have stayed long enough."
-  (romacs-agent-board--timer 'romacs-agent-board--order-timer romacs-agent-board-still-seconds
-                             romacs-list-redraw-function))
+  (let ((draw romacs-list-redraw-function))
+    (romacs-agent-board--timer 'romacs-agent-board--order-timer romacs-agent-board-still-seconds
+                               (lambda () (romacs-agent-board--draw-paced draw)))))
 
 (defun romacs-agent-board--draw-paced (draw)
   "Call DRAW now, or soon when threads at work had this board drawn just now."

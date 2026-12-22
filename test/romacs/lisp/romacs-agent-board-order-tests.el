@@ -83,4 +83,31 @@
         (should (= draws 2))
         (should-not romacs-agent-board--draw-timer)))))
 
+(ert-deftest romacs-agent-board-order-holds-after-focus-left ()
+  (with-temp-buffer
+    (romacs-agent-board-mode)
+    (let ((romacs-agent-board-still-seconds 4))
+      (should-not (romacs-agent-board--picking-p))
+      (run-hooks 'pre-command-hook)
+      ;; Another buffer's window is selected all along.
+      (should (romacs-agent-board--picking-p)))))
+
+(ert-deftest romacs-agent-board-order-wash-follows-its-thread ()
+  (with-temp-buffer
+    (romacs-agent-board-mode)
+    (let ((rows (lambda (&rest ids) (mapcar (lambda (id) (list :id id :kind 'thread)) ids)))
+          (inhibit-read-only t) washed)
+      (setq-local romacs-list-line-function
+                  (lambda (row _) (concat "x " (propertize (plist-get row :id) 'romacs-agent-board-title t) "\nsub")))
+      (cl-letf (((symbol-function 'romacs-ui-flash) (lambda (start &rest _) (setq washed start))))
+        (romacs-list-draw (funcall rows "a" "b" "c") 40)
+        (romacs-agent-board--wash "b" 'failed)
+        (dolist (ids '(("c" "a" "b") ("b" "a")))
+          (romacs-list-draw (apply rows ids) 40 t)
+          (romacs-agent-board--show-news nil)
+          (should (equal (buffer-substring-no-properties washed (1+ washed)) "b")))
+        (romacs-list-draw (funcall rows "a") 40 t)
+        (romacs-agent-board--show-news nil)
+        (should-not (marker-buffer washed))))))
+
 ;;; romacs-agent-board-order-tests.el ends here

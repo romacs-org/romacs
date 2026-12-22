@@ -127,19 +127,22 @@ a `+N ' count; all of them when ROOM is nil or they fit."
 (defun romacs-ui-hue-assign (keys &optional assigned faces)
   "Give each of KEYS, shown together, a face of FACES in table ASSIGNED.
 A key ASSIGNED holds keeps its face.  A new one takes the face its hash
-picks, or the next one that fewest of KEYS have.  Return ASSIGNED, made
-when nil.  FACES is `romacs-ui-hue-faces' by default."
+picks, or the next one that fewest of KEYS have, then fewest of ASSIGNED.
+Return ASSIGNED, made when nil.  FACES is `romacs-ui-hue-faces' by default."
   (let* ((assigned (or assigned (make-hash-table :test #'equal)))
          (faces (or faces romacs-ui-hue-faces))
          (size (length faces))
          (uses (make-vector size 0)))
-    (cl-flet ((use (face) (when-let* ((i (seq-position faces face #'eq))) (cl-incf (aref uses i)))))
-      (dolist (key keys) (use (gethash key assigned)))
+    ;; A key shown outweighs every one only remembered.
+    (cl-flet ((use (face weight)
+                (when-let* ((i (seq-position faces face #'eq))) (cl-incf (aref uses i) weight))))
+      (dolist (face (hash-table-values assigned)) (use face 1))
+      (dolist (key keys) (use (gethash key assigned) 10000))
       (dolist (key keys assigned)
         (unless (gethash key assigned)
           (let ((least (seq-min uses)) (i (mod (sxhash-equal key) size)))
             (while (> (aref uses i) least) (setq i (mod (1+ i) size)))
-            (use (puthash key (aref faces i) assigned))))))))
+            (use (puthash key (aref faces i) assigned) 10001)))))))
 
 ;;;; Structure
 

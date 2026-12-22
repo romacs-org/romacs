@@ -147,10 +147,10 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (let* ((rendered (substring-no-properties (romacs-agent-board--line (car (rows)) 100)))
            (lines (split-string rendered "\n")))
       (should (= (length lines) 2))
-      (should (= (string-width (car lines)) 100))
-      (should (= (string-width (cadr lines)) 100))
-      (should (string-match-p "\\` Working +Port the theme +now *\\'" (car lines)))
-      (should (string-match-p "\\` +one · claude · opus-5-5 *\\'" (cadr lines))))))
+      (should (= (string-width (car lines)) 99))
+      (should (<= (string-width (cadr lines)) 99))
+      (should (string-match-p "\\`Working +▌Port the theme +now\\'" (car lines)))
+      (should (string-match-p "\\` +▌one · claude · opus-5-5 *\\'" (cadr lines))))))
 
 (ert-deftest romacs-agent-board-project-subtitle-disambiguates-same-basenames ()
   (romacs-agent-board-tests--with
@@ -174,7 +174,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (let* ((child-rows (rows :words '("parent:c03")))
            (lines (split-string (substring-no-properties (romacs-agent-board--line (car child-rows) 80)) "\n")))
       (should (equal (romacs-agent-board-tests--ids child-rows) '("c04")))
-      (should (= (string-width (car lines)) 80))
+      (should (= (string-width (car lines)) 79))
       (should (string-search "link 4" (car lines))))))
 
 (ert-deftest romacs-agent-board-a-thread-shows-in-its-own-section ()
@@ -202,8 +202,8 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
   (romacs-agent-board-tests--with
     (mk "a" "Port the theme" 'running 30 :model "claude-opus-5-5")
     (let ((lines (split-string (substring-no-properties (romacs-agent-board--line (car (rows)) 48)) "\n")))
-      (should (= (string-width (car lines)) 48))
-      (should (= (string-width (cadr lines)) 48))
+      (should (= (string-width (car lines)) 47))
+      (should (<= (string-width (cadr lines)) 47))
       (should (string-search "one · claude · opus" (cadr lines))))))
 
 ;;; Keys, on the board's buffer
@@ -458,7 +458,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (eq (get-text-property 0 'face mid-ctx) 'romacs-agent-board-meta))
         (should (string-search "60%" (substring-no-properties (romacs-agent-board--subtitle-text (funcall by-id "mid")))))
         (should (equal (substring-no-properties high-ctx) "90%"))
-        (should (eq (get-text-property 0 'face high-ctx) 'warning))))))
+        (should (eq (get-text-property 0 'face high-ctx) 'romacs-ui-warning))))))
 
 (ert-deftest romacs-agent-board-glyph-card-layout-and-title-faces ()
   (romacs-agent-board-tests--with
