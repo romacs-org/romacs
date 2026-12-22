@@ -487,3 +487,24 @@ fn runs_in_matches_clipped_runs() {
         }
     }
 }
+
+/// Texts whose parser yields few events or none: one open fence, and
+/// definitions alone. The stop is asked once the parser is made, along the
+/// definitions, and before the parse is handed on.
+#[test]
+fn a_parse_of_few_events_asks_the_stop() {
+    use crate::quit::{NativeStop, query_polls::count};
+    use std::fmt::Write;
+    let fence = format!("~~~\n{}", "x\n".repeat(5000));
+    let definitions = (0..3000).fold(String::new(), |mut text, i| {
+        let _ = writeln!(text, "[d{i}]: /{i}");
+        text
+    });
+    for (text, polls) in [(fence, 3), (definitions, 5)] {
+        let parse = || spans_until(&text, true, &|_| false, &NativeStop::never()).is_ok();
+        assert_eq!(count(None, parse), (true, polls));
+        for at in 1..=polls {
+            assert_eq!(count(Some(at), parse), (false, at), "a stop at poll {at} of {polls}");
+        }
+    }
+}

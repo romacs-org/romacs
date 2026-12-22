@@ -92,9 +92,9 @@ pub(crate) fn spans_with(text: &str, document_start: bool, known: &dyn Fn(&str) 
     spans_until(text, document_start, known, &NativeStop::never()).unwrap_or_default()
 }
 
-/// [`spans_with`], unless STOP says to stop between two events. The parser
-/// finds the blocks as it is made, before the first event, in one pass no
-/// probe reaches.
+/// [`spans_with`], unless STOP says to stop: once the parser is made,
+/// between two events or definitions, or at the end. The parser finds the
+/// blocks as it is made, in one pass no probe reaches.
 pub(crate) fn spans_until(text: &str, document_start: bool, known: &dyn Fn(&str) -> bool, stop: &NativeStop) -> Result<Parsed, Stopped> {
     if stop.due() { return Err(Stopped); }
     #[cfg(test)]
@@ -115,6 +115,7 @@ pub(crate) fn spans_until(text: &str, document_start: bool, known: &dyn Fn(&str)
     let mut open = Vec::new();
     let resolve = |link: BrokenLink<'_>| known(&label_key(&link.reference)).then_some((CowStr::Borrowed(""), CowStr::Borrowed("")));
     let mut parser = Parser::new_with_broken_link_callback(&text[offset..], options(), Some(resolve)).into_offset_iter();
+    if stop.due() { return Err(Stopped); }
     let mut steps = Steps::default();
     for (event, range) in parser.by_ref() {
         if steps.tick() && stop.due() { return Err(Stopped); }
@@ -122,6 +123,7 @@ pub(crate) fn spans_until(text: &str, document_start: bool, known: &dyn Fn(&str)
         record_event(text, event, range, &mut open, &mut out);
     }
     for (label, definition) in parser.reference_definitions().iter() {
+        if steps.tick() && stop.due() { return Err(Stopped); }
         let span = offset + definition.span.start..offset + definition.span.end;
         out.spans.push(Span { start: span.start, end: span.end, kind: Kind::Url, depth: 0 });
         out.labels.push((span.start, label_key(label)));
@@ -129,6 +131,7 @@ pub(crate) fn spans_until(text: &str, document_start: bool, known: &dyn Fn(&str)
     out.tops.dedup();
     out.labels.sort();
     normalize_ranges(&mut out.link_hide);
+    if stop.due() { return Err(Stopped); }
     Ok(out)
 }
 
