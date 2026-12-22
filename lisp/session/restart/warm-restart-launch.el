@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-build)
 (require 'warm-restart-image)
 
 (defcustom romacs-restart-command nil
@@ -79,8 +80,7 @@ and the check before either all run this."
 
 (defun romacs-restart--identity (side)
   "SIDE with the file its program is now: another once it is replaced."
-  (let ((file (file-attributes (file-truename (plist-get side :exe)))))
-    (list side (file-attribute-file-identifier file) (file-attribute-modification-time file))))
+  (list side (romacs-build-executable (plist-get side :exe))))
 
 (defvar romacs-restart--checked nil
   "During a restart, the `romacs-restart--identity' it began with.")

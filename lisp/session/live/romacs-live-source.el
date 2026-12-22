@@ -41,19 +41,14 @@ Local to this session.  No entry here is staged or replayed.")
 
 (defun romacs-live-build ()
   "This session's build as a plist with `:commit', `:tree', `:root', `:epoch'
-and `:executable' (`romacs-live--executable').  The commit is nil when the
-runtime root has no build.json."
+and `:executable' (`romacs-build-executable'), nil when this session's was
+replaced since or cannot be told.  The commit is nil when the runtime root
+has no build.json."
   (let* ((root (romacs-live--runtime-root))
          (record (romacs-build-record root)))
     (list :commit (plist-get record :commit) :tree (plist-get record :tree) :root root
           :epoch (and (fboundp 'romacs-runtime-epoch) (romacs-runtime-epoch))
-          :executable (romacs-live--executable))))
-
-(defun romacs-live--executable ()
-  "The file this session's program is, as its number and time, or nil when
-it was replaced since or cannot be told."
-  (when-let* ((file (file-attributes (file-truename "/proc/self/exe"))))
-    (list (file-attribute-file-identifier file) (file-attribute-modification-time file))))
+          :executable (romacs-build-executable "/proc/self/exe"))))
 
 (defun romacs-live--lisp-roots (root)
   "The directory names under which ROOT's Lisp tree is loaded from."
