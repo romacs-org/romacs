@@ -40,10 +40,12 @@ next command (crates/romacs-vm-gui/src/echo.rs): text put in the
 minibuffer's buffer behind its back is erased by the next idle pass."
   (let ((message-log-max nil)) (message "%s" text)))
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
+(declare-function romacs-layer-question "romacs-layer" (text))
 (defun romacs-gui-confirm (action)
   "Ask to confirm ACTION (`save', `quit' or `kill') with `y'/`n' in the
 current buffer's local map, dismissing first a menu taking keys, whose
-map over every key would take the answer."
+map over every key would take the answer.  The question shows until
+`romacs-gui-answer-no', which every answer runs."
   (when (fboundp 'romacs-popup-dismiss) (romacs-popup-dismiss))
   (when romacs-gui-pending (romacs-gui-answer-no))
   (setq romacs-gui-pending (list action (current-buffer) (if (fboundp 'current-local-map) (current-local-map) nil)))
@@ -52,20 +54,23 @@ map over every key would take the answer."
     (define-key map [110] 'romacs-gui-answer-no)
     (define-key map [7] 'romacs-gui-answer-no)
     (use-local-map map))
-  (romacs-gui-echo
-   (substitute-command-keys
-    (concat
-     (if (eq action 'save)
-         "File changed on disk; overwrite it?"
-       (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
-           "Running terminals exist; close processes and discard changes?"
-         "Modified file buffers exist; discard unsaved changes?"))
-     " (\\`y'/\\`n'; \\`C-g' cancels)"))))
+  (let ((question
+         (substitute-command-keys
+          (concat
+           (if (eq action 'save)
+               "File changed on disk; overwrite it?"
+             (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
+                 "Running terminals exist; close processes and discard changes?"
+               "Modified file buffers exist; discard unsaved changes?"))
+           " (\\`y'/\\`n'; \\`C-g' cancels)"))))
+    (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
+    (romacs-gui-echo question)))
 (defun romacs-gui-answer-no ()
   (interactive)
   (when romacs-gui-pending
     (let ((pending romacs-gui-pending))
       (setq romacs-gui-pending nil)
+      (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
       (when (buffer-live-p (car (cdr pending)))
         (with-current-buffer (car (cdr pending))
           (use-local-map (car (cdr (cdr pending))))))))
