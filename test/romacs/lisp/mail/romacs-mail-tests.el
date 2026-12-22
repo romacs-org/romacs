@@ -822,10 +822,18 @@ and `fake-toasts'."
         (setq fail nil)
         (romacs-mail-tree-filter "nowhere")
         (should (equal (romacs-mail-tests--filter-status 7) "..."))
+        ;; Every row still shows, and none is known to match.
+        (should (= (length romacs-mail-tree--visible) all))
+        (cl-letf (((symbol-function 'romacs-mail-tag-query) (lambda (&rest _) (ert-fail "tagged"))))
+          (should-error (romacs-mail-tag-all '(("x"))) :type 'user-error))
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
         (should (= asked 2))
         (should (= (length romacs-mail-tree--visible) 0))
         (should-not (romacs-mail-tree--all-target "thread:7"))
+        (romacs-mail-tree-filter nil)
+        (should (equal (romacs-mail-tree--all-target "thread:7") "thread:7"))
+        (romacs-mail-tree-filter "nowhere")
+        (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
         (should (string-match-p "0 matches\\|no match" (downcase (romacs-mail-tests--filter-status 7))))))))
 
 (ert-deftest romacs-mail-search-asks-again-why-threads-matched-after-an-error ()

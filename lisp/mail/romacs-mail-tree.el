@@ -356,9 +356,9 @@ Falls back to TREE's row at point when ID is nil."
 (defun romacs-mail-tree--all-target (thread)
   "What `*' tags of the query THREAD, as `romacs-mail-target-function' says."
   (cond
-   ;; All are shown then, but not as what was asked for.
-   ((romacs-mail-tree--filter-failed-p)
-    (lambda (_apply) (user-error "The filter failed: filter again or clear it to tag all shown")))
+   ;; Until it is answered what shows is not what was asked for.
+   ((and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p)))
+    (lambda (_apply) (user-error "The filter has no answer: wait, filter again or clear it to tag all shown")))
    ((or romacs-mail-tree--filter romacs-mail-tree--only)
     ;; A filter's matches; its dim context rows are not.
     (romacs-mail-query-within
