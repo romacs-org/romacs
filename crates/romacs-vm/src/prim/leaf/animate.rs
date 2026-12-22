@@ -10,23 +10,17 @@ impl Leaf<'_> {
         animates.map_or_else(|| self.intern("unknown"), Value::from_bool)
     }
 
-    /// `romacs-startup-progress`: STAGE (a symbol or string), LABEL and, of
-    /// STATE, its counts (:done of :of) and whether it failed (:status
-    /// `failed`) told to the display, for its launch screen; and STAGE's
+    /// `romacs-startup-progress`: STAGE (a symbol or string), LABEL and
+    /// whether, by STATE, it failed (:status `failed`) told to the display, for its launch screen; and STAGE's
     /// latest state, (STAGE :label LABEL . STATE) with STAGE as a symbol,
     /// kept in `romacs-progress-state` in place of its earlier one.  t when
     /// the launch screen showed it.
     pub(crate) fn startup_progress(&mut self, stage: Value, label: Value, details: Value) -> Out {
         let text = |leaf: &mut Self, v: Value| if leaf.kind(v) == Kind::Symbol { leaf.symbol_name(v) } else { leaf.string_text(v) };
         let (shown, said) = (text(self, stage)?, if label == Value::NIL { String::new() } else { text(self, label)? });
-        let count = |leaf: &mut Self, key: &str| {
-            let key = leaf.intern(key);
-            leaf.plist_value(details, key).integer_value().and_then(|n| u64::try_from(n).ok())
-        };
-        let counts = count(self, ":done").zip(count(self, ":of"));
         let status = { let key = self.intern(":status"); self.plist_value(details, key) };
         let failed = self.kind(status) == Kind::Symbol && self.symbol_name(status).is_ok_and(|name| name == "failed");
-        let took = self.vm.ui.with_window_system(|host| host.startup_progress(&shown, &said, counts, failed)).unwrap_or(false);
+        let took = self.vm.ui.with_window_system(|host| host.startup_progress(&shown, &said, failed)).unwrap_or(false);
         // Kept by the stage's symbol, a string stage's too, so two equal
         // names are one stage.
         let stage = if self.kind(stage) == Kind::Symbol { stage } else { self.intern(&shown) };

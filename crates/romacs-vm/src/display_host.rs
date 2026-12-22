@@ -145,7 +145,7 @@ pub trait DisplayHost {
     /// `agents', `restore'), LABEL what it is at, COUNT its (DONE . OF)
     /// when it counts, FAILED when it failed.  Whether a screen took it:
     /// past the first frame, or with none, a host ignores it.
-    fn startup_progress(&mut self, _stage: &str, _label: &str, _count: Option<(u64, u64)>, _failed: bool) -> bool { false }
+    fn startup_progress(&mut self, _stage: &str, _label: &str, _failed: bool) -> bool { false }
     /// Decode QUERY's image as GNU's loaders do (`load_img`), keeping its
     /// pixels under the facts' id until `release_image`.
     ///
