@@ -15,6 +15,8 @@ fn every_request_reads_back() {
         Request::Close { page: 8 },
         Request::Shutdown,
         Request::PopupIds { base: 3 << 32 },
+        Request::Watched { page: 12, watched: true },
+        Request::Watched { page: 12, watched: false },
         Request::Display { render_node: 0xe280, formats: vec![(0x3432_5241, 0), (0x3432_5258, 0x0200_0000_1876_7b03)] },
         Request::SoftwareDisplay,
         Request::Key { page: 9, key: 0x41, mods: modifier::SHIFT | modifier::CONTROL, text: String::new(), commands: vec![] },

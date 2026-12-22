@@ -11,7 +11,7 @@
 //! - **frames** (class [`FRAME_CLASS`]): the helper sends each accelerated
 //!   paint as DMA-BUF planes, their descriptors beside the record, and waits
 //!   for the frame's ack, bounded. The display runtime reads this socket; the
-//!   VM never does.
+//!   VM never does. Only a page a surface shows ([`Request::Watched`]) sends.
 //!
 //! A page is named by the id the session gave it when it opened it, or,
 //! for a page a page opened (a popup, a link to a new tab), by the id the
@@ -174,6 +174,9 @@ pub enum Request {
     /// [`POPUP_BASE`] below [`POPUP_LIMIT`]: each helper the session starts
     /// gets a new one first, so no id names pages of two helpers.
     PopupIds { base: u64 },
+    /// Whether a surface shows PAGE's paints. A page starts unwatched: in
+    /// a helper with a frame socket it paints slowly and sends none.
+    Watched { page: u64, watched: bool },
 }
 
 /// A mouse button, as CEF numbers them.
@@ -284,6 +287,8 @@ pub mod kind {
     pub const POPUP_IDS: u16 = 16;
     /// Control v7 software presentation (`Request::SoftwareDisplay`): no body.
     pub const SOFTWARE_DISPLAY: u16 = 17;
+    /// page u64, watched u8.
+    pub const WATCHED: u16 = 18;
 
     /// Helper: cef version str, chromium version str, api version u32.
     /// Sent once, after libcef initialised.
@@ -340,6 +345,7 @@ impl Request {
             Request::PromptReply { prompt, ok, values } => (kind::PROMPT_REPLY, prompt::write_values(w.u64(*prompt).u8(u8::from(*ok)), values)),
             Request::Download { download, action } => (kind::DOWNLOAD, w.u32(*download).u8(action.code())),
             Request::PopupIds { base } => (kind::POPUP_IDS, w.u64(*base)),
+            Request::Watched { page, watched } => (kind::WATCHED, w.u64(*page).u8(u8::from(*watched))),
         };
         (kind, w.finish())
     }
@@ -383,6 +389,7 @@ impl Request {
             kind::DOWNLOAD => Request::Download { download: r.u32()?, action: DownloadAction::of(r.u8()?)? },
             kind::POPUP_IDS => Request::PopupIds { base: r.u64()? },
             kind::SOFTWARE_DISPLAY => Request::SoftwareDisplay,
+            kind::WATCHED => Request::Watched { page: r.u64()?, watched: r.u8()? != 0 },
             _ => return Ok(None),
         }))
     }
