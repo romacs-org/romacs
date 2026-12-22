@@ -96,7 +96,7 @@
         (setq prev pos)))))
 
 (defconst romacs-agent-ring-tests--control-script
-  "import json, select, sys
+  "import json, select, sys, time
 from pathlib import Path
 
 log, control, native = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
@@ -240,6 +240,15 @@ while True:
         marker.unlink()
         command(marker.stem)
     if select.select([sys.stdin], [], [], 0.02)[0]:
+        early = control / 'early.json'
+        if early.exists():
+            # Answered before its line is read: the host is still writing it.
+            prompt(json.loads(early.read_text()))
+            early.unlink()
+            while not (control / 'read').exists():
+                time.sleep(0.01)
+            sys.stdin.buffer.raw.readline()
+            continue
         # Do not read the next prompt into a buffer select cannot see.
         line = sys.stdin.buffer.raw.readline()
         if not line:
@@ -283,6 +292,14 @@ its harness logs it as said at TIME."
       (when (process-live-p p) (delete-process p))
       (romacs-agent-ring-tests--wait
        (lambda () (not (process-live-p (romacs-agent-connection session)))) 5 "disconnect"))))
+
+(defun romacs-agent-ring-tests--heard-p (chat session)
+  "Whether SESSION has heard all its host's ring holds, and CHAT waits for
+none of it.  CHAT's own seq says less: a record that draws nothing never
+moves it, and the host's word that it passed a prompt on (`written') can
+be its last, after the reply."
+  (and (>= (romacs-agent-seq session) (gethash "seq" (plist-get (romacs-agent--fetch-ring session) :meta)))
+       (null (buffer-local-value 'romacs-agent-log--awaited chat))))
 
 (defun romacs-agent-ring-tests--chat-text (buffer)
   "Return the transcript body of chat BUFFER."
@@ -797,11 +814,35 @@ its harness logs it as said at TIME."
                (romacs-agent-ring-tests--board-open id))))
        (should fired)
        (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-race")) 5 "wire")
-       (let ((seq (gethash "seq" (plist-get (romacs-agent--fetch-ring session) :meta))))
-         (romacs-agent-ring-tests--wait (lambda () (with-current-buffer chat (>= romacs-agent-log--seq seq))) 5 "drawn"))
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--heard-p chat session)) 5 "drawn")
        (romacs-agent-ring-tests--assert-once-in-order
         (romacs-agent-ring-tests--chat-text chat)
         '("known prior reply" "reply-race"))))))
+
+(ert-deftest romacs-agent-ring-chat-draws-a-reply-ahead-of-its-prompts-written-record ()
+  "A harness can answer before its host records that it passed the prompt
+on: the reply is drawn as it comes, once, though that record is the last."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let* ((session (plist-get ctx :session)) (control (plist-get ctx :control))
+            (chat (romacs-agent-ring-tests--board-open (plist-get ctx :id)))
+            (line (romacs-mcp--object "type" "user" "uuid" "u-race"
+                                      "message" (romacs-mcp--object "role" "user" "content" "race"))))
+       (romacs-agent--write-json (expand-file-name "early.json" control) line)
+       ;; More than a pipe holds: its host writes on until it is read.
+       (puthash "pad" (make-string 300000 ?x) line)
+       (process-send-string (romacs-agent-connection session)
+                            (concat (json-serialize (romacs-mcp--object "write" (json-serialize line))) "\n"))
+       (romacs-agent-ring-tests--wait
+        (lambda () (string-search "reply-race" (romacs-agent-ring-tests--chat-text chat))) 5 "reply")
+       (write-region "" nil (expand-file-name "read" control) nil 'silent)
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "\"written\"")) 5 "written")
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--heard-p chat session)) 5 "heard")
+       (should (gethash "written" (car (last (plist-get (romacs-agent--fetch-ring session) :records)))))
+       (should (< (buffer-local-value 'romacs-agent-log--seq chat) (romacs-agent-seq session)))
+       (romacs-agent-ring-tests--assert-once-in-order
+        (romacs-agent-ring-tests--chat-text chat) '("known prior reply" "reply-race"))))))
 
 ;;; A long turn, a page at a time
 
@@ -2238,9 +2279,8 @@ large unevidenced, tool/approval, split JSONL, and interrupted-stream turns.")
                       (romacs-agent--connect session 0 t)
                       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "reattach")
                       (romacs-agent-ring-tests--drawn chat))
-                  (let ((target-seq (gethash "seq" (plist-get (romacs-agent--fetch-ring session) :meta))))
-                    (romacs-agent-ring-tests--wait
-                     (lambda () (with-current-buffer chat (>= romacs-agent-log--seq target-seq))) 5 "live caught up")))
+                  (romacs-agent-ring-tests--wait
+                   (lambda () (romacs-agent-ring-tests--heard-p chat session)) 5 "live caught up"))
                 (setq expected (append expected (romacs-agent-ring-tests--expected-tokens k shape)))
                 (romacs-agent-ring-tests--assert-once-in-order (romacs-agent-ring-tests--chat-text chat) expected)
                 (when (or (equal shape "interrupted") (= (romacs-agent-ring-tests--rand rng 2) 1))
@@ -2281,8 +2321,7 @@ large unevidenced, tool/approval, split JSONL, and interrupted-stream turns.")
               (romacs-agent-ring-tests--wait
                (lambda ()
                  (and (string-search (format "T%d-TEXT" race-k) (romacs-agent-ring-tests--chat-text chat))
-                      (let ((seq (gethash "seq" (plist-get (romacs-agent--fetch-ring session) :meta))))
-                        (with-current-buffer chat (>= romacs-agent-log--seq seq)))))
+                      (romacs-agent-ring-tests--heard-p chat session)))
                5 "race drawn")
               (setq expected (append expected (romacs-agent-ring-tests--expected-tokens race-k "simple")))
               (romacs-agent-ring-tests--assert-once-in-order (romacs-agent-ring-tests--chat-text chat) expected)
