@@ -364,6 +364,52 @@ the base's rows alone; an edit in it re-fits the base on idle."
     (should (equal (buffer-substring-no-properties 1 (point-max)) "| a |\n| b |\n"))
     (should-not (org-table-display-tests--on "| b" (selected-window)))))
 
+;; A raw table's neighbour is no part of it, however the point gets there.
+(ert-deftest org-table-display-typing-leaves-the-next-table-rendered ()
+  "Typing in one table never opens the next, and typing there closes the first."
+  (org-table-display-tests--with "| a |\n| b |\n\n| c |\n\nprose\n"
+    (let ((type (lambda (text)
+                  (search-forward text)
+                  (let ((this-command 'org-self-insert-command))
+                    (run-hooks 'pre-command-hook)
+                    (insert "Z")
+                    (run-hooks 'post-command-hook)))))
+      (funcall type "| a")
+      (should (equal (marker-position (cdr romacs-org-table--editing)) 13))
+      (should (org-table-display-tests--on "| c" (selected-window)))
+      (goto-char (point-min))
+      (search-forward "| c")
+      ;; No command moved there: the change itself finds another table raw.
+      (insert "Z")
+      (should (equal (marker-position (car romacs-org-table--editing)) 15))
+      (should (timerp romacs-org-table--refresh-timer))
+      (cancel-timer romacs-org-table--refresh-timer)
+      (romacs-org-table-refresh)
+      (should (org-table-display-tests--on "| aZ" (selected-window)))
+      (should-not (org-table-display-tests--on "| cZ" (selected-window))))))
+
+(ert-deftest org-table-display-typing-reads-no-more-of-a-longer-table ()
+  "A key in a raw table reads the lines around it, not the table."
+  (cl-flet ((lines-read (rows)
+              (org-table-display-tests--with (apply #'concat (make-list rows "| cell | 12 |\n"))
+                (forward-line (/ rows 2))
+                (search-forward "cell")
+                (let ((count 0) (read (symbol-function 'looking-at-p)))
+                  (dotimes (key 3)
+                    (when (= key 1)
+                      (fset 'looking-at-p (lambda (&rest args) (setq count (1+ count)) (apply read args))))
+                    (unwind-protect
+                        (let ((this-command 'org-self-insert-command))
+                          (run-hooks 'pre-command-hook)
+                          (insert "x")
+                          (run-hooks 'post-command-hook))
+                      (when (= key 2) (fset 'looking-at-p read))))
+                  (should romacs-org-table--editing)
+                  count))))
+    (let ((short (lines-read 20)))
+      (should (> short 0))
+      (should (= short (lines-read 400))))))
+
 ;; Review r1: narrowing never cuts a raw table short.
 (ert-deftest org-table-display-raw-while-narrowed ()
   "Opening a table raw inside a narrowing opens all of it."
