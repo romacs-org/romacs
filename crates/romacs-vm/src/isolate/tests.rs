@@ -355,6 +355,41 @@ fn a_dead_worker_is_published_once_and_polled_no_more() {
     assert!(child.wait().is_err(), "the pool reaped it");
 }
 
+/// A live worker is read a batch a wait, so one that keeps sending holds no
+/// wait; a dead one to its end, its last frame before its death.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_live_worker_is_read_in_batches_and_a_dead_one_to_its_end() {
+    let (mut pool, id, mut child) = sleeping_worker(true);
+    let (ours, theirs) = crate::host::socketpair().unwrap();
+    pool.workers.get_mut(&id).unwrap().peer = Peer::new(ours);
+    for n in 0..200 {
+        crate::host::send_packet(theirs.as_fd(), &packet(Kind::Text, n, 0, b"x"), None, || Ok(false)).unwrap();
+    }
+    let ready = |pool: &Isolates| -> Vec<RawFd> {
+        let fds = pool.fds(None);
+        let events = crate::subprocess::poll(&fds, Some(std::time::Duration::from_secs(10))).unwrap();
+        fds.iter().zip(events).filter(|(_, events)| *events != 0).map(|((fd, _), _)| *fd).collect()
+    };
+    let now = ready(&pool);
+    assert!(pool.read_ready(&now).unwrap());
+    let batch = pool.inbox_len(id);
+    assert!((1..100).contains(&batch), "{batch} packets in one wait");
+    let now = ready(&pool);
+    assert!(pool.read_ready(&now).unwrap(), "the rest is ready at the next wait");
+    assert_eq!(pool.inbox_len(id), 2 * batch);
+    child.kill().unwrap();
+    while pool.workers[&id].status.is_none() {
+        // Its death alone: its socket still holds packets.
+        let death = pool.workers[&id].pidfd.as_ref().unwrap().as_raw_fd();
+        assert_ne!(crate::subprocess::poll(&[(death, libc::POLLIN)], Some(std::time::Duration::from_secs(10))).unwrap(), [0]);
+        pool.read_ready(&[death]).unwrap();
+    }
+    let inbox = &pool.workers[&id].peer.inbox;
+    assert!(inbox.iter().take(200).map(|frame| frame.generation).eq(0..200), "every frame, in order");
+    assert_eq!((inbox.len(), inbox[200].kind), (201, Kind::Died));
+}
+
 /// The part a process of `a_worker_ends_with_its_spawner` plays.
 const ROLE: &str = "ROMACS_TEST_PARENT_END";
 

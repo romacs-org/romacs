@@ -7,12 +7,17 @@ use super::peer::Report;
 use super::{Exit, HashMap, Isolates, Result, Worker};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 
-/// Read what worker ID's socket holds: its subprocess reports into its
-/// children, and a zygote's fork reports into FORKED and REAPED. Whether
-/// anything was read.
-fn drain_worker(id: u64, worker: &mut Worker, forked: &mut Vec<(u64, i32, Option<OwnedFd>)>, reaped: &mut Vec<(u64, i32, i32)>) -> std::io::Result<bool> {
+/// The most packets one wait reads from a live worker. A busy one refills
+/// its socket as it is read: the rest waits for the next wait, so quits, the
+/// other workers and Lisp get their turn between the two.
+const BATCH: usize = 64;
+
+/// Read what worker ID's socket holds, at most LIMIT packets: its subprocess
+/// reports into its children, and a zygote's fork reports into FORKED and
+/// REAPED. Whether anything was read.
+fn drain_worker(id: u64, worker: &mut Worker, limit: usize, forked: &mut Vec<(u64, i32, Option<OwnedFd>)>, reaped: &mut Vec<(u64, i32, i32)>) -> std::io::Result<bool> {
     let children = &mut worker.children;
-    let read = worker.peer.drain(|report| match report {
+    let read = worker.peer.drain(limit, |report| match report {
         Report::Child(pid, pidfd) => { children.insert(pid, pidfd); }
         Report::Retire(pid) => { children.remove(&pid); }
         Report::Forked { id: child, pid, pidfd } => forked.push((child, pid, pidfd)),
@@ -61,13 +66,13 @@ impl Isolates {
         fds
     }
 
-    /// Drain all ready peers before publishing deaths, including any
-    /// reports a dying zygote sent about its workers.
+    /// Read all ready peers before publishing deaths, a dead worker's to its
+    /// end, including any reports a dying zygote sent about its workers.
     pub(super) fn read_ready(&mut self, ready: &[RawFd]) -> Result<bool> {
         let mut news = false;
         if let Some(parent) = &mut self.parent && ready.contains(&parent.socket.as_raw_fd()) {
             let before = parent.inbox.len();
-            let _ = parent.drain(|_| {}).map_err(|e| e.to_string())?;
+            let _ = parent.drain(usize::MAX, |_| {}).map_err(|e| e.to_string())?;
             news |= parent.inbox.len() != before || parent.closed;
         }
         news |= self.reap_forked(ready);
@@ -76,7 +81,8 @@ impl Isolates {
             let gone = worker.status.is_none() && worker.pidfd.as_ref().is_some_and(|fd| ready.contains(&fd.as_raw_fd()));
             if gone || ready.contains(&worker.peer.socket.as_raw_fd()) {
                 let before = worker.peer.inbox.len();
-                let read = drain_worker(id, worker, &mut forked, &mut reaped).map_err(|e| e.to_string())?;
+                let limit = if gone { usize::MAX } else { BATCH };
+                let read = drain_worker(id, worker, limit, &mut forked, &mut reaped).map_err(|e| e.to_string())?;
                 news |= (read && !worker.peer.closed) || worker.peer.inbox.len() != before;
             }
             if gone { exited.push(id); }
@@ -173,7 +179,7 @@ impl Isolates {
     fn drain_reports(&mut self, id: u64) -> Result<&mut Worker> {
         let worker = self.workers.get_mut(&id).ok_or_else(|| format!("no isolate {id}"))?;
         let (mut forked, mut reaped) = (Vec::new(), Vec::new());
-        let _ = drain_worker(id, worker, &mut forked, &mut reaped);
+        let _ = drain_worker(id, worker, usize::MAX, &mut forked, &mut reaped);
         self.apply_fork_reports(forked, reaped);
         Ok(self.workers.get_mut(&id).expect("draining reports never removes a worker"))
     }

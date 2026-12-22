@@ -284,10 +284,11 @@ impl Peer {
         deliver(self.socket.as_fd(), &bytes, None, Delivery::Reply)
     }
 
-    /// Read every packet the socket holds now (`receive` each): how many.
-    pub(super) fn drain(&mut self, mut report: impl FnMut(Report)) -> io::Result<usize> {
+    /// Read the packets the socket holds now (`receive` each), at most LIMIT:
+    /// how many.
+    pub(super) fn drain(&mut self, limit: usize, mut report: impl FnMut(Report)) -> io::Result<usize> {
         let mut read = 0;
-        while !self.closed && matches!(self.receive(&mut report)?, Received::Frame) {
+        while read < limit && !self.closed && matches!(self.receive(&mut report)?, Received::Frame) {
             read += 1;
         }
         Ok(read)

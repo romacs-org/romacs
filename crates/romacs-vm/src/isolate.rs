@@ -239,7 +239,7 @@ impl Isolates {
         // No spawner to name a generation: the signal is taken as it is.
         let Some(parent) = self.parent.as_mut() else { return true };
         let Some(running) = running else { return false };
-        let _ = parent.drain(|_| {});
+        let _ = parent.drain(usize::MAX, |_| {});
         let before = parent.inbox.len();
         parent.inbox.retain(|frame| frame.kind != Kind::Interrupt || frame.generation != running);
         let targeted = parent.inbox.len() != before;
