@@ -142,7 +142,11 @@ its seam (`romacs-agent-events-seam') in SQLite, past it in its journal,
   (when-let* ((db (romacs-agent-events--db)))
     (caar (sqlite-select
            db (concat "select count(*) from events where session = ? and seq < ? and kind = 'out' and ("
-                      "instr(record, '\"id\":\"session/prompt:') or instr(record, '\"method\":\"turn/completed\"')"
+                      "instr(record, '\"id\":\"session/prompt:')"
+                      ;; Not a Codex subagent's, a turn begun under another.
+                      " or (instr(record, '\"method\":\"turn/completed\"') and"
+                      " coalesce(json_extract(record, '$.out.params.turn.rootTurnId')"
+                      " = json_extract(record, '$.out.params.turn.id'), 1))"
                       " or instr(record, '\"type\":\"result\"') or instr(record, '\"type\":\"turn.completed\"')"
                       " or instr(record, '\"type\":\"turn.failed\"')"
                       " or (instr(record, '\"id\":\"turn/start:') and instr(record, '\"error\":')))")

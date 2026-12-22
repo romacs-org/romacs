@@ -1,6 +1,6 @@
 //! Bounded snapshot and sequence-delta queries over `RingStore`.
 
-use super::classify::claude_block_ids;
+use super::classify::{claude_block_ids, parse_field};
 use super::page::{Streams, join_deltas};
 use super::{HostState, RingEntry, RingStore, RingTurn};
 use serde_json::{Value as Json, json};
@@ -110,7 +110,29 @@ impl TurnAnchors {
         self.saw_stream_delta = false;
     }
 
-    pub(super) fn note_stream_delta_if_first(&mut self, seq: u64, text: &str) {
+    /// Note what the record TEXT of the turn begins, ends or goes on with.
+    pub(super) fn note_record(&mut self, seq: u64, text: &str) {
+        self.note_stream_delta_if_first(seq, text);
+        if text.contains("\"item/started\"")
+            && let Some(out) = parse_field(text, "out")
+            && let Some(id) = out.pointer("/params/item/id").and_then(Json::as_str)
+        {
+            self.note_item_start(id.to_owned(), seq);
+            self.streams.note_codex_start(seq, &out);
+        } else if text.contains("\"message_stop\"")
+            && let Some(out) = parse_field(text, "out")
+        {
+            self.streams.note_claude(seq, &out);
+        } else if text.contains("\"item/reasoning/summaryTextDelta\"")
+            && let Some(out) = parse_field(text, "out")
+            && let Some(id) = out.pointer("/params/itemId").and_then(Json::as_str)
+            && out.pointer("/params/delta").and_then(Json::as_str).is_some_and(|s| !s.is_empty())
+        {
+            self.note_reasoning_delta(id.to_owned(), seq);
+        }
+    }
+
+    fn note_stream_delta_if_first(&mut self, seq: u64, text: &str) {
         if self.saw_stream_delta {
             return;
         }
@@ -131,7 +153,7 @@ impl TurnAnchors {
         self.saw_stream_delta = false;
     }
 
-    pub(super) fn note_item_start(&mut self, id: String, seq: u64) {
+    fn note_item_start(&mut self, id: String, seq: u64) {
         self.open_items.insert(id, seq);
     }
 
@@ -149,7 +171,7 @@ impl TurnAnchors {
         }
     }
 
-    pub(super) fn note_reasoning_delta(&mut self, id: String, seq: u64) {
+    fn note_reasoning_delta(&mut self, id: String, seq: u64) {
         // A historical window may end before completion. Index by delta
         // sequence because overlapping items can complete in either order.
         if let Some(&start) = self.open_items.get(&id) {
