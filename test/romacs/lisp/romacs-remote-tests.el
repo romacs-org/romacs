@@ -408,6 +408,24 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
             (should-error (vc-registered (concat dir "f")) :type 'file-error)))
       (delete-directory tmp t))))
 
+(ert-deftest romacs-remote-test-process-attributes-come-with-the-list ()
+  "Reading the attributes of each listed process asks the host once."
+  (let ((default-directory "/mock:local:/")
+        (fetch (symbol-function 'romacs--remote-system-processes))
+        (asked 0))
+    (cl-letf (((symbol-function 'romacs--remote-system-processes)
+               (lambda (dir) (setq asked (1+ asked)) (funcall fetch dir))))
+      (let ((pids (seq-take (list-system-processes) 20)))
+        (should pids)
+        (dolist (pid pids) (should (process-attributes pid)))
+        (should (= asked 1))
+        ;; Nothing is known of another host, nor of a process since started.
+        (let ((default-directory "/mock:other:/"))
+          (should (process-attributes (car pids))))
+        (should (= asked 2))
+        (should-not (process-attributes -1))
+        (should (= asked 3))))))
+
 (ert-deftest romacs-remote-test-q-batch-loads-at-first-remote-name ()
   "`emacs -Q --batch' knows remote file names, as GNU's TRAMP autoloads do.
 Local names leave `romacs-remote' unloaded; the first remote one loads it,
