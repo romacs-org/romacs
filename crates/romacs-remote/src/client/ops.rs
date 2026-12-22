@@ -1,10 +1,14 @@
 //! Mutating filesystem, symlink, permission, watch, and deployment helpers on
 //! [`RemoteManager`], each automatically invalidating affected cache entries.
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use romacs_remote_proto::msg::{ErrorCode, Request, Response, RpcError};
 use romacs_remote_proto::path::RemotePath;
 
+use super::conn::{LONG_CALL, RemoteConn};
+use super::transport::{self, Serve};
 use super::{Quit, RemoteManager};
 use crate::lock;
 
@@ -110,20 +114,26 @@ impl RemoteManager {
         conn.ping_us(quit)
     }
 
-    /// Deploy a local `romacs-remote` binary to `~/.cache/romacs/bin/romacs-remote`
-    /// on the remote host (atomic write + `0o755`), then reconnect natively.
+    /// Deploy a local `romacs-remote` binary to the remote host, whichever
+    /// one it has, then reconnect natively.
     pub fn deploy_native_binary(&self, remote: &RemotePath, local_bin: &Path, quit: &mut Quit<'_>) -> Result<String, RpcError> {
         let bytes = std::fs::read(local_bin).map_err(|e| RpcError::from_io(&e))?;
-        let conn = self.get_or_connect(remote, quit)?;
-        let bin_dir = format!("{}/.cache/romacs/bin", conn.hello.home.trim_end_matches('/'));
-        let bin_path = format!("{bin_dir}/romacs-remote");
-        let dir_remote = remote.with_localname(bin_dir);
-        let file_remote = remote.with_localname(bin_path.clone());
-        self.mkdir(&dir_remote, true, Some(0o755), quit)?;
-        self.write_file(&file_remote, bytes, None, false, true, Some(0o755), quit)?;
-        let key = remote.connection_key();
-        self.disconnect(&key);
+        let conn = transport::connect(remote, Serve::Deploy, Duration::ZERO, Arc::new(|_| {}), quit)?;
+        let bin_path = install(&conn, bytes, quit)?;
+        conn.close();
+        self.disconnect(&remote.connection_key());
         let reconnected = self.get_or_connect(remote, quit)?;
         Ok(format!("{} ({})", reconnected.hello.backend, bin_path))
     }
+}
+
+/// Write the binary DATA where a bootstrap looks for it first, and return
+/// where that is.
+pub(super) fn install(conn: &RemoteConn, data: Vec<u8>, quit: &mut Quit<'_>) -> Result<String, RpcError> {
+    let dir = format!("{}/.cache/romacs/bin", conn.hello.home.trim_end_matches('/'));
+    let path = format!("{dir}/romacs-remote");
+    conn.ask(Request::Mkdir { path: dir, parents: true, mode: Some(0o755) }, quit)?;
+    let write = Request::WriteFile { path: path.clone(), data, offset: None, append: false, atomic: true, mode: Some(0o755) };
+    conn.ask_within(write, LONG_CALL, quit)?;
+    Ok(path)
 }

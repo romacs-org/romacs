@@ -33,31 +33,45 @@ pub enum Serve {
     /// The user's long-lived daemon (`romacs-remote attach`), which owns
     /// persistent PTYs; `/mock:` reaches the local machine's daemon.
     Daemon,
+    /// The Python agent sent along, whichever `romacs-remote` the host has
+    /// or runs: what installs one there cannot depend on an older one.
+    Deploy,
 }
 
 impl Serve {
     fn subcommand(self) -> &'static str {
         match self {
-            Serve::Stdio => "stdio",
+            Serve::Stdio | Serve::Deploy => "stdio",
             Serve::Daemon => "attach",
         }
     }
 }
 
+/// What every remote script starts with. SSH joins the words after `sh -c`
+/// with spaces, so that `sh` runs only this and the login shell the rest.
+const NO_AGENT: &str = "BIN=\"\"; ";
+
+/// Sets BIN to the host's `romacs-remote`. A deployed one comes first, so
+/// that deploying replaces one on the path that is too old.
+const FIND_AGENT: &str = "BIN=\"\"; \
+    if [ -x \"$HOME/.cache/romacs/bin/romacs-remote\" ]; then BIN=\"$HOME/.cache/romacs/bin/romacs-remote\"; \
+    elif command -v romacs-remote >/dev/null 2>&1; then BIN=\"$(command -v romacs-remote)\"; fi; ";
+
 /// The remote shell script that execs the native agent for `serve`, or the
 /// Python 3 fallback when the host has no `romacs-remote`.
 fn bootstrap_script(serve: Serve) -> String {
+    let (find, missing) = match serve {
+        Serve::Deploy => (NO_AGENT, "deploying romacs-remote needs python3, which the remote host lacks"),
+        Serve::Stdio | Serve::Daemon => (FIND_AGENT, "neither romacs-remote nor python3 found on remote host"),
+    };
     format!(
-        "BIN=\"\"; \
-         if command -v romacs-remote >/dev/null 2>&1; then BIN=\"$(command -v romacs-remote)\"; \
-         elif [ -x \"$HOME/.cache/romacs/bin/romacs-remote\" ]; then BIN=\"$HOME/.cache/romacs/bin/romacs-remote\"; fi; \
-         if [ -n \"$BIN\" ]; then exec \"$BIN\" {}; fi; \
+        "{find}if [ -n \"$BIN\" ]; then exec \"$BIN\" {}; fi; \
          if command -v python3 >/dev/null 2>&1; then \
          printf 'RMPY3\\n'; \
          exec python3 -u -c 'import sys; n=int(sys.stdin.buffer.readline()); \
          exec(compile(sys.stdin.buffer.read(n),\"<romacs-remote>\",\"exec\"))'; \
          fi; \
-         echo 'romacs-remote: neither romacs-remote nor python3 found on remote host' >&2; exit 127",
+         echo 'romacs-remote: {missing}' >&2; exit 127",
         serve.subcommand()
     )
 }
@@ -135,8 +149,8 @@ impl Dial {
             Method::Mock => connect_mock(self),
             Method::Docker => connect_container(self, "docker", &target.host, &script),
             Method::Podman => connect_container(self, "podman", &target.host, &script),
-            Method::Tailscale => connect_tailscale(self, remote, &script),
-            Method::Ssh | Method::Custom(_) => connect_ssh(self, remote, &script),
+            Method::Tailscale => connect_tailscale(self, remote, serve, &script),
+            Method::Ssh | Method::Custom(_) => connect_ssh(self, remote, serve, &script),
         }
     }
 
@@ -187,10 +201,11 @@ fn connect_container(dial: &Dial, runtime: &str, container: &str, script: &str) 
     connect_stdio_child(dial, format!("{runtime}-exec"), cmd)
 }
 
-fn connect_ssh(dial: &Dial, remote: &RemotePath, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_ssh(dial: &Dial, remote: &RemotePath, serve: Serve, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
     // Opportunistic zero-SSH fast path when a direct Tailscale daemon endpoint
     // is already cached for this single-hop user@host.
-    if remote.hops.len() == 1
+    if serve != Serve::Deploy
+        && remote.hops.len() == 1
         && let Some(target) = remote.target()
         && target.port.is_none()
         && let ep_key = format_ssh_dest(target)
@@ -205,13 +220,14 @@ fn connect_ssh(dial: &Dial, remote: &RemotePath, script: &str) -> Result<Arc<Rem
     connect_stdio_child(dial, "ssh".to_owned(), cmd)
 }
 
-fn connect_tailscale(dial: &Dial, remote: &RemotePath, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_tailscale(dial: &Dial, remote: &RemotePath, serve: Serve, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
     let Some(target) = remote.target() else {
         return Err(RpcError::new(ErrorCode::InvalidInput, "missing tailscale target"));
     };
     let ep_key = format_ssh_dest(target);
     let mut skip_direct = false;
     match load_endpoint_state(&ep_key) {
+        _ if serve == Serve::Deploy => {}
         EndpointState::Reachable(ep) => {
             if let Ok(conn) = connect_tailscale_endpoint(dial, &ep) {
                 return Ok(conn);
@@ -223,7 +239,8 @@ fn connect_tailscale(dial: &Dial, remote: &RemotePath, script: &str) -> Result<A
         EndpointState::Missing => {}
     }
     let ts_ip = if skip_direct { None } else { resolve_tailscale_ip(&dial.attempt, &target.host) };
-    if let Some(ref ip) = ts_ip
+    if serve != Serve::Deploy
+        && let Some(ref ip) = ts_ip
         && let Ok(ep) = bootstrap_tailscale_daemon(&dial.attempt, target, ip)
     {
         if let Ok(conn) = connect_tailscale_endpoint(dial, &ep) {
@@ -252,9 +269,7 @@ fn connect_tailscale_endpoint(dial: &Dial, endpoint: &Endpoint) -> Result<Arc<Re
 
 fn bootstrap_tailscale_daemon(attempt: &Attempt, target: &Hop, ts_ip: &str) -> Result<Endpoint, RpcError> {
     let bootstrap = format!(
-        "BIN=\"\"; \
-         if command -v romacs-remote >/dev/null 2>&1; then BIN=\"$(command -v romacs-remote)\"; \
-         elif [ -x \"$HOME/.cache/romacs/bin/romacs-remote\" ]; then BIN=\"$HOME/.cache/romacs/bin/romacs-remote\"; fi; \
+        "{FIND_AGENT}\
          [ -n \"$BIN\" ] || exit 42; \
          exec \"$BIN\" serve-tailscale --daemon --bind {ts_ip} --port 0"
     );
@@ -391,6 +406,48 @@ fn control_path_arg() -> Result<String, RpcError> {
 
 fn ssh_config_has_host(host: &str) -> bool {
     super::tailscale::discover_ssh_config_hosts().iter().any(|h| h == host)
+}
+
+/// The file system of a host whose path has a `romacs-remote` that only says
+/// WORDS, and how to connect to it as SSH would.
+#[cfg(test)]
+fn old_host(words: &str) -> (tempfile::TempDir, impl Fn(Serve, &str) -> Result<Arc<RemoteConn>, RpcError>) {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bin = home.path().join("romacs-remote");
+    std::fs::write(&bin, format!("#!/bin/sh\n{words}\n")).expect("agent");
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("mode");
+    let dir = home.path().to_path_buf();
+    (home, move |serve, path: &str| {
+        let sink: EventSink = Arc::new(|_| {});
+        let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::default() };
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", &format!("sh -c {}", bootstrap_script(serve))]);
+        shell.env("HOME", &dir).env("PATH", format!("{}:{path}", dir.display()));
+        connect_stdio_child(&dial, "test".into(), shell)
+    })
+}
+
+/// A host whose agent speaks another version says how to replace it, and
+/// what is deployed there then goes before the old one.
+#[test]
+fn an_old_agent_can_be_replaced() {
+    let (_home, connect) = old_host(r"printf 'RMTR\001\000\000'; cat");
+    let path = std::env::var("PATH").expect("path");
+    let refused = connect(Serve::Stdio, &path).map(drop).expect_err("version 1");
+    assert!(refused.message.contains("romacs-remote-deploy"), "{refused:?}");
+
+    let conn = connect(Serve::Deploy, &path).expect("the Python agent");
+    super::ops::install(&conn, b"#!/bin/sh\necho deployed >&2\n".to_vec(), &mut || false).expect("install");
+    let deployed = connect(Serve::Stdio, &path).map(drop).expect_err("no agent");
+    assert!(deployed.message.ends_with("deployed"), "{deployed:?}");
+}
+
+#[test]
+fn deploying_says_that_it_needs_python() {
+    let (home, connect) = old_host("");
+    std::os::unix::fs::symlink("/bin/sh", home.path().join("sh")).expect("sh");
+    let refused = connect(Serve::Deploy, "").map(drop).expect_err("no python3");
+    assert!(refused.message.contains("needs python3"), "{refused:?}");
 }
 
 /// Connecting to a host that never answers ends at the limit and on a quit,

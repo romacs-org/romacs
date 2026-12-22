@@ -48,7 +48,7 @@ pub enum FrameError {
     Io(#[from] io::Error),
     #[error("protocol handshake magic not found within banner limit")]
     MissingHandshake,
-    #[error("the peer's romacs-remote speaks protocol version {0}, not {PROTOCOL_VERSION}: install the same release on both hosts")]
+    #[error("the peer's romacs-remote speaks protocol version {0}, not {PROTOCOL_VERSION}: M-x romacs-remote-deploy installs this release there")]
     UnsupportedVersion(u16),
     #[error("unknown wire codec {0}")]
     UnknownCodec(u8),
