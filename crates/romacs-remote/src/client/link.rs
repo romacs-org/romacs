@@ -3,6 +3,8 @@ use std::io::{self, Read};
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use romacs_remote_proto::msg::{ErrorCode, RpcError};
 
@@ -28,10 +30,15 @@ impl Link {
     }
 
     /// Wait for a local command that closed its output. Killed, it failed.
+    /// It is only looked at under the lock, which `close` needs to kill it.
     fn succeeded(&self) -> bool {
-        match self {
-            Self::Child(child) => lock(child).wait().is_ok_and(|status| status.success()),
-            Self::Socket(_) => false,
+        let Self::Child(child) = self else { return false };
+        loop {
+            let status = lock(child).try_wait();
+            match status {
+                Ok(None) => thread::sleep(Duration::from_millis(5)),
+                ended => return ended.is_ok_and(|status| status.is_some_and(|status| status.success())),
+            }
         }
     }
 
@@ -95,4 +102,15 @@ impl Attempt {
         stdout.read_to_end(&mut text).ok()?;
         link.succeeded().then_some(text)
     }
+}
+
+/// A command that closed its output and goes on still ends with its attempt.
+#[test]
+fn a_command_that_closed_its_output_can_be_ended() {
+    let attempt = Arc::new(Attempt::default());
+    let (trying, (done, ended)) = (Arc::clone(&attempt), crossbeam_channel::bounded(1));
+    thread::spawn(move || done.send(trying.output(Command::new("sh").args(["-c", "exec >&-; exec sleep 60"]))));
+    thread::sleep(Duration::from_millis(200));
+    thread::spawn(move || attempt.end());
+    assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(None));
 }
