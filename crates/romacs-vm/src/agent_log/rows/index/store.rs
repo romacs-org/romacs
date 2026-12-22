@@ -88,7 +88,7 @@ fn look(root: &Path, first: i64, known: Option<&Known>, stop: Stop<'_>) -> io::R
     let Some(known) = known else {
         let mut scan = scan::scan(root, &Known::new(), stop)?;
         let (feed, mut index) = (scan.feed.take(), Index::new(first));
-        index.absorb(scan, &HashSet::new());
+        for (id, read) in scan.read { index.place(id, read, first); }
         return Ok(Look::First(Box::new(index), feed));
     };
     scan::scan(root, known, stop).map(Look::Again)

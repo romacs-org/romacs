@@ -417,3 +417,15 @@ fn a_kept_index_says_what_a_new_one_does() {
         fresh.reads.clear();
     }
 }
+
+#[test]
+fn a_session_added_after_an_empty_sample_is_a_change() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let mut store = opened(root);
+    let place = store.index().unwrap().place_now();
+    store.feed = None;
+    manifest(root, "first", "claude", None, None);
+    ready_since(&mut store, root, Some(Instant::now()));
+    assert_eq!(store.index().unwrap().since(place), ["first"]);
+}
