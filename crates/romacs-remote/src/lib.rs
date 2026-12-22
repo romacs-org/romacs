@@ -12,7 +12,7 @@
 pub mod client;
 mod endpoint;
 pub mod server;
-mod sys;
+pub mod sys;
 
 /// MUTEX, locked, though a thread panicked while it held it.
 pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

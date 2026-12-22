@@ -27,9 +27,9 @@ pub(crate) fn pipe(nonblock: bool) -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 /// This process's umask. Where the system does not tell it, it is read
-/// once, by setting another and putting it back: a file that another
-/// thread makes in between is private rather than exposed.
-pub(crate) fn umask() -> u32 {
+/// once, by setting another and putting it back. The agent asks before it
+/// starts a thread, which could make a file in between.
+pub fn umask() -> u32 {
     static UMASK: OnceLock<u32> = OnceLock::new();
     told_umask().unwrap_or_else(|| {
         *UMASK.get_or_init(|| {
