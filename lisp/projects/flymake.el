@@ -573,7 +573,7 @@ verify FILTER, a function, and sort them by COMPARE (using KEY)."
 
 (defface flymake-warning
   '((((supports :underline (:style wave)))
-     :underline (:style wave :color "deep sky blue"))
+     :underline (:style wave :color "DarkOrange"))
     (t
      :inherit warning))
   "Face used for marking warning regions."
@@ -581,7 +581,7 @@ verify FILTER, a function, and sort them by COMPARE (using KEY)."
 
 (defface flymake-note
   '((((supports :underline (:style wave)))
-     :underline (:style wave :color "yellow green"))
+     :underline (:style wave :color "deep sky blue"))
     (t
      :inherit warning))
   "Face used for marking note regions."
