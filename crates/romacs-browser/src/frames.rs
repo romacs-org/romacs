@@ -161,7 +161,7 @@ impl Frames {
 
     fn hide_popup_at(&mut self, now: Instant, page: u64) -> Option<Outcome> {
         if self.is_software() {
-            return self.present_at(now, page, Change::Hidden);
+            return self.present(page, Change::Hidden);
         }
         if self.link.closed {
             return None;
@@ -185,14 +185,12 @@ impl Frames {
     /// now looks, waiting for its ack; `None` when nothing was sent: the
     /// change shows nothing yet (a popup over no view), or the helper is
     /// accelerated. A picture skipped is kept as changed.
-    pub fn present(&mut self, page: u64, change: Change<'_>) -> Option<Outcome> { self.present_at(Instant::now(), page, change) }
-
-    fn present_at(&mut self, now: Instant, page: u64, change: Change<'_>) -> Option<Outcome> {
+    pub fn present(&mut self, page: u64, change: Change<'_>) -> Option<Outcome> {
         let Mode::Software(pictures) = &mut self.mode else { return None };
         if !pictures.apply(page, change) {
             return None;
         }
-        let result = if self.link.closed { Ok(Outcome::Dropped) } else { self.send_picture(now, page) };
+        let result = if self.link.closed { Ok(Outcome::Dropped) } else { self.send_picture(page) };
         Some(self.settle(result))
     }
 
@@ -205,13 +203,29 @@ impl Frames {
         }
     }
 
+    /// The paint the display has and did not ack, by its page and sequence
+    /// number.
+    #[must_use]
+    pub fn unacked(&self) -> Option<(u64, u64)> { self.outstanding }
+
+    /// Whether the display still owes PAINT its ack, by what already came.
+    ///
+    /// # Errors
+    /// The socket ended instead: [`Outcome::Closed`], and it is closed.
+    pub fn overdue(&mut self, paint: (u64, u64)) -> Result<bool, Outcome> {
+        if self.link.closed || self.outstanding != Some(paint) {
+            return Ok(false);
+        }
+        self.ready().map(|ready| !ready).map_err(|reason| self.broke(reason))
+    }
+
     /// Send PAGE's composed picture as an SHM paint and wait for its ack.
-    fn send_picture(&mut self, now: Instant, page: u64) -> Result<Outcome, String> {
+    fn send_picture(&mut self, page: u64) -> Result<Outcome, String> {
         if !self.ready()? {
             return Ok(Outcome::Skipped);
         }
         let Mode::Software(pictures) = &mut self.mode else { return Ok(Outcome::Dropped) };
-        let (copying, seq) = (Instant::now(), self.link.number());
+        let seq = self.link.number();
         let (map, paint) = match pictures.prepare(page, seq) {
             Ok(Some(prepared)) => (prepared.map, prepared.paint),
             Ok(None) => return Ok(Outcome::Dropped),
@@ -219,7 +233,7 @@ impl Frames {
             Err(_) => return Ok(Outcome::Skipped),
         };
         // The bound starts once the pixels are in the region.
-        let deadline = now + copying.elapsed() + ACK_BOUND;
+        let deadline = Instant::now() + ACK_BOUND;
         if let Some((map, fd)) = map {
             if self.link.send(seq, SURFACE_CLASS, surface::REGION_MAP, &map.encode(), &[fd], deadline)? == Sent::Nothing {
                 return Ok(Outcome::Skipped);

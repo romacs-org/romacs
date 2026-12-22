@@ -43,6 +43,17 @@ wrap_task! {
     }
 }
 
+/// How long between looks at a paint the display has not acked: as long as
+/// it waits for its GPU to copy one, after which it may end the stream.
+const OVERDUE_MS: i64 = 1000;
+
+wrap_task! {
+    struct Overdue { page: u64, seq: u64 }
+    impl Task {
+        fn execute(&self) { overdue((self.page, self.seq)); }
+    }
+}
+
 /// DRM's ARGB8888 and ABGR8888, as CEF's BGRA and RGBA name them in memory
 /// order.
 #[cfg(target_os = "linux")]
@@ -129,9 +140,10 @@ pub fn hide_popup(page: u64) {
 fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
     let Some(outcome) = outcome else { return };
     if let Outcome::Closed(reason) = &outcome {
-        eprintln!("frames-closed: {reason}; later paints are dropped");
-        state::with(|helper| helper.hang_up());
-        return;
+        return closed(reason);
+    }
+    if outcome == Outcome::Late && let Some(paint) = state::with(|helper| helper.frames.as_ref()?.unacked()).flatten() {
+        post_overdue(paint);
     }
     let due = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
@@ -147,6 +159,24 @@ fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
         post_repaint(page, delay);
     }
 }
+
+/// The frame socket broke for REASON.
+fn closed(reason: &str) {
+    eprintln!("frames-closed: {reason}; later paints are dropped");
+    state::with(|helper| helper.hang_up());
+}
+
+/// Follow PAINT, which was late, to its ack or the socket's end: its page
+/// may be hidden or closed by then, and no other paint to see the end.
+fn overdue(paint: (u64, u64)) {
+    match state::with(|helper| helper.frames.as_mut().map(|frames| frames.overdue(paint))).flatten() {
+        Some(Ok(true)) => post_overdue(paint),
+        Some(Err(Outcome::Closed(reason))) => closed(&reason),
+        _ => {}
+    }
+}
+
+fn post_overdue((page, seq): (u64, u64)) { cef::post_delayed_task(ThreadId::UI, Some(&mut Overdue::new(page, seq)), OVERDUE_MS); }
 
 /// Make up for what PAGE's surface lacks: send its popup's hide if that is
 /// still pending, then have CEF paint again what is owed longest, unless

@@ -303,3 +303,19 @@ fn a_closed_pages_pending_hide_is_forgotten() {
     assert_eq!(frames.retry_hide(1), None);
     assert_eq!(unread(&theirs, &mut decoder), NOTHING);
 }
+
+#[test]
+fn an_overdue_paint_is_followed_to_its_ack_or_the_sockets_end() {
+    let (mut frames, theirs, mut decoder) = pair();
+    assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
+    let first = frames.unacked().expect("unacked");
+    assert_eq!(frames.overdue(first), Ok(true));
+    ack(&theirs, 1, next_paint(&theirs, &mut decoder).seq);
+    assert_eq!(frames.overdue(first), Ok(false));
+    assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
+    let second = frames.unacked().expect("unacked");
+    assert_eq!(frames.overdue(first), Ok(false), "another paint is its own to follow");
+    drop(theirs);
+    assert!(matches!(frames.overdue(second), Err(Outcome::Closed(_))));
+    assert_eq!(frames.overdue(second), Ok(false), "said once");
+}

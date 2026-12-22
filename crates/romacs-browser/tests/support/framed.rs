@@ -85,6 +85,17 @@ impl Display {
         withheld.take().into_iter().flatten().for_each(|paint| ack(&self.stream, paint));
     }
 
+    /// Wait, within the bound, for a paint while acks are withheld.
+    fn owes_an_ack(&self) {
+        let deadline = Instant::now() + BOUND;
+        while self.withheld.lock().expect("withheld").as_ref().is_none_or(Vec::is_empty) {
+            assert!(Instant::now() < deadline, "no paint within {BOUND:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // It is counted right after it is withheld.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
     fn count(&self) -> usize { self.paints.lock().expect("paints").len() }
 
     /// The paints that came over the next SPAN.
@@ -231,7 +242,7 @@ fn a_page_answers_while_its_display_acks_nothing_and_paints_once_it_does() {
     session.wait_for_load(1, 1);
     display.after(0);
     display.withhold();
-    display.after(display.count());
+    display.owes_an_ack();
     let (start, before) = (Instant::now(), display.count());
     for request in 0..20 {
         assert_eq!(session.evaluate(100 + request, "6 * 7"), Some(serde_json::json!(42)));
@@ -275,16 +286,31 @@ fn a_still_page_paints_again_what_was_late_or_skipped() {
     shut(child, session);
 }
 
-/// A frame socket that broke ends the helper by way of its session, which
-/// reads the control socket's end and asks for it.
 #[test]
-fn a_broken_frame_socket_hangs_up_and_still_honours_shutdown() {
+fn a_broken_frame_socket_hangs_up_and_still_honours_shutdown() { hangs_up("framed-broken", |_, _| {}); }
+
+/// Nothing paints once the page is hidden, but its last paint was late.
+#[test]
+fn a_frame_socket_that_breaks_behind_a_hidden_page_hangs_up() {
+    hangs_up("framed-broken-hidden", |session, display| {
+        display.withhold();
+        display.owes_an_ack();
+        session.send(&Request::Hidden { page: 1, hidden: true });
+        std::thread::sleep(Duration::from_secs(1));
+    });
+}
+
+/// A frame socket that breaks after BEFORE, which has the session and the
+/// display of an animated page, ends the helper by way of its session, which
+/// reads the control socket's end and asks for it.
+fn hangs_up(what: &str, before: impl FnOnce(&mut Session, &Display)) {
     let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
-    let dir = scratch("framed-broken");
+    let dir = scratch(what);
     let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, None);
     open(&mut session, animation(&dir), true);
     session.wait_for_load(1, 1);
     display.after(0);
+    before(&mut session, &display);
     display.stream.shutdown(std::net::Shutdown::Both).expect("the display ends");
     let deadline = Instant::now() + BOUND;
     while let Some(record) = session.record(deadline) {
