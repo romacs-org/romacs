@@ -85,6 +85,8 @@ def check_close_prompts(ui, work, report):
         ui.wait_visible(DISCARD)
         if index < 2:    # past a message's time: `y' still means discard
             time.sleep(3)
+            ui.close_window()    # asked again, not answered
+            ui.wait_visible(DISCARD)
             assert ui.shows(DISCARD), f"CLOSE_QUESTION_STAYS: {name}"
         # The question ends the prompt, so no answer can go into it.
         assert not (prompt and ui.shows(PROMPTS[prompt])), f"CLOSE_ENDS_PROMPT: {name}"
