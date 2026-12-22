@@ -45,7 +45,7 @@ impl Commands {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_world::{editor};
+    use crate::test_world::editor;
     use super::*;
 
     /// A host keyboard holding KEYS, then nothing.
@@ -399,10 +399,8 @@ mod tests {
             ("lambda.txt", b"caf\xe9\n", false, "λ"),
             ("bom.txt", b"\xef\xbb\xbfcaf\xc3\xa9\n", true, "X"),
         ];
-        let mut vm = Vm::new();
+        let mut vm = editor((1600, 1000, 20, 10), "coding");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
         let state = "(with-current-buffer (window-buffer (selected-window)) (list (buffer-string) last-coding-system-used buffer-file-coding-system))";
         for (name, bytes, at_start, text) in files {
             std::fs::write(ours.join(name), bytes).unwrap();
@@ -412,7 +410,7 @@ mod tests {
             let expected = gnu_value(&gnu, &home, &format!(
                 "(with-current-buffer (find-file-noselect {}) (let ((visited (list (buffer-string) last-coding-system-used buffer-file-coding-system))) (goto-char (point-min)) {motion} (insert {text:?}) (save-buffer) (list visited (cdr (list (buffer-string) last-coding-system-used buffer-file-coding-system)))))",
                 path(&gnu)));
-            vm.eval_source(&format!("(romacs-gui-visit-file {} {name:?})", path(&ours))).unwrap();
+            vm.eval_source(&format!("(find-file {})", path(&ours))).unwrap();
             let visited = vm.eval_source(&format!("(prin1-to-string {state})")).unwrap().display().unwrap();
             for out in type_and_save(&mut vm, at_start, text) {
                 assert!(!out.bell && out.signal.is_none(), "{name}: {out:?}");
