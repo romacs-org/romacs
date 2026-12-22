@@ -39,33 +39,28 @@
     ;; Nothing recorded to tell a reuse: alive is live.
     (should (eq (romacs-checkpoint--owner-status '(:pid 10) 11 "B" "h" '(:alive t :proc-start "1")) 'live))))
 
-(ert-deftest romacs-checkpoint-tests-file-recovery-action ()
-  (let ((record '(:modtime (26000 100) :hash "H" :disk-meta (:size 5 :inode 7)))
-        (same '(:exists t :modtime (26000 100) :size 5 :inode 7)))
-    (should (eq (romacs-checkpoint--file-recovery-action t same record) 'beside))
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists nil) record) 'restore-file))
-    (should (eq (romacs-checkpoint--file-recovery-action nil same record) 'restore-file))
-    ;; The same time, but another size or file: its text decides.
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :modtime (26000 100) :size 6 :inode 7 :hash "X")
-                                                        record)
-                'conflict-beside))
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :modtime (26000 100) :size 5 :inode 8 :hash "H")
-                                                        record)
-                'already-saved))
-    ;; No baseline recorded: never taken as unchanged.
-    (should (eq (romacs-checkpoint--file-recovery-action nil (append same '(:hash "X")) '(:modtime (26000 100) :hash "H"))
-                'conflict-beside))
+(ert-deftest romacs-checkpoint-tests-a-files-text-comes-back-by-what-is-on-disk ()
+  (let ((time '(26000 100)) (meta '(:size 5 :inode 7)) (hash nil) (hashed 0) attributes)
+    (cl-letf (((symbol-function 'romacs-checkpoint--visited-attributes) (lambda (_) attributes))
+              ((symbol-function 'romacs-checkpoint--file-hash) (lambda (&rest _) (cl-incf hashed) hash)))
+      (cl-flet ((action (file-time size inode file-hash &rest record)
+                  (setq attributes (and file-time (list nil 1 0 0 nil file-time nil size nil nil inode 1)) hash file-hash)
+                  (romacs-checkpoint--file-action "/nowhere/notes" (append record '(:file "/nowhere/notes" :hash "H")))))
+        (should (eq (action nil 5 7 "X" :modtime time :disk-meta meta) 'restore-file))
+        (should (eq (action time 5 7 "X" :modtime time :disk-meta meta) 'restore-file))
+        (should (= hashed 0))
+        ;; The same time, but another size or file: its text decides.
+        (should (eq (action time 6 7 "X" :modtime time :disk-meta meta) 'conflict-beside))
+        (should (eq (action time 5 8 "H" :modtime time :disk-meta meta) 'already-saved))
+        (should (eq (action '(26000 200) 5 7 "H" :modtime time :disk-meta meta) 'already-saved))
+        (should (eq (action '(26000 200) 5 7 nil :modtime time :disk-meta meta) 'conflict-beside))
+        ;; No baseline recorded: never taken as unchanged.
+        (should (eq (action time 5 7 "X" :modtime time) 'conflict-beside))
+        ;; No file when checkpointed, one now.
+        (dolist (none '(0 -1 (0 . 0) (-1 65535) nil))
+          (should (eq (action 0 5 7 "X" :modtime none :disk-meta meta) 'conflict-beside)))))
     ;; A remote file is never asked.
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:remote t) record) 'conflict-beside))
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :modtime (26000 200) :hash "H") record)
-                'already-saved))
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :modtime (26000 200) :hash "X") record)
-                'conflict-beside))
-    ;; No file when checkpointed, one now: its text decides.
-    (dolist (none '(0 -1 (0 . 0) (-1 65535) nil))
-      (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :modtime 0 :hash "X")
-                                                          (list :modtime none :hash "H"))
-                  'conflict-beside)))))
+    (should (eq (romacs-checkpoint--file-action "/ssh:nowhere:/notes" '(:hash "H")) 'conflict-beside))))
 
 (ert-deftest romacs-checkpoint-tests-small-helpers ()
   (should (equal (romacs-checkpoint--bounded-undo '(1 2 3 4) 2) '((1 2) . t)))
@@ -805,7 +800,7 @@ kept: (CLAIM . IMAGE)."
       (should (= (length (romacs-checkpoint-stale)) 2))
       (let ((results (romacs-checkpoint-recover)))
         (should (equal (mapcar (lambda (r) (plist-get (car (plist-get r :records)) :action)) results)
-                       '(restore-text superseded))))
+                       '(restore-text here))))
       (should (equal (with-current-buffer "rct-notes" (buffer-string)) "first, then more"))
       (should-not (get-buffer "rct-notes (recovered)"))
       (should-not (romacs-checkpoint-stale)))))
@@ -886,7 +881,7 @@ kept: (CLAIM . IMAGE)."
           (with-file-modes #o600 (write-region "image" nil image))
           (warm-restart--publish-pending image "probe")
           (should (romacs-checkpoint-restart-under-way-p))
-          (warm-restart--claim (romacs-checkpoint--image image))
+          (romacs-checkpoint--claim (romacs-checkpoint--image image))
           (should-not (romacs-checkpoint-restart-under-way-p)))))))
 
 ;;;; What never reaches the disk
@@ -1163,7 +1158,7 @@ kept: (CLAIM . IMAGE)."
       (cl-letf (((symbol-function 'romacs-checkpoint-now) #'ignore))
         (let ((result (car (romacs-checkpoint-recover))))
           (should-not (plist-get result :ok))
-          (should (string-search "did not cover" (plist-get result :error)))))
+          (should (string-search "does not hold its unsaved text" (plist-get result :error)))))
       (should (= (length (rct--directory-files)) 1))
       (should (string-prefix-p "claiming-" (car (rct--directory-files))))
       (rct--forget (get-buffer "rct-notes"))

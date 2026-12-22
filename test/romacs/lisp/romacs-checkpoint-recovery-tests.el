@@ -8,21 +8,6 @@
 (require 'romacs-checkpoint)
 (require 'warm-restart-buffer)
 
-(ert-deftest romacs-checkpoint-recovery-requests-a-hash-only-when-needed ()
-  (let ((record '(:modtime (26000 100) :disk-meta (:size 5 :inode 7) :hash "draft"))
-        (same '(:exists t :modtime (26000 100) :size 5 :inode 7))
-        (replaced '(:exists t :modtime (26000 100) :size 5 :inode 8)))
-    (should (eq (romacs-checkpoint--file-recovery-action t replaced record) 'beside))
-    (should (eq (romacs-checkpoint--file-recovery-action nil same record) 'restore-file))
-    (should (eq (romacs-checkpoint--file-recovery-action nil replaced record) 'check-hash))
-    (should (eq (romacs-checkpoint--file-recovery-action nil same '(:hash "draft")) 'check-hash))
-    (should (eq (romacs-checkpoint--file-recovery-action nil replaced '(:name "notes"))
-                'conflict-beside))
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :hash nil) record)
-                'conflict-beside))
-    (should (eq (romacs-checkpoint--file-recovery-action nil '(:exists t :hash nil) nil)
-                'conflict-beside))))
-
 (ert-deftest romacs-checkpoint-recovery-skips-content-read-for-edited-visitor ()
   (ert-with-temp-file file :suffix ".txt" :text "original"
     (let ((visitor (find-file-noselect file))

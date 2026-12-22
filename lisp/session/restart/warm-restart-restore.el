@@ -19,7 +19,6 @@
 (require 'warm-restart-windows)
 (require 'romacs-checkpoint)
 
-(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))
 
 (declare-function romacs-keeper-attached-p "romacs-keeper")
@@ -172,48 +171,19 @@ over."
       (when (> line 1) (goto-char line)))
     warm-restart--problems))
 
-;;;; Claiming the image
-
-(defun warm-restart--own-image-p (file)
-  "Non-nil when FILE is in one of Romacs's two image directories, an older
-build's among them.  One kept anywhere else, as a supervisor's rollback
-copy, is never renamed or deleted."
-  (member (file-name-directory (expand-file-name file))
-          (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
-
-(defun warm-restart--claim (image)
-  "Claim IMAGE for this process (`romacs-checkpoint--claim'); the file to
-restore.  One kept elsewhere, or that cannot be claimed, stays where it
-is, its pending record too."
-  (let ((source (romacs-checkpoint--image-source image)))
-    (when (warm-restart--own-image-p source) (romacs-checkpoint--claim image))
-    (or (romacs-checkpoint--image-file image) source)))
+;;;; Letting go of the image
 
 (defun warm-restart--settle (image state)
-  "Delete IMAGE, which STATE restored whole, once this session's own
-checkpoint holds its unsaved text (`romacs-checkpoint--hold'); a problem
-saying why it stays, else nil."
-  (condition-case err
-      (let ((unsaved (cl-loop for record in (plist-get state :records)
-                              for buffer = (gethash (plist-get record :id) (plist-get state :buffers))
-                              when (and (romacs-checkpoint--unsaved-record-p record) (buffer-live-p buffer)
-                                        (with-current-buffer buffer
-                                          (or (warm-restart-unsaved-p) (warm-restart--unsaved-data))))
-                              collect buffer)))
-        (unless (romacs-checkpoint--hold unsaved)
-          (error "This session's checkpoint does not hold its unsaved text"))
-        (let ((file (romacs-checkpoint--image-file image)))
-          (when (and (warm-restart--own-image-p file) (not (romacs-checkpoint--remove file)))
-            (error "The disk has not removed the image yet")))
-        nil)
-    ;; Cut short once the image was gone, it had settled.
-    ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))
-                    (list :image file :text t :reason (error-message-string err))))))
+  "Let go of IMAGE, which STATE restored whole (`romacs-checkpoint--let-go');
+a problem saying why it stays, else nil."
+  (when-let* ((why (romacs-checkpoint--let-go image (plist-get state :records) (plist-get state :buffers))))
+    (list :image (romacs-checkpoint--image-file image) :text t :reason why)))
 
 ;;;; Startup restore
 
-(defun warm-restart--restore-later (file)
-  "Restore image FILE from the command loop, a record a turn: a session's
+(defun warm-restart--restore-later (file &optional found)
+  "Restore image FILE, only FOUND when that is non-nil
+\(`warm-restart--found'), from the command loop, a record a turn: a session's
 socket and window come first, and no large buffer holds them back or
 freezes the session.  The buffers its windows show come first, then its
 windows are laid out, then the rest come back while no key waits, their
@@ -222,7 +192,8 @@ is the `restore' stage of `romacs-startup-progress'."
   (let ((start (float-time)) (image (romacs-checkpoint--image file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image)))
+        (pcase-let* ((`(,form . ,blobs) (warm-restart--read (or (romacs-checkpoint--claim image) file)))
+                     (form (if found (warm-restart--found form) form))
                      (records (warm-restart--prepare form)))
           (romacs-startup-progress 'restore (format "Restoring buffers 0/%d" (length records))
                                    (list :status 'running :done 0 :of (length records) :seconds 0))

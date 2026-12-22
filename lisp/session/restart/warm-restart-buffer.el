@@ -145,8 +145,8 @@ An older image has it among the locals, but for a file's."
       (unless (buffer-live-p buffer) (error "Buffer killed while restoring its modes")))))
 
 (declare-function romacs-checkpoint--local-p "romacs-checkpoint-write" (file))
-(declare-function romacs-checkpoint--disk-state "romacs-checkpoint" (file))
-(declare-function romacs-checkpoint--unchanged-p "romacs-checkpoint" (disk-state record))
+(declare-function romacs-checkpoint--visited-attributes "romacs-checkpoint-write" (file))
+(declare-function romacs-checkpoint--unchanged-p "romacs-checkpoint" (attributes record))
 
 (defun warm-restart--replaced-p (record)
   "Non-nil when RECORD's local file is not the one its buffer read, though
@@ -157,8 +157,8 @@ disk for the one read.  An older image's record does not say."
   (when-let* ((file (plist-get record :file))
               ((plist-member record :disk-meta))
               ((romacs-checkpoint--local-p file)))
-    (let ((state (romacs-checkpoint--disk-state file)))
-      (not (and state (romacs-checkpoint--unchanged-p state record))))))
+    (let ((attributes (romacs-checkpoint--visited-attributes file)))
+      (not (and attributes (romacs-checkpoint--unchanged-p attributes record))))))
 
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer.

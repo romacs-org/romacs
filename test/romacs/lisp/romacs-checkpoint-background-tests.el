@@ -233,7 +233,10 @@ its checkpoint directory its own."
     (rcb--type "second")
     (rcb--on-a-dead-disk
       (romacs-checkpoint--on-idle)
-      (let ((romacs-checkpoint--exit-confirmed t)) (should (equal (rcb--logged (romacs-checkpoint--at-exit)) ""))))
+      (let* ((romacs-checkpoint--exit-confirmed t) (file (plist-get romacs-checkpoint--written :file)))
+        (should (string-search file (rcb--logged (romacs-checkpoint--at-exit))))
+        ;; Still this session's, while it lives.
+        (should (equal (plist-get romacs-checkpoint--written :file) file))))
     ;; The one on its way neither outlives the removal nor is followed.
     (should-not romacs-checkpoint--writing)
     (sleep-for 0.3)
@@ -271,12 +274,14 @@ its checkpoint directory its own."
 
 (ert-deftest romacs-checkpoint-background-one-that-may-not-last-is-kept-and-not-relied-on ()
   (rcb--with
-    (let ((settle (symbol-function 'romacs--session-image-settle)) (said nil)
-          (claim (expand-file-name "claim.image" root)))
-      (write-region "claimed" nil claim nil 'silent)
+    (let* ((settle (symbol-function 'romacs--session-image-settle)) (said nil)
+           (claim (expand-file-name "claim.image" romacs-checkpoint-directory))
+           (buffers (make-hash-table :test #'equal))
+           (let-go (lambda () (romacs-checkpoint--let-go (romacs-checkpoint--image claim)
+                                                         '((:id "draft" :name "rcb-draft" :strategy text :modified t)) buffers))))
+      (puthash "draft" rcb-draft buffers)
       (cl-letf (((symbol-function 'romacs--session-image-settle)
-                 (lambda (&rest args) (when-let* ((landed (apply settle args))) (cons (car landed) "Input/output error"))))
-                ((symbol-function 'romacs-checkpoint--recovered-buffers) (lambda (_) (list rcb-draft))))
+                 (lambda (&rest args) (when-let* ((landed (apply settle args))) (cons (car landed) "Input/output error")))))
         (rcb--saying said
           (should (eq (plist-get (romacs-checkpoint-now) :status) 'written))
           (should (equal (rcb--saved) "first"))
@@ -284,14 +289,14 @@ its checkpoint directory its own."
           (should (string-match-p "may not outlive a power cut: Input/output error" (car said)))
           ;; Nor is it written again at each idle time.
           (should (eq (plist-get (romacs-checkpoint-now t) :status) 'skipped))
-          (should-not (plist-get (romacs-checkpoint--settle (list :ok t :file claim)) :ok))
+          (write-region "claimed" nil claim nil 'silent)
+          (should (funcall let-go))
           (should (file-exists-p claim))))
-      (cl-letf (((symbol-function 'romacs-checkpoint--recovered-buffers) (lambda (_) (list rcb-draft))))
-        ;; Nor is one the disk has not removed yet called deleted.
-        (rcb--on-a-slow-disk
-          (cl-letf (((symbol-function 'romacs-checkpoint--remove) #'ignore))
-            (should-not (plist-get (romacs-checkpoint--settle (list :ok t :file claim)) :ok))))
-        (should (plist-get (romacs-checkpoint--settle (list :ok t :file claim)) :ok)))
+      ;; Nor is one the disk has not removed yet called deleted.
+      (rcb--on-a-slow-disk
+        (cl-letf (((symbol-function 'romacs-checkpoint--remove) #'ignore))
+          (should (string-search "not removed" (funcall let-go)))))
+      (should-not (funcall let-go))
       (should-not (file-exists-p claim))
       (should (equal (rcb--saved) "first")))))
 

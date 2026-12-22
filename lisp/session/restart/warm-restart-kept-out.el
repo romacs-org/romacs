@@ -11,8 +11,9 @@
 ;; `auto-encryption-mode' on or since turned off), an Org entry org-crypt
 ;; decrypted, and a file in a memory-only directory (romacs-ram-files.el).
 ;; Asking costs no file name handler a call: a remote file is never a
-;; memory-only one.  A secret in other text is starred
-;; (`warm-restart-redacted').  ledger/divergences VM2-SESSION-IMAGE.
+;; memory-only one.  Nor a form (`warm-restart-kept-out-form-p').  A secret
+;; in other text is starred (`warm-restart-redacted').
+;; ledger/divergences VM2-SESSION-IMAGE.
 
 ;;; Code:
 
@@ -40,14 +41,21 @@ it decrypted is in it."
   (or (bound-and-true-p org-crypt--decrypted)
       (save-restriction (widen) (text-property-not-all (point-min) (point-max) 'org-crypt-key nil))))
 
+(defun warm-restart-kept-out-form-p ()
+  "Non-nil when the current buffer holds widgets: its text is generated,
+and what makes it work can't be carried.  A field may hold a password,
+shown as stars its text does not have, whether it visits a file or not."
+  (memq 'widget-before-change before-change-functions))
+
 (defun warm-restart-kept-out-reason ()
   "Why the current buffer's text and undo never go into a session image or
 a checkpoint, or nil: its `warm-restart-left-out', decrypted text (EPA or
-org-crypt), or a memory-only file (`romacs-ram-files-p')."
+org-crypt), a form, or a memory-only file (`romacs-ram-files-p')."
   (cond (warm-restart-left-out
          (if (stringp warm-restart-left-out) warm-restart-left-out "left out of session images"))
         ((warm-restart-kept-out--encrypted-p) "an encrypted file's text, kept out of session images")
         ((warm-restart-kept-out--org-crypt-p) "decrypted org-crypt text, kept out of session images")
+        ((warm-restart-kept-out-form-p) "form; its package reopens it")
         ((or (and buffer-file-name (romacs-ram-files-p buffer-file-name))
              (and buffer-file-truename (romacs-ram-files-p buffer-file-truename)))
          "a memory-only file, kept off the disk")))

@@ -163,9 +163,22 @@ one over the transcript."
   (string-match-p " (transcript)\\(<[0-9]+>\\)?\\'" name))
 
 (defun warm-restart--unplanned-p (form)
-  "Whether no session handed over the image of FORM: its own ended by
-itself, and wrote it while idle or as it was ended."
-  (when-let* ((meta (plist-get form :checkpoint))) (not (plist-get meta :handover))))
+  "Whether no session handed over the image of FORM to this one: it was
+written while idle or as its session was ended, or it was only found
+\(`warm-restart--found')."
+  (and (plist-member form :left-parts) t))
+
+(defun warm-restart--found (form)
+  "FORM, an image nobody told this session to go on from, without what only
+a restart hands over: its parts are left ones, and its kill ring and
+registers go.  What wrote it cannot tell: a restart may never have come
+to its successor."
+  (if (warm-restart--unplanned-p form)
+      form
+    (cl-loop for (key value) on form by #'cddr
+             unless (memq key '(:kill-ring :yank-index :registers))
+             append (list (if (eq key :parts) :left-parts key) value) into left
+             finally return (if (plist-member left :left-parts) left (append left '(:left-parts nil))))))
 
 ;;;; What of a buffer is data
 

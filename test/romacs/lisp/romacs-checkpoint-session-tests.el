@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'romacs-checkpoint-test-support)
 
+(declare-function widget-before-change "wid-edit" (from to))
 (defvar romacs-server-name)
 
 (defmacro rcs--start (&rest body)
@@ -145,7 +146,6 @@
       ;; A restart hands them over; one that failed takes them back.
       (let ((bytes (rct--bytes (warm-restart-write))))
         (dolist (text '("COPIEDPASSWORD" "REGISTERED")) (should (string-search text bytes))))
-      (romacs-checkpoint--take-back)
       (romacs-checkpoint-now)
       (should-not (string-search "COPIEDPASSWORD" (rct--bytes (rct--own)))))))
 
@@ -212,14 +212,197 @@
       (set-file-times older (time-subtract nil 60))
       (rcs--forget "rct-notes")
       ;; The other session has the newer one already.
-      (should (romacs-checkpoint--claim (romacs-checkpoint--image newer)))
-      (let ((result (car (romacs-checkpoint-recover (list older)))))
-        (should (plist-get result :ok))
+      (setq newer (romacs-checkpoint--claim (romacs-checkpoint--image newer)))
+      (let ((result (cl-letf* ((status (symbol-function 'romacs-checkpoint--file-status))
+                               ((symbol-function 'romacs-checkpoint--file-status)
+                                (lambda (file) (if (equal file newer) 'live (funcall status file)))))
+                      (car (romacs-checkpoint-recover (list older))))))
         (should-not (get-buffer "rct-notes"))
-        (should-not (file-exists-p older)))
-      ;; Text the newer one does not hold is never let go for it.
-      (rct--text "rct-notes" "a note, then more")
-      (should (= (length (rct--claims)) 1)))))
+        ;; It is no reason to let go of this one: that session's image may
+        ;; not last.
+        (should-not (plist-get result :ok))
+        (should (file-exists-p (plist-get result :file)))))))
+
+;; Read whole or not at all, and only a live session has a text there.
+(ert-deftest romacs-checkpoint-session-a-newer-image-that-says-nothing ()
+  (pcase-dolist (`(,cut . ,owner) '((t . live) (t . dead) (nil . dead)))
+    (rct--with
+      (let ((warm-restart-directory rct-root) older newer)
+        (rct--text "rct-notes" "a note")
+        (setq newer (rct--crash) older (concat (file-name-directory newer) (format "claiming-%d-1-s.image" rct--dead-pid)))
+        (copy-file newer older)
+        (set-file-times older (time-subtract nil 60))
+        (let ((bytes (rct--bytes newer)) (coding-system-for-write 'no-conversion))
+          (when cut (write-region (substring bytes 0 -1) nil newer nil 'silent)))
+        (rcs--forget "rct-notes")
+        (cl-letf* ((status (symbol-function 'romacs-checkpoint--file-status))
+                   ((symbol-function 'romacs-checkpoint--file-status)
+                    (lambda (file) (if (equal file newer) owner (funcall status file)))))
+          (should (plist-get (car (romacs-checkpoint-recover (list older))) :ok)))
+        (should (equal (rcs--string "rct-notes") "a note"))
+        (should (file-exists-p newer))))))
+
+;; Text here in a buffer is no reason to let go of an image either.
+(ert-deftest romacs-checkpoint-session-a-text-that-is-here-is-held-before-its-image-goes ()
+  (rct--with
+    (let ((warm-restart-directory rct-root))
+      (rct--text "rct-notes" "a note")
+      (rct--crash)
+      (cl-letf (((symbol-function 'romacs-checkpoint--write-image) #'ignore))
+        (should-not (plist-get (car (romacs-checkpoint-recover)) :ok)))
+      (should (= (length (rct--claims)) 1))
+      (should (equal (rcs--holding "a note") '("rct-notes"))))))
+
+;; Marked read-only by its user, a draft is no view.
+(ert-deftest romacs-checkpoint-session-a-read-only-draft-is-unsaved ()
+  (rct--with
+    (let ((warm-restart-directory rct-root) (desktop-buffer-mode-handlers nil))
+      (with-current-buffer (rct--text "rct-notes" "a draft") (setq buffer-read-only t))
+      (with-current-buffer (rct--view "rct-page" nil)
+        (setq-local desktop-save-buffer nil)
+        (let ((inhibit-read-only t)) (insert "a page")))
+      (let ((plan (let ((warm-restart-fresh 'unsaved)) (warm-restart--fresh-plan (warm-restart-plan)))))
+        (should (member "rct-notes" (mapcar (lambda (e) (plist-get e :name)) (plist-get plan :buffers))))
+        (should-not (member "rct-page" (mapcar (lambda (e) (plist-get e :name)) (plist-get plan :buffers)))))
+      (rct--crash)
+      (rcs--forget "rct-notes" "rct-page")
+      (rcs--start (setq romacs-checkpoint--start-with 'clean))
+      (should (equal (rcs--string "rct-notes") "a draft"))
+      (should (member "rct-notes" (rct--names (rct--own)))))))
+
+(defun rcs--holds-as-recorded-p (file)
+  "Whether each text in image FILE is the one its record tells of."
+  (pcase-let ((`(,form . ,blobs) (warm-restart--read file)))
+    (cl-loop for record in (plist-get form :buffers) for blob = (plist-get record :blob)
+             always (or (null blob)
+                        (with-temp-buffer
+                          (when (plist-get record :unibyte) (set-buffer-multibyte nil))
+                          (insert (aref blobs blob))
+                          (equal (buffer-hash) (plist-get record :hash)))))))
+
+;; Packages run while an image is made, and may change a buffer in it.
+(ert-deftest romacs-checkpoint-session-an-image-holds-the-text-its-records-tell-of ()
+  ;; By an idle image and a restart's, whichever buffer is captured first.
+  (pcase-dolist (`(,write . ,last) (list (cons (lambda () (plist-get (romacs-checkpoint-now) :file)) "rct-notes")
+                                         (cons (lambda () (plist-get (romacs-checkpoint-now) :file)) "rct-typed")
+                                         (cons #'warm-restart-write "rct-notes") (cons #'warm-restart-write "rct-typed")))
+    (rct--with
+      (let* ((warm-restart-directory rct-root) (notes (rct--text "rct-notes" "a note, ")) (view (rct--view "rct-typed" "typed"))
+             (desktop-buffer-mode-handlers (cons (cons 'rct-view-mode #'ignore) desktop-buffer-mode-handlers))
+             (add (lambda (text) (with-current-buffer notes (goto-char (point-max)) (insert text))))
+             (part (lambda () (funcall add (propertize "PARTSECRET" 'romacs-secret t)) nil))
+             (warm-restart-image-part-functions (list part)))
+        (with-current-buffer view
+          (setq-local desktop-save-buffer
+                      (lambda (_)
+                        (with-current-buffer notes
+                          (with-silent-modifications (put-text-property 1 2 'romacs-secret t)))
+                        (list :page 1))))
+        (bury-buffer last)
+        (let ((file (funcall write)))
+          (should (rcs--holds-as-recorded-p file))
+          (should-not (string-search "PARTSECRET" (rct--bytes file)))
+          (should-not (string-search "a note" (rct--bytes file)))
+          (should (string-search "* note" (rct--bytes file))))))))
+
+;; A restart's plan is made before a question is answered.
+(ert-deftest romacs-checkpoint-session-what-is-left-out-since-the-plan-stays-out ()
+  (rct--with
+    (let ((notes (rct--text "rct-notes" "a note")) (warm-restart-directory rct-root))
+      (let ((plan (warm-restart-plan)))
+        (with-current-buffer notes (setq warm-restart-left-out "decrypted since"))
+        (should-not (string-search "a note" (rct--bytes (warm-restart-write plan))))))))
+
+(ert-deftest romacs-checkpoint-session-a-text-that-never-stands-still-stops-the-image ()
+  (rct--with
+    (let ((notes (rct--text "rct-notes" "a note")) (image (plist-get (romacs-checkpoint-now) :file)) (bytes nil))
+      (setq bytes (rct--bytes image))
+      (with-current-buffer notes (insert ", more"))
+      (cl-letf* ((capture (symbol-function 'warm-restart--capture))
+                 ((symbol-function 'warm-restart--capture)
+                  (lambda (entry) (prog1 (funcall capture entry) (with-current-buffer notes (insert "!"))))))
+        (should-error (romacs-checkpoint-now)))
+      (should (equal (rct--bytes image) bytes)))))
+
+;; A restart whose successor never came: nobody told this session to go
+;; on from it, whatever it was written for.
+(ert-deftest romacs-checkpoint-session-an-abandoned-restart-is-a-crash ()
+  (rct--with
+    (let* ((warm-restart-directory rct-root) (kill-ring '("COPIED")) (register-alist '((?a . "REGISTERED"))) taken
+           (warm-restart-image-part-functions (list (lambda () (cons 'rcs--take-part '(:live "file"))))))
+      (cl-letf (((symbol-function 'rcs--take-part)
+                 (lambda (_ done) (push warm-restart-part-left taken) (funcall done)))
+                ((symbol-function 'romacs-checkpoint--file-status) (lambda (file) (and (equal file (rct--dead-image)) 'dead))))
+        (dolist (told '(nil t))
+          (rct--text "rct-notes" "a note")
+          (setq kill-ring '("COPIED") register-alist '((?a . "REGISTERED")))
+          (let ((image (warm-restart-write nil (rct--dead-image))))
+            (setq kill-ring nil register-alist nil warm-restart-last-report nil taken nil)
+            (rcs--forget "rct-notes")
+            (if told (progn (warm-restart-restore-image image t) (rcs--settle)) (rcs--start)))
+          (should (equal (list kill-ring register-alist taken) (if told '(("COPIED") ((?a . "REGISTERED")) (nil)) '(nil nil (t)))))
+          (should (equal (rcs--string "rct-notes") "a note"))
+          (rcs--forget "rct-notes"))))))
+
+;; Nobody restarted after all: it is this session's image as any other.
+(ert-deftest romacs-checkpoint-session-a-confirmed-end-deletes-a-restarts-image ()
+  (rct--with
+    (let ((warm-restart-directory rct-root) (romacs-checkpoint--exit-confirmed t))
+      (rct--text "rct-notes" "a note")
+      (let ((image (warm-restart-write)))
+        (should (equal (rct--own) image))
+        (romacs-checkpoint--at-exit)
+        (should-not (file-exists-p image))))))
+
+;; A field may show stars for what its text holds, in a file's buffer too.
+(ert-deftest romacs-checkpoint-session-a-form-over-a-file-is-kept-out ()
+  (rct--with
+    (let ((warm-restart-directory rct-root))
+      (with-current-buffer (find-file-noselect (rct--file "form.txt" "disk
+"))
+        (add-hook 'before-change-functions #'widget-before-change nil t)
+        (let ((inhibit-modification-hooks t)) (insert "FIELDPASSWORD"))
+        (make-indirect-buffer (current-buffer) "rct-form-view"))
+      (dolist (file (list (plist-get (romacs-checkpoint-now) :file) (warm-restart-write)))
+        (should-not (string-search "FIELDPASSWORD" (rct--bytes file)))))))
+
+(ert-deftest romacs-checkpoint-session-an-idle-image-has-no-undo-of-a-saved-file ()
+  (rct--with
+    (let ((warm-restart-directory rct-root))
+      (with-current-buffer (find-file-noselect (rct--file "saved.txt" "DELETEDTEXT and more
+"))
+        (buffer-enable-undo)
+        (delete-region 1 12)
+        (let ((inhibit-message t)) (save-buffer)))
+      (should-not (string-search "DELETEDTEXT" (rct--bytes (plist-get (romacs-checkpoint-now) :file))))
+      (should (string-search "DELETEDTEXT" (rct--bytes (warm-restart-write)))))))
+
+(ert-deftest romacs-checkpoint-session-a-saved-file-deleted-since-is-captured ()
+  (rct--with
+    (let ((file (rct--file "saved.txt" "ONLYCOPY
+")))
+      (find-file-noselect file)
+      (should-not (string-search "ONLYCOPY" (rct--bytes (plist-get (romacs-checkpoint-now) :file))))
+      (delete-file file)
+      (let ((noninteractive nil))
+        (should (memq (plist-get (romacs-checkpoint-now t) :status) '(writing written)))
+        (romacs-checkpoint--collect t))
+      (should (string-search "ONLYCOPY" (rct--bytes (rct--own)))))))
+
+(ert-deftest romacs-checkpoint-session-a-moved-point-reads-no-text ()
+  (rct--with
+    (let ((hashed nil) (notes (rct--text "rct-notes" "a note")))
+      (cl-letf* ((hash (symbol-function 'buffer-hash))
+                 ((symbol-function 'buffer-hash)
+                  (lambda (&optional buffer) (push (buffer-name buffer) hashed) (funcall hash buffer))))
+        (romacs-checkpoint-now)
+        (should (member "rct-notes" hashed))
+        (setq hashed nil)
+        (with-current-buffer notes (goto-char 2) (push-mark 3 t t) (put-text-property 1 2 'face 'bold))
+        (romacs-checkpoint-now)
+        (should-not hashed))
+      (let ((record (cl-find "rct-notes" (rct--records (rct--own)) :key (lambda (r) (plist-get r :name)) :test #'equal)))
+        (should (equal (list (plist-get record :point) (plist-get record :mark)) '(2 3)))))))
 
 (ert-deftest romacs-checkpoint-session-an-older-text-of-another-image-stays ()
   (rct--with
