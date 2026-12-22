@@ -132,10 +132,12 @@ Recent commits exclude commits already listed in Unpushed."
 (defun vc-status--insert-worktrees (spec now width)
   "Insert the Worktrees section using SPEC at NOW within WIDTH columns."
   (when-let* ((wt (vc-status-worktrees-summary))
-              (shown (plist-get wt :shown)))
-    (let* ((total (plist-get wt :total))
-           (agents (plist-get wt :agents))
-           (more (plist-get wt :more))
+              ((or (plist-get wt :shown) (plist-get wt :error))))
+    (let* ((shown (plist-get wt :shown))
+           (failure (plist-get wt :error))
+           (total (or (plist-get wt :total) 0))
+           (agents (or (plist-get wt :agents) 0))
+           (more (or (plist-get wt :more) 0))
            (extra (string-join
                    (delq nil
                          (list (when (> more 0)
@@ -146,9 +148,10 @@ Recent commits exclude commits already listed in Unpushed."
                    " "))
            (cols (vc-status-render-worktree-widths shown width)))
       (romacs-sections-insert
-       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length shown) extra)
-       :data (list :kind 'worktrees :total total :agents agents :more more)
+       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (and shown (length shown)) extra)
+       :data (list :kind 'worktrees :total total :agents agents :more more :error failure)
        :body (lambda ()
+               (when failure (insert (vc-status-render-worktrees-error failure width) "\n"))
                (dolist (row shown)
                  (romacs-sections-insert
                   (vc-status-render-worktree row now width cols)
@@ -280,8 +283,8 @@ Return non-nil if updated in place, nil when a full render is needed."
               (sdata (romacs-section-data section))
               (wt (vc-status-worktrees-summary))
               (shown (plist-get wt :shown))
-              ((equal (list (plist-get sdata :total) (plist-get sdata :agents) (plist-get sdata :more))
-                      (list (plist-get wt :total) (plist-get wt :agents) (plist-get wt :more))))
+              ((equal (mapcar (lambda (key) (plist-get sdata key)) '(:total :agents :more :error))
+                      (mapcar (lambda (key) (plist-get wt key)) '(:total :agents :more :error))))
               (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
                                     (romacs-section-children section)))
               ((equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
@@ -302,9 +305,9 @@ Return non-nil if updated in place, nil when a full render is needed."
   "Reflect updated worktree data without discarding expanded file patches."
   (when (and vc-status--data (not vc-change--writing))
     (let ((has-section (vc-status--find 'worktrees))
-          (shown (plist-get (vc-status-worktrees-summary) :shown)))
+          (wt (vc-status-worktrees-summary)))
       (cond
-       ((and (not has-section) (not shown))
+       ((not (or has-section (plist-get wt :shown) (plist-get wt :error)))
         (force-mode-line-update))
        ((vc-status--update-worktrees-in-place))
        ((not vc-status--reading)
