@@ -27,8 +27,9 @@ project it was run, or nil."
                for file = (expand-file-name name project)
                when (file-exists-p file) return file))))
 
-(defun romacs-agent-claude-history--turn-start (content mode &optional uuid)
-  "Events beginning a turn from CONTENT in MODE, tagged with UUID, or nil."
+(defun romacs-agent-claude-history--turn-start (content mode &optional uuid stamp)
+  "Events beginning a turn from CONTENT in MODE at STAMP, tagged with UUID,
+or nil."
   (unless (and (vectorp content) (romacs-agent--claude-tool-result-p content))
     (let ((text (romacs-agent--text-of content))
           (extra (and (stringp uuid) (list :uuid uuid))))
@@ -36,7 +37,7 @@ project it was run, or nil."
           (mapcar (lambda (note) (append (list :type 'arrival) note extra)) incoming)
         (when (and (or (stringp content) (vectorp content)) (romacs-agent-transcript-title text))
           (list (list :type 'meta :permission-mode mode)
-                (append (list :type 'input :text text) extra)))))))
+                (append (list :type 'input :text text :time (romacs-agent-transcript-time stamp)) extra)))))))
 
 (defun romacs-agent-claude-history--events (objects &optional above below)
   "A Claude Code transcript's OBJECTS as chat events: each a line's hash
@@ -68,7 +69,8 @@ turn ends at their end, :provisional: the transcript may go on."
               ("user"
                (let* ((content (gethash "content" (gethash "message" line)))
                       (begun (romacs-agent-claude-history--turn-start
-                              content (gethash "permissionMode" line) (romacs-agent--value (gethash "uuid" line)))))
+                              content (gethash "permissionMode" line) (romacs-agent--value (gethash "uuid" line))
+                              (gethash "timestamp" line))))
                  (cond (begun (close) (setq turn (gethash "timestamp" line)) (dolist (event begun) (emit event at)))
                        ((vectorp content)
                         (dolist (event (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))

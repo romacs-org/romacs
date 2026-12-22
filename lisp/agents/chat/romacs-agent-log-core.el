@@ -351,9 +351,9 @@ made on its first send, kept until it is accepted, so a retry is the same draft.
 (defvar-local romacs-agent-log--sending nil
   "The draft id of the draft being sent, until its answer comes; nil when none is.")
 (defvar-local romacs-agent-log--drawn-ahead nil
-  "The prompts drawn as they were accepted, their records not come yet,
-\(DRAFT-ID START . END), START and END markers around each: drawn then,
-not again, its record's seq and turn put on it (`romacs-agent-log--prompt').")
+  "The prompts drawn as they were accepted, their records not come yet, the
+last first (`romacs-agent-log-ahead'): drawn then, not again, its record's
+seq and turn put on it (`romacs-agent-log--prompt').")
 (defvar romacs-agent-log--chats (make-hash-table :test #'equal)
   "Each session id's chat buffer.")
 

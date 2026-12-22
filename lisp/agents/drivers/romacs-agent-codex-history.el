@@ -121,13 +121,13 @@ there."
       (list :type 'meta :context-used (gethash "input_tokens" usage)
             :context-window (romacs-agent--value (gethash "model_context_window" info))))))
 
-(defun romacs-agent-codex-history--turn-start (payload)
-  "Events beginning a turn from PAYLOAD, or nil."
+(defun romacs-agent-codex-history--turn-start (payload stamp)
+  "Events beginning a turn from PAYLOAD at STAMP, or nil."
   (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
     (if-let* ((incoming (romacs-agent-incoming-of prompt)))
         (mapcar (lambda (note) (append (list :type 'arrival) note)) incoming)
       (when (romacs-agent-transcript-title prompt)
-        (list (list :type 'input :text prompt))))))
+        (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp)))))))
 
 (defun romacs-agent-codex-history--tag (event at)
   "Attach transcript coordinate AT to EVENT when AT is non-nil."
@@ -167,7 +167,7 @@ may go on."
                  (pcase type
                    ("task_complete" (close))
                    ("token_count" (when-let* ((u (romacs-agent-codex-history--usage payload))) (push u events)))
-                   (_ (when-let* ((begun (romacs-agent-codex-history--turn-start payload)))
+                   (_ (when-let* ((begun (romacs-agent-codex-history--turn-start payload time)))
                         (close)
                         (setq turn time)
                         (dolist (ev begun) (push (romacs-agent-codex-history--tag ev at) events))))))

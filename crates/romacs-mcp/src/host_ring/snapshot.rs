@@ -1,6 +1,7 @@
 //! Bounded snapshot and sequence-delta queries over `RingStore`.
 
 use super::classify::claude_block_ids;
+use super::page::{Streams, join_deltas};
 use super::{HostState, RingEntry, RingStore, RingTurn};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap};
@@ -15,6 +16,10 @@ pub enum SnapshotQuery {
     MetaOnly,
     /// Bounded sequence delta `(after, upto]` plus minimal active-turn context.
     Delta { after: u64, upto: u64 },
+    /// `Delta` for reading a turn back: from the start of the message or
+    /// reasoning `after` falls in, its deltas joined. Its metadata's `after`
+    /// says from where.
+    Page { after: u64, upto: u64 },
 }
 
 impl SnapshotQuery {
@@ -25,7 +30,9 @@ impl SnapshotQuery {
         }
         let after = request.get("after").and_then(Json::as_u64);
         let upto = request.get("upto").and_then(Json::as_u64);
+        let page = request.get("page").and_then(Json::as_bool) == Some(true);
         match (after, upto) {
+            (Some(after), Some(upto)) if page => Self::Page { after, upto },
             (Some(after), Some(upto)) => Self::Delta { after, upto },
             (_, upto) => Self::Full { upto },
         }
@@ -61,6 +68,7 @@ pub(super) struct TurnAnchors {
     resolved_asks: Vec<(u64, RingEntry)>,
     /// Rare turn-sticky context (API errors, compaction notices).
     sticky: Vec<u64>,
+    pub(super) streams: Streams,
 }
 
 impl TurnAnchors {
@@ -375,6 +383,17 @@ impl RingStore {
         })
     }
 
+    /// The seq a page of the records past AFTER follows, for it to begin
+    /// with an entry.
+    fn page_after(&self, after: u64) -> u64 {
+        self.turns
+            .iter()
+            .filter(|turn| turn_overlaps(turn, after, after.saturating_add(1)))
+            .map(|turn| turn.anchors.streams.before_entry(after))
+            .min()
+            .unwrap_or(after)
+    }
+
     /// Answer a bounded or full snapshot query without scanning unrelated records.
     pub fn chat_snapshot_query(&mut self, query: SnapshotQuery) -> (Vec<String>, Json) {
         self.refresh_log();
@@ -389,10 +408,17 @@ impl RingStore {
         if lists_selections {
             meta["selections"] = json!(self.native_selections);
         }
+        if let SnapshotQuery::Page { after, .. } = query {
+            meta["after"] = json!(self.page_after(after));
+        }
         let lines = match query {
             SnapshotQuery::MetaOnly => Vec::new(),
             SnapshotQuery::Full { upto } => self.collect_full(upto),
             SnapshotQuery::Delta { after, upto } => self.collect_delta(after, upto, first_seq),
+            SnapshotQuery::Page { after, upto } => {
+                let after = self.page_after(after);
+                join_deltas(self.collect_delta(after, upto, first_seq), after)
+            }
         };
         (lines, meta)
     }
