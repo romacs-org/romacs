@@ -189,6 +189,12 @@ A global may be declared SPECIAL or KNOWN from a guard."
               when (symbolp name) collect name)
      tail env known special emit)))
 
+(defun romacs-lint--walk-handlers (var handlers env known special emit)
+  "Check the bodies of a `condition-case' form's HANDLERS, where VAR is bound."
+  (when var (setq env (romacs-lint--bind var t env special emit)))
+  (dolist (handler handlers)
+    (dolist (term (cdr-safe handler)) (romacs-lint--walk term env known special emit))))
+
 (defun romacs-lint--walk (form env known special emit)
   "Walk expanded or draft FORM, reporting events to EMIT.
 ENV maps lexical names to usage cells.  KNOWN holds guard facts and
@@ -226,9 +232,7 @@ around it."
               (romacs-lint--variable name env known special emit)))
     (`(condition-case ,var ,body . ,handlers)
      (romacs-lint--walk body env known special emit)
-     (when var (setq env (romacs-lint--bind var t env special emit)))
-     (dolist (handler handlers)
-       (dolist (term (cdr-safe handler)) (romacs-lint--walk term env known special emit))))
+     (romacs-lint--walk-handlers var handlers env known special emit))
     (`(,(or 'defvar 'defconst) ,_ . ,rest)
      (funcall emit '(state))
      (when rest (romacs-lint--walk (car rest) env known special emit)))
