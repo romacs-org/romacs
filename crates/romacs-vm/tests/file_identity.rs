@@ -93,6 +93,46 @@ fn visits_follow_shared_mutation_order_and_reused_nodes() {
 }
 
 #[test]
+fn visits_update_one_key_and_keep_the_others() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_gc_moving(true);
+    assert_eq!(eval(&mut vm, r#"
+        (progn
+          (defvar buffer-file-number nil)
+          (make-variable-buffer-local 'buffer-file-number)
+          (setq va (get-buffer-create "keep-A") vb (get-buffer-create "keep-B")
+                name (copy-sequence "/k1"))
+          (dolist (b (list va vb))
+            (with-current-buffer b
+              (setq buffer-file-name name buffer-file-truename name
+                    buffer-file-number (list 1 2))))
+          (defun visit-owners (name number)
+            (mapcar (lambda (b) (cond ((eq b va) 'a) ((eq b vb) 'b)))
+                    (list (get-file-buffer name) (get-truename-buffer name)
+                          (find-buffer 'buffer-file-number number))))
+          (visit-owners "/k1" '(1 2)))"#), "(a a a)");
+    for (change, name, number, owners) in [
+        ("(with-current-buffer va (setq buffer-file-number (list 3 4)))", "/k1", "(3 4)", "(a a a)"),
+        ("nil", "/k1", "(1 2)", "(a a b)"),
+        // The kept name must still be watched after a number-only change.
+        ("(aset name 2 ?2)", "/k2", "(3 4)", "(a a a)"),
+        ("nil", "/k1", "(1 2)", "(nil nil b)"),
+        ("(with-current-buffer va (setq buffer-file-name nil))", "/k2", "(3 4)", "(b a a)"),
+        // One deferred update carries both a new rank and a new number.
+        ("(with-current-buffer va
+            (setq buffer-file-name name buffer-file-number (list 1 2))
+            (bury-buffer-internal va))", "/k2", "(1 2)", "(b b b)"),
+        ("(kill-buffer vb)", "/k2", "(1 2)", "(a a a)"),
+        ("(kill-buffer va)", "/k2", "(1 2)", "(nil nil nil)"),
+    ] {
+        eval(&mut vm, change);
+        vm.collect_garbage();
+        assert_eq!(eval(&mut vm, &format!("(visit-owners {name:?} '{number})")), owners, "{change}");
+    }
+}
+
+#[test]
 fn file_number_lookup_keeps_the_general_lisp_contract() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
