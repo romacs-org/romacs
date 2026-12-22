@@ -89,15 +89,15 @@ fn daemon(dir: &Path, root: &Path, messages: u64) -> MailClient {
     panic!("not indexed");
 }
 
-/// Values that are nothing once normalised, or hold nothing the index can
-/// search, by prefix ("" is a free word or phrase).
+/// Values that are nothing once normalised, hold nothing the index can search
+/// or that no mail can have, by prefix ("" is a free word or phrase).
 const NOTHING: [(&[&str], &[&str]); 6] = [
     (&["", "from:", "to:", "subject:"], &["", " ", "<>", "< >", "@", "---", "**", "/", "\u{2014}"]),
     (&["id:"], &["", " ", "<>", "< >", "<<>>"]),
-    (&["thread:"], &["", " ", "<>", "---"]),
-    (&["folder:"], &["", " ", "/", "//", "/ /"]),
+    (&["thread:"], &["", " ", "<>", "---", "0", "-1", "00"]),
+    (&["folder:"], &["", " ", "/", "//", "/ /", "Inbox//x", "../Inbox", "."]),
     (&["tag:", "is:"], &["", " "]),
-    (&["date:"], &["", " ", "..", " .. "]),
+    (&["date:"], &["", " ", "..", " .. ", "2026-12-03..2026-11-30", "today..yesterday", "now..1d", "..99999y", "99999y..99998y"]),
 ];
 
 /// Every query of `NOTHING`: plain, quoted, negated both ways and in a group.
@@ -188,6 +188,44 @@ fn a_change_without_a_filter_is_refused() {
     assert_eq!(files(&root), before);
     assert_eq!(client.call("tag", &json!({"query": "not tag:x", "add": ["kept"]})).expect("negation")["messages"], 1);
     assert_eq!(client.call("tag", &json!({"query": "*", "add": ["deleted"]})).expect("everything")["messages"], 1);
+}
+
+/// Whoever changes mail by `change` cannot mean all of it.
+#[test]
+fn a_change_of_named_mail_has_no_star() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    put(&root, "one:2,", "one");
+    let before = files(&root);
+    let mut client = daemon(tmp.path(), &root, 1);
+    for query in ["*", "(*)", "not not *", "tag:x or *", "tag:x or\n*", "tag:x or\r*\n", "tag:x or\t*", "*\"x\"", "", "  "] {
+        for (method, add) in [("tag", json!(["deleted"])), ("search", json!([]))] {
+            let said = client.call(method, &json!({"change": query, "add": add})).expect_err(query);
+            assert_eq!(said.kind(), "query", "{method} {query:?}");
+        }
+    }
+    assert_eq!(files(&root), before);
+    assert_eq!(client.call("tag", &json!({"change": "subject:o* or \" * one\"", "add": ["kept"]})).expect("a word")["messages"], 1);
+}
+
+/// The next request selects by the tags as they are.
+#[test]
+fn a_change_stands_when_the_spam_filter_cannot_learn_from_it() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    put(&root, "one:2,", "one");
+    put(&root, "two:2,", "two");
+    let mut client = daemon(tmp.path(), &root, 2);
+    let index = Connection::open(tmp.path().join("data/index.sqlite")).expect("open");
+    index.busy_timeout(std::time::Duration::from_secs(5)).expect("timeout");
+    index
+        .execute_batch("CREATE TRIGGER fail BEFORE INSERT ON spam_trained BEGIN SELECT RAISE(ABORT, 'full'); END;")
+        .expect("trigger");
+    let said = client.call("tag", &json!({"query": "subject:one", "add": ["spam", "flagged"]}));
+    assert_eq!(client.call("count", &json!({"query": "tag:spam and tag:flagged"})).expect("count")["count"], 1);
+    assert_eq!(client.call("tag", &json!({"query": "not tag:flagged", "add": ["other"]})).expect("tag")["messages"], 1);
+    assert_eq!(tags_of(&index, "one"), "flagged inbox spam unread");
+    assert_eq!(said.expect("the change is made")["messages"], 1);
 }
 
 #[test]

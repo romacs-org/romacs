@@ -112,8 +112,8 @@ Query language, the notmuch subset: =tag:T= =from:A= =to:A= =subject:W=
 and body; whole words, =word*= a prefix), =and= =or= =not= (=and= implied between terms), parentheses,
 "quoted phrases" and =*= (everything).  A term that names nothing is an
 error in every request, as its negation would be all mail: a blank value,
-=id:<>=, =folder:/=, =date:..=, or text without a letter or digit
-(=from:"@"=, ="---"=).  =folder:= alone is the mail of the root itself, and
+=id:<>=, =folder:/=, =thread:0=, =date:..=, a range that ends before it
+starts, or text without a letter or digit (=from:"@"=, ="---"=).  =folder:= alone is the mail of the root itself, and
 an error where that has none.  A thread matches when one of its
 messages does.  As in notmuch, messages tagged =spam=, =deleted= or =muted=
 match nothing unless the query names that tag: a thread shows when one of
@@ -248,7 +248,10 @@ data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 → ={"messages":N}=, how many messages changed.  The query is the language
 above, without the spam/deleted/muted exclusion; Lisp sends
 =thread:N= or =id:X= for one row.  A blank or missing query is an error, and
-all mail is =*=, which the agents' =mail_tag= refuses.  =unread=, =flagged=, =replied= and
+all mail is =*=.  =change= in place of =query=, here and in =search=, is a
+query with no =*= anywhere, else an error: the agents' =mail_tag= sends it.
+The change stands when the spam filter cannot learn from it: an =error=
+event says so.  =unread=, =flagged=, =replied= and
 =deleted= are kept in the Maildir flags too (S unset, F, R, T), by renaming
 the files; two-way sync takes S, F and R to IMAP, never T (=\Deleted=: Gmail
 would expunge the message).  A rename never replaces another file: when the
@@ -381,6 +384,8 @@ mail sets it.
 - =changed= ={"threads":[N...]}=: threads whose rows changed.
 - =arrived= ={"account","folder","count","threads":[N...]}=: new mail, for
   the toast.
+- =error= ={"op":S,"message":S}=: what failed in the background, as
+  =spam-train= did.
 
 * Recipient allowlist
 

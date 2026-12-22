@@ -6,9 +6,7 @@ use crate::db::fast_index::FastIndex;
 use crate::db::index::index_maildir;
 use crate::db::schema::open_reader;
 use crate::model::{IndexingProgress, MailConfig, MailError};
-use crate::proto::format_event_line;
 use rusqlite::Connection;
-use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -111,7 +109,7 @@ pub(super) fn apply_spam_model(
     let applied = model.and_then(|m| crate::spam::apply_trained_model(conn, &m));
     shared.spam_training.store(false, Ordering::SeqCst);
     if let Err(e) = applied {
-        shared.broadcast(&format_event_line("error", &json!({ "op": "spam-train", "message": e.to_string() })));
+        shared.emit_untrained(&e.to_string());
     }
 }
 

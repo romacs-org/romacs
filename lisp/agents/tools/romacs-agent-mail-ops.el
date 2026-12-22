@@ -344,7 +344,7 @@ Never loads `romacs-mail' when it is not already loaded."
   "Preview threads matching QUERY for `mail_tag' dry-run without mutating tags."
   (let* ((slot (romacs-agent-mail--acquire-slot))
          (params (apply #'romacs-agent-rpc-object
-                        "query" query "utc_offset" (romacs-agent-mail--utc-offset)
+                        "change" query "utc_offset" (romacs-agent-mail--utc-offset)
                         "limit" 10
                         (and (integerp slot) (list "replace" slot)))))
     (romacs-agent-mail--rpc
@@ -382,7 +382,7 @@ Never loads `romacs-mail' when it is not already loaded."
                 (romacs-agent-mail--tag-dry-run query shown add remove resolve reject)
               (romacs-agent-mail--rpc
                "tag" (romacs-agent-rpc-object
-                      "query" query "shown" (if shown t :false)
+                      "change" query "shown" (if shown t :false)
                       "utc_offset" (romacs-agent-mail--utc-offset)
                       "add" (vconcat add) "remove" (vconcat remove))
                (lambda (res)

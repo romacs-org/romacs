@@ -102,7 +102,7 @@ pub(super) fn handle_hits(params: &Value, shared: &SharedState) -> Result<Value,
     let query = req_str(params, "query")?;
     let threads = ids(params, "threads")?;
     let conn = open_reader(&shared.paths.index_path)?;
-    let expr = parse_for(&conn, query)?;
+    let expr = parse_for(&conn, query, clock(params))?;
     let hits = thread_hits(&shared.fast_index, &conn, &expr, clock(params), &threads)?;
     Ok(json!({ "hits": hits }))
 }
@@ -114,7 +114,7 @@ pub(super) fn tree(params: &Value, client: &Client) -> Result<(i64, Value, Files
         let mut tree = thread_tree(conn, thread)?;
         let query = params["query"].as_str().filter(|q| !q.trim().is_empty());
         let found = if let Some(query) = query {
-            let expr = parse_for(conn, query)?;
+            let expr = parse_for(conn, query, clock(params))?;
             let ids: Vec<_> = tree.rows.iter().map(|row| row.id).collect();
             let index = client.shared.fast_index.read()
                 .map_err(|_| MailError::Internal("index lock poisoned".into()))?;

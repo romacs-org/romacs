@@ -58,11 +58,16 @@ impl Expr {
     /// Whether a term is `folder:` alone, the mail of the root itself.
     #[must_use]
     pub fn names_root_folder(&self) -> bool {
+        self.leaves().iter().any(|leaf| matches!(leaf, Self::Term(Term::Folder(folder)) if folder.is_empty()))
+    }
+
+    /// Every `*` and term, wherever it is.
+    #[must_use]
+    pub fn leaves(&self) -> Vec<&Self> {
         match self {
-            Self::Term(Term::Folder(folder)) => folder.is_empty(),
-            Self::And(items) | Self::Or(items) => items.iter().any(Self::names_root_folder),
-            Self::Not(item) => item.names_root_folder(),
-            Self::All | Self::Term(_) => false,
+            Self::All | Self::Term(_) => vec![self],
+            Self::Not(item) => item.leaves(),
+            Self::And(items) | Self::Or(items) => items.iter().flat_map(Self::leaves).collect(),
         }
     }
 
@@ -347,18 +352,17 @@ fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
         "to" => Ok(Term::To(searchable(value)?)),
         "subject" => Ok(Term::Subject(searchable(value)?)),
         "date" => Ok(Term::Date(value)),
-        "folder" => Ok(Term::Folder(value.trim_matches('/').to_owned())),
+        "folder" => {
+            let folder = value.trim_matches('/');
+            if !value.is_empty() && folder.split('/').any(|name| matches!(name, "" | "." | "..")) {
+                return Err(MailError::Query(format!("no folder can have the name {value:?}")));
+            }
+            Ok(Term::Folder(folder.to_owned()))
+        }
         "id" => Ok(Term::Id(bare.to_owned())),
         "thread" => {
-            let trimmed = value.trim_start_matches('0');
-            let n = if trimmed.is_empty() {
-                0
-            } else {
-                value
-                    .parse::<i64>()
-                    .map_err(|_| MailError::Query(format!("invalid thread id: {value}")))?
-            };
-            Ok(Term::Thread(n))
+            let number = value.parse().ok().filter(|&number| number > 0);
+            Ok(Term::Thread(number.ok_or_else(|| MailError::Query(format!("invalid thread id: {value}")))?))
         }
         _ => Err(MailError::Query(format!("unknown prefix: {key}:"))),
     }

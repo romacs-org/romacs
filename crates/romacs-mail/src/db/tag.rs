@@ -21,6 +21,8 @@ pub struct TagResult {
     pub messages_changed: u64,
     /// Sorted list of thread ids whose rollup rows were updated.
     pub changed_threads: Vec<i64>,
+    /// Why the spam filter did not learn from the change, which stands.
+    pub not_learnt: Option<String>,
 }
 
 /// Apply `add` and `remove` tags to messages matching `query` (no default spam/deleted/muted exclusion).
@@ -97,7 +99,7 @@ pub fn apply_tags_with_index(
     fast: Option<&FastIndex>,
     edit: &TagEdit<'_>,
 ) -> Result<TagResult, MailError> {
-    let expr = parse_for(conn, edit.query)?;
+    let expr = parse_for(conn, edit.query, edit.clock)?;
     let targets = if let Some(fi) = fast {
         let matched = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
         matched
@@ -134,6 +136,7 @@ pub fn apply_tags_to(
         return Ok(TagResult {
             messages_changed: 0,
             changed_threads: Vec::new(),
+            not_learnt: None,
         });
     }
 
@@ -173,15 +176,12 @@ pub fn apply_tags_to(
     tx.commit()?;
     renames.keep();
 
-    if let Some(target) = spam_target
-        && !spam_retrain_msgs.is_empty()
-    {
-        crate::spam::retrain_messages(conn, &spam_retrain_msgs, target)?;
-    }
+    let learnt = spam_target.map_or(Ok(0), |target| crate::spam::retrain_messages(conn, &spam_retrain_msgs, target));
 
     Ok(TagResult {
         messages_changed: u64::try_from(changed_msgs.len()).unwrap_or(0),
         changed_threads: thread_list,
+        not_learnt: learnt.err().map(|err| err.to_string()),
     })
 }
 

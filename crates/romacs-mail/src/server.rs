@@ -17,6 +17,7 @@ use crate::proto::{
     format_result_line, make_hello, read_bounded_line,
 };
 use crate::query::compiler::{CompiledSearch, compile_search};
+use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
@@ -284,6 +285,10 @@ impl SharedState {
         batch.sort_unstable();
         batch.dedup();
         self.broadcast(&format_event_line("changed", &json!({ "threads": batch })));
+    }
+
+    fn emit_untrained(&self, why: &str) {
+        self.broadcast(&format_event_line("error", &json!({ "op": "spam-train", "message": why })));
     }
 }
 
@@ -615,7 +620,7 @@ fn handle_sent_copy(
 }
 
 fn handle_search(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let query = req_str(params, "query")?;
+    let query = req_query(params)?;
     let replace = params.get("replace").and_then(Value::as_i64);
     let clock = clock(params);
     let result = if let CompiledSearch::Direct(reply) =
@@ -640,7 +645,7 @@ fn handle_search(params: &Value, shared: &SharedState) -> Result<Value, MailErro
 }
 
 fn handle_tag(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let query = req_str(params, "query")?.to_owned();
+    let query = req_query(params)?.to_owned();
     let add = opt_str_list(params, "add")?;
     let remove = opt_str_list(params, "remove")?;
     let count = shared.write(|reply| {
@@ -685,6 +690,19 @@ fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, MailError> {
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| MailError::Invalid(format!("missing string parameter '{key}'")))
+}
+
+/// The query of `params`, or as `change` that of mail to change, which `*`,
+/// all mail, cannot be a part of.  An older daemon knows no `change` and so
+/// changes nothing.
+fn req_query(params: &Value) -> Result<&str, MailError> {
+    let Some(change) = params["change"].as_str() else {
+        return req_str(params, "query");
+    };
+    if parse_query(change)?.leaves().contains(&&Expr::All) {
+        return Err(MailError::Query("`*' is all mail: name what to change".into()));
+    }
+    Ok(change)
 }
 
 fn req_i64(params: &Value, key: &str) -> Result<i64, MailError> {

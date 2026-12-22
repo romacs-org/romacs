@@ -248,6 +248,8 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
           (let ((before (files)))
             (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
               (dolist (args '(("query" "*") ("query" " (*) ") ("query" "not not *") ("query" "tag:x or *")
+                              ("query" "tag:x or\n*") ("query" "tag:x or\r*") ("query" "tag:x or\t*\n") ("text" "x or\n*")
+                              ("query" "not date:2026-12-03..2026-11-30") ("query" "not thread:0")
                               ("query" "*\"x\"") ("query" "") ("query" "  ") ("text" "*") ("from" " ") ("tags" [])
                               ("tags" [""]) ("query" "" "include_excluded" t) ("from" " " "include_excluded" t)
                               ("query" "not id:\"<>\"") ("query" "not folder:") ("message_id" "<>") ("threads" [])

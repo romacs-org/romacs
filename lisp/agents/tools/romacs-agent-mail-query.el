@@ -124,17 +124,10 @@ Accepts a single string or an array of strings; nil when absent."
       (let ((trimmed (string-trim val)))
         (unless (string-empty-p trimmed) trimmed)))))
 
-(defun romacs-agent-mail--refuse-everything (text)
-  "Signal `user-error' when query TEXT has a `*' for all mail, outside quotes."
-  (when (and text (string-match-p "\\(?:\\`\\|[[:space:]()]\\)\\*\\(?:[[:space:]()]\\|\\'\\)"
-                                  (replace-regexp-in-string "\"\\(?:[^\"\\]\\|\\\\\\(?:.\\|\n\\)\\)*\"" " " text t t)))
-    (user-error "`*' is all mail: name what to change")))
-
 (defun romacs-agent-mail--change-query (arguments folders)
   "The query of `romacs-agent-mail--build-query' for ARGUMENTS and FOLDERS,
-of mail to change: signal `user-error' when they do not say which."
-  (dolist (name '("query" "text"))
-    (romacs-agent-mail--refuse-everything (romacs-agent-mail--nonempty-arg arguments name)))
+of mail to change: signal `user-error' when they do not say which.
+A `*' in it is the daemon's to refuse, as it reads the query."
   (let ((named (copy-hash-table arguments)))
     (remhash "include_excluded" named)
     (when (equal (romacs-agent-mail--build-query named folders) "*")
