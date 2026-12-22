@@ -308,7 +308,9 @@ timer that follows an image on its way running early."
     (should romacs-checkpoint--file)
     (should (eq (romacs-checkpoint--collect t) t))
     (should-not romacs-checkpoint--file)
-    ;; The one on its way did not outlive the removal.
+    ;; The one on its way neither outlived the removal nor is followed.
+    (should-not (rcb--files))
+    (sleep-for 0.3)
     (should-not (rcb--files))))
 
 (ert-deftest romacs-checkpoint-background-a-key-ends-the-wait-not-the-exit ()
