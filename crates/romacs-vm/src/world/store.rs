@@ -46,6 +46,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 mod directory;
+mod facts;
 mod keyed;
 mod locks;
 mod names;
@@ -61,8 +62,8 @@ pub use keyed::{libraries_identity, lisp_digest};
 use locks::Opened;
 pub use prune::reset;
 
-/// The format written to the manifest.
-pub const FORMAT: &str = "romacs-world 3";
+/// The manifest's format: a manifest of another is no world.
+pub const FORMAT: &str = "romacs-world 4";
 /// Set in a builder: the store it publishes to.
 const BUILD_ENV: &str = "ROMACS_WORLD_BUILD";
 /// Set in a builder: the descriptor of the world's lock, which its
@@ -197,8 +198,7 @@ impl World {
         let store = store_path(store).map_err(fail)?;
         checked_store(&store, host::getenv("HOME").map(PathBuf::from).as_deref()).map_err(fail)?;
         let world = Self::in_store(store, recipe, false).map_err(fail)?;
-        let manifest = world.replay_manifest(false, None, |record| replay_all || Self::identity_read(record))
-            .map_err(|reason| world.explained(reason))?;
+        let manifest = world.checked_manifest(false, None, replay_all).map_err(|reason| world.explained(reason))?;
         let image = world.checked_image(&manifest, false)?;
         Ok((world, image))
     }
@@ -247,7 +247,7 @@ impl World {
     /// whatever the environment.
     #[must_use]
     pub fn lisp_files_digest(&self, roots: &[PathBuf], environment: &[(OsString, OsString)]) -> Option<String> {
-        lisp_digest(&self.checked_manifest(true, Some(environment)).ok()?, roots)
+        lisp_digest(&self.checked_manifest(true, Some(environment), true).ok()?, roots)
     }
 
     /// Whether a launch would restore this world now: its manifest holds
@@ -257,58 +257,40 @@ impl World {
         self.usable().is_ok()
     }
 
-    /// The manifest as its build published it.
-    fn published(&self) -> Result<Json, Json> {
-        let text = host::read_store_file(self.file(".json")).map_err(|e| json!({"missing": e.to_string()}))?;
-        serde_json::from_str(&text).map_err(|e| json!({"manifest": e.to_string()}))
-    }
-
-    /// The manifest, when its records still hold: every keyed fact the build
-    /// read, asked again, gives the same answer. A file read is asked by its
-    /// stat first (`held_read`), a path probe directly (`held_probe`), and
-    /// a record the build made twice once.
-    fn valid_manifest(&self) -> Result<Json, Json> {
-        self.checked_manifest(true, None)
-    }
-
-    /// `valid_manifest`, the digest cache filled with each file read asked
+    /// The manifest, when it is of this `FORMAT` and its records still hold:
+    /// ALL, every keyed fact the build read, asked again, gives the same
+    /// answer, or those of the user's identity do (`identity_read`). A file
+    /// read is asked by its stat first (`held_read`), a path probe directly
+    /// (`held_probe`), and the files not found by a listing of their directory
+    /// (`still_absent`). The digest cache is filled with each file read asked
     /// again when REMEMBER, as a store this process may write is (not an
-    /// installation's), and each environment record asked of ENVIRONMENT
-    /// when given (`env_record`), else of this process.
-    fn checked_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>) -> Result<Json, Json> {
-        self.replay_manifest(remember, environment, |_| true)
-    }
-
-    fn replay_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>, select: impl Fn(&Json) -> bool) -> Result<Json, Json> {
-        let manifest = self.published()?;
-        // A build asks many facts more than once: each record, its site
-        // aside, is asked again once.
-        let mut asked = std::collections::HashSet::new();
-        for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
-            if !select(record) { continue; }
-            let mut expected = record.clone();
-            if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
-            if !asked.insert(expected.to_string())
-                || host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) {
-                continue;
-            }
+    /// installation's), and each environment record asked of ENVIRONMENT when
+    /// given (`env_record`), else of this process.
+    fn checked_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>, all: bool) -> Result<Json, Json> {
+        let text = host::read_store_file(self.file(".json")).map_err(|e| json!({"missing": e.to_string()}))?;
+        let manifest: Json = serde_json::from_str(&text).map_err(|e| json!({"manifest": e.to_string()}))?;
+        if manifest["format"] != FORMAT { return Err(json!({"format": manifest["format"]})); }
+        let records = manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for record in records.iter().filter(|record| all || Self::identity_read(record)) {
+            if host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) { continue; }
             let now = match environment {
-                Some(environment) if record["kind"] == "env" => Some(Self::env_record(&expected, environment)),
+                Some(environment) if record["kind"] == "env" => Some(Self::env_record(record, environment)),
                 // A fact asked again validates the store, derived: `cache` (`KEPT`).
                 _ => host::replay(record),
             };
             match now {
-                Some(now) if host::same_fact(&expected, &now) => {}
-                now => return Err(json!({"stale": expected, "now": now})),
+                Some(now) if host::same_fact(record, &now) => {}
+                now => return Err(json!({"stale": record, "now": now})),
             }
         }
+        if all { host::unrecorded(|| facts::still_absent(&manifest["absent"]))?; }
         captured(&manifest)?;
         Ok(manifest)
     }
 
-    /// The environment record EXPECTED, its site aside, as a process whose
-    /// whole environment is ENVIRONMENT makes it: every form of lookup
-    /// records the process's value of the name (`host::lisp_env`).
+    /// The environment record EXPECTED, as a process whose whole
+    /// environment is ENVIRONMENT makes it: every form of lookup records
+    /// the process's value of the name (`host::lisp_env`).
     fn env_record(expected: &Json, environment: &[(OsString, OsString)]) -> Json {
         let value = environment.iter().find(|(name, _)| host::encoded(name.as_encoded_bytes()) == expected["name"])
             .map(|(_, value)| host::encoded(value.as_encoded_bytes()));
@@ -318,9 +300,8 @@ impl World {
     }
 
     /// Whether RECORD is a path probe (existence, file or directory) whose
-    /// answer is the same now, asked directly: a build's load-path search
-    /// asks thousands, mostly of absent files, and the replay a record of
-    /// another kind needs costs more than the probe.
+    /// answer is the same now, asked directly: a build asks hundreds, and the
+    /// replay a record of another kind needs costs more than the probe.
     fn held_probe(record: &Json) -> bool {
         let probe = match record["probe"].as_str() {
             Some("Exists") => host::Probe::Exists,
@@ -533,7 +514,7 @@ impl World {
     /// The world's image, opened, and its manifest, when both hold: every
     /// record and the image's content.
     fn usable(&self) -> Result<(std::fs::File, Json), Json> {
-        let manifest = self.valid_manifest()?;
+        let manifest = self.checked_manifest(true, None, true)?;
         Ok((self.checked_image(&manifest, true)?, manifest))
     }
 
@@ -623,7 +604,7 @@ impl World {
     /// backoff: each retry would find the builder's world and end again.
     fn note_builder_end(&self, ended: Result<String, String>, attempts: Option<u64>, published: Option<FileIdentity>) {
         let recorded = self.failures().map(|f| f.0) != attempts || self.publication() != published
-            || self.usable().is_ok() || self.valid_manifest().is_err_and(|r| r.get("uncaptured").is_some());
+            || self.usable().is_ok() || self.checked_manifest(true, None, true).is_err_and(|r| r.get("uncaptured").is_some());
         if !recorded {
             let _ = match ended {
                 Ok(_) => self.record_failure("another-key", "the builder built its own key's world, not this one's: \
