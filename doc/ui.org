@@ -746,7 +746,7 @@ which keeps a =romacs-ui-section-heading= chevron true.
   =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
   a list's empty text: the agents board's "All settled" carries it.  On
   the board a project keeps one hue: a rail down each of its cards, its name
-  and its count in the header.  Rows change in
+  and its active sessions counted in the header.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,
   together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

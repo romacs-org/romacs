@@ -382,12 +382,12 @@ teal) reads at 4.5:1, lighter, so lightness keeps it from its neighbours."
 
 (defun romacs-ui-faces--quiet-hues (colours)
   "The quiet hues' attributes from COLOURS: each hue halfway to the muted
-text, at 3.5:1 on the background and on glass."
+text, at 4.5:1 on the background and on glass: calmer, not fainter."
   (let* ((bg (plist-get colours :bg)) (on (list bg (plist-get colours :glass)))
-         (muted (romacs-ui-faces--on (romacs-ui-faces--tone colours 'muted) on 3.5)))
+         (muted (romacs-ui-faces--on (romacs-ui-faces--tone colours 'muted) on 4.5)))
     (mapcar (pcase-lambda (`(,face :foreground ,colour))
               (list (intern (format "%s-quiet" face)) :foreground
-                    (and colour (romacs-ui-faces--on (romacs-color-mix (romacs-color-mix colour muted 0.45) bg 0.15) on 3.5))))
+                    (and colour (romacs-ui-faces--on (romacs-color-mix colour muted 0.5) on 4.5))))
             (romacs-ui-faces--hues colours))))
 
 (defun romacs-ui-faces--callouts (colours)

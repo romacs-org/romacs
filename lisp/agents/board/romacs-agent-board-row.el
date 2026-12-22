@@ -15,6 +15,7 @@
 (require 'romacs-agent-summary)
 (require 'romacs-agent-rows)
 (require 'romacs-agent-workers)
+(require 'romacs-agent-board-project)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
 (require 'romacs-list)
@@ -171,7 +172,7 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
 (defun romacs-agent-board--project-face (row)
   "The face of ROW's project: its hue, quiet at rest, over the common face."
   (if-let* ((hue (plist-get row :hue)))
-      (list (if (memq (plist-get row :key) '(nil idle ended detached settled)) (romacs-ui-hue-quiet hue) hue)
+      (list (if (romacs-agent-board--at-rest-p row) (romacs-ui-hue-quiet hue) hue)
             'romacs-agent-board-project)
     'romacs-agent-board-project))
 
@@ -181,8 +182,8 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
     (propertize name 'face (romacs-agent-board--project-face row) 'help-echo (plist-get row :cwd))))
 
 (defun romacs-agent-board--subtitle (row parts)
-  "ROW's second line: its project, then PARTS, nil ones left out."
-  (string-join (delq nil (cons (romacs-agent-board-project row) parts))
+  "ROW's second line: its project unless shown alone, then PARTS, nil ones left out."
+  (string-join (delq nil (cons (unless (plist-get row :alone) (romacs-agent-board-project row)) parts))
                (propertize " · " 'face 'romacs-agent-board-meta)))
 
 (defun romacs-agent-board--subtitle-text (row)

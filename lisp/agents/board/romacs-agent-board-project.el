@@ -6,7 +6,7 @@
 ;;; Commentary:
 ;; Tell the board's projects apart: each shown project keeps one hue while
 ;; the board lives, its rows carry that face, the header counts its
-;; sessions in it, and the board can show one project alone.
+;; active sessions in it, and the board can show one project alone.
 
 ;;; Code:
 (require 'cl-lib)
@@ -26,40 +26,49 @@ and an amber near what waits for the user.")
 
 (defun romacs-agent-board--with-hues (rows)
   "Return ROWS, those of a project carrying its face as :hue.
-A project keeps its hue while the board lives, wherever its rows move."
+A project keeps its hue while the board lives, wherever its rows move.
+Rows of the only project shown carry :alone too: the header names it."
   (setq romacs-agent-board--project-hues
         (romacs-ui-hue-assign (delete-dups (delq nil (mapcar (lambda (row) (plist-get row :cwd)) rows)))
                               romacs-agent-board--project-hues romacs-agent-board-project-hues))
   (mapcar (lambda (row)
             (if-let* ((hue (gethash (plist-get row :cwd) romacs-agent-board--project-hues)))
-                (append row (list :hue hue))
+                (append row (list :hue hue) (and romacs-agent-board--project '(:alone t)))
               row))
           rows))
 
+(defun romacs-agent-board--at-rest-p (row)
+  "Whether nothing goes on in ROW and nothing in it waits for the user."
+  (memq (plist-get row :key) '(nil idle ended detached settled)))
+
 (defun romacs-agent-board--project-counts (rows)
-  "The projects of ROWS as (LABEL HUE COUNT), the busiest first."
+  "The projects of ROWS not at rest as (LABEL HUE COUNT), in ROWS' order.
+The board puts what waits for the user first, so its projects lead."
   (let ((counts (make-hash-table :test #'equal)) (order nil))
-    (dolist (row rows)
+    (dolist (row (seq-remove #'romacs-agent-board--at-rest-p rows) (nreverse order))
       (when-let* ((cwd (plist-get row :cwd)))
         (let ((entry (or (gethash cwd counts)
                          (car (push (puthash cwd (list (plist-get row :project) (plist-get row :hue) 0) counts)
                                     order)))))
-          (cl-incf (nth 2 entry)))))
-    (sort (nreverse order) (lambda (a b) (> (nth 2 a) (nth 2 b))))))
+          (cl-incf (nth 2 entry)))))))
+
+(defun romacs-agent-board--project-chip (project)
+  "PROJECT, one of `romacs-agent-board--project-counts', in its hue."
+  (pcase-let ((`(,label ,hue ,count) project))
+    (concat (propertize label 'face hue) " " (propertize (number-to-string count) 'face 'romacs-popup-also))))
 
 (defun romacs-agent-board--project-chips (rows room)
-  "Each project of ROWS in its hue with its count, as many as fit ROOM columns.
-Empty when ROWS are all one project's, which the total counts already."
-  (let* ((projects (romacs-agent-board--project-counts rows))
-         (used 0)
-         (chips (and (cdr projects)
-                     (cl-loop for (label hue count) in projects
-                              for chip = (concat (propertize label 'face hue) " "
-                                                 (propertize (number-to-string count) 'face 'romacs-popup-also))
-                              do (cl-incf used (+ 2 (string-width chip)))
-                              while (<= used room) collect chip))))
-    (concat (string-join chips "  ")
-            (if (and chips (nthcdr (length chips) projects)) (propertize " …" 'face 'romacs-popup-also) ""))))
+  "The active projects of ROWS with their counts, in ROOM columns.
+Those that do not fit are a `+N'.  Empty when no project fits, or when
+ROWS are all one project's, which the total counts already."
+  (let* ((several (cdr (delete-dups (delq nil (mapcar (lambda (row) (plist-get row :cwd)) rows)))))
+         (left (and several (romacs-agent-board--project-counts rows)))
+         (shown "") (best ""))
+    (while (and left (<= (string-width shown) room))
+      (setq shown (concat shown (if (string-empty-p shown) "" "  ") (romacs-agent-board--project-chip (pop left))))
+      (let ((line (if left (concat shown (propertize (format "  +%d" (length left)) 'face 'romacs-popup-also)) shown)))
+        (when (<= (string-width line) room) (setq best line))))
+    best))
 
 (defun romacs-agent-board--project-heading (rows)
   "The narrowed project of ROWS, in its hue, or the empty string."

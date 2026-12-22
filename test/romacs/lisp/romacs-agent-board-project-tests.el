@@ -35,19 +35,26 @@
     (should (equal (romacs-agent-board--with-hues '((:kind more :id more :count 3)))
                    '((:kind more :id more :count 3))))))
 
-(ert-deftest romacs-agent-board-project-chips-count-the-busiest-first ()
+(ert-deftest romacs-agent-board-project-chips-count-the-active ()
   (with-temp-buffer
     (let ((rows (romacs-agent-board--with-hues
-                 (list (romacs-agent-board-project-tests--row "a" "~/src/gnosis")
-                       (romacs-agent-board-project-tests--row "b" "~/src/romacs")
-                       (romacs-agent-board-project-tests--row "c" "~/src/romacs")))))
-      (let ((chips (romacs-agent-board--project-chips rows 40)))
-        (should (equal (substring-no-properties chips) "romacs 2  gnosis 1"))
-        (should (eq (get-text-property 0 'face chips) (plist-get (nth 1 rows) :hue))))
-      (should (equal (substring-no-properties (romacs-agent-board--project-chips rows 14)) "romacs 2 …"))
-      (should (equal (romacs-agent-board--project-chips rows 5) ""))
-      ;; One project: the header's total says it.
-      (should (equal (romacs-agent-board--project-chips (cdr rows) 40) "")))))
+                 (list (romacs-agent-board-project-tests--row "a" "~/src/gnosis" 'approval)
+                       (romacs-agent-board-project-tests--row "b" "~/src/romacs" 'working)
+                       (romacs-agent-board-project-tests--row "c" "~/src/romacs" 'completed)
+                       (romacs-agent-board-project-tests--row "d" "~/src/forge" 'failed)
+                       (romacs-agent-board-project-tests--row "e" "~/src/romacs")
+                       (romacs-agent-board-project-tests--row "f" "~/src/nix")))))
+      (cl-flet ((chips (rows room) (substring-no-properties (romacs-agent-board--project-chips rows room))))
+        ;; What waits leads, though another has more; those at rest are out.
+        (should (equal (chips rows 40) "gnosis 1  romacs 2  forge 1"))
+        (should (eq (get-text-property 0 'face (romacs-agent-board--project-chips rows 40))
+                    (plist-get (car rows) :hue)))
+        (should (equal (chips rows 26) "gnosis 1  romacs 2  +1"))
+        (should (equal (chips rows 12) "gnosis 1  +2"))
+        (should (equal (chips rows 11) ""))
+        (should (equal (chips (last rows 2) 40) ""))
+        ;; One project: the header's total says it.
+        (should (equal (chips (list (nth 1 rows) (nth 2 rows)) 40) ""))))))
 
 (ert-deftest romacs-agent-board-project-news-is-a-state-that-concerns-the-user ()
   (cl-flet ((row (id key) (romacs-agent-board-project-tests--row id "/p" key)))
@@ -68,7 +75,7 @@
         (romacs-agent-event-functions nil))
     (cl-loop for (id . cwd) in '(("a" . "~/src/one/") ("b" . "~/src/one-more/") ("c" . "~/src/one/"))
              for age from 1
-             do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle
+             do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle :done-seq 1
                                                 :cwd (expand-file-name cwd) :last-time (- (float-time) age))
                          romacs-agent--sessions))
     (with-temp-buffer
@@ -83,9 +90,12 @@
           ;; The project alone, not one whose name starts as its does.
           (should (equal (ids) '("a" "c")))
           (should (string-search "Agents › one " (substring-no-properties header-line-format)))
+          ;; The header names it, so its cards do not.
+          (should-not (string-search "one" (buffer-string)))
           (should (equal (plist-get (romacs-list-row) :id) "c"))
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "."))
           (should (equal (ids) '("a" "b" "c")))
+          (should (string-search "one · " (buffer-string)))
           (should (equal (plist-get (romacs-list-row) :id) "c")))))))
 
 (ert-deftest romacs-agent-board-project-is-quiet-at-rest ()
