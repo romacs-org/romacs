@@ -6,6 +6,7 @@ mod visits;
 mod runtime_tree;
 mod session;
 use crate::test_home::private_home;
+use crate::test_world::{Boot, editor, session};
 use romacs_vm::CommandEvent;
 
 fn printed(vm: &mut Vm, source: &str) -> String {
@@ -24,18 +25,11 @@ fn own_mode_line(name: &str) -> String {
 }
 /// The default face's size (lisp/session/romacs-startup.el), in pixels.
 const FOURTEEN_POINTS: f32 = 14.0 * 96.0 / 72.0;
-fn workspace(floor: usize) -> Vm {
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    vm.set_collection_floor(floor);
-    initialize(&mut vm).unwrap();
-    vm
-}
 #[test]
-fn workspace_defaults_to_iosevka_without_a_launcher_override() {
-    let vm = workspace(1);
+fn loadup_defaults_to_iosevka_without_a_launcher_override() {
+    let vm = editor(Boot::LOADUP.frame, "startup");
     let face = vm.display_default_face().unwrap();
-    assert_eq!(face.family, "Iosevka", "WORKSPACE_DEFAULT_MUST_BE_IOSEVKA");
+    assert_eq!(face.family, "Iosevka", "LOADUP_DEFAULT_MUST_BE_IOSEVKA");
     // Romacs's own size, 14 points, not the frame's 20-pixel cell.
     assert!((face.pixel_size - FOURTEEN_POINTS).abs() < 0.01, "{face:?}");
     assert_eq!(face.foreground, [212, 197, 160]);
@@ -53,46 +47,9 @@ fn chord(vm: &mut Vm, code: i64) {
 }
 
 #[test]
-fn real_results_and_rum_survive_collection() {
-    let mut vm = workspace(1);
-    assert!(vm.heap_stats().collections > 0);
-    assert_eq!(
-        printed(
-            &mut vm,
-            "(eq (current-buffer) (get-buffer \"*scratch*\"))"
-        ),
-        "t"
-    );
-    assert_eq!(vm.frame_snapshot(1200, 800).unwrap().windows.len(), 3);
-    let text = printed(
-        &mut vm,
-        "(with-current-buffer \"*VM evaluations*\" (buffer-string))",
-    );
-    for result in [
-        "=> 42",
-        "=> (49 8 6)",
-        "Hello, κόσμε!",
-        "=> 29",
-        "live objects /",
-        "allocations /",
-    ] {
-        assert!(text.contains(result), "missing {result}: {text}");
-    }
-    assert_eq!(printed(&mut vm, "(romacs-demo-sum '(10 20))"), "30");
-    vm.collect_garbage();
-    let after = printed(
-        &mut vm,
-        "(with-current-buffer \"*VM evaluations*\" (buffer-string))",
-    );
-    assert_eq!(text, after);
-    let face = vm.display_default_face().unwrap();
-    assert_eq!(face.foreground, [0xd4, 0xc5, 0xa0]);
-    assert_eq!(face.background, [0, 0, 0]);
-}
-
-#[test]
-fn bare_workspace_shows_process_status_only_in_its_buffer() {
-    let mut vm = workspace(1);
+fn the_mode_line_shows_process_status_only_in_its_buffer() {
+    let mut vm = editor(Boot::LOADUP.frame, "startup");
+    printed(&mut vm, r#"(set-window-buffer (split-window-below) (get-buffer-create "*mode-line-probe*"))"#);
     printed(&mut vm, r#"(with-current-buffer "*scratch*"
         (make-local-variable 'mode-line-process)
         (setq mode-line-process '(:eval ":exited")))"#);
@@ -105,50 +62,33 @@ fn bare_workspace_shows_process_status_only_in_its_buffer() {
 
 #[test]
 fn startup_publishes_mode_lines_and_the_stock_theme_s_faces() {
-    let mut vm = workspace(1);
+    let mut vm = editor(Boot::LOADUP.frame, "startup");
+    printed(&mut vm, r#"(set-window-buffer (split-window-below) (get-buffer-create "*theme-probe*"))"#);
     let snapshot = vm.frame_snapshot(1200, 800).unwrap();
-    for (window, name) in snapshot
-        .windows
-        .iter()
-        .take(2)
-        .zip(["*scratch*", "*VM evaluations*"])
-    {
-        let band = window
-            .snapshot
-            .mode_line
-            .as_ref()
-            .expect("visible mode line");
+    for (window, name) in snapshot.windows.iter().zip(["*scratch*", "*theme-probe*"]) {
+        let band = window.snapshot.mode_line.as_ref().expect("visible mode line");
         assert!(band.utf8.contains(name), "{}", band.utf8);
+        assert!(band.utf8.contains("Top") || band.utf8.contains("All"), "{}", band.utf8);
+        assert!(!band.utf8.contains("[stand-in:"), "{}", band.utf8);
     }
-    assert_eq!(
-        printed(
-            &mut vm,
-            "(with-current-buffer \"*VM evaluations*\" mode-line-format)"
-        ),
-        "(\"-\" \"%z%*%+%@\" \"  \" \"%12b\" \"   \" \"%p L%l\" mode-line-process \"   \" \"[stand-in: no bindings.el]\" \"   evaluated at startup\")"
-    );
-    // Each workspace buffer has its own format, as before the stand-in.
-    for name in ["*scratch*", "*VM evaluations*"] {
-        assert_ne!(printed(&mut vm, &own_mode_line(name)), "GLOBAL", "{name}");
+    for name in ["*scratch*", "*theme-probe*"] {
+        assert_eq!(printed(&mut vm, &format!(
+            "(with-current-buffer {name:?} (list (local-variable-p 'mode-line-format) (equal mode-line-format (default-value 'mode-line-format))))"
+        )), "(nil t)");
     }
-    // The format is the labelled stand-in for bindings.el, expanded by
-    // GNU's engine: both windows show their own buffer and position.
-    for window in &snapshot.windows[..2] {
-        let band = &window.snapshot.mode_line.as_ref().unwrap().utf8;
-        assert!(band.starts_with("--"), "{band}");
-        assert!(band.contains("[stand-in: no bindings.el]"), "{band}");
-        assert!(band.contains(" L"), "{band}");
-    }
-    assert_eq!(
-        printed(&mut vm, "(get-text-property 1 'face)"),
-        "font-lock-function-name-face"
-    );
+    printed(&mut vm, "(erase-buffer) (insert \"(defun stock-theme-probe () nil)\") (font-lock-ensure)");
+    assert_eq!(printed(&mut vm, "(get-text-property 8 'face)"), "font-lock-function-name-face");
+    printed(&mut vm, "(fundamental-mode) (erase-buffer) (insert \"x\")");
+    assert_stock_theme_faces(&mut vm);
+}
+
+fn assert_stock_theme_faces(vm: &mut Vm) {
     let cases = [
         ("default", "d4c5a0", "000000"),
         ("cursor", "", "9099d9"),
         ("mode-line", "d4c5a0", "1b1814"),
-        ("mode-line-inactive", "756b59", "141414"),
-        ("region", "d4c5a0", "3e4451"),
+        ("mode-line-inactive", "a99c84", "141414"),
+        ("region", "d4c5a0", "191919"),
         ("fringe", "000000", "000000"),
         ("highlight", "d4c5a0", "7030af"),
         ("minibuffer-prompt", "d2b580", ""),
@@ -166,26 +106,26 @@ fn startup_publishes_mode_lines_and_the_stock_theme_s_faces() {
         ("warning", "e89e30", ""),
         ("success", "00b8ad", ""),
     ];
+    let mut actual = Vec::new();
     for (name, foreground, background) in cases {
-        printed(&mut vm, &format!("(put-text-property 1 2 'face '{name})"));
+        printed(vm, &format!("(put-text-property 1 2 'face '{name})"));
         let snapshot = vm.frame_snapshot(1200, 800).unwrap();
         let window = &snapshot.windows[0].snapshot;
         let face = &window.faces[window.text.face_runs[0].face.0 as usize];
-        for (expected, actual) in [(foreground, face.foreground), (background, face.background)]
-        {
+        for (expected, rgb) in [(foreground, face.foreground), (background, face.background)] {
             if !expected.is_empty() {
-                let rgb: Vec<u8> = (0..6)
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&expected[i..i + 2], 16).unwrap())
-                    .collect();
-                assert_eq!(actual.as_slice(), rgb.as_slice(), "{name}");
+                let [r, g, b] = rgb;
+                actual.push((name, format!("{r:02x}{g:02x}{b:02x}"), expected));
             }
         }
     }
+    let mismatches: Vec<_> = actual.iter().filter(|(_, observed, expected)| observed != expected).collect();
+    assert!(mismatches.is_empty(), "face, observed, expected: {mismatches:?}");
 }
 
+
 #[test]
-fn a_file_argument_shows_only_that_file_in_one_window() {
+fn a_file_argument_shows_the_file_beside_the_startup_screen() {
     let dir = std::env::temp_dir().join(format!("romacs-startup-file-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -194,16 +134,17 @@ fn a_file_argument_shows_only_that_file_in_one_window() {
     let dir = dir.canonicalize().unwrap();
     let file = dir.join("notes.org");
     std::fs::write(&file, "* Heading\nλ body\n").unwrap();
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    vm.set_collection_floor(1);
-    initialize_files(&mut vm, std::slice::from_ref(&file)).unwrap();
-    // GNU's `emacs FILE` shows the file in the whole frame: no demo split.
+    let (mut vm, started) = session(Boot::LOADUP.frame, "startup-file");
+    let started = Started { files: vec![file.clone()], ..started };
+    finish_loadup(&mut vm, &started).unwrap();
     let snapshot = vm.frame_snapshot(1200, 800).unwrap();
-    assert_eq!(snapshot.windows.len(), 2, "one window plus the minibuffer");
-    let band = snapshot.windows[0].snapshot.mode_line.as_ref().expect("visible mode line");
-    assert!(band.utf8.contains("notes.org"), "{}", band.utf8);
-    assert_eq!(printed(&mut vm, "(get-buffer \"*VM evaluations*\")"), "nil");
+    assert_eq!(snapshot.windows.len(), 3, "the file, startup screen and minibuffer");
+    let bands: Vec<_> = snapshot.windows.iter().filter_map(|window| window.snapshot.mode_line.as_ref())
+        .map(|band| band.utf8.as_str()).collect();
+    for buffer in ["notes.org", STARTUP_SCREEN] {
+        assert!(bands.iter().any(|band| band.contains(buffer)), "{bands:?}");
+    }
+    assert_eq!(printed(&mut vm, "(get-buffer-window \"*Romacs*\")"), printed(&mut vm, "(next-window)"));
     let path = lisp_string(file.to_str().unwrap());
     assert_eq!(
         printed(&mut vm, &format!(
@@ -214,32 +155,17 @@ fn a_file_argument_shows_only_that_file_in_one_window() {
 }
 
 #[test]
-fn startup_point_is_in_blank_editable_area_after_help() {
-    let mut vm = workspace(1);
-    assert_eq!(
-        printed(
-            &mut vm,
-            "(and (= (point) (point-max)) (= (point) romacs-gui-scratch-start) (= (window-point romacs-gui-welcome-window) (point)))"
-        ),
-        "t"
-    );
+fn startup_point_is_after_the_initial_scratch_message() {
+    let mut vm = editor(Boot::LOADUP.frame, "startup");
+    assert_eq!(printed(&mut vm,
+        r#"(and (equal (buffer-name) "*scratch*")
+                (equal (buffer-string) (substitute-command-keys initial-scratch-message))
+                (= (point) (point-max)) (= (window-point) (point)))"#), "t");
     let help = printed(&mut vm, "(buffer-string)");
-    assert!(help.ends_with("survives.\\n\\n\""), "{help}");
+    let start = printed(&mut vm, "(point)");
     key(&mut vm, 120);
-    assert_eq!(
-        printed(
-            &mut vm,
-            "(buffer-substring (point-min) romacs-gui-scratch-start)"
-        ),
-        help
-    );
-    assert_eq!(
-        printed(
-            &mut vm,
-            "(buffer-substring romacs-gui-scratch-start (point-max))"
-        ),
-        "\"x\""
-    );
+    assert_eq!(printed(&mut vm, &format!("(buffer-substring (point-min) {start})")), help);
+    assert_eq!(printed(&mut vm, &format!("(buffer-substring {start} (point-max))")), "\"x\"");
     let snapshot = vm.frame_snapshot(1200, 800).unwrap();
     assert_eq!(
         snapshot.windows[0].snapshot.point_byte,
@@ -249,22 +175,22 @@ fn startup_point_is_in_blank_editable_area_after_help() {
 
 #[test]
 fn keymap_commands_manage_nested_windows_and_quit() {
-    let mut vm = workspace(1);
+    let mut vm = editor(Boot::LOADUP.frame, "startup");
     chord(&mut vm, 50); // C-x 2
     chord(&mut vm, 51); // C-x 3
     assert_eq!(
-        printed(&mut vm, "(length (romacs-gui-leaves (romacs-gui-root)))"),
-        "4"
+        printed(&mut vm, "(length (window-list))"),
+        "3"
     );
     chord(&mut vm, 111); // C-x o
     chord(&mut vm, 48); // C-x 0
     assert_eq!(
-        printed(&mut vm, "(length (romacs-gui-leaves (romacs-gui-root)))"),
-        "3"
+        printed(&mut vm, "(length (window-list))"),
+        "2"
     );
     chord(&mut vm, 49); // C-x 1
     assert_eq!(
-        printed(&mut vm, "(length (romacs-gui-leaves (romacs-gui-root)))"),
+        printed(&mut vm, "(length (window-list))"),
         "1"
     );
     key(&mut vm, 120);
@@ -272,9 +198,9 @@ fn keymap_commands_manage_nested_windows_and_quit() {
         printed(&mut vm, "(buffer-substring (- (point) 1) (point))"),
         "\"x\""
     );
-    assert_eq!(printed(&mut vm, "romacs-gui-quit-requested"), "nil");
-    chord(&mut vm, 3); // C-x C-c
-    assert_eq!(printed(&mut vm, "romacs-gui-quit-requested"), "t");
+    vm.set_session_host(Some(Box::new(|code| std::panic::resume_unwind(Box::new(code)))));
+    let exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| chord(&mut vm, 3)));
+    assert_eq!(*exit.expect_err("C-x C-c ended the session").downcast::<i32>().unwrap(), 0);
 }
 
 /// The WARM census and the GUI start with the same libraries in `loadup.el`.

@@ -456,6 +456,7 @@ fn build_world(dir: &std::path::Path) -> Result<(Vm, Carry, serde_json::Value), 
 
 #[cfg(test)]
 mod tests {
+    use crate::test_world::{Boot, editor};
     use super::*;
 
     /// Either half of a launch font alone keeps the default face's other.
@@ -476,9 +477,7 @@ mod tests {
     /// session's default face realizes (lisp/session/romacs-startup.el).
     #[test]
     fn without_a_launch_font_the_screen_has_the_session_default_faces_font() {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        startup::initialize(&mut vm).unwrap();
+        let vm = editor(Boot::LOADUP.frame, "launch-font");
         let face = vm.display_default_face().unwrap();
         let font = LaunchFont::or_default(None);
         assert_eq!(font.family, face.family);
