@@ -633,6 +633,7 @@ impl Leaf<'_> {
 impl super::job_wait::Parked for Answer {
     const SITE: &'static str = "directory";
     const WAITING: &'static str = "Reading directory";
+    const HOLDS: bool = true;
     fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> {
         &mut vm.directory_jobs
     }
@@ -644,6 +645,7 @@ impl super::job_wait::Parked for Answer {
 impl super::job_wait::Parked for Created {
     const SITE: &'static str = "make-temp-file";
     const WAITING: &'static str = "Creating temporary file";
+    const HOLDS: bool = true;
     fn commits(args: &[Value]) -> bool { args[3].integer_value() != Some(0) }
     fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> {
         &mut vm.temp_file_jobs
@@ -713,6 +715,7 @@ impl Leaf<'_> {
                                             failed: fn() -> T, args: &[Value]) -> crate::prim::Next {
         let pool = pool.ok_or_else(|| Fault::Error(format!("{}: worker unavailable", T::WAITING)))?;
         let ticket = pool.start(work, failed).map_err(|error| Fault::Error(format!("{}: {error}", T::WAITING)))?;
+        if T::HOLDS { self.job_hold(ticket.fd()); }
         self.job_park(ticket, args)
     }
 
