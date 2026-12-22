@@ -35,7 +35,7 @@ impl SignalHandler {
 
 pub(crate) fn member(vm: &Vm, wanted: Value, mut values: Value) -> bool {
     let mut walk = crate::tails::TailWalk::new(values);
-    while let Ok((value, tail)) = vm.cons_pair(values) {
+    while let Some((value, tail)) = vm.cons_pair_if(values) {
         if value == wanted { return true; }
         values = tail;
         if walk.cycle(values) { break; }
@@ -46,7 +46,7 @@ pub(crate) fn member(vm: &Vm, wanted: Value, mut values: Value) -> bool {
 fn matches(vm: &Vm, conditions: Value, mut choices: Value) -> bool {
     if choices.tag() != 3 { return choices == Value::TRUE || member(vm, choices, conditions); }
     let mut walk = crate::tails::TailWalk::new(choices);
-    while let Ok((choice, tail)) = vm.cons_pair(choices) {
+    while let Some((choice, tail)) = vm.cons_pair_if(choices) {
         if choice == Value::TRUE || member(vm, choice, conditions) { return true; }
         choices = tail;
         if walk.cycle(choices) { break; }

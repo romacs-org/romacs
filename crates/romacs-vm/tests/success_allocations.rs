@@ -239,3 +239,14 @@ fn searches_and_scans_allocate_nothing_per_call() {
         assert!(allocations <= 8, "{body}: {allocations} allocations for 1000 calls");
     }
 }
+
+/// A clause or a condition list that does not match costs no error text.
+#[test]
+fn handler_clauses_that_do_not_match_allocate_nothing() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    let form = |clauses: &str| format!("(condition-case nil (car 1) {clauses} (wrong-type-argument 'caught))");
+    let one = count_calls(&mut vm, &form("(no-such 1)"), "caught");
+    let many = count_calls(&mut vm, &form(&"(no-such 1) ((no-such nor-this) 2) ".repeat(20)), "caught");
+    assert!(many <= one + 8, "{one} allocations with one clause that does not match, {many} with 40");
+}
