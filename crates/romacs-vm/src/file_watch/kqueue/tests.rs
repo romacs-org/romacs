@@ -290,3 +290,59 @@ fn a_queue_that_cannot_be_read_ends_the_loop_with_its_error() {
     assert!(watch_loop(state, &OwnedFd::from(null()), &null()).is_err());
     watch.remove(id);
 }
+
+/// The listing is read with no lock held, so main can change the watches
+/// meanwhile: what it dropped is not told, and what it kept is told once.
+#[test]
+fn a_listing_read_off_the_lock_reaches_only_the_watches_still_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (kept, dropped) = (tmp.path().join("kept"), tmp.path().join("dropped"));
+    let mut watch = FileWatch::default();
+    let ids = [&kept, &dropped].map(|dir| {
+        fs::create_dir(dir).unwrap();
+        subscribe(&mut watch, dir, None)
+    });
+    let changed: Vec<Rereading> = {
+        let shared = watch.worker.as_ref().unwrap().state.lock();
+        [&kept, &dropped].map(|dir| {
+            let wd = shared.table.wd_for_dir(dir.as_os_str().as_bytes()).unwrap();
+            Rereading { wd, path: dir.clone(), device: shared.backend.dirs[&wd].device, retried: false }
+        }).into()
+    };
+    watch.remove(ids[1]);
+    for dir in [&kept, &dropped] {
+        fs::write(dir.join("f"), "x").unwrap();
+    }
+    reread(&watch.worker.as_ref().unwrap().state, &changed);
+    expect_event(&mut watch, ids[0], Action::Created, &kept.join("f"));
+    assert!(!watch.valid(ids[1]));
+    assert!(watch.take_deliveries().iter().all(|d| d.id == ids[0] && d.action != Action::Created));
+    watch.remove(ids[0]);
+    assert!(watch.is_empty());
+}
+
+/// A file replaced by one nobody may read is still watched, by its metadata,
+/// and so are the others of its directory.
+#[test]
+fn a_named_file_that_cannot_be_opened_is_sampled_and_stops_no_watch() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, new) = (tmp.path().join("dir"), tmp.path().join("new"));
+    let named = dir.join("named");
+    fs::create_dir(&dir).unwrap();
+    fs::write(&named, "x").unwrap();
+    let mut watch = FileWatch::default();
+    let whole = subscribe(&mut watch, &dir, None);
+    let file = subscribe(&mut watch, &dir, Some(b"named"));
+    fs::write(&new, "y").unwrap();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::rename(&new, &named).unwrap();
+    expect_event(&mut watch, file, Action::Changed, &named);
+    let other = dir.join("other");
+    fs::write(&other, "z").unwrap();
+    expect_event(&mut watch, whole, Action::Created, &other);
+    assert!(watch.valid(file) && watch.valid(whole));
+    watch.remove(file);
+    watch.remove(whole);
+    assert!(watch.is_empty());
+}
