@@ -39,8 +39,10 @@ fn counts(vm: &Vm) -> Vec<(String, u64)> {
     let census = romacs_vm::world::image::census(vm, &());
     let scalar = |name: &str| !name.contains([':', '<', '[', '(']);
     // The session's own, never copied: a frozen region's encoded bytes, and
-    // the entry a dropped handle leaves until a collection.
+    // the entry left until a collection by the handle that carried a literal
+    // from the reader to its evaluation. No live handle may be missed here.
     let own = |name: &str| name.ends_with("frozen::regions::Backing") || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
+    assert!(!census["kinds"].as_array().unwrap().iter().any(|kind| kind["type"].as_str().unwrap().ends_with("handle::Rooted")), "no handle is live");
     let mut counts: Vec<_> = census["kinds"].as_array().unwrap().iter()
         .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap()))
         .filter(|(name, _)| !scalar(name) && !own(name)).collect();
@@ -370,6 +372,7 @@ fn session_with_zygote(dir: &Path) -> Vm {
 #[cfg(target_os = "linux")]
 fn after_a_zygote(dir: &Path) {
     let mut vm = session_with_zygote(dir);
+    assert_ne!(eval(&mut vm, "(length (romacs--frozen-regions))"), "0", "the record keeps the reply");
     ask(&mut vm);
     pass(&mut vm, Duration::from_millis(1));
     eval(&mut vm, "(isolate-kill-all)");

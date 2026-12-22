@@ -45,7 +45,8 @@ impl Backing {
     }
 }
 
-/// Frozen regions by id. Slot zero is reserved and stays empty. A new or restored VM starts with that slot alone.
+/// Frozen regions by id. Slot zero is reserved and stays empty. A new VM starts
+/// with that slot alone, and a worker of a live image with its session's.
 ///
 /// The table grows to the most regions ever live at once and is never
 /// truncated, so a sum over its slots costs every slot ever used. What
