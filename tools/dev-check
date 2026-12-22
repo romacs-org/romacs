@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Check a branch before landing: what would fail, cheapest first.
 
-  --quick     edit loop only: selected Python files, runtime Lisp lint, Rust
-              unit targets in changed crates and directly reached integration
-              tests. No landing verdict. Unmapped changes need an explicit check.
+  --quick     edit loop only: selected Python files, the source inventories
+              (gaps, agents, epoch) and layout suites the paths can leave
+              stale, runtime Lisp lint and ERT, Rust unit targets in changed
+              crates, directly reached integration tests, the Rust tests that
+              read subr.el or files.el, and for romacs-vm its source-only
+              rules. No landing verdict. Unmapped changes need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -582,12 +585,14 @@ def quick(root, names, trunk, binary, threads):
     if files:
         print('quick:', *files, flush=True)
         stages.append(('python', *python_stage(root, files)))
+    inventories = {'agents': agents, 'epoch': epoch, 'gaps': gaps}
+    stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names))
     ert = impact.quick_ert(names)
     if ert:
         if lisp_files(ert, root):
             stages.append(('lint', *lint(root, ert, trunk, binary, required=True)))
         stages.append(('ert', *quick_ert(root, ert, binary)))
-    other = set(names) - ert - impact.QUICK_TOOLS.keys()
+    other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))
     if not stages:

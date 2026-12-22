@@ -496,9 +496,35 @@ class Quick(unittest.TestCase):
         with patch('builtins.print'):
             return check.quick(ROOT, names, 'HEAD', None, 1)
 
+    def setUp(self):
+        # The inventories read the whole tree: each has its own tests.
+        for stage in ('python_stage', 'gaps'):
+            patcher = patch.object(check, stage, return_value=('ok', '', []))
+            setattr(self, stage, patcher.start())
+            self.addCleanup(patcher.stop)
+
     def test_docs_and_missing_lisp_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
+        self.python_stage.assert_not_called()
+        self.gaps.assert_not_called()
         self.assertEqual(self.quick('lisp/deleted.el'), 2)
+
+    def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
+        with patch.object(check, 'lint', return_value=('ok', '', [])), \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])), \
+             patch.object(check, 'tests', return_value=('ok', '', [])) as tests:
+            self.assertEqual(self.quick('lisp/editing/simple.el'), 0)
+            tests.assert_not_called()
+            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el'):
+                self.assertEqual(self.quick(path, 'lisp/editing/simple.el'), 0)
+                tests.assert_called_with(ROOT, {path}, 1, focused=True)
+
+    def test_a_stale_inventory_fails_the_edit_loop(self):
+        with patch.object(check, 'lint', return_value=('ok', '', [])), \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])):
+            self.gaps.return_value = ('FAIL', '1 call', ['x'])
+            self.assertEqual(self.quick('lisp/editing/simple.el'), 1)
+            self.gaps.assert_called_once_with(ROOT)
 
     def test_suite_edit_runs_ert_without_rust(self):
         path = 'test/romacs/lisp/line-move-tests.el'
