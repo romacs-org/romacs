@@ -23,6 +23,7 @@
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-log-fill)
 (require 'romacs-agent-log-draft)
+(require 'romacs-agent-log-draft-keep)
 (require 'romacs-agent-log-links)
 (require 'romacs-agent-actions)
 (require 'romacs-agent-rows)
@@ -141,6 +142,7 @@ where the chat reads and acts on SESSION, this editor by default
         (set-marker-insertion-type romacs-agent-log--end t)
         (romacs-agent-log--separator t)
         (puthash (romacs-agent-id session) buffer chats)
+        (romacs-agent-log--draft-keep)
         (add-hook 'kill-buffer-hook #'romacs-agent-log--unregister-chat nil t)
         (add-hook 'window-buffer-change-functions #'romacs-agent-log--shown nil t)))
     (unless later (with-current-buffer buffer (romacs-agent-log--ensure-filled)))
@@ -248,15 +250,8 @@ session, this editor's by default."
 ;; composer's unsent text; its transcript is drawn from the records.
 (defun romacs-agent-log--desktop-save (_dirname)
   "Return desktop save metadata for the current agent chat buffer."
-  ;; A queued message in the composer to edit is no draft: it waits
-  ;; where it was, as it was, for the next session.  Gone from the queue
-  ;; meanwhile, the composer's text is all there is of it: a draft.
   (list :session (romacs-agent-id romacs-agent-log--session)
-        :draft (if (and romacs-agent-log-queue--editing
-                        (memq romacs-agent-log-queue--editing
-                              (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
-                   ""
-                 (romacs-agent-log--draft-raw))))
+        :draft (romacs-agent-log--draft-unsent) :at (float-time)))
 
 (defun romacs-agent-log-desktop-restore (_file _name misc)
   "The chat of MISC's session with its draft, drawn when a window first
@@ -270,13 +265,7 @@ Return nil when the session is gone or settled without a non-blank draft."
                  (setq warm-restart-handler-skipped t))
                nil)
       (when-let* ((buffer (romacs-agent-log-chat session t)))
-        (with-current-buffer buffer
-          ;; A chat sending its draft has one already: the one it sends.
-          (unless (or romacs-agent-log--sending (string-empty-p draft))
-            (romacs-agent-log--edit-draft
-             (lambda () (save-excursion (goto-char (point-max)) (insert draft))))
-            (when romacs-agent-log--floating
-              (romacs-agent-composer-sync-pill (current-buffer)))))
+        (with-current-buffer buffer (romacs-agent-log--draft-from-image draft (plist-get misc :at)))
         buffer))))
 
 (add-to-list 'desktop-buffer-mode-handlers '(romacs-agent-log-mode . romacs-agent-log-desktop-restore))

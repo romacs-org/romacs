@@ -473,6 +473,10 @@ pub struct Vm {
     // GC_CLASS(Free)
     // CELL(Plain)
     temp_file_jobs: worker_jobs::JobTickets<prim::prims::temp_file::Created>,
+    #[snapshot(at_rest)]
+    // GC_CLASS(Free)
+    // CELL(Plain)
+    agent_draft_jobs: worker_jobs::JobTickets<prim::prims::agent_draft::Kept>,
     // GC_CLASS(Free)
     scan_ids: syntax_index::ScanIds,
     // An alias names a symbol slot, a Value in all but type.
