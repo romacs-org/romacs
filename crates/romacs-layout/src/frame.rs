@@ -84,7 +84,7 @@ impl LayoutEngine {
         let mut ends = Vec::new();
         for (z, child) in snapshot.children.iter().enumerate() {
             let z = i32::try_from(z).map_err(|_| "too many child frames")?;
-            let mut last = kept.iter().position(|laid| laid.snapshot.id == child.id).map(|at| kept.swap_remove(at));
+            let mut last = kept.iter().position(|laid| laid.snapshot.id == child.id).map(|at| kept.remove(at));
             let (frame, child_ends) = layout_child(&mut last, snapshot, child, presentation, z, cursor, &mut self.store)?;
             self.children.extend(last);
             frames.push(frame);
