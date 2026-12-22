@@ -11,6 +11,7 @@ use romacs_json::scanner::{EventKind, Scanner};
 use serde::Deserialize;
 
 use super::Transcript;
+use crate::worker_jobs::Stop;
 
 const CHUNK: usize = 1 << 16;
 
@@ -51,23 +52,24 @@ fn ends_turn(line: &[u8]) -> bool {
         && !of_subagent(line)
 }
 
-/// The turns the journal at PATH saw end, counted without parsing a line but
-/// those that end a Codex turn.
+/// The turns the first SIZE bytes of the journal at PATH saw end, counted
+/// without parsing a line but those that end a Codex turn. A last line with
+/// no newline is still being written, and not counted.
 ///
 /// # Errors
 ///
-/// Returns any I/O error opening or reading `path`.
-pub fn count_turns(path: &Path) -> io::Result<u64> {
-    let mut reader = open(path)?;
+/// Any I/O error opening or reading `path`, or `Interrupted` once STOP holds.
+pub(crate) fn count_turns(path: &Path, size: u64, stop: Stop<'_>) -> io::Result<u64> {
+    let mut reader = open(path)?.take(size);
     let mut line = Vec::new();
     let mut turns = 0u64;
-    while reader.read_until(b'\n', &mut line)? > 0 {
-        if ends_turn(&line) {
-            turns += 1;
-        }
+    loop {
+        if stop() { return Err(io::ErrorKind::Interrupted.into()); }
+        if reader.by_ref().take(CHUNK as u64).read_until(b'\n', &mut line)? == 0 { return Ok(turns); }
+        if line.last() != Some(&b'\n') { continue; }
+        turns += u64::from(ends_turn(&line));
         line.clear();
     }
-    Ok(turns)
 }
 
 #[derive(Default, Deserialize)]
@@ -294,9 +296,25 @@ mod tests {
             r#"{"out":{"type":"turn.completed"},"seq":11}"#,
             r#"{"out":{"type":"turn.failed"},"seq":12}"#,
         ];
-        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
-        assert_eq!(count_turns(&path).unwrap(), 9);
+        let whole = lines.join("\n") + "\n";
+        let size = whole.len() as u64;
+        // Appended as it is counted, or still being written: not its turns yet.
+        std::fs::write(&path, whole.clone() + lines[8]).unwrap();
+        assert_eq!(count_turns(&path, size, &|| false).unwrap(), 9);
+        assert_eq!(count_turns(&path, size + lines[8].len() as u64, &|| false).unwrap(), 9);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_count_given_up_stops_within_a_long_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        std::fs::write(&path, vec![b'x'; CHUNK * 4]).unwrap();
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let stop = || looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 2;
+        let stopped = count_turns(&path, u64::MAX, &stop).unwrap_err();
+        assert_eq!(stopped.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(looks.into_inner(), 3);
     }
 }

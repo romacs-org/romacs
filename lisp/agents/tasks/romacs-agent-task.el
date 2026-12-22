@@ -33,7 +33,8 @@
   "The session SUMMARY says (`romacs-agent-summary') as a task record, with
 what it does now (`romacs-agent-task-read-progress') and had of its parent's
 messages (`romacs-agent-task-read-messages'); one still running says what to
-do next, and one whose plan offer waits on its user says so (planOffered)."
+do next, and one whose plan offer waits on its user says so (planOffered).
+Its turns are null while not counted (`romacs-agent-tools--count-turns')."
   (let* ((null (lambda (v) (or v :null)))
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
@@ -45,7 +46,9 @@ do next, and one whose plan offer waits on its user says so (planOffered)."
                                           (romacs-agent-summary-requested-model summary)))
                 "role" (funcall null (romacs-agent-summary-role summary))
                 "parent" (funcall null (romacs-agent-summary-parent summary))
-                "turns" (romacs-agent-summary-turns summary) "result" (funcall null (romacs-agent-summary-reply summary))
+                "turns" (if (romacs-agent-summary-turns-uncounted summary) :null
+                          (romacs-agent-summary-turns summary))
+                "result" (funcall null (romacs-agent-summary-reply summary))
                 "cost" (funcall null (romacs-agent-summary-cost summary))
                 "cwd" (funcall null (romacs-agent-summary-cwd summary))
                 "conversation" (romacs-agent-summary-conversation summary)
@@ -67,16 +70,19 @@ do next, and one whose plan offer waits on its user says so (planOffered)."
 taskId (`romacs-agent-tools--task'), with sentMessages, what became of
 the caller's messages to it (`romacs-agent-sent-messages')."
   (romacs-mcp-check-instance arguments)
-  (let ((caller (romacs-agent-tools--caller)))
-    (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
+  (let ((caller (romacs-agent-tools--caller)) (id (romacs-agent-tools--resolve (gethash "taskId" arguments))))
+    (romacs-agent-tools--count-turns id)
+    (romacs-agent-tools--told id
                               (lambda (id)
-                                ;; Both read after the lookup, which may wait.
+                                ;; Both read after the lookup and the count, which may wait.
                                 (let* ((mine (and-let* ((caller) (own (romacs-agent-summary caller)))
                                                (romacs-agent-summary-messages own)))
-                                       (summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
-                                  (puthash "sentMessages"
-                                           (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)
-                                           task)
+                                       (summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary))
+                                       (sent (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)))
+                                  ;; Numbered from a turn not known yet.
+                                  (when (eq (gethash "turns" task) :null)
+                                    (seq-doseq (row sent) (puthash "turn" :null row)))
+                                  (puthash "sentMessages" sent task)
                                   task)))))
 
 (defconst romacs-agent-tools--ack-keys
@@ -118,11 +124,8 @@ delegated tasks with ALL."
      (romacs-agent-index-prefixed-ids prefix))))
 
 (defun romacs-agent-tools--ask-owner (id)
-  "Load session ID if known, its turns counted in full when it loaded from
-its records' tail (`romacs-agent-tools--count-turns'); t when found."
-  (when-let* ((session (romacs-agent-get id)))
-    (romacs-agent-tools--count-turns session)
-    t))
+  "Load session ID if known; t when found."
+  (and (romacs-agent-get id) t))
 
 (defun romacs-agent-tools--resolve (id)
   "The id of the task named by ID, exact or a unique prefix the caller
@@ -138,23 +141,38 @@ sees, asked of its owner (`romacs-agent-tools--ask-owner').  A
 
 (declare-function romacs--journal-turn-count "crates/romacs-vm/src/prims/agent_log.rs" (path))
 
-(defun romacs-agent-tools--count-turns (session)
-  "Count SESSION's turns once when it loaded from its records' tail
-\(`romacs-agent--turns-partial'): the turn ends in its journal, and an
-old chat's in SQLite before its journal's (`romacs-agent-events-seam'),
-or, its journal a copy of some of them, whichever are more."
-  (when (gethash session romacs-agent--turns-partial)
+(defun romacs-agent-tools--turns-kept (session)
+  "The turns SESSION's records on disk saw end, or nil when they cannot be
+told now: the turn ends in its journal, and an old chat's in SQLite
+before its journal's (`romacs-agent-events-seam'), or, its journal a copy
+of some of them, whichever are more.  The journal is counted last, and
+the caller's turn waits for it."
+  (let* ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
+         (seam (romacs-agent-events-seam session))
+         (in-sqlite (if seam (romacs-agent-events-turns session (and (eql (cdr seam) 0) (car seam))) 0))
+         (in-journal (and in-sqlite (if (file-exists-p journal) (romacs--journal-turn-count journal) 0))))
+    (when in-journal
+      (if (eql (cdr seam) 0) (+ in-journal in-sqlite) (max in-journal in-sqlite)))))
+
+(defun romacs-agent-tools--count-turns (id)
+  "Count session ID's turns when it loaded from its records' tail
+\(`romacs-agent--turns-partial').  Whoever shows them asks: a long
+journal's count is waited for.  One that fails, or is quit, leaves them
+unknown, and is made again when next asked."
+  (when-let* ((session (romacs-agent-get id))
+              (told (gethash session romacs-agent--turns-partial))
+              (before (romacs-agent-turns session))
+              (count (condition-case err (romacs-agent-tools--turns-kept session)
+                       (error (message "romacs-agent: cannot count the turns of %s: %s" id (error-message-string err))
+                              nil)))
+              ;; Another count may have ended meanwhile.
+              (told-since (gethash session romacs-agent--turns-partial)))
+    ;; Those that ended meanwhile are not in COUNT; those a host told are.
+    (cl-incf count (- (romacs-agent-turns session) before (- told-since told)))
+    (when (> count (romacs-agent-turns session))
+      (romacs-agent--turns-counted session count))
     (remhash session romacs-agent--turns-partial)
-    (let* ((dir (romacs-agent-dir session))
-           (journal (and dir (expand-file-name "journal.jsonl" dir)))
-           (in-journal (or (and journal (file-regular-p journal) (ignore-errors (romacs--journal-turn-count journal))) 0))
-           (seam (romacs-agent-events-seam session))
-           (count (pcase seam
-                    ('nil in-journal)
-                    (`(,end . 0) (+ in-journal (or (romacs-agent-events-turns session end) 0)))
-                    (_ (max in-journal (or (romacs-agent-events-turns session) 0))))))
-      (when (> count (romacs-agent-turns session))
-        (romacs-agent--turns-counted session count)))))
+    (romacs-agent--summary-stale id)))
 
 (defun romacs-agent-tools--told (id answer)
   "Return ANSWER applied to ID after ensuring session ID is loaded."
