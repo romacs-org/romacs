@@ -1,0 +1,1 @@
+romacs--session-image-write always returns a ticket; romacs--session-image-remove is new; romacs--session-image-settle takes SECONDS and returns (SIZE . UNCERTAIN).

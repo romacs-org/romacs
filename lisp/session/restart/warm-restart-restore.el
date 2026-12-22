@@ -55,25 +55,35 @@ restore from the command loop runs."
             warm-restart--steps)
       (setq warm-restart--step-end now))))
 
+(defcustom warm-restart-part-wait 30
+  "Seconds the reader of an image's part may take.
+Past them the restore goes on without it and names it."
+  :group 'warm-restart
+  :type 'number)
+
 (defun warm-restart--restore-parts (form then)
   "Hand each part of FORM to its reader, one after another, and call THEN
 with the problems once every reader is through: one a reader that is
-undefined or signalled.  Those of a session that ended by itself, FORM's
-`:left-parts', are named and not taken (`warm-restart-part-left')."
+undefined, signalled or never said so (`warm-restart-part-wait').  Those
+of a session that ended by itself, FORM's `:left-parts', are named and not
+taken (`warm-restart-part-left')."
   (let* ((left (plist-get form :left-parts)) (parts (or (plist-get form :parts) left)) (problems nil))
     (cl-labels ((next ()
                   (if (null parts)
                       (funcall then (nreverse problems))
-                    (pcase-let ((`(,reader . ,data) (pop parts)) (called nil) (start (float-time)))
-                      (cl-flet ((through ()
+                    (pcase-let ((`(,reader . ,data) (pop parts)) (called nil) (start (float-time)) (timer nil))
+                      (cl-flet ((through (&optional problem)
                                   (unless called
                                     (setq called t)
+                                    (when timer (cancel-timer timer))
+                                    (when problem (push (list :part reader :reason problem) problems))
                                     (warm-restart--timed (list :part reader) start)
                                     (next))))
+                        (setq timer (run-at-time warm-restart-part-wait nil #'through
+                                                 (format "not through in %s s" warm-restart-part-wait)))
                         (condition-case err
                             (let ((warm-restart-part-left (and left t))) (funcall reader data #'through))
-                          (error (push (list :part reader :reason (error-message-string err)) problems)
-                                 (through))))))))
+                          (error (through (error-message-string err)))))))))
       (next))))
 
 (defun warm-restart--restore-globals (form buffers &optional part)
@@ -193,7 +203,8 @@ saying why it stays, else nil."
         (unless (romacs-checkpoint--hold unsaved)
           (error "This session's checkpoint does not hold its unsaved text"))
         (let ((file (romacs-checkpoint--image-file image)))
-          (when (warm-restart--own-image-p file) (delete-file file)))
+          (when (and (warm-restart--own-image-p file) (not (romacs-checkpoint--remove file)))
+            (error "The disk has not removed the image yet")))
         nil)
     ;; Cut short once the image was gone, it had settled.
     ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))

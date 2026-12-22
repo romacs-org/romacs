@@ -467,9 +467,9 @@ end nobody confirmed and deleting it at one the user did."
 
 (defun romacs-checkpoint--covers-p (buffers)
   "Non-nil when this session's image on the disk holds what is unsaved in
-each of BUFFERS as it is now (`romacs-checkpoint--mark')."
+each of BUFFERS as it is now (`romacs-checkpoint--mark'), and will."
   (let ((file (plist-get romacs-checkpoint--written :file)))
-    (and file (file-exists-p file)
+    (and file (not (plist-get romacs-checkpoint--written :uncertain)) (file-exists-p file)
          (cl-every (lambda (buffer)
                      (let ((mark (romacs-checkpoint--seen-mark (romacs-checkpoint--look buffer))))
                        (and mark (member (car mark) (plist-get romacs-checkpoint--written :ids))
@@ -481,7 +481,12 @@ each of BUFFERS as it is now (`romacs-checkpoint--mark')."
 \(`romacs-checkpoint--covers-p'), written now, with its hooks on even when
 the mode is off."
   (or (null buffers)
-      (progn (romacs-checkpoint--hooks t) (romacs-checkpoint-now) (romacs-checkpoint--covers-p buffers))))
+      (progn (romacs-checkpoint--hooks t)
+             ;; One that may not last is written again.
+             (when (plist-get romacs-checkpoint--written :uncertain)
+               (setq romacs-checkpoint--written (list :file (romacs-checkpoint--own-file) :time 0)))
+             (romacs-checkpoint-now)
+             (romacs-checkpoint--covers-p buffers))))
 
 (defun romacs-checkpoint--settle (result)
   "Delete RESULT's checkpoint once it is recovered whole and this session's
@@ -490,9 +495,10 @@ stays.  RESULT, `:ok' nil and an `:error' if it stayed."
   (if (not (plist-get result :ok))
       result
     (condition-case err
-        (if (romacs-checkpoint--hold (romacs-checkpoint--recovered-buffers result))
-            (progn (delete-file (plist-get result :file)) result)
-          (append (list :ok nil :error "replacement checkpoint did not cover recovered buffers") result))
+        (cond ((not (romacs-checkpoint--hold (romacs-checkpoint--recovered-buffers result)))
+               (append (list :ok nil :error "replacement checkpoint did not cover recovered buffers") result))
+              ((romacs-checkpoint--remove (plist-get result :file)) result)
+              (t (append (list :ok nil :error "the disk has not removed it yet") result)))
       ((error quit) (if (file-exists-p (plist-get result :file))
                         (append (list :ok nil :error (error-message-string err)) result)
                       result)))))
@@ -558,7 +564,7 @@ Return how many were deleted."
     (if (and stale (or (not (called-interactively-p 'any))
                        (yes-or-no-p (format "Delete %d stale checkpoint%s and the text in them? "
                                             (length stale) (if (cdr stale) "s" "")))))
-        (progn (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale)
+        (progn (mapc #'romacs-checkpoint--remove stale)
                (length stale))
       0)))
 
@@ -568,7 +574,7 @@ Return how many were deleted."
 said in the echo area when called interactively."
   (interactive)
   (romacs-checkpoint--own)
-  (ignore-error file-error (romacs-checkpoint--collect))
+  (romacs-checkpoint--collect)
   (let ((status (list :mode romacs-checkpoint-mode :file (plist-get romacs-checkpoint--written :file)
                       :stale (length (romacs-checkpoint-stale)))))
     (when (called-interactively-p 'any)

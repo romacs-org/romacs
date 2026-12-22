@@ -6,7 +6,8 @@
 //! image, then asks the new session, over its socket, until it is the
 //! target (its executable), shows a window, has run its init, its restore
 //! has not failed, and it answers within a second twice in a row (its
-//! restore goes on behind the progress bar), or a deadline passes. A
+//! restore goes on behind the progress bar), or its restore has failed or
+//! a deadline passes. A
 //! target that fails is asked what it is running (its inspect endpoint, the
 //! reply kept beside the record), stopped, and the old build started again
 //! with the image kept for it, judged the same way. Every phase is written to the plan's record,
@@ -86,6 +87,8 @@ fn plan(json: &Json) -> Result<Plan, String> {
     })
 }
 
+const RESTORE_FAILED: &str = "restore: failed";
+
 /// What a session's HEALTH answer says is missing for it to count as up,
 /// as SIDE's: None when nothing is.
 fn missing(health: &Json, side: &Side) -> Option<String> {
@@ -99,7 +102,7 @@ fn missing(health: &Json, side: &Side) -> Option<String> {
     // A restore still going on is no obstacle: it goes on behind the
     // progress bar while the session answers.
     match health["restore"].as_str() {
-        Some("failed") => Some(format!("restore: failed: {}", health["restoreError"].as_str().unwrap_or("?"))),
+        Some("failed") => Some(format!("{RESTORE_FAILED}: {}", health["restoreError"].as_str().unwrap_or("?"))),
         _ => None,
     }
 }
@@ -393,6 +396,8 @@ fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
                     return (None, pid);
                 }
             }
+            // A failed restore stays failed.
+            Some(why) if why.starts_with(RESTORE_FAILED) => return (Some(why), pid),
             Some(why) => {
                 answered = 0;
                 last = why;

@@ -7,6 +7,10 @@
 ;;; Commentary:
 ;; The old process publishes an image for a named server.  The new
 ;; process claims the image when it starts, then removes the pending file.
+;; Two others read the file: a server a launcher started before the
+;; supervisor did (`warm-restart-adopt-pending'), for the image's name, and
+;; an agent's relay (crates/romacs-mcp/src/reconnect.rs), which holds calls
+;; back while the file exists.
 
 ;;; Code:
 

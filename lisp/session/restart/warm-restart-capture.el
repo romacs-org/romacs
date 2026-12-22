@@ -22,7 +22,7 @@
 (declare-function romacs-checkpoint--meta "romacs-checkpoint-write" ())
 (declare-function romacs-checkpoint--bounded-undo "romacs-checkpoint-write" (list limit))
 (declare-function romacs-checkpoint--disk-meta "romacs-checkpoint-write" (record))
-(declare-function romacs--session-image-write "session_image.rs" (file form buffers &optional background))
+(declare-function romacs--session-image-write "session_image.rs" (file form buffers))
 
 (defvar uniquify-managed)
 (defvar warm-restart--deferred)
@@ -488,11 +488,11 @@ of the form, called with the records of no buffer and the windows' renames."
           (delq nil (mapcar #'warm-restart--captured-blob kept))
           (mapcar #'warm-restart--captured-record kept))))
 
-(defun warm-restart--write-image (file image head &optional background)
-  "Write IMAGE (`warm-restart--image') to FILE, HEAD, a plist, in its form:
-its size, or with BACKGROUND a ticket (`romacs--session-image-settle')."
+(defun warm-restart--write-image (file image head)
+  "Have IMAGE (`warm-restart--image') written to FILE, HEAD, a plist, in its
+form: a ticket (`romacs--session-image-settle')."
   (romacs--session-image-write
-   file (concat (substring (car image) 0 -1) " " (substring (warm-restart--print head) 1)) (nth 1 image) background))
+   file (concat (substring (car image) 0 -1) " " (substring (warm-restart--print head) 1)) (nth 1 image)))
 
 (defun warm-restart--with-staging (function)
   "Call FUNCTION, then kill the staging buffers made in it

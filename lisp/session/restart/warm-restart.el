@@ -101,8 +101,8 @@ live processes."
 (defun warm-restart-write (&optional plan file)
   "Write a session image of PLAN (default: `warm-restart-plan') to FILE,
 by default this session's (`romacs-checkpoint--own-file').
-Return FILE.  Signal `warm-restart-blocked' during restore or when a
-buffer is blocked."
+Return FILE once it is on the disk.  Signal `warm-restart-blocked' during
+restore or when a buffer is blocked."
   (when (eq warm-restart--operation 'restore)
     (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
   (let* ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan))))
@@ -113,36 +113,26 @@ buffer is blocked."
               (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked)))
     (warm-restart--with-staging
       (lambda ()
-        (warm-restart--write-image
-         file (warm-restart--image (mapcar #'warm-restart--capture (warm-restart--carried plan))
-                                   (lambda (lost renames) (warm-restart--session plan lost renames)))
-         (warm-restart--head))))
+        (let ((image (warm-restart--image (mapcar #'warm-restart--capture (warm-restart--carried plan))
+                                          (lambda (lost renames) (warm-restart--session plan lost renames)))))
+          (unless (romacs-checkpoint--landed (warm-restart--write-image file image (warm-restart--head)) t)
+            (error "The disk does not take the session image: %s" file)))))
     file))
 
 ;;;; Immediate restore
 
-(defcustom warm-restart-part-wait 30
-  "Seconds to wait for image part readers in an interactive restore.
-On timeout the restore stops before applying buffers and keeps the image."
-  :group 'warm-restart
-  :type 'number)
-
 (defun warm-restart--restore-parts-now (form)
-  "The problems of FORM's parts, waiting for their readers here, at most
-`warm-restart-part-wait' seconds: a restore asked of a running session.
-The wait pumps what readers wait on, processes, timers and worker VMs'
-answers, never the keyboard; past it the restore stops before any buffer
-comes back, the image kept."
-  (let ((result :pending) (deadline (+ (float-time) warm-restart-part-wait)))
+  "The problems of FORM's parts, waiting for their readers here: a restore
+asked of a running session.  The wait pumps what readers wait on,
+processes, timers and worker VMs' answers, never the keyboard."
+  (let ((result :pending))
     (warm-restart--restore-parts form (lambda (problems) (setq result problems)))
-    (while (and (eq result :pending) (< (float-time) deadline))
+    (while (eq result :pending)
       ;; Subprocesses, then worker VMs, then timers: a reader may be told
       ;; it is through by any of them.
       (accept-process-output nil 0.02)
       (when (fboundp 'romacs--isolate-pump) (romacs--isolate-pump 0.02))
       (when (fboundp 'romacs--timer-check) (romacs--timer-check)))
-    (when (eq result :pending)
-      (error "A part of the image was not through in %s s: no buffer restored" warm-restart-part-wait))
     result))
 
 (defun warm-restart--apply (form blobs)
@@ -305,7 +295,10 @@ prevents restart.  See `romacs-restart-command' for running a newer build."
     (while (let ((before asked))
              (setq plan (warm-restart-plan) asked (warm-restart--confirm plan force asked))
              (not (eq asked before))))
-    (let ((server (bound-and-true-p romacs-server-name)) (image (warm-restart-write plan)))
+    (let ((server (bound-and-true-p romacs-server-name))
+          (image (condition-case err (warm-restart-write plan)
+                   ;; It may land yet.
+                   ((error quit) (romacs-checkpoint--take-back) (signal (car err) (cdr err))))))
       ;; Before anything closes the endpoint: whoever starts this server
       ;; next restores the image, the successor or a server a launcher
       ;; started first (`warm-restart-adopt-pending').

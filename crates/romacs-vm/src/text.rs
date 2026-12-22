@@ -237,10 +237,11 @@ impl FrozenText {
         &self.0
     }
     pub(crate) fn multibyte(&self) -> bool { self.0.is_multibyte() }
-    /// The whole text in GNU's internal form, a unibyte one's as it is.
-    pub(crate) fn internal_bytes(&self) -> Vec<u8> {
-        let all = 0..self.0.len_bytes();
-        if self.multibyte() { self.0.internal(all) } else { self.0.bytes(all).into_owned() }
+    /// The whole text in GNU's internal form, a unibyte one's as it is, a
+    /// block at a time.
+    pub(crate) fn internal_blocks(&self) -> impl Iterator<Item = std::borrow::Cow<'_, [u8]>> {
+        const BLOCK: usize = 64 * 1024;
+        (0..self.0.len_bytes()).step_by(BLOCK).map(|start| self.0.bytes(start..start + BLOCK))
     }
 }
 

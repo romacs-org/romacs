@@ -13,6 +13,8 @@
 (require 'warm-restart)
 (require 'romacs-checkpoint)
 
+(declare-function romacs-gui-quit-confirmed "romacs-startup" ())
+(defvar romacs-gui-quit-requested)
 (defvar rcb-draft nil "The test's buffer holding unsaved text.")
 
 (defmacro rcb--with (&rest body)
@@ -29,7 +31,6 @@ its checkpoint directory its own."
      (unwind-protect
          (progn (rcb--type "first") ,@body)
        (romacs-checkpoint--clear)
-       (cancel-function-timers #'romacs-checkpoint--follow)
        (with-current-buffer rcb-draft (set-buffer-modified-p nil))
        (kill-buffer rcb-draft)
        (set-file-modes root #o700)
@@ -56,8 +57,27 @@ its checkpoint directory its own."
   (declare (indent 0))
   `(let ((settle (symbol-function 'romacs--session-image-settle)))
      (cl-letf (((symbol-function 'romacs--session-image-settle)
-                (lambda (ticket &optional how) (and how (funcall settle ticket how)))))
+                (lambda (ticket &optional seconds) (and seconds (funcall settle ticket seconds)))))
        ,@body)))
+
+(defmacro rcb--on-a-dead-disk (&rest body)
+  "Run BODY while the disk takes nothing, however long anyone waits."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'romacs--session-image-settle) #'ignore)) ,@body))
+
+(defmacro rcb--saying (said &rest body)
+  "Run BODY with what it says pushed on the variable SAID."
+  (declare (indent 1))
+  `(cl-letf (((symbol-function 'message)
+              (lambda (format &rest args) (when format (push (apply #'format format args) ,said)))))
+     ,@body))
+
+(defmacro rcb--logged (&rest body)
+  "What BODY writes to standard error."
+  (declare (indent 0))
+  `(let ((chars nil))
+     (cl-letf (((symbol-function 'external-debugging-output) (lambda (char) (push char chars)))) ,@body)
+     (concat (nreverse chars))))
 
 (ert-deftest romacs-checkpoint-background-counts-only-what-is-on-the-disk ()
   (rcb--with
@@ -110,9 +130,8 @@ its checkpoint directory its own."
   (skip-unless (/= (user-uid) 0))
   (rcb--with
     (romacs-checkpoint-now)
-    (let ((said nil) (debug-on-error nil))
-      (cl-letf (((symbol-function 'message)
-                 (lambda (format &rest args) (when format (push (apply #'format format args) said)))))
+    (let ((said nil))
+      (rcb--saying said
         (rcb--type "second")
         (set-file-modes romacs-checkpoint-directory #o500)
         (romacs-checkpoint--on-idle)
@@ -147,6 +166,134 @@ its checkpoint directory its own."
     (should romacs-checkpoint--writing)
     (should (romacs-checkpoint--hold (list rcb-draft)))
     (should (equal (rcb--saved) "second"))))
+
+;;;; The GUI's own quit
+
+(ert-deftest romacs-checkpoint-background-a-dead-disk-stops-no-gui-quit ()
+  (unless (fboundp 'romacs-gui-quit-confirmed) (load "romacs-startup" nil t))
+  (rcb--with
+    (let ((romacs-gui-quit-requested nil))
+      (romacs-checkpoint-now)
+      (cl-letf (((symbol-function 'romacs--session-image-settle)
+                 (lambda (_ticket &optional seconds) (when (and seconds (> seconds 1)) (signal 'quit nil)))))
+        (condition-case nil (romacs-gui-quit-confirmed) (quit nil)))
+      (should romacs-gui-quit-requested))))
+
+;;;; A disk that does not answer
+
+(ert-deftest romacs-checkpoint-background-a-dead-disk-holds-nobody ()
+  (rcb--with
+    (let ((said nil))
+      (rcb--on-a-dead-disk
+        (rcb--saying said
+          (romacs-checkpoint--on-idle)
+          (let ((first romacs-checkpoint--writing))
+            (should first)
+            (should (plist-member (romacs-checkpoint-status) :file))
+            ;; One asked for says so, and queues nothing behind it.
+            (should (eq (plist-get (romacs-checkpoint-now) :status) 'writing))
+            (should (eq romacs-checkpoint--writing first)))
+          (should-not (romacs-checkpoint--hold (list rcb-draft)))))
+      (should (cl-every (lambda (line) (string-match-p "C-g stops waiting" line)) said))
+      (should said))
+    ;; What it took in the end counts.
+    (should (romacs-checkpoint--hold (list rcb-draft)))))
+
+(ert-deftest romacs-checkpoint-background-an-exit-leaves-a-dead-disk-and-says-so ()
+  ;; Waited out, or left with C-g, which counts though the exit inhibits it.
+  (dolist (leave (list #'ignore (lambda () (signal 'quit nil))))
+    (rcb--with
+      (romacs-checkpoint-now)
+      (rcb--type "second")
+      (let* ((said nil) (inhibited :never)
+             (logged (rcb--logged
+                       (rcb--saying said
+                         (cl-letf (((symbol-function 'romacs--session-image-settle)
+                                    (lambda (_ticket &optional seconds) (when (and seconds (> seconds 1))
+                                                                    (setq inhibited inhibit-quit)
+                                                                    (funcall leave)))))
+                           (romacs-checkpoint--at-exit))))))
+        (should (null inhibited))
+        (should (cl-some (lambda (line) (string-match-p "C-g stops waiting" line)) said))
+        (should (string-match-p "without the newest unsaved text: .*checkpoint-.* is from [0-9]" logged))))))
+
+(ert-deftest romacs-checkpoint-background-a-failure-at-exit-is-said ()
+  (skip-unless (/= (user-uid) 0))
+  (rcb--with
+    (make-directory romacs-checkpoint-directory t)
+    (set-file-modes romacs-checkpoint-directory #o500)
+    (should (string-match-p "no session image was written" (rcb--logged (romacs-checkpoint--at-exit))))
+    (set-file-modes romacs-checkpoint-directory #o700)
+    (should (equal (rcb--logged (romacs-checkpoint--at-exit)) ""))
+    (should (equal (rcb--saved) "first"))))
+
+(ert-deftest romacs-checkpoint-background-a-confirmed-exit-leaves-a-dead-disk ()
+  (rcb--with
+    (romacs-checkpoint-now)
+    (rcb--type "second")
+    (rcb--on-a-dead-disk
+      (romacs-checkpoint--on-idle)
+      (let ((romacs-checkpoint--exit-confirmed t)) (should (equal (rcb--logged (romacs-checkpoint--at-exit)) ""))))
+    ;; The one on its way neither outlives the removal nor is followed.
+    (should-not romacs-checkpoint--writing)
+    (sleep-for 0.3)
+    (should-not (rcb--files))))
+
+(ert-deftest romacs-checkpoint-background-the-mode-off-writes-nothing-more ()
+  (rcb--with
+    (let ((romacs-checkpoint-mode t) (romacs-checkpoint--timer nil) (kill-emacs-hook nil))
+      (rcb--on-a-slow-disk
+        (romacs-checkpoint--on-idle)
+        (should romacs-checkpoint--writing)
+        (rcb--type "second")
+        (romacs-checkpoint-mode -1))
+      ;; Idle long enough for whatever follows an image on its way.
+      (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 60 0 0)))) (sleep-for 1.3))
+      (should-not romacs-checkpoint--writing)
+      (should-not (rcb--files)))))
+
+(ert-deftest romacs-checkpoint-background-whoever-asks-first-says-the-failure ()
+  (skip-unless (/= (user-uid) 0))
+  (dolist (ask (list #'romacs-checkpoint-status #'romacs-checkpoint-now #'romacs-checkpoint--follow
+                     (lambda () (romacs-checkpoint--hold (list rcb-draft)))))
+    (rcb--with
+      (make-directory romacs-checkpoint-directory t)
+      (set-file-modes romacs-checkpoint-directory #o500)
+      (let ((said nil))
+        (rcb--saying said
+          (romacs-checkpoint--on-idle)
+          (sleep-for 0.3)
+          (should-not said)
+          (set-file-modes romacs-checkpoint-directory #o700)
+          (funcall ask)
+          (romacs-checkpoint-status))
+        (should (= (cl-count-if (lambda (line) (string-match-p "\\`Checkpoint not written: .*ermission denied" line)) said) 1))))))
+
+(ert-deftest romacs-checkpoint-background-one-that-may-not-last-is-kept-and-not-relied-on ()
+  (rcb--with
+    (let ((settle (symbol-function 'romacs--session-image-settle)) (said nil)
+          (claim (expand-file-name "claim.image" root)))
+      (write-region "claimed" nil claim nil 'silent)
+      (cl-letf (((symbol-function 'romacs--session-image-settle)
+                 (lambda (&rest args) (when-let* ((landed (apply settle args))) (cons (car landed) "Input/output error"))))
+                ((symbol-function 'romacs-checkpoint--recovered-buffers) (lambda (_) (list rcb-draft))))
+        (rcb--saying said
+          (should (eq (plist-get (romacs-checkpoint-now) :status) 'written))
+          (should (equal (rcb--saved) "first"))
+          (should (equal (length said) 1))
+          (should (string-match-p "may not outlive a power cut: Input/output error" (car said)))
+          ;; Nor is it written again at each idle time.
+          (should (eq (plist-get (romacs-checkpoint-now t) :status) 'skipped))
+          (should-not (plist-get (romacs-checkpoint--settle (list :ok t :file claim)) :ok))
+          (should (file-exists-p claim))))
+      (cl-letf (((symbol-function 'romacs-checkpoint--recovered-buffers) (lambda (_) (list rcb-draft))))
+        ;; Nor is one the disk has not removed yet called deleted.
+        (rcb--on-a-slow-disk
+          (cl-letf (((symbol-function 'romacs-checkpoint--remove) #'ignore))
+            (should-not (plist-get (romacs-checkpoint--settle (list :ok t :file claim)) :ok))))
+        (should (plist-get (romacs-checkpoint--settle (list :ok t :file claim)) :ok)))
+      (should-not (file-exists-p claim))
+      (should (equal (rcb--saved) "first")))))
 
 (provide 'romacs-checkpoint-background-tests)
 ;;; romacs-checkpoint-background-tests.el ends here
