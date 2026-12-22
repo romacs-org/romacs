@@ -69,6 +69,29 @@ pub fn chain(boot: Boot) -> (Vm, Loadup) {
         .unwrap_or_else(|| booted(boot, &dir, false).unwrap())
 }
 
+/// Restore the shared loadup world, then start this test's private session.
+/// Set the frame before running the session steps, just as a restored launch does.
+#[cfg(test)]
+pub(crate) fn session(frame: (u32, u32, u32, u32), name: &str) -> (Vm, startup::Started) {
+    let (mut vm, loadup) = chain(Boot::LOADUP);
+    crate::test_home::private_home(&mut vm, name);
+    if frame != Boot::LOADUP.frame {
+        let (width, height, line, column) = frame;
+        vm.set_frame_geometry(width, height, line, column).unwrap();
+    }
+    let started = startup::resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+    (vm, started)
+}
+
+/// A finished session in its editable scratch buffer.
+#[cfg(test)]
+pub(crate) fn editor(frame: (u32, u32, u32, u32), name: &str) -> Vm {
+    let (mut vm, started) = session(frame, name);
+    vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
+    startup::finish_loadup(&mut vm, &started).unwrap();
+    vm
+}
+
 /// BOOT's chain from source, recording for a world when WORLD.
 fn booted(boot: Boot, dir: &std::path::Path, world: bool) -> Result<(Vm, Loadup), String> {
     let mut vm = Vm::new();
