@@ -516,29 +516,52 @@
             (should-not (car (romacs-agent-index-since (cdr after-status))))))))))
 
 ;; A scan that waits: other turns load and unload sessions meanwhile.
-(ert-deftest romacs-agent-index-window-lists-sessions-loaded-while-it-waits-once ()
-  ;; Meanwhile "b", passed over as loaded, is unloaded and "a", read as a
-  ;; row, loaded.  Each session is listed once, a loaded one as loaded.
-  (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (row (lambda (id at) (list id nil "claude" nil nil nil "/p/" nil "idle" at nil nil 0
-                                    nil nil nil 0 nil nil nil nil 0 nil)))
-         (rows (mapcar (lambda (id) (cons id (funcall row id (if (equal id "b") 2 1)))) '("a" "b" "c" "d")))
-         (scans nil))
+(ert-deftest romacs-agent-index-window-asks-again-for-sessions-unloaded-while-it-waits ()
+  ;; During the first scan "b", passed over as loaded, is unloaded and
+  ;; "a", read as a row, loaded.  The second passes over what is loaded
+  ;; now; no session's files are read on this thread.
+  (let ((romacs-agent--sessions (make-hash-table :test #'equal)) (scans nil))
     (puthash "b" (romacs-agent--make :id "b") romacs-agent--sessions)
     (cl-letf (((symbol-function 'romacs-agent--state-root) #'ignore)
-              ((symbol-function 'romacs-agent-index-one) (lambda (id) (cdr (assoc id rows))))
+              ((symbol-function 'romacs-agent-index-one) (lambda (id) (error "Read %s here" id)))
               ((symbol-function 'romacs--agent-rows-window)
-               (lambda (_root loaded limit &rest _)
-                 (push (cons limit loaded) scans)
+               (lambda (_root loaded limit settled words names)
+                 (push (list loaded limit settled words names) scans)
                  (remhash "b" romacs-agent--sessions)
                  (puthash "a" (romacs-agent--make :id "a") romacs-agent--sessions)
-                 (list :rows (mapcar (lambda (id) (cdr (assoc id rows))) '("a" "c" "d"))
-                       :more 0 :total 3 :claimed nil))))
-      (let ((entries (romacs-agent-summary--own nil (cons 'rows (plist-get (romacs-agent-index-window 3) :rows)))))
-        (should (equal scans '((3 "b"))))
-        (should (equal (sort (mapcar (lambda (entry) (cons (car entry) (romacs-agent-p (cadr entry)))) entries)
-                             (lambda (x y) (string< (car x) (car y))))
-                       '(("a" . t) ("b") ("c") ("d"))))))))
+                 (list :rows (list (list "a") (list "b") (list "c")) :more 0 :total 3 :claimed nil))))
+      (should (equal (plist-get (romacs-agent-index-window 3 t '("Word") '("n")) :rows) '(("b") ("c"))))
+      (should (equal (reverse scans) '((("b") 3 t ("Word") ("n")) (("a") 3 t ("Word") ("n"))))))))
+
+(ert-deftest romacs-agent-index-a-stop-marker-is-replaced-whole ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let* ((create-lockfiles nil)
+           (session (romacs-agent-index-tests--seed root 5 'claude 'idle :status "idle" :at 1700000000))
+           (dir (romacs-agent-dir session)))
+      (romacs-agent--set-stopped session 'reaped)
+      (should (eq (romacs-agent--stopped-state dir) 'idle))
+      (set-file-times dir (seconds-to-time 1700000000))
+      (romacs-agent--set-stopped session t)
+      (should (eq (romacs-agent--stopped-state dir) 'ended))
+      ;; The index knows a change by the directory's time alone.
+      (should (> (float-time (file-attribute-modification-time (file-attributes dir))) 1700000000)))))
+
+(ert-deftest romacs-agent-index-filter-tells-children-and-greek-as-the-full-read ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let ((parent (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :at 1700000000 :title "ΝΈΟΣ ΚΌΣΜΟΣ")))
+      (romacs-agent-index-tests--seed root 2 'claude 'idle :status "idle" :at 1700000100 :done 2
+                                      :parent (romacs-agent-id parent) :title "Child")
+      (dolist (words (list '("κόσμος") (list (concat "parent:" (romacs-agent-id parent)))))
+        (let ((draw (lambda (window)
+                      (with-temp-buffer
+                        (romacs-agent-board-mode)
+                        (let ((romacs-agent-board-window-limit window))
+                          (setq romacs-agent-board--words words)
+                          (romacs-agent-board--redraw t)
+                          (mapcar (lambda (row) (list (plist-get row :id) (plist-get row :key) (plist-get row :children)))
+                                  (romacs-list-shown-rows)))))))
+          (should (funcall draw nil))
+          (should (equal (funcall draw 1) (funcall draw nil))))))))
 
 (ert-deftest romacs-agent-index-unloaded-lists-sessions-loaded-while-it-waits-once ()
   ;; The whole scan waits; meanwhile "b", passed over as loaded, is

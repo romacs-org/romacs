@@ -18,12 +18,13 @@ use std::sync::{Mutex, PoisonError};
 /// Which sessions a list shows.
 #[derive(Clone, Debug, Default)]
 pub struct Query {
-    /// How many roots, newest first, beside those that need attention.
+    /// How many roots beside those that need attention: the newest, or
+    /// with `words` the most urgent, then the newest.
     pub limit: usize,
     /// The settled sessions, else those that are not.
     pub settled: bool,
-    /// Lower-case words the title, project, provider or model hold, every
-    /// one; `parent:ID` instead lists ID's children.
+    /// Words the title, project, provider or model hold, every one, in any
+    /// case; `parent:ID` instead lists ID's children.
     pub words: Vec<String>,
     /// Harness conversation ids and transcript paths asked about (`Window::claimed`).
     pub names: HashSet<String>,
@@ -32,8 +33,9 @@ pub struct Query {
 /// A query's answer.
 #[derive(Clone, Debug, Default)]
 pub struct Window {
-    /// The sessions that need attention, their ancestors, and the newest
-    /// asked for, newest first.
+    /// The sessions that need attention, their ancestors, and those asked
+    /// for, newest first; but for the plain active list, with the unsettled
+    /// children and the parent these are drawn by.
     pub rows: Vec<SessionRow>,
     /// The sessions the query matches beyond ROWS.
     pub more: usize,
@@ -43,11 +45,17 @@ pub struct Window {
     pub claimed: Vec<SessionRow>,
 }
 
+/// What a session's row owes its old journal, which grows in place.
+enum Journal {
+    Unused,
+    /// The row came from it, as it was at this time, or missing.
+    Read(Option<Stamp>),
+}
+
 /// A session as last read.
 struct Kept {
     dir: Option<Stamp>,
-    /// Its journal's time, when its row came from that.
-    journal: Option<Option<Stamp>>,
+    journal: Journal,
     /// Whether DIR was old enough when read that a later write shows in it.
     settled_clock: bool,
     row: Option<SessionRow>,
@@ -61,6 +69,9 @@ struct Index {
     root: PathBuf,
     sessions: HashMap<String, Kept>,
 }
+
+/// What a word that names a parent begins with.
+const PARENT: &str = "parent:";
 
 const LIVE: [&str; 3] = ["starting", "running", "waiting-approval"];
 
@@ -77,7 +88,7 @@ impl Kept {
         let text = read.as_ref().map(|(row, _)| text(row)).unwrap_or_default();
         Kept {
             dir,
-            journal: read.as_ref().is_none_or(|(_, status)| !status).then_some(journal),
+            journal: if read.as_ref().is_some_and(|(_, status)| *status) { Journal::Unused } else { Journal::Read(journal) },
             settled_clock: dir.is_some_and(|(sec, _)| sec + TICK < now),
             row: read.map(|(row, _)| row),
             text,
@@ -85,21 +96,27 @@ impl Kept {
     }
 
     /// Whether the files still say what they said: never known of a session
-    /// at work, whose supervisor can end and write nothing.
+    /// at work, whose supervisor can end and write nothing, nor of one that
+    /// could not be read.
     fn holds(&self, fd: &OwnedFd, id: &str, rel: &mut String) -> bool {
         self.settled_clock
-            && self.row.as_ref().is_none_or(|row| !LIVE.contains(&row.state.as_str()))
+            && self.row.as_ref().is_some_and(|row| !LIVE.contains(&row.state.as_str()))
             && self.dir == statx_mtime(fd, id)
-            && self.journal.is_none_or(|was| was == statx_mtime(fd, rel_path(rel, id, "/journal.jsonl")))
+            && match self.journal {
+                Journal::Unused => true,
+                Journal::Read(was) => was == statx_mtime(fd, rel_path(rel, id, "/journal.jsonl")),
+            }
     }
 }
 
-/// Lower case a character at a time, as Lisp's `downcase' does: no Greek
-/// sigma changes with its place in a word.
+/// TEXT in one case, a Greek sigma the same wherever it stands in a word.
+fn folded(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).map(|c| if c == 'ς' { 'σ' } else { c }).collect()
+}
+
 fn text(row: &SessionRow) -> String {
-    [row.title.as_deref(), row.cwd.as_deref(), Some(row.provider.as_str()), row.model.as_deref()]
-        .into_iter().flatten().collect::<Vec<_>>().join(" ")
-        .chars().flat_map(char::to_lowercase).collect()
+    folded(&[row.title.as_deref(), row.cwd.as_deref(), Some(row.provider.as_str()), row.model.as_deref()]
+        .into_iter().flatten().collect::<Vec<_>>().join(" "))
 }
 
 fn is_settled(row: &SessionRow) -> bool {
@@ -110,19 +127,47 @@ fn wants_attention(row: &SessionRow) -> bool {
     row.settled_seq != Some(-1) && (LIVE.contains(&row.state.as_str()) || row.failed || row.plan_offer.is_some())
 }
 
+/// ROW's place among sessions that need no attention, as the board ranks
+/// their states (`romacs-agent-ui--states`): at its limit, completed and
+/// not seen, idle, then those with nothing to go on with.
+fn urgency(row: &SessionRow) -> u8 {
+    let seen = if row.parent.is_some() { Some(0) } else { row.seen_seq };
+    let news = seen.is_some_and(|seen| row.done_seq > seen);
+    match row.state.as_str() {
+        _ if row.resume_time.is_some() => 0,
+        "detached" => 3,
+        "unstarted" => 4,
+        _ if news => 1,
+        "ended" => 5,
+        _ => 2,
+    }
+}
+
 fn newest_first(a: &SessionRow, b: &SessionRow) -> Ordering {
     b.last_time.unwrap_or(0.0).total_cmp(&a.last_time.unwrap_or(0.0)).then_with(|| b.id.cmp(&a.id))
 }
 
 impl Query {
+    /// Its words, those a session's text holds folded as that is.
+    fn folded(&self) -> Self {
+        let words = self.words.iter().map(|word| if word.starts_with(PARENT) { word.clone() } else { folded(word) }).collect();
+        Query { words, ..self.clone() }
+    }
+
     fn matches(&self, kept: &Kept, row: &SessionRow) -> bool {
         let mut child = false;
         is_settled(row) == self.settled
-            && self.words.iter().all(|word| match word.strip_prefix("parent:") {
+            && self.words.iter().all(|word| match word.strip_prefix(PARENT) {
                 Some(parent) => { child = true; row.parent.as_deref() == Some(parent) }
                 None => memchr::memmem::find(kept.text.as_bytes(), word.as_bytes()).is_some(),
             })
             && (child || row.parent.is_none())
+    }
+
+    fn order(&self, a: &SessionRow, b: &SessionRow) -> Ordering {
+        if self.words.is_empty() { newest_first(a, b) } else {
+            urgency(a).cmp(&urgency(b)).then_with(|| newest_first(a, b))
+        }
     }
 
     fn claims(&self, row: &SessionRow) -> bool {
@@ -168,7 +213,20 @@ impl Index {
         found
     }
 
+    /// What the sessions FOUND are drawn by: their unsettled children, and
+    /// their parents.
+    fn relatives<'a, S: BuildHasher>(&'a self, exclude: &HashSet<String, S>, found: &[&'a SessionRow]) -> Vec<&'a SessionRow> {
+        let ids: HashSet<&str> = found.iter().map(|row| row.id.as_str()).collect();
+        let parents: HashSet<&str> = found.iter().filter_map(|row| row.parent.as_deref()).collect();
+        self.sessions.iter().filter(|(id, _)| !exclude.contains(*id) && !ids.contains(id.as_str()))
+            .filter_map(|(id, kept)| Some((id, kept.row.as_ref()?)))
+            .filter(|(id, row)| parents.contains(id.as_str())
+                || !is_settled(row) && row.parent.as_deref().is_some_and(|parent| ids.contains(parent)))
+            .map(|(_, row)| row).collect()
+    }
+
     fn window<S: BuildHasher>(&self, exclude: &HashSet<String, S>, query: &Query) -> Window {
+        let query = &query.folded();
         let first = self.attention(exclude);
         let rows = || self.sessions.iter().filter_map(|(id, kept)| Some((id, kept, kept.row.as_ref()?)));
         let mut found: Vec<&SessionRow> = rows()
@@ -176,10 +234,14 @@ impl Index {
             .map(|(_, _, row)| row).collect();
         let more = found.len().saturating_sub(query.limit);
         if more > 0 {
-            found.select_nth_unstable_by(query.limit, |a, b| newest_first(a, b));
+            found.select_nth_unstable_by(query.limit, |a, b| query.order(a, b));
             found.truncate(query.limit);
         }
         found.extend(first.values());
+        if query.settled || !query.words.is_empty() {
+            let relatives = self.relatives(exclude, &found);
+            found.extend(relatives);
+        }
         found.sort_unstable_by(|a, b| newest_first(a, b));
         let claimed = if query.names.is_empty() { Vec::new() } else {
             rows().filter(|(_, _, row)| query.claims(row)).map(|(_, _, row)| row.clone()).collect()

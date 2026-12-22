@@ -533,7 +533,7 @@ impl Leaf<'_> {
         let places = self.decode_transcript_places(places)?;
         let limit = usize::try_from(limit.max(0)).unwrap_or(0);
         let cache = self.decode_transcript_cache(cache)?;
-        self.agent_rows_scan(&[], move |_| Scanned::Transcripts(transcripts::scan_transcripts(&places, limit, &cache)))
+        self.agent_rows_scan(&[], move |stop| Scanned::Transcripts(transcripts::scan_transcripts(&places, limit, &cache, stop)))
     }
 
     fn agent_transcripts_value(&mut self, items: &[transcripts::ScannedTranscript]) -> Out {

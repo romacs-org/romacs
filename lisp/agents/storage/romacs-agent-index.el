@@ -39,13 +39,6 @@
           (let ((ta (or (nth 9 a) 0)) (tb (or (nth 9 b) 0)))
             (if (= ta tb) (string> (car a) (car b)) (> ta tb))))))
 
-(defun romacs-agent-index--row-attention-p (row)
-  "Whether resolved ROW needs user/board attention."
-  (and (not (eql (nth 14 row) romacs-agent--inactive-settlement))
-       (or (member (nth 8 row) '("starting" "running" "waiting-approval"))
-           (eql (nth 21 row) 1)
-           (nth 22 row))))
-
 (defun romacs-agent-index-one (id)
   "Session ID's 23-element row from disk, or nil."
   (romacs--agent-rows-one (romacs-agent--state-root) id))
@@ -69,20 +62,20 @@ LOADED unloaded since that KEEP holds for, newest first when any is."
 
 (defun romacs-agent-index-window (limit &optional settled words names)
   "The unloaded rows a list shows: those that need attention with their
-ancestors, and the newest LIMIT roots, SETTLED or not, matching every
-lower-case one of WORDS.  Return (:rows ROWS :more N :total N :claimed
-ROWS), CLAIMED the rows of the harness conversations NAMES, ids and
-transcript paths.  A worker reads them from its index: the caller waits
-parked, and no session file is opened on this thread."
-  (let* ((loaded (romacs-agent-index--loaded-ids))
-         (found (romacs--agent-rows-window (romacs-agent--state-root) loaded limit settled words names)))
+ancestors, and the first LIMIT roots, SETTLED or not, matching every one
+of WORDS, the newest or with WORDS the most urgent, with the rows these
+are drawn by.  Return (:rows ROWS :more N :total N :claimed ROWS),
+CLAIMED the rows of the harness conversations NAMES, ids and transcript
+paths.  A worker reads them from its index: the caller waits parked, and
+no session file is opened on this thread."
+  (let (loaded found)
+    ;; One unloaded while the worker read was passed over: ask again.
+    (cl-loop repeat 3
+             do (setq loaded (romacs-agent-index--loaded-ids)
+                      found (romacs--agent-rows-window (romacs-agent--state-root) loaded limit settled words names))
+             until (cl-every (lambda (id) (gethash id romacs-agent--sessions)) loaded))
     (plist-put found :rows
-               (romacs-agent-index--unloaded-now
-                loaded (plist-get found :rows)
-                (lambda (row)
-                  (or (romacs-agent-index--row-attention-p row)
-                      (and (null (romacs-agent-store-row-parent row))
-                           (eq (and (romacs-agent-store--row-settled-p row) t) (and settled t)))))))))
+               (cl-remove-if (lambda (row) (gethash (car row) romacs-agent--sessions)) (plist-get found :rows)))))
 
 (defun romacs-agent-index-unloaded (&optional parent)
   "All unloaded session rows newest first; with PARENT, only its children.

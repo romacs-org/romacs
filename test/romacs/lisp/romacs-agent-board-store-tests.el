@@ -40,7 +40,7 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
                       (let ((found (seq-filter
                                     (lambda (row)
                                       (and (eq (and (nth 14 row) t) settled)
-                                           (seq-every-p (lambda (word) (string-search word (nth 4 row))) words)))
+                                           (seq-every-p (lambda (word) (string-search (downcase word) (nth 4 row))) words)))
                                     stored)))
                         (list :rows (seq-take found limit) :more (max 0 (- (length found) limit))
                               :total (length found)))))
@@ -178,6 +178,80 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
     (romacs-agent-board-store-tests--after-paint)
     (should (string-search "No active sessions" (buffer-string)))
     (should-not (string-search "Reading sessions" (buffer-string)))))
+
+(ert-deftest romacs-agent-board-store-a-new-transcript-alone-draws-settled-again ()
+  (romacs-agent-board-store-tests--with
+    (let ((romacs-agent-history--listing nil)
+          (new '(:path "/t/new.jsonl" :id "n" :harness claude :title "New one" :cwd "/p/" :mtime 1e9)))
+      (setq romacs-agent-board--history-stale nil)
+      (romacs-agent-board--show)
+      (romacs-agent-board-toggle-settled)
+      (romacs-agent-board-store-tests--after-paint)
+      (should-not (string-search "New one" (buffer-string)))
+      (cl-letf (((symbol-function 'romacs-agent-history-list)
+                 (lambda () (setq romacs-agent-history--listing (list new)))))
+        (romacs-agent-board--revert)
+        (romacs-agent-board-store-tests--after-paint))
+      (should (string-search "New one" (buffer-string)))
+      ;; A listing quit is made again by the next read.
+      (setq romacs-agent-board--history-stale t)
+      (cl-letf (((symbol-function 'romacs-agent-history-list) (lambda () (signal 'quit nil))))
+        (romacs-agent-board--refresh-soon (current-buffer))
+        (should (eq 'quit (condition-case nil (romacs-agent-board-store-tests--after-paint) (quit 'quit)))))
+      (should (and romacs-agent-board--history-stale romacs-agent-board--store-stale)))))
+
+(ert-deftest romacs-agent-board-store-another-event-while-a-filter-reads-waits-its-turn ()
+  (romacs-agent-board-store-tests--with
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    (setq romacs-agent-board--words '("live"))
+    (romacs-agent-board--redraw)
+    (setq during (lambda ()
+                   (romacs-agent-board--refresh 'later)
+                   (should (eq romacs-agent-board--store-timer 'again-later))))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (memq romacs-agent-board--store-timer timer-list))))
+
+(ert-deftest romacs-agent-board-store-settling-forgets-the-other-views-read ()
+  (romacs-agent-board-store-tests--with
+    (setq romacs-agent-board--history-stale nil)
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-toggle-settled)
+    (romacs-agent-board-store-tests--after-paint)
+    (should romacs-agent-board--other-view)
+    (romacs-agent--raise (gethash "live1" romacs-agent--sessions) (list :type 'settled))
+    (should-not romacs-agent-board--other-view)))
+
+(ert-deftest romacs-agent-board-store-settling-right-after-a-switch-keeps-the-list ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (list (romacs-agent-board-store-tests--row "u1" 1e9)
+                       (romacs-agent-board-store-tests--row "u2" 9e8))
+          romacs-agent-board--history-stale nil)
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-toggle-settled)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-toggle-settled)
+    ;; Active shows from its earlier read, not read anew yet.
+    (setf (nth 14 (car stored)) -1)
+    (romacs-agent--raise (romacs-agent--make :id "u1") (list :type 'settled))
+    (romacs-agent-board--redraw t)
+    (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0" "u2")))
+    (should romacs-agent-board--store-stale)))
+
+(ert-deftest romacs-agent-board-store-settled-first-read-stays-at-the-top ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (cl-loop for i below 40 collect
+                          (romacs-agent-board-store-tests--row (format "s%02d" i) (- 3e9 i) t))
+          romacs-agent-board--history-stale nil)
+    (setf (romacs-agent-settled-seq (gethash "live1" romacs-agent--sessions)) -1)
+    (romacs-agent-board--show)
+    (romacs-agent-board-toggle-settled)
+    (should (equal (plist-get (romacs-list-row) :id) "live1"))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (= (window-start) (point-min)))
+    (should (equal (plist-get (romacs-list-row) :id) "s00"))))
 
 (ert-deftest romacs-agent-board-store-typing-a-filter-ends-with-its-own-read ()
   (romacs-agent-board-store-tests--with

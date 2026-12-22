@@ -51,8 +51,9 @@ another machine's, or this one's when the user asked for no window."
 (cl-defstruct (romacs-agent-board--read (:constructor romacs-agent-board--read-make))
   "A store read: SOURCE's unloaded ROWS for VIEW (`romacs-agent-board--asked'),
 LIMIT roots of them asked for, 0 when none was read yet, MORE left out.
-CLAIMED are the rows that go on with a listed transcript."
-  source view (limit 0) (more 0) claimed rows)
+CLAIMED are the rows that go on with a listed transcript, HISTORY those
+transcripts, both for Settled alone."
+  source view (limit 0) (more 0) claimed history rows)
 
 (defvar-local romacs-agent-board--unloaded nil
   "The last store read (`romacs-agent-board--read'), or nil.")
@@ -74,13 +75,17 @@ when that one can wait.")
 reads it after its next paint while shown.  `later': by another session's
 event alone, which can wait (`romacs-agent-board--store-every').")
 
+(defvar-local romacs-agent-board--store-reading nil
+  "What the read under way asks for, as (SOURCE VIEW TARGET), or nil.")
+
 (defvar-local romacs-agent-board--store-read-at 0 "When the last store read ended.")
 
 (defvar-local romacs-agent-board--history-stale t
   "Non-nil when the transcripts are to be listed again with the next read.")
 
 (defvar-local romacs-agent-board--store-changed-function nil
-  "Draws this board when a store read changed it; nil outside a board.")
+  "Draws this board when a store read changed it, called with whether that
+was the first read of the view shown; nil outside a board.")
 
 (defconst romacs-agent-board--store-every 2
   "Seconds at least between store reads only other sessions' events ask for.")
@@ -98,22 +103,31 @@ nil reads the store before every paint whose listing changed.")
 
 (defun romacs-agent-board--asked ()
   "What the view shown asks of the store, as (SETTLED . WORDS)."
-  (cons (and romacs-agent-board--settled t) (mapcar #'downcase romacs-agent-board--words)))
+  (cons (and romacs-agent-board--settled t) romacs-agent-board--words))
 
 (defun romacs-agent-board--target ()
   "How many unloaded roots the view shown asks for."
   (or romacs-agent-board--window-size romacs-agent-board-window-limit))
 
+(defun romacs-agent-board--list-history ()
+  "List the transcripts, once for whatever asked meanwhile; a listing
+quit is asked for again."
+  (let ((board (current-buffer)) (listed nil))
+    (setq romacs-agent-board--history-stale nil)
+    (unwind-protect (progn (romacs-agent-history-list) (setq listed t))
+      (when (and (not listed) (buffer-live-p board))
+        (with-current-buffer board (setq romacs-agent-board--history-stale t))))))
+
 (defun romacs-agent-board--store-rows (source view target)
   "Read SOURCE's newest TARGET unloaded roots of VIEW from the store now."
   (when (and (car view) romacs-agent-board--history-stale)
-    (setq romacs-agent-board--history-stale nil)
-    (romacs-agent-history-list))
+    (romacs-agent-board--list-history))
   (let ((found (romacs-agent-index-window target (car view) (cdr view)
                                           (and (car view) (romacs-agent-history-names)))))
     (romacs-agent-board--read-make
      :source source :view view :limit target :more (plist-get found :more)
-     :claimed (plist-get found :claimed) :rows (plist-get found :rows))))
+     :claimed (plist-get found :claimed) :history (and (car view) romacs-agent-history--listing)
+     :rows (plist-get found :rows))))
 
 (defun romacs-agent-board--keep-unloaded (unloaded)
   "Keep UNLOADED as the last store read, outdating any read under way."
@@ -122,8 +136,7 @@ nil reads the store before every paint whose listing changed.")
               ((null (cdr (romacs-agent-board--read-view old))))
               ((not (equal (romacs-agent-board--read-view old) (romacs-agent-board--read-view unloaded)))))
     (setq romacs-agent-board--other-view old))
-  (setq romacs-agent-board--store-stale nil
-        romacs-agent-board--unloaded unloaded))
+  (setq romacs-agent-board--unloaded unloaded))
 
 (defun romacs-agent-board--read-shown (source)
   "The last read of SOURCE's view shown, or nil when none is held."
@@ -132,6 +145,13 @@ nil reads the store before every paint whose listing changed.")
                   (and read (eq (romacs-agent-board--read-source read) source)
                        (equal (romacs-agent-board--read-view read) view)))
                 (list romacs-agent-board--unloaded romacs-agent-board--other-view))))
+
+(defun romacs-agent-board--forget-other-view ()
+  "Hold the read of the view shown alone: a settlement moved a thread
+between the views, and the other's read has it where it was."
+  (setq romacs-agent-board--unloaded (or (romacs-agent-board--read-shown romacs-agent-board-source)
+                                         romacs-agent-board--unloaded)
+        romacs-agent-board--other-view nil))
 
 (defun romacs-agent-board--store-wanted (&optional outdated)
   "Read the store after the board's next paint while shown.  OUTDATED: a
@@ -159,10 +179,11 @@ does not, the view's own earlier read, or what the last one holds of it,
 is drawn meanwhile, and the store read next."
   (let ((kept romacs-agent-board--unloaded) (view (romacs-agent-board--asked)))
     (cond ((not (romacs-agent-board--after-paint-p))
-           (romacs-agent-board--keep-unloaded (romacs-agent-board--store-rows source view target))
-           romacs-agent-board--unloaded)
+           (setq romacs-agent-board--store-stale nil)
+           (romacs-agent-board--keep-unloaded (romacs-agent-board--store-rows source view target)))
           ((romacs-agent-board--covers-p kept source view target) kept)
-          (t (romacs-agent-board--store-wanted)
+          (t (unless (equal romacs-agent-board--store-reading (list source view target))
+               (romacs-agent-board--store-wanted))
              (cond ((romacs-agent-board--read-shown source))
                    ((and kept (eq (romacs-agent-board--read-source kept) source)) kept)
                    (t (romacs-agent-board--read-make :source source :view view)))))))
@@ -183,7 +204,7 @@ is drawn meanwhile, and the store read next."
   "Read unloaded session ID's row afresh into the last store read: one
 session's files, never the history, after a user acted on it unloaded.
 The window is read again after paint, refilling what settling emptied."
-  (setq romacs-agent-board--other-view nil)
+  (romacs-agent-board--forget-other-view)
   (when-let* ((kept romacs-agent-board--unloaded) ((> (romacs-agent-board--read-limit kept) 0)))
     (let ((row (romacs-agent-index-one id))
           (rest (cl-remove id (romacs-agent-board--read-rows kept) :key #'car :test #'equal))
@@ -220,14 +241,21 @@ The read may wait: no other starts meanwhile, and one another read, view
 or source outdated is dropped.  One asked for meanwhile, or dropped as
 outdated, reads again after it, so new sessions are still found."
   (when (romacs-agent-board--store-buffer-p buffer)
-    (with-current-buffer buffer (setq romacs-agent-board--store-timer 'reading))
+    ;; This read answers what was asked so far; what is asked meanwhile
+    ;; asks again.
+    (with-current-buffer buffer
+      (setq romacs-agent-board--store-timer 'reading
+            romacs-agent-board--store-stale nil))
     (let ((outcome nil))
       (unwind-protect (setq outcome (romacs-agent-board--store-read-now buffer))
         (when (romacs-agent-board--store-buffer-p buffer)
           (with-current-buffer buffer
             (let ((again romacs-agent-board--store-timer))
               (setq romacs-agent-board--store-timer nil
+                    romacs-agent-board--store-reading nil
                     romacs-agent-board--store-read-at (float-time))
+              ;; Quit, or its view gone: nothing it was asked is answered.
+              (unless outcome (romacs-agent-board--store-wanted))
               (cond ((or (eq outcome 'outdated) (eq again 'again)) (romacs-agent-board--refresh-soon buffer))
                     ((eq again 'again-later) (romacs-agent-board--refresh-soon buffer t))))))))))
 
@@ -238,28 +266,32 @@ outdated, reads again after it, so new sessions are still found."
 
 (defun romacs-agent-board--store-read-now (buffer)
   "Know new sessions, then read BUFFER's store window and keep it if current.
-Return `outdated' when a newer read was kept meanwhile, or another view
-is shown."
+Return `kept', `outdated' when a newer read was kept meanwhile or another
+view is shown, or nil when there was no window to read."
   (romacs-agent-know-sessions)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (let ((source romacs-agent-board-source) (view (romacs-agent-board--asked))
             (epoch romacs-agent-board--store-epoch) (target (romacs-agent-board--target)))
         (when (and (not (romacs-agent-board--full-needed-p source)) (integerp target))
+          (setq romacs-agent-board--store-reading (list source view target))
           (let ((read (romacs-agent-board--store-rows source view target)))
             (when (and (romacs-agent-board--store-buffer-p buffer)
                        (eq source (buffer-local-value 'romacs-agent-board-source buffer)))
               (with-current-buffer buffer
                 (cond ((not (and (eql epoch romacs-agent-board--store-epoch) (equal view (romacs-agent-board--asked))))
                        'outdated)
-                      ((romacs-agent-board--store-read read)
-                       (romacs-agent-board--store-changed source)))))))))))
+                      (t (let ((first (romacs-agent-board--reading-p)))
+                           (when (romacs-agent-board--store-read read)
+                             (romacs-agent-board--store-changed source first)))
+                         'kept))))))))))
 
-(defun romacs-agent-board--store-changed (source)
-  "Make the listing again from SOURCE's new store read; draw it if shown."
+(defun romacs-agent-board--store-changed (source first)
+  "Make the listing again from SOURCE's new store read; draw it if shown.
+FIRST: the view shown had none before."
   (setq romacs-agent-board--listing nil)
   (when (and (romacs-list-windows (current-buffer)) (not (romacs-agent-board--full-needed-p source)))
-    (funcall romacs-agent-board--store-changed-function)))
+    (funcall romacs-agent-board--store-changed-function first)))
 
 (provide 'romacs-agent-board-store)
 ;;; romacs-agent-board-store.el ends here

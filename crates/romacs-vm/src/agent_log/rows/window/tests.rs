@@ -54,10 +54,40 @@ fn a_window_holds_the_newest_matches_and_counts_the_rest() {
     assert_eq!(ask(&["open4", "open2"], &query(2, false, &[])), (owned(&["open3", "open1"]), 2));
     assert_eq!(ask(&[], &query(2, true, &[])), (owned(&["done2", "done1"]), 1));
     assert_eq!(ask(&[], &query(9, false, &["title", "open1"])), (owned(&["open1"]), 0));
-    // Each letter as `downcase' has it: a last sigma like any other.
-    assert_eq!(ask(&[], &query(9, false, &["κόσμοσ", "claude"])), (owned(&["greek"]), 0));
-    assert_eq!(ask(&[], &query(9, false, &["parent:open0"])), (owned(&["kid"]), 0));
+    // In any case, and a last sigma like any other.
+    for word in ["κόσμοσ", "κόσμος", "ΚΌΣΜΟΣ"] {
+        assert_eq!(ask(&[], &query(9, false, &[word, "claude"])), (owned(&["greek"]), 0));
+    }
+    // Children come with the parent their state is told by.
+    assert_eq!(ask(&[], &query(9, false, &["parent:open0"])), (owned(&["kid", "open0"]), 0));
+    assert_eq!(ask(&["open0"], &query(9, false, &["parent:open0"])), (owned(&["kid"]), 0));
     assert_eq!(ask(&[], &query(9, false, &["parent:open0", "greek"])), (Vec::new(), 0));
+}
+
+#[test]
+fn a_filter_keeps_the_urgent_first_and_a_parents_children() {
+    let (store, mut index) = (Store::new(), Index::default());
+    store.write("idle", 300, &json!({"title": "match"}));
+    store.write("news", 100, &json!({"title": "match", "seenSeq": 1}));
+    store.replace("news", "status.json", &json!({"harness": "codex", "state": "idle", "doneSeq": 3}));
+    store.write("kid", 50, &json!({"title": "other", "options": {"parent": "news"}}));
+    store.write("done-kid", 40, &json!({"title": "other", "settledSeq": -1, "options": {"parent": "news"}}));
+    assert_eq!(store.window(&mut index, &[], &query(1, false, &["match"])), (["news", "kid"].map(str::to_owned).to_vec(), 1));
+    assert_eq!(store.window(&mut index, &[], &query(1, false, &[])), (vec!["idle".to_owned()], 1));
+}
+
+#[test]
+fn a_session_that_could_not_be_read_is_read_again() {
+    let (store, mut index) = (Store::new(), Index::default());
+    store.write("s0", 1, &json!({}));
+    let manifest = store.0.path().join("s0/manifest.json");
+    std::fs::rename(&manifest, store.0.path().join("away")).unwrap();
+    let old = std::fs::File::open(store.0.path().join("s0")).unwrap();
+    old.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(9)).unwrap();
+    assert!(store.window(&mut index, &[], &query(1, false, &[])).0.is_empty());
+    std::fs::rename(store.0.path().join("away"), &manifest).unwrap();
+    old.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(9)).unwrap();
+    assert_eq!(store.window(&mut index, &[], &query(1, false, &[])).0, ["s0"]);
 }
 
 #[test]

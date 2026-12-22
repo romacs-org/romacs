@@ -668,9 +668,24 @@ On REFRESH keep unchanged rows of the same source and layout."
       (when (and romacs-agent-board--store-stale (romacs-list-windows buffer))
         (romacs-agent-board--refresh-soon buffer (eq romacs-agent-board--store-stale 'later))))))
 
-(defun romacs-agent-board--store-drawn ()
-  "Draw this board again after a store read changed it."
-  (romacs-agent-board--render (current-buffer) nil t))
+(defun romacs-agent-board--store-drawn (first)
+  "Draw this board again after a store read changed it.  FIRST: its view
+had no read before.  Settled still at its top then stays there, the
+newest thread selected, not the one that stood first meanwhile."
+  (let ((at-top (and first romacs-agent-board--settled
+                     (cl-remove-if-not (lambda (window)
+                                         (and (= (window-start window) (point-min))
+                                              (eq (get-text-property (window-point window) 'romacs-list-row)
+                                                  (car (romacs-list-shown-rows)))))
+                                       (romacs-list-windows (current-buffer))))))
+    (romacs-agent-board--render (current-buffer) nil t)
+    (when at-top
+      (dolist (window at-top)
+        ;; Settled has no banner: its first row is the first line.
+        (set-window-point window (point-min))
+        (set-window-start window (point-min) t))
+      (goto-char (point-min))
+      (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)
   "ROW of its session's summary read again, for its live cells."
