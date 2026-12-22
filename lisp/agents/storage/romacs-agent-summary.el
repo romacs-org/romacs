@@ -350,15 +350,15 @@ the LIMIT newest of the others."
   (let ((rows (romacs-agent-index-unloaded nil limit)))
     (romacs-agent-summary--listed (romacs-agent-summary--loaded) rows)))
 
-(defun romacs-agent-summary-window (limit &optional group)
+(defun romacs-agent-summary-window (limit &optional group words)
   "This editor's summaries of every loaded session and of the unloaded
-ones `romacs-agent-index-window' gives for LIMIT and GROUP, as
-\(:summaries LIST :more MORE :total N :unread UNREAD).  UNREAD: they are
-held (`romacs-agent-index-held') and the store is to be read, the loaded
-alone before it ever was."
-  (let ((window (condition-case err (romacs-agent-index-window limit group)
+ones `romacs-agent-index-window' gives for LIMIT, GROUP and WORDS, as
+\(:summaries LIST :more MORE :total N :unread UNREAD).  UNREAD is its
+STALE; when held (`romacs-agent-index-held') before the store was ever
+read, the loaded are listed alone and it is `reading'."
+  (let ((window (condition-case err (romacs-agent-index-window limit group words)
                   (romacs-agent-store-unread
-                   (if romacs-agent-index-held '(:stale t) (signal (car err) (cdr err)))))))
+                   (if romacs-agent-index-held '(:more 0 :total 0 :stale reading) (signal (car err) (cdr err)))))))
     (list :summaries (romacs-agent-summary--listed (romacs-agent-summary--loaded) (plist-get window :rows))
           :more (plist-get window :more) :total (plist-get window :total) :unread (plist-get window :stale))))
 

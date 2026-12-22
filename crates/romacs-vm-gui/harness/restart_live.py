@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`romacs-restart' in a live `romacs-vm-gui --loadup' session: the session
+"""`romacs-restart' in a live `romacs-vm-gui' session: the session
 comes back in a new process.
 
 Each workflow starts a session in its own private headless labwc, HOME,
@@ -139,7 +139,9 @@ def start(args, base, name):
     (root / 'work/a.txt').write_text(A_TEXT)
     (root / 'work/b.el').write_text(B_TEXT)
     world = prepare_world(binary, env, root / 'work')
-    engine = Engine('romacs', [binary, '--loadup'], root, None, env, args.timeout).start(args.tools)
+    # As a user starts it; an older build may need its mode named.
+    mode = ['--loadup'] if name == 'newer' else []
+    engine = Engine('romacs', [binary, *mode], root, None, env, args.timeout).start(args.tools)
     ready(engine, '(eq (frame-focus-state) t)', 'focus')
     return engine, args.romacs, world
 

@@ -700,14 +700,14 @@ pub(super) mod wait_tests {
         }
     }
 
-    /// Dired's account-name tables (`romacs-dired.el`) under a parked
-    /// `file-attributes`: built in the turn, they outlive collection and
-    /// answer fresh strings, each table only for its own ID.
+    /// A listing's account-name tables under a parked `file-attributes`: built
+    /// in the turn, they outlive collection and answer fresh strings, each
+    /// table only for its own ID.
     mod name_tables {
         use super::{parked, resumed, text, vm};
         use romacs_core::{Step, TurnId};
 
-        /// One held `(file-attributes f 'string)` under Dired's fresh tables
+        /// One held `(file-attributes f 'string)` under a listing's fresh tables
         /// after PRIME fills them, collecting while a peer runs. Leaves
         /// (ATTRIBUTES USERS . GROUPS) in `r` beside `ids` and the tableless
         /// `original`, and answers the turn's parks.

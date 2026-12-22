@@ -343,7 +343,7 @@ recorded in a private directory; `delivered' collects what wakes it."
   ;; queue for its next run, never dropped with the resume.
   (let ((parent (romacs-agent--make :id "p" :harness 'claude :state 'ended))
         (admitted nil))
-    (cl-letf (((symbol-function 'romacs-agent--continue) (lambda (_) (error "Provider not configured")))
+    (cl-letf (((symbol-function 'romacs-agent--continue) (lambda (&rest _) (error "Provider not configured")))
               ((symbol-function 'romacs-agent--raise) #'ignore)
               ((symbol-function 'romacs-agent--admit) (lambda (_s item &rest _) (push item admitted))))
       (romacs-agent-tools--deliver parent "Delegated task x completed" #'ignore))
@@ -1256,7 +1256,7 @@ message's record for TEXT, `interrupted' each interrupted."
           (should-error (romacs-agent-set-plan session t) :type 'user-error)
           (delete-process listener)
           (should-not (plist-get (romacs-agent-options session) :plan))
-          (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (s) (push (plist-get (romacs-agent-options s) :model) resumed)))
+          (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (s &optional _) (push (plist-get (romacs-agent-options s) :model) resumed)))
                     ((symbol-function 'romacs-agent--manifest-put) #'ignore))
             (setf (romacs-agent-pending-selection session) (list :state 'restarting :model "new" :stopped t))
             (romacs-agent--restarted session))
@@ -1767,7 +1767,7 @@ message's record for TEXT, `interrupted' each interrupted."
       (setf (romacs-agent-state b) 'ended (romacs-agent-driver-state b) nil)
       (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent)))
                 ((symbol-function 'romacs-agent--continue)
-                 (lambda (session)
+                 (lambda (session &optional _)
                    (push session resumed)
                    (setf (romacs-agent-state session) 'starting))))
         (let ((record (romacs-agent-tools--send

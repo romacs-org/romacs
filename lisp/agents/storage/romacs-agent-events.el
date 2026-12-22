@@ -491,6 +491,20 @@ LIMIT, as `romacs-agent--journal-file-after' says, of whichever holds it."
   (if (romacs-agent-events-p session) (romacs-agent-events-after session seq limit)
     (romacs-agent--journal-file-after session seq limit)))
 
+(defconst romacs-agent--resume-reach (* 4 1024 1024)
+  "How far back from its journal's end a resume looks for the last record
+it has seen (`romacs-agent--journal-after'): further, it reads on from
+where its last run began.")
+
+(defun romacs-agent--read-on-from-seen (session)
+  "What SESSION's last supervisor journaled is read on, as it attaches,
+from the last record it has seen, not from where that run began: a long
+run is not read again.  Its records' place now, moved or not."
+  (when-let* ((from (and (> (romacs-agent-seq session) 0)
+                         (romacs-agent--journal-after session (romacs-agent-seq session) romacs-agent--resume-reach)))
+              ((integerp from)))
+    (setf (romacs-agent-journal-start session) from)))
+
 (defconst romacs-agent--turn-free-reach 400
   "How many records before a prompt are looked at to tell whether a turn
 was under way when it came.")

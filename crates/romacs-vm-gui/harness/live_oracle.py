@@ -401,7 +401,8 @@ def run_variant(args, name: str, flags: list, metrics: dict, specs: dict) -> dic
                'XDG_STATE_HOME': str(home / 'state'), 'TMPDIR': str(runtime),
                'WLR_BACKENDS': 'headless', 'WLR_HEADLESS_OUTPUTS': '1',
                'WLR_RENDERER': 'pixman', 'WLR_LIBINPUT_NO_DEVICES': '1',
-               'LIBSEAT_BACKEND': 'noop'}
+               'LIBSEAT_BACKEND': 'noop',
+               **{key: os.environ[key] for key in SESSION_PASSED if key in os.environ}}
         proc = comp = None
         with (out / 'compositor.log').open('w') as comp_log, \
                 (out / 'binary.stderr').open('w') as binary_log:

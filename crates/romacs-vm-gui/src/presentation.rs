@@ -352,14 +352,12 @@ impl Presentation {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_world::{Boot, editor};
     use super::*;
 
     fn workspace() -> romacs_vm::Vm {
-        let mut vm = romacs_vm::Vm::new();
+        let mut vm = editor(Boot::LOADUP.frame, "presentation");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        crate::eval_last_sexp::install(&mut vm).unwrap();
         vm.eval_source("(erase-buffer)").unwrap();
         vm
     }

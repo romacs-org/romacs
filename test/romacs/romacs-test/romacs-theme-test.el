@@ -3,9 +3,8 @@
 ;; romacs-test: editor (needs the romacs-theme library on the editor's load-path)
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
-;; lisp/ui/themes/romacs-theme.el's colours, palettes and faces, in the machine's own
-;; prelude without GNU's Lisp, where themes are declared as the faces' own
-;; specs.  With Custom (the stock theme enabled, replaced, disabled):
+;; lisp/ui/themes/romacs-theme.el's colours, palettes and faces.  The stock
+;; theme enabled, replaced and disabled:
 ;; crates/romacs-vm-gui/tests/romacs-theme-custom-test.el.
 
 (require 'romacs-theme)
