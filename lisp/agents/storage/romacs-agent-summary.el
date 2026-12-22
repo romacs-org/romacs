@@ -79,43 +79,73 @@ inherited program options can change with no session event
          (or (romacs-agent-summary-model summary)
              (romacs-agent-summary-selected-model summary))))))
 
-(defun romacs-agent-summary--worker (row)
+(defun romacs-agent-summary--worker (row settled)
   "Worker ROW (`romacs-agent-ui--summarize-children') as data: a
-delegated session's by its id."
+delegated session's by its id, settled with its parent when that is
+SETTLED (`romacs-agent-ui--shown-key')."
   (if-let* ((child (plist-get row :session)))
-      (plist-put (romacs-agent--without row '(:session)) :id (romacs-agent-id child))
+      (let ((data (plist-put (romacs-agent--without row '(:session)) :id (romacs-agent-id child))))
+        (if (not (and settled (eq (romacs-agent-summary--known 'settled (romacs-agent-summary--owes-p child)) 'settled)))
+            data
+          (plist-put data :key (romacs-agent-ui--shown-key (plist-get row :key) 'settled (romacs-agent-done-seq child)
+                                                           (romacs-agent-failed child)))))
     row))
 
 (cl-defgeneric romacs-agent-summary--entries (source id)
   "SOURCE's session ID, nil when none is known by ID, else with ID nil
 every session SOURCE shows, as a list of (ID STAMP KNOWN . MAKE): STAMP
-what its summary is made from, the same while it holds; KNOWN whether
-its parent is known, which its key reads (`romacs-agent-summary--key')
-and no fact of its own says; MAKE a function giving its record, nil when
+what its summary is made from, the same while it holds; KNOWN what is
+known of its parent, which its key reads (`romacs-agent-summary--key')
+and no fact of its own says: nil for nothing, `settled' when it is and
+the session owes it no end, else t; MAKE a function giving its record, nil when
 STAMP is that record.")
 
-(defun romacs-agent-summary--loaded-entry (session known)
+(defun romacs-agent-summary--owes-p (session)
+  "Whether an end SESSION keeps for its parent is still to be given to it:
+as its record says when loaded, else as its row does."
+  (if (romacs-agent-loaded (romacs-agent-id session))
+      (and (not (romacs-agent-cancelled session))
+           (cl-some (lambda (end) (romacs-agent--unacknowledged-p session (car end))) (romacs-agent-ends session)))
+    (when-let* ((row (romacs-agent-index-one (romacs-agent-id session)))) (romacs-agent-store-row-owed-p row))))
+
+(defun romacs-agent-summary--known (parent owes)
+  "What is known of a session's PARENT (`romacs-agent-summary--parent-known')
+as its entry says it, OWES whether the session owes it an end."
+  (if (and owes (eq parent 'settled)) t parent))
+
+(defun romacs-agent-summary--loaded-entry (session parent)
   "Loaded SESSION as an entry (`romacs-agent-summary--entries'), stamped by
 its record, which its events change (`romacs-agent--summary-stale'), and
-made from it: no MAKE."
-  (list (romacs-agent-id session) session known))
+made from it: no MAKE.  PARENT is what is known of its parent."
+  (list (romacs-agent-id session) session
+        (romacs-agent-summary--known parent (and (eq parent 'settled) (romacs-agent-summary--owes-p session)))))
 
-(defun romacs-agent-summary--row-entry (row known)
+(defun romacs-agent-summary--row-entry (row parent)
   "Session ROW as an entry (`romacs-agent-summary--entries'), stamped by
-itself, its record made from it alone (`romacs-agent-store--row-of')."
-  (cl-list* (car row) row known (lambda () (romacs-agent-store--row-of row))))
+itself, its record made from it alone (`romacs-agent-store--row-of').
+PARENT is what is known of its parent."
+  (cl-list* (car row) row (romacs-agent-summary--known parent (romacs-agent-store-row-owed-p row))
+            (lambda () (romacs-agent-store--row-of row))))
+
+(defvar romacs-agent-summary--asking nil
+  "The sessions whose parents are being asked of: a link back to one asks no more.")
 
 (defun romacs-agent-summary--parent-known (parent)
-  "Whether session PARENT is known, loaded or by its row, as
-`romacs-agent-get' finds it; nil for no PARENT."
-  (and parent (or (romacs-agent-loaded parent) (romacs-agent-index-one parent)) t))
+  "What is known of session PARENT, loaded or by its row, as
+`romacs-agent-get' finds it: nil for nothing or no PARENT, `settled' when
+its summary says that, else t."
+  (cond ((null parent) nil)
+        ((member parent romacs-agent-summary--asking) t)
+        (t (let ((romacs-agent-summary--asking (cons parent romacs-agent-summary--asking)))
+             (when-let* ((summary (romacs-agent-summary parent)))
+               (if (eq (romacs-agent-summary-state-key summary) 'settled) 'settled t))))))
 
 (defun romacs-agent-summary--entries-of (sessions rows)
   "Build summary entries for loaded SESSIONS and unloaded ROWS."
-  (let ((ids (make-hash-table :test #'equal :size (+ (length sessions) (length rows)))))
-    (dolist (session sessions) (puthash (romacs-agent-id session) t ids))
-    (dolist (row rows) (puthash (car row) t ids))
-    (cl-flet ((known (parent) (and parent (gethash parent ids) t)))
+  (let ((parents (make-hash-table :test #'equal)))
+    (cl-flet ((known (parent)
+                (and parent
+                     (with-memoization (gethash parent parents) (romacs-agent-summary--parent-known parent)))))
       (append (mapcar (lambda (session)
                         (romacs-agent-summary--loaded-entry
                          session (known (plist-get (romacs-agent-options session) :parent))))
@@ -124,34 +154,9 @@ itself, its record made from it alone (`romacs-agent-store--row-of')."
                         (romacs-agent-summary--row-entry row (known (romacs-agent-store-row-parent row))))
                       rows)))))
 
-(defvar romacs-agent-summary--window-more 0
-  "Unread older sessions remaining from the last windowed `romacs-agent-summary'.")
-
-(defvar romacs-agent-summary--unloaded-rows :unbound
-  "When bound to nil around a list of every `romacs-agent-summary', holds
-the unloaded rows it listed.")
-
-(defun romacs-agent-summary--unloaded (window)
-  "The unloaded rows WINDOW asks for (`romacs-agent-summary'), newest first:
-read earlier as (rows . ROWS), only the newest WINDOW roots, or all."
-  (let ((rows (cond ((eq (car-safe window) 'rows)
-                     (setq romacs-agent-summary--window-more 0)
-                     (cl-remove-if (lambda (row) (gethash (car row) romacs-agent--sessions)) (cdr window)))
-                    ((and (integerp window) (> window 0))
-                     (let ((res (romacs-agent-index-window window nil nil)))
-                       (setq romacs-agent-summary--window-more (or (plist-get res :more) 0))
-                       (plist-get res :rows)))
-                    (t (setq romacs-agent-summary--window-more 0)
-                       (romacs-agent-index-unloaded)))))
-    (unless (eq romacs-agent-summary--unloaded-rows :unbound)
-      (setq romacs-agent-summary--unloaded-rows rows))
-    rows))
-
-(defun romacs-agent-summary--own (id &optional window)
+(defun romacs-agent-summary--own (id)
   "This editor's own entries (`romacs-agent-summary--entries'), the loaded
-ones first, as the registry holds them, then those not loaded, from disk.
-When ID is nil, WINDOW chooses the unloaded rows
-\(`romacs-agent-summary--unloaded')."
+ones first, as the registry holds them, then those not loaded."
   (if id
       (if-let* ((session (romacs-agent-loaded id)))
           (list (romacs-agent-summary--loaded-entry
@@ -159,10 +164,9 @@ When ID is nil, WINDOW chooses the unloaded rows
         (and-let* ((row (romacs-agent-index-one id)))
           (list (romacs-agent-summary--row-entry
                  row (romacs-agent-summary--parent-known (romacs-agent-store-row-parent row))))))
-    (let* ((rows (romacs-agent-summary--unloaded window))
-           ;; Read after the rows, whose scan may wait, as they were read.
-           (sessions (hash-table-values romacs-agent--sessions)))
-      (romacs-agent-summary--entries-of sessions rows))))
+    (let ((rows (romacs-agent-index-unloaded)))
+      ;; Read after the rows, which may wait.
+      (romacs-agent-summary--entries-of (hash-table-values romacs-agent--sessions) rows))))
 
 (cl-defmethod romacs-agent-summary--entries (_source id)
   "This editor's own (`romacs-agent-summary--own')."
@@ -170,7 +174,7 @@ When ID is nil, WINDOW chooses the unloaded rows
 
 (cl-defgeneric romacs-agent-summary--key (source session known)
   "SESSION's state key (`romacs-agent-ui--states') as SOURCE says it, as
-every view of it shows it, KNOWN whether its parent is known.")
+every view of it shows it, KNOWN what is known of its parent.")
 
 (cl-defmethod romacs-agent-summary--key (_source session known)
   "As this editor says it, from SESSION's data (`romacs-agent-ui--shown-key')."
@@ -200,8 +204,8 @@ holds the head of an idle session's queue."
     (cdr reported)))
 
 (defun romacs-agent-summary--of (source session known)
-  "SOURCE's SESSION as a summary (`romacs-agent-summary'), KNOWN whether
-its parent is known."
+  "SOURCE's SESSION as a summary (`romacs-agent-summary'), KNOWN what is
+known of its parent."
   (let* ((id (romacs-agent-id session))
          (options (romacs-agent-options session))
          (doing (romacs-agent-doing session))
@@ -226,7 +230,8 @@ its parent is known."
             :context-window (romacs-agent-context-window session)
             :activity doing :turn-start (romacs-agent-turn-start session)
             :children-summary (romacs-agent-children-summary session)
-            :children-rows (mapcar #'romacs-agent-summary--worker (romacs-agent-children-rows session))
+            :children-rows (mapcar (lambda (row) (romacs-agent-summary--worker row (eq key 'settled)))
+                                    (romacs-agent-children-rows session))
             :pending-selection (romacs-agent--without (romacs-agent-pending-selection session) '(:timer))
             :waiting-count (hash-table-count (romacs-agent-approvals session))
             :queue-length (romacs-agent-queue-length session)
@@ -278,7 +283,7 @@ its user: as data, its reply shared, not copied
 
 (defun romacs-agent-summary--kept (source entry)
   "ENTRY's summary (`romacs-agent-summary--entries'), SOURCE's: the one
-kept while its stamp, and whether its parent is known, hold; else made
+kept while its stamp, and what is known of its parent, hold; else made
 and kept, as (STAMP KNOWN . SUMMARY)."
   (pcase-let* ((`(,id ,stamp ,known . ,make) entry)
                (kept (gethash id romacs-agent--summaries)))
@@ -295,43 +300,63 @@ made from that record as it was."
   (or (romacs-agent-summary (romacs-agent-id session))
       (romacs-agent-summary--of nil session (and (plist-get (romacs-agent-options session) :parent) t))))
 
-(defun romacs-agent-summary (id &optional source window)
+(defun romacs-agent-summary (id &optional source)
   "Session ID's summary (the `romacs-agent-summary' type), or nil when no
 session is known by ID; with ID nil, a list of every session's.  The
 sessions are SOURCE's (`romacs-agent-log--source'), by default this
-editor's own: one not loaded is read from disk alone, as
-`romacs-agent-index-session' makes it, and stays unloaded.  When ID is nil
-and WINDOW is a positive integer for the local source, read only the newest
-WINDOW unloaded root sessions; WINDOW (rows . ROWS) lists unloaded rows
-read earlier (`romacs-agent-summary--unloaded-rows'), reading no disk.
-Each is made once, and kept while what it was made from holds."
+editor's own: one not loaded is read from its row alone, as
+`romacs-agent-index-session' makes it, and stays unloaded.
+Each is made once, and kept while what it was made from holds.  A list of
+every session costs what was ever recorded: `romacs-agent-summary-window',
+`romacs-agent-summaries-under' and `romacs-agent-summaries-newest' cost
+what they list."
   (romacs-agent-summary--still)
   ;; This editor's own read without a generic's dispatch: views and tools
   ;; read a summary often.
-  (let* ((local (or (null source) (romacs-agent-log-local-source-p source)))
-         (entries (if (and source (not local))
-                      (progn (setq romacs-agent-summary--window-more 0)
-                             (romacs-agent-summary--entries source id))
-                    (romacs-agent-summary--own id window))))
+  (let ((entries (if (and source (not (romacs-agent-log-local-source-p source)))
+                     (romacs-agent-summary--entries source id)
+                   (romacs-agent-summary--own id))))
     (if id
         (and entries (romacs-agent-summary--kept source (car entries)))
       (mapcar (lambda (entry) (romacs-agent-summary--kept source entry)) entries))))
 
+(defun romacs-agent-summary--loaded (&optional parent)
+  "The loaded sessions, PARENT's children alone when given, as the
+registry holds them."
+  (let ((sessions (hash-table-values romacs-agent--sessions)))
+    (if (null parent) sessions
+      (seq-filter (lambda (session) (equal (plist-get (romacs-agent-options session) :parent) parent)) sessions))))
+
+(defun romacs-agent-summary--listed (sessions rows)
+  "The summaries of the loaded SESSIONS, then of the ROWS of others."
+  (romacs-agent-summary--still)
+  (mapcar (lambda (entry) (romacs-agent-summary--kept nil entry)) (romacs-agent-summary--entries-of sessions rows)))
+
 (defun romacs-agent-summaries-under (parent)
   "This editor's summaries of session PARENT's direct children, in the
 order `romacs-agent-summary' lists them: the loaded ones, then those
-known by their rows, newest first.  The rows of other sessions' children
-are passed over on disk (`romacs-agent-index-unloaded'), never read."
-  (romacs-agent-summary--still)
-  (let* ((rows (romacs-agent-index-unloaded parent))
-         (known (romacs-agent-summary--parent-known parent)))
-    (mapcar (lambda (entry) (romacs-agent-summary--kept nil entry))
-            ;; The loaded in the order `romacs-agent-summary--own' takes
-            ;; them, read after the rows, whose scan may wait.
-            (nconc (cl-loop for session in (hash-table-values romacs-agent--sessions)
-                            when (equal (plist-get (romacs-agent-options session) :parent) parent)
-                            collect (romacs-agent-summary--loaded-entry session known))
-                   (mapcar (lambda (row) (romacs-agent-summary--row-entry row known)) rows)))))
+known by their rows, newest first."
+  ;; The loaded read after the rows, which may wait.
+  (let ((rows (romacs-agent-index-unloaded parent)))
+    (romacs-agent-summary--listed (romacs-agent-summary--loaded parent) rows)))
+
+(defun romacs-agent-summaries-newest (limit)
+  "This editor's summaries of every loaded session and, newest first, of
+the LIMIT newest of the others."
+  (let ((rows (romacs-agent-index-unloaded nil limit)))
+    (romacs-agent-summary--listed (romacs-agent-summary--loaded) rows)))
+
+(defun romacs-agent-summary-window (limit &optional group)
+  "This editor's summaries of every loaded session and of the unloaded
+ones `romacs-agent-index-window' gives for LIMIT and GROUP, as
+\(:summaries LIST :more MORE :total N :unread UNREAD).  UNREAD: they are
+held (`romacs-agent-index-held') and the store is to be read, the loaded
+alone before it ever was."
+  (let ((window (condition-case err (romacs-agent-index-window limit group)
+                  (romacs-agent-store-unread
+                   (if romacs-agent-index-held '(:stale t) (signal (car err) (cdr err)))))))
+    (list :summaries (romacs-agent-summary--listed (romacs-agent-summary--loaded) (plist-get window :rows))
+          :more (plist-get window :more) :total (plist-get window :total) :unread (plist-get window :stale))))
 
 ;;; A task's status, as its tools say it
 ;;

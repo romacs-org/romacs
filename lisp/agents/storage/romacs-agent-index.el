@@ -3,10 +3,14 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Single-source disk session index backed by `crates/romacs-agent-log/src/rows.rs'.
-;; Every host (Claude, Codex, agy) writes `status.json' + `host.json' with a
-;; matching `hostRun' and `harness'; pre-ring or stale directories derive their
-;; row from `manifest.json', markers, and `journal.jsonl'.  Zero SQLite reads.
+;; The recorded sessions' rows, from the VM's index of the store
+;; (crates/romacs-vm/src/agent_log/rows/index.rs).  It is read whole once,
+;; on a worker, and kept current with what any process writes: a question
+;; costs what it answers, not what was ever recorded.  Before that a
+;; question waits for it, and signals `romacs-agent-store-unread' where
+;; its turn cannot wait; one session's row is always answered.
+;; A listing leaves out the sessions loaded as it answers, and its caller
+;; reads those after it: another turn may load one while it waits.
 
 ;;; Code:
 
@@ -15,44 +19,30 @@
 (require 'romacs-agent-journal)
 (require 'romacs-agent-store)
 
-(declare-function romacs--agent-rows-candidates "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root exclude offset limit include-children include-settled))
+(declare-function romacs--agent-rows-window "crates/romacs-vm/src/prims/agent_log.rs"
+                  (root loaded limit &optional group now))
 (declare-function romacs--agent-rows-all "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root parent exclude))
-(declare-function romacs--agent-rows-one "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root id))
+                  (root parent loaded &optional limit now))
+(declare-function romacs--agent-rows-named "crates/romacs-vm/src/prims/agent_log.rs"
+                  (root kind name &optional now))
+(declare-function romacs--agent-rows-one "crates/romacs-vm/src/prims/agent_log.rs" (root id))
 (declare-function romacs--agent-rows-ids "crates/romacs-vm/src/prims/agent_log.rs"
                   (root prefix &optional unrecorded))
-(declare-function romacs--agent-rows-since "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root place))
+(declare-function romacs--agent-rows-place "crates/romacs-vm/src/prims/agent_log.rs" (root))
+(declare-function romacs--agent-rows-since "crates/romacs-vm/src/prims/agent_log.rs" (root place))
 (declare-function romacs--agent-rows-requested "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root parent request exclude))
+                  (root parent request loaded))
 
-(defun romacs-agent-index--loaded-ids ()
-  "The list of session ids currently loaded in this process."
-  (hash-table-keys romacs-agent--sessions))
-
-(defun romacs-agent-index--sort-desc (rows)
-  "Return ROWS sorted newest first by `last_time' (column 9), breaking ties by id."
-  (sort (copy-sequence rows)
-        (lambda (a b)
-          (let ((ta (or (nth 9 a) 0)) (tb (or (nth 9 b) 0)))
-            (if (= ta tb) (string> (car a) (car b)) (> ta tb))))))
-
-(defun romacs-agent-index--row-attention-p (row)
-  "Whether resolved ROW needs user/board attention."
-  (and (not (eql (nth 14 row) romacs-agent--inactive-settlement))
-       (or (member (nth 8 row) '("starting" "running" "waiting-approval"))
-           (eql (nth 21 row) 1)
-           (nth 22 row))))
-
-(defun romacs-agent-index--row-visible-p (row include-children include-settled)
-  "Whether resolved ROW counts toward the visible recent window."
-  (and (or include-children (null (romacs-agent-store-row-parent row)))
-       (or include-settled (not (romacs-agent-store--row-settled-p row)))))
+(defun romacs-agent-index--read (answer)
+  "ANSWER of the index, or `romacs-agent-store-unread' signaled for t: the
+store is not read yet and this turn cannot wait for it."
+  (if (not (eq answer t)) answer
+    (signal 'romacs-agent-store-unread
+            (list (romacs-agent--state-root)
+                  "the sessions are still being read and a prompt or nested call cannot wait; use a full id or try again"))))
 
 (defun romacs-agent-index-one (id)
-  "Session ID's 23-element row from disk, or nil."
+  "Session ID's row (`romacs-agent-store--row-of'), or nil.  It never waits."
   (romacs--agent-rows-one (romacs-agent--state-root) id))
 
 (defun romacs-agent-index-session (id)
@@ -60,125 +50,65 @@
   (when-let* ((row (romacs-agent-index-one id)))
     (romacs-agent-store--row-of row)))
 
-(defun romacs-agent-index--add-ancestors (ids seen rows)
-  "Walk ancestor chains starting at parent IDS via `romacs-agent-index-one'."
-  (dolist (start ids)
-    (let ((pid start))
-      (while (and pid (not (gethash pid romacs-agent--sessions)) (not (gethash pid seen)))
-        (if-let* ((row (romacs-agent-index-one pid)))
-            (progn (puthash pid t seen)
-                   (push row rows)
-                   (setq pid (romacs-agent-store-row-parent row)))
-          (setq pid nil)))))
-  rows)
+(defvar romacs-agent-index-held nil
+  "Bound non-nil, a window, a listing and a name are answered as the store
+was last read, never waiting; before the first read, they are unread.")
 
-(defun romacs-agent-index--window-attention (ids seen)
-  "Resolve attention candidate IDS via `romacs-agent-index-one' plus ancestors."
-  (let ((rows nil) (parents nil) (checked (make-hash-table :test #'equal)))
-    (dolist (id ids)
-      (unless (or (gethash id romacs-agent--sessions) (gethash id checked))
-        (puthash id t checked)
-        (when-let* ((row (romacs-agent-index-one id))
-                    ((romacs-agent-index--row-attention-p row)))
-          (puthash id t seen)
-          (push row rows)
-          (when-let* ((pid (romacs-agent-store-row-parent row)))
-            (push pid parents)))))
-    (romacs-agent-index--add-ancestors parents seen rows)))
+(defun romacs-agent-index--now ()
+  "NOW of the index's questions, by `romacs-agent-index-held'."
+  (and romacs-agent-index-held 'held))
 
-(defun romacs-agent-index--window-fill (root loaded limit first include-children include-settled seen rows)
-  "Resolve filtered disk recent IDs until LIMIT visible rows or exhaustion."
-  (let* ((buf (plist-get first :recent))
-         (off (length buf))
-         (more (or (plist-get first :more) 0))
-         (visible 0))
-    (while (< visible limit)
-      (when (and (null buf) (> more 0))
-        (let ((next (romacs--agent-rows-candidates root loaded off (max (- limit visible) 16)
-                                                   include-children include-settled)))
-          (setq buf (plist-get next :recent)
-                off (+ off (length buf))
-                more (or (plist-get next :more) 0))))
-      (if (null buf)
-          (setq visible limit)
-        (let ((id (car (pop buf))))
-          ;; One loaded while a scan waited is dropped by the window's end.
-          (unless (gethash id seen)
-            (puthash id t seen)
-            (when-let* ((row (romacs-agent-index-one id))
-                        ((romacs-agent-index--row-visible-p row include-children include-settled)))
-              (push row rows)
-              (cl-incf visible))))))
-    (cons rows (if (or buf (> more 0)) 1 0))))
+(defun romacs-agent-index-window (limit &optional group)
+  "The LIMIT newest unloaded sessions of GROUP, every one for nil, newest
+first, as (:rows ROWS :more MORE :total N :stale STALE).  GROUP is nil for
+the roots not settled or `roots' for the settled too: ROWS then has those
+waiting on the user and the sessions above them besides, and with every
+root what is open under them.  Or it is `delegated', `active', those at
+work or asking, or `all'.  MORE: one was left out; N: how many GROUP has;
+STALE: held (`romacs-agent-index-held'), and to be read again."
+  (romacs-agent-index--read (romacs--agent-rows-window (romacs-agent--state-root) romacs-agent--sessions limit group
+                                                       (romacs-agent-index--now))))
 
-(defun romacs-agent-index--unloaded-now (loaded rows keep)
-  "ROWS, read by a scan that passed over the LOADED ids and may have
-waited, as of now: none of a session loaded since, and a row of each of
-LOADED unloaded since that KEEP holds for, newest first when any is."
-  (let ((back nil)
-        (rows (cl-remove-if (lambda (row) (gethash (car row) romacs-agent--sessions)) rows)))
-    (dolist (id loaded)
-      (unless (gethash id romacs-agent--sessions)
-        (when-let* ((row (romacs-agent-index-one id)) ((funcall keep row)))
-          (push row back))))
-    (if back (romacs-agent-index--sort-desc (nconc back rows)) rows)))
-
-(defun romacs-agent-index-window (limit &optional include-children include-settled)
-  "Read attention rows (plus ancestors) and LIMIT visible newest roots via
-`romacs-agent-index-one'.  Return (:rows :more :total)."
-  (let* ((root (romacs-agent--state-root))
-         (loaded (romacs-agent-index--loaded-ids))
-         (first (romacs--agent-rows-candidates root loaded 0 limit include-children include-settled))
-         (seen (make-hash-table :test #'equal :size (max limit 32)))
-         (attn-rows (romacs-agent-index--window-attention (plist-get first :attention) seen)))
-    (pcase-let ((`(,rows . ,more)
-                 (romacs-agent-index--window-fill
-                  root loaded limit first include-children include-settled seen attn-rows)))
-      (setq rows (romacs-agent-index--unloaded-now
-                  loaded rows (lambda (row)
-                                (and (not (gethash (car row) seen))
-                                     (or (romacs-agent-index--row-attention-p row)
-                                         (romacs-agent-index--row-visible-p row include-children include-settled))))))
-      (list :rows (romacs-agent-index--sort-desc rows)
-            :more more
-            :total (or (plist-get first :total) 0)))))
-
-(defun romacs-agent-index-unloaded (&optional parent)
-  "All unloaded session rows newest first; with PARENT, only its children.
-Its scan may wait: a caller reads the loaded sessions after it."
-  (let ((loaded (romacs-agent-index--loaded-ids)))
-    (romacs-agent-index--unloaded-now
-     loaded (romacs--agent-rows-all (romacs-agent--state-root) parent loaded)
-     (lambda (row) (or (null parent) (equal (romacs-agent-store-row-parent row) parent))))))
-
-(defun romacs-agent-index-children ()
-  "Return a table from parent ids to their unloaded children's ids, newest first.
-The scan can wait.  Read the live children after it returns."
-  (let ((children (make-hash-table :test #'equal)))
-    (dolist (row (reverse (romacs-agent-index-unloaded)))
-      (when-let* ((parent (romacs-agent-store-row-parent row)))
-        (push (car row) (gethash parent children))))
-    children))
+(defun romacs-agent-index-unloaded (&optional parent limit)
+  "Every unloaded session's row, or PARENT's children's, newest first; with
+LIMIT, no more than that many."
+  (romacs-agent-index--read
+   (romacs--agent-rows-all (romacs-agent--state-root) parent romacs-agent--sessions limit (romacs-agent-index--now))))
 
 (defun romacs-agent-index-unloaded-sessions (&optional parent)
-  "All unloaded `romacs-agent' records newest first; with PARENT, its children."
+  "The `romacs-agent' records of `romacs-agent-index-unloaded' for PARENT."
   (mapcar #'romacs-agent-store--row-of (romacs-agent-index-unloaded parent)))
 
-(defun romacs-agent-index--read-ids (prefix &optional unrecorded)
-  "The answer of `romacs--agent-rows-ids' to PREFIX and UNRECORDED.
-Its scan may wait.  A turn that cannot wait gets a prefix's sessions
-from the directory's names; asked for every session, or with UNRECORDED,
-signal `romacs-agent-store-unread' there."
-  (let ((ids (romacs--agent-rows-ids (romacs-agent--state-root) prefix unrecorded)))
-    (if (listp ids) ids
-      (signal 'romacs-agent-store-unread
-              (list (romacs-agent--state-root)
-                    "sessions cannot be listed while a prompt or nested call waits; try again")))))
+(defun romacs-agent-index-under (id)
+  "The recorded children of session ID and of every session under it, as a
+table from each parent's id to its unloaded children's, newest first, all
+as of one moment: what waits for the store waits before any is read."
+  (let ((children nil))
+    (while (progn (romacs-agent-index-window 0)
+                  (not (setq children (romacs-agent-index--under-now id)))))
+    children))
+
+(defun romacs-agent-index--under-now (id)
+  "`romacs-agent-index-under' for ID, or nil when that would wait."
+  (let ((children (make-hash-table :test #'equal)) (todo (list id)) (root (romacs-agent--state-root)))
+    (while todo
+      (let ((id (pop todo)))
+        (when (eq (gethash id children t) t)
+          (let ((rows (romacs--agent-rows-all root id romacs-agent--sessions nil t)))
+            (if (eq rows t) (setq todo nil children nil)
+              (let ((stored (puthash id (mapcar #'car rows) children)))
+                (setq todo (append (mapcar #'romacs-agent-id (gethash id romacs-agent--children)) stored todo))))))))
+    children))
+
+(defun romacs-agent-index-named (kind name)
+  "The ids of the recorded sessions of that very NAME, loaded or not: by
+KIND their `title', their harness's id of the `conversation', or the
+transcript they were an `import' of."
+  (romacs-agent-index--read (romacs--agent-rows-named (romacs-agent--state-root) kind name (romacs-agent-index--now))))
 
 (defun romacs-agent-index-ids ()
-  "Hash table of all recorded session ids on disk, using `statx' only.
-Its scan may wait (`romacs-agent-index--read-ids')."
-  (let* ((ids (romacs-agent-index--read-ids nil))
+  "Hash table of all recorded session ids."
+  (let* ((ids (romacs-agent-index-prefixed-ids nil))
          (table (make-hash-table :test #'equal :size (length ids))))
     (dolist (id ids) (puthash id t table))
     table))
@@ -189,22 +119,24 @@ Its scan may wait (`romacs-agent-index--read-ids')."
 
 (defun romacs-agent-index-prefixed-ids (prefix &optional unrecorded)
   "Recorded session ids beginning with PREFIX, a string or a list of them.
-With UNRECORDED, those whose manifest is not written yet too.  One scan
-answers for every prefix, and may wait (`romacs-agent-index--read-ids')."
-  (romacs-agent-index--read-ids prefix unrecorded))
+With UNRECORDED, those whose manifest is not written yet too.  A turn that
+cannot wait for the store to be read gets a prefix's sessions still; only
+for every session, or with UNRECORDED, is it unread there."
+  (romacs-agent-index--read (romacs--agent-rows-ids (romacs-agent--state-root) prefix unrecorded)))
 
 (defun romacs-agent-index-now ()
-  "Wall-clock (SEC . NSEC) stamp one second before now for startup watermarks."
-  (let ((ns (car (time-convert nil 1000000000))))
-    (cons (1- (/ ns 1000000000)) (% ns 1000000000))))
+  "The place after every change so far (`romacs-agent-index-since').  It
+never waits, and has the store read."
+  (romacs--agent-rows-place (romacs-agent--state-root)))
 
 (defun romacs-agent-index-since (place)
-  "(IDS . NEXT-PLACE): ids whose disk files advanced past PLACE."
-  (romacs--agent-rows-since (romacs-agent--state-root) place))
+  "(IDS . NEXT-PLACE): the sessions written, made or removed after PLACE."
+  (romacs-agent-index--read (romacs--agent-rows-since (romacs-agent--state-root) place)))
 
 (defun romacs-agent-index-requested (parent request)
   "Id of the newest unloaded session matching PARENT and REQUEST, or nil."
-  (romacs--agent-rows-requested (romacs-agent--state-root) parent request romacs-agent--sessions))
+  (romacs-agent-index--read
+   (romacs--agent-rows-requested (romacs-agent--state-root) parent request romacs-agent--sessions)))
 
 (defun romacs-agent--quiet-session (dir)
   "A session record for DIR, to ask its records about: no state read."

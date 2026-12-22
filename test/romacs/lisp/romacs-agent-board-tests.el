@@ -81,7 +81,9 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (mk "live-w" "live worker" 'running 3 :options '(:parent "lead"))
     (should-not (rows))
     (should (equal (romacs-agent-board-tests--ids (rows :settled t)) '("lead")))
-    (should (equal (romacs-agent-board-tests--ids (rows :words '("parent:lead"))) '("live-w" "done-w")))))
+    (should (equal (romacs-agent-board-tests--ids (rows :words '("parent:lead"))) '("live-w")))
+    ;; Done and its lead settled, it is settled with it.
+    (should (equal (romacs-agent-board-tests--ids (rows :settled t :words '("parent:lead"))) '("done-w")))))
 
 (ert-deftest romacs-agent-board-lists-only-roots-with-worker-rollup ()
   (romacs-agent-board-tests--with
@@ -710,18 +712,16 @@ Record each chat shown in `shown' as (SESSION ACTION)."
   (romacs-agent-board-tests--with
     (mk "one" "alpha" 'idle 1)
     (mk "two" "beta" 'idle 2)
-    (let ((summary (symbol-function 'romacs-agent-summary))
+    (let ((window (symbol-function 'romacs-agent-summary-window))
           (listings 0) (archives 0))
-      (cl-letf (((symbol-function 'romacs-agent-summary)
-                 (lambda (id &rest args)
-                   ;; A full listing: no WINDOW of rows, read or to read.
-                   (unless (or id (nth 1 args)) (cl-incf listings))
-                   (apply summary id args)))
+      (cl-letf (((symbol-function 'romacs-agent-summary-window)
+                 (lambda (&rest args) (cl-incf listings) (apply window args)))
                 ((symbol-function 'romacs-agent-board-source-history)
                  (lambda (_) (cl-incf archives) nil)))
         (with-temp-buffer
           (romacs-agent-board-mode)
           (romacs-agent-board--redraw)
+          (setq listings 0 archives 0)
           (dolist (word '("a" "al" "alpha"))
             (setq romacs-agent-board--words (list word))
             (romacs-agent-board--redraw))

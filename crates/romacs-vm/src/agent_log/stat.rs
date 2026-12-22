@@ -53,6 +53,29 @@ pub(super) fn at<P: rustix::path::Arg>(dir: impl AsFd, path: P, _: Want) -> Opti
     Some(Meta { mtime: (st.st_mtime, st.st_mtime_nsec), ino: st.st_ino, size: u64::try_from(st.st_size).unwrap_or(0) })
 }
 
+/// PATH's modification time, inode and size, and whether a watch on its
+/// directory sees every write to it: a symlink's target and another hard
+/// link are written elsewhere.
+#[cfg(target_os = "linux")]
+pub(super) fn watchable<P: rustix::path::Arg + Copy>(dir: impl AsFd + Copy, path: P) -> Option<(Meta, bool)> {
+    let mask = rustix::fs::StatxFlags::TYPE | rustix::fs::StatxFlags::NLINK | rustix::fs::StatxFlags::MTIME
+        | rustix::fs::StatxFlags::INO | rustix::fs::StatxFlags::SIZE;
+    // HOST(rustix::file, pure): reads agent session metadata without opening the file
+    let st = rustix::fs::statx(dir, path, rustix::fs::AtFlags::SYMLINK_NOFOLLOW, mask).ok()?;
+    // HOST(Path::is_symlink, pure): test the file type returned by statx
+    if rustix::fs::FileType::from_raw_mode(u32::from(st.stx_mode)).is_symlink() {
+        return at(dir, path, Want::Meta).map(|meta| (meta, false));
+    }
+    let meta = Meta { mtime: (st.stx_mtime.tv_sec, i64::from(st.stx_mtime.tv_nsec)), ino: st.stx_ino, size: st.stx_size };
+    Some((meta, st.stx_nlink == 1))
+}
+
+/// PATH's modification time, inode and size. No directory is watched here.
+#[cfg(target_os = "macos")]
+pub(super) fn watchable<P: rustix::path::Arg + Copy>(dir: impl AsFd + Copy, path: P) -> Option<(Meta, bool)> {
+    at(dir, path, Want::Meta).map(|meta| (meta, false))
+}
+
 /// Whether PID runs, neither a zombie nor dead, and started at START
 /// (/proc's starttime, in clock ticks since boot) when that is given.
 #[cfg(target_os = "linux")]

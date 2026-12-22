@@ -56,8 +56,8 @@
 
 (defvar romacs-agent--summaries (make-hash-table :test #'equal)
   "Each session's summary as last made (`romacs-agent-summary'), by id:
-\(STAMP KNOWN . SUMMARY), STAMP what it was made from, KNOWN whether its
-parent was known.  Dropped when a fact of
+\(STAMP KNOWN . SUMMARY), STAMP what it was made from, KNOWN what was
+known of its parent.  Dropped when a fact of
 the session changes (`romacs-agent--summary-stale'), and made again when
 next read.")
 

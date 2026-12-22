@@ -308,15 +308,15 @@
        :project (format "proj-%02d" i)
        :title (if (= i 1) "needle-oldest-active" (format "Session %02d" i))
        :at (+ 1700000000.0 (* i 60.0)) :status "idle" :done 2))
-    (let ((romacs-agent-board-window-limit 4) (resolved 0))
-      (cl-letf* ((orig (symbol-function 'romacs--agent-rows-one))
-                 ((symbol-function 'romacs--agent-rows-one)
-                  (lambda (&rest args) (cl-incf resolved) (apply orig args))))
+    (let ((romacs-agent-board-window-limit 4) (listed 0))
+      (cl-letf* ((orig (symbol-function 'romacs-agent-store--row-of))
+                 ((symbol-function 'romacs-agent-store--row-of)
+                  (lambda (row) (cl-incf listed) (funcall orig row))))
         (with-temp-buffer
           (romacs-agent-board-mode)
           (romacs-agent-board--redraw t)
-          (should (and (> resolved 0) (<= resolved 12)))
-          (should (> romacs-agent-board--more-sessions 0))
+          (should (= listed 4))
+          (should romacs-agent-board--more-sessions)
           (should (= 4 (length (romacs-list-shown-rows))))
           (should-not (romacs-list--find 'more-sessions))
           (goto-char (point-max))
@@ -364,9 +364,9 @@
       (should (eql (romacs-agent-index-quiet-p d1) 7))
       (should (romacs-agent-settle-recorded "aa000001-0000-4000-8000-000000000001"))
       (should (eq (romacs-agent-index-quiet-p d1) 'settled))
-      (let* ((place (cdr (romacs-agent-index-since nil))) (disk-sec (car place)))
+      (let ((place (cdr (romacs-agent-index-since nil))))
         (should-not (car (romacs-agent-index-since place)))
-        (set-file-times (expand-file-name "status.json" d2) (seconds-to-time (+ disk-sec 10)))
+        (set-file-times (expand-file-name "status.json" d2))
         (should (equal (car (romacs-agent-index-since place))
                        '("bb000002-0000-4000-8000-000000000002")))))))
 
@@ -388,7 +388,7 @@
         (should-error (romacs-agent-index-prefixed-ids "aa") :type 'romacs-agent-store-unread)
         (should-error (romacs-agent-index-ids) :type 'romacs-agent-store-unread)
         ;; Nor does a title answer for a prefix not looked up.
-        (cl-letf (((symbol-function 'romacs-agent-api--matching) (lambda (&rest _) (list old))))
+        (cl-letf (((symbol-function 'romacs-agent-api--named) (lambda (&rest _) (list old))))
           (should-error (romacs-agent-find "aa0000") :type 'romacs-agent-store-unread))))))
 
 (ert-deftest romacs-agent-index-a-prefix-goes-before-a-title ()
@@ -399,7 +399,18 @@
       (romacs-agent-rename titled "feed")
       (cl-letf (((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) (ert-fail "Every row read"))))
         (should (equal (romacs-agent-info "feed" :id) named))
-        (should (equal (save-window-excursion (romacs-agent-info "feed" :id)) named))))))
+        (should (equal (save-window-excursion (romacs-agent-info "feed" :id)) named))
+        ;; No prefix: the title, asked of the index; unread there, never none.
+        (romacs-agent-rename titled "The title")
+        (should (equal (romacs-agent-info "The title" :id) titled))
+        (should-not (romacs-agent-info "No title" :id))
+        (cl-letf (((symbol-function 'romacs--agent-rows-named) (lambda (&rest _) t)))
+          (should-error (romacs-agent-info "The title" :id) :type 'romacs-agent-store-unread))
+        ;; Renamed since it was loaded, its old title names it no more.
+        (cl-letf (((symbol-function 'romacs--agent-rows-named) (lambda (&rest _) (list titled))))
+          (puthash titled (romacs-agent--make :id titled :title "New") romacs-agent--sessions)
+          (should-not (romacs-agent-info "The title" :id))
+          (remhash titled romacs-agent--sessions))))))
 
 (ert-deftest romacs-agent-index-request-id-survives-loading ()
   (pcase-dolist (`(,current ,legacy) '(("client" nil) ("client" "old") (:null "old") (17 "old")))
@@ -450,7 +461,7 @@
             (dotimes (i 65)
               (romacs-agent-index-tests--seed root (+ i 100) 'claude 'idle :status "idle"
                                               :project "recent" :at (+ 1700000100 i)))
-            (let ((windowed (romacs-agent-summary nil romacs-agent-log-local 64)))
+            (let ((windowed (plist-get (romacs-agent-summary-window 64) :summaries)))
               (should (eq (romacs-agent-summary-state-key
                            (cl-find (romacs-agent-id child) windowed
                                     :key #'romacs-agent-summary-id :test #'equal))
@@ -483,8 +494,7 @@
             (progn
               (romacs-agent-service--poll)
               (romacs-agent-service--refresh)
-              (when (fboundp 'romacs-agent-service--reconcile-ids)
-                (romacs-agent-service--reconcile-ids))
+              (romacs-agent-service--reconcile)
               (romacs-agent-service--refresh)
               (let ((row (gethash id (romacs-agent-service--list-rows romacs-agent-service--list))))
                 (should (equal (gethash "state" row) "ended")))
@@ -500,24 +510,19 @@
         (should-not (romacs-list--find "/work/ext"))))))
 
 (ert-deftest romacs-agent-index-window-fills-past-settled-slice ()
-  "Window fill filters settled roots in one Rust scan and preserves display-time order."
+  "The window passes over settled roots, however many are newer."
   (romacs-agent-index-tests--with-no-sqlite
     (romacs-agent-index-tests--seed root 700 'claude 'idle :status "idle" :at 1700000000 :project "older-unsettled")
     (dotimes (i 193)
       (romacs-agent-index-tests--seed root (+ i 701) 'claude 'idle :status "idle" :settled -1
                                       :at (+ 1700000010 i) :project (format "settled-%03d" i)))
-    (let ((scans 0))
-      (cl-letf* ((orig (symbol-function 'romacs--agent-rows-candidates))
-                 ((symbol-function 'romacs--agent-rows-candidates)
-                  (lambda (&rest args) (cl-incf scans) (apply orig args))))
-        (with-temp-buffer
-          (romacs-agent-board-mode)
-          (romacs-agent-board--redraw t)
-          (let ((projects (cl-loop for row in (romacs-list-shown-rows)
-                                   when (eq (plist-get row :kind) 'thread) collect (plist-get row :cwd))))
-            (should (= scans 1))
-            (should (equal projects '("/work/older-unsettled")))
-            (should (= romacs-agent-board--more-sessions 0))))))))
+    (with-temp-buffer
+      (romacs-agent-board-mode)
+      (romacs-agent-board--redraw t)
+      (should (equal (cl-loop for row in (romacs-list-shown-rows)
+                              when (eq (plist-get row :kind) 'thread) collect (plist-get row :cwd))
+                     '("/work/older-unsettled")))
+      (should-not romacs-agent-board--more-sessions))))
 
 (ert-deftest romacs-agent-index-pre-ring-display-time-and-host-watermark ()
   "Pre-ring window sorts by displayed time (created vs journal), and host.json advances watermark."
@@ -534,7 +539,7 @@
              (dir (romacs-agent-dir active))
              (host-file (expand-file-name "host.json" dir))
              (status-file (expand-file-name "status.json" dir))
-             (tie-time (seconds-to-time (+ (car place) 10))))
+             (tie-time (current-time)))
         (romacs-agent--write-json host-file (romacs-mcp--object "hostRun" "tie-run"))
         (set-file-times host-file tie-time)
         (let ((after-host (romacs-agent-index-since place)))
@@ -545,68 +550,170 @@
             (should (member active-id (car after-status)))
             (should-not (car (romacs-agent-index-since (cdr after-status))))))))))
 
-;; A scan that waits: other turns load and unload sessions meanwhile.
-(ert-deftest romacs-agent-index-window-lists-sessions-loaded-while-it-waits-once ()
-  ;; Meanwhile "b", passed over as loaded, is unloaded and "a", a
-  ;; candidate, loaded; during the second scan "c", its row already taken,
-  ;; is loaded.  Each session is listed once, a loaded one as loaded.
-  (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (romacs-agent-summary--window-more 0)
-         (row (lambda (id at) (list id nil "claude" nil nil nil "/p/" nil "idle" at nil nil 0
-                                    nil nil nil 0 nil nil nil nil 0 nil)))
-         (rows (mapcar (lambda (id) (cons id (funcall row id (if (equal id "b") 2 1)))) '("a" "b" "c" "d")))
-         (scans nil))
-    (puthash "b" (romacs-agent--make :id "b") romacs-agent--sessions)
-    (cl-letf (((symbol-function 'romacs-agent--state-root) #'ignore)
-              ((symbol-function 'romacs-agent-index-one) (lambda (id) (cdr (assoc id rows))))
-              ((symbol-function 'romacs--agent-rows-candidates)
-               (lambda (_root loaded offset &rest _)
-                 (push (cons offset loaded) scans)
-                 (if (= offset 0)
-                     (progn (remhash "b" romacs-agent--sessions)
-                            (puthash "a" (romacs-agent--make :id "a") romacs-agent--sessions)
-                            (list :recent (list (list "a") (list "c")) :more 1 :total 3))
-                   (puthash "c" (romacs-agent--make :id "c") romacs-agent--sessions)
-                   (list :recent (list (list "d")) :more 0)))))
-      (let ((entries (romacs-agent-summary--own nil 3)))
-        (should (equal (reverse scans) '((0 "b") (2 "b"))))
-        (should (equal (sort (mapcar (lambda (entry) (cons (car entry) (romacs-agent-p (cadr entry)))) entries)
-                             (lambda (x y) (string< (car x) (car y))))
-                       '(("a" . t) ("b") ("c" . t) ("d"))))
-        (should (= romacs-agent-summary--window-more 0))))))
+;;; Settled with their parent
 
-(ert-deftest romacs-agent-index-unloaded-lists-sessions-loaded-while-it-waits-once ()
-  ;; The whole scan waits; meanwhile "b", passed over as loaded, is
-  ;; unloaded and "a", read as a row, is loaded.  The rows are those of
-  ;; the sessions unloaded once it is answered, newest first, PARENT's alone.
-  (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (romacs-agent-summary--window-more 0)
-         (row (lambda (id at parent) (list id nil "claude" nil nil nil "/p/" parent "idle" at nil nil 0
-                                           nil nil nil 0 nil nil nil nil 0 nil nil nil nil)))
-         (rows (list (cons "a" (funcall row "a" 4 "p")) (cons "b" (funcall row "b" 3 "p"))
-                     (cons "c" (funcall row "c" 2 "p")) (cons "d" (funcall row "d" 5 "q"))))
-         (scans nil))
-    (cl-flet ((reset () (clrhash romacs-agent--sessions)
-                (puthash "b" (romacs-agent--make :id "b") romacs-agent--sessions)))
-      (cl-letf (((symbol-function 'romacs-agent--state-root) #'ignore)
-                ((symbol-function 'romacs-agent-index-one) (lambda (id) (cdr (assoc id rows))))
-                ((symbol-function 'romacs--agent-rows-all)
-                 (lambda (_root parent loaded)
-                   (push (cons parent loaded) scans)
-                   (remhash "b" romacs-agent--sessions)
-                   (puthash "a" (romacs-agent--make :id "a") romacs-agent--sessions)
-                   (mapcar (lambda (id) (cdr (assoc id rows)))
-                           (pcase parent ("p" '("a" "c")) ("q" '("d")) (_ '("d" "a" "c")))))))
-        (reset)
-        (should (equal (mapcar #'car (romacs-agent-index-unloaded "p")) '("b" "c")))
-        (reset)
-        (should (equal (mapcar #'car (romacs-agent-index-unloaded "q")) '("d")))
-        (reset)
-        (should (equal (sort (mapcar (lambda (entry) (cons (car entry) (romacs-agent-p (cadr entry))))
-                                     (romacs-agent-summary--own nil))
-                             (lambda (x y) (string< (car x) (car y))))
-                       '(("a" . t) ("b") ("c") ("d"))))
-        (should (equal (reverse scans) '(("p" "b") ("q" "b") (nil "b"))))))))
+(defun romacs-agent-index-tests--key (session)
+  "SESSION's state key as every view shows it."
+  (romacs-agent-summary-state-key (romacs-agent-summary (romacs-agent-id session))))
+
+(ert-deftest romacs-agent-index-finished-children-are-settled-with-their-root ()
+  "What ended well under a settled session is settled with it, at any
+depth and unwritten; what goes on, asks, failed or owes its end shows."
+  (romacs-agent-index-tests--with-no-sqlite
+    (let* ((lead (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :settled -1))
+           (id (romacs-agent-id lead))
+           (child (lambda (n harness &rest keys)
+                    (apply #'romacs-agent-index-tests--seed root n harness 'idle :parent id keys)))
+           (ring (funcall child 2 'codex :status "idle"))
+           (journal (funcall child 3 'agy :journal t))
+           (under (romacs-agent-index-tests--seed root 4 'claude 'idle :parent (romacs-agent-id ring) :status "idle"))
+           (failed (funcall child 5 'codex :status "idle" :failed "boom" :seen 5))
+           (asks (funcall child 6 'claude :status "ask"))
+           (owes (funcall child 7 'codex :status "idle"))
+           (manifest (expand-file-name "manifest.json" (romacs-agent-dir ring)))
+           (before (file-attribute-modification-time (file-attributes manifest))))
+      (make-directory (expand-file-name "marks" root) t)
+      (write-region "" nil (expand-file-name (format "marks/%s.owed" (romacs-agent-id owes)) root) nil 'silent)
+      (dolist (session (list lead ring journal under))
+        (should (eq (romacs-agent-index-tests--key session) 'settled)))
+      (should (eq (romacs-agent-index-tests--key failed) 'failed))
+      (should (memq (romacs-agent-index-tests--key asks) '(approval ended)))
+      (should (eq (romacs-agent-index-tests--key owes) 'completed))
+      (should (equal before (file-attribute-modification-time (file-attributes manifest))))
+      ;; Each as a listing has it, too.
+      (dolist (summary (romacs-agent-summary nil))
+        (should (eq (romacs-agent-summary-state-key summary)
+                    (romacs-agent-summary-state-key (romacs-agent-summary (romacs-agent-summary-id summary))))))
+      ;; The end given, or the session above taken up again: they follow.
+      (delete-file (expand-file-name (format "marks/%s.owed" (romacs-agent-id owes)) root))
+      (should (eq (romacs-agent-index-tests--key owes) 'settled))
+      (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle")
+      (dolist (session (list ring owes under))
+        (should (eq (romacs-agent-index-tests--key session) 'completed))))))
+
+;; A finished child still waits while a loaded worker of its own goes on.
+(ert-deftest romacs-agent-index-every-root-comes-with-a-child-that-waits ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let* ((lead (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :settled -1))
+           (child (romacs-agent-index-tests--seed root 2 'codex 'idle :status "idle" :parent (romacs-agent-id lead)))
+           (worker (romacs-agent-index-tests--seed root 3 'claude 'idle :status "idle" :parent (romacs-agent-id child)))
+           (listed (lambda ()
+                     (cl-find (romacs-agent-id child) (plist-get (romacs-agent-summary-window nil 'roots) :summaries)
+                              :key #'romacs-agent-summary-id :test #'equal))))
+      (should-not (funcall listed))
+      (setf (romacs-agent-state worker) 'running)
+      (puthash (romacs-agent-id worker) worker romacs-agent--sessions)
+      (romacs-agent-ui--put-unloaded-waiting (romacs-agent-id child) t)
+      (should (eq (romacs-agent-summary-state-key (funcall listed)) 'waiting)))))
+
+(ert-deftest romacs-agent-index-parents-in-a-circle-are-only-known ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let ((a (romacs-agent-index-tests--id 1)) (b (romacs-agent-index-tests--id 2)))
+      (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :parent b)
+      (romacs-agent-index-tests--seed root 2 'claude 'idle :status "idle" :parent a)
+      (should (eq (romacs-agent-summary-state-key (romacs-agent-summary a)) 'completed))
+      (should (= 2 (length (romacs-agent-summary nil)))))))
+
+;;; Task lists read what they answer
+
+(ert-deftest romacs-agent-index-task-pages-are-the-whole-list-s ()
+  "Pages, and those at work, are what a list of every session filtered says."
+  (romacs-agent-index-tests--with-no-sqlite
+    (dotimes (i 30)
+      (let* ((status (pcase (mod i 5) (0 "ask") (1 "running") (_ "idle")))
+             (parent (and (/= 0 (mod i 3)) (romacs-agent-index-tests--id (* 3 (/ i 3)))))
+             (session (romacs-agent-index-tests--seed
+                       root i (nth (mod i 3) '(claude codex agy)) 'idle :parent parent :status status
+                       :at (+ 1700000000 (* 7 (mod (* i 11) 30))) :settled (and (or (= 0 (mod i 6)) (= 0 (mod i 11))) -1))))
+        (when (= 0 (mod i 7)) (puthash (romacs-agent-id session) session romacs-agent--sessions))))
+    (dolist (caller (list nil (romacs-agent-index-tests--id 9)))
+     (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+              ((symbol-function 'romacs-agent-tools--caller) (lambda () caller)))
+      (let* ((every (romacs-agent-tools--listing))
+             (page (lambda (&rest pairs)
+                     (let ((answer (romacs-agent-tools--list (apply #'romacs-mcp--object pairs))))
+                       (cons (gethash "total" answer)
+                             (mapcar (lambda (row) (gethash "taskId" row)) (gethash "tasks" answer))))))
+             (expected (lambda (all offset limit keep)
+                         (let ((found (sort (seq-filter (lambda (summary)
+                                                          (and (romacs-agent-tools--listed-p summary caller all)
+                                                               (funcall keep summary)))
+                                                        every)
+                                            (lambda (a b) (> (romacs-agent-summary-last-time a)
+                                                             (romacs-agent-summary-last-time b))))))
+                           (cons (length found) (mapcar #'romacs-agent-summary-id
+                                                        (seq-take (nthcdr offset found) limit)))))))
+        (dolist (all '(t nil))
+          (dolist (offset '(0 3 18 40))
+            (should (equal (funcall page "all" (or all :false) "limit" 4 "offset" offset)
+                           (funcall expected all offset 4 #'always)))
+            (should (equal (funcall page "all" (or all :false) "limit" 4 "offset" offset "titleContains" "SESSION 1")
+                           (funcall expected all offset 4
+                                    (lambda (summary) (string-prefix-p "Session 1" (romacs-agent-summary-title summary)))))))
+          (should (equal (funcall page "all" (or all :false) "status" "active")
+                         (funcall expected all 0 50
+                                  (lambda (summary)
+                                    (member (romacs-agent-tools--status summary) '("running" "waiting" "watching"))))))))))))
+
+(ert-deftest romacs-agent-index-full-boards-are-the-whole-list-s ()
+  "The Settled view and filters show each root, and what goes on under it,
+as a board of every session recorded would."
+  (romacs-agent-index-tests--with-no-sqlite
+    (make-directory (expand-file-name "marks" root) t)
+    (let ((marks nil))
+      (dotimes (i 60)
+        (let* ((parent (and (/= 0 (mod i 4)) (romacs-agent-index-tests--id (if (= 3 (mod i 4)) (1- i) (* 4 (/ i 4))))))
+               (session (romacs-agent-index-tests--seed
+                         root i (nth (mod i 3) '(claude codex agy)) 'idle :parent parent
+                         :status (pcase (mod i 7) (0 "ask") (1 "running") (2 nil) (_ "idle"))
+                         :at (+ 1700000000 (* 7 (mod (* i 11) 60)))
+                         :seen (and (/= 2 (mod i 7)) 5) :failed (and (= 3 (mod i 9)) "boom") :settled (and (< (mod i 8) 5) (/= 0 (mod i 5)) (= 0 (mod i 4)) -1))))
+          (when (= 2 (mod i 9))
+            (write-region "" nil (expand-file-name (format "marks/%s.owed" (romacs-agent-id session)) root) nil 'silent))
+          (when (= 0 (mod i 13)) (puthash (romacs-agent-id session) session romacs-agent--sessions))))
+      (with-temp-buffer
+        (let ((romacs-agent-board-source romacs-agent-log-local)
+              (every (romacs-agent-summary nil)))
+          (pcase-dolist (`(,settled . ,words) `((t) (t "session") (nil "session") (nil "session 4")
+                                                (nil ,(concat "parent:" (romacs-agent-index-tests--id 20)))))
+            (setq romacs-agent-board--settled settled romacs-agent-board--words words romacs-agent-board--listing nil)
+            (cl-flet ((shown (rows) (mapcar (lambda (row)
+                                              (list (plist-get row :id) (plist-get row :key)
+                                                    (sort (mapcar #'symbol-name (plist-get row :children)) #'string<)))
+                                            rows)))
+              (let ((rows (shown (romacs-agent-board--listing-rows (romacs-agent-board--listing romacs-agent-board-source)
+                                                                   (romacs-agent-board--view)))))
+                (should rows)
+                (setq marks (append (mapcan (lambda (row) (copy-sequence (nth 2 row))) rows) marks))
+                (should (equal rows (shown (romacs-agent-board-rows every nil (romacs-agent-board--view)))))))))
+        ;; The store has each case the views tell apart.
+        (should (cl-subsetp '("completed" "failed" "unstarted") marks :test #'equal))))))
+
+(ert-deftest romacs-agent-index-unread-store-is-said-never-none ()
+  "Where the store is not read and the turn cannot wait, nothing is none."
+  (romacs-agent-index-tests--with-no-sqlite
+    (let ((session (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :title "Mine")))
+      (cl-letf (((symbol-function 'romacs--agent-rows-window) (lambda (&rest _) t))
+                ((symbol-function 'romacs--agent-rows-all) (lambda (&rest _) t))
+                ((symbol-function 'romacs--agent-rows-named) (lambda (&rest _) t))
+                ((symbol-function 'romacs--agent-rows-ids) (lambda (&rest _) t))
+                ((symbol-function 'romacs--agent-rows-since) (lambda (&rest _) t))
+                ((symbol-function 'romacs--agent-rows-requested) (lambda (&rest _) t)))
+        (dolist (form '((romacs-agent-index-window 4) (romacs-agent-index-unloaded) (romacs-agent-index-unloaded "p")
+                        (romacs-agent-index-named 'title "Mine") (romacs-agent-index-prefixed-ids "0") (romacs-agent-index-ids)
+                        (romacs-agent-index-since 0) (romacs-agent-index-requested "p" "r") (romacs-agent-index-under "p")))
+          (should-error (eval form t) :type 'romacs-agent-store-unread))
+        ;; One named in full is still answered, and a board says it paints less.
+        (should (romacs-agent-summary (romacs-agent-id session)))
+        (let ((romacs-agent-index-held t))
+          (should (plist-get (romacs-agent-summary-window 4) :unread)))
+        (should-error (romacs-agent-summary-window 4) :type 'romacs-agent-store-unread)
+        ;; Its rows as they were, and made again by the next batch.
+        (let ((parent (romacs-agent--make :id "p" :children-rows '((:key idle))))
+              (romacs-agent-ui--children-changed (make-hash-table :test #'eq)) (romacs-agent-ui--children-timer t))
+          (romacs-agent-ui--summarize-children parent)
+          (should (equal (romacs-agent-children-rows parent) '((:key idle))))
+          (should (gethash parent romacs-agent-ui--children-changed)))))))
 
 (defun romacs-agent-index-tests--write-parity-script (path)
   "Write Python protocol fixture driving Claude, Codex, and agy parity cases to PATH."
@@ -775,7 +882,9 @@
                               (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
                               (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                               (romacs-agent-index-tests--wait
-                               (lambda () (integerp (gethash "planOffer" (romacs-agent--read-json (expand-file-name "status.json" dir))))))
+                               ;; Its host may not have written the file yet.
+                               (lambda () (when-let* ((status (romacs-agent--read-json (expand-file-name "status.json" dir))))
+                                            (integerp (gethash "planOffer" status)))))
                               (let ((live (romacs-agent-get id t))
                                     (romacs-agent--held-notes (make-hash-table :test #'equal)))
                                 (setf (romacs-agent-connection live) client)
@@ -790,7 +899,9 @@
                                   (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                                 (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:3" "prompt" []))
                               (romacs-agent-index-tests--wait
-                               (lambda () (> (or (gethash "doneSeq" (romacs-agent--read-json (expand-file-name "status.json" dir))) 0) 0)))
+                               ;; Its host may not have written the file yet.
+                               (lambda () (when-let* ((status (romacs-agent--read-json (expand-file-name "status.json" dir))))
+                                            (> (or (gethash "doneSeq" status) 0) 0))))
                               (romacs-agent-index-tests--assert-parity id dir name)))))
                       (dolist (p (list client host)) (when (process-live-p p) (delete-process p)))))))))
 
@@ -846,10 +957,13 @@
                             (signal-process (process-id host) 9)
                             (romacs-agent-index-tests--wait (lambda () (not (process-live-p host))))
                             (should (file-exists-p sock))
-                            (romacs-agent-service--reconcile-ids)
-                            (romacs-agent-service--refresh)
-                            (let ((served (gethash id (romacs-agent-service--list-rows romacs-agent-service--list))))
-                              (should (equal (gethash "state" served) "ended")))
+                            ;; No file says it: the poll finds the host gone.
+                            (romacs-agent-index-tests--wait
+                             (lambda ()
+                               (romacs-agent-service--poll-store romacs-agent-service--generation)
+                               (romacs-agent-service--refresh)
+                               (equal "ended" (gethash "state" (gethash id (romacs-agent-service--list-rows
+                                                                             romacs-agent-service--list))))))
                             (should (eq 'ended (romacs-agent-state (romacs-agent-get id t))))))
                       (dolist (p (list client host)) (when (process-live-p p) (delete-process p)))))))))
 

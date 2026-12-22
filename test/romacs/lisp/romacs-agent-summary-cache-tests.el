@@ -347,8 +347,8 @@ summary, say what one made anew does."
   '((romacs-agent-tools--resumes . romacs-agent-tools--put-resume)
     (romacs-agent-watch--watches . romacs-agent-watch--put)
     (romacs-agent-ui--unloaded-waiting . romacs-agent-ui--put-unloaded-waiting)
-    (romacs-agent-children-rows . romacs-agent-ui--summarize-children)
-    (romacs-agent-children-summary . romacs-agent-ui--summarize-children)
+    (romacs-agent-children-rows . romacs-agent-ui--make-rows)
+    (romacs-agent-children-summary . romacs-agent-ui--make-rows)
     (romacs-agent-kept . romacs-agent--kept))
   "Each fact a summary reads from beside its session's record or event
 path (a table, a slot, a process property), with the one function that

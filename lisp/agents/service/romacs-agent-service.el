@@ -30,7 +30,7 @@
 clients' and the relay's; a socket is deleted only while it is ours.")
 
 (defconst romacs-agent-service--whole-every 60
-  "Seconds between checks for session ids and stale summaries.")
+  "Seconds between checks for stale summaries.")
 
 (defvar romacs-agent-service--poll-timer nil "Looks at the store, prunes tokens, every few seconds.")
 
@@ -123,14 +123,14 @@ session's fold."
     (error (message "romacs-agent-service: %s" (error-message-string err)))))
 
 (defun romacs-agent-service--whole-when-idle ()
-  "Check stored ids and stale summaries with a reader after two idle seconds."
+  "Check the sessions loaded with a reader after two idle seconds."
   (when (and (romacs-agent-service--listening-p)
              (not (timerp romacs-agent-service--idle-timer)))
     (setq romacs-agent-service--idle-timer
           (run-with-idle-timer 2 nil (lambda ()
                                        (setq romacs-agent-service--idle-timer nil)
                                        (when (romacs-agent-service--listening-p)
-                                         (romacs-agent-service--reconcile-ids))
+                                         (romacs-agent-service--reconcile))
                                        (when (> (- (float-time) romacs-agent-service--pruned-at) 3600)
                                          (setq romacs-agent-service--pruned-at (float-time))
                                          (romacs-agent-service--commands-prune)))))))
