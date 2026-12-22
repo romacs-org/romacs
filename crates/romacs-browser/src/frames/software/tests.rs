@@ -169,17 +169,28 @@ fn crosses(frames: &mut Frames, display: &mut Display, bytes: &[u8]) -> Vec<u8> 
     })
 }
 
-/// A helper whose sends wait for nothing, the last ROOM records its
-/// socket holds left free, and its display.
-fn nearly_full(room: usize) -> (Frames, Display) {
+/// Leave space for the map alone, or just too little even for it.
+/// Darwin charges for the descriptor as well as the bytes. Probe a
+/// real map on spare pairs, since a filler need not cost one map.
+fn nearly_full(map_fits: bool) -> (Frames, Display) {
     let pair = || {
         let (helper, theirs) = UnixStream::pair().expect("pair");
         (Frames::software(helper).expect("frames"), Display::new(theirs))
     };
     let (probe, _display) = pair();
     let holds = fill(&probe, usize::MAX);
+    let region = romacs_record::RegionWriter::create(16).expect("region");
+    let mut map = Vec::new();
+    let payload = RegionMap { region: 1, size: 16 }.encode();
+    romacs_record::record::encode(1, SURFACE_CLASS, surface::REGION_MAP, &payload, &mut map);
+    let limit = (0..holds).rev().find(|&n| {
+        let (probe, _display) = pair();
+        assert_eq!(fill(&probe, n), n);
+        romacs_record::channel::send(&probe.link.stream, &map, &[region.fd()]).ok() == Some(map.len())
+    }).expect("room for a map");
+    let count = limit + usize::from(!map_fits);
     let (frames, display) = pair();
-    assert_eq!(fill(&frames, holds - room), holds - room);
+    assert_eq!(fill(&frames, count), count);
     (frames, display)
 }
 
@@ -207,7 +218,7 @@ fn an_unacked_region_is_never_overwritten() {
 
 #[test]
 fn a_map_that_went_without_its_paint_is_not_sent_again() {
-    let (mut frames, mut display) = nearly_full(1);
+    let (mut frames, mut display) = nearly_full(true);
     let (red, blue) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0xff, 0, 0, 0xff]));
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
     assert_eq!(frames.counts.sent, 0);
@@ -222,7 +233,7 @@ fn a_map_that_went_without_its_paint_is_not_sent_again() {
 
 #[test]
 fn a_map_that_did_not_go_is_sent_with_the_next_paint() {
-    let (mut frames, mut display) = nearly_full(0);
+    let (mut frames, mut display) = nearly_full(false);
     let red = solid(2, 2, [0, 0, 0xff, 0xff]);
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
     assert!(!mapped(&frames));
