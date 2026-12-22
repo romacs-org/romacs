@@ -18,6 +18,7 @@
 use crate::loadup::Loadup;
 use crate::startup::{self, Launch};
 use romacs_vm::Vm;
+use romacs_vm::world::arena;
 use romacs_vm::world::store::World;
 
 /// What a test's boot depends on: the launch, the frame of WIDTH by HEIGHT
@@ -72,6 +73,10 @@ pub fn chain(boot: Boot) -> (Vm, Loadup) {
 fn booted(boot: Boot, dir: &std::path::Path, world: bool) -> Result<(Vm, Loadup), String> {
     let mut vm = Vm::new();
     if world {
+        // GNU's dump point, as the launch's builder ends (`world::build`):
+        // the chain leaves its startup steps, which no world can capture,
+        // to each restored process (`romacs-world-restart`).
+        romacs_vm::host::end_at_dump_point();
         vm.world_begin();
     }
     let (width, height, line, column) = boot.frame;
@@ -85,4 +90,17 @@ fn booted(boot: Boot, dir: &std::path::Path, world: bool) -> Result<(Vm, Loadup)
     let loadup = startup::initialize_chain(&mut vm, boot.launch, None, dir)?;
     startup::install_session_definitions(&mut vm, boot.launch, dir)?;
     Ok((vm, loadup))
+}
+
+/// A step of the boot that a world cannot capture leaves no world, and each
+/// test here then boots from source and passes, only slower.
+#[test]
+fn a_loadup_boot_is_restored_from_its_world() {
+    // Asked before the boot: a restore gives new blocks another range.
+    let restorable = romacs_vm::host::one_test_process() && arena::serves_heap();
+    let restored = std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+        let _booted = chain(Boot::LOADUP);
+        arena::mapped_image().is_some()
+    }).unwrap().join().unwrap();
+    assert_eq!(restored, restorable, "restored from a world; `test world:' above says why not");
 }
