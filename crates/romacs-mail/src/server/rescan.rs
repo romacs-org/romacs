@@ -2,7 +2,6 @@
 //! on startup, `configure`, `sync`, and periodically on the writer thread.
 
 use super::{SharedState, WriteCmd};
-use crate::db::fast_index::FastIndex;
 use crate::db::index::index_maildir;
 use crate::db::schema::open_reader;
 use crate::model::{IndexingProgress, MailConfig, MailError};
@@ -48,20 +47,14 @@ pub(super) fn run_index_pass(
     if let Ok(mut g) = shared.indexing.lock() {
         *g = None;
     }
-    let unchanged = res
-        .as_ref()
-        .is_ok_and(|s| !s.rebuilt && s.files_scanned == 0 && s.files_removed == 0 && s.changed_threads.is_empty());
+    let unchanged = res.as_ref().is_ok_and(|s| !s.rebuilt && s.changed_threads.is_empty());
     if unchanged && quiet && !emitted_progress.load(Ordering::Relaxed) {
         return;
     }
     let msgs = shared.refresh_counts(conn);
-    // A pass that found nothing new (every `configure` runs one) leaves
-    // the index as it is: reading it is seconds on a cold disk.
-    if !unchanged
-        && let Ok(reloaded) = FastIndex::load(conn)
-        && let Ok(mut fi) = shared.fast_index.write()
-    {
-        *fi = reloaded;
+    match &res {
+        Ok(stats) if !stats.rebuilt => shared.refresh_index(conn, &stats.changed_threads),
+        _ => shared.reload_index(conn),
     }
     shared.emit_status(true);
     if let Ok(stats) = res {
@@ -81,7 +74,7 @@ fn publish_index_outcome(
     if stats.rebuilt {
         // No thread named: views read all of theirs again.
         shared.emit_changed(&[]);
-    } else if !stats.changed_threads.is_empty() || stats.messages_added > 0 {
+    } else if !stats.changed_threads.is_empty() {
         shared.emit_changed(&stats.changed_threads);
     }
     if msgs > 0
@@ -233,5 +226,80 @@ mod tests {
         super::apply_spam_model(&mut conn, Err(MailError::Internal("busy".into())), &shared);
         assert!(!shared.spam_training.load(Ordering::SeqCst));
         assert!(crate::spam::needs_auto_train(&conn).expect("query"));
+    }
+
+    /// What an index in memory answers from: ids with their thread, tags,
+    /// folders and the threads' newest dates.
+    fn facts(index: &crate::db::fast_index::FastIndex) -> Vec<String> {
+        let mut out: Vec<String> = index
+            .all()
+            .iter()
+            .map(|id| {
+                let thread = index.thread_of(id);
+                let tags = ["inbox", "unread", "mark"].map(|tag| index.has_tag(id, tag));
+                format!("{id} {thread} {tags:?} {}", index.has_folder(id, "Inbox"))
+            })
+            .collect();
+        out.push(format!("{:?} {:?}", index.dated_slice(None, None), index.newest_threads(&index.all(), None)));
+        out
+    }
+
+    #[test]
+    fn a_delivery_from_outside_reads_its_own_threads_alone() {
+        use super::super::SharedState;
+        use crate::db::fast_index::FastIndex;
+        use crate::model::MailConfig;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cur = tmp.path().join("Mail/Inbox/cur");
+        std::fs::create_dir_all(&cur).expect("mkdir");
+        let put = |name: &str, refs: &str| {
+            let text = format!("Message-ID: <{name}@x.org>\nFrom: a@x.org\nSubject: {name}\nReferences: {refs}\n\nbody\n");
+            std::fs::write(cur.join(format!("{name}:2,")), text).expect("write");
+        };
+        (0..20).for_each(|n| put(&format!("m{n}"), ""));
+        let paths = ServerPaths {
+            index_path: tmp.path().join("index.sqlite"),
+            socket_path: tmp.path().join("mail.sock"),
+            tmp_dir: tmp.path().join("tmp"),
+        };
+        let config = MailConfig { root: tmp.path().join("Mail").to_string_lossy().into_owned(), ..MailConfig::default() };
+        let mut conn = crate::db::schema::open_writer(&paths.index_path).expect("writer");
+        let (writer_tx, _writer_rx) = crossbeam_channel::unbounded();
+        let shared = SharedState::new(paths, writer_tx, config.clone(), (0, 0), FastIndex::default());
+        super::run_index_pass(&mut conn, &config, &shared, true);
+        let id = |conn: &rusqlite::Connection, name: &str| -> usize {
+            let id = conn.query_row("SELECT id FROM messages WHERE subject = ?1", [name], |r| r.get::<_, i64>(0));
+            usize::try_from(id.expect("row")).expect("id")
+        };
+        let same = |conn: &rusqlite::Connection| {
+            let fresh = FastIndex::load(conn).expect("load");
+            assert_eq!(facts(&shared.fast_index.read().expect("index")), facts(&fresh));
+        };
+        same(&conn);
+
+        // A mark only a read of every thread finds.
+        let far = id(&conn, "m9");
+        let mark = format!("INSERT INTO tags (message_id, tag) VALUES ({far}, 'mark')");
+        conn.execute(&mark, []).expect("mark");
+        // One new mail, one that joins two threads, one gone.
+        put("new", "");
+        put("joins", "<m1@x.org> <m2@x.org>");
+        std::fs::remove_file(cur.join("m3:2,")).expect("remove");
+        super::run_index_pass(&mut conn, &config, &shared, true);
+        assert!(!shared.fast_index.read().expect("index").has_tag(far, "mark"), "every thread was read");
+        {
+            let index = shared.fast_index.read().expect("index");
+            assert_eq!(index.all().iter().count(), 21);
+            assert_eq!(index.thread_of(id(&conn, "m1")), index.thread_of(id(&conn, "m2")));
+        }
+        conn.execute("DELETE FROM tags WHERE tag = 'mark'", []).expect("unmark");
+        same(&conn);
+
+        // Past a quarter of the threads all are read.
+        conn.execute(&mark, []).expect("mark");
+        (0..8).for_each(|n| put(&format!("more{n}"), ""));
+        super::run_index_pass(&mut conn, &config, &shared, true);
+        assert!(shared.fast_index.read().expect("index").has_tag(far, "mark"));
+        same(&conn);
     }
 }

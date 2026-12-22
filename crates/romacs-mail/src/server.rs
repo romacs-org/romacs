@@ -213,6 +213,31 @@ impl SharedState {
         messages
     }
 
+    /// Take the committed changes of `threads` into the index in memory.
+    /// Each thread costs four lookups, so with many of them reading every
+    /// table once is cheaper, and holds up no reader.  What is committed is
+    /// so whatever goes wrong here: an index half refreshed is read anew.
+    fn refresh_index(&self, conn: &Connection, threads: &[i64]) {
+        let all = usize::try_from(self.thread_count.load(Ordering::Relaxed)).unwrap_or(0);
+        if threads.len() > all / 4 {
+            self.reload_index(conn);
+        } else if !threads.is_empty()
+            && let Ok(mut index) = self.fast_index.write()
+            && index.refresh_threads(conn, threads).is_err()
+            && let Ok(read) = FastIndex::load(conn)
+        {
+            *index = read;
+        }
+    }
+
+    fn reload_index(&self, conn: &Connection) {
+        if let Ok(read) = FastIndex::load(conn)
+            && let Ok(mut index) = self.fast_index.write()
+        {
+            *index = read;
+        }
+    }
+
     /// Queue at most one incremental local Maildir rescan pass on the writer thread.
     fn queue_index(&self) {
         if !self.index_queued.swap(true, Ordering::SeqCst) {
