@@ -113,13 +113,11 @@ impl Index {
 
     /// Take what SCAN read, but of FRESHER sessions, read since it began.
     pub(super) fn absorb(&mut self, scan: Scan, fresher: &HashSet<String>) {
-        let first = self.entries.is_empty() && self.rev == self.first;
         let names: HashSet<&String> = scan.names.iter().collect();
         let gone: Vec<String> = self.entries.keys().filter(|id| !names.contains(id) && !fresher.contains(*id)).cloned().collect();
         for id in gone { self.remove(&id); }
         for (id, read) in scan.read {
-            if first { self.place(id, read, self.first); }
-            else if !fresher.contains(&id) { self.put(id, read); }
+            if !fresher.contains(&id) { self.put(id, read); }
         }
     }
 

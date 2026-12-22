@@ -65,13 +65,13 @@ The board puts what waits for the user first, so its projects lead."
 Those that do not fit are a `+N'.  Empty when no project fits, or when
 ROWS are all one project's, which the total counts already."
   (let* ((several (cdr (delete-dups (delq nil (mapcar (lambda (row) (plist-get row :cwd)) rows)))))
-         (left (and several (romacs-agent-board--project-counts rows)))
-         (shown "") (best ""))
-    (while (and left (<= (string-width shown) room))
-      (setq shown (concat shown (if (string-empty-p shown) "" "  ") (romacs-agent-board--project-chip (pop left))))
-      (let ((line (if left (concat shown (propertize (format " +%d" (length left)) 'face 'romacs-popup-also)) shown)))
-        (when (<= (string-width line) room) (setq best line))))
-    best))
+         (chips (and several (mapcar #'romacs-agent-board--project-chip (romacs-agent-board--project-counts rows))))
+         (left (length chips)) (used -2) (n 0) (fit 0) (more ""))
+    (dolist (chip chips)
+      (setq used (+ used 2 (string-width chip)) n (1+ n) left (1- left))
+      (let ((rest (if (zerop left) "" (format " +%d" left))))
+        (when (<= (+ used (string-width rest)) room) (setq fit n more rest))))
+    (concat (string-join (take fit chips) "  ") (propertize more 'face 'romacs-popup-also))))
 
 (defun romacs-agent-board--project-heading ()
   "The only project shown, in its hue, or the empty string.  Its label is

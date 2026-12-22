@@ -91,6 +91,7 @@ pub(crate) fn watch_an_animated_page(gpu: Gpu, shared: &Arc<Shared>, span: Durat
     session.send(&Request::Display { render_node: rig.display.render_node, formats: rig.display.formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     session.send(&Request::Open { page: 1, url: animation(&dir), viewport: Viewport { width: 800, height: 600, scale: 1.0 }, hidden: false, load: 1 });
+    session.send(&Request::Watched { page: 1, watched: true });
     let deadline = Instant::now() + BOUND;
     while lock(&shared.copies).is_empty() {
         assert!(Instant::now() < deadline, "no paint within {BOUND:?}");
@@ -157,7 +158,7 @@ struct Session {
 impl Session {
     fn new(mut stream: UnixStream) -> Self {
         let mut bytes = Vec::new();
-        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::class()] }.record().encode_into(&mut bytes);
+        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::control_class()] }.record().encode_into(&mut bytes);
         stream.write_all(&bytes).expect("send the hello");
         Self { stream, decoder: Decoder::default(), seq: 0 }
     }
@@ -286,6 +287,7 @@ fn a_real_page_lands_in_its_surface(x: Option<&DisplaySession>) {
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     let viewport = Viewport { width: 800, height: 600, scale: 1.0 };
     session.send(&Request::Open { page: 1, url: solid(&dir), viewport, hidden: false, load: 1 });
+    session.send(&Request::Watched { page: 1, watched: true });
     let texture = installed(&shared);
     println!("on {on}: a {}x{} {:?} texture", texture.width(), texture.height(), texture.format());
     let planted = shows_the_planted_colour(&rig.gpu, &format!("the solid page on {on}"), &texture);
@@ -408,6 +410,7 @@ fn a_real_popup_shows_over_its_page_and_goes(what: &str, url: impl FnOnce(&Path)
     session.send(&Request::Display { render_node: rig.display.render_node, formats: rig.display.formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     session.send(&Request::Open { page: 1, url: url(&dir), viewport: Viewport { width: 1600, height: 1200, scale: 2.0 }, hidden: false, load: 1 });
+    session.send(&Request::Watched { page: 1, watched: true });
     let texture = installed(&shared);
     // The popup opens below its widget, at CSS 100, 130, and at least 200
     // wide: in device pixels, this lies within it and away from its edges.

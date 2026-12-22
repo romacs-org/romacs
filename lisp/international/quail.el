@@ -38,9 +38,9 @@
 ;; process of converting a translated text to some more desirable
 ;; text.  For instance, Quail package for Japanese (`quail-jp')
 ;; translates Roman text (transliteration of Japanese in Latin
-;; alphabets) to Hiragana text, which is then converted to
-;; Kanji-and-Kana mixed text or Katakana text by commands specified in
-;; CONVERSION-KEYS argument of the Quail package.
+;; alphabets) to Hiragana text, which is then converted to Katakana
+;; text by commands specified in CONVERSION-KEYS argument of the Quail
+;; package.
 
 ;; [There was an input method for Mule 2.3 called `Tamago' from the
 ;; Japanese `TAkusan MAtasete GOmen-nasai', or `Sorry for having you

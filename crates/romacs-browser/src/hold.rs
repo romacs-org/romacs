@@ -93,6 +93,9 @@ impl Hold {
         !self.queue.is_empty()
     }
 
+    #[must_use]
+    pub fn hidden(&self) -> bool { self.hidden }
+
     /// The session hid or showed the page. Showing it arms a fresh
     /// deadline for what waits.
     pub fn set_hidden(&mut self, hidden: bool) -> Option<u64> {

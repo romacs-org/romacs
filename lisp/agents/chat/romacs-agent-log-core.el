@@ -196,6 +196,7 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (id nil :documentation "The call's id.")
   (name nil :documentation "Its tool, as `romacs-agent-rows-name' says it.")
   (input nil :documentation "Its input, a table, or nil.")
+  (row nil :documentation "What its row said of that input as it started, nil once another came.")
   (depth 0 :documentation "How deep under subagents' calls it is.")
   (parent nil :documentation "The id of the call it is under, or nil.")
   (start nil :documentation "A marker where its row begins.")
@@ -384,6 +385,9 @@ seq and turn put on it (`romacs-agent-log--prompt').")
 (defvar romacs-agent-log-draft-replaced-hook nil
   "Hook run when a send, queue edit or history recall replaces the draft.
 Local hooks in a separate composer run before the chat's hooks.")
+
+(defvar romacs-agent-log-draft-answered-closed-functions nil
+  "Functions called with a draft's answer that came after its chat closed.")
 
 ;;; The source
 

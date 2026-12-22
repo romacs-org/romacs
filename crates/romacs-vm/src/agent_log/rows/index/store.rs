@@ -40,7 +40,7 @@ enum Look {
 }
 
 /// A look under way.
-struct Reading {
+pub(super) struct Reading {
     // CELL(Plain)
     ticket: Ticket<io::Result<Look>>,
     began: std::time::Instant,
@@ -63,11 +63,11 @@ pub(crate) struct Store {
     pub(super) feed: Option<Feed>,
     /// Changes were missed: nothing is answered until it is looked at again.
     pub(super) lost: bool,
-    reading: Option<Reading>,
+    pub(super) reading: Option<Reading>,
     /// When the last look began.
     looked: Option<std::time::Instant>,
     /// When it was over: a slow one stands as long as any.
-    pub(super) seen: Option<std::time::Instant>,
+    seen: Option<std::time::Instant>,
     /// When a view last asked for a look where the store is not watched.
     wanted: Option<std::time::Instant>,
     /// The clock when the first look began.
@@ -93,7 +93,7 @@ fn look(root: &Path, first: i64, known: Option<&Known>, stop: Stop<'_>) -> io::R
     let Some(known) = known else {
         let mut scan = scan::scan(root, &Known::new(), stop)?;
         let (feed, mut index) = (scan.feed.take(), Index::new(first));
-        index.absorb(scan, &HashSet::new());
+        for (id, read) in scan.read { index.place(id, read, first); }
         return Ok(Look::First(Box::new(index), feed));
     };
     scan::scan(root, known, stop).map(Look::Again)
@@ -190,6 +190,15 @@ impl Store {
         self.index.is_some() && !self.lost
             && (self.feed.is_some()
                 || (self.seen.is_some_and(|seen| seen.elapsed() < age) && since.is_none_or(|since| self.looked >= Some(since))))
+    }
+
+    /// Have TIMES `SAMPLED` gone by since the last look began, and one under
+    /// way: at one a look is due, at three the last answers no more.
+    #[cfg(test)]
+    pub(crate) fn age(&mut self, times: u32) {
+        let began = crate::host::monotonic().checked_sub(SAMPLED * times).expect("the clock runs from before the test");
+        if self.looked.is_some() { (self.looked, self.seen) = (Some(began), Some(began)); }
+        if let Some(reading) = &mut self.reading { reading.began = began; }
     }
 
     fn start(&mut self, inline: bool) -> io::Result<()> {

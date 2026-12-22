@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'romacs-agent-rpc)
 (require 'romacs-defaults)
@@ -160,6 +161,69 @@
                     (should-not (string-match-p ":null" (buffer-string))))
                 (let ((kill-buffer-query-functions nil)) (kill-buffer fwd-buf))))))
       (delete-directory tmp t))))
+
+;; Marking mail read renames its file, also while its body is being decoded.
+(ert-deftest romacs-mail-an-answer-has-the-headers-of-its-file-or-is-none ()
+  (ert-with-temp-directory dir
+    (let* ((path (file-name-concat dir "a:2,"))
+           (msg (romacs-agent-rpc-object "message_id" "x@example.org" "from" "Ann <ann@example.org>"
+                                         "to" "me@example.org" "subject" "S" "body" "Text." "path" path))
+           (decode (symbol-function 'romacs-mail-show-resolve-body)))
+      (with-temp-file path
+        (insert "Message-ID: <x@example.org>\nFrom: Ann <ann@example.org>\nReply-To: list@example.org\nSubject: S\n\nText.\n"))
+      (cl-letf (((symbol-function 'romacs-mail-show-resolve-body)
+                 (lambda (m) (prog1 (funcall decode m) (rename-file path (concat path "S"))))))
+        (save-window-excursion
+          (romacs-mail-reply msg)
+          (unwind-protect (should (equal (message-fetch-field "To") "list@example.org"))
+            (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer)))))
+      (let ((buffers (buffer-list)))
+        (should-error (romacs-mail-reply msg) :type 'user-error)
+        (should-error (romacs-mail-forward msg) :type 'user-error)
+        (should (equal buffers (buffer-list)))))))
+
+;; Decoded headers are shorter than those of the file.
+(ert-deftest romacs-mail-an-answer-has-nothing-of-the-file-s-own-body ()
+  (ert-with-temp-directory dir
+    (dolist (file '(("Decoded." . "Content-Type: multipart/mixed; boundary=\"RAW\"\n\n--RAW\nContent-Type: text/plain\n\nRAW text of it.\n--RAW--\n")
+                    ("Decoded." . "Content-Type: text/plain\nContent-Transfer-Encoding: base64\n\nUkFX\n")
+                    ("" . "Content-Type: application/pdf\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename=\"RAW.pdf\"\n\nUkFX\n")
+                    ("" . "\n")))
+      (let* ((path (file-name-concat dir "a:2,S"))
+             (msg (romacs-agent-rpc-object "message_id" "x@example.org" "from" "Άννα <ann@example.org>" "to" "me@example.org"
+                                           "subject" "Γεια" "body" (car file) "path" path)))
+        (write-region (concat "Message-ID: <x@example.org>\nFrom: =?UTF-8?B?zobOvc69zrE=?= <ann@example.org>\n"
+                              "To: me@example.org\nSubject: =?UTF-8?B?zpPOtc65zrE=?=\n" (cdr file))
+                      nil path nil 'silent)
+        (dolist (answer '(romacs-mail-reply romacs-mail-forward))
+          (ert-info ((format "%s %S" answer file))
+            (save-window-excursion
+              (funcall answer msg)
+              (unwind-protect
+                  (progn
+                    (should (string-search "Γεια" (message-fetch-field "Subject")))
+                    (should (string-search "Άννα" (buffer-string)))
+                    (goto-char (point-min))
+                    (search-forward mail-header-separator)
+                    (should (eq (string-search "Decoded." (car file))
+                                (and (search-forward "Decoded." nil t) 0)))
+                    (should-not (string-match-p "RAW\\|UkFX\\|Content-T" (buffer-string))))
+                (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer))))))))))
+
+(ert-deftest romacs-mail-an-answer-that-fails-holds-up-no-other ()
+  (let* ((conn (romacs-mail--conn-make))
+         (process (make-pipe-process :name "romacs-mail-test" :noquery t))
+         (debug-on-error nil)
+         said got)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mail--notify) (lambda (text &rest _) (push text said))))
+          (process-put process 'romacs-mail-conn conn)
+          (puthash 1 (lambda (&rest _) (user-error "No file")) (romacs-mail--conn-pending conn))
+          (puthash 2 (lambda (result _err) (setq got result)) (romacs-mail--conn-pending conn))
+          (romacs-mail--filter process '("{\"id\":1,\"result\":1}" "{\"id\":2,\"result\":2}"))
+          (should (equal got 2))
+          (should (equal said '("No file"))))
+      (delete-process process))))
 
 (ert-deftest romacs-mail-defaults-bind-cx-m-and-agent ()
   (let ((was romacs-defaults-mode)
@@ -1218,48 +1282,45 @@ header line carries subject and hints without a redundant avatar letter."
 (ert-deftest romacs-mail-compose-ui-coherence ()
   "Reply buffers get Romacs Mail chrome, folded threading headers and nested quotes,
 clean Cc, and point on a dedicated blank reply line."
-  (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"))))
-    (save-window-excursion
-      (let ((msg (romacs-agent-rpc-object
-                  "id" 18 "message_id" "m18@example.org"
-                  "from" "Eli Zaretskii <eliz@gnu.org>"
-                  "to" "emacs-devel@gnu.org"
-                  "cc" "Alice <a@example.org>, Bob <b@example.org>"
-                  "subject" "ELPA submission"
-                  "path" :null
-                  "body" "Hello.\n> q1\n> q2\n> q3\n> q4\n> q5\nEnd.\n"
-                  "body_file" :null "encrypted" :false "signed" :false)))
-        (romacs-mail-reply msg t)
-        (let ((buf (current-buffer)))
-          (unwind-protect
-              (progn
-                (should (bound-and-true-p romacs-mail-compose-minor-mode))
-                (should-not (buffer-modified-p))
-                (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
-                (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
-                (should (string-match-p "C-c \\? help"
-                                        (substring-no-properties
-                                         (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))
-                ;; Printable ASCII keys (including `h') must self-insert, never open the popup.
-                (dolist (ch (number-sequence 32 126))
-                  (should (eq (key-binding (char-to-string ch)) #'self-insert-command)))
-                (should (eq (key-binding (kbd "C-c ?")) #'romacs-mail-compose-minor-mode-map-popup))
-                (should (overlayp romacs-mail-send--sep-overlay))
-                (should (overlayp romacs-mail-send--folded-headers))
-                (should-not romacs-mail-send--folded-quotes)
-                (should-not (string-match-p ",  " (or (message-fetch-field "cc") "")))
-                ;; Point opens on a dedicated empty reply line, not on a quote marker.
-                (should (looking-at-p "^$"))
-                ;; Toggle unfolds/refolds threading headers and folds/unfolds nested quotes on demand.
-                (romacs-mail-send-toggle-headers)
-                (should-not romacs-mail-send--folded-headers)
-                (romacs-mail-send-toggle-headers)
-                (should (overlayp romacs-mail-send--folded-headers))
-                (romacs-mail-send-toggle-quotes)
-                (should romacs-mail-send--folded-quotes)
-                (romacs-mail-send-toggle-quotes)
-                (should-not romacs-mail-send--folded-quotes))
-            (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))))))
+  (ert-with-temp-file eml
+    :text "Message-ID: <m18@example.org>\nFrom: Eli Zaretskii <eliz@gnu.org>\nTo: emacs-devel@gnu.org\nCc: Alice <a@example.org>, Bob <b@example.org>\nSubject: ELPA submission\n\n"
+    (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"))))
+      (save-window-excursion
+        (let ((msg (romacs-agent-rpc-object
+                    "id" 18 "message_id" "m18@example.org" "path" eml
+                    "body" "Hello.\n> q1\n> q2\n> q3\n> q4\n> q5\nEnd.\n"
+                    "body_file" :null "encrypted" :false "signed" :false)))
+          (romacs-mail-reply msg t)
+          (let ((buf (current-buffer)))
+            (unwind-protect
+                (progn
+                  (should (bound-and-true-p romacs-mail-compose-minor-mode))
+                  (should-not (buffer-modified-p))
+                  (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
+                  (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
+                  (should (string-match-p "C-c \\? help"
+                                          (substring-no-properties
+                                           (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))
+                  ;; Printable ASCII keys (including `h') must self-insert, never open the popup.
+                  (dolist (ch (number-sequence 32 126))
+                    (should (eq (key-binding (char-to-string ch)) #'self-insert-command)))
+                  (should (eq (key-binding (kbd "C-c ?")) #'romacs-mail-compose-minor-mode-map-popup))
+                  (should (overlayp romacs-mail-send--sep-overlay))
+                  (should (overlayp romacs-mail-send--folded-headers))
+                  (should-not romacs-mail-send--folded-quotes)
+                  (should-not (string-match-p ",  " (or (message-fetch-field "cc") "")))
+                  ;; Point opens on a dedicated empty reply line, not on a quote marker.
+                  (should (looking-at-p "^$"))
+                  ;; Toggle unfolds/refolds threading headers and folds/unfolds nested quotes on demand.
+                  (romacs-mail-send-toggle-headers)
+                  (should-not romacs-mail-send--folded-headers)
+                  (romacs-mail-send-toggle-headers)
+                  (should (overlayp romacs-mail-send--folded-headers))
+                  (romacs-mail-send-toggle-quotes)
+                  (should romacs-mail-send--folded-quotes)
+                  (romacs-mail-send-toggle-quotes)
+                  (should-not romacs-mail-send--folded-quotes))
+              (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))))))))
 
 (ert-deftest romacs-mail-author-palette-keeps-a-view-apart ()
   (let* ((msg (lambda (from date)

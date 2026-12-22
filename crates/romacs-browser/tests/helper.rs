@@ -15,12 +15,16 @@ mod formats;
 mod framed;
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/mailto.rs"]
+mod mailto;
 #[path = "support/processes.rs"]
 mod processes;
 #[path = "support/runtime.rs"]
 mod runtime;
 #[path = "support/session.rs"]
 mod session;
+#[path = "support/software.rs"]
+mod software;
 
 use std::io::Write;
 use std::sync::atomic::Ordering;

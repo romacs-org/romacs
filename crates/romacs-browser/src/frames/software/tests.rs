@@ -6,12 +6,13 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use romacs_record::surface::{self, PixelFormat, RegionMap, SURFACE_CLASS, ShmPaint, surface_class};
 use romacs_record::{Decoder, Hello, Record, RegionReader};
 
-use super::super::{ACK_BOUND, Change, Counts, Frames, Outcome, Pixels};
+use super::super::tests::fill;
+use super::super::{Change, Counts, Frames, Outcome, Pixels};
 use super::{Picture, compose};
 
 /// A display: its socket, decoder, descriptors waiting for a record, and
@@ -21,6 +22,8 @@ struct Display {
     decoder: Decoder,
     fds: Vec<OwnedFd>,
     regions: HashMap<u64, RegionReader>,
+    /// How many region maps came.
+    maps: usize,
 }
 
 impl Display {
@@ -29,7 +32,7 @@ impl Display {
         Hello { epoch: 0, pid: 1, classes: vec![surface_class()] }.record().encode_into(&mut bytes);
         (&stream).write_all(&bytes).expect("hello");
         stream.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
-        Self { stream, decoder: Decoder::default(), fds: Vec::new(), regions: HashMap::new() }
+        Self { stream, decoder: Decoder::default(), fds: Vec::new(), regions: HashMap::new(), maps: 0 }
     }
 
     fn record(&mut self) -> Record {
@@ -48,16 +51,17 @@ impl Display {
     fn picture(&mut self) -> (ShmPaint, Vec<u8>) {
         loop {
             let record = self.record();
-            if Hello::read(&record).is_ok() {
+            // The hello, or a test's filler.
+            if record.class != SURFACE_CLASS {
                 continue;
             }
-            assert_eq!(record.class, SURFACE_CLASS);
             match record.kind {
                 surface::REGION_MAP => {
                     let map = RegionMap::decode(&record.payload).expect("map");
                     let fd = self.fds.remove(0);
                     let reader = RegionReader::open_len(fd.as_fd(), usize::try_from(map.size).expect("size")).expect("sealed region");
                     self.regions.insert(map.region, reader);
+                    self.maps += 1;
                 }
                 surface::SHM_PAINT => {
                     let paint = ShmPaint::decode(&record.payload).expect("paint");
@@ -133,7 +137,7 @@ fn a_popup_shows_moves_and_hides_with_no_new_paint_of_the_view() {
     assert_eq!(frames.present(1, Change::Popup { origin: (2, 1), pixels: pixels(3, 2, &popup) }), Some(Outcome::Acked));
     assert_eq!(frames.present(1, Change::Moved((2, 1))), None, "a move to where it is shows nothing new");
     assert_eq!(frames.present(1, Change::Moved((-1, 5))), Some(Outcome::Acked));
-    assert_eq!(frames.hide_popup(1), None);
+    assert_eq!(frames.hide_popup(1), Some(Outcome::Acked));
     assert_eq!(frames.present(1, Change::Hidden), None, "hidden already");
     let pictures = display.join().expect("display");
     assert_eq!(pictures[0], view);
@@ -156,33 +160,110 @@ fn a_popup_before_any_view_waits_for_the_view() {
     assert_eq!((at(&picture, 4, (3, 3)), at(&picture, 4, (2, 3))), (POPUP, PAGE));
 }
 
+/// The next picture of DISPLAY, acked, while FRAMES sends BYTES, 2 × 2.
+fn crosses(frames: &mut Frames, display: &mut Display, bytes: &[u8]) -> Vec<u8> {
+    std::thread::scope(|scope| {
+        let next = scope.spawn(|| display.take().1);
+        assert_eq!(frames.present(1, Change::View(pixels(2, 2, bytes))), Some(Outcome::Acked));
+        next.join().expect("display")
+    })
+}
+
+/// Leave space for the map alone, or fill the socket entirely.
+/// Darwin charges for the descriptor as well as the bytes. Probe a
+/// real map on spare pairs, since a filler need not cost one map.
+fn nearly_full(map_fits: bool) -> (Frames, Display) {
+    let pair = || {
+        let (helper, theirs) = UnixStream::pair().expect("pair");
+        let frames = Frames::software(helper).expect("frames");
+        let mut display = Display::new(theirs);
+        Hello::read(&display.record()).expect("hello");
+        (frames, display)
+    };
+    let (probe, _display) = pair();
+    let holds = fill(&probe, usize::MAX);
+    if !map_fits {
+        let (frames, display) = pair();
+        assert_eq!(fill(&frames, holds), holds);
+        return (frames, display);
+    }
+    let region = romacs_record::RegionWriter::create(16).expect("region");
+    let mut map = Vec::new();
+    let payload = RegionMap { region: 1, size: 16 }.encode();
+    romacs_record::record::encode(1, SURFACE_CLASS, surface::REGION_MAP, &payload, &mut map);
+    let limit = (0..holds).rev().find(|&n| {
+        let (probe, _display) = pair();
+        assert_eq!(fill(&probe, n), n);
+        romacs_record::channel::send(&probe.link.stream, &map, &[region.fd()]).ok() == Some(map.len())
+    }).expect("room for a map");
+    let (frames, display) = pair();
+    assert_eq!(fill(&frames, limit), limit);
+    (frames, display)
+}
+
+/// Whether FRAMES' region is known to its display, as FRAMES has it.
+fn mapped(frames: &Frames) -> bool {
+    let Frames { mode: super::super::Mode::Software(software), .. } = frames else { panic!("software") };
+    software.region.as_ref().expect("a region").mapped
+}
+
 #[test]
-fn an_unacked_region_is_never_overwritten_until_its_late_ack() {
-    let (red, green, blue) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0, 0xff, 0, 0xff]), solid(2, 2, [0xff, 0, 0, 0xff]));
+fn an_unacked_region_is_never_overwritten() {
+    let (red, green) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0, 0xff, 0, 0xff]));
     let (helper, theirs) = UnixStream::pair().expect("pair");
     let mut display = Display::new(theirs);
     let mut frames = Frames::software(helper).expect("frames");
-    // Neither paint is acked in time: both regions stay held.
-    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Dropped));
-    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &green))), Some(Outcome::Dropped));
-    let start = Instant::now();
-    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &blue))), Some(Outcome::Dropped), "no region is free");
-    assert!(start.elapsed() < ACK_BOUND * 4, "{:?}", start.elapsed());
-    let (first, second) = (display.picture(), display.picture());
-    assert_eq!((first.0.region, second.0.region), (1, 2));
-    // Held regions kept their pictures.
-    let reread = |display: &Display, paint: &ShmPaint| display.regions[&paint.region].copy(paint.span().expect("span")).expect("copy");
-    assert_eq!((reread(&display, &first.0), reread(&display, &second.0)), (red.clone(), green));
-    // A late ack frees its region for the next paint.
+    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Late));
+    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &green))), Some(Outcome::Skipped));
+    let first = display.picture();
+    assert_eq!(first.1, red);
     display.ack(&first.0);
-    let next = std::thread::spawn(move || {
-        let picture = display.take();
-        (display, picture)
-    });
-    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &blue))), Some(Outcome::Acked));
-    let (_display, (paint, bytes)) = next.join().expect("display");
-    assert_eq!((paint.region, bytes), (1, blue));
-    assert_eq!(frames.counts, Counts { sent: 3, acked: 1, dropped: 3 });
+    assert_eq!(crosses(&mut frames, &mut display, &green), green);
+    assert_eq!(display.maps, 1, "a region acked is used again");
+    assert_eq!(frames.counts, Counts { sent: 2, acked: 1, dropped: 2 });
+}
+
+#[test]
+fn a_map_that_went_without_its_paint_is_not_sent_again() {
+    let (mut frames, mut display) = nearly_full(true);
+    let (red, blue) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0xff, 0, 0, 0xff]));
+    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
+    assert_eq!(frames.counts.sent, 0);
+    assert!(mapped(&frames), "the map took the last room");
+    frames.link.stream.set_nonblocking(false).expect("blocking");
+    // The region holds one picture exactly: the unsent one's place is free.
+    assert_eq!(crosses(&mut frames, &mut display, &blue), blue);
+    assert_eq!(display.maps, 1);
+    let Frames { mode: super::super::Mode::Software(software), .. } = &frames else { panic!("software") };
+    assert_eq!(software.region.as_ref().map(|region| region.writer.live()), Some(1), "only the last picture has a place");
+}
+
+#[test]
+fn a_map_that_did_not_go_is_sent_with_the_next_paint() {
+    let (mut frames, mut display) = nearly_full(false);
+    let red = solid(2, 2, [0, 0, 0xff, 0xff]);
+    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
+    assert!(!mapped(&frames));
+    // The next send follows the display making room, even on a stream
+    // that refuses descriptors immediately when completely full.
+    assert_eq!(display.record().class, 99);
+    frames.link.stream.set_nonblocking(false).expect("blocking");
+    assert_eq!(crosses(&mut frames, &mut display, &red), red);
+    assert_eq!(display.maps, 1);
+}
+
+#[test]
+fn a_skipped_popups_hide_shows_in_the_next_picture() {
+    let (view, popup) = (solid(2, 2, PAGE), solid(1, 1, POPUP));
+    let (helper, theirs) = UnixStream::pair().expect("pair");
+    let mut display = Display::new(theirs);
+    let mut frames = Frames::software(helper).expect("frames");
+    assert_eq!(frames.present(1, Change::Popup { origin: (0, 0), pixels: pixels(1, 1, &popup) }), None);
+    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &view))), Some(Outcome::Late));
+    assert_eq!(frames.hide_popup(1), Some(Outcome::Skipped));
+    let shown = display.take().1;
+    assert_eq!(at(&shown, 2, (0, 0)), POPUP);
+    assert_eq!(crosses(&mut frames, &mut display, &view), view);
 }
 
 #[test]

@@ -16,6 +16,14 @@ fn record(root: &Path, id: &str) {
     std::fs::write(root.join(id).join("manifest.json"), format!("{{\"id\":\"{id}\"}}")).unwrap();
 }
 
+/// Whether the store is only looked at now and then. If so its last look is
+/// now too old to answer from; on Linux its feed must tell of every change.
+fn sampled(vm: &mut crate::Vm) -> bool {
+    let sampled = cfg!(not(target_os = "linux"));
+    if sampled { vm.agent_logs.store.age(3); }
+    sampled
+}
+
 fn asking(vm: &mut crate::Vm, turn: u64, name: &str, form: &str) -> Step {
     vm.run_turn(TurnId(turn), &format!("(setq {name} (condition-case nil {form} (quit 'quit)))")).unwrap()
 }
@@ -78,6 +86,7 @@ fn a_held_answer_is_the_last_look_s_until_the_store_is_read_again() {
     record(&held, "aa000004");
     // Marks made anew are no session's change: all are looked at again.
     std::fs::create_dir(held.join("marks")).unwrap();
+    sampled(&mut vm);
     assert_eq!(text(&mut vm, &window("t")), "t");
     assert_eq!(text(&mut vm, &window("'held")), "(3 reading)");
     assert_eq!(text(&mut vm, &format!("(length (romacs--agent-rows-all {held:?} nil nil nil 'held))")), "3");
@@ -156,13 +165,15 @@ fn names_are_answered_while_the_store_is_read() {
         assert_eq!(text(&mut vm, &ids(&plain, prefix)), expected, "{prefix}");
     }
     record(&plain, "aa000004");
+    sampled(&mut vm);
     assert_eq!(text(&mut vm, &ids(&plain, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
     assert_eq!(text(&mut vm, &format!("(condition-case nil {} (wrong-type-argument 'type))", ids(&plain, "'(7)"))), "type");
 }
 
 /// A turn that cannot park still gets a prefix's sessions as they are, and
 /// t for the rest: a held root would hold it. Once another turn's wait is
-/// over it is answered, and of later changes too.
+/// over it is answered, and of later changes too: at once where the store is
+/// watched, elsewhere after the next look.
 #[test]
 fn where_the_turn_cannot_park_only_names_and_the_index_answer() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -191,7 +202,14 @@ fn where_the_turn_cannot_park_only_names_and_the_index_answer() {
     resumed(&mut vm, TurnId(2), step);
     std::fs::remove_file(tmp.path().join("release")).unwrap();
     record(&root, "aa000004");
+    let sampled = sampled(&mut vm);
     assert_eq!(text(&mut vm, &ids(&root, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
+    if sampled {
+        assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-all {root:?} nil nil)")), "t", "too old to answer from");
+        let step = asking(&mut vm, 3, "rows", &all(&root));
+        std::fs::write(tmp.path().join("release"), "").unwrap();
+        resumed(&mut vm, TurnId(3), step);
+    }
     assert_eq!(text(&mut vm, &all(&root)), "(\"aa000004\" \"cc000003\" \"bb000002\" \"aa000001\")");
 }
 

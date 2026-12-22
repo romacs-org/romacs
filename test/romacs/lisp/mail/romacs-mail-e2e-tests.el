@@ -64,6 +64,20 @@
       (sleep-for 0.01)))
   (funcall pred))
 
+(defun romacs-mail-e2e--wait-indexed (count)
+  "Wait until the daemon has indexed COUNT messages and is done."
+  (romacs-mail-e2e--wait
+   (lambda ()
+     (let ((done nil))
+       (romacs-mail-request
+        "status" (romacs-agent-rpc-object)
+        (lambda (res _err)
+          (when (and (hash-table-p res)
+                     (eql (gethash "messages" (gethash "index" res)) count)
+                     (eq (gethash "indexing" (gethash "index" res)) :null))
+            (setq done t))))
+       (romacs-mail-e2e--wait (lambda () done) 0.3)))))
+
 (defun romacs-mail-e2e--daemon-p (prog)
   "Return non-nil if PROG is the `romacs-mail' daemon executable."
   (and (stringp prog)
@@ -145,18 +159,7 @@ Binds `e2e-toasts' and `e2e-changed-events'."
               ;; 1. Connect + hello + configure indexes the scratch Maildir.
               (romacs-mail-connect)
               (should (romacs-mail-e2e--wait #'romacs-mail-connected-p 5.0))
-              (should (romacs-mail-e2e--wait
-                       (lambda ()
-                         (let ((done nil))
-                           (romacs-mail-request
-                            "status" (romacs-agent-rpc-object)
-                            (lambda (res _err)
-                              (when (and (hash-table-p res)
-                                         (eql (gethash "messages" (gethash "index" res)) 3)
-                                         (eq (gethash "indexing" (gethash "index" res)) :null))
-                                (setq done t))))
-                           (romacs-mail-e2e--wait (lambda () done) 0.3)))
-                       5.0))
+              (should (romacs-mail-e2e--wait-indexed 3))
 
               ;; 2. Search tag:inbox pages rows via romacs-rows-sql in newest DESC, id ASC order.
               (romacs-mail-search "tag:inbox")
@@ -264,6 +267,73 @@ Binds `e2e-toasts' and `e2e-changed-events'."
                 (should (eql archived-count 1))
                 (should (eql fts-count 1))))))
       (delete-directory mail-root t))))
+
+(defun romacs-mail-e2e--answer-to (command)
+  "The headers of the mail COMMAND writes, once it is there."
+  (dolist (b (buffer-list))
+    (when (with-current-buffer b (derived-mode-p 'message-mode))
+      (let ((kill-buffer-query-functions nil)) (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))))
+  (call-interactively command)
+  (let (draft)
+    (should (romacs-mail-e2e--wait
+             (lambda () (setq draft (seq-find (lambda (b) (with-current-buffer b (derived-mode-p 'message-mode)))
+                                              (buffer-list))))))
+    (with-current-buffer draft
+      (save-restriction
+        (message-narrow-to-headers)
+        (list (message-fetch-field "To") (message-fetch-field "References"))))))
+
+(defun romacs-mail-e2e--open (way)
+  "Open the first mail of the search shown and go to where its keys are.
+WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
+  (goto-char (point-min))
+  (if (eq way 'flat)
+      (call-interactively #'romacs-mail-search-show-thread)
+    (call-interactively #'romacs-mail-search-tree)
+    (should (romacs-mail-e2e--wait #'romacs-list-shown-rows))
+    (goto-char (point-min))
+    (save-window-excursion (call-interactively #'romacs-mail-tree-show-message)))
+  (let (view)
+    (should (romacs-mail-e2e--wait
+             (lambda () (setq view (seq-find (lambda (b) (buffer-local-value 'romacs-mail-show--messages b)) (buffer-list))))))
+    (unless (eq way 'row) (switch-to-buffer view))))
+
+(ert-deftest romacs-mail-e2e-a-reply-to-mail-just-opened-has-its-headers ()
+  "Opening unread mail renames its file before the view hears of it."
+  (pcase-dolist (`(,way ,command) '((flat romacs-mail-show-reply) (flat romacs-mail-show-reply-all)
+                                    (tree romacs-mail-show-reply) (tree romacs-mail-show-reply-all)
+                                    (row romacs-mail-tree-reply) (row romacs-mail-tree-reply-sender)))
+    (let* ((mail-root (make-temp-file "rmail-e2e-reply-" t))
+           (renamed (expand-file-name "Work/Inbox/cur/1.1:2,S" mail-root)))
+      (unwind-protect
+          (progn
+            (romacs-mail-e2e--write-msg
+             mail-root "Work/Inbox/cur" "1.1:2,"
+             (concat "Message-ID: <list-1@example.org>\r\nReferences: <list-0@example.org>\r\n"
+                     "From: Ann <ann@example.org>\r\nReply-To: List <list@example.org>\r\n"
+                     "To: Me <me@example.org>\r\nSubject: Hello\r\n\r\nText.\r\n"))
+            (romacs-mail-e2e--with-daemon mail-root "allowed@example.org"
+              (save-window-excursion
+                (romacs-mail-connect)
+                (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
+                (should (romacs-mail-e2e--wait-indexed 1))
+                (romacs-mail-search "tag:unread")
+                (should (romacs-mail-e2e--wait (lambda () (and romacs-mail-search--source (romacs-list-shown-rows)))))
+                (setq e2e-changed-events nil)
+                ;; The key comes before the view takes up the new name.
+                (cl-letf (((symbol-function 'romacs-mail-show--on-changed) #'ignore))
+                  (romacs-mail-e2e--open way)
+                  (should (romacs-mail-e2e--wait (lambda () (and e2e-changed-events (file-exists-p renamed)))))
+                  (ert-info ((format "%s %s" way command))
+                    (save-window-excursion
+                      (pcase-let ((`(,to ,references) (romacs-mail-e2e--answer-to command)))
+                        (should (string-match-p "list@example\\.org" to))
+                        (should-not (string-match-p "ann@example\\.org" to))
+                        (should (string-match-p "list-0@example\\.org.*list-1@example\\.org" references))))
+                    (call-interactively #'romacs-mail-view-raw)
+                    (should (romacs-mail-e2e--wait (lambda () (get-file-buffer renamed))))
+                    (kill-buffer (get-file-buffer renamed)))))))
+        (delete-directory mail-root t)))))
 
 (ert-deftest romacs-mail-e2e-refused-send-does-not-connect ()
   (let ((mail-root (make-temp-file "rmail-e2e-refuse-" t)))

@@ -407,5 +407,14 @@ Nord's frost cyan on info.")
       (goto-char (point-min))
       (should-not (re-search-forward "\"#[[:xdigit:]]\\{3,6\\}\"\\|\"gr[ae]y[0-9]+\"" nil t)))))
 
+(ert-deftest romacs-ui-problems-keep-their-hue ()
+  "A theme whose warning is a red still marks one in amber, unlike an error."
+  (let* ((faces (romacs-ui-faces-derive '(:bg "#121212" :fg "#bebebe" :glass "#1c1c1c" :accent "#e68e0d"
+                                          :error "#d35f5f" :warning "#b91c1c" :success "#ffc107")))
+         (hue (lambda (face) (romacs-ui-faces--hue (or (plist-get (plist-get (cdr (assq face faces)) :underline) :color)
+                                                       (plist-get (cdr (assq face faces)) :foreground))))))
+    (dolist (pair '((flymake-error . flymake-warning) (flymake-error-echo . flymake-warning-echo)))
+      (should (romacs-ui-faces--apart-p (funcall hue (cdr pair)) (list (funcall hue (car pair))) 30)))))
+
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here

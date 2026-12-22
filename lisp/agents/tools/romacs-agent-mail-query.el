@@ -124,6 +124,16 @@ Accepts a single string or an array of strings; nil when absent."
       (let ((trimmed (string-trim val)))
         (unless (string-empty-p trimmed) trimmed)))))
 
+(defun romacs-agent-mail--change-query (arguments folders)
+  "The query of `romacs-agent-mail--build-query' for ARGUMENTS and FOLDERS,
+of mail to change: signal `user-error' when they do not say which.
+A `*' in it is the daemon's to refuse, as it reads the query."
+  (let ((named (copy-hash-table arguments)))
+    (remhash "include_excluded" named)
+    (when (equal (romacs-agent-mail--build-query named folders) "*")
+      (user-error "Name the mail to change: every filter given is blank")))
+  (romacs-agent-mail--build-query arguments folders))
+
 (defun romacs-agent-mail--build-query (arguments &optional folders)
   "Compose a notmuch query string from structured filter fields in ARGUMENTS.
 FOLDERS is the list of known daemon folders used to expand `account'."

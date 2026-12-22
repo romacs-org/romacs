@@ -21,7 +21,8 @@
 ;; `romacs-browser-answer' (romacs-browser-dialogs.el); a download's
 ;; progress is a `download' event (romacs-browser-downloads.el).  A page
 ;; a page opens (a popup, a link to a new tab) is its opener's `popup'
-;; event, its id past the session's own (romacs-browser-popup.el).
+;; event, its id past the session's own (romacs-browser-popup.el).  A
+;; `mailto:' link the user follows is a `mailto' event, which composes.
 
 ;;; Code:
 
@@ -35,6 +36,9 @@
 (declare-function romacs-browser--cef-runtime "prims/browser.rs" (dirs))
 (declare-function romacs-browser--answer "prims/browser.rs" (prompt ok values))
 (declare-function romacs-browser--download "prims/browser.rs" (id action))
+
+(defvar browse-url-mailto-function)
+(declare-function browse-url-mail "browse-url" (url &optional new-window))
 
 (defgroup romacs-browser nil
   "Web pages in Romacs, through the CEF the system provides."
@@ -91,7 +95,8 @@ the buffer that owns PAGE current when it has one.")
   '((prompt . romacs-browser-dialogs-handle)
     (prompt-gone . romacs-browser-dialogs-forget)
     (download . romacs-browser-downloads-update)
-    (popup . romacs-browser-popup-open))
+    (popup . romacs-browser-popup-open)
+    (mailto . romacs-browser-mailto))
   "The function that handles each page event type that needs an answer
 or a record, called with (PAGE PLIST) before
 `romacs-browser-page-functions' run.  A `prompt' (PLIST (:prompt N :type
@@ -99,7 +104,8 @@ TYPE ...)) waits for `romacs-browser-answer'; a `prompt-gone' (PLIST
 (:prompt N)) no longer does; a `download' (PLIST (:download N :status
 STATUS ...)) is a download's latest change; a `popup' (PLIST (:popup-page
 N :url URL :disposition WHERE)) is a page PAGE opened, its id N, which
-wants to be shown as WHERE says (romacs-browser-popup.el).")
+wants to be shown as WHERE says (romacs-browser-popup.el); a `mailto'
+\(PLIST (:url URL)) is a link the user followed in PAGE.")
 
 (defvar romacs-browser--buffers (make-hash-table)
   "The buffer that owns each page, by page id.")
@@ -189,6 +195,25 @@ when the page no longer waits on it."
 (defun romacs-browser-download-action (id action)
   "Do ACTION, one of `cancel', `pause' or `resume', to download ID."
   (romacs-browser--download id action))
+
+(defun romacs-browser-mailto-p (url)
+  "Whether URL is a `mailto:' one, which is composed and never loaded."
+  (string-prefix-p "mailto:" url t))
+
+(defun romacs-browser-compose-mail (url)
+  "Compose the mail the `mailto:' URL describes in another window, with
+`browse-url-mailto-function'.  Nothing is sent."
+  (require 'browse-url)
+  (funcall (or browse-url-mailto-function #'browse-url-mail) url t))
+
+(defun romacs-browser-mailto (page plist)
+  "Compose the mail of PLIST's :url, a `mailto:' link followed in PAGE;
+the `mailto' event's handler.  The user follows links in the selected
+window, which a press on a page selects: a page hidden, or shown beside
+what the user is in (an agent clicks there), composes nothing."
+  (let ((url (plist-get plist :url)))
+    (when (and (eq (window-buffer) (romacs-browser-page-buffer page)) (romacs-browser-mailto-p url))
+      (romacs-browser-compose-mail url))))
 
 (defun romacs-browser-json (value)
   "VALUE as JSON text, a multibyte string as the helper and pages take it."

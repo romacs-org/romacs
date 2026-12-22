@@ -12,6 +12,23 @@
   (require 'romacs-agent)
   (require 'romacs-agent-watch))
 
+(ert-deftest romacs-agent-watch-interrupted-poll-keeps-watching ()
+  (let ((timer-list nil) (timer-idle-list nil)
+        (romacs-agent-watch--timer nil)
+        (romacs-agent-watch--watches (make-hash-table :test 'equal))
+        (romacs-agent-watch--schedules (make-hash-table :test 'equal)))
+    (puthash "task" '((:unit "test.service")) romacs-agent-watch--watches)
+    (romacs-agent-watch--schedule)
+    (cl-letf (((symbol-function 'romacs-agent-watch--all)
+               (lambda () (throw 'leave 'interrupted))))
+      (should (eq (catch 'leave (timer-event-handler romacs-agent-watch--timer))
+                  'interrupted)))
+    (should (equal timer-list (list romacs-agent-watch--timer)))
+    (should-not (timer--triggered romacs-agent-watch--timer))
+    (clrhash romacs-agent-watch--watches)
+    (romacs-agent-watch--schedule)
+    (should-not timer-list)))
+
 (ert-deftest romacs-agent-watch-reads-systemd ()
   (let ((states (romacs-agent-watch--states
                  "Id=check-a.service\nActiveState=active\n\nId=check-b.service\nActiveState=inactive\n\nId=c.service\nActiveState=failed\n")))

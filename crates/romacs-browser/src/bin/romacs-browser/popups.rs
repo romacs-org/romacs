@@ -35,7 +35,7 @@ pub struct Opening {
 pub fn of_page(push: &Push) -> Option<u64> {
     match push {
         Push::State { page, .. } | Push::Event { page, .. } | Push::Closed { page, .. } | Push::Prompt { page, .. }
-        | Push::PromptGone { page, .. } | Push::Download { page, .. } => Some(*page),
+        | Push::PromptGone { page, .. } | Push::Download { page, .. } | Push::Mailto { page, .. } => Some(*page),
         Push::Ready { .. } | Push::Reply { .. } | Push::PopupOpened { .. } => None,
     }
 }
@@ -150,6 +150,7 @@ pub fn created(page: u64, browser: &Browser) {
     let made = state::with(|helper| handles.take().map(|handles| helper.made(page, handles))).flatten();
     match made {
         Some(Ok(url)) => {
+            crate::watch::settle(page, &host);
             let initial = host_of_url(&url).unwrap_or_default();
             requests::init_page_scripts(page, &url, &initial, false, &host);
             if !initial.is_empty() {

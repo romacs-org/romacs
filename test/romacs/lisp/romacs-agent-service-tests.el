@@ -2183,7 +2183,8 @@ connected the way a machine is, and the one the board shows."
   "Check SETTLE keeps ID's draft in a FLOATING or inline composer."
   (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () floating))
             ((symbol-function 'romacs-agent-composer-sync-pill) #'ignore))
-    (let ((chat (romacs-agent-log-chat (romacs-agent-get id) t)))
+    (let* ((romacs-agent-log-draft-save-delay nil)
+           (chat (romacs-agent-log-chat (romacs-agent-get id) t)))
       (unwind-protect
           (progn
             (with-current-buffer chat

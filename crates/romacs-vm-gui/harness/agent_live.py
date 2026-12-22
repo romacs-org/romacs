@@ -3498,6 +3498,14 @@ def tree_state(*roots):
     return {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for root in roots for p in sorted(root.rglob('*'))}
 
 
+def wait_for_index(a):
+    """Nested client calls cannot park while the first import or a restart
+    loads the store. Older servers read it synchronously."""
+    busy = ("(and (fboundp 'romacs--agent-rows-outline) "
+            "(eq t (romacs--agent-rows-outline (romacs-agent--state-root))))")
+    until(lambda: a.eval(busy) == 'nil', 15, 'agent store index')
+
+
 def history(args, base):
     """The harnesses' own sessions, as T3 Code imports them: a Claude Code
     transcript and a Codex rollout in private configuration directories are
@@ -3539,6 +3547,7 @@ def history(args, base):
                                 '(buffer-substring-no-properties (point-min) (point-max))))')
         resumed = {}
         for ident, prompt in ((cid, 'say resumed one'), (tid, 'say resumed two')):
+            wait_for_index(a)
             sid = a.eval(f'(with-current-buffer (save-window-excursion (romacs-agent-history-resume {item(ident)})) '
                          '(romacs-agent-id romacs-agent-ui--session))').strip('"')
             a.idle(sid) if ident == tid else until(
@@ -3556,6 +3565,7 @@ def history(args, base):
         until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
         a.restart()
         a.providers(setting)
+        wait_for_index(a)
         again = text(f'(progn (require \'romacs-agent-history) (romacs-agent-history-list) '
                      f'(list (mapcar (lambda (i) (plist-get i :id)) (romacs-agent-history-items)) '
                      f'(plist-get (romacs-agent-imported {a.s(resumed[cid])}) :path) '
@@ -3625,8 +3635,8 @@ def history(args, base):
         result['ok'] = bool(
             home[0].split() == ['Agents', '0'] and 'All settled' in home[1] and '◇' not in home[1]
             and settled[0].split() == ['Settled', '2'] and 'AGENTS.md' not in settled[1]
-            and re.search(rf'◇ list the files here .*\n +{a.work.name} · claude', settled[1])
-            and re.search(rf'◇ count the lines of a\.txt .*\n +{a.work.name} · codex', settled[1])
+            and re.search(rf'◇ ▌list the files here .*\n +▌{re.escape(a.work.name)} · claude', settled[1])
+            and re.search(rf'◇ ▌count the lines of a\.txt .*\n +▌{re.escape(a.work.name)} · codex', settled[1])
             and all(v.split('|')[1] == 't' for v in views.values())
             and views[cid].startswith('*history: list the files here*')
             and order(views[cid], '❯ list the files here', 'Two files') and '\n  $ ls' in views[cid]
@@ -4785,6 +4795,7 @@ def history_real(args, base):
                                             '(buffer-substring-no-properties (point-min) (point-max))))'))
         answers, ids = {}, {}
         for ident, word in ((cid, 'PAPAYA'), (tid, 'MANGO')):
+            wait_for_index(a)
             sid = a.eval(f'(with-current-buffer (save-window-excursion (romacs-agent-history-resume '
                          f'(seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) (romacs-agent-history-items)))) '
                          '(romacs-agent-id romacs-agent-ui--session))').strip('"')

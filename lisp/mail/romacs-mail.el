@@ -544,7 +544,10 @@ Connects and queues the request if the handshake has not finished yet."
      ((integerp id)
       (when-let* ((cb (gethash id (romacs-mail--conn-pending conn))))
         (remhash id (romacs-mail--conn-pending conn))
-        (funcall cb (gethash "result" msg) (gethash "error" msg))))
+        ;; The next message is not lost with this one.
+        (condition-case-unless-debug err
+            (funcall cb (gethash "result" msg) (gethash "error" msg))
+          (error (romacs-mail--notify (error-message-string err) 'error)))))
      ((stringp method)
       (romacs-mail--handle-event method (or (gethash "params" msg) (romacs-agent-rpc-object)))))))
 
