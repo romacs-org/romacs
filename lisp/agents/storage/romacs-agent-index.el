@@ -166,13 +166,14 @@ The scan can wait.  Read the live children after it returns."
 
 (defun romacs-agent-index--read-ids (prefix &optional unrecorded)
   "The answer of `romacs--agent-rows-ids' to PREFIX and UNRECORDED.
-Its scan may wait.  Signal `romacs-agent-store-unread' where this turn
-cannot wait for one and sessions came or went since the last."
+Its scan may wait.  A turn that cannot wait gets a prefix's sessions
+from the directory's names; asked for every session, or with UNRECORDED,
+signal `romacs-agent-store-unread' there."
   (let ((ids (romacs--agent-rows-ids (romacs-agent--state-root) prefix unrecorded)))
     (if (listp ids) ids
       (signal 'romacs-agent-store-unread
               (list (romacs-agent--state-root)
-                    "session ids cannot be looked up while a prompt or nested call waits; use a full id or try again")))))
+                    "sessions cannot be listed while a prompt or nested call waits; try again")))))
 
 (defun romacs-agent-index-ids ()
   "Hash table of all recorded session ids on disk, using `statx' only.
