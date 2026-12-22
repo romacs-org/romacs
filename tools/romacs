@@ -79,7 +79,8 @@ for arg in "$@"; do
     if "$value"; then value=false; continue; fi
     case "$arg" in
         --) break ;;
-        --help|--help-all|--version|--batch|-batch) exec "$bin" "$@" ;;
+        --help|--help-all|--version|--batch|-batch|\
+        --world-census|--terminal-versions|--loadup-report|--compile-lisp|--compile-lisp-tree) exec "$bin" "$@" ;;
         --server|--server=*) export ROMACS_BUILD_WATCH="$bin"; exec "$bin" "$@" ;;
         --world-build|--world-reset|--world-reset=all) server=off ;;
         --wayland) server=off; value=true ;;
