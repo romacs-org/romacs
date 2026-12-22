@@ -349,7 +349,8 @@ The timer function `auto-revert-buffers' is responsible for purging
 the list of old buffers.")
 
 (defvar-local auto-revert--global-mode nil
-  "Non-nil if buffer is handled by Global Auto-Revert mode.")
+  "Non-nil if buffer is handled by Global Auto-Revert mode.
+The value `last' says only until the change already notified is reverted.")
 (put 'auto-revert--global-mode 'permanent-local t)
 
 (defvar auto-revert-remaining-buffers ()
@@ -362,6 +363,9 @@ stopped execution.")
 
 (defvar auto-revert-tail-pos 0
   "Position of last known end of file.")
+;; `auto-revert-tail-mode' outlives a major mode change, and from 0 it would
+;; append the whole file again.
+(put 'auto-revert-tail-pos 'permanent-local t)
 
 (defun auto-revert-find-file-function ()
   (setq-local auto-revert-tail-pos
@@ -592,24 +596,28 @@ specifies in the mode line."
   ;; to poll, and an unwatched one would never be polled.
   (auto-revert-set-timer))
 
+(defun auto-revert--global-eligible-p ()
+  "Whether Global Auto-Revert should track the current buffer."
+  (and (not (buffer-base-buffer))
+       (or buffer-file-name
+           (and global-auto-revert-non-file-buffers
+                (not (string-prefix-p " " (buffer-name)))
+                ;; Any non-file buffer must have a custom
+                ;; `buffer-stale-function' to be tracked, since
+                ;; we wouldn't know when to revert it otherwise.
+                (not (eq buffer-stale-function
+                         #'buffer-stale--default-function))))
+       (not (memq major-mode global-auto-revert-ignore-modes))
+       (or (null global-auto-revert-ignore-buffer)
+           (if (functionp global-auto-revert-ignore-buffer)
+               (not (funcall global-auto-revert-ignore-buffer
+                             (current-buffer)))
+             nil))))
+
 (defun auto-revert--global-add-current-buffer ()
   "Set current buffer to be tracked by Global Auto-Revert if appropriate."
   (when (and (not auto-revert--global-mode)
-             (not (buffer-base-buffer))
-             (or buffer-file-name
-                 (and global-auto-revert-non-file-buffers
-                      (not (string-prefix-p " " (buffer-name)))
-                      ;; Any non-file buffer must have a custom
-                      ;; `buffer-stale-function' to be tracked, since
-                      ;; we wouldn't know when to revert it otherwise.
-                      (not (eq buffer-stale-function
-                               #'buffer-stale--default-function))))
-             (not (memq major-mode global-auto-revert-ignore-modes))
-             (or (null global-auto-revert-ignore-buffer)
-                 (if (functionp global-auto-revert-ignore-buffer)
-                     (not (funcall global-auto-revert-ignore-buffer
-                                   (current-buffer)))
-                   nil)))
+             (auto-revert--global-eligible-p))
     (setq auto-revert--global-mode t)
     (add-hook 'kill-buffer-hook #'auto-revert-remove-current-buffer nil t)
     (auto-revert-buffer (current-buffer))))
@@ -622,19 +630,20 @@ specifies in the mode line."
     (auto-revert-notify-rm-watch))
   (auto-revert--sync-polled))
 
-(defun auto-revert--global-remove-ignored ()
-  "Stop tracking the current buffer globally if its major mode is now ignored.
-A change already notified is reverted first."
-  (when (and auto-revert--global-mode
-             (not auto-revert-notify-modified-p)
-             (memq major-mode global-auto-revert-ignore-modes))
-    (auto-revert--global-remove-current-buffer)))
+(defun auto-revert--global-recheck-current-buffer ()
+  "Stop tracking the current buffer if its new major mode makes it ineligible.
+A change of its file already notified is reverted first."
+  (when auto-revert--global-mode
+    (cond ((auto-revert--global-eligible-p) (setq auto-revert--global-mode t))
+          ((and buffer-file-name auto-revert-notify-modified-p)
+           (setq auto-revert--global-mode 'last))
+          (t (auto-revert--global-remove-current-buffer)))))
 
 (defun auto-revert--global-possibly-adopt-current-buffer ()
   "Consider tracking current buffer in a running Global Auto-Revert mode.
 This tracks buffers if `global-auto-revert-non-file-buffers' is non-nil.
-A buffer tracked already stays so, unless its new major mode is ignored."
-  (auto-revert--global-remove-ignored)
+A buffer tracked already stays so while it is eligible."
+  (auto-revert--global-recheck-current-buffer)
   (when global-auto-revert-non-file-buffers
     (auto-revert--global-adopt-current-buffer)))
 
@@ -1073,7 +1082,9 @@ Auto-Revert Modes."
                              buffer-auto-revert-by-notification))
                 (auto-revert-notify-add-watch))
               (auto-revert-handler)
-              (auto-revert--global-remove-ignored))
+              (when (and (eq auto-revert--global-mode 'last)
+                         (not auto-revert-notify-modified-p))
+                (auto-revert--global-remove-current-buffer)))
           (auto-revert--sync-polled buf))))))
 
 (defun auto-revert--revert-remaining ()

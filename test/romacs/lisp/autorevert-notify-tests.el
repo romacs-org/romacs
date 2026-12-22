@@ -189,6 +189,62 @@ polling only the buffer it cannot watch."
                              (if global '("newer\n" "new\n") '("newer\n")))))
           (when global (global-auto-revert-mode -1)))))))
 
+(define-derived-mode autorevert-notify-tests-ignoring-mode text-mode "Ignoring"
+  "A mode Global Auto-Revert is to leave alone."
+  (setq global-auto-revert-ignore-buffer t))
+
+(define-derived-mode autorevert-notify-tests-stale-mode text-mode "Stale"
+  "A mode whose buffers always ask to be reverted."
+  (setq-local buffer-stale-function #'always revert-buffer-function #'ignore))
+
+(ert-deftest autorevert-notify-tests-mode-change-checks-eligibility-again ()
+  "The global mode drops a buffer a mode change made ineligible, no change lost."
+  (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))
+  (autorevert-notify-tests--with-files 3
+    (let ((auto-revert--lockout-interval 0.05) (global-auto-revert-non-file-buffers nil))
+      (dolist (buffer buffers) (with-current-buffer buffer (auto-revert-mode -1)))
+      (global-auto-revert-mode 1)
+      (unwind-protect
+          (pcase-let ((`(,ignoring ,due ,fileless) buffers))
+            (with-current-buffer ignoring (autorevert-notify-tests-ignoring-mode))
+            (setq typing t)
+            (autorevert-notify-tests--write (list ignoring due) "new\n")
+            (sleep-for 0.2)
+            (romacs--file-notify-dispatch)
+            (with-current-buffer due (autorevert-notify-tests-ignoring-mode))
+            (with-current-buffer fileless
+              (set-visited-file-name nil t)
+              (autorevert-notify-tests-stale-mode))
+            (setq typing nil)
+            (autorevert-notify-tests--drain)
+            (auto-revert-buffers)
+            ;; Only the change notified before the mode was.
+            (should (equal reverted (list due)))
+            (should (equal (autorevert-notify-tests--texts (list ignoring due)) '("old\n" "new\n")))
+            (sleep-for 0.2)
+            (autorevert-notify-tests--write (list ignoring due) "newer\n")
+            (sleep-for 0.2)
+            (autorevert-notify-tests--drain)
+            (auto-revert-buffers)
+            (should (equal reverted (list due)))
+            (dolist (buffer buffers)
+              (should-not (buffer-local-value 'auto-revert--global-mode buffer))
+              (should-not (autorevert-notify-tests--watched-p buffer))))
+        (global-auto-revert-mode -1)))))
+
+(ert-deftest autorevert-notify-tests-tail-goes-on-after-a-mode-change ()
+  "After a major mode change only what the file gained is appended."
+  (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))
+  (autorevert-notify-tests--with-files 1
+    (with-current-buffer (car buffers)
+      (auto-revert-tail-mode 1)
+      (text-mode)
+      (autorevert-notify-tests--write buffers "old\nnew\n")
+      (sleep-for 0.2)
+      (autorevert-notify-tests--drain)
+      (should (equal (buffer-string) "old\nnew\n"))
+      (auto-revert-tail-mode -1))))
+
 (ert-deftest autorevert-notify-tests-selected-buffer-waits-for-no-input ()
   "Waiting keys go to the new text of the selected window's buffer."
   (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))
