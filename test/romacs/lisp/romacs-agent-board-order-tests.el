@@ -99,7 +99,8 @@
           (inhibit-read-only t) washed)
       (setq-local romacs-list-line-function
                   (lambda (row _) (concat "x " (propertize (plist-get row :id) 'romacs-agent-board-title t) "\nsub")))
-      (cl-letf (((symbol-function 'romacs-ui-flash) (lambda (start &rest _) (setq washed start))))
+      (cl-letf (((symbol-function 'romacs-ui-flash) (lambda (start &rest _) (setq washed start)))
+                ((symbol-function 'romacs-animate-buffer) #'always))
         (romacs-list-draw (funcall rows "a" "b" "c") 40)
         (romacs-agent-board--wash "b" 'failed)
         (dolist (ids '(("c" "a" "b") ("b" "a")))
@@ -109,5 +110,26 @@
         (romacs-list-draw (funcall rows "a") 40 t)
         (romacs-agent-board--show-news nil)
         (should-not (marker-buffer washed))))))
+
+(ert-deftest romacs-agent-board-order-a-wash-ended-is-looked-for-no-more ()
+  (with-temp-buffer
+    (romacs-agent-board-mode)
+    (let ((inhibit-read-only t) (runs t) (looked 0) washed
+          (title-of (symbol-function 'romacs-agent-board--title-of)))
+      (setq-local romacs-list-line-function
+                  (lambda (row _) (concat "x " (propertize (plist-get row :id) 'romacs-agent-board-title t) "\nsub")))
+      (cl-letf (((symbol-function 'romacs-ui-flash) (lambda (start &rest _) (setq washed start) 'flash))
+                ((symbol-function 'romacs-animate-buffer) (lambda (id) (and runs (eq id 'flash)))))
+        (romacs-list-draw '((:id "a" :kind thread)) 40)
+        (romacs-agent-board--wash "a" 'failed)
+        (cl-letf (((symbol-function 'romacs-agent-board--title-of)
+                   (lambda (id) (cl-incf looked) (funcall title-of id))))
+          (romacs-agent-board--show-news nil)
+          (should (= looked 1))
+          (setq runs nil)
+          (dotimes (_ 3) (romacs-agent-board--show-news nil))
+          (should (= looked 1))
+          (should-not romacs-agent-board--washed)
+          (should-not (marker-buffer washed)))))))
 
 ;;; romacs-agent-board-order-tests.el ends here
