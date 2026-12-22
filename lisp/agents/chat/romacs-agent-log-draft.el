@@ -69,16 +69,8 @@ its properties: a secret in it is still marked `romacs-secret'."
   (substring-no-properties (romacs-agent-log--draft-text)))
 
 (defun romacs-agent-log--draft-saved ()
-  "The composer's text as it may reach a disk, its secrets starred.
-While it shows a prompt M-p found, that is the draft M-p put aside; edited
-since, the prompt is work of the user's too, and comes after the draft."
-  (let* ((text (romacs-agent-log--draft-text)) (prompt (caar romacs-agent-log--recalled))
-         (kept (and prompt (or romacs-agent-log--draft-kept ""))))
-    (warm-restart-redacted
-     (cond ((not prompt) text)
-           ((or (string-blank-p text) (string= text prompt)) kept)
-           ((string-blank-p kept) text)
-           (t (concat kept "\n\n" text))))))
+  "The composer's text as it may reach a disk, its secrets starred."
+  (warm-restart-redacted (romacs-agent-log--draft-text)))
 
 (defun romacs-agent-log--draft ()
   "The composer's text, trimmed, all of it however the chat is narrowed."
