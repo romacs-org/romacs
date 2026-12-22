@@ -384,6 +384,9 @@ not again, its record's seq and turn put on it (`romacs-agent-log--prompt').")
   "Hook run when a send, queue edit or history recall replaces the draft.
 Local hooks in a separate composer run before the chat's hooks.")
 
+(defvar romacs-agent-log-draft-answered-closed-functions nil
+  "Functions called with a draft's answer that came after its chat closed.")
+
 ;;; The source
 
 (defvar-local romacs-agent-log--source romacs-agent-log-local

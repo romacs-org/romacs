@@ -259,13 +259,8 @@ Return nil when the session is gone or settled without a non-blank draft."
         (progn (when (eq (bound-and-true-p warm-restart-handler-skipped) 'armed)
                  (setq warm-restart-handler-skipped t))
                nil)
-      (let* ((open (gethash id (romacs-agent-log-source-chats romacs-agent-log-local)))
-             (romacs-agent-log--draft-given (cons draft (plist-get misc :at)))
-             (buffer (romacs-agent-log-chat session t)))
-        ;; One open already took none; sending its draft, it has the one it sends.
-        (when (and buffer (eq buffer open))
-          (with-current-buffer buffer
-            (unless romacs-agent-log--sending (romacs-agent-log--draft-put draft))))
+      (when-let* ((buffer (romacs-agent-log-chat session t)))
+        (with-current-buffer buffer (romacs-agent-log--draft-from-image draft (plist-get misc :at)))
         buffer))))
 
 (add-to-list 'desktop-buffer-mode-handlers '(romacs-agent-log-mode . romacs-agent-log-desktop-restore))

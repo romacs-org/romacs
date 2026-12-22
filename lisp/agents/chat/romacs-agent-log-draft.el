@@ -135,7 +135,8 @@ It keeps its id, so a retry is the same draft, but
 for a `conflict': its id's earlier text was sent, so this text takes a
 new one.  SLASH-NAME names a recognized slash command sent directly;
 STEER, that it was sent into a turn under way."
-  (when (buffer-live-p chat)
+  (if (not (buffer-live-p chat))
+      (romacs-agent--run-hook 'romacs-agent-log-draft-answered-closed-functions answer)
     (with-current-buffer chat
       (when (and romacs-agent-log--sending (equal romacs-agent-log--sending (plist-get answer :draft-id)))
         (romacs-agent-log--sending-ended)
