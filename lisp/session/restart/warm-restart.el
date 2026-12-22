@@ -340,7 +340,10 @@ that would query on exit.  A blocked buffer or an ongoing restore always
 prevents restart.  See `romacs-restart-command' for running a newer build."
   (interactive)
   (warm-restart--begin 'restart)
-  (unwind-protect (warm-restart--handover force)
+  (unwind-protect
+      (let ((romacs-restart--checked
+             (or romacs-restart--checked (romacs-restart--identity (romacs-restart--side)))))
+        (warm-restart--handover force))
     (setq warm-restart--operation nil)))
 
 (defun warm-restart--claim-own (image)
@@ -354,7 +357,8 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
 
 (defun warm-restart--handover (force)
   "Hand this session to the supervisor, skipping process questions if FORCE."
-  (let ((asked (warm-restart--confirm (warm-restart-plan) force nil)) plan)
+  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))) plan)
+    (warm-restart--check-first force asked)
     ;; What the successor reads is on disk before it starts, and before
     ;; its supervisor's deadline runs.
     (run-hooks 'warm-restart-before-handover-functions)
@@ -401,8 +405,12 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
 
 ;; An agent's restart: once the plan has nothing BLOCKED, READY holds and
 ;; the editor waits between commands, for `warm-restart-request-delay'
-;; seconds, it restarts.  It never interrupts a command and never asks:
-;; what `romacs-restart' would ask about counts as BLOCKED unless FORCE.
+;; seconds, it restarts, if the build it goes to can start, which
+;; warm-restart-check.el finds out meanwhile.  It never interrupts a
+;; command and never asks: what `romacs-restart' would ask about counts
+;; as BLOCKED unless FORCE.
+
+(require 'warm-restart-check)
 
 (defcustom warm-restart-request-delay 2
   "Seconds a `warm-restart-request' must find nothing in its way before it
@@ -422,10 +430,9 @@ restarts."
 
 (defvar warm-restart-last-result nil
   "The last request's state as a plist.
-Its :status is scheduled, deferred, expired, restarting, cancelled or failed.")
-
-(defvar warm-restart--request nil
-  "The pending request, a plist, or nil.")
+Its :status is scheduled, deferred, expired, restarting, cancelled or
+failed.  One that failed says why in :error, and in :failure when its
+build could not start (`warm-restart-check').")
 
 (defvar romacs-mcp-admission-paused)
 (declare-function romacs-mcp-in-flight-p "romacs-mcp")
@@ -458,65 +465,142 @@ is done in the background meanwhile.")
                        (mapcar (lambda (e) (format "%s (%s)" (plist-get e :name) (plist-get e :reason)))
                                (warm-restart--entries plan 'blocked))
                        (unless (plist-get request :force)
-                         (mapcar (lambda (p) (format "process %s would end" (plist-get p :process)))
-                                 (cl-remove-if-not (lambda (p) (plist-get p :query)) (plist-get plan :processes))))))))))
+                         (cl-loop for process in (process-list)
+                                  when (and (process-live-p process) (process-query-on-exit-flag process)
+                                            (not (memq process (plist-get request :approved))))
+                                  collect (format "process %s would end" (process-name process))))))))))
+
+(defun warm-restart--request-side (request)
+  "What REQUEST restarts into now, in the environment it was made in.
+A target is resolved anew: a link may name a newer build since."
+  (if-let* ((target (plist-get request :target)))
+      (let* ((process-environment (plist-get (plist-get request :side) :inherited))
+             (build (warm-restart--target target))
+             (romacs-restart-command (car build)) (romacs-restart-environment (cdr build)))
+        (romacs-restart--side))
+    (plist-get request :side)))
+
+(defun warm-restart--request-target-check (request)
+  "REQUEST's check of the build it goes to now, started when that build is
+not the one checked last."
+  (let ((side (warm-restart--request-side request)) (check (plist-get request :check)))
+    (unless (and check (equal (warm-restart-check-identity check) (romacs-restart--identity side)))
+      (when check (warm-restart-check-cancel check))
+      (setf (plist-get request :check) (setq check (warm-restart-check-start side))))
+    check))
+
+(defun warm-restart-request-state ()
+  "The last request as `warm-restart-last-result' has it.
+A pending one's :check is the state of its build's check
+\(`warm-restart-check-state')."
+  (let ((check (plist-get warm-restart--request :check)))
+    (append warm-restart-last-result (and check (list :check (warm-restart-check-state check))))))
 
 (defun warm-restart--request-check (request)
+  "Restart for REQUEST when it is time, or say what it waits for."
   (when (eq request warm-restart--request)
-    (let ((obstacles (warm-restart--obstacles request)) (now (float-time)))
-      (cond ((> now (plist-get request :deadline))
-             (warm-restart--request-end (list :status 'expired :obstacles obstacles))
-             (when-let* ((failed (plist-get request :failed)))
-               (ignore-errors (funcall failed (format "it waited %d s and these were still in the way: %s"
-                                                      (round (- now (plist-get request :since-request)))
-                                                      (string-join obstacles "; "))))))
-            (obstacles
-             (setf (plist-get request :since) nil)
-             (setq warm-restart-last-result (list :status 'deferred :obstacles obstacles)))
-            ((null (plist-get request :since)) (setf (plist-get request :since) now))
-            ;; Quiet since the first clean check, and idle all that time: a
-            ;; command between two checks starts the wait again.
-            ((and (>= (- now (plist-get request :since)) (plist-get request :delay))
-                  (>= (float-time (or (current-idle-time) 0)) (plist-get request :delay)))
-             (warm-restart--request-run request))
-            ((< (float-time (or (current-idle-time) 0)) (- now (plist-get request :since)))
-             (setf (plist-get request :since) now))))))
+    (condition-case err
+        (let ((check (warm-restart--request-target-check request)))
+          (if (eq 'failed (warm-restart-check-state check))
+              (warm-restart--request-fail request (warm-restart-check-describe check)
+                                          :check 'failed :failure (warm-restart-check-failure check))
+            (warm-restart--request-advance request check)))
+      (error (warm-restart--request-fail request (error-message-string err))))))
+
+(defun warm-restart--request-advance (request check)
+  "Take REQUEST, whose build CHECK has not refused, a step further."
+  (let* ((obstacles (warm-restart--obstacles request)) (now (float-time))
+         (ready (eq 'ready (warm-restart-check-state check)))
+         ;; Quiet while the check runs counts: it holds only the restart back.
+         (waits (append obstacles (unless ready (list (warm-restart-check-describe check))))))
+    (cond ((> now (plist-get request :deadline))
+           (warm-restart--request-end (list :status 'expired :target (plist-get request :target) :obstacles waits))
+           (warm-restart--request-tell request (format "it waited %d s and these were still in the way: %s"
+                                                       (round (- now (plist-get request :since-request)))
+                                                       (string-join waits "; "))))
+          (obstacles
+           (setf (plist-get request :since) nil)
+           (warm-restart--request-defer request waits))
+          ((null (plist-get request :since)) (setf (plist-get request :since) now))
+          ;; Quiet since the first clean check, and idle all that time: a
+          ;; command between two checks starts the wait again.
+          ((and (>= (- now (plist-get request :since)) (plist-get request :delay))
+                (>= (float-time (or (current-idle-time) 0)) (plist-get request :delay)))
+           (if ready (warm-restart--request-run request)
+             (warm-restart--request-defer request waits)))
+          ((< (float-time (or (current-idle-time) 0)) (- now (plist-get request :since)))
+           (setf (plist-get request :since) now)))))
+
+(defun warm-restart--request-defer (request obstacles)
+  "Say that REQUEST waits for OBSTACLES."
+  (setq warm-restart-last-result
+        (list :status 'deferred :target (plist-get request :target) :obstacles obstacles)))
+
+(defun warm-restart--request-tell (request why)
+  "Tell whoever made REQUEST that it did not restart, and WHY."
+  (if-let* ((failed (plist-get request :failed))) (ignore-errors (funcall failed why))
+    (message "Romacs did not restart: %s" why)))
+
+(defun warm-restart--request-fail (request why &rest details)
+  "End REQUEST, which cannot restart, with WHY and the plist DETAILS."
+  (when (eq warm-restart--request request) (warm-restart--request-end nil))
+  (setq warm-restart-last-result
+        (append (list :status 'failed :target (plist-get request :target) :error why) details))
+  (warm-restart--request-tell request why))
 
 (defun warm-restart--request-end (result)
-  (when-let* ((timer (plist-get warm-restart--request :timer))) (cancel-timer timer))
-  (setq warm-restart--request nil warm-restart-last-result result))
+  "End the pending request with RESULT, then what still runs for it."
+  (let ((request warm-restart--request))
+    (setq warm-restart--request nil warm-restart-last-result result)
+    (when-let* ((timer (plist-get request :timer))) (cancel-timer timer))
+    (when-let* ((check (plist-get request :check)))
+      (with-demoted-errors "The restart's check goes on: %S" (warm-restart-check-cancel check)))))
 
 (defun warm-restart--resume-admission ()
   (if (fboundp 'romacs-mcp-resume-admission) (romacs-mcp-resume-admission)
     (setq romacs-mcp-admission-paused nil)))
 
+(defun warm-restart--request-schedule (request)
+  "Look at REQUEST every `warm-restart-request-interval' seconds."
+  (setf (plist-get request :since) nil
+        (plist-get request :timer) (run-at-time warm-restart-request-interval warm-restart-request-interval
+                                                #'warm-restart--request-check request)))
+
+(defun warm-restart--request-handover (request)
+  "Restart into the build REQUEST's check found ready, asking nothing."
+  (let* ((romacs-restart--checked (warm-restart-check-identity (plist-get request :check)))
+         (side (car romacs-restart--checked))
+         (romacs-restart-command (cons (plist-get side :exe) (plist-get side :flags)))
+         (warm-restart--running request)
+         (warm-restart-fresh (plist-get request :fresh))
+         (inhibit-interaction t))
+    (setq warm-restart-last-result (list :status 'restarting :target (plist-get request :target)))
+    (when (plist-get request :before) (funcall (plist-get request :before)))
+    (romacs-restart (plist-get request :force))))
+
 (defun warm-restart--request-run (request)
   "Restart for REQUEST: new tool calls wait from here, and what is in the
-way is asked once more first.  Any failure lets them run again and says
-why."
-  (setq romacs-mcp-admission-paused t)
-  (condition-case err
-      (let ((obstacles (warm-restart--obstacles request)))
-        (if obstacles
-            (progn (warm-restart--resume-admission)
-                   (setf (plist-get request :since) nil)
-                   (setq warm-restart-last-result (list :status 'deferred :obstacles obstacles)))
-          (warm-restart--request-end (list :status 'restarting :target (plist-get request :target)))
-          (pcase-let ((`(,command . ,environment) (and (plist-get request :target)
-                                                       (warm-restart--target (plist-get request :target)))))
-            (let ((romacs-restart-command (or command romacs-restart-command))
-                  (romacs-restart-environment environment)
-                  (warm-restart-fresh (plist-get request :fresh)))
-              (when (plist-get request :before) (funcall (plist-get request :before)))
-              (romacs-restart t)))))
-    ((error quit)
-     (warm-restart--resume-admission)
-     (when (eq warm-restart--request request) (warm-restart--request-end nil))
-     (setq warm-restart-last-result (list :status 'failed :error (error-message-string err)))
-     (when (plist-get request :failed)
-       (ignore-errors (funcall (plist-get request :failed) (error-message-string err)))))))
+way is asked once more first.  What comes in the way later, as a process
+that would have to be asked about, defers it again.  Any failure lets tool
+calls run again and says why, unless REQUEST ended meanwhile."
+  (cancel-timer (plist-get request :timer))
+  (let (obstacles failed)
+    (setq romacs-mcp-admission-paused t)
+    (unwind-protect
+        (condition-case err
+            (condition-case question
+                (unless (setq obstacles (warm-restart--obstacles request)) (warm-restart--request-handover request))
+              ;; A question it may not ask is about something new in the way.
+              (inhibited-interaction (unless (setq obstacles (warm-restart--obstacles request))
+                                       (signal (car question) (cdr question)))))
+          ((error quit) (setq failed err)))
+      (warm-restart--resume-admission))
+    (cond ((not (eq request warm-restart--request)))
+          (failed (warm-restart--request-fail request (error-message-string failed)))
+          (t (warm-restart--request-schedule request)
+             (warm-restart--request-defer request obstacles)))))
 
-(cl-defun warm-restart-request (&key ready target delay expiry force before failed fresh)
+(cl-defun warm-restart-request (&key ready target delay expiry force approved before failed fresh)
   "Restart once nothing is in the way, as an agent asks.
 Nothing BLOCKED, the editor between commands with no minibuffer open, no
 Romacs tool call in flight and READY (a function, when given, returning
@@ -524,22 +608,26 @@ nil when ready or a list of reasons) for DELAY seconds (default
 `warm-restart-request-delay'), checked every `warm-restart-request-interval';
 up to EXPIRY seconds (default `warm-restart-request-expiry').  TARGET is a
 build directory or binary to restart into (`warm-restart--target'), else
-`romacs-restart-command''s.  A process that would end counts as in the way
-unless FORCE.  BEFORE runs just before the restart; FAILED is called with
-the error when the restart fails (the session goes on).  FRESH, `buffers'
-or `unsaved', makes it a reset (`warm-restart-fresh').  A new request
-replaces a pending one.  Return `warm-restart-last-result'."
+`romacs-restart-command''s.  Another build than this session's is checked
+in the background from now on (warm-restart-check.el): the request fails
+when that build cannot start, and waits while its world is built.  A
+process that would end counts as in the way unless FORCE or among
+APPROVED; nothing is asked.  BEFORE runs just before the restart; FAILED
+is called with the error when the restart fails (the session goes on),
+and without it the echo area says so.  FRESH, `buffers' or `unsaved',
+makes it a reset (`warm-restart-fresh').  A new request replaces a
+pending one.  Return `warm-restart-last-result'."
   (when target (warm-restart--target target))
   (warm-restart-cancel)
   ;; Every key the checks set is present: `setf' of a missing one would
   ;; cons a new head the timer's copy never sees.
   (let ((request (list :timer nil :since nil :since-request (float-time) :ready ready :target target :force force
-                       :before before :failed failed :fresh fresh
+                       :side (romacs-restart--side) :check nil
+                       :approved approved :before before :failed failed :fresh fresh
                        :delay (or delay warm-restart-request-delay)
                        :deadline (+ (float-time) (or expiry warm-restart-request-expiry)))))
-    (setf (plist-get request :timer)
-          (run-at-time warm-restart-request-interval warm-restart-request-interval
-                       #'warm-restart--request-check request))
+    (warm-restart--request-target-check request)
+    (warm-restart--request-schedule request)
     (setq warm-restart--request request
           warm-restart-last-result (list :status 'scheduled :target target))))
 
@@ -547,6 +635,20 @@ replaces a pending one.  Return `warm-restart-last-result'."
   "Cancel a pending `warm-restart-request'."
   (interactive)
   (when warm-restart--request (warm-restart--request-end (list :status 'cancelled))))
+
+;; A batch session ends without closing its processes.
+(add-hook 'kill-emacs-hook #'warm-restart-cancel)
+
+(defun warm-restart--check-first (force approved)
+  "Leave a restart into another build to a request, which checks it first.
+The command returns, the editor stays usable, and the restart follows once
+that build can start and the editor is idle.  This session's own build
+restarts at once.  FORCE and APPROVED are the request's."
+  (unless (or warm-restart--running (romacs-restart--own-side-p (car romacs-restart--checked)))
+    (warm-restart-request :force force :approved approved :fresh warm-restart-fresh)
+    (user-error "Romacs restarts once idle: %s in the background (%s cancels)"
+                (warm-restart-check-describe (plist-get warm-restart--request :check))
+                (substitute-command-keys "\\[warm-restart-cancel]"))))
 
 (provide 'warm-restart)
 ;;; warm-restart.el ends here

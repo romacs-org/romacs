@@ -110,6 +110,11 @@ process. A mode or setting you turned on by hand in one buffer does not
 come back: put it in your init to keep it. Histories and recent files
 return through =savehist-mode= and =recentf-mode=, which are on by default.
 
+If =romacs-restart-command= names another build, Romacs first checks in
+the background that it can start, and builds its saved world if it has
+none. It restarts after that, once you are idle, or says why it cannot
+and your session goes on. =M-x warm-restart-cancel= cancels it.
+
 A browser buffer reopens its last HTTP or HTTPS address when shown.
 A page in the background waits until you visit its buffer. This loads
 the page again, so save any work in forms before restarting. The page's

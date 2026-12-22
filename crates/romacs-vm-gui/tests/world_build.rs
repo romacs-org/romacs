@@ -47,6 +47,31 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Whoever ends `--world-build` by its process group, as a session that
+/// ends or `delete-process` does, ends the builder it waits for.
+#[cfg(target_os = "linux")]
+#[test]
+fn world_build_s_builder_ends_with_its_group() {
+    use std::os::unix::process::CommandExt;
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-group-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut waiter = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+        .args(["--loadup", "--world-build"]).env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache"))
+        .stderr(std::process::Stdio::null()).process_group(0).spawn().unwrap();
+    let until = |done: &dyn Fn() -> bool| (0..600).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
+    let children = || std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", waiter.id())).unwrap_or_default();
+    assert!(until(&|| !children().trim().is_empty()), "no builder started");
+    let builder = children().trim().to_owned();
+    let ended = std::process::Command::new("kill").args(["-HUP", "--", &format!("-{}", waiter.id())]).status().unwrap();
+    assert!(ended.success());
+    waiter.wait().unwrap();
+    let gone = until(&|| std::fs::read_to_string(format!("/proc/{builder}/stat")).map_or(true, |stat| stat.contains(") Z ")));
+    let world = std::fs::read_dir(home.join("cache/romacs/worlds")).unwrap()
+        .any(|entry| entry.unwrap().path().extension().is_some_and(|kind| kind == "rwi"));
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(gone && !world, "the builder went on: gone {gone}, world {world}");
+}
+
 /// A GUI world's key and records come from what a session reads, not from
 /// the environment `--world-build` ran in: one prepared with a launch
 /// font, SHELL and the runtime tree named outright restores for a session
