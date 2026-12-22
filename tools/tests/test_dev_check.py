@@ -134,6 +134,16 @@ class Lint(unittest.TestCase):
         self.assertEqual(check.loaddefs(ROOT, {'crates/romacs-vm/src/gc.rs', 'lisp/GENERATED'}),
                          ('ok', 'no Lisp or theme file changed', []))
 
+    def test_the_macos_stage_checks_native_changes_and_never_passes_unrun(self):
+        done = lambda code, stderr='': subprocess.CompletedProcess([], code, '', stderr)
+        with patch.object(check.sys, 'platform', 'linux'), patch.object(check.subprocess, 'run') as run:
+            self.assertEqual(check.macos(ROOT, {'lisp/browser/romacs-browser.el'})[:2], ('ok', 'no native source changed'))
+            run.assert_not_called()
+            for code, status in ((0, 'ok'), (1, 'FAIL'), (2, 'SKIP')):
+                run.return_value = done(code, 'error[E0425]: cannot find it\n  --> crates/a/src/b.rs:1:2\n')
+                with self.subTest(code=code):
+                    self.assertEqual(check.macos(ROOT, {'crates/romacs-vm/src/gc.rs'})[0], status)
+
     def test_the_lint_is_given_the_base_the_paths_came_from(self):
         # Left to itself the lint compares with beta, whatever trunk was asked for.
         command = check.lint_command(ROOT, ['lisp/session/a.el'], 'abc123', '/x/romacs-vm-gui')
@@ -764,7 +774,7 @@ class Threads(unittest.TestCase):
                  patch.object(check.git_changes, 'changed', return_value=names), \
                  patch.object(check, 'quick', return_value=0) as quick, \
                  patch.multiple(check, forecast=stage, generated=stage, agents=stage, gaps=stage, gate_git_roots=stage,
-                                functions=stage, epoch=stage, lint=stage, loaddefs=stage), \
+                                functions=stage, epoch=stage, lint=stage, loaddefs=stage, macos=stage), \
                  patch.object(check.impact, 'python_files', return_value=[]), \
                  patch.object(check, 'tests', return_value=('ok', 'stub', [])) as tests:
                 with patch.object(sys, 'argv', ['dev-check', '--quick', *argv]):

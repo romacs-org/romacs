@@ -327,3 +327,24 @@ fn composition_clips_a_popup_to_the_view() {
     compose(&view, &popup, (5, 5), &mut out);
     assert_eq!(out, view.bytes);
 }
+
+#[test]
+fn the_region_limit_fits_but_one_row_more_is_never_retained_or_retried() {
+    use crate::pace::{Element, Upkeep};
+    let (helper, _display) = UnixStream::pair().expect("pair");
+    let mut frames = Frames::software(helper).expect("frames");
+    let bytes = vec![0; 4096 * 4097 * 4];
+    let limit = usize::try_from(surface::MAX_REGION).expect("limit");
+    let exact = pixels(4096, 4096, &bytes[..limit]);
+    assert_eq!(frames.present(1, Change::View(exact)), Some(Outcome::Late));
+    assert_eq!(frames.counts.sent, 1);
+    let larger = pixels(4096, 4097, &bytes);
+    let outcome = frames.present(1, Change::View(larger)).expect("a rejected paint");
+    let super::super::Mode::Software(pictures) = &frames.mode else { unreachable!() };
+    assert!(pictures.pages.get(&1).is_none_or(|page| page.view.is_none()));
+    let (owed, _) = Upkeep::default().watching(true).after(Element::View, &Outcome::Late);
+    let (done, due) = owed.after(Element::View, &outcome);
+    assert!(!due.paced);
+    assert_eq!(done.repainting(false).1, None);
+    assert_eq!(frames.counts, Counts { sent: 1, acked: 0, dropped: 2 });
+}

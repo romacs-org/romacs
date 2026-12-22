@@ -143,6 +143,12 @@ Display packages run one test at a time, including in `--quick`. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
 
+Its macos stage runs `tools/check-macos`, which type-checks the macOS side from
+Linux when a change touches Rust or its build. It downloads Rust's macOS
+library once, by the digest pinned in the script: a toolchain bump adds one.
+Only a Mac runs that code. `tools/ci/browser-session HOST` is the browser's
+session tests alike on both systems, on the CEF `ROMACS_TEST_CEF` names if set.
+
 For a clean, committed candidate needing full acceptance, run the full gate
 first and pass its printed run directory to the development check.
 

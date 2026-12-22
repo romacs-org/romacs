@@ -147,6 +147,8 @@ COMPILED_LISP = re.compile(
     r'prims/(?:compiled_lisp|symbol|lang))(?:\.rs$|/)'
     r'|crates/romacs-vm-gui/src/(?:world|cli|isolate_worker|loadup|lisp_layout|startup/runtime)(?:\.rs$|/))')
 SCALING = re.compile(r'^crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.py$)')
+# What the compiler, or a build script, makes a crate of.
+NATIVE = re.compile(r'\.(?:rs|c|h|m)$|(?:^|/)Cargo\.(?:toml|lock)$|^(?:rust-toolchain\.toml|tools/check-macos)$|^\.cargo/')
 # The serial batch scaling probes take 7–10 minutes. Landings run them for
 # scaling harness, probe or test edits. The full gate and Forge's post-landing
 # suite still run them to catch regressions in the operations being measured.
@@ -228,6 +230,7 @@ PYTHON_ONLY = {
     'tools/install-desktop': (DESKTOP_TEST,),
     'assets/romacs.desktop': (DESKTOP_TEST,),
     'tools/install.sh': ('tools/tests/test_install.py', 'tools/tests/test_cef_packaging.py'),
+    'tools/check-macos': ('tools/tests/test_check_macos.py',),
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
     'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
