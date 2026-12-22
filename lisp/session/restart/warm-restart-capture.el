@@ -266,6 +266,15 @@ secret starred, or nil when it is blank."
               ((not (string-blank-p text))))
     (warm-restart--strip text t)))
 
+(defun warm-restart--handler-data ()
+  "What the current view's package saves of it, each secret starred.  This
+calls the package."
+  (cond ((functionp desktop-save-buffer)
+         ;; A remote directory comes back unread (`dired--unread-buffer').
+         (let ((desktop-dirname (warm-restart--directory)) (desktop-files-not-to-save nil))
+           (warm-restart--strip (funcall desktop-save-buffer desktop-dirname) t)))
+        ((warm-restart--gnosis-view-descriptor))))
+
 (defun warm-restart--record (entry blobs)
   "The image record of plan ENTRY's buffer, or a `lost' entry when its data
 is not portable."
@@ -276,11 +285,7 @@ is not portable."
                          (list :strategy 'indirect
                                :base (with-current-buffer (buffer-base-buffer) (warm-restart--buffer-id)))))
       ('handler
-       (let ((misc (cond ((functionp desktop-save-buffer)
-                          ;; A remote directory comes back unread (`dired--unread-buffer').
-                          (let ((desktop-dirname (warm-restart--directory)) (desktop-files-not-to-save nil))
-                            (warm-restart--strip (funcall desktop-save-buffer desktop-dirname) t)))
-                         ((warm-restart--gnosis-view-descriptor)))))
+       (let ((misc (warm-restart--handler-data)))
          (if (warm-restart--portable-p misc)
              (append (warm-restart--common)
                      (list :strategy 'handler :misc misc :file buffer-file-name
