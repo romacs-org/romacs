@@ -1608,9 +1608,6 @@ wildcards, erases the buffer, and builds the subdir-alist anew
 	  (setq buffer-undo-list nil))
       (setq-local file-name-coding-system
                   (or coding-system-for-read file-name-coding-system))
-      ;; A file made while `ls' runs may be missing from the listing: read
-      ;; the directory's time before it, so that the listing is then stale.
-      (setq attributes (file-attributes dirname))
       (widen)
       ;; We used to bind `inhibit-modification-hooks' to try and speed up
       ;; execution, in particular, to prevent the font-lock hook from running
@@ -1625,6 +1622,11 @@ wildcards, erases the buffer, and builds the subdir-alist anew
 	      (buffer-undo-list t)
               (files--dired-readin-buffer (current-buffer)))
 	  (erase-buffer)
+	  ;; A file made while `ls' runs may be missing from the listing: read
+	  ;; the directory's time before it, so that the listing is then stale.
+	  ;; Another turn can run here, and only the erased buffer is safe
+	  ;; from its changes.
+	  (setq attributes (file-attributes dirname))
 	  (dired-readin-insert))
 	(goto-char (point-min))
 	;; Must first make alist buffer local and set it to nil because
@@ -2275,13 +2277,17 @@ Dired sets `revert-buffer-function' to this function.  The args
 ARG and NOCONFIRM, passed from `revert-buffer', are ignored."
   (cond ((eq dired--reverting (current-buffer)) (dired--reread)) ; from a hook
         (dired--revert-state (setq dired--revert-state 'again))
-        (t (let ((dired--reverting (current-buffer)) (again t))
-             (while again
-               (setq dired--revert-state t)
-               (unwind-protect
-                   (progn (dired--reread)
-                          (setq again (eq dired--revert-state 'again)))
-                 (setq dired--revert-state nil)))))))
+        (t (let* ((buffer (current-buffer)) (dired--reverting buffer) (again t))
+             (while (and again (buffer-live-p buffer))
+               (setq again nil)
+               (with-current-buffer buffer
+                 (setq dired--revert-state t)
+                 (unwind-protect (dired--reread)
+                   ;; A hook can leave another buffer current, or kill this.
+                   (when (buffer-live-p buffer)
+                     (with-current-buffer buffer
+                       (setq again (eq dired--revert-state 'again)
+                             dired--revert-state nil))))))))))
 
 (defun dired--reread ()
   "Read the Dired buffer's directory again, keeping what the user set."

@@ -156,10 +156,10 @@
       (delete-file error-file))))
 
 ;; Other turns run while `ls' does: DURING runs as one, its dynamic
-;; bindings its own, once the listing is read and before it is in the buffer.
+;; bindings its own, in the emptied buffer.  It must not list there too.
 (defmacro dired-listing-tests--while-listing (during &rest body)
   (declare (indent 1))
-  `(let* ((dir (make-temp-file "dired-turns-" t)) (listings 0) (dired-listing-switches "-l")
+  `(let* ((dir (make-temp-file "dired-turns-" t)) (listings 0) listing (dired-listing-switches "-l")
           (file (expand-file-name "a" dir)) (real (symbol-function 'dired-insert-directory)) buffer)
      (write-region "x" nil file nil 'silent)
      (unwind-protect
@@ -168,8 +168,11 @@
            (with-current-buffer buffer
              (cl-letf (((symbol-function 'dired-insert-directory)
                         (lambda (&rest args)
+                          (should-not listing)
                           (cl-incf listings)
+                          (setq listing t)
                           (let ((dired--reverting nil)) ,during)
+                          (setq listing nil)
                           (apply real args))))
                ,@body)))
        (when (buffer-live-p buffer) (kill-buffer buffer))
@@ -195,8 +198,33 @@
   (dired-listing-tests--while-listing (when (= listings 1) (signal 'quit nil))
     (should (eq 'quit (condition-case nil (revert-buffer) (quit 'quit))))
     (should-not dired--revert-state)
+    (setq listing nil)
     (revert-buffer)
     (should (dired-goto-file file))))
+
+(ert-deftest dired-listing-a-hook-that-fails-elsewhere-leaves-the-next-free ()
+  (dired-listing-tests--while-listing nil
+    (add-hook 'dired-after-readin-hook (lambda () (set-buffer "*scratch*") (error "Elsewhere")) nil t)
+    (get-buffer-create "*scratch*")
+    (should-error (revert-buffer))
+    (with-current-buffer buffer
+      (should-not dired--revert-state)
+      (setq dired-after-readin-hook nil)
+      (revert-buffer)
+      (should (= listings 2)))))
+
+(ert-deftest dired-listing-a-mark-made-as-the-directory-is-looked-at-is-refused ()
+  ;; The marks are remembered by then: one more would be lost, so the
+  ;; buffer is emptied, and with it claimed, before the call that can wait.
+  (dired-listing-tests--while-listing nil
+    (let ((look (symbol-function 'file-attributes)) sizes)
+      (cl-letf (((symbol-function 'file-attributes)
+                 (lambda (name &rest args)
+                   (when (and dired--reverting (equal name (file-name-as-directory dir))) (push (buffer-size buffer) sizes))
+                   (apply look name args))))
+        (revert-buffer))
+      (should sizes)
+      (should (= 0 (car (last sizes)))))))
 
 (ert-deftest dired-listing-a-hook-s-revert-runs-at-once ()
   (dired-listing-tests--while-listing nil
