@@ -50,17 +50,33 @@ rebuild, such as `hard' newlines the user typed."
   "Why the current buffer cannot be handed over now, or nil."
   (run-hook-with-args-until-success 'warm-restart-blocker-functions))
 
+(defun warm-restart--view-reason ()
+  "Why the current buffer is a view its package rebuilds, or nil."
+  (cond ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
+         "generated buffer")
+        ((stringp warm-restart-regenerable) warm-restart-regenerable)
+        (warm-restart-regenerable "view; its package reopens it")))
+
+(defun warm-restart--text-mode-p ()
+  "Non-nil when the current buffer's mode is carried as text."
+  (or (eq major-mode 'fundamental-mode) (apply #'derived-mode-p warm-restart-text-modes)))
+
 (defun warm-restart-unsaved-p ()
   "Non-nil when the current buffer holds unsaved text someone typed: a
-modified file buffer, or a modified writable buffer.  Not a read-only
-view its package fills (a mail search, the agent board), nor a widget
-buffer, whose text is generated and whose widgets, which make it work,
-can't be carried.  A process's buffer only in a comint mode, whose
-process mark ends the output: when text follows the mark (narrowing
-aside), input typed and not yet sent, or when the mark is not placed."
+modified file buffer, or a modified writable buffer.  One made read-only
+since, by \\[read-only-mode] or by a package that waits on what was typed,
+is one still when its mode is one text is typed in
+\(`warm-restart--text-mode-p') and no package says it rebuilds it
+\(`warm-restart--view-reason').  Not another read-only view (a mail
+search, the agent board), which its package fills, nor a widget buffer,
+whose text is generated and whose widgets, which make it work, can't be
+carried.  A process's buffer only in a comint mode, whose process mark
+ends the output: when text follows the mark (narrowing aside), input
+typed and not yet sent, or when the mark is not placed."
   (and (buffer-modified-p)
        (or buffer-file-name
-           (and (not buffer-read-only)
+           (and (or (not buffer-read-only)
+                    (and (warm-restart--text-mode-p) (not (warm-restart--view-reason))))
                 (not (memq 'widget-before-change before-change-functions))
                 (let ((process (get-buffer-process (current-buffer))))
                   (or (not process)
@@ -76,16 +92,8 @@ aside), input typed and not yet sent, or when the mark is not placed."
       (and (warm-restart--gnosis-view-descriptor) #'warm-restart--gnosis-restore-view)))
 
 (defun warm-restart--regenerable ()
-  "Why the current buffer is a view rebuilt by its package, or nil."
-  (cond ((warm-restart-unsaved-p) nil)
-        ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
-         "generated buffer")
-        ((stringp warm-restart-regenerable) warm-restart-regenerable)
-        (warm-restart-regenerable "view; its package reopens it")))
-
-(defun warm-restart--text-mode-p ()
-  "Non-nil when the current buffer's mode is carried as text."
-  (or (eq major-mode 'fundamental-mode) (apply #'derived-mode-p warm-restart-text-modes)))
+  "Why the current buffer is a view, holding no unsaved text, or nil."
+  (and (not (warm-restart-unsaved-p)) (warm-restart--view-reason)))
 
 (defun warm-restart--classify ()
   "The current buffer's (STRATEGY . REASON), or nil for an internal buffer.
@@ -258,7 +266,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
       (signal 'warm-restart-secret nil))
     (append (warm-restart--common)
             (list :strategy strategy :hash (buffer-hash) :size (buffer-size)
-                  :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (cdr undo)
+                  :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
                  (list :file buffer-file-name :modtime (visited-file-modtime)))

@@ -306,13 +306,16 @@ FILE cannot be read."
 (defun romacs-checkpoint--unsaved-record-p (record)
   "Non-nil when image RECORD holds unsaved text.  Each record of a
 checkpoint does; a restart's image also carries views, saved files and
-text nobody typed.  A view's record says what of its package's data is
+text nobody typed.  A text's record says whether someone typed it
+\(`warm-restart-unsaved-p'); an older image's says only whether it was
+read-only.  A view's record says what of its package's data is
 unsaved (`warm-restart-unsaved-data-function'); an older image's says
 nothing, and any data in it may be."
   (pcase (plist-get record :strategy)
     ;; Edited, or gone from the disk.
     ('file (plist-get record :blob))
-    ('text (and (plist-get record :modified) (not (plist-get record :read-only))))
+    ('text (if (plist-member record :typed) (plist-get record :typed)
+             (and (plist-get record :modified) (not (plist-get record :read-only)))))
     ('handler (if (plist-member record :unsaved) (plist-get record :unsaved) (plist-get record :misc)))))
 
 (defun romacs-checkpoint--record-action (record)

@@ -230,11 +230,13 @@ Signal an error when it is not this user's private one."
 
 (defun romacs-checkpoint--candidate-p (buffer)
   "Non-nil when BUFFER may hold unsaved typed text, checked in memory only:
-modified, not internal, and visiting a file or writable."
+modified, not internal, and visiting a file, writable, or made read-only
+in a mode that is no view's (`warm-restart-unsaved-p' then decides)."
   (and (buffer-modified-p buffer)
        (not (string-prefix-p " " (buffer-name buffer)))
        (or (buffer-local-value 'buffer-file-name buffer)
-           (not (buffer-local-value 'buffer-read-only buffer)))))
+           (not (buffer-local-value 'buffer-read-only buffer))
+           (not (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'special-mode)))))
 
 (defun romacs-checkpoint--blocked (buffer)
   "Why a `warm-restart-blocker-functions' entry blocks BUFFER, or nil."

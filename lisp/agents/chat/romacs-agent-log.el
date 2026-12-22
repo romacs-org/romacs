@@ -97,6 +97,7 @@ says what the chat's session says after each."
 (defvar desktop-buffer-mode-handlers)
 (defvar warm-restart-left-out)
 (defvar warm-restart-handler-skipped)
+(defvar warm-restart-regenerable)
 (defvar warm-restart-unsaved-data-function)
 
 (defun romacs-agent-log-settle-recorded (id &optional undo)
@@ -561,6 +562,7 @@ When MODE is one of those symbols, set it directly."
                (when (cdr full) (insert "\nOutput:\n" (cdr full) "\n"))
                (goto-char (point-min)))
              (view-mode 1)
+             (setq-local warm-restart-regenerable "an agent's tool output")
              (romacs-agent-display (current-buffer)))))
         (t (user-error "Nothing to open here"))))
 
