@@ -108,5 +108,24 @@ not stopped, its records are held, and all that comes with its own end."
        (should (eq (romacs-agent-tools--reap-host id) 'reaped))
        (should (= stopped 1))))))
 
+;; Codex takes back what a subagent asked, before its user answers.
+(ert-deftest romacs-agent-codex-subagent-request-is-withdrawn ()
+  "A request of a subagent's that Codex settles waits on nobody, and the
+session, its own turn going on, is at work again."
+  (let ((session (romacs-agent--make :id "ask" :harness 'codex :harness-session "main" :state 'running))
+        (romacs-agent-approval-policy 'ask) (romacs-agent-event-functions nil) (seq 0))
+    (cl-flet ((out (&rest fields)
+                (romacs-agent--record session (romacs-mcp--object "seq" (cl-incf seq) "t" 1.0
+                                                                  "out" (apply #'romacs-mcp--object fields)))))
+      (out "method" "turn/started" "params"
+           (romacs-mcp--object "threadId" "main" "turn" (romacs-mcp--object "id" "t1" "status" "inProgress")))
+      (out "id" 7 "method" "item/commandExecution/requestApproval" "params"
+           (romacs-mcp--object "threadId" "sub" "turnId" "t2" "itemId" "i" "command" "rm -r x"))
+      (should (eq (romacs-agent-state session) 'waiting-approval))
+      (should (= (hash-table-count (romacs-agent-approvals session)) 1))
+      (out "method" "serverRequest/resolved" "params" (romacs-mcp--object "threadId" "sub" "requestId" 7))
+      (should (= (hash-table-count (romacs-agent-approvals session)) 0))
+      (should (eq (romacs-agent-state session) 'running)))))
+
 (provide 'romacs-agent-codex-subagent-tests)
 ;;; romacs-agent-codex-subagent-tests.el ends here

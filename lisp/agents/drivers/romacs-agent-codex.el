@@ -367,7 +367,7 @@ steers): each (TEXT IMAGES), oldest first."
                    :interrupted (romacs-agent-interrupted session))))
           (t (let ((own (romacs-agent-harness-session session)) (params (gethash "params" line)))
                (nconc (list :thread own :candidate (plist-get state :codex-candidate))
-                      (unless (romacs-agent--codex-other-thread-p own params)
+                      (unless (romacs-agent--codex-other-thread-p own method params)
                         (romacs-agent--codex-notification-context session method params))))))))
 
 ;;; Files and registration
