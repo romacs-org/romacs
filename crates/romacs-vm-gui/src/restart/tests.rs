@@ -274,3 +274,71 @@ fn a_printed_lisp_string_reads_back() {
     assert_eq!(lisp_string(r#""{\"pid\":1,\"a\\\\b\":true}""#).as_deref(), Some(r#"{"pid":1,"a\\b":true}"#));
     assert_eq!(lisp_string("nil"), None);
 }
+
+/// A restart in a directory of its own, both sides one script as the
+/// client: asked to start, it runs SERVER with the arguments a server
+/// has, its pid in `pid`; asked for its health, it answers with `health`.
+struct Staged { dir: PathBuf }
+
+impl Staged {
+    fn new(name: &str, server: &str, old_pid: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let id = format!("{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("romacs-restart-{id}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("client");
+        let script = format!("#!/bin/sh\ncd {}\necho \"$@\" >>asked\ncase \"$*\" in\n\
+                              *--restore*) for image; do :; done; {server} ;;\n*) [ -e health ] && cat health ;;\nesac\n", dir.display());
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let side = json!({"exe": exe, "flags": [], "set": {}, "unset": []});
+        let mut old = side.clone();
+        old["pid"] = json!(old_pid);
+        let plan = json!({"server": id, "image": dir.join("r1.image"), "keep": dir.join("r1.keep"),
+                          "record": dir.join("r1.json"), "old": old, "target": side,
+                          "deadlines": {"exit": 5, "start": 1, "ready": 2}});
+        std::fs::write(dir.join("r1.plan.json"), plan.to_string()).unwrap();
+        Staged { dir }
+    }
+
+    fn supervise(&self) -> i32 { supervise(&["--restart-supervise".into(), self.dir.join("r1.plan.json").display().to_string()]) }
+    fn read(&self, name: &str) -> String { std::fs::read_to_string(self.dir.join(name)).unwrap_or_default() }
+    fn record(&self) -> Json { serde_json::from_str(&self.read("r1.json")).unwrap() }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+}
+
+/// A child that is killed and reaped however its test ends.
+struct Running(std::process::Child);
+
+impl Running {
+    fn new() -> Self { Running(std::process::Command::new("sleep").arg("60").spawn().unwrap()) }
+    fn goes_on(&mut self) -> bool { self.0.try_wait().unwrap().is_none() }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+}
+
+/// A session that took its restart back, a C-g as the supervisor started,
+/// is neither ended past the deadline nor followed by another, and the
+/// supervisor does not stay till then.
+#[test]
+fn a_withdrawn_restart_leaves_the_session_alone() {
+    let mut session = Running::new();
+    let staged = Staged::new("withdrawn", "exit 1", session.0.id());
+    let withdraw = std::thread::spawn({
+        let file = staged.dir.join("r1.plan.json");
+        move || { std::thread::sleep(Duration::from_millis(300)); std::fs::remove_file(file).unwrap(); }
+    });
+    let begun = Instant::now();
+    let code = staged.supervise();
+    withdraw.join().unwrap();
+    assert!(session.goes_on(), "the session that took it back was ended");
+    assert_eq!(staged.read("asked"), "", "a build was started");
+    assert_eq!((code, staged.record()["state"].as_str()), (0, Some("withdrawn")));
+    assert!(begun.elapsed() < Duration::from_secs(4));
+}

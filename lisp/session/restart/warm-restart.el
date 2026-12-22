@@ -361,8 +361,51 @@ No record leads to such an image: as a claim it is found once this process
 is gone.  Refuse the restart when it cannot be one, no copy left behind."
   (condition-case err (romacs-checkpoint--take image)
     (error (delete-file image)
-           (user-error "Not restarting, no later session would find this one's image: %s"
-                       (error-message-string err)))))
+           (error "No later session would find its image: %s" (error-message-string err)))))
+
+(defun warm-restart--start-successor (written server)
+  "Start the successor restoring WRITTEN, this session's image, SERVER's
+when it is one.  An error or a C-g before it is started takes everything
+back, and this session goes on.  Once it is, the restart is: its
+supervisor waits for this session's end, and ends it past a deadline, so
+`inhibit-quit', which the caller binds, holds off a C-g from there on."
+  (let ((image written))
+    (condition-case err
+        (progn
+          ;; Before anything closes the endpoint: whoever starts this server
+          ;; next restores the image, the successor or a server a launcher
+          ;; started first (`warm-restart-adopt-pending').
+          (if server (warm-restart--publish-pending image server)
+            (let ((inhibit-quit t)) (setq image (warm-restart--claim-own written))))
+          (romacs-restart--spawn image)
+          (setq inhibit-quit t))
+      ((error quit)
+       (let ((inhibit-quit t))
+         (if server (warm-restart--withdraw-pending image server)
+           (unless (equal image written) (rename-file image written t)))
+         (romacs-restart--withdraw image))
+       (user-error "Restart failed, this session goes on: %s (image %s)" (error-message-string err) written)))))
+
+(defun warm-restart--end-session ()
+  "End this session, whose successor is started.  Its hooks run each alone,
+and asking nothing, since nobody may be there to answer: one that fails,
+or that a C-g cuts short, is said, and the others run."
+  ;; A restart, not a quit: what the keeper holds for this session stays
+  ;; for the successor (romacs-keeper.el).
+  (let ((romacs-keeper-restarting t) (inhibit-interaction t))
+    (run-hook-wrapped 'kill-emacs-hook
+                      (lambda (function)
+                        ;; A C-g from before this hook is not for it.
+                        (setq quit-flag nil)
+                        (condition-case err (let ((inhibit-quit nil)) (funcall function))
+                          ((error quit) (message "Restart: %s failed: %s" function (error-message-string err))))
+                        nil)))
+  ;; The new process locks these files again; this one's locks would
+  ;; name a pid that is about to end.
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer (when (and buffer-file-name (buffer-modified-p)) (ignore-errors (unlock-buffer)))))
+  (dolist (process (process-list)) (set-process-query-on-exit-flag process nil))
+  (let ((kill-emacs-hook nil)) (kill-emacs 0)))
 
 (defun warm-restart--handover (force)
   "Hand this session to the supervisor, skipping process questions if FORCE."
@@ -378,37 +421,11 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
     (while (let ((before asked))
              (setq plan (warm-restart-plan) asked (warm-restart--confirm plan force asked))
              (not (eq asked before))))
-    (let* ((server (bound-and-true-p romacs-server-name))
-           (written (warm-restart-write plan))
-           (image (if server written (warm-restart--claim-own written))))
-      ;; Before anything closes the endpoint: whoever starts this server
-      ;; next restores the image, the successor or a server a launcher
-      ;; started first (`warm-restart-adopt-pending').
-      (when server (warm-restart--publish-pending image server))
-      ;; The successor's start first: its supervisor waits for this
-      ;; session's end, and ends it past a deadline, so from here nothing
-      ;; a hook does can hold the restart.
-      (condition-case err
-          (romacs-restart--spawn image)
-        (error (if server (warm-restart--withdraw-pending image server)
-                 (rename-file image written t))
-               (user-error "Restart failed, this session goes on: %s (image %s)" (error-message-string err) written)))
-      ;; A restart, not a quit: what the keeper holds for this session
-      ;; stays for the successor (romacs-keeper.el).  Each hook alone, and
-      ;; asking nothing, since nobody may be there to answer: one that
-      ;; fails is said, and the others run.
-      (let ((romacs-keeper-restarting t) (inhibit-interaction t))
-        (run-hook-wrapped 'kill-emacs-hook
-                          (lambda (function)
-                            (condition-case err (funcall function)
-                              ((error quit) (message "Restart: %s failed: %s" function (error-message-string err))))
-                            nil)))
-      ;; The new process locks these files again; this one's locks would
-      ;; name a pid that is about to end.
-      (dolist (buffer (buffer-list))
-        (with-current-buffer buffer (when (and buffer-file-name (buffer-modified-p)) (ignore-errors (unlock-buffer)))))
-      (dolist (process (process-list)) (set-process-query-on-exit-flag process nil))
-      (let ((kill-emacs-hook nil)) (kill-emacs 0)))))
+    ;; The successor's start first: from there nothing a hook does can hold
+    ;; the restart.
+    (let ((written (warm-restart-write plan)) (inhibit-quit inhibit-quit))
+      (warm-restart--start-successor written (bound-and-true-p romacs-server-name))
+      (warm-restart--end-session))))
 
 ;;;; Requests
 

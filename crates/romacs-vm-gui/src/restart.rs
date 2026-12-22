@@ -1,7 +1,8 @@
 //! `romacs --restart-supervise PLAN`: a restart's supervisor, run outside
 //! the session it restarts (lisp/session/restart/warm-restart.el `romacs-restart`).
 //! The old session wrote its image and the PLAN, a JSON file, and is
-//! ending. The supervisor waits for it to end, starts the target build
+//! ending. The supervisor waits for it to end (a PLAN gone by then was
+//! taken back: that session goes on, and is left alone), starts the target build
 //! as the same server, through that build's own client, restoring the
 //! image, then asks the new session, over its socket, until it is the
 //! target (its executable), shows a window, has run its init, its restore
@@ -550,6 +551,32 @@ fn give_up(plan: &Plan, record: &mut Record, why: &str, pid: Option<u32>) {
     wait_until(Instant::now() + Duration::from_secs(30), || settled(&plan.server));
 }
 
+/// Wait for the old session's end, or end it: its hooks may take a while;
+/// past the deadline its image is already written. False when the plan at
+/// PATH is gone: that session took the restart back while it could, at a C-g
+/// as this process started, or a start it took for a failed one.
+fn await_end(plan: &Plan, path: &Path, record: &mut Record) -> bool {
+    let deadline = Instant::now() + plan.exit;
+    // A plan taken back is seen soon: this process's unit is in the way of
+    // that session's next restart.
+    let ended = loop {
+        if wait_exit(plan.old_pid, Duration::from_millis(500)) { break true; }
+        if !path.exists() || Instant::now() >= deadline { break false; }
+    };
+    if !path.exists() {
+        record.note("withdrawn", json!({}));
+        return false;
+    }
+    if !ended {
+        record.note("old-killed", json!({"after": plan.exit.as_secs()}));
+        signal(plan.old_pid, rustix::process::Signal::TERM);
+        if !wait_exit(plan.old_pid, Duration::from_secs(10)) { signal(plan.old_pid, rustix::process::Signal::KILL); }
+    }
+    wait_until(Instant::now() + Duration::from_secs(30), || settled(&plan.server));
+    record.note("old-gone", json!({}));
+    true
+}
+
 pub fn supervise(argv: &[String]) -> i32 {
     let Some(path) = argv.get(1) else {
         eprintln!("usage: romacs --restart-supervise PLAN");
@@ -564,15 +591,7 @@ pub fn supervise(argv: &[String]) -> i32 {
         Err(error) => { eprintln!("romacs: restart plan {path}: {error}"); return 2; }
     };
     let mut record = Record::begin(plan.record.clone(), json);
-    // The old session ends: its hooks may take a while; past the deadline
-    // its image is already written, and it is ended.
-    if !wait_exit(plan.old_pid, plan.exit) {
-        record.note("old-killed", json!({"after": plan.exit.as_secs()}));
-        signal(plan.old_pid, rustix::process::Signal::TERM);
-        if !wait_exit(plan.old_pid, Duration::from_secs(10)) { signal(plan.old_pid, rustix::process::Signal::KILL); }
-    }
-    wait_until(Instant::now() + Duration::from_secs(30), || settled(&plan.server));
-    record.note("old-gone", json!({}));
+    if !await_end(&plan, Path::new(path), &mut record) { return 0; }
     let (failed, pid) = attempt(&plan, &plan.target, &plan.image, "target", &mut record);
     let Some(why) = failed else {
         record.json["verdict"] = json!("verified");

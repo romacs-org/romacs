@@ -154,14 +154,24 @@ deadline rolls the restart back."
   "Where restarts' plans, records and kept images go."
   (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
 
+(defun romacs-restart--plan-files (image)
+  "The plan of a supervised restart restoring IMAGE, and the copy of IMAGE
+kept beside it for a rollback, as the restore consumes it."
+  (let ((base (expand-file-name (file-name-base image) (romacs-restart--directory))))
+    (list (concat base ".plan.json") (concat base ".image"))))
+
+(defun romacs-restart--withdraw (image)
+  "Take back the restart restoring IMAGE: a supervisor that started finds
+its plan gone, and leaves this session alone."
+  (dolist (file (romacs-restart--plan-files image))
+    (ignore-error file-missing (delete-file file))))
+
 (defun romacs-restart--plan (image side server)
   "Write the plan of a supervised restart of server SERVER into SIDE
-\=(`romacs-restart--side'), restoring IMAGE; return its file.
-The image is kept beside it for a rollback, as the restore consumes it."
+\=(`romacs-restart--side'), restoring IMAGE; return its file."
   (let* ((dir (progn (make-directory (romacs-restart--directory) t) (romacs-restart--directory)))
          (id (file-name-base image))
-         (keep (expand-file-name (concat id ".image") dir))
-         (file (expand-file-name (concat id ".plan.json") dir))
+         (files (romacs-restart--plan-files image)) (file (car files)) (keep (cadr files))
          (set (let ((table (make-hash-table :test #'equal)))
                 (dolist (entry (plist-get side :set) table)
                   (when (string-match "\\`\\([^=]+\\)=\\(.*\\)\\'" entry)
@@ -232,12 +242,13 @@ outside this process's unit."
 
 (defun romacs-restart--start (command image log)
   "Run COMMAND restoring IMAGE once this process is gone, detached, its
-output to LOG: the successor of a session that is no server."
+output to LOG: the successor of a session that is no server.  Nothing when
+IMAGE is gone by then, the restart taken back."
   ;; The VM starts call-process children in their own session.
   (apply #'call-process "/bin/sh" nil 0 nil "-c"
          (concat "while kill -0 \"$1\" 2>/dev/null; do sleep 0.02; done; shift; "
-                 "exec \"$@\" >>\"$0\" 2>&1 </dev/null")
-         log (number-to-string (emacs-pid)) (append command (list "--restore" image))))
+                 "[ -e \"$1\" ] || exit 0; shift; exec \"$@\" >>\"$0\" 2>&1 </dev/null")
+         log (number-to-string (emacs-pid)) image (append command (list "--restore" image))))
 
 (defun warm-restart--target (target)
   "The restart command and environment for TARGET: a build directory (its
