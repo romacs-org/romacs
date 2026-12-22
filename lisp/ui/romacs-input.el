@@ -23,7 +23,7 @@
   owner buffer pill-buffer frame pill-frame window
   (min-lines 1) (max-lines 10) (align 'center)
   (side-inset 16) (bottom-inset 22) (top-inset 12)
-  header-fn rim-fn pill-fn extra-lines-fn placeholder on-pill-click
+  header-fn rim-fn pill-fn placeholder on-pill-click
   placeholder-ov dismiss-map last-geom last-rim pill-last-geom
   open-p pill-open-p pending-pill-p suspended-p destroyed-p)
 
@@ -136,7 +136,7 @@
 (cl-defun romacs-input-create
     (&key owner buffer (min-lines 1) (max-lines 10)
           (align 'center) (side-inset 16) (bottom-inset 22) (top-inset 12)
-          header-fn rim-fn pill-fn extra-lines-fn
+          header-fn rim-fn pill-fn
           placeholder on-pill-click)
   "Create a floating input session anchored to OWNER for companion BUFFER."
   (let ((session (romacs-input--session-make
@@ -145,7 +145,7 @@
                   :align align :side-inset side-inset
                   :bottom-inset bottom-inset :top-inset top-inset
                   :header-fn header-fn :rim-fn rim-fn
-                  :pill-fn pill-fn :extra-lines-fn extra-lines-fn
+                  :pill-fn pill-fn
                   :placeholder placeholder :on-pill-click on-pill-click)))
     (cl-pushnew session romacs-input--sessions :test #'eq)
     (romacs-input--attach-buffer session)
@@ -301,7 +301,10 @@ BUFFER defaults to the current buffer."
                                            (romacs-layer-glow-face . ,rim))))
         (when-let* ((hfn (romacs-input-session-header-fn session)))
           (with-current-buffer buf
-            (setq-local header-line-format (funcall hfn cols))))))))
+            (let ((header (funcall hfn cols)))
+              ;; The one shown stands: a window with it is not drawn again.
+              (unless (equal-including-properties header header-line-format)
+                (setq-local header-line-format header)))))))))
 
 (defun romacs-input--session-root (session &optional window frame)
   "Return the top-level root frame owning SESSION."
@@ -338,7 +341,7 @@ BUFFER defaults to the current buffer."
            :bottom-inset (romacs-input-session-bottom-inset session)
            :top-inset (romacs-input-session-top-inset session)
            :header-lines (if (romacs-input-session-header-fn session) 1 0)
-           :extra-lines-fn (romacs-input-session-extra-lines-fn session)))))
+           :window (romacs-input--measuring-window (romacs-input-session-frame session) win)))))
 
 (defvar-local romacs-input-after-fit-hook nil
   "Hook run in the input buffer after its floating frame is repositioned.")
@@ -486,7 +489,10 @@ When INITIAL-TEXT is a character or string, insert it at the end of BUFFER."
        ((or (romacs-input-session-pill-open-p s) (romacs-input-session-pending-pill-p s))
         (let* ((kept (romacs-input-session-window s))
                (win (and (window-live-p kept) (eq (window-buffer kept) owner) kept)))
-          (romacs-input-sync-pill s win))))))
+          ;; A chat no window shows has no pill to write.
+          (if (or win (romacs-input-window-for s))
+              (romacs-input-sync-pill s win)
+            (romacs-input--pill-hide s)))))))
   (romacs-input--sync-hooks))
 
 (defun romacs-input--refresh-session-cursors (&rest _)
