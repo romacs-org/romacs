@@ -256,6 +256,8 @@ and titleContains, a part of the title in any case."
 every delegated task."
   (let* ((caller (romacs-agent-tools--caller))
          (all (eq (gethash "all" arguments) t))
+         ;; Independent sessions are the tasks of no caller.
+         (caller (unless (eq (gethash "independent" arguments) t) caller))
          (parent (let ((parent (gethash "parent" arguments)))
                    (and (stringp parent) (romacs-agent-tools--resolve parent))))
          (keep (romacs-agent-tools--list-filter arguments)))
