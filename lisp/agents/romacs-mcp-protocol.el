@@ -139,13 +139,25 @@ list's changes)."
 ;;; Tool schemas and discovery
 
 (defun romacs-mcp--schema (properties required)
-  "Return a closed object schema from PROPERTIES and REQUIRED field names."
+  "Return a closed object schema from PROPERTIES and REQUIRED field names.
+Each of PROPERTIES is (NAME . TYPE), TYPE a JSON type's name or a schema."
   (romacs-mcp--object
    "type" "object" "properties"
    (apply #'romacs-mcp--object
           (cl-loop for (name . type) in properties
-                   append (list name (romacs-mcp--object "type" type))))
+                   append (list name (if (hash-table-p type) type (romacs-mcp--object "type" type)))))
    "required" (vconcat required) "additionalProperties" :false))
+
+(defun romacs-mcp-register-instance-tool (name description properties required handler &optional annotations)
+  "Register tool NAME, which acts on the one instance a caller may name.
+Its schema is of PROPERTIES and REQUIRED (`romacs-mcp--schema') with the
+`instance' checked before HANDLER runs (`romacs-mcp-check-instance').
+DESCRIPTION, HANDLER and ANNOTATIONS are as in `romacs-mcp-register-tool'."
+  (declare (indent 1))
+  (romacs-mcp-register-tool
+   name description (romacs-mcp--schema (cons '("instance" . "string") properties) required)
+   (lambda (arguments) (romacs-mcp-check-instance arguments) (funcall handler arguments))
+   annotations))
 
 (defun romacs-mcp--server-text ()
   "This server as a refused argument names it: its instance, its build's directory."

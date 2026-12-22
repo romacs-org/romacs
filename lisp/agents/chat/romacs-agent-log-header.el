@@ -21,11 +21,6 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-composer)
 
-(defun romacs-agent-ui--context-share (used window)
-  "Rounded percentage of WINDOW tokens USED, or nil if unknown."
-  (and (numberp used) (numberp window) (> window 0)
-       (round (* 100.0 (/ used (float window))))))
-
 (defun romacs-agent-ui--harness-icon (harness)
   (let* ((icon (or (plist-get (cdr (gethash harness romacs-agent--driver-table)) :icon) 'chip-working))
          ;; Keep the header-line glyph unstyled so it shares the band's default
@@ -48,25 +43,22 @@ made again when it differs.  Its state is as every view of it says it,
 its SUMMARY's (`romacs-agent-summary'), when given."
   (let* ((key (if summary (romacs-agent-summary-state-key summary) (romacs-agent-ui--state-key session))))
     (list :harness (romacs-agent-harness session) :provider (romacs-agent-provider session)
-          :mode (romacs-agent-mode-kind session) :mode-said (romacs-agent-permission-mode session)
+          :mode (romacs-agent-ui--mode-kind session) :mode-said (romacs-agent-ui--mode-said session)
           :model (romacs-agent-model session) :effort (romacs-agent-ui--current-effort session)
           :switch (romacs-agent-ui--switch-of session) :speed (plist-get (romacs-agent-driver-state session) :speed)
           :workers (romacs-agent-children-summary session)
-          :share (romacs-agent-ui--context-share (romacs-agent-context-used session)
-                                                 (romacs-agent-context-window session))
+          :share (romacs-agent-context-share (romacs-agent-context-used session)
+                                             (romacs-agent-context-window session))
           :resume (romacs-agent-resume-time session)
           :state key :unit (and (eq key 'watching) (romacs-agent-watch-unit session))
           :glyphs romacs-agent-glyphs :bindings (romacs-key-hint-generation))))
 
 (defun romacs-agent-ui--mode (kind said)
-  "Permission mode KIND (`romacs-agent-mode-kind') as a chat's header
+  "Permission mode KIND (`romacs-agent-ui--mode-kind') as a chat's header
 shows it, each in its colour, \"?\" when not known; SAID, the harness's
 own name for it, on hover."
   (propertize (if kind (symbol-name kind) "?")
-              'face (pcase kind
-                      ('bypass 'romacs-agent-mode-bypass) ('auto 'romacs-agent-mode-auto)
-                      ('ask 'romacs-agent-mode-ask) ('edits 'romacs-agent-mode-edits)
-                      ('plan 'romacs-agent-mode-plan) (_ 'romacs-agent-mode-unknown))
+              'face (romacs-agent-ui--mode-face kind)
               'help-echo (if said (format "Permission mode: %s" said) "Permission mode not known yet")))
 
 ;; A pending harness change exists only while the renewal handler is
@@ -219,15 +211,19 @@ store for a row on each tick."
 (defun romacs-agent-log--header-show ()
   "Make the header say what the session says now: a value, never a form,
 so a redisplay runs no Lisp for it; made only when what it reads changed."
-  (let ((inputs (romacs-agent-log--header-snapshot romacs-agent-log--session)))
-    (unless (equal-including-properties inputs romacs-agent-log--header-made)
+  (let ((inputs (romacs-agent-log--header-snapshot romacs-agent-log--session))
+        (made romacs-agent-log--header-made))
+    (unless (equal-including-properties inputs made)
       (setq romacs-agent-log--header-made inputs)
       (let* ((chip romacs-agent-ui--chip)
              (header (string-replace "%" "%%" (apply #'romacs-agent-log--header inputs))))
         (unless (equal-including-properties header header-line-format)
           (setq header-line-format header)
           (force-mode-line-update))
-        (when (and romacs-agent-log--floating (not (eq chip romacs-agent-ui--chip)))
+        ;; The composer shows the chip and the mode too.
+        (when (and romacs-agent-log--floating
+                   (not (and (eq chip romacs-agent-ui--chip)
+                             (eq (plist-get (car inputs) :mode) (plist-get (car made) :mode)))))
           (romacs-agent-composer-refresh-header (current-buffer)))))))
 
 (defun romacs-agent-log--header (inputs pending elapsed history)

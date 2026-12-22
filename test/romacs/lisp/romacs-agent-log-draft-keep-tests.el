@@ -240,6 +240,8 @@ timers left, those they leave too; `floating' says which."
           (romacs-agent-log--draft-from-image "image" 3000.0)
           (should (equal (romacs-agent-log--draft-raw) (if (stringp then) then "")))
           (should (equal (romacs-agent-log--draft-unsent) "image")))
+        ;; It waits for the edit's end, never for a clock.
+        (should-not (cl-find #'romacs-agent-log--draft-put-back timers :key #'cadr))
         (if (eq then 'close) (progn (kill-buffer chat) (setq chat (open)))
           (cl-letf (((symbol-function 'romacs-agent-log-queue--change) #'always)
                     ((symbol-function 'romacs-agent-log-queue--goto) #'ignore))
@@ -248,6 +250,35 @@ timers left, those they leave too; `floating' says which."
         (later)
         (should (equal (draft chat) "image"))
         (should (equal (kept) "image"))))))
+
+(ert-deftest romacs-agent-draft-of-an-image-comes-after-a-message-gone ()
+  ;; The message went while it was edited: its text is a draft too.
+  (romacs-agent-draft-tests--with
+    (let ((chat (open)))
+      (with-current-buffer chat (setq romacs-agent-log-queue--editing (romacs-agent-item "gone")))
+      (type chat "gone")
+      (with-current-buffer chat
+        (romacs-agent-log--draft-from-image " image" 3000.0)
+        (should-error (romacs-agent-log-queue-put-back) :type 'user-error)
+        (should-not romacs-agent-log-queue--editing))
+      (should (equal (draft chat) "gone image")))))
+
+(ert-deftest romacs-agent-draft-of-an-image-comes-though-the-redraw-fails ()
+  ;; The message is back in its queue, or it went.
+  (dolist (gone '(nil t))
+    (romacs-agent-draft-tests--with
+      (let ((chat (open)) (item (romacs-agent-item "queued")))
+        (unless gone (setf (romacs-agent-queue session) (list item)))
+        (with-current-buffer chat (setq romacs-agent-log-queue--editing item))
+        (type chat "queued")
+        (with-current-buffer chat
+          (romacs-agent-log--draft-from-image " image" 3000.0)
+          (cl-letf (((symbol-function 'romacs-agent-log-queue--change) #'always)
+                    ((symbol-function 'romacs-agent-log--separator) (lambda (&rest _) (error "No redraw"))))
+            (should (equal (should-error (romacs-agent-log-queue-put-back)) '(error "No redraw"))))
+          (should-not romacs-agent-log-queue--editing)
+          (should-not romacs-agent-log--draft-loose))
+        (should (equal (draft chat) (if gone "queued image" " image")))))))
 
 (ert-deftest romacs-agent-draft-a-directory-out-of-reach-is-tried-again ()
   (skip-unless (/= (user-uid) 0))

@@ -101,6 +101,11 @@ turns' row, and wait."
             (romacs-agent-log-turns--dim-rollback to pos))
           (setq pos (next-single-property-change pos 'romacs-agent-log-rolled-back nil end)))))))
 
+(defun romacs-agent-log-turns-forget ()
+  "Forget the rollbacks waiting for their prompt: the transcript goes."
+  (pcase-dolist (`(,_ . ,note) romacs-agent-log-turns--rollbacks) (set-marker note nil))
+  (setq romacs-agent-log-turns--rollbacks nil))
+
 (defun romacs-agent-log-turns-here ()
   "The request id of the turn at point: its prompt's, at or before point;
 nil before the first."
