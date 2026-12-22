@@ -1358,7 +1358,7 @@ and wait for it to end."
                      ((:buffers 12 :records 12 :lost ((:buffer "a") (:buffer "b") (:buffer "c")))
                       message "Session restored: 12 buffers\n3 left out: M-x warm-restart-report")
                      ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
-                      message "Session restored: 2 buffers\n1 problem: M-x warm-restart-report\nUnsaved text not carried: a")
+                      message "Session restored: 2 buffers\nUnsaved text not carried: a\n1 problem: M-x warm-restart-report")
                      ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
                      ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image. (M-x warm-restart-report).")
                      ((:error "Quit" :buffers 3) warning ,(concat "Session restored in part: Quit." kept))

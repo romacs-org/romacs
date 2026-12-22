@@ -408,8 +408,9 @@ Either way it names each buffer whose unsaved text the image left out."
                                  (if (and error (= buffers 0)) "not restored" "restored in part")
                                  (string-remove-suffix "." (or error news "not every buffer is back"))
                                  (if (file-exists-p (plist-get report :file)) "Your saved session is kept " "") unsaved))
+      ;; Unsaved text first: a toast shows two rows.
       (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
-               (if news (format "\n%s: M-x warm-restart-report" news) "") unsaved))))
+               unsaved (if news (format "\n%s: M-x warm-restart-report" news) "")))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
