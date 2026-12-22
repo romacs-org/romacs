@@ -25,9 +25,10 @@ Any other paren at the start of a line may be prose in a docstring.")
 
 (defun romacs-lint-read-next-name (text start)
   "The name the form defines at which TEXT, unclosed from START, goes on.
-Nil when there is no such form."
-  (let ((case-fold-search nil))
-    (and (string-match (concat romacs-lint-read--resume "[ \t\n]*'?\\(\\(?:\\sw\\|\\s_\\)+\\)") text start)
+Nil when there is no such form, or its name is no plain one."
+  (let* ((case-fold-search nil)
+         (at (and (string-match romacs-lint-read--resume text start) (match-end 0))))
+    (and at (eq at (string-match "[ \t\n]*'?\\(\\(?:\\sw\\|\\s_\\)+\\)" text at))
          (match-string 1 text))))
 
 (defun romacs-lint-read--next-form ()

@@ -23,11 +23,16 @@ shorter STRING to WIDTH."
 (defun romacs-truncate-hang (line columns wrap)
   "LINE's rows in COLUMNS, a list, as WRAP, called with both, breaks it.
 Those after the first start with the `wrap-prefix' LINE has, if a string."
-  (let ((rows (or (funcall wrap line columns) (list "")))
-        (prefix (and (length> line 0) (get-text-property 0 'wrap-prefix line))))
-    (if (or (null (cdr rows)) (not (stringp prefix)) (>= (string-width prefix) columns)) rows
-      (cons (car rows) (mapcar (lambda (row) (concat prefix row))
-                               (funcall wrap (string-join (cdr rows) " ") (- columns (string-width prefix))))))))
+  (let* ((rows (or (funcall wrap line columns) (list "")))
+         (prefix (and (length> line 0) (get-text-property 0 'wrap-prefix line)))
+         (room (- columns (if (stringp prefix) (string-width prefix) columns))))
+    (cond ((or (null (cdr rows)) (<= room 0)) rows)
+          ;; Rows that break inside a word do not join with spaces.
+          ((seq-some (lambda (word) (> (string-width word) columns)) (split-string line))
+           (setq rows (funcall wrap line room))
+           (cons (car rows) (mapcar (lambda (row) (concat prefix row)) (cdr rows))))
+          (t (cons (car rows) (mapcar (lambda (row) (concat prefix row))
+                                      (funcall wrap (string-join (cdr rows) " ") room)))))))
 
 ;;;###autoload
 (defun romacs-truncate-middle (name width)

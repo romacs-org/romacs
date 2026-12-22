@@ -38,7 +38,10 @@
     (should (equal "! one two three" (romacs-layer--toast-text line 15)))
     (should (equal "! one two\n  three" (romacs-layer--toast-text line 9)))
     (should (equal "! one\n  two\n  three" (romacs-layer--toast-text line 7)))
-    (should (equal "! one two\nthree" (romacs-layer--toast-text (substring-no-properties line) 10)))))
+    (should (equal "! one two\nthree" (romacs-layer--toast-text (substring-no-properties line) 10)))
+    (let* ((word "abcdefghijklmnopqrstuvwxyz0123456789") (romacs-layer-toast-lines 9)
+           (shown (romacs-layer--toast-text (propertize word 'wrap-prefix "  ") 14)))
+      (should (equal word (string-replace "\n  " "" shown))))))
 
 (ert-deftest romacs-truncate-toast-shortens-the-first-widest-path ()
   (let ((truncate-string-ellipsis "..."))

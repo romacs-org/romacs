@@ -269,8 +269,8 @@ read, then from the text of then."
 (defun romacs-lint-live--heed-locals ()
   "Check this buffer or not where its local variables differ from the default."
   (remove-hook 'hack-local-variables-hook #'romacs-lint-live--heed-locals t)
-  (cond ((not romacs-lint-live) (flymake-mode -1))
-        ((not (default-value 'romacs-lint-live)) (flymake-mode 1))))
+  (unless (eq (null romacs-lint-live) (null (default-value 'romacs-lint-live)))
+    (flymake-mode (if romacs-lint-live 1 -1))))
 
 ;;;###autoload
 (defun romacs-lint-live-setup ()

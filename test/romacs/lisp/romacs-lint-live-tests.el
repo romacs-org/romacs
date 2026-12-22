@@ -77,11 +77,37 @@
                    (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
 
 (ert-deftest romacs-lint-live-says-where-a-form-should-end ()
+  (pcase-dolist (`(,next . ,said)
+                 '(("(defun live-next () 1)\n(defun live-last () 1)\n" . " before live-next")
+                   ("(cl-defstruct (live-next (:copier nil)) x)\n(defun live-last () 1)\n" . "")
+                   ("(cl-defmethod (setf live-next) (v x) (list v x))\n(defun live-last () 1)\n" . "")
+                   ("" . "")))
+    (romacs-lint-live-tests--here
+      (romacs-lint-live-tests--start (concat "(defun live-open ()\n  (list 1)\n\n" next))
+      (romacs-lint-live-tests--answer)
+      (should (equal (list (format "live-open is not closed%s." said))
+                     (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
+
+(ert-deftest romacs-lint-live-says-nothing-once-off ()
+  "An answer that comes after the mode went off marks nothing."
   (romacs-lint-live-tests--here
-    (romacs-lint-live-tests--start "(defun live-open ()\n  (list 1)\n\n(defun live-next () 1)\n")
+    (romacs-lint-live-tests--start "(car)\n")
+    (let (reported)
+      (setf (romacs-lint-live--check-report romacs-lint-live--check) (lambda (&rest _) (setq reported t)))
+      (flymake-mode -1)
+      (romacs-lint-live-tests--answer)
+      (should-not reported))))
+
+(ert-deftest romacs-lint-live-answers-one-run-twice ()
+  "A run's second report replaces its first."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(defun live-own (one) one)\n(live-own)\n")
+    (goto-char (point-min)) (search-forward "(one) one") (replace-match "() 1")
+    (romacs-lint-live-flymake (romacs-lint-live--check-report romacs-lint-live--check))
+    (funcall (cdr romacs-lint-live-tests--job) (car romacs-lint-live-tests--job))
+    (should (equal '((:error 2 "live-own")) (romacs-lint-live-tests--marks)))
     (romacs-lint-live-tests--answer)
-    (should (equal '("live-open is not closed before live-next.")
-                   (mapcar #'flymake-diagnostic-message (flymake-diagnostics))))))
+    (should-not (romacs-lint-live-tests--marks))))
 
 (ert-deftest romacs-lint-live-problem-comes-before-signature ()
   "With point on a marked call, its problem shows and not its arguments."
@@ -269,6 +295,7 @@
     (let ((emacs-lisp-mode-hook (list (lambda () (flymake-mode -1))))) (should-not (on-p "live.el")))
     (let ((romacs-lint-live nil))
       (should-not (on-p "live.el"))
+      (let ((emacs-lisp-mode-hook (list (lambda () (flymake-mode 1))))) (should (on-p "live.el")))
       (should (on-p "live.el" (concat "(car 1)\n;; Local " "Variables:\n;; romacs-lint-live: t\n;; End:\n"))))))
 
 (ert-deftest romacs-lint-live-sends-no-remote-name ()
