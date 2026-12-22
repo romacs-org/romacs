@@ -250,11 +250,13 @@ fn classes_read_the_syntax_of_the_folded_character() {
     }
 }
 
-/// A category is named by a character, whatever its length. No character is
-/// in one beyond ASCII.
+/// A syntax class or a category is named by a character, whatever its length.
+/// None beyond ASCII names one. GNU's `W` names what `w` does.
 #[test]
-fn a_category_is_a_whole_character() {
-    for (source, expected) in [("\\Cé$", Some(1)), ("\\cé", None), ("\\Cλ\\C]", Some(0)), ("\\C\u{80}\\'", Some(1))] {
+fn a_designator_is_a_whole_character() {
+    let word = regex_compile("\\sW", false, false).expect("compiles");
+    assert_eq!(re_search(&word, b" xy", 0, 3, &DefaultSyntaxLookup, 0).map(|(at, _)| at), Some(1));
+    for (source, expected) in [("\\Sé$", Some(1)), ("\\Cé$", Some(1)), ("\\cé", None), ("\\Cλ\\C]", Some(0)), ("\\C\u{80}\\'", Some(1))] {
         let pattern = regex_compile(source, false, false).expect("compiles");
         let found = re_search(&pattern, b"xy", 0, 2, &DefaultSyntaxLookup, 0).map(|(at, _)| at);
         assert_eq!(found, expected, "{source}");

@@ -237,15 +237,12 @@ impl Parser<'_> {
             },
             b'w' | b'W' => self.one(Kind::Syntax { class: u8::from(SyntaxClass::Word), negate: c == b'W' }),
             b's' | b'S' => {
-                let class = syntax_spec_code(self.take(PREMATURE)?);
+                let class = self.designator()?.and_then(SyntaxClass::from_syntax_spec_byte);
+                let class = class.map_or(0o377, u8::from);
                 self.one(Kind::Syntax { class, negate: c == b'S' });
             }
             b'c' | b'C' => {
-                let first = self.take(PREMATURE)?;
-                let (name, len) = if self.multibyte { emacs_char::string_char(&self.bytes[self.pos - 1..]) } else { (u32::from(first), 1) };
-                self.pos += len - 1;
-                // Categories are ASCII: no character is in another.
-                let category = u8::try_from(name).unwrap_or(u8::MAX);
+                let category = self.designator()?.unwrap_or(u8::MAX);
                 self.one(Kind::Category { category, negate: c == b'C' });
             }
             b'1'..=b'9' => {
@@ -259,6 +256,15 @@ impl Parser<'_> {
             _ => self.literal(c),
         }
         Ok(())
+    }
+
+    /// The whole character that names a syntax class or a category; both are
+    /// ASCII, so another character names none.
+    fn designator(&mut self) -> Result<Option<u8>, RegexCompileError> {
+        let first = self.take(PREMATURE)?;
+        if first.is_ascii() { return Ok(Some(first)); }
+        if self.multibyte { self.pos += emacs_char::string_char(&self.bytes[self.pos - 1..]).1 - 1; }
+        Ok(None)
     }
 
     fn is_open(&self, n: usize) -> bool {
@@ -661,8 +667,4 @@ fn at_begline_loc_p(pattern: &[u8], p: usize) -> bool {
 /// alternative (`\|`).
 fn at_endline_loc_p(pattern: &[u8], p: usize) -> bool {
     p + 1 < pattern.len() && pattern[p] == b'\\' && matches!(pattern[p + 1], b')' | b'|')
-}
-
-fn syntax_spec_code(c: u8) -> u8 {
-    SyntaxClass::from_syntax_spec_byte(c).map_or(0o377, u8::from)
 }

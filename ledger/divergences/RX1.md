@@ -74,6 +74,8 @@ answers do differ, for what the host tells it:
   and other case pairs when case is folded.
 - `[[:word:]]` and `[[:space:]]` read `syntax-table` text properties when
   `parse-sexp-lookup-properties` is set. GNU's classes never do.
+- `\s` before a character beyond ASCII names no syntax class. GNU reads an
+  entry its table never set, which means whitespace.
 
 One answer differs because GNU's is wrong. GNU gives nothing back from a loop
 over `\W` or `\S_` that `\_<` follows (`mutually_exclusive_one`), so
