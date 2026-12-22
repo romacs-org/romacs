@@ -17,7 +17,9 @@ COMPLETE = 'ROMACS-TEST-COMPLETE'
 # Where `tools/test-ert' keeps its batch worlds: the editor's runs restore them too.
 STORE = Path(os.environ.get('ROMACS_TEST_STORE') or
              Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/test-ert').expanduser().resolve() / 'worlds'
-
+# A session goes on past a Lisp file that signalled as it started; a test run does not.
+STARTED = ('(when (bound-and-true-p romacs--startup-lisp-errors)'
+           ' (error "Romacs Lisp signalled at startup: %S" romacs--startup-lisp-errors))\n')
 
 DELIMITERS = set(' \t\n\r\f()[]\'`,";')
 
@@ -106,12 +108,14 @@ def selection(files, texts, core, named):
 def editor_run(binary, forms, env, timeout):
     """The command that runs the file FORMS in a full batch session, whose world,
     in STORE, is built first when this host has none there: a run's own HOME
-    would boot from source every time."""
+    would boot from source every time. A builder that failed is an error; with
+    worlds off there is none."""
     env['ROMACS_RUNTIME_ROOT'] = str(ROOT)
     env['ROMACS_WORLD_STORE'] = str(STORE)
-    STORE.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(binary), '--world-build', '--batch'], env=env, cwd=env['HOME'],
-                   capture_output=True, timeout=timeout)
+    if env.get('ROMACS_WORLD') != 'off':
+        STORE.mkdir(parents=True, exist_ok=True)
+        subprocess.run([str(binary), '--world-build', '--batch'], env=env, cwd=env['HOME'], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=timeout, check=True)
     return [str(binary), '-Q', '--batch', '-l', 'romacs-editing', '-l', str(forms)]
 
 
@@ -166,19 +170,23 @@ def main():
             env[key] = str(directory)
         try:
             if args.core:
-                command = [str(binary), '--source']
+                command, stdin = [str(binary), '--source'], source
             else:
                 forms = Path(temp) / 'forms.el'
-                forms.write_text(';;; -*- lexical-binding: t -*-\n' + source)
-                command = editor_run(binary, forms, env, args.timeout)
+                forms.write_text(';;; -*- lexical-binding: t -*-\n' + STARTED + source)
+                command, stdin = editor_run(binary, forms, env, args.timeout), ''
             # In the private HOME, so a test's `default-directory' is never the source tree.
-            result = subprocess.run(command, input=source, text=True, env=env, cwd=temp, capture_output=True,
+            result = subprocess.run(command, input=stdin, text=True, env=env, cwd=temp, capture_output=True,
                                     timeout=args.timeout)
         except subprocess.TimeoutExpired as error:
             if error.stdout:
                 sys.stdout.write(error.stdout.decode() if isinstance(error.stdout, bytes) else error.stdout)
             print(f'Elisp tests timed out after {args.timeout:g}s', file=sys.stderr)
             return 1
+        except subprocess.CalledProcessError as error:
+            sys.stderr.write(error.stdout + error.stderr)
+            print(f'No batch world for the tests: {error}', file=sys.stderr)
+            return 2 if error.returncode < 0 else 1
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
     if result.returncode < 0:
