@@ -72,6 +72,49 @@ fn exited(fd: BorrowedFd<'_>) -> bool {
     rustix::event::poll(&mut [PollFd::new(&fd, PollFlags::IN)], Some(&Timespec { tv_sec: 0, tv_nsec: 0 })).is_ok_and(|ready| ready > 0)
 }
 
+/// PID's state letter and start ([`crate::process::state`]).
+#[cfg(target_os = "linux")]
+pub(crate) fn process_state(pid: u32) -> Option<(u8, u64)> {
+    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The state and start time, fields 3 and 22, of /proc/PID/stat's TEXT. The
+/// command name before them may itself hold spaces and parentheses.
+#[cfg(target_os = "linux")]
+fn parse_stat(text: &str) -> Option<(u8, u64)> {
+    let mut fields = text.rsplit_once(')')?.1.split_whitespace();
+    let state = fields.next()?.as_bytes().first().copied()?;
+    Some((state, fields.nth(18)?.parse().ok()?))
+}
+
+/// PID's state letter and start ([`crate::process::state`]).
+#[cfg(target_os = "macos")]
+pub(crate) fn process_state(pid: u32) -> Option<(u8, u64)> {
+    let info = bsd_info(i32::try_from(pid).ok()?)?;
+    let state = match info.pbi_status {
+        libc::SRUN => b'R',
+        libc::SSLEEP => b'S',
+        libc::SZOMB => b'Z',
+        libc::SSTOP => b'T',
+        libc::SIDL => b'I',
+        _ => b'?',
+    };
+    Some((state, info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec))
+}
+
+/// `proc_pidinfo(3)`'s BSD record of PID: `None` when there is no such process.
+#[cfg(target_os = "macos")]
+#[must_use]
+#[expect(unsafe_code, reason = "proc_pidinfo: see the SAFETY comment")]
+pub fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: INFO is SIZE bytes, which the call writes at most; the record
+    // is plain integers, so its zeroed bytes, and any it wrote, are a value.
+    // UNSAFE(no crate wraps libproc: proc_pidinfo is the C library's)
+    unsafe { (libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init()) }
+}
+
 /// Send the named SIGNAL to the process FD names.
 #[cfg(target_os = "linux")]
 pub(crate) fn signal_process(fd: BorrowedFd<'_>, _pid: i32, signal: rustix::process::Signal) -> io::Result<()> {
@@ -494,5 +537,14 @@ mod tests {
         assert_eq!(pid, std::process::id().cast_signed());
         assert!(!super::exited(watch.expect("queue").as_fd()));
         assert!(super::exited(super::exited_queue().expect("queue").as_fd()));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn a_command_name_does_not_shift_the_stat_fields() {
+        let text = "42 (romacs (agent)) S 1 42 42 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 123456 0";
+        assert_eq!(super::parse_stat(text), Some((b'S', 123_456)));
     }
 }

@@ -148,13 +148,13 @@ fn host_pid(host: &Json) -> Option<u32> {
 }
 /// One liveness rule for every harness: a host with a PID in `host.json` or
 /// `hostRun` is alive iff that process runs and started at `host.json`'s
-/// `startTime` when recorded (`stat::process_alive`).
+/// `startTime` when recorded (`host::process_alive`).
 fn host_process(host: &Json) -> Option<Host> {
     host_pid(host).map(|pid| (pid, host.get("startTime").and_then(Json::as_u64)))
 }
 
 fn runs(host: Option<Host>) -> bool {
-    host.is_none_or(|(pid, start)| super::stat::process_alive(pid, start))
+    host.is_none_or(|(pid, start)| crate::host::process_alive(pid, start))
 }
 
 fn read_valid_status(
@@ -560,15 +560,8 @@ mod tests {
         assert_eq!(read_one(tmp.path(), "s-stale").unwrap().unwrap().state, "idle");
     }
 
-    /// Linux's: it reads the test's own start time from /proc.
-    #[cfg(target_os = "linux")]
     #[test]
     fn dead_and_reused_host_pid_resolves_to_ended() {
-        use super::super::stat::parse_proc_stat;
-        assert_eq!(
-            parse_proc_stat("42 (romacs (agent)) S 1 42 42 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 123456 0"),
-            Some((b'S', 123_456))
-        );
         let tmp = TempDir::new().unwrap();
         // Dead PID -> ended.
         write_session(
@@ -598,8 +591,7 @@ mod tests {
         assert_eq!(read_one(tmp.path(), "s-reused").unwrap().unwrap().state, "ended");
 
         // Live PID with matching startTime -> running.
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-        let (_, started_at) = parse_proc_stat(&stat).unwrap();
+        let started_at = romacs_keeper::process::start(pid).unwrap();
         write_session(
             tmp.path(),
             "s-live",

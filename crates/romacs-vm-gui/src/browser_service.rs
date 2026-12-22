@@ -111,12 +111,13 @@ impl Frames for romacs_display_runtime::paint_host::PaintSender {
 /// Why a GUI session's helper runs headless, for `romacs-browser-status`.
 const HEADLESS: &str = "The browser runs headless: the renderer has no device that imports its frames yet.";
 
-/// Where the service's helpers run: the directory their staged runtimes
-/// and temporary profiles go in, and the display they paint for, in a GUI
-/// session.
+/// Where the service's helpers run: the directories their temporary
+/// profiles and staged runtimes go in, and the display they paint for, in
+/// a GUI session.
 #[derive(Clone)]
 struct Place {
     root: PathBuf,
+    stages: PathBuf,
     frames: Option<Arc<dyn Frames>>,
     log: BrowserLog,
 }
@@ -137,7 +138,7 @@ impl Service {
     #[must_use]
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let shared = Arc::new(Shared { mirror: Mutex::default(), pending: Arc::default(), wake });
-        Self { shared, owned: Arc::default(), place: Place { root: runtime_root(), frames: None, log: BrowserLog::default_env() }, jobs: None, next_page: 0, next_request: 0 }
+        Self { shared, owned: Arc::default(), place: Place { root: runtime_root(), stages: browser_start::stage_root(), frames: None, log: BrowserLog::default_env() }, jobs: None, next_page: 0, next_request: 0 }
     }
 
     /// The service with its helpers painting for FRAMES.
@@ -273,7 +274,7 @@ fn start(open: &BrowserOpen, shared: &Shared, owned: &Arc<Mutex<Owned>>, generat
     };
     let headless = frames.is_some() && matches!(target, Target::Headless);
     let mut helper = browser_start::start(&Start { cef_path: &open.cef_path, helper: &helper, profile: &profile, temporary_profile: open.profile.is_none(),
-                                                   stage_root: &place.root.join("stage"), temporary: &temporary, waiting: &waiting, wanted: &wanted,
+                                                   stage_root: &place.stages, temporary: &temporary, waiting: &waiting, wanted: &wanted,
                                                    target, log: &place.log })?;
     if headless {
         helper.headless = Some(HEADLESS.to_owned());
@@ -699,7 +700,7 @@ mod tests {
     /// A service whose helpers stage under DIR, painting for FRAMES.
     fn service(dir: &Path, frames: Option<Arc<dyn Frames>>) -> Service {
         let mut service = Service::new(Arc::new(|| {}));
-        service.place = Place { root: dir.join("run"), frames, log: BrowserLog::at(dir.join("browser.log")) };
+        service.place = Place { root: dir.join("run"), stages: dir.join("run/stage"), frames, log: BrowserLog::at(dir.join("browser.log")) };
         service
     }
 

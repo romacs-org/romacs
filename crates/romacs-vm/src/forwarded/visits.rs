@@ -34,23 +34,26 @@ pub(crate) struct Visits {
 impl Visits {
     pub(crate) fn remove(&mut self, node: u32) {
         if self.pending == Some(node) { self.pending = None; }
-        let Some((rank, keys)) = self.keys.remove(&node) else { return };
-        for key in keys {
-            self.truenames -= usize::from(matches!(key, Key::Truename(..)));
-            if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
-                entry.get_mut().remove(&(rank, node));
-                if entry.get().is_empty() { entry.remove(); }
-            }
-        }
+        self.replace(node, 0, Vec::new());
     }
 
-    fn insert(&mut self, node: u32, rank: i64, keys: Vec<Key>) {
-        if keys.is_empty() { return; }
-        for key in &keys {
+    /// NODE holds exactly KEYS at RANK. Each kind of key occurs at most once.
+    /// A key it already holds at this rank keeps its place.
+    fn replace(&mut self, node: u32, rank: i64, keys: Vec<Key>) {
+        let (old_rank, old) = self.keys.remove(&node).unwrap_or_default();
+        let moved = old_rank != rank;
+        for key in keys.iter().filter(|&key| moved || !old.contains(key)) {
             self.truenames += usize::from(matches!(key, Key::Truename(..)));
             self.by_key.entry(key.clone()).or_default().insert((rank, node));
         }
-        self.keys.insert(node, (rank, keys));
+        for key in old.into_iter().filter(|key| moved || !keys.contains(key)) {
+            self.truenames -= usize::from(matches!(key, Key::Truename(..)));
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
+                entry.get_mut().remove(&(old_rank, node));
+                if entry.get().is_empty() { entry.remove(); }
+            }
+        }
+        if !keys.is_empty() { self.keys.insert(node, (rank, keys)); }
     }
 
     fn first(&self, key: &Key) -> Option<u32> {
@@ -90,11 +93,11 @@ impl Vm {
         self.list_indexes.visits = Some(visits);
     }
 
+    /// On an error the caller drops VISITS, which still has the old keys.
     fn finish_visit(&mut self, visits: &mut Visits) -> Result<()> {
         if let Some(node) = visits.pending.take() {
-            visits.remove(node);
             let (rank, buffer) = self.buffer_order.entry(node);
-            visits.insert(node, rank, self.visit_keys(buffer, visits.number_slot)?);
+            visits.replace(node, rank, self.visit_keys(buffer, visits.number_slot)?);
         }
         Ok(())
     }
@@ -165,7 +168,7 @@ impl Vm {
                 if steps.tick() { self.native_poll()?; }
                 let node = self.order_node(buffer).ok_or_else(|| Fault::Error("Missing buffer order node".into()))?;
                 let (rank, _) = self.buffer_order.entry(node);
-                v.insert(node, rank, self.visit_keys(buffer, number_slot)?);
+                v.replace(node, rank, self.visit_keys(buffer, number_slot)?);
             }
             v
         };

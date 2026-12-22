@@ -1,7 +1,8 @@
-//! Transfer-mechanics tests for the data-control reader.  The MIME policy it
-//! shares with the other backends is tested in `text_policy_test.rs`.
+//! Transfer mechanics every Linux backend relies on, over plain pipes.
 
 use super::*;
+
+use std::time::Duration;
 
 #[test]
 fn transfer_reads_until_the_owner_closes_its_end() {
@@ -48,4 +49,13 @@ fn transfer_at_exactly_the_limit_is_kept() {
     drop(writer);
     let bytes = read_to_end_before(&mut reader, Instant::now() + Duration::from_secs(5), 4).unwrap();
     assert_eq!(bytes, Some(vec![1, 2, 3, 4]));
+}
+
+#[test]
+fn bounded_bytes_accepts_up_to_its_limit_only() {
+    let mut bytes = BoundedBytes::new(5);
+    assert_eq!(bytes.extend(&[1, 2, 3]), Ok(()));
+    assert_eq!(bytes.extend(&[4, 5]), Ok(()));
+    assert_eq!(bytes.extend(&[6]), Err(Exceeded));
+    assert_eq!(bytes.into_bytes(), vec![1, 2, 3, 4, 5]);
 }

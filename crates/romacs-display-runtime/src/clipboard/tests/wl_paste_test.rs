@@ -2,6 +2,7 @@
 //! wl-paste would; `$1`.. are the arguments the fallback passes.
 
 use super::*;
+use crate::clipboard::contract_tests::assert_image_contract;
 
 fn stand_in(script: &str) -> WlPaste {
     WlPaste::with_command(["sh", "-c", script, "wl-paste"])
@@ -39,14 +40,12 @@ fn no_owner_is_an_empty_offer_and_no_image() {
 }
 
 #[test]
-fn image_bytes_are_the_owners_own() {
-    let request = ImageRequest::new("image/png", 1024).unwrap();
-    assert_eq!(
-        stand_in(PNG_OWNER).read_image(&request, soon()).unwrap(),
-        ImageRead::Image {
-            mime: "image/png".to_owned(),
-            bytes: b"\x89PNG\0\n".to_vec()
-        }
+fn a_png_owner_satisfies_the_image_contract() {
+    let paste = stand_in(PNG_OWNER);
+    assert_image_contract(
+        b"\x89PNG\0\n",
+        || paste.offer(soon()).unwrap(),
+        |request| paste.read_image(request, soon()).unwrap(),
     );
 }
 
@@ -66,15 +65,6 @@ esac"#,
             mime: "Image/PNG".to_owned(),
             bytes: b"ok".to_vec()
         }
-    );
-}
-
-#[test]
-fn an_unoffered_type_is_never_read() {
-    let request = ImageRequest::new("image/jpeg", 1024).unwrap();
-    assert_eq!(
-        stand_in(PNG_OWNER).read_image(&request, soon()).unwrap(),
-        ImageRead::NotOffered
     );
 }
 

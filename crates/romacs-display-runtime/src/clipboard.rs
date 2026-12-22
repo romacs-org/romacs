@@ -11,6 +11,8 @@ mod text_policy;
 #[cfg(target_os = "macos")]
 mod appkit_pasteboard;
 #[cfg(target_os = "linux")]
+mod bounded_read;
+#[cfg(target_os = "linux")]
 mod wayland_data_control;
 #[cfg(target_os = "linux")]
 mod wl_paste;
@@ -27,7 +29,14 @@ trait ClipboardBackend: Send {
     fn set_text(&mut self, selection: ClipboardSelection, text: Option<&str>)
     -> Result<(), String>;
 
-    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String>;
+    /// SELECTION's text, by DEADLINE wherever the platform's own read can be
+    /// bounded: the worker is serial, so a longer wait expires the requests
+    /// behind it.
+    fn text(
+        &mut self,
+        selection: ClipboardSelection,
+        deadline: Instant,
+    ) -> Result<text_policy::TextRead, String>;
 
     /// The types SELECTION's owner offers, by DEADLINE.  Never reads content.
     fn offer(
@@ -206,12 +215,8 @@ fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand
             }
             (request, Reply::Done(result))
         }
-        ClipboardCommand::GetText { selection, request, .. } => {
-            // The evaluator-facing wire carries text or absence; the two
-            // absence reasons stay inside the runtime (see `text_policy`).
-            let result = backend
-                .text(selection)
-                .map(text_policy::TextRead::into_option);
+        ClipboardCommand::GetText { selection, expires_at, request } => {
+            let result = read_text(backend, selection, expires_at);
             if let Err(err) = &result {
                 tracing::warn!(?selection, "clipboard read failed: {err}");
             }
@@ -236,6 +241,21 @@ fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand
             (request, Reply::Image(result))
         }
     }
+}
+
+/// SELECTION's text on BACKEND, or `None` when it holds none.  The two
+/// absence reasons stay inside the runtime (see `text_policy`).
+fn read_text(
+    backend: &mut dyn ClipboardBackend,
+    selection: ClipboardSelection,
+    deadline: Instant,
+) -> Result<Option<String>, String> {
+    let text = backend.text(selection, deadline)?.into_option();
+    // CLOCK: a read cut off by its deadline did not show that there is no text.
+    if text.is_none() && Instant::now() >= deadline {
+        return Err("clipboard text read timed out".to_owned());
+    }
+    Ok(text)
 }
 
 /// COMMAND refused for ERROR: its request and its answer.
@@ -327,8 +347,13 @@ impl ClipboardBackend for ArboardClipboard {
         .map_err(|err| err.to_string())
     }
 
-    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        let ClipboardSelection::Clipboard = selection;
+    fn text(
+        &mut self,
+        selection: ClipboardSelection,
+        deadline: Instant,
+    ) -> Result<text_policy::TextRead, String> {
+        // arboard takes no deadline; on X11 it gives up on its own.
+        let (ClipboardSelection::Clipboard, _) = (selection, deadline);
         Self::text_result(self.clipboard.get_text())
     }
 
@@ -402,9 +427,12 @@ impl WaylandClipboard {
     /// The fallback's answer, or `None` when this compositor has no
     /// data-control (or the reader could not be bound); the caller keeps
     /// smithay's classification in that case.
-    fn data_control_text(&mut self) -> Result<Option<text_policy::TextRead>, String> {
+    fn data_control_text(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<Option<text_policy::TextRead>, String> {
         match self.data_control_reader() {
-            Some(reader) => Ok(Some(reader.read_text()?)),
+            Some(reader) => Ok(Some(reader.read_text(deadline)?)),
             None => Ok(None),
         }
     }
@@ -456,15 +484,20 @@ impl ClipboardBackend for WaylandClipboard {
         Ok(())
     }
 
-    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+    fn text(
+        &mut self,
+        selection: ClipboardSelection,
+        deadline: Instant,
+    ) -> Result<text_policy::TextRead, String> {
         // Hyprland delivers the selection only to winit's data device, so
         // smithay's device can report an absence while the compositor holds a
         // selection.  Which selections may then consult the data-control
-        // fallback is `text_policy::wayland_read`'s business.
+        // fallback is `text_policy::wayland_read`'s business.  smithay's own
+        // read takes no deadline.
         let native = match selection {
             ClipboardSelection::Clipboard => self.clipboard.get().load(),
         };
-        text_policy::wayland_read(selection, native, || self.data_control_text())
+        text_policy::wayland_read(selection, native, || self.data_control_text(deadline))
     }
 
     fn offer(
