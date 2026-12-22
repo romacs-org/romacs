@@ -43,9 +43,17 @@ registers are GNU's. Three things differ:
 than 32,767 bytes ("Regular expression too big"). Here one that needs no
 such jump itself, as 70,000 literal characters do not, compiles.
 
-**Captures.** No pattern is known whose registers differ from GNU's where
-GNU answers. The odd rule for a loop whose body matches empty (one empty
-iteration runs and keeps its registers) is reproduced.
+**Captures.** The odd rule for a loop whose body matches empty (one empty
+iteration runs and keeps its registers) is reproduced, and no pattern is
+known whose registers differ from GNU's because of the matcher. Other
+answers do differ, for what the host tells it:
+
+- `\b`, `\B`, `\<` and `\>` see no boundary between word characters of two
+  scripts (`a\>` does not match in "aλ").
+- A character above 127 in a multibyte pattern does not match its Latin-1
+  byte in a unibyte buffer.
+- `[[:word:]]` always holds the ASCII letters and digits. GNU decides them
+  as it compiles, from the syntax table some earlier search left behind.
 
 **Observable?** By code that expects the overflow error, or that relies on
 `condition-case` around a search to notice a hard pattern.
