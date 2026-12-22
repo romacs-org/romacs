@@ -52,6 +52,8 @@ fn the_vm_and_its_child_have_gnus_attributes() {
 fn processes_are_listed_in_gnus_order() {
     let me = i32::try_from(std::process::id()).unwrap();
     let table = romacs_vm::host::process_ids().unwrap();
+    // The kernel lists /proc by rising pid.
+    if cfg!(target_os = "linux") { assert!(table.is_sorted()); }
     let at = |pid| table.iter().position(|&p| p == pid).unwrap();
     let first_leads = (at(1) < at(me)) == cfg!(target_os = "linux");
     let mut vm = Vm::new();
