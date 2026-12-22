@@ -3,6 +3,7 @@
 
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::schema::open_writer;
+use romacs_mail::db::threads::rebuild_thread_rollups;
 use romacs_mail::model::MailConfig;
 use rusqlite::Connection;
 use std::os::unix::fs::PermissionsExt;
@@ -45,8 +46,7 @@ fn recovers(count: usize, trigger: &str, committed: i64) {
     let config = write_mail(&tmp.path().join("Mail"), count);
     let mut whole = index(tmp.path(), "whole.sqlite");
     index_maildir(&mut whole, &config, |_, _| {}).expect("whole");
-    let expected = threaded(&whole);
-    assert_eq!(expected.len(), count);
+    assert_eq!(threaded(&whole).len(), count);
 
     let mut cut = index(tmp.path(), "cut.sqlite");
     cut.execute_batch(&format!("CREATE TRIGGER cut BEFORE INSERT ON {trigger} BEGIN SELECT RAISE(ABORT, 'cut'); END;"))
@@ -59,10 +59,16 @@ fn recovers(count: usize, trigger: &str, committed: i64) {
 
     let mut cut = index(tmp.path(), "cut.sqlite");
     assert!(index_maildir(&mut cut, &config, |_, _| {}).expect("again").rebuilt);
-    let mine = cut.execute("DELETE FROM tags WHERE tag = 'mine'", []).expect("tag");
-    assert_eq!(mine, 1, "a tag given in between stays");
-    romacs_mail::db::threads::rebuild_thread_rollups(&mut cut).expect("rollups");
-    assert!(threaded(&cut) == expected, "the recovered index differs from the whole one");
+    // The same tag on the same message of the whole index: only that one's
+    // rollups are made here.
+    let mine: String = cut
+        .query_row("SELECT m.message_id FROM messages m JOIN tags t ON t.message_id = m.id WHERE t.tag = 'mine'", [], |r| r.get(0))
+        .expect("a tag given in between stays");
+    whole
+        .execute("INSERT INTO tags (message_id, tag) SELECT id, 'mine' FROM messages WHERE message_id = ?1", [mine])
+        .expect("tag");
+    rebuild_thread_rollups(&mut whole).expect("rollups");
+    assert!(threaded(&cut) == threaded(&whole), "the recovered index differs from the whole one");
     assert!(!index_maildir(&mut cut, &config, |_, _| {}).expect("third").rebuilt);
 }
 
