@@ -336,6 +336,8 @@ browser counts ids from 1 again."
         ('popup (let ((opened (cons (plist-get plist :popup-page) (plist-get plist :url))))
                   (romacs-agent-browser--tell page :opened opened (format "opened page %s %s" (car opened)
                                                                           (romacs-agent-browser--clip-url (cdr opened))))))
+        ('mailto (let ((url (romacs-agent-browser--clip-url (plist-get plist :url))))
+                   (romacs-agent-browser--tell page :mailto url (concat "mail link: " url))))
         ('download (when started
                      (puthash id t romacs-agent-browser--downloads)
                      (let ((file (plist-get plist :path)))
@@ -745,7 +747,7 @@ from (next_from: a position in the list, not a ref, where the rest start, of ele
 (romacs-agent-browser--tool "browser_act"
   (concat "Act on a page's elements by their snapshot refs, as the user would, and answer once what the act loads \
 is in and the page settled: its url and title, changed (url, content, fields or nothing), the fields' lines after \
-(fields), pages it opened (opened), the dialogs it answered (dialogs), the files it downloaded (downloads), and after \
+(fields), pages it opened (opened), the dialogs it answered (dialogs), the files it downloaded (downloads), its mail links (mailto), and after \
 a press the element that has the focus (focus). fill, set first: [ref, value] pairs, in their order: text for a text \
 field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \

@@ -110,7 +110,11 @@ Query language, the notmuch subset: =tag:T= =from:A= =to:A= =subject:W=
 =folder:F= (Maildir folder relative to the mail root, e.g. =MUSofia/Inbox=)
 =id:MESSAGE-ID= =thread:N=, free words (full text over subject, from, to
 and body; whole words, =word*= a prefix), =and= =or= =not= (=and= implied between terms), parentheses,
-"quoted phrases" and =*= (everything).  A thread matches when one of its
+"quoted phrases" and =*= (everything).  A term that names nothing is an
+error in every request, as its negation would be all mail: a blank value,
+=id:<>=, =folder:/=, =thread:0=, =date:..=, a range that ends before it
+starts, or text without a letter or digit (=from:"@"=, ="---"=).  =folder:= alone is the mail of the root itself, and
+an error where that has none.  A thread matches when one of its
 messages does.  As in notmuch, messages tagged =spam=, =deleted= or =muted=
 match nothing unless the query names that tag: a thread shows when one of
 its other messages matches.  =from:= and =to:= match the name or the
@@ -243,10 +247,18 @@ data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 ** tag ={query, add:[...], remove:[...]}=
 → ={"messages":N}=, how many messages changed.  The query is the language
 above, without the spam/deleted/muted exclusion; Lisp sends
-=thread:N= or =id:X= for one row.  =unread=, =flagged=, =replied= and
+=thread:N= or =id:X= for one row.  A blank or missing query is an error, and
+all mail is =*=.  =change= in place of =query=, here and in =search=, is a
+query with no =*= anywhere, else an error: the agents' =mail_tag= sends it.
+The change stands when the spam filter cannot learn from it: an =error=
+event says so.  =unread=, =flagged=, =replied= and
 =deleted= are kept in the Maildir flags too (S unset, F, R, T), by renaming
 the files; two-way sync takes S, F and R to IMAP, never T (=\Deleted=: Gmail
-would expunge the message).
+would expunge the message).  A rename never replaces another file: when the
+new name is taken the request fails (=io=, naming both files) and changes no
+mail, in the index or on disk.  Flags sync brings in for such a file wait
+until the name is free, and while several files of a folder differ only in
+their flags sync changes none of them, nor their mail on the server.
 
 ** send ={path, from}=
 → ={"message_id":S}= once the server accepted it.  =path= is an RFC 5322
@@ -373,6 +385,8 @@ mail sets it.
 - =changed= ={"threads":[N...]}=: threads whose rows changed.
 - =arrived= ={"account","folder","count","threads":[N...]}=: new mail, for
   the toast.
+- =error= ={"op":S,"message":S}=: what failed in the background, as
+  =spam-train= did.
 
 * Recipient allowlist
 

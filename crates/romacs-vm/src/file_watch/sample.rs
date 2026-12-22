@@ -22,6 +22,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) const CHILD_LIMIT: usize = 32;
 /// Backend-wide cap on opportunistic child descriptors across all directories.
 pub(super) const TOTAL_DIR_CHILD_LIMIT: usize = 64;
+/// How many descriptors the watcher may hold of LIMIT, the process's; `None`
+/// is no limit. Only kqueue holds one for each file.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn share(limit: Option<u64>) -> usize {
+    limit.and_then(|limit| usize::try_from(limit / 2).ok()).unwrap_or(usize::MAX)
+}
 /// Maximum entries examined per active timer tick for one watched directory.
 /// Covers 10,000 entries in 8 active ticks (2.0 s worst-case, ~1.0 s ordinary
 /// at the 250 ms kqueue timer) while capping per-tick work O(1) at any size.

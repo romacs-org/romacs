@@ -12,7 +12,7 @@
 use crate::{Known, Value, Vm, data::{LispString, Object}, threaded::Escape};
 
 /// A window and its frame, by their stable ids: no heap reference to trace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct Selection {
     window: u64,
     frame: u64,
@@ -28,6 +28,16 @@ pub(crate) struct Swapped {
     pub(super) background: bool,
     /// No window still shows this turn's buffer. Signal once at its next quit check.
     window_lost: bool,
+    /// Where the turn that writes the own window's buffer left point.
+    writer: Option<HeldPoint>,
+}
+
+/// The point of the buffer at INDEX, whose id is ID.
+#[derive(Clone, Copy, Debug)]
+struct HeldPoint {
+    index: usize,
+    id: u64,
+    position: i64,
 }
 
 impl Vm {
@@ -76,7 +86,7 @@ impl Vm {
     }
 
     /// The live window with TO's id, among its frame's windows first.
-    fn live_window_with_id(&self, to: Selection) -> Option<Value> {
+    pub(crate) fn live_window_with_id(&self, to: Selection) -> Option<Value> {
         self.frames_from(to.frame).into_iter().find_map(|frame| {
             self.frame_windows(frame, true).into_iter().find(|&w| self.window(w).is_ok_and(|w| w.id == to.window))
         })
@@ -94,20 +104,41 @@ impl Vm {
     pub(crate) fn swap_in_selection(&mut self, own: Option<Selection>, background: bool) -> bool {
         let Some(user) = self.selection_now() else { return true };
         let window = own.map(|own| self.own_window(own, user));
+        let writer = window.flatten().and_then(|window| self.writer_s_point(window));
         if let Some(Some(window)) = window { self.select_quietly(window); }
         let window_lost = matches!(window, Some(None));
-        self.owner_turns.swapped = Some(Swapped { user, background, own: self.selected_window_id_peek(), window_lost });
+        self.owner_turns.swapped = Some(Swapped { user, background, own: self.selected_window_id_peek(), window_lost, writer });
         !window_lost
+    }
+
+    /// The point of WINDOW's buffer while another turn that writes there
+    /// waits. Selecting WINDOW moves it to the window's own, which the
+    /// running turn is to see; it only changes either once it holds the
+    /// buffer.
+    fn writer_s_point(&mut self, window: Value) -> Option<HeldPoint> {
+        let buffer = self.window(window).ok()?.buffer;
+        let index = buffer.object_index_if()?;
+        if !self.write_held(index) { return None; }
+        Some(HeldPoint { index, id: self.buffer_id_at(index)?, position: self.buffer_point_position(buffer).ok()? })
     }
 
     /// The running turn parks or ends: the user's selection back, or its
     /// frame's selected window if the user's went, unless the turn selected
-    /// another window since it resumed.
+    /// another window since it resumed. A writer finds its point again.
     pub(crate) fn swap_out_selection(&mut self) {
         let Some(swapped) = self.owner_turns.swapped.take() else { return };
-        if self.selected_window_id_peek() != swapped.own { return; }
-        let user = self.live_window_with_id(swapped.user).or_else(|| self.frame_selected_with_id(swapped.user.frame));
-        if let Some(window) = user { self.select_quietly(window); }
+        if self.selected_window_id_peek() == swapped.own {
+            let user = self.live_window_with_id(swapped.user).or_else(|| self.frame_selected_with_id(swapped.user.frame));
+            if let Some(window) = user { self.select_quietly(window); }
+        }
+        if let Some(held) = swapped.writer { self.put_writer_s_point(held); }
+    }
+
+    fn put_writer_s_point(&mut self, held: HeldPoint) {
+        if self.buffer_id_at(held.index) != Some(held.id) { return; }
+        let at = self.text_at(held.index).and_then(|text|
+            text.byte_of_char(crate::coordinates::CharOffset::clipped(held.position, text.len_chars())));
+        if let (Ok(at), Ok(mut text)) = (at, self.text_at_mut(held.index)) { text.set_point(at); }
     }
 
     /// The running turn's window went with no stand-in (`swap_in_selection`):

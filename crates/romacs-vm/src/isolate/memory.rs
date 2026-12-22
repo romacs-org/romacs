@@ -60,7 +60,7 @@ impl PoolMemory {
     /// Measure every half second until the owning VM is gone.
     fn sample(memory: &Weak<Self>) {
         // HOST(thread): the pool's memory sampler thread, which holds no Vm
-        crate::host::lower_priority(crate::host::Priority::Worker);
+        crate::host::lower_thread_priority(crate::host::Priority::Worker);
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
             let Some(memory) = memory.upgrade() else { return };

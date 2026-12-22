@@ -13,6 +13,8 @@
 //!   tombstone (UID 0), so the file is never taken for new local mail.
 //! - `pull-push` uploads local files no row knows; `pull` and `two-way`
 //!   never upload.
+//! - Several local files with one base are told apart by nothing: neither they
+//!   nor the server's message change, and their row stays, until one is left.
 
 use super::flags::Flags;
 use super::local::{LocalFile, marker_uid};
@@ -190,8 +192,7 @@ pub fn plan_folder(
         });
     }
     if mode == SyncMode::PullPush {
-        plan.uploads = local
-            .iter()
+        plan.uploads = alone(local)
             .filter(|f| !paired.contains(f.base.as_str()))
             .cloned()
             .collect();
@@ -199,12 +200,27 @@ pub fn plan_folder(
     plan
 }
 
+/// The file of each base, or none when several have it.
+fn by_base(local: &[LocalFile]) -> FxHashMap<&str, Option<&LocalFile>> {
+    let mut files = FxHashMap::default();
+    for file in local {
+        files.entry(file.base.as_str()).and_modify(|one| *one = None).or_insert(Some(file));
+    }
+    files
+}
+
+/// The files whose base no other has.
+pub(super) fn alone(local: &[LocalFile]) -> impl Iterator<Item = &LocalFile> {
+    let files = by_base(local);
+    local.iter().filter(move |f| files[f.base.as_str()].is_some())
+}
+
 fn plan_pairs(mode: SyncMode, pairs: &[Pair], remote: &[RemoteMsg], local: &[LocalFile]) -> Plan {
     let mut plan = Plan::default();
     if pairs.is_empty() {
         return plan;
     }
-    let files: FxHashMap<_, _> = local.iter().map(|f| (f.base.as_str(), f)).collect();
+    let files = by_base(local);
     let flags = (mode == SyncMode::TwoWay).then(|| {
         remote
             .iter()
@@ -216,7 +232,8 @@ fn plan_pairs(mode: SyncMode, pairs: &[Pair], remote: &[RemoteMsg], local: &[Loc
             plan.drop_rows.push(pair.base.clone());
             continue;
         };
-        if let Some(flags) = &flags
+        if let Some(file) = file
+            && let Some(flags) = &flags
             && pair.uid != 0
         {
             match flags.get(&pair.uid) {

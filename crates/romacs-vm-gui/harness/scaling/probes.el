@@ -26,6 +26,8 @@
 ;;           exponent over total work moves whenever a fixed cost does.
 ;;   :known  a ticket naming a known super-linear cost: the probe still
 ;;           runs and reports, but over budget it is debt, not a failure.
+;;   :setup-ready  a GUI probe's condition before step 0, besides the host's
+;;           redisplay of :setup: the probe waits for it before marking start.
 ;;   :ready  a GUI probe's condition for its next step, besides the host's
 ;;           redisplay of the step before: the chain waits for it, as it
 ;;           does for the redisplay, rather than for a time.
@@ -62,13 +64,15 @@
   "The probes, newest first: (NAME . PLIST).")
 
 (defmacro scaling-probe (name &rest plist)
-  "Define probe NAME from PLIST, its :setup, :body, :ready and :cleanup forms made functions."
-  (let ((setup (plist-get plist :setup)) (body (plist-get plist :body))
+  "Define probe NAME from PLIST, its :setup, :setup-ready, :body, :ready and :cleanup forms made functions."
+  (let ((setup (plist-get plist :setup)) (setup-ready (plist-get plist :setup-ready))
+        (body (plist-get plist :body))
         (ready (plist-get plist :ready)) (cleanup (plist-get plist :cleanup)))
     `(setf (alist-get ',name scaling-probes)
            (list ,@(cl-loop for (key value) on plist by #'cddr
-                            unless (memq key '(:setup :body :ready :cleanup)) append (list key value))
+                            unless (memq key '(:setup :setup-ready :body :ready :cleanup)) append (list key value))
                  :setup (lambda (n) (ignore n) ,setup)
+                 ,@(and setup-ready `(:setup-ready (lambda () ,setup-ready)))
                  :body (lambda (n it &optional i) (ignore n it i) ,body)
                  ,@(and ready `(:ready (lambda () ,ready)))
                  ,@(and cleanup `(:cleanup (lambda (n it) (ignore n it) ,cleanup)))))))
@@ -265,6 +269,23 @@ comment and string syntax, its summaries made by one parse to the end."
   "romacs-agent.el with a private state directory."
   (setenv "XDG_STATE_HOME" (make-temp-file "scaling-state-" t))
   (require 'romacs-agent))
+
+;; The active turn of a live ring host: a call and what it found, over and over.
+(defun scaling--claude-ring (n)
+  "N ring records of one Claude Code turn, an even N ending in a result."
+  (let ((o #'romacs-mcp--object))
+    (cl-loop for seq from 1 to n
+             for id = (format "t%d" (/ (1+ seq) 2))
+             collect (funcall o "seq" seq "t" (+ 1.7e9 seq) "out"
+                              (if (cl-oddp seq)
+                                  (funcall o "type" "assistant" "message"
+                                           (funcall o "id" id "role" "assistant" "content"
+                                                    (vector (funcall o "type" "tool_use" "id" id "name" "Bash"
+                                                                     "input" (funcall o "command" "rg needle src")))))
+                                (funcall o "type" "user" "message"
+                                         (funcall o "role" "user" "content"
+                                                  (vector (funcall o "type" "tool_result" "tool_use_id" id
+                                                                   "content" (format "found %d\n" seq))))))))))
 
 ;; The agent board over N projects of one session each, and over N roots in one project.
 (defun scaling--agent-sessions (n project)
@@ -737,11 +758,23 @@ writes (:error MESSAGE) to OUT and exits 1 (`scaling--guard')."
              (scaling--guard
               out (lambda ()
                     (scaling--quiet)
-                    (let ((it (funcall (plist-get plist :setup) n)))
+                    (let* ((it (funcall (plist-get plist :setup) n))
+                           (setup-ready (plist-get plist :setup-ready))
+                           (gap (or (plist-get plist :gap) 0.1))
+                           begin)
                       (garbage-collect)
-                      (run-with-timer 0.5 nil (scaling--guard out (lambda ()
-                                                                    (scaling--mark (list :scaling "start"))
-                                                                    (scaling--gui-steps name n out plist it)))))))))))))
+                      (when setup-ready (romacs--redisplay-since-mark t))
+                      (setq begin
+                            (scaling--guard
+                             out (lambda ()
+                                   (if (or (not setup-ready)
+                                           (and (romacs--redisplay-since-mark)
+                                                (funcall setup-ready)))
+                                       (progn
+                                         (scaling--mark (list :scaling "start"))
+                                         (scaling--gui-steps name n out plist it))
+                                     (run-with-timer gap nil begin)))))
+                      (run-with-timer 0.5 nil begin))))))))))
 
 (provide 'scaling-probes)
 ;;; probes.el ends here

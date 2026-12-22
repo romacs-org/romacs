@@ -48,7 +48,7 @@ Treat definitions in WRAPPED code as possible replacements only."
   ;; Keep original boundaries and conservatively reject even literal uses.
   (when (or (string-match-p "#[0-9]+=" text) (string-search "\\N{" text))
     (user-error "Omit reader labels and named character escapes"))
-  (pcase-let* ((`(,entries . ,problem) (romacs-lint-modules-read text))
+  (pcase-let* ((`(,entries . ,problem) (romacs-lint-read text))
                (own (make-hash-table :test #'eq))
                (special (make-hash-table :test #'eq))
                (matches nil))

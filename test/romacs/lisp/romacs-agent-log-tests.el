@@ -1601,7 +1601,7 @@ decoration, left out of the entry's copy; none trails its message."
       (romacs-agent-log-tests--answered)
       (should (string-match-p "hello there" (romacs-agent-log-tests--transcript)))
       (should (equal (romacs-agent-log--draft) ""))
-      (draw :type 'input :text "hello there" :request "r1" :queued (caar romacs-agent-log--drawn-ahead) :seq 1 :last t)
+      (draw :type 'input :text "hello there" :request "r1" :queued (romacs-agent-log-ahead-id (car romacs-agent-log--drawn-ahead)) :seq 1 :last t)
       (should-not romacs-agent-log--drawn-ahead)
       (should (= 1 (how-many "hello there" (point-min) romacs-agent-log--end)))
       ;; Its turn, which a diff or a rollback at point reads, is the record's.

@@ -38,7 +38,7 @@ pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
 
 pub(crate) fn staged(runtime: &Runtime, root: &Path) -> PathBuf {
     let _guard = SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    stage::stage(runtime, helper(), root).expect("staged")
+    stage::stage(runtime, helper(), root).expect("staged").to_path_buf()
 }
 
 /// How a test starts the helper: headless by default.
@@ -105,7 +105,7 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(stream: UnixStream) -> Self {
         let mut bytes = Vec::new();
-        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::class()] }.record().encode_into(&mut bytes);
+        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::control_class()] }.record().encode_into(&mut bytes);
         let mut session = Self { stream, decoder: Decoder::default(), seq: 0 };
         session.stream.write_all(&bytes).expect("send the hello");
         session

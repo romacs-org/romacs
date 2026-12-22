@@ -30,7 +30,7 @@ use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use super::{HELPER, copy_helper, hash_meta};
+use super::{HELPER, copy_helper, hash_meta, same_length};
 
 /// Top-level macOS app bundle directory name.
 pub const APP_BUNDLE: &str = "romacs-browser.app";
@@ -38,7 +38,7 @@ pub const APP_BUNDLE: &str = "romacs-browser.app";
 pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 /// Main CEF dynamic library inside [`FRAMEWORK`].
 pub const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
-/// CEF 151 sandbox dynamic library path relative to [`FRAMEWORK`].
+/// CEF's sandbox dynamic library path relative to [`FRAMEWORK`].
 pub const SANDBOX_DYLIB: &str = "Libraries/libcef_sandbox.dylib";
 /// Bundle identifier for the main `romacs-browser.app` bundle.
 pub const BUNDLE_ID: &str = "org.thanosapollo.romacs.browser";
@@ -192,6 +192,47 @@ pub(super) fn stage_bundle(framework: &Path, helper: &Path, partial: &Path) -> i
         stage_helper(helper, &frameworks, variant)?;
     }
     Ok(())
+}
+
+/// Whether `STAGE_DIR` holds what [`stage_bundle`] makes of FRAMEWORK and
+/// HELPER: every entry, each file as long as its source.
+pub(super) fn intact(framework: &Path, helper: &Path, stage_dir: &Path) -> io::Result<bool> {
+    let contents = stage_dir.join(APP_BUNDLE).join("Contents");
+    let frameworks = contents.join("Frameworks");
+    let bundle = |contents: &Path, name: &str, id: &str| -> io::Result<bool> {
+        let described = std::fs::read(contents.join("Info.plist")).is_ok_and(|text| text == plist(name, id).as_bytes());
+        Ok(described && same_length(helper, &contents.join("MacOS").join(name))?)
+    };
+    if !bundle(&contents, HELPER, BUNDLE_ID)? {
+        return Ok(false);
+    }
+    for variant in HELPER_VARIANTS {
+        let contents = frameworks.join(variant.bundle_name()).join("Contents");
+        if !bundle(&contents, &variant.executable_name(), &variant.bundle_id())? {
+            return Ok(false);
+        }
+    }
+    copied(&std::fs::canonicalize(framework)?, &frameworks.join(FRAMEWORK))
+}
+
+/// Whether DST holds a copy of every entry of the tree SRC.
+fn copied(src: &Path, dst: &Path) -> io::Result<bool> {
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        let same = if kind.is_symlink() {
+            std::fs::read_link(&to).is_ok_and(|target| std::fs::read_link(&from).is_ok_and(|source| source == target))
+        } else if kind.is_dir() {
+            copied(&from, &to)?
+        } else {
+            same_length(&from, &to)?
+        };
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(dst.is_dir())
 }
 
 fn copy_framework_tree(

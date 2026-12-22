@@ -171,6 +171,47 @@ fn a_settled_one_shot_stops_asking_for_frames() {
     assert!(!animations.tick(now + Duration::from_secs(1), RATE));
 }
 
+/// A window that shows the landing, whole or in a few rows beside a file, is
+/// free once it has played, however many frames editing sends meanwhile.
+#[test]
+fn a_landing_plays_once_whatever_is_edited_beside_it() {
+    for rows in [28, 3] {
+        let mut animations = TextAnimations::default();
+        let landing = TextAnimation { rows, ..logo(true, 0) };
+        let start = Instant::now();
+        let mut drawn = 0;
+        for ms in 0..20_000 {
+            let now = start + Duration::from_millis(ms);
+            // A command every 50 ms, each with a frame of its own.
+            if ms % 50 == 0 { animations.replace(vec![(1, landing.clone())]); }
+            drawn += u32::from(animations.tick(now, None));
+            if ms > 13_100 { assert_eq!(animations.deadline(now, None), None, "{rows} rows at {ms} ms"); }
+        }
+        assert!((300..=327).contains(&drawn), "13 s at 25 frames a second, not {drawn}");
+        animations.replace(vec![(1, TextAnimation { rows, ..logo(true, 1) })]);
+        assert!(animations.deadline(start, None).is_some(), "played again");
+    }
+}
+
+/// A pause holds the landing where it is, however long, and what is left of
+/// its motion plays after.
+#[test]
+fn a_paused_landing_resumes_and_still_settles() {
+    let mut animations = TextAnimations::default();
+    let start = Instant::now();
+    let mut play = |from: u64, to: u64, moving: bool| {
+        animations.replace(vec![(1, logo(moving, 0))]);
+        for ms in (from..to).step_by(10) { animations.tick(start + Duration::from_millis(ms), None); }
+        (animations.running[&1].moved, animations.deadline(start + Duration::from_millis(to), None))
+    };
+    let (played, due) = play(0, 5_000, true);
+    assert!((4.9..5.0).contains(&played) && due.is_some());
+    assert_eq!(play(5_000, 30_000, false), (played, None), "paused");
+    assert!(play(30_000, 35_000, true).1.is_some(), "it has 3 s left");
+    let (settled, due) = play(35_000, 40_000, true);
+    assert!(settled >= 13.0 && due.is_none(), "settled at {settled}");
+}
+
 #[test]
 fn a_glitching_mark_sleeps_through_its_hold() {
     use romacs_display_protocol::text_animation::MarkStyle;
@@ -393,6 +434,8 @@ fn the_braille_entrance_respects_pause_and_reduced_motion() {
     let view = romacs_logo::View { cols: 80, rows: 28, cell_aspect: 0.5 };
     assert_eq!(animation.cells(0.35), romacs_logo::frame(view, 0.0));
     assert_ne!(animation.cells(0.35), sparks);
+    animation.still = false;
+    assert_eq!(animation.cells(13.0), romacs_logo::frame(view, 0.0), "it ends on its still frame");
 }
 
 #[test]

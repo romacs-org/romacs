@@ -3668,6 +3668,7 @@ dependencies = [
  "sha1",
  "tempfile",
  "thiserror 2.0.21",
+ "unicode-properties",
  "webpki-roots 1.0.9",
 ]
 
@@ -3676,6 +3677,7 @@ name = "romacs-mcp"
 version = "0.3.0"
 dependencies = [
  "romacs-json",
+ "romacs-keeper",
  "rustix",
  "serde_json",
 ]

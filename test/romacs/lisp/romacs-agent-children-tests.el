@@ -180,7 +180,6 @@
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
                     ((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent)))
-                    ((symbol-function 'romacs-agent-index-unloaded) #'ignore)
                     ((symbol-function 'romacs-agent-stop) (lambda (s &rest _) (push s stopped))))
             (romacs-agent-tools--cancel (romacs-mcp--object "taskId" (romacs-agent-id coordinator)))
             (should (romacs-agent-cancelled coordinator))
@@ -190,11 +189,10 @@
             (let ((late (romacs-agent--make :id "llllllll-0000-4000-8000-000000000000" :harness 'claude :state 'running
                                             :dir (car dirs) :options '(:parent "gone-coordinator"))))
               (puthash (romacs-agent-id late) late romacs-agent--sessions)
-              (cl-letf (((symbol-function 'romacs-agent-index-unloaded)
-                         (lambda (&optional id)
-                           (when (or (null id) (equal id (romacs-agent-id coordinator)))
-                             (list (list "gone-coordinator" nil nil nil nil nil nil
-                                         (romacs-agent-id coordinator))))))
+              (cl-letf (((symbol-function 'romacs--agent-rows-all)
+                         (lambda (_root id &rest _)
+                           (when (equal id (romacs-agent-id coordinator))
+                             (list (list "gone-coordinator" nil nil nil nil nil nil id)))))
                         ((symbol-function 'romacs-agent-loaded)
                          (lambda (id) (and (not (equal id "gone-coordinator")) (gethash id romacs-agent--sessions)))))
                 (romacs-agent--index late)
@@ -216,17 +214,19 @@
          (task (romacs-agent--make :id "tttttttt-0000-4000-8000-000000000000" :harness 'claude :state 'running
                                    :options (list :parent (romacs-agent-id root)))))
     (puthash (romacs-agent-id root) root romacs-agent--sessions)
-    (let ((scans 0))
-      (cl-letf (((symbol-function 'romacs-agent-index-unloaded)
-                 (lambda (&optional _id)
-                   (when (= (cl-incf scans) 1)
+    (let ((waits 0))
+      (cl-letf (((symbol-function 'romacs--agent-rows-window)
+                 (lambda (&rest _)
+                   (when (= (cl-incf waits) 1)
                      (puthash (romacs-agent-id task) task romacs-agent--sessions)
                      (romacs-agent--index task))
-                   nil)))
+                   '(:rows nil)))
+                ((symbol-function 'romacs--agent-rows-all)
+                 (lambda (_root _parent _loaded _limit now) (should now) nil)))
         (should (equal (mapcar #'romacs-agent-id (romacs-agent-tools--subtree root))
                        (list (romacs-agent-id root) (romacs-agent-id task))))
         ;; No second wait can admit another child under an already walked parent.
-        (should (= scans 1))))))
+        (should (= waits 1))))))
 
 (ert-deftest romacs-agent-children-cancel-rechecks-ownership-after-scan ()
   (romacs-agent-children-tests--with
@@ -239,10 +239,10 @@
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
                     ((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent)))
-                    ((symbol-function 'romacs-agent-index-unloaded)
-                     (lambda (&optional _parent)
+                    ((symbol-function 'romacs-agent-index-under)
+                     (lambda (_id)
                        (romacs-agent-adopt-session id other nil t)
-                       nil))
+                       (make-hash-table :test #'equal)))
                     ((symbol-function 'romacs-agent-stop) (lambda (s) (push s stopped))))
             (let ((err (should-error (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id))
                                      :type 'user-error)))

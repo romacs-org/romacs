@@ -39,6 +39,8 @@ pub(crate) struct Connection {
     stderr_done: crossbeam_channel::Receiver<()>,
     /// Diagnostic log sink.
     log: BrowserLog,
+    /// The helper's own directory, leased while it runs.
+    _staged: Arc<romacs_browser_proto::stage::Staged>,
 }
 
 /// How the session's link to its helper stands.
@@ -199,8 +201,8 @@ pub(crate) fn connect(helper: Helper, queued: Vec<Vec<u8>>, temporary: bool) -> 
     let stream = match helper.stream.try_clone() { Ok(stream) => stream, Err(error) => return Err(Box::new((helper, error.to_string()))) };
     let writer = match writer(stream) { Ok(writer) => writer, Err(error) => return Err(Box::new((helper, error.to_string()))) };
     for wire in queued { let _ = writer.send(wire); }
-    let Helper { child, cef_dir, cef_version, note, headless, profile, stderr_done, log, .. } = helper;
-    Ok(Connection { writer, child, cef_dir, cef_version, note, headless, temporary: temporary.then_some(profile), stderr_done, log })
+    let Helper { child, cef_dir, cef_version, note, headless, profile, stderr_done, log, staged, .. } = helper;
+    Ok(Connection { writer, child, cef_dir, cef_version, note, headless, temporary: temporary.then_some(profile), stderr_done, log, _staged: staged })
 }
 
 /// Ends the session's helper from wherever the session ends.

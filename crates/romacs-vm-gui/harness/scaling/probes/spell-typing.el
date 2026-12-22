@@ -36,6 +36,9 @@
              (beginning-of-line)
              (recenter)
              (current-buffer)))
+  :setup-ready (with-current-buffer "scaling-spell"
+                 (and (romacs-spell-errors (line-beginning-position) (line-end-position))
+                      (scaling--spell-render-settled-p)))
   :ready (with-current-buffer "scaling-spell"
            (let ((beg (- (point) 5)) (end (1- (point))))
              (when (and (equal (romacs-spell-errors beg end) (list (cons beg end)))

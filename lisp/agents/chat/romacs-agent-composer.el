@@ -337,8 +337,10 @@ ending in HINT, a `romacs-key-hint' template, or the default resume hint."
   (when-let* ((s (romacs-agent-composer--session-of (current-buffer))))
     (romacs-input-destroy s)
     (setq romacs-agent-composer--session nil))
-  (when (buffer-live-p romacs-agent-log--composer)
-    (kill-buffer romacs-agent-log--composer)))
+  ;; Let go first: a composer killed alone gives up the chat's draft.
+  (when-let* ((composer romacs-agent-log--composer) ((buffer-live-p composer)))
+    (setq romacs-agent-log--composer nil)
+    (kill-buffer composer)))
 (put 'romacs-agent-composer--chat-killed 'permanent-local-hook t)
 
 ;;; Draft edits

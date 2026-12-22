@@ -69,7 +69,8 @@ pub struct DateBounds {
 /// Parse a notmuch-style `date:` specification relative to `now_unix` and `utc_offset` (seconds east of UTC).
 ///
 /// # Errors
-/// Returns `MailError::Query` if the date expression is malformed.
+/// Returns `MailError::Query` if the date expression is malformed, or a range
+/// that no mail can be in.
 pub fn parse_date_range(spec: &str, now_unix: i64, utc_offset: i64) -> Result<DateBounds, MailError> {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
@@ -86,7 +87,9 @@ pub fn parse_date_range(spec: &str, now_unix: i64, utc_offset: i64) -> Result<Da
         } else {
             Some(parse_endpoint(right.trim(), now_unix, utc_offset, true)?)
         };
-        if start.is_none() && end.is_none() {
+        // A mail's year is 0 or later.
+        let first = start.unwrap_or(i64::MIN).max(days_from_civil(0, 1, 1) * SECS_PER_DAY);
+        if (start, end) == (None, None) || end.is_some_and(|end| end < first) {
             return Err(MailError::Query(format!("empty date range: {spec}")));
         }
         return Ok(DateBounds { start, end });

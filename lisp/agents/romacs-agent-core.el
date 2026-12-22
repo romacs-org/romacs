@@ -281,7 +281,13 @@ the id as :request.  One written as a draft is admitted
 \(`romacs-agent-submit') is told once the draft's answer and state are
 kept, not as the line is written.")
 
-(cl-defstruct (romacs-agent (:constructor romacs-agent--make))
+;; A record of a stored row is made for every session listed: its
+;; constructor takes its values by place, as a keyword's is looked for.
+(cl-defstruct (romacs-agent (:constructor romacs-agent--make)
+                            (:constructor romacs-agent--make-of-row
+                                          (id dir harness provider model title cwd config-dir options state last-time
+                                              cost input-seq done-seq seen-seq settled-seq failed permission-mode
+                                              context-used context-window plan-offer harness-session)))
   "One agent session."
   id harness provider config-dir cwd dir host-socket connection (seq 0) (state 'starting)
   title model harness-session cost unit buffer

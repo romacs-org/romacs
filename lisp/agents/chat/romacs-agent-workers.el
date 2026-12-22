@@ -380,9 +380,16 @@ Return whether the event may have changed the session's visible state."
     moved))
 
 (defun romacs-agent-ui--summarize-children (session)
+  "Make SESSION's worker rows and its summary (`romacs-agent-ui--make-rows').
+Its stored children not read yet and this turn unable to wait for them,
+its rows stay as they were until the next batch."
+  (condition-case nil (romacs-agent-ui--make-rows session)
+    (romacs-agent-store-unread (romacs-agent-ui--children-changed session))))
+
+(defun romacs-agent-ui--make-rows (session)
   "Make SESSION's loaded and stored worker rows and its summary."
   (let* ((stored (when-let* ((id (romacs-agent-id session))) (romacs-agent-index-unloaded-sessions id)))
-         ;; The loaded children read after the stored, whose scan may wait.
+         ;; The loaded children read after the stored, which may wait.
          (rows (append (mapcar #'romacs-agent-ui--child-row (append (romacs-agent-children session) stored))
                        (and (romacs-agent-subagents session)
                             (mapcar (lambda (row) (append (list :key (romacs-agent-ui--row-key row)) row))

@@ -396,7 +396,7 @@ fn pointer_input<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, sec
     // Under a host that parks turns, a read that waits is a fallback block:
     // a timed one is `sit-for''s (`read-event' with SECONDS).
     m.leaf(seconds, |vm, seconds| if seconds.is_none_or(|seconds| seconds > 0.0) && !input_waits(vm) && !vm.reads.peer_suffix() {
-        vm.owner_turns.count_block(vm.turn_claims.running(), if seconds.is_some() { "read-timed" } else { "read" });
+        vm.owner_turns.count_block(vm.turn_claims.running(), if seconds.is_some() { "read-timed" } else { "read" }, None);
     });
     let end = seconds.map(|seconds| crate::host::monotonic() + duration(seconds));
     loop {
@@ -740,6 +740,7 @@ mod tests {
         fn go(&mut self, _: u64, _: crate::BrowserGo) -> Result<(), String> { Err("none".into()) }
         fn resize(&mut self, _: u64, _: u32, _: u32, _: f32) -> Result<(), String> { Err("none".into()) }
         fn set_hidden(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
+        fn set_watched(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
         fn focus(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
         fn key(&mut self, _: u64, _: &crate::BrowserKey) -> Result<(), String> { Err("none".into()) }
         fn mouse(&mut self, _: u64, _: &crate::BrowserMouse) -> Result<(), String> { Err("none".into()) }

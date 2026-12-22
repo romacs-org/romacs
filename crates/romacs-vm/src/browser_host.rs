@@ -56,6 +56,9 @@ pub enum BrowserEventKind {
     /// the fields name it (`:popup-page`), its URL and where it wants
     /// to be shown (`:disposition`).
     Popup,
+    /// The user followed a `mailto:` link of the page: the fields give its
+    /// `:url`.
+    Mailto,
 }
 
 impl BrowserEventKind {
@@ -74,14 +77,15 @@ impl BrowserEventKind {
             BrowserEventKind::PromptGone => "prompt-gone",
             BrowserEventKind::Download => "download",
             BrowserEventKind::Popup => "popup",
+            BrowserEventKind::Mailto => "mailto",
         }
     }
 }
 
 /// One event of PAGE: a `State` carries the page's state, an edge its
 /// STATUS (an HTTP status, an error code, a termination status, or 0), and
-/// a failed start the MESSAGE the user should read. A prompt, a download
-/// or a popup carries its FIELDS instead, each a keyword's name and its value: the VM
+/// a failed start the MESSAGE the user should read. A prompt, a download,
+/// a popup or a mailto link carries its FIELDS instead, each a keyword's name and its value: the VM
 /// passes them to Lisp as they are, and only Lisp reads their kinds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BrowserEvent {
@@ -231,6 +235,9 @@ pub trait BrowserHost {
     fn go(&mut self, page: u64, go: BrowserGo) -> Result<(), String>;
     fn resize(&mut self, page: u64, width: u32, height: u32, scale: f32) -> Result<(), String>;
     fn set_hidden(&mut self, page: u64, hidden: bool) -> Result<(), String>;
+    /// Say whether a surface shows PAGE's paints: until one does, its
+    /// helper paints it slowly and sends none.
+    fn set_watched(&mut self, page: u64, watched: bool) -> Result<(), String>;
     fn focus(&mut self, page: u64, focused: bool) -> Result<(), String>;
     /// Press KEY on PAGE: down, its text, up.
     fn key(&mut self, page: u64, key: &BrowserKey) -> Result<(), String>;

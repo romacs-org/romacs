@@ -64,6 +64,13 @@ class PrivateTreeTests(unittest.TestCase):
             for path in (home, root / 'work', root / 'probe', Path(env['TMPDIR'])):
                 self.assertFalse(path.is_relative_to(runtime), path)
 
+    def test_the_trees_of_a_run_share_one_private_world_store(self):
+        with tempfile.TemporaryDirectory() as base:
+            stores = {parity_live.private_tree('romacs', Path(base), '/nonexistent')[2]['ROMACS_WORLD_STORE']
+                      for _ in range(2)}
+            store, = map(Path, stores)
+            self.assertEqual((store.stat().st_mode & 0o777, store.is_relative_to(base)), (0o700, True))
+
     def test_a_socket_path_too_long_is_refused_before_the_compositor(self):
         with tempfile.TemporaryDirectory() as base:
             # One byte over the limit when TMPDIR leaves room for it, more

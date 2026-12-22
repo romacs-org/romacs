@@ -11,6 +11,7 @@
 use super::{Fault, Kind, Leaf, Value, data};
 use crate::coordinates::{ByteOffset, text_count};
 use crate::properties::Key;
+use crate::prim::prims::agent_draft::Kept;
 use crate::prim::prims::directory::Answer;
 use crate::prim::prims::temp_file::Created;
 use crate::worker_jobs::{JobTickets, Pool, Stop};
@@ -652,10 +653,39 @@ impl super::job_wait::Parked for Created {
     }
 }
 
+impl super::job_wait::Parked for Kept {
+    const SITE: &'static str = "agent-draft";
+    const WAITING: &'static str = "Saving a draft";
+    fn commits(_: &[Value]) -> bool { true }
+    fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> {
+        &mut vm.agent_draft_jobs
+    }
+    fn finish(self, _: &mut Leaf<'_>, _: &[Value]) -> crate::prim::Next {
+        self.value().map(crate::prim::Step::Done)
+    }
+}
+
 impl Leaf<'_> {
     pub(crate) fn can_park_file_io(&self) -> bool {
         self.vm.may_park() && self.vm.turn_blocks_at().is_none()
             && !self.vm.isolate_has_parent() && crate::host::mode() == crate::host::Mode::Off
+    }
+
+    /// Whether NAME's file calls go to a worker while the turn parks.  A
+    /// turn refused that makes them in place, which counts as a block.
+    pub(crate) fn parks_file_io(&mut self, name: &'static str) -> bool {
+        let parks = self.can_park_file_io();
+        if !parks && self.vm.host_parks() {
+            let refused = self.vm.turn_blocks_at();
+            self.count_in_place(name, refused);
+        }
+        parks
+    }
+
+    /// The running turn makes NAME's file calls in place, for WHY, where it
+    /// could have parked: a block, as a wait's is (`romacs-turn-blocks`).
+    pub(crate) fn count_in_place(&mut self, name: &'static str, why: Option<&'static str>) {
+        self.vm.owner_turns.count_block(self.vm.turn_claims.running(), name, why);
     }
 
     /// Directory scans and temporary names use separate pools. Even a
@@ -670,6 +700,12 @@ impl Leaf<'_> {
                                 args: &[Value]) -> crate::prim::Next {
         static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
         self.file_job(POOL.get_or_init(|| Pool::new("temp-file", 1)).as_ref(), work, Created::failed, args)
+    }
+
+    /// One thread, so drafts are written in the order asked.
+    pub(crate) fn agent_draft_job(&mut self, work: impl FnOnce(Stop<'_>) -> Kept + Send + 'static) -> crate::prim::Next {
+        static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
+        self.file_job(POOL.get_or_init(|| Pool::new("agent-draft", 1)).as_ref(), work, Kept::failed, &[])
     }
 
     fn file_job<T: super::job_wait::Parked>(&mut self, pool: Option<&Pool>,

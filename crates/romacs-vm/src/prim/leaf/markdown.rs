@@ -4,6 +4,7 @@
 //! values. Positions here are the buffer's; the module's are byte offsets
 //! into the region's text.
 mod markdown_links;
+mod marks;
 
 use markdown_links::{SliceMap, clipped_ranges, for_each_prop_run, min_opt};
 use super::{Fault, Leaf};

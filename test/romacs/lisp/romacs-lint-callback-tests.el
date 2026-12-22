@@ -28,7 +28,7 @@
 (ert-deftest romacs-lint-callback-source ()
   (let* ((code "(defun pkg-pair (x y) (cons x y))\n(defun pkg-map (xs) (mapcar #'pkg-pair xs))")
          (item (car (romacs-lint-callback-tests--findings code)))
-         (file (romacs-lint-modules-source-findings (car (romacs-lint-modules-read code)))))
+         (file (romacs-lint-modules-source-findings (car (romacs-lint-read code)))))
     (should (equal "hint" (plist-get item :level)))
     (should (equal "pkg-pair" (plist-get item :symbol)))
     (should (= 2 (plist-get item :line)))
@@ -48,7 +48,7 @@
 (ert-deftest romacs-lint-callback-trusted-definitions ()
   (dolist (head '(defsubst cl-defsubst define-inline))
     (let* ((code (format "(%s pkg-two (x y) (cons x y))\n(mapcar #'pkg-two xs)" head))
-           (forms (car (romacs-lint-modules-read code)))
+           (forms (car (romacs-lint-read code)))
            (message (caddar (romacs-lint-modules-source-findings forms))))
       (should (string-match-p "pkg-two.*2 in source" message))
       (should-not (romacs-lint-modules-source-findings
@@ -124,7 +124,7 @@
                        "(define-obsolete-function-alias 'draft-step 'identity \"1\")"))
         (let ((code (concat alias " " call)))
           (should-not (romacs-lint-callback-tests--findings code))
-          (should-not (romacs-lint-modules-source-findings (car (romacs-lint-modules-read code)))))))))
+          (should-not (romacs-lint-modules-source-findings (car (romacs-lint-read code)))))))))
 
 (ert-deftest romacs-lint-callback-autoload-keeps-definition ()
   "An autoload cannot replace a definition, regardless of load order."

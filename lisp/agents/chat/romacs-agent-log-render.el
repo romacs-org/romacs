@@ -23,6 +23,7 @@
 (require 'romacs-agent-log-header)
 (require 'romacs-agent-state)
 (require 'romacs-agent-watch-state)
+(require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
@@ -260,9 +261,11 @@ from elsewhere, opening one of its own.  One drawn as it was
 sent (`romacs-agent-log--drawn-ahead') is not drawn again."
   (if-let* ((incomings (romacs-agent-log--incomings event)))
       (dolist (incoming incomings) (romacs-agent-log-rounds-incoming event incoming))
-    (if-let* ((ahead (assoc (plist-get event :queued) romacs-agent-log--drawn-ahead)))
-        (pcase-let ((`(,_ ,start . ,end) ahead))
-          (setq romacs-agent-log--drawn-ahead (delq ahead romacs-agent-log--drawn-ahead))
+    (if-let* ((drawn (romacs-agent-log-ahead-came event)))
+        (pcase-let ((`(,start . ,end) drawn))
+          ;; What goes on above it ends: the rest of it was said after.
+          (when-let* ((stream romacs-agent-log--stream) (at (romacs-agent-log-stream-at stream)) ((< at start)))
+            (romacs-agent-log--close-stream))
           (romacs-agent-log--writing
             (when-let* ((seq (plist-get event :seq))) (put-text-property start end 'romacs-agent-log-seq seq))
             (when-let* ((request (plist-get event :request))) (put-text-property start end 'romacs-agent-log-turn request)))

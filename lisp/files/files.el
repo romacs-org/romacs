@@ -1664,8 +1664,8 @@ PREV-DIRS as `file-truename' takes them."
 	    (setq dirfile (directory-file-name dir))
 	    ;; If these are equal, we have the (or a) root directory.
 	    (or (string= dir dirfile)
-		(and (file-name-case-insensitive-p dir)
-		     (string-equal-ignore-case dir dirfile))
+		(and (string-equal-ignore-case dir dirfile)
+		     (file-name-case-insensitive-p dir))
 		;; If this is the same dir we last got the truename for,
 		;; save time--don't recalculate.
 		(if (assoc dir (car prev-dirs))
@@ -2343,6 +2343,15 @@ this function prepends a \"|\" to the final result if necessary."
   "Regexp matching the user's homedir at the beginning of file name.
 The value includes abbreviation according to `directory-abbrev-alist'.")
 
+(defun files--abbreviation-case-matters-p (filename)
+  "Whether ignoring case can change how FILENAME is abbreviated.
+An entry of `directory-abbrev-alist' renames what the next one matches,
+so only the home directory is looked at, and any entry counts as yes."
+  (or directory-abbrev-alist
+      (find-file-name-handler filename 'expand-file-name)
+      (null abbreviated-home-dir)
+      (string-match-case-matters-p (list abbreviated-home-dir) filename)))
+
 (defun abbreviate-file-name (filename)
   "Return a version of FILENAME shortened using `directory-abbrev-alist'.
 This also substitutes \"~\" for the user's home directory (unless the
@@ -2358,7 +2367,9 @@ started Emacs, set `abbreviated-home-dir' to nil so it will be recalculated)."
     (if-let* ((handler (find-file-name-handler filename 'abbreviate-file-name)))
         (funcall handler 'abbreviate-file-name filename)
       ;; Avoid treating /home/foo as /home/Foo during `~' substitution.
-      (let ((case-fold-search (file-name-case-insensitive-p filename)))
+      ;; Asking the file system can wait for the disk.
+      (let ((case-fold-search (and (files--abbreviation-case-matters-p filename)
+                                   (file-name-case-insensitive-p filename))))
         ;; If any elt of directory-abbrev-alist matches this name,
         ;; abbreviate accordingly.
         (setq filename (directory-abbrev-apply filename))
@@ -3515,11 +3526,15 @@ Also applies to `magic-fallback-mode-alist'.")
 (defun set-auto-mode--matching-alist-modes (alist name case-insensitive)
   "Return matching mode entries in ALIST for file NAME, in order.
 If CASE-INSENSITIVE is non-nil, the file system of NAME is
-case-insensitive."
+case-insensitive.  It can be a function that says so, called without
+arguments at most once, when the answer can change the match."
   (let (modes)
     (while name
+      (when (and (functionp case-insensitive)
+                 (string-match-case-matters-p alist name))
+        (setq case-insensitive (and (save-match-data (funcall case-insensitive)) t)))
       (let ((newmode
-             (if case-insensitive
+             (if (and case-insensitive (not (functionp case-insensitive)))
                  (let ((case-fold-search t))
                    (assoc-default name alist 'string-match))
                (or
@@ -3562,8 +3577,11 @@ extra checks should be done."
   (if buffer-file-name
       (let ((name buffer-file-name)
             (remote-id (file-remote-p buffer-file-name))
-            (case-insensitive-p (file-name-case-insensitive-p
-                                 buffer-file-name))
+            ;; Expansion is observable by handlers, even when case is immaterial.
+            (case-insensitive-p
+             (if (find-file-name-handler buffer-file-name 'expand-file-name)
+                 (file-name-case-insensitive-p buffer-file-name)
+               (lambda () (file-name-case-insensitive-p buffer-file-name))))
             was-set)
         ;; Remove backup-suffixes from file name.
         (setq name (file-name-sans-versions name))
@@ -5949,17 +5967,29 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
 	  (file-name-as-directory (expand-file-name (or directory
 							default-directory))))
     (setq filename (expand-file-name filename))
-    (let ((fremote (file-remote-p filename))
-	  (dremote (file-remote-p directory))
-	  (fold-case (or (file-name-case-insensitive-p filename)
-			 ;; During bootstrap, it can happen that
-                         ;; `read-file-name-completion-ignore-case' is
-                         ;; not defined yet.
-                         ;; FIXME: `read-file-name-completion-ignore-case' is
-                         ;; a user-config which we shouldn't trust to reflect
-                         ;; the actual file system's semantics.
-			 (and (boundp 'read-file-name-completion-ignore-case)
-			      read-file-name-completion-ignore-case))))
+    (let* ((fremote (file-remote-p filename))
+	   (dremote (file-remote-p directory))
+	   (fold-case 'unknown)
+	   ;; Asking the file system can wait for the disk, so only a
+	   ;; comparison that turns on the answer asks, and once.
+	   (fold-case-p
+	    (lambda ()
+	      (when (eq fold-case 'unknown)
+		(setq fold-case
+		      ;; During bootstrap, it can happen that
+		      ;; `read-file-name-completion-ignore-case' is
+		      ;; not defined yet.
+		      ;; FIXME: `read-file-name-completion-ignore-case' is
+		      ;; a user-config which we shouldn't trust to reflect
+		      ;; the actual file system's semantics.
+		      (or (bound-and-true-p read-file-name-completion-ignore-case)
+			  (file-name-case-insensitive-p filename))))
+	      fold-case))
+	   (prefix-p
+	    (lambda (prefix name)
+	      (or (string-prefix-p prefix name)
+		  (and (string-prefix-p prefix name t)
+		       (funcall fold-case-p))))))
       (if ;; Conditions for separate trees
 	  (or
 	   ;; Test for different filesystems on DOS/Windows
@@ -5968,7 +5998,8 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
 	    (memq system-type '(ms-dos cygwin windows-nt))
 	    (or
 	     ;; Test for different drive letters
-	     (not (eq t (compare-strings filename 0 2 directory 0 2 fold-case)))
+	     (not (eq t (compare-strings filename 0 2 directory 0 2
+					   (funcall fold-case-p))))
 	     ;; Test for UNCs on different servers
 	     (not (string-equal-ignore-case
 		   (if (string-match "\\`//\\([^:/]+\\)/" filename)
@@ -5987,14 +6018,14 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
         (let ((ancestor ".")
 	      (filename-dir (file-name-as-directory filename)))
           (while (not
-		  (or (string-prefix-p directory filename-dir fold-case)
-		      (string-prefix-p directory filename fold-case)))
+		  (or (funcall prefix-p directory filename-dir)
+		      (funcall prefix-p directory filename)))
             (setq directory (file-name-directory (substring directory 0 -1))
 		  ancestor (if (equal ancestor ".")
 			       ".."
 			     (concat "../" ancestor))))
           ;; Now ancestor is empty, or .., or ../.., etc.
-          (if (string-prefix-p directory filename fold-case)
+          (if (funcall prefix-p directory filename)
 	      ;; We matched within FILENAME's directory part.
 	      ;; Add the rest of FILENAME onto ANCESTOR.
 	      (let ((rest (substring filename (length directory))))

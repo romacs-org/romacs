@@ -3,10 +3,10 @@
 //! in BUILD. On Linux it is a shared mapping of a memory file, so its image
 //! is copied from the file by the kernel (`write_save`, `write_live`). On
 //! Darwin, whose shared memory maps neither private nor sparse, it is
-//! private anonymous memory, and its image is copied out of it into a
-//! fresh shared memory object (`write_live`) or a file the caller opened
-//! (`write_save`). Never a file on disk: the copy holds private data. It
-//! is mapped once and kept for the session; each pass holds it empty, and
+//! private anonymous memory, and its image is copied out of it only into a
+//! fresh shared memory object (`write_live`): `write_save` refuses it, as
+//! a file could be a disk's and the copy holds private data. It is mapped
+//! once and kept for the session; each pass holds it empty, and
 //! gives it back by dropping the pages it touched (from the file, or by
 //! `MADV_FREE`, which may keep their bytes), on a thread of its own.
 //!
@@ -244,7 +244,7 @@ pub(crate) fn close_save() {
     // HOST(pure): starts a thread of this process, no outside resource (rule 5)
     let reset = std::thread::Builder::new().name("romacs-save-arena".into()).spawn(move || {
         // As the writer's: the session's threads first.
-        crate::host::lower_priority(crate::host::Priority::Idle);
+        crate::host::lower_thread_priority(crate::host::Priority::Idle);
         let emptied = drop_pages(base, HEADER_BYTES, used - base);
         *self::hold() = Hold::Free { emptied };
     });
@@ -314,12 +314,12 @@ fn settle(backing: &SaveBacking, mut fields: ImageFields) -> std::io::Result<Set
 /// image with FIELDS (its length is set here), as `write_image` writes a
 /// builder's: free blocks zeroed, holes where no page was touched. Nothing
 /// allocates in the arena meanwhile, its copy being done, so the file is
-/// copied without the allocator's lock: by the kernel from the memory file,
-/// or straight from private memory.
+/// copied without the allocator's lock, by the kernel from the memory file.
 ///
 /// # Errors
-/// No save arena is open, the image does not fit its reservation, or FILE
-/// cannot be written or sized.
+/// No save arena is open, it is private memory (which leaves only by
+/// `write_live`), the image does not fit its reservation, or FILE cannot be
+/// written or sized.
 ///
 /// # Safety
 /// FIELDS.root must be the address of a live allocation of the arena the
@@ -328,14 +328,11 @@ fn settle(backing: &SaveBacking, mut fields: ImageFields) -> std::io::Result<Set
 pub unsafe fn write_save(file: &std::fs::File, fields: ImageFields) -> std::io::Result<usize> {
     let backing = backing();
     let Some(backing) = backing.as_ref() else { return Err(std::io::Error::other("no save arena is open")) };
+    let SaveBacking::File(fd) = backing else {
+        return Err(std::io::Error::other("a private save arena is published only as memory"));
+    };
     let image = settle(backing, fields)?;
-    match backing {
-        SaveBacking::File(fd) => super::write::copy_extents(fd.as_fd(), file.as_fd(), image.len)?,
-        // UNSAFE(raw arena bytes, some never initialized, leave by the kernel)
-        // SAFETY: the pass's copy is done, so nothing writes the arena's
-        // DATA bytes, which stay mapped while it is held.
-        SaveBacking::Private => unsafe { super::write::write_raw(image.base, image.data, file.as_fd(), image.len) }?,
-    }
+    super::write::copy_extents(fd.as_fd(), file.as_fd(), image.len)?;
     Ok(image.len)
 }
 
@@ -362,8 +359,8 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
     match backing {
         SaveBacking::File(fd) => super::write::copy_extents(fd.as_fd(), out.as_fd(), image.len)?,
         // UNSAFE(raw arena bytes, some never initialized, leave by a raw copy)
-        // SAFETY: as `write_save`'s: the arena's DATA bytes are mapped and
-        // nothing writes them.
+        // SAFETY: the pass's copy is done, so nothing writes the arena's
+        // DATA bytes, which stay mapped while it is held.
         SaveBacking::Private => unsafe { super::write::copy_mapped(image.base, image.data, out.as_fd(), image.len) }?,
     }
     Ok(std::fs::File::from(out))
@@ -371,12 +368,16 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
 
 #[test]
 fn a_live_image_is_published_in_a_fresh_memory_file_of_its_length() {
+    let named = tempfile::tempfile().unwrap();
     open_save().unwrap();
     let mut fields: ImageFields = bytemuck::Zeroable::zeroed();
     fields.key = [5; 32];
     // UNSAFE(write_live's root is a promise to a reader)
     // SAFETY: no reader adopts this image: its root is never taken.
     let published = unsafe { write_live(fields) };
+    // UNSAFE(write_save's root is a promise to a reader)
+    // SAFETY: as above: no reader adopts this image.
+    let saved = unsafe { write_save(&named, fields) };
     let held = SAVE_ARENA.published().map(|arena| (arena.base, arena.reserve));
     close_save();
     let file = published.unwrap();
@@ -387,4 +388,13 @@ fn a_live_image_is_published_in_a_fresh_memory_file_of_its_length() {
     assert_eq!(super::restore::image_key(&file), Some([5; 32]));
     // No name anywhere: a memfd has no directory entry.
     assert!(stat.st_nlink <= 1);
+    // A file the caller opened takes a memory file's image, never a private arena's.
+    // HOST(rustix::file, pure): inspect what the caller's file was given
+    let named_len = rustix::fs::fstat(&named).unwrap().st_size;
+    if cfg!(target_os = "macos") {
+        assert!(saved.is_err() && named_len == 0, "{saved:?}, {named_len} bytes");
+    } else {
+        assert_eq!((saved.unwrap(), named_len), (len, stat.st_size));
+        assert_eq!(super::restore::image_key(&named), Some([5; 32]));
+    }
 }

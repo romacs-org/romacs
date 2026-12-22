@@ -307,6 +307,52 @@
           (let ((romacs-term--closing t) (kill-buffer-query-functions nil))
             (kill-buffer b-two)))))))
 
+(defmacro romacs-term-attention-tests--with-stub-host (&rest body)
+  "Run BODY with the native terminal calls stubbed: a terminal starts exited."
+  (declare (indent 0) (debug t))
+  `(cl-letf (((symbol-function 'romacs--term-create) (lambda (&rest _) 700))
+             ((symbol-function 'romacs--term-running-p) #'ignore)
+             ((symbol-function 'romacs--term-close) #'ignore))
+     ,@body))
+
+(ert-deftest romacs-term-attention-killed-terminal-runs-global-kill-hooks ()
+  "Killing a terminal runs the global kill hooks, and redraws the list once."
+  (romacs-term-attention-tests--with-stub-host
+    (let* ((buffer (romacs-term-create-buffer "*term-global-hooks*" "/bin/true" "/tmp/" 80 24))
+           (ran nil)
+           (redraws 0)
+           (note-kill (lambda () (push (cons 'kill (buffer-name)) ran)))
+           (note-query (lambda () (push (cons 'query (buffer-name)) ran) t))
+           (note-redraw (lambda (&rest _) (setq redraws (1+ redraws)))))
+      (unwind-protect
+          (progn
+            (add-hook 'kill-buffer-hook note-kill)
+            (add-hook 'kill-buffer-query-functions note-query)
+            (advice-add 'romacs-term-attention--redraw-if-open :before note-redraw)
+            (kill-buffer buffer)
+            (should-not (buffer-live-p buffer))
+            (should (equal (nreverse ran) '((query . "*term-global-hooks*") (kill . "*term-global-hooks*"))))
+            (should (= redraws 1)))
+        (remove-hook 'kill-buffer-hook note-kill)
+        (remove-hook 'kill-buffer-query-functions note-query)
+        (advice-remove 'romacs-term-attention--redraw-if-open note-redraw)))))
+
+(ert-deftest romacs-term-attention-list-drops-a-killed-terminal-that-never-attached ()
+  "A restored terminal without a session leaves the list when it is killed."
+  (romacs-term-attention-tests--with-stub-host
+    (let ((buffer (generate-new-buffer "*term-never-attached*")))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer (romacs-term--prepare "/tmp/"))
+            (romacs-term-attention-list)
+            (with-current-buffer romacs-term-attention-buffer-name
+              (should (cl-find buffer (romacs-list-shown-rows) :key (lambda (r) (plist-get r :id)))))
+            (kill-buffer buffer)
+            (with-current-buffer romacs-term-attention-buffer-name
+              (should-not (cl-find buffer (romacs-list-shown-rows) :key (lambda (r) (plist-get r :id))))))
+        (dolist (b (list buffer (get-buffer romacs-term-attention-buffer-name)))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
 (ert-deftest romacs-term-attention-change-hook-fires-on-notifications ()
   "`romacs-term-attention-change-functions' fires on OSC 9/99 and focus clear."
   (romacs-term-attention-tests--with-terms

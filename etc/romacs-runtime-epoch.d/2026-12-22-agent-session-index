@@ -1,0 +1,1 @@
+Agent session rows: one index in Rust answers romacs--agent-rows-window (which replaces romacs--agent-rows-candidates), -named and -place too, places are integers, and a row's last column says it owes its parent an end.
