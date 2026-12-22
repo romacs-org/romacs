@@ -36,15 +36,9 @@ WHAT names the field in error messages."
   "Serialize API v1 RESULT plist to a UTF-8 JSON string."
   (decode-coding-string (json-serialize result :false-object :false :null-object nil) 'utf-8))
 
-(defun romacs-agent-gnosis--schema (actions properties)
-  "Return closed object schema for ACTIONS enum and extra PROPERTIES."
-  (let ((props (apply #'romacs-mcp--object
-                      "instance" (romacs-mcp--object "type" "string")
-                      "action" (romacs-mcp--object "type" "string" "enum" (vconcat actions))
-                      (cl-loop for (name . type) in properties
-                               append (list name (romacs-mcp--object "type" type))))))
-    (romacs-mcp--object "type" "object" "properties" props
-                        "required" ["action"] "additionalProperties" :false)))
+(defun romacs-agent-gnosis--properties (actions properties)
+  "PROPERTIES of a tool after its action, one of ACTIONS."
+  (cons (cons "action" (romacs-mcp--object "type" "string" "enum" (vconcat actions))) properties))
 
 (defun romacs-agent-gnosis--check-action-args (tool action arguments action-args)
   "Validate ACTION for TOOL and reject keys in ARGUMENTS outside ACTION-ARGS."
@@ -61,10 +55,9 @@ WHAT names the field in error messages."
 (defun romacs-agent-gnosis--register (name description action-args properties handler)
   "Register consolidated Gnosis MCP tool NAME with ACTION-ARGS and HANDLER.
 ACTION-ARGS maps each action name to its list of allowed argument keys."
-  (romacs-mcp-register-tool
-   name description (romacs-agent-gnosis--schema (mapcar #'car action-args) properties)
+  (romacs-mcp-register-instance-tool
+   name description (romacs-agent-gnosis--properties (mapcar #'car action-args) properties) '("action")
    (lambda (arguments)
-     (romacs-mcp-check-instance arguments)
      (let ((action (romacs-agent-gnosis--req-string arguments "action")))
        (romacs-agent-gnosis--check-action-args name action arguments action-args)
        (let ((value (funcall handler action arguments)))
