@@ -585,17 +585,31 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
     let from = req_str(params, "from")?;
     let cfg = shared.config()?;
     let account = cfg.find_account_by_from(from)?;
-    let spool_path = Path::new(path_str);
-    let receipt = send_message(&account, spool_path)?;
-    handle_sent_copy(&cfg, &account, spool_path, shared)?;
-    let _ = std::fs::remove_file(spool_path);
-    Ok(json!({ "message_id": receipt.message_id.unwrap_or_default() }))
+    let spool = Path::new(path_str);
+    let raw = std::fs::read(spool)
+        .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
+    let receipt = send_message(&account, &raw)?;
+    let copied = keep_sent_copy(&cfg, &account, &raw, shared);
+    Ok(accepted(receipt.message_id, copied, spool))
 }
 
-fn handle_sent_copy(
+/// The reply once the server took the message: never an error, whose
+/// remedy is to send again.  Mail without its Sent copy stays at `spool`.
+fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &Path) -> Value {
+    let mut reply = json!({ "message_id": message_id.unwrap_or_default() });
+    match copied {
+        Ok(()) => {
+            let _ = std::fs::remove_file(spool);
+        }
+        Err(err) => reply["sent_copy_error"] = err.to_string().into(),
+    }
+    reply
+}
+
+fn keep_sent_copy(
     cfg: &MailConfig,
     account: &AccountConfig,
-    spool_path: &Path,
+    raw: &[u8],
     shared: &SharedState,
 ) -> Result<(), MailError> {
     if cfg.readonly {
@@ -608,15 +622,14 @@ fn handle_sent_copy(
     if cfg.root.is_empty() {
         return Ok(());
     }
-    let raw = std::fs::read(spool_path)?;
     let root = expand_tilde(&cfg.root);
     let (sent_dir, folder) = resolve_sent_folder(&root, &account.maildir, account.sent_folder());
-    let cur_path = write_sent_maildir_copy(&sent_dir, &raw)?;
-    shared.write(|reply| WriteCmd::IndexSentFile {
-        path: cur_path,
-        folder,
-        reply,
-    })
+    let path = write_sent_maildir_copy(&sent_dir, raw)?;
+    // The copy is kept: what the index misses now, a rescan finds.
+    if shared.write(|reply| WriteCmd::IndexSentFile { path, folder, reply }).is_err() {
+        shared.queue_index();
+    }
+    Ok(())
 }
 
 fn handle_search(params: &Value, shared: &SharedState) -> Result<Value, MailError> {

@@ -693,6 +693,32 @@ and `fake-toasts'."
             (should (romacs-mail-tests--wait
                      (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
 
+;; The server took the message: only its Sent copy failed.
+(ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()
+  (romacs-mail-tests--with-daemon
+      (lambda (method params id)
+        (if (equal method "send")
+            (romacs-agent-rpc-result
+             id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>"
+                                         "sent_copy_error" "Not a directory"))
+          (romacs-mail-tests--default-handler method params id)))
+    (let ((spool (romacs-mail-send--spool-path))
+          (inhibit-message t))
+      (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+      ;; As when this is the retry of an earlier failure.
+      (setq romacs-mail-send--last-failed (list :spool spool :from "me@example.org"))
+      (save-window-excursion
+        (romacs-mail-send--dispatch-spool spool "me@example.org" "draft")
+        (should (romacs-mail-tests--wait (lambda () (eq (cdar fake-toasts) 'warning))))
+        (should (string-prefix-p "Sent, but no copy" (caar fake-toasts)))
+        (should-not (cl-some (lambda (toast) (eq (cdr toast) 'error)) fake-toasts))
+        (should-not (cl-some (lambda (b) (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
+                             (buffer-list)))
+        (should-error (romacs-mail-resend) :type 'user-error)
+        (with-current-buffer (messages-buffer)
+          (should (save-excursion (goto-char (point-max)) (search-backward spool nil t))))
+        (should (file-readable-p spool))))))
+
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."
   (let ((search-calls nil))

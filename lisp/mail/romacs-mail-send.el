@@ -641,7 +641,7 @@ When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
   (romacs-mail--notify "Sending...")
   (romacs-mail-request
    "send" (romacs-agent-rpc-object "path" spool "from" from)
-   (lambda (_result err)
+   (lambda (result err)
      (if err
          (let* ((reason (or (gethash "message" err) "unknown error"))
                 (short (romacs-mail-send--format-error reason)))
@@ -658,7 +658,16 @@ When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
          (setq romacs-mail-send--last-failed nil))
        (when (and (stringp replied-id) (not (string-empty-p replied-id)))
          (romacs-mail-tag-message replied-id '("replied") nil))
-       (romacs-mail--notify "Sent" nil 'mail-sent 'success)))))
+       (romacs-mail-send--notify-sent spool (gethash "sent_copy_error" result))))))
+
+(defun romacs-mail-send--notify-sent (spool copy-error)
+  "Tell that the message at SPOOL was sent.
+COPY-ERROR says why it has no Sent copy; SPOOL then holds the only one."
+  (if (not copy-error)
+      (romacs-mail--notify "Sent" nil 'mail-sent 'success)
+    (romacs-mail--notify "Sent, but no copy saved · see *Messages*" 'warning)
+    (let ((inhibit-message t))
+      (message "Sent, but no copy saved: %s.  The message is in %s" copy-error spool))))
 
 (defun romacs-mail-send-it ()
   "Spool the prepared message buffer and ask the daemon to send it asynchronously.

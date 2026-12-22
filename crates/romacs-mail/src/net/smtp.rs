@@ -1,7 +1,5 @@
 use std::env;
-use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -50,36 +48,16 @@ pub struct SmtpClient<S: Read + Write = TlsStream> {
     caps: SmtpCapabilities,
 }
 
-/// Send an RFC 5322 message file using the given account.
+/// Send the RFC 5322 message `raw` using the given account.
 ///
 /// Checks `ROMACS_MAIL_ALLOW_RCPT` before reading credentials or connecting.
 ///
 /// # Errors
 ///
 /// Returns `Refused`, `Config`, `Auth`, `Network`, or `Smtp` errors.
-pub fn send_message(account: &AccountConfig, path: &Path) -> Result<SendReceipt, NetError> {
+pub fn send_message(account: &AccountConfig, raw: &[u8]) -> Result<SendReceipt, NetError> {
     let allow_env = env::var(ALLOW_RCPT_ENV).ok();
-    send_message_with_allowlist(account, path, allow_env.as_deref(), NetTimeouts::default())
-}
-
-/// Send an RFC 5322 message file with an explicit allowlist and timeout policy.
-///
-/// # Errors
-///
-/// Returns `Refused`, `Config`, `Auth`, `Network`, or `Smtp` errors.
-pub fn send_message_with_allowlist(
-    account: &AccountConfig,
-    path: &Path,
-    allow_rcpt: Option<&str>,
-    timeouts: NetTimeouts,
-) -> Result<SendReceipt, NetError> {
-    let raw = fs::read(path).map_err(|e| {
-        NetError::new(
-            ErrorKind::Config,
-            format!("cannot read message {}: {e}", path.display()),
-        )
-    })?;
-    send_raw_message(account, &raw, allow_rcpt, timeouts)
+    send_raw_message(account, raw, allow_env.as_deref(), NetTimeouts::default())
 }
 
 /// Send raw RFC 5322 message bytes, enforcing the recipient allowlist before any network I/O.

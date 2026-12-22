@@ -22,8 +22,7 @@ pub use imap_parse::{
 };
 pub use message::{ParsedEnvelope, extract_addresses, parse_envelope, prepare_smtp_data};
 pub use smtp::{
-    SendReceipt, SmtpCapabilities, SmtpClient, SmtpReply, send_message, send_message_with_allowlist,
-    send_raw_message,
+    SendReceipt, SmtpCapabilities, SmtpClient, SmtpReply, send_message, send_raw_message,
 };
 pub use tls::TlsStream;
 

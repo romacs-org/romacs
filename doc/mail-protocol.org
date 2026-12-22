@@ -268,7 +268,10 @@ copy: when the account's =sent= folder syncs =pull-push=, or the account
 does not sync, it writes the copy into that local folder tagged =sent= (not
 =inbox=, not =unread=) and sync pushes it; otherwise (Gmail saves its own)
 it syncs that folder at once to pull the server's copy.  It deletes =path=
-on success and keeps it on failure.  Errors: =kind= =refused= (recipient
+on success and keeps it on failure.  Once the server accepted the message
+the reply is never an error: when the sent copy cannot be written it adds
+="sent_copy_error":S= and =path= stays, as the only copy, not to be sent
+again.  Errors: =kind= =refused= (recipient
 allowlist, below), =auth=, =network=, =smtp=.
 
 ** sync ={account, dry_run}=
