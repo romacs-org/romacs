@@ -1535,7 +1535,8 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (add-hook 'after-save-hook 'flymake-after-save-hook nil t)
     (add-hook 'kill-buffer-hook 'flymake-kill-buffer-hook nil t)
     (add-hook 'post-command-hook 'flymake--update-current-eol-overlay nil t)
-    (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function t t)
+    ;; What is wrong at point matters more than the signature there.
+    (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function -50 t)
 
     ;; Maybe auto-resize margins
     (when (and (eq flymake-indicator-type 'margins) flymake-autoresize-margins)

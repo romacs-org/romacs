@@ -71,8 +71,19 @@
   (romacs-lint-live-tests--here
     (romacs-lint-live-tests--start "(cons 1)\n(car")
     (romacs-lint-live-tests--answer)
-    (should (equal '("cons: Got 1 argument, expected 2." "the form at line 2: the file ends inside it")
+    (should (equal '("Does not read: the file ends inside it." "cons: Got 1 argument, expected 2.")
                    (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
+
+(ert-deftest romacs-lint-live-problem-comes-before-signature ()
+  "With point on a marked call, its problem shows and not its arguments."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(cons 1)\n")
+    (romacs-lint-live-tests--answer)
+    (goto-char 3)
+    (let (said)
+      (run-hook-with-args-until-success
+       'eldoc-documentation-functions (lambda (text &rest _) (setq said text)))
+      (should (string-search "Got 1 argument" said)))))
 
 (ert-deftest romacs-lint-live-runs-nothing ()
   (romacs-lint-live-tests--here

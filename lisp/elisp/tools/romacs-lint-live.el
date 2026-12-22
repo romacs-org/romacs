@@ -63,7 +63,10 @@ LOADED says that the session has loaded the file, and so what it uses."
 (defun romacs-lint-live--message (finding)
   "What to say of FINDING where the reader sees no more of it than this."
   (pcase (plist-get finding :rule)
-    ("read" (plist-get finding :message))
+    ("read" (concat "Does not read: "
+                    (string-remove-prefix (format "the form at line %d: " (plist-get finding :line))
+                                          (plist-get finding :message))
+                    "."))
     ("undefined" (format "%s: Not defined." (plist-get finding :symbol)))
     (_ (format "%s: %s" (plist-get finding :symbol) (plist-get finding :message)))))
 
@@ -96,6 +99,14 @@ It gives nil for one that the change from OLD to NEW touches or meets."
 
 ;;;; Checking
 
+(defun romacs-lint-live--head-end (beg)
+  "Where the head of the form at BEG ends: a lone paren is easily missed."
+  (save-excursion
+    (goto-char beg)
+    (skip-chars-forward "(")
+    (skip-syntax-forward "w_")
+    (max (point) (1+ beg))))
+
 (defun romacs-lint-live--text ()
   "The whole text of this buffer."
   (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max))))
@@ -110,7 +121,10 @@ It gives nil for one that the change from OLD to NEW touches or meets."
                               (funcall move beg (plist-get finding :end)))
              when range
              collect (flymake-make-diagnostic
-                      (current-buffer) (car range) (cadr range)
+                      (current-buffer) (car range)
+                      (if (equal (plist-get finding :rule) "read")
+                          (romacs-lint-live--head-end (car range))
+                        (cadr range))
                       (if (equal (plist-get finding :level) "error") :error :warning)
                       (romacs-lint-live--message finding)))))
 
