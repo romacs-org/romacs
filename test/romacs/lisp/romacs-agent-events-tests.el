@@ -401,7 +401,7 @@ last one's message `m-sent' its caller's, the caller bound."
   (romacs-agent-events-tests--with-tail
    (lambda (id)
      (let ((counts 0))
-       (cl-letf (((symbol-function 'romacs--journal-turn-count) (lambda (_) (cl-incf counts) 60)))
+       (cl-letf (((symbol-function 'romacs--journal-turn-count) (lambda (&rest _) (cl-incf counts) 60)))
          (should (equal (romacs-agent-tools--resolve id) id))
          (should (equal (gethash "taskId" (romacs-agent-tools--ack (romacs-agent-tools--known id))) id)))
        (should (= counts 0))))))
@@ -410,12 +410,12 @@ last one's message `m-sent' its caller's, the caller bound."
   (romacs-agent-events-tests--with-tail
    (lambda (id)
      (let ((unknown '(:null (("m-sent" :null)))))
-       (cl-letf (((symbol-function 'romacs--journal-turn-count) (lambda (_) (error "Input/output error"))))
+       (cl-letf (((symbol-function 'romacs--journal-turn-count) (lambda (&rest _) (error "Input/output error"))))
          (should (equal (romacs-agent-events-tests--told id) unknown)))
        ;; A turn that cannot wait for it.
        (cl-letf (((symbol-function 'romacs--journal-turn-count) #'ignore))
          (should (equal (romacs-agent-events-tests--told id) unknown)))
-       (cl-letf (((symbol-function 'romacs--journal-turn-count) (lambda (_) (signal 'quit nil))))
+       (cl-letf (((symbol-function 'romacs--journal-turn-count) (lambda (&rest _) (signal 'quit nil))))
          (should (eq (condition-case nil (romacs-agent-events-tests--told id) (quit 'quit)) 'quit)))
        (should (equal (romacs-agent-events-tests--told id) '(60 (("m-sent" 60)))))))))
 
@@ -430,11 +430,34 @@ last one's message `m-sent' its caller's, the caller bound."
        (lambda (id)
          (let ((meanwhile (car case)))
            (cl-letf (((symbol-function 'romacs--journal-turn-count)
-                      (lambda (journal)
-                        (prog1 (funcall count journal)
+                      (lambda (&rest args)
+                        (prog1 (apply count args)
                           (when meanwhile
                             (funcall (prog1 meanwhile (setq meanwhile nil)) (romacs-agent-get id)))))))
              (should (equal (romacs-agent-events-tests--told id) (list (cdr case) '(("m-sent" 60))))))))))))
+
+(ert-deftest romacs-agent-events-a-count-adds-no-turn-folded-later-twice ()
+  ;; The host keeps a turn's end before it sends it: in the journal as the
+  ;; count begins, it is folded while that waits, or only after it.
+  (dolist (when '(during after))
+    (romacs-agent-events-tests--with-tail
+     (lambda (id)
+       (let* ((session (romacs-agent-get id)) (count (symbol-function 'romacs--journal-turn-count))
+              (lines (romacs-agent-events-tests--sent-turn 61 122 nil))
+              (fold (lambda ()
+                      (dolist (line (split-string lines "\n" t))
+                        (romacs-agent--record session (romacs-agent--parse-line line))))))
+         (should (= (romacs-agent-seq session) 121))
+         (write-region lines nil (expand-file-name "journal.jsonl" (romacs-agent-dir session)) t 'silent)
+         (cl-letf (((symbol-function 'romacs--journal-turn-count)
+                    (lambda (&rest args)
+                      (prog1 (apply count args)
+                        (when (eq when 'during) (funcall fold))))))
+           (should (equal (list when (car (romacs-agent-events-tests--told id)))
+                          (list when (if (eq when 'during) 61 60)))))
+         ;; Once more too: a record had already ends no turn.
+         (dotimes (_ 2) (funcall fold))
+         (should (equal (list when (car (romacs-agent-events-tests--told id))) (list when 61))))))))
 
 (ert-deftest romacs-agent-events-pager-reads-one-snapshot ()
   ;; A pager reads its pages from one snapshot: a record added meanwhile

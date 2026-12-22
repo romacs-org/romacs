@@ -169,16 +169,15 @@ impl Leaf<'_> {
         self.vm.agent_logs.open.remove(&handle);
     }
 
-    /// The turns the `journal.jsonl` at PATH saw end by now, counted on a
-    /// worker while the turn waits; nil where it cannot wait.
-    pub(crate) fn agent_journal_turns(&mut self, path: Value) -> Next {
+    /// The turns the `journal.jsonl` at PATH saw end up to seq UPTO, counted
+    /// on a worker while the turn waits; nil where it cannot wait.
+    pub(crate) fn agent_journal_turns(&mut self, path: Value, upto: i64) -> Next {
         gated()?;
         let path = self.file_name_path(path)?;
         if self.agent_wait_would_block() { return Ok(Step::Done(Value::NIL)); }
-        // HOST(std::fs, metadata, pure): what is appended while it is counted is not counted
-        let size = std::fs::metadata(&path).map_err(|error| journal_failed(&error))?.len();
+        let upto = u64::try_from(upto).unwrap_or(0);
         let ticket = journal_counts()?.start(
-            move |stop| Scanned::Turns(crate::agent_log::journal::count_turns(&path, size, stop)), || Scanned::Failed);
+            move |stop| Scanned::Turns(crate::agent_log::journal::count_turns(&path, upto, stop)), || Scanned::Failed);
         self.job_park(ticket.map_err(|error| journal_failed(&error))?, &[])
     }
 
@@ -549,7 +548,7 @@ fn a_journal_s_turns_are_counted_while_other_turns_run() {
     let path = dir.path().join("journal.jsonl");
     std::fs::write(&path, "{\"out\":{\"type\":\"result\"},\"seq\":1}\n".repeat(200_000)).unwrap();
     let mut vm = tests::vm();
-    let count = |name: &str| format!("(setq {name} (condition-case nil (romacs--journal-turn-count {path:?}) (quit 'quit)))");
+    let count = |name: &str| format!("(setq {name} (condition-case nil (romacs--journal-turn-count {path:?} 1) (quit 'quit)))");
     let quit = vm.run_turn(TurnId(1), &count("first")).unwrap();
     let step = vm.run_turn(TurnId(2), &count("second")).unwrap();
     assert!(matches!((&quit, &step), (Step::Waiting(_), Step::Waiting(_))), "both turns parked");
@@ -557,8 +556,9 @@ fn a_journal_s_turns_are_counted_while_other_turns_run() {
     assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
     tests::resumed(&mut vm, TurnId(2), step);
     assert_eq!(tests::text(&mut vm, "(list first second)"), "(quit 200000)");
-    let missing = format!("(condition-case nil (romacs--journal-turn-count {:?}) (error 'failed))", dir.path().join("none"));
-    vm.run_turn(TurnId(3), &format!("(setq third {missing})")).unwrap();
+    let missing = format!("(condition-case nil (romacs--journal-turn-count {:?} 1) (error 'failed))", dir.path().join("none"));
+    let step = vm.run_turn(TurnId(3), &format!("(setq third {missing})")).unwrap();
+    tests::resumed(&mut vm, TurnId(3), step);
     assert_eq!(tests::text(&mut vm, "third"), "failed");
 }
 

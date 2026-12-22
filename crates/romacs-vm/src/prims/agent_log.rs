@@ -38,13 +38,13 @@ fn agent_log_close(cx, handle: Integer) -> Value {
     Value::NIL
 }}
 
-// (romacs--journal-turn-count PATH): count completed turns in `journal.jsonl'
-// at PATH, as long as it is now, by scanning wire turn-end markers. The scan
+// (romacs--journal-turn-count PATH UPTO): count the turns `journal.jsonl' at
+// PATH saw end up to seq UPTO, by scanning wire turn-end markers. The scan
 // runs on a worker while the caller's turn waits parked; C-g gives it up. A
 // turn that cannot park gets nil.
 defsubr! { name = "romacs--journal-turn-count", gnu = "romacs:agent-log", effect = Global,
-fn agent_journal_turns(cx, path: Value) -> Next {
-    cx.agent_journal_turns(path)
+fn agent_journal_turns(cx, path: Value, upto: Integer) -> Next {
+    cx.agent_journal_turns(path, upto.0)
 }}
 
 // (romacs--journal-inputs PATH IDS): find queued or joined input IDs in

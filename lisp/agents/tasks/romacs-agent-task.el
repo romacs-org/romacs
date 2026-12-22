@@ -139,18 +139,18 @@ sees, asked of its owner (`romacs-agent-tools--ask-owner').  A
       (or (and matches (romacs-agent-tools--ask-owner (car matches)) (car matches))
           (user-error "No task %s. Call romacs_task_list for task ids." id)))))
 
-(declare-function romacs--journal-turn-count "crates/romacs-vm/src/prims/agent_log.rs" (path))
+(declare-function romacs--journal-turn-count "crates/romacs-vm/src/prims/agent_log.rs" (path upto))
 
-(defun romacs-agent-tools--turns-kept (session)
-  "The turns SESSION's records on disk saw end, or nil when they cannot be
-told now: the turn ends in its journal, and an old chat's in SQLite
-before its journal's (`romacs-agent-events-seam'), or, its journal a copy
-of some of them, whichever are more.  The journal is counted last, and
-the caller's turn waits for it."
+(defun romacs-agent-tools--turns-kept (session upto)
+  "The turns SESSION's records on disk saw end up to seq UPTO, or nil when
+they cannot be told now: the turn ends in its journal, and an old chat's
+in SQLite before its journal's (`romacs-agent-events-seam'), or, its
+journal a copy of some of them, whichever are more.  The journal is
+counted last, and the caller's turn waits for it."
   (let* ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
          (seam (romacs-agent-events-seam session))
          (in-sqlite (if seam (romacs-agent-events-turns session (and (eql (cdr seam) 0) (car seam))) 0))
-         (in-journal (and in-sqlite (if (file-exists-p journal) (romacs--journal-turn-count journal) 0))))
+         (in-journal (and in-sqlite (if (file-exists-p journal) (romacs--journal-turn-count journal upto) 0))))
     (when in-journal
       (if (eql (cdr seam) 0) (+ in-journal in-sqlite) (max in-journal in-sqlite)))))
 
@@ -162,12 +162,15 @@ unknown, and is made again when next asked."
   (when-let* ((session (romacs-agent-get id))
               (told (gethash session romacs-agent--turns-partial))
               (before (romacs-agent-turns session))
-              (count (condition-case err (romacs-agent-tools--turns-kept session)
+              (count (condition-case err
+                         ;; What it folds later it counts as it folds it, in
+                         ;; the journal by now or not.
+                         (romacs-agent-tools--turns-kept session (romacs-agent-seq session))
                        (error (message "romacs-agent: cannot count the turns of %s: %s" id (error-message-string err))
                               nil)))
               ;; Another count may have ended meanwhile.
               (told-since (gethash session romacs-agent--turns-partial)))
-    ;; Those that ended meanwhile are not in COUNT; those a host told are.
+    ;; Those folded meanwhile are not in COUNT; those a host told are.
     (cl-incf count (- (romacs-agent-turns session) before (- told-since told)))
     (when (> count (romacs-agent-turns session))
       (romacs-agent--turns-counted session count))
