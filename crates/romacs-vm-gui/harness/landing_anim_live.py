@@ -11,12 +11,14 @@ and "quick" reach the scene within seconds, while the landing opens; C-x b
 *Romacs* RET goes back to it.
 
 open: shots through the landing's first seconds (open-*.png) move: one
-differs from the first.  On a real GPU (ROMACS_HARNESS_WLR_ENV) the mark is a page
+differs from the first, and once its 13 s run ends the landing settles on
+its still frame.  On a real GPU (ROMACS_HARNESS_WLR_ENV) the mark is a page
 scene: braille dots rain into a lit, turning R, so once it moves the open
 never stands still for more than a stall a loaded host's frame clock may
 take (no shot equals every shot after it within STALL seconds, judged over
 two seconds at least of shots that have STALL seconds after them), and the
-last shows the mark as a solid.
+last shows the mark as a solid.  Pressing `r' (`romacs-landing-restart')
+starts the motion over for each moving check that follows.
 
 split: C-x 2 shows the landing in two windows, both of which must turn,
 and keep turning after C-x o and after moving the cursor; C-x 1 again.
@@ -142,12 +144,14 @@ def main():
             env, proc = session.env, session.process
             # *scratch* is a programming buffer, numbered by default: rows
             # are compared without their line-number column.
-            rows = lambda: [re.sub(r'^\s*\d+ ', '', r) for r in scenes.rows(stderr_path.read_text(errors='replace'))]
+            rows = lambda since=0: [re.sub(r'^\s*\d+ ', '', r) for r in scenes.rows(stderr_path.read_text(errors='replace')[since:])]
             scenes.wait(lambda: any('SPC pause' in r for r in rows()), a.timeout * 3, 'the landing', proc)
 
             def keys(*parts):
                 subprocess.run(['wtype', *parts], env=env, check=True, timeout=20, stdin=subprocess.DEVNULL)
                 time.sleep(0.3)
+
+            restart = lambda: keys('r')  # noqa: E731
 
             def shot(name):
                 path = a.output / f'{name}.png'
@@ -265,6 +269,12 @@ def main():
                 solid = red(opening[-1][1], whole)
                 check('on a GPU the mark is a lit solid', solid > 0.04, solid)
 
+            settled = resting('settled', whole)
+            check('the landing settles on its still frame', settled < 600, settled)
+            if wlr:
+                posed = red(last['settled'], whole)
+                check('on a GPU the settled landing is the lit mark', posed > 0.04, posed)
+            restart()
             check('the landing turns', turning('landing', whole) > 1000)
             keys(' ')
             held = resting('paused', whole)
@@ -348,6 +358,7 @@ def main():
             for name, tag, away, back in (('M-> M-<', 'end', lambda: alt('>'), lambda: alt('<')),
                                           ('C-v M-v', 'page', lambda: ctrl('v'), lambda: alt('v')),
                                           ('M-> C-l M-<', 'recenter', lambda: (alt('>'), ctrl('l')), lambda: alt('<'))):
+                restart()
                 before, there, after, moved, returned = trip(name, away, back)
                 # On a GPU the scene's placement follows the scroll.
                 check(f'{name}: the window scrolled the landing', moved and (not wlr or any(
@@ -378,6 +389,7 @@ def main():
             # selected and wherever its cursor goes.  A half window's logo is
             # a quarter the size; a still one changes 0, a cursor blink ~175.
             top, bottom = f'{WIDTH}x{HEIGHT // 2 - 60}+0+0', f'{WIDTH}x{HEIGHT // 2 - 60}+0+{HEIGHT // 2}'
+            restart()
             keys('-M', 'ctrl', 'x', '-m', 'ctrl')
             keys('2')
             time.sleep(1.0)
@@ -408,14 +420,17 @@ def main():
             check('split: M-< brings it back, the other never moved', returned and back == pair and len(lower) == 1, back)
             keys('-M', 'ctrl', 'x', '-m', 'ctrl')
             keys('o')
+            restart()
             turned = turning('other', top, bottom, threshold=400)
             check('both landing windows turn after C-x o', min(turned) > 400, turned)
             keys('-M', 'ctrl', 'n', '-m', 'ctrl')
             keys('-M', 'ctrl', 'n', '-m', 'ctrl')
+            restart()
             turned = turning('moved', top, bottom, threshold=400)
             check('both landing windows turn after moving the cursor', min(turned) > 400, turned)
             keys('-M', 'ctrl', 'x', '-m', 'ctrl')
             keys('1')
+            restart()
             time.sleep(1.0)
             check('the landing turns again in one window', turning('one', whole) > 1000)
 
@@ -524,9 +539,10 @@ def main():
             keys('b')
             keys('*scratch*')
             keys('-k', 'Return')
+            since = mark()
             keys('hello')
-            scenes.wait(lambda: any(r.startswith('hello') for r in rows()), a.timeout, 'hello in the scene', proc)
-            check('the scene shows hello in *scratch*', any(r.startswith('hello') for r in rows()), rows()[:4])
+            scenes.wait(lambda: any(r.startswith('hello') for r in rows(since)), a.timeout, 'hello in the scene', proc)
+            check('the scene shows hello in *scratch*', any(r.startswith('hello') for r in rows(since)), rows(since)[:4])
             time.sleep(1.0)
             away = shot('away')
             # *scratch*'s first rows: its message and "hello", not a block of
@@ -541,6 +557,7 @@ def main():
             keys('b')
             keys('*Romacs*')
             keys('-k', 'Return')
+            restart()
             keys('-M', 'ctrl', 'x', '-m', 'ctrl')
             keys('3')
             keys('-M', 'ctrl', 'x', '-m', 'ctrl')
@@ -549,9 +566,10 @@ def main():
             keys('b')
             keys('*scratch*')
             keys('-k', 'Return')
+            since = mark()
             keys('abc')
-            scenes.wait(lambda: any('helloabc' in r for r in rows()), a.timeout, 'abc in the scene', proc)
-            check('the scene shows the typed text beside the landing', any('helloabc' in r for r in rows()), rows()[:6])
+            scenes.wait(lambda: any('helloabc' in r for r in rows(since)), a.timeout, 'abc in the scene', proc)
+            check('the scene shows the typed text beside the landing', any('helloabc' in r for r in rows(since)), rows(since)[:6])
             time.sleep(1.0)
             left = f'{WIDTH // 2 - 20}x{HEIGHT - 80}+0+0'
             check('the landing beside *scratch* turns', turning('beside', left) > 1000)
@@ -560,12 +578,17 @@ def main():
             check('*scratch* beside the landing is drawn', drawn > 0.01, drawn)
 
             # resize
+            keys('-M', 'ctrl', 'x', '-m', 'ctrl')
+            keys('o')
+            restart()
+            keys('-M', 'ctrl', 'x', '-m', 'ctrl')
+            keys('o')
             small = (1200, 760)
             subprocess.run([tool('wlr-randr'), '--output', 'HEADLESS-1', '--custom-mode', f'{small[0]}x{small[1]}'],
                            env=env, check=True)
             time.sleep(1.5)
             left = f'{small[0] // 2 - 20}x{small[1] - 80}+0+0'
-            check('the landing turns after a resize', turning('resized', left) > 1000)
+            check('the landing turns after a resize', turning('resized', left, threshold=400) > 400)
     except Exception as e:  # noqa: BLE001
         report['error'] = repr(e)
     log = stderr_path.read_text(errors='replace') if stderr_path.exists() else None
