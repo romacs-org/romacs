@@ -235,6 +235,22 @@
         (romacs-problems-hide)
         (should (= 0 (count)))))))
 
+(ert-deftest romacs-problems-a-report-within-another ()
+  "Finding a remote file's buffer can wait, and another report arrive."
+  (romacs-problems-tests--with "one two"
+    (let ((visiting (symbol-function 'find-buffer-visiting)) (inner t))
+      (cl-letf (((symbol-function 'find-buffer-visiting)
+                 (lambda (&rest arguments)
+                   (when inner
+                     (setq inner nil)
+                     (romacs-problems-publish 'lint (romacs-problems-tests--here '(5 8 "b"))))
+                   (apply visiting arguments))))
+        (romacs-problems-publish 'lint (cons (romacs-problems-tests--problem "/none/a.c" 1 2 "c")
+                                             (romacs-problems-tests--here '(1 4 "a"))))))
+    (should (equal '((1 4 "a")) (romacs-problems-tests--shown)))
+    (romacs-problems-publish 'lint nil)
+    (should-not (romacs-problems))))
+
 (ert-deftest romacs-problems-clone-has-its-own ()
   (romacs-problems-tests--with "one two"
     (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a")))

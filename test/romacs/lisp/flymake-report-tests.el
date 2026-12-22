@@ -80,6 +80,15 @@
         (should (equal marks (overlays-in 1 14)))
         (should (equal '(2 2) (mapcar #'flymake-diagnostic-data (flymake-diagnostics))))))))
 
+(ert-deftest flymake-report-in-an-emptied-buffer ()
+  "All of nothing is an empty region, and what was found there goes."
+  (flymake-report-tests--with "one"
+    (flymake-report-tests--say '((1 4 :error "a")))
+    (erase-buffer)
+    (flymake-start)
+    (flymake-report-tests--again nil :region '(1 . 1))
+    (should-not (romacs-problems-found 'flymake-report-tests--backend))))
+
 (ert-deftest flymake-report-of-a-removed-backend-goes ()
   (flymake-report-tests--with "one two three"
     (flymake-report-tests--say '((1 4 :error "a")))
