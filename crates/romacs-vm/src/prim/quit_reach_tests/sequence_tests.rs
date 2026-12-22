@@ -527,3 +527,12 @@ fn skip_quits_while_parsing_the_set_before_any_motion() {
     reaches("skip-chars-forward", r#"(setq chars (apply #'concat (make-list 20000 "[:")))"#,
             "(list chars)", "(= (point) (point-max))");
 }
+
+#[test]
+fn markup_quits_between_nodes() {
+    let markup = r#"(insert "<r>" (apply #'concat (make-list 3000 "<p>a</p>")) "</r>")"#;
+    for name in ["libxml-parse-html-region", "libxml-parse-xml-region"] {
+        reaches(name, markup, "(list 1 (point-max))", "(= (point) (point-max))");
+    }
+    reaches("romacs--xml-read-element", markup, "(list 1 (point-max))", "(= (point) (point-max))");
+}

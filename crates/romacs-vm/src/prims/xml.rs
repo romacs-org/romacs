@@ -1,6 +1,7 @@
 //! Region bounds and Lisp trees for GNU xml.c and xml.el (VM2-LIBXML1).
 //! The readers in `romacs_core::markup` take plain text.
 use super::{Fault, Kind, Leaf, Value};
+use crate::quit::Steps;
 use romacs_core::markup::{self, Node, Read};
 
 defsubr! { name = "libxml-available-p", gnu = "xml.c:321", effect = Pure,
@@ -31,8 +32,11 @@ fn region_text(cx: &mut Leaf<'_>, start: Value, end: Value, base_url: Value) -> 
 defsubr! { name = "libxml-parse-html-region", gnu = "xml.c:285", effect = Reads,
 fn libxml_parse_html_region(cx; optional start: Value, end: Value, base_url: Value, discard_comments: Value) {
     let text = region_text(cx, start, end, base_url)?;
-    let nodes = markup::parse_html(&String::from_utf8_lossy(&text));
-    Ok(document(cx, &nodes, discard_comments))
+    let text = String::from_utf8_lossy(&text);
+    cx.quittable(|cx| {
+        let nodes = cx.unless_stopped(|stop| markup::parse_html(&text, &mut || stop.due()).ok())?;
+        document(cx, &nodes, discard_comments)
+    })
 }}
 
 // Fparse_region without HTMLP: nil when the region is not well-formed.
@@ -42,28 +46,34 @@ fn libxml_parse_html_region(cx; optional start: Value, end: Value, base_url: Val
 defsubr! { name = "libxml-parse-xml-region", gnu = "xml.c:297", effect = Reads,
 fn libxml_parse_xml_region(cx; optional start: Value, end: Value, base_url: Value, discard_comments: Value) {
     let text = region_text(cx, start, end, base_url)?;
-    let Some(nodes) = std::str::from_utf8(&text).ok().and_then(markup::parse_xml) else { return Ok(Value::NIL) };
-    Ok(document(cx, &nodes, discard_comments))
+    let Ok(text) = std::str::from_utf8(&text) else { return Ok(Value::NIL) };
+    cx.quittable(|cx| match cx.unless_stopped(|stop| markup::parse_xml(text, &mut || stop.due()).ok())? {
+        Some(nodes) => document(cx, &nodes, discard_comments),
+        None => Ok(Value::NIL),
+    })
 }}
 
-fn document(cx: &mut Leaf<'_>, nodes: &[Node], discard_comments: Value) -> Value {
-    let root = |cx: &mut Leaf<'_>| nodes.iter().find(|n| matches!(n, Node::Element { .. })).map_or(Value::NIL, |n| dom(cx, n));
-    let Some((last, earlier)) = nodes.split_last() else { return Value::NIL };
+fn document(cx: &mut Leaf<'_>, nodes: &[Node], discard_comments: Value) -> std::result::Result<Value, Fault> {
+    let steps = &mut Steps::default();
+    let Some((last, earlier)) = nodes.split_last() else { return Ok(Value::NIL) };
     if discard_comments != Value::NIL || earlier.iter().all(|n| matches!(n, Node::Other)) {
-        return root(cx);
+        let root = nodes.iter().find(|n| matches!(n, Node::Element { .. }));
+        return root.map_or(Ok(Value::NIL), |n| dom(cx, n, steps));
     }
     let mut items = vec![cx.intern("top"), Value::NIL];
-    items.extend(earlier.iter().filter(|n| !matches!(n, Node::Other)).map(|n| dom(cx, n)));
-    items.push(dom(cx, last));
-    cx.list(&items)
+    for node in earlier.iter().filter(|n| !matches!(n, Node::Other)).chain([last]) {
+        items.push(dom(cx, node, steps)?);
+    }
+    Ok(cx.list(&items))
 }
 
 /// An element as xml.el and `make_dom` build it,
 /// (NAME ATTRS . CHILDREN), names interned, text a string; a comment and
-/// what else `make_dom` knows.
-fn dom(cx: &mut Leaf<'_>, node: &Node) -> Value {
+/// what else `make_dom` knows. A C-g quits between two nodes.
+fn dom(cx: &mut Leaf<'_>, node: &Node, steps: &mut Steps) -> std::result::Result<Value, Fault> {
+    if steps.tick() { cx.native_poll()?; }
     let string = |cx: &mut Leaf<'_>, s: &str| cx.make_string(s.as_bytes().to_vec(), !s.is_ascii());
-    match node {
+    Ok(match node {
         Node::Text(text) | Node::Cdata(text) => string(cx, text),
         Node::Comment(text) => {
             let items = [cx.intern("comment"), Value::NIL, string(cx, text)];
@@ -76,10 +86,10 @@ fn dom(cx: &mut Leaf<'_>, node: &Node) -> Value {
                 cx.cons(k, v)
             }).collect();
             let mut items = vec![cx.intern(name), cx.list(&attrs)];
-            items.extend(children.iter().map(|c| dom(cx, c)));
+            for child in children { items.push(dom(cx, child, steps)?); }
             cx.list(&items)
         }
-    }
+    })
 }
 
 /// The first 4 KiB of a region read first, then four times as much while
@@ -98,6 +108,10 @@ fn romacs_xml_read_element(cx, start: Value, end: Value) {
     let (Some(from), Some(to)) = (start.integer_value(), end.integer_value()) else {
         return Err(Fault::Wrong("integerp", if start.integer_value().is_none() { start } else { end }));
     };
+    cx.quittable(|cx| read_element(cx, start, from, to))
+}}
+
+fn read_element(cx: &mut Leaf<'_>, start: Value, from: i64, to: i64) -> std::result::Result<Value, Fault> {
     let mut window = XML_READ_WINDOW;
     let mut limit = to.min(from.saturating_add(window));
     loop {
@@ -107,10 +121,10 @@ fn romacs_xml_read_element(cx, start: Value, end: Value) {
         if !span.multibyte && !text.is_ascii() {
             return Ok(Value::NIL);
         }
-        match markup::read_first_element(text) {
+        match cx.unless_stopped(|stop| markup::read_first_element(text, &mut || stop.due()).ok())? {
             Read::Element(node, after) => {
                 let position = from + crate::coordinates::text_count(text[..after].chars().count());
-                let element = dom(cx, &node);
+                let element = dom(cx, &node, &mut Steps::default())?;
                 let position = Value::integer(position).map_err(Fault::Error)?;
                 return Ok(cx.cons(element, position));
             }
@@ -122,7 +136,7 @@ fn romacs_xml_read_element(cx, start: Value, end: Value) {
             Read::Incomplete => return Ok(cx.intern("incomplete")),
         }
     }
-}}
+}
 
 #[cfg(test)]
 mod tests {
