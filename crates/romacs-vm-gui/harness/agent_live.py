@@ -3498,6 +3498,14 @@ def tree_state(*roots):
     return {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for root in roots for p in sorted(root.rglob('*'))}
 
 
+def wait_for_index(a):
+    """Nested client calls cannot park while the first import or a restart
+    loads the store. Older servers read it synchronously."""
+    busy = ("(and (fboundp 'romacs--agent-rows-outline) "
+            "(eq t (romacs--agent-rows-outline (romacs-agent--state-root))))")
+    until(lambda: a.eval(busy) == 'nil', 15, 'agent store index')
+
+
 def history(args, base):
     """The harnesses' own sessions, as T3 Code imports them: a Claude Code
     transcript and a Codex rollout in private configuration directories are
@@ -3530,16 +3538,9 @@ def history(args, base):
             views[ident] = text(f'(with-current-buffer (save-window-excursion (romacs-agent-history-open {item(ident)})) '
                                 '(format "%s|%s|%s" (buffer-name) buffer-read-only '
                                 '(buffer-substring-no-properties (point-min) (point-max))))')
-        # The first import creates the store. A nested client evaluation
-        # cannot park while the new server reads its index on a worker.
-        def wait_for_index():
-            until(lambda: a.eval("(progn (require 'romacs-agent-index) "
-                                 "(eq t (romacs--agent-rows-outline (romacs-agent--state-root))))") == 'nil',
-                  15, 'agent store index')
-
         resumed = {}
         for ident, prompt in ((cid, 'say resumed one'), (tid, 'say resumed two')):
-            wait_for_index()
+            wait_for_index(a)
             sid = a.eval(f'(with-current-buffer (save-window-excursion (romacs-agent-history-resume {item(ident)})) '
                          '(romacs-agent-id romacs-agent-ui--session))').strip('"')
             a.idle(sid) if ident == tid else until(
@@ -3557,7 +3558,7 @@ def history(args, base):
         until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
         a.restart()
         a.providers(setting)
-        wait_for_index()
+        wait_for_index(a)
         again = text(f'(progn (require \'romacs-agent-history) (romacs-agent-history-list) '
                      f'(list (mapcar (lambda (i) (plist-get i :id)) (romacs-agent-history-items)) '
                      f'(plist-get (romacs-agent-imported {a.s(resumed[cid])}) :path) '
@@ -4787,7 +4788,7 @@ def history_real(args, base):
                                             '(buffer-substring-no-properties (point-min) (point-max))))'))
         answers, ids = {}, {}
         for ident, word in ((cid, 'PAPAYA'), (tid, 'MANGO')):
-            wait_for_index()
+            wait_for_index(a)
             sid = a.eval(f'(with-current-buffer (save-window-excursion (romacs-agent-history-resume '
                          f'(seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) (romacs-agent-history-items)))) '
                          '(romacs-agent-id romacs-agent-ui--session))').strip('"')
