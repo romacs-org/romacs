@@ -257,11 +257,15 @@ A parent:ID term matches threads directly delegated by session ID."
   (setq romacs-agent-board--history-stale t)
   (romacs-agent-board--redraw t))
 
+(defun romacs-agent-board--start-over ()
+  "Have the next paint list the view from its first window, as the store is
+now; what must be looked for, and the transcripts, are read after it."
+  (setq romacs-agent-board--window-size nil romacs-agent-board--history-stale t romacs-agent-board--listing nil)
+  (romacs-agent-board--compare))
+
 (defun romacs-agent-board--revert (&rest _)
-  "Draw the board again, resetting its window.
-The store's changes and, when Settled, the transcripts are read after it."
-  (setq romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
-  (romacs-agent-board--compare)
+  "Draw the board again, as the store is now (`romacs-agent-board--start-over')."
+  (romacs-agent-board--start-over)
   (romacs-agent-board--redraw t)
   (romacs-agent-board--catch-up))
 
@@ -422,8 +426,7 @@ those recorded by others that want it."
                    '(display-buffer-same-window)))
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
-      (setq romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
-      (romacs-agent-board--compare)
+      (romacs-agent-board--start-over)
       (romacs-agent-board--render buffer nil t)
       (romacs-agent-board--catch-up))
     (when window

@@ -81,18 +81,19 @@ REDRAW in it when that, or what was read meanwhile, changed it."
 
 (defun romacs-agent-board--know (buffer redraw)
   "Wait for the store, load the sessions recorded since the last look, and
-list the transcripts the board BUFFER wants, each off this thread, calling
-REDRAW there when it shows less than is known."
+list the transcripts the board BUFFER wants, calling REDRAW there after
+each that showed more: what was read waits for no session to load."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer (setq romacs-agent-board--know-timer nil))
-    (let ((loaded (hash-table-count romacs-agent--sessions)))
+    (cl-flet ((draw-if (changed)
+                (when (romacs-agent-board--buffer-p buffer)
+                  (with-current-buffer buffer (when (funcall changed) (funcall redraw))))))
       (ignore-error romacs-agent-store-unread (romacs-agent-index-compare t))
-      (romacs-agent-know-sessions)
-      (cl-flet ((draw-if (changed)
-                  (when (romacs-agent-board--buffer-p buffer)
-                    (with-current-buffer buffer (when (funcall changed) (funcall redraw))))))
-        (draw-if (lambda () (or romacs-agent-board--unread (/= loaded (hash-table-count romacs-agent--sessions)))))
-        (draw-if #'romacs-agent-board--list-history)))))
+      (draw-if (lambda () romacs-agent-board--unread))
+      (let ((loaded (hash-table-count romacs-agent--sessions)))
+        (romacs-agent-know-sessions)
+        (draw-if (lambda () (/= loaded (hash-table-count romacs-agent--sessions)))))
+      (draw-if #'romacs-agent-board--list-history))))
 
 (defun romacs-agent-board--buffer-p (buffer)
   "Whether BUFFER is live and a board still, after a wait."

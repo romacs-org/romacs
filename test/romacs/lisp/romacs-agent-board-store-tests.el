@@ -245,6 +245,15 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should (string-search "No active sessions" (buffer-string)))
     (should-not (string-search "Reading sessions" (buffer-string)))))
 
+(ert-deftest romacs-agent-board-store-draws-what-was-read-when-no-session-loads ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (list (romacs-agent-board-store-tests--row "old" 1e9)) unread t
+          new (lambda () (error "No session loads")))
+    (romacs-agent-board--show)
+    (should-error (romacs-agent-board-store-tests--after-paint))
+    (should (member "old" (romacs-agent-board-store-tests--ids)))
+    (should-not (romacs-agent-board--reading-p))))
+
 (ert-deftest romacs-agent-board-store-opening-and-refreshing-look-for-changes ()
   "Where the system tells of none, an event does not."
   (romacs-agent-board-store-tests--with
