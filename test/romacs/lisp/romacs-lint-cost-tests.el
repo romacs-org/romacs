@@ -92,5 +92,55 @@
       (should (= 2 (length hints)))
       (should (cl-some (lambda (hint) (string-match-p "`nthcdr'.*on `xs'" hint)) hints)))))
 
+;;;; Loops that only look repeated
+
+(ert-deftest romacs-lint-cost-advancing-copies ()
+  "Copies overlap only when their start stays put."
+  (dolist (form '(;; romacs-agent-term-wait--unwrap-region
+                  (while (< pos end)
+                    (let ((next (or (next-single-property-change pos 'wrap nil end) end)))
+                      (unless (get-text-property pos 'wrap)
+                        (push (buffer-substring-no-properties pos next) chunks))
+                      (setq pos next)))
+                  ;; romacs-list--tick
+                  (while (setq at (text-property-not-all at (point-max) 'live nil))
+                    (let ((end (next-single-property-change at 'live nil (point-max))))
+                      (buffer-substring-no-properties at end)
+                      (setq at (+ at (length cell)))))
+                  ;; romacs-icons-dired--fontify
+                  (while (< (point) end)
+                    (when-let* ((name (move)) (stop (move-end)))
+                      (buffer-substring-no-properties name stop))
+                    (forward-line 1))
+                  ;; romacs-agent-log-attach--write
+                  (dolist (link links)
+                    (pcase-let ((`(,beg ,end ,file) link))
+                      (buffer-substring beg end)))))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form))))
+  (dolist (form '((while (re-search-forward "x" nil t) (push (buffer-substring start (point)) out))
+                  (dolist (end ends) (push (buffer-substring start end) out))
+                  (dolist (end ends) (push (buffer-substring (point-min) end) out))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+
+(ert-deftest romacs-lint-cost-short-searches ()
+  "A walk up a chain of parents and a loop over windows search short lists."
+  (dolist (form '(;; romacs-agent-tools--under-p
+                  (while (and id (not (member id seen))) (push id seen) (setq id (parent id)))
+                  ;; romacs-layer-anchored-window
+                  (while (and window (not (memq window seen)))
+                    (setq window (anchor (car (push window seen)))))
+                  ;; romacs-agent-log--headers-refresh
+                  (dolist (window (window-list-1 nil 'nomini 'visible))
+                    (let ((buffer (window-buffer window)))
+                      (unless (memq buffer seen) (push buffer seen))))))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form))))
+  (dolist (form '((dolist (id ids) (unless (member id seen) (push id seen)))
+                  (while ids (let ((id (pop ids))) (unless (member id seen) (push id seen))))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+
 (provide 'romacs-lint-cost-tests)
 ;;; romacs-lint-cost-tests.el ends here
