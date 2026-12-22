@@ -199,8 +199,8 @@
 
 (ert-deftest warm-restart-a-waking-file-asks-nothing ()
   ;; Woken on an idle timer, no one is there to answer: a hook's question
-  ;; signals rather than waiting in the minibuffer, and the record's own
-  ;; modes still come when that signal escapes the hook.
+  ;; signals rather than waiting in the minibuffer, and the file has its mode
+  ;; though that signal escapes the hook.
   (let* ((dir (make-temp-file "romacs-wr-file-" t)) (file (expand-file-name "ask.txt" dir)) (asked nil)
          (find-file-hook (list (lambda ()
                                  (condition-case nil (yes-or-no-p "Follow? ")
@@ -222,7 +222,7 @@
                        (debug-on-error nil))
               (warm-restart--wake (current-buffer)))
             (should (equal asked '(inhibited)))
-            (should (eq major-mode 'emacs-lisp-mode))))
+            (should (eq major-mode 'text-mode))))
       (when-let* ((buffer (get-file-buffer file))) (kill-buffer buffer))
       (delete-directory dir t))))
 
@@ -1365,7 +1365,6 @@ and wait for it to end."
 
 
 (defvar warm-restart-tests--secret-local nil "A local a test fills with a secret.")
-(defvar warm-restart-tests--secret-history nil "A history a test fills with a secret.")
 (define-derived-mode warm-restart-tests--handled-mode text-mode "Handled")
 
 (defun warm-restart-tests--secret (text)
@@ -1374,17 +1373,14 @@ and wait for it to end."
 
 (ert-deftest warm-restart-no-image-holds-a-secret ()
   ;; A secret pasted or typed into a buffer, deleted but in its undo, in a
-  ;; modified file, in a handler's data, a buffer-local or a history: none
+  ;; modified file, in a handler's data or in a package's variable: none
   ;; of its text is in the image's bytes.  Text holding one comes back as
   ;; a companion, its secrets stars one for one, never in its file's
   ;; buffer; the rest as it was, each secret starred.
   (let* ((warm-restart-directory (make-temp-file "romacs-wr-secrets-" t))
          (file (expand-file-name "notes.txt" warm-restart-directory))
-         (desktop-locals-to-save (cons 'warm-restart-tests--secret-local desktop-locals-to-save))
          (desktop-buffer-mode-handlers (cons (cons 'warm-restart-tests--handled-mode #'ignore) desktop-buffer-mode-handlers))
-         (warm-restart-history-variables (cons 'warm-restart-tests--secret-history warm-restart-history-variables))
-         (warm-restart-tests--secret-history (list "plain" (warm-restart-tests--secret "hunter7")))
-         (secrets '("hunter2" "hunter3" "hunter4" "hunter5" "hunter6" "hunter7"))
+         (secrets '("hunter2" "hunter3" "hunter4" "hunter5" "hunter6"))
          draft undone visiting handled image)
     (unwind-protect
         (progn
@@ -1403,6 +1399,7 @@ and wait for it to end."
             (insert (warm-restart-tests--secret "hunter3"))
             (undo-boundary)
             (delete-region (- (point) 7) (point))
+            (setq-local desktop-locals-to-save (cons 'warm-restart-tests--secret-local desktop-locals-to-save))
             (setq-local warm-restart-tests--secret-local (list "a" (warm-restart-tests--secret "hunter6"))))
           (with-current-buffer visiting
             (goto-char (point-max))
@@ -1588,7 +1585,7 @@ and wait for it to end."
             (should-not auto-fill-function)
             (should buffer-offer-save)
             (should (buffer-modified-p))
-            (should (= fill-column 60))
+            (should-not (local-variable-p 'fill-column))
             (should (equal (buffer-string) "on the disk\ntoken *******"))
             (should (string-search "starred" header-line-format))))
       (warm-restart-tests--kill " wr-stage" "notes.txt <starred>")
@@ -1609,31 +1606,6 @@ and wait for it to end."
           (let ((romacs-progress-state nil)) (warm-restart-restore-image image))
           (with-current-buffer "wr-s-clean (carried text)" (should (equal (buffer-string) "kept ********"))))
       (warm-restart-tests--kill "wr-s-clean" "wr-s-clean (carried text)")
-      (delete-directory warm-restart-directory t))))
-
-(ert-deftest warm-restart-a-cached-credential-is-in-no-image ()
-  ;; A cache of credentials listed as a saved global or a history is never
-  ;; written: a secret auth-source remembered, a proxy's Basic credentials,
-  ;; a mail source's password are in no image.
-  (require 'auth-source)
-  (defvar url-http-proxy-basic-auth-storage)
-  (defvar mail-source-password-cache)
-  (let ((warm-restart-directory (make-temp-file "romacs-wr-secrets-" t))
-        (warm-restart-globals (append '(password-data auth-source-netrc-cache url-http-proxy-basic-auth-storage
-                                        mail-source-password-cache)
-                                      warm-restart-globals))
-        (url-http-proxy-basic-auth-storage (list (list "proxy:8080" (cons "realm" (base64-encode-string "user:hunter23")))))
-        (mail-source-password-cache (list (cons "pop:me@mail.example" "hunter24")))
-        (warm-restart-history-variables (cons 'password-data warm-restart-history-variables))
-        (password-cache t) (auth-source-do-cache t))
-    (unwind-protect
-        (progn
-          (auth-source-remember '(:host "wr.example" :user "me") '((:secret "hunter22")))
-          (should (password-in-cache-p (auth-source-format-cache-entry '(:host "wr.example" :user "me"))))
-          (let ((image (warm-restart-write)))
-            (dolist (text (list "hunter22" (base64-encode-string "user:hunter23") "hunter24"))
-              (should-not (warm-restart-tests--image-has image text)))))
-      (auth-source-forget '(:host "wr.example" :user "me"))
       (delete-directory warm-restart-directory t))))
 
 (ert-deftest warm-restart-a-long-undo-with-a-secret-is-written ()

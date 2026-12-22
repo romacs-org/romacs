@@ -443,7 +443,8 @@ knows; and an indirect buffer of it, edited."
           (with-current-buffer restored
             (should (equal (buffer-string) "disk\ntyped"))
             (should (buffer-modified-p))
-            (should (eq major-mode 'emacs-lisp-mode))
+            ;; The file's own mode, not the one picked by hand.
+            (should (eq major-mode 'text-mode))
             (should (= (point) 3))
             (undo-only)
             (should (equal (buffer-string) "disk\n")))

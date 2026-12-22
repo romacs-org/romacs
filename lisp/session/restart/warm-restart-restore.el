@@ -79,15 +79,13 @@ undefined or signalled."
       (next))))
 
 (defun warm-restart--restore-globals (form buffers &optional part)
-  "Restore FORM's kill ring, registers, histories and globals; PART
-`early' all but the registers, which point into BUFFERS, `registers'
-those alone.  What FORM does not carry stays as it is here."
+  "Restore FORM's kill ring and registers, which point into BUFFERS; PART
+`early' the kill ring alone, `registers' the registers alone.
+What FORM does not carry stays as it is here."
   (unless (eq part 'registers)
     (when (plist-member form :kill-ring)
       (setq kill-ring (plist-get form :kill-ring)
-            kill-ring-yank-pointer (nthcdr (or (plist-get form :yank-index) 0) kill-ring)))
-    (pcase-dolist (`(,var . ,value) (append (plist-get form :histories) (plist-get form :globals)))
-      (set-default var value)))
+            kill-ring-yank-pointer (nthcdr (or (plist-get form :yank-index) 0) kill-ring))))
   (unless (eq part 'early)
     (warm-restart--restore-registers form buffers)))
 
@@ -150,8 +148,8 @@ windows and all but its registers were already (`warm-restart--lay-out')."
 
 (defun warm-restart--lay-out (form records buffers)
   "Show FORM's windows with the buffers of RECORDS restored so far in
-BUFFERS, first in the buffer list, and its kill ring, histories and
-globals; its registers wait for every buffer.  The problems."
+BUFFERS, first in the buffer list, and its kill ring; its registers wait
+for every buffer.  The problems."
   (let ((warm-restart--problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))

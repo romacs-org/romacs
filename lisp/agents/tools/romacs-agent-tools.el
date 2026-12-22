@@ -650,9 +650,10 @@ chat instead; a request answered already is refused."
 
 (romacs-mcp-register-tool
  "romacs_restart"
- "Restart Romacs into a new process, supervised: the session (buffers, windows, histories) and its agent sessions \
-carry over, and the new process must show its socket, a window, its init done and its restore done within \
-deadlines, or the old build is started again with the same session. target is a build directory (one holding \
+ "Restart Romacs into a new process, supervised: the session (buffers, windows) and its agent sessions \
+carry over, histories and recent files as savehist-mode and recentf-mode save them, live Lisp files too when it is \
+this build again, and the new process must show its socket, a window, \
+its init done and its restore done within deadlines, or the old build is started again with the same session. target is a build directory (one holding \
 romacs-vm-gui and lisp/) or a binary; omitted, this build again. It starts once this call's reply is out and the \
 editor is between commands. This session is told the verdict (verified, rolled back and why) when it is known; \
 romacs_restart_status reads the record."
@@ -669,13 +670,14 @@ checks that failed and the verdict (verified, rolled-back, rollback-failed)."
 
 (romacs-mcp-register-tool
  "romacs_restart_request"
- "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows, histories) \
-and its agent sessions: after an install, the new build runs. target is a build directory (one holding \
-romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
+ "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows; \
+histories and recent files as savehist-mode and recentf-mode save them) and its agent sessions: after an install, the \
+new build runs, without the live Lisp files. target is a build \
+directory (one holding romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
 command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
-when target is omitted, carrying no live Lisp files, kill ring, registers, histories or kept globals, only \
-unsaved text and agent sessions; keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is BLOCKED (unsaved work that cannot be \
-carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
+when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \
+keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is \
+BLOCKED (unsaved work that cannot be carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
 to expiry seconds (default 900). The same supervised restart as romacs_restart, whose verdict this session is \
 told."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")

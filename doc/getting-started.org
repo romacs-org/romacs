@@ -105,6 +105,11 @@ init. It restores the buffers on screen first. You can work while the
 remaining buffers come back. Use =M-x warm-restart-report= to see what
 came back and what was left out.
 
+Your init and mode hooks decide how each buffer behaves in the new
+process. A mode or setting you turned on by hand in one buffer does not
+come back: put it in your init to keep it. Histories and recent files
+return through =savehist-mode= and =recentf-mode=, which are on by default.
+
 A browser buffer reopens its last HTTP or HTTPS address when shown.
 A page in the background waits until you visit its buffer. This loads
 the page again, so save any work in forms before restarting. The page's

@@ -189,48 +189,35 @@ A unibyte buffer has none: its bytes are not typed text."
                          (setq pos next)))
                      (nreverse runs)))))
 
-(defun warm-restart--minor-modes ()
-  "The buffer's enabled local minor modes, but those
-`desktop-minor-mode-table' says not to restore."
-  (cl-remove-if (lambda (mode)
-                  (let ((special (assq mode desktop-minor-mode-table)))
-                    (and special (not (cadr special)))))
-                local-minor-modes))
-
-(defun warm-restart--locals ()
-  "The buffer's values of `desktop-locals-to-save' that are data, each
-secret's text starred (`warm-restart--strip')."
-  (cl-loop for var in desktop-locals-to-save
-           for value = (and (local-variable-p var) (warm-restart--strip (symbol-value var) t))
-           when (and (local-variable-p var) (warm-restart--portable-p value))
-           collect (cons var value)))
-
-(defvar warm-restart--libraries nil
-  "During a write, a table from each major mode to the library defining it:
-`symbol-file' scans `load-history', so each mode is looked up once.")
-
-(defun warm-restart--library (mode)
-  "The base name of the library that defined MODE, or nil."
-  (let ((cached (if warm-restart--libraries (gethash mode warm-restart--libraries 'none) 'none)))
-    (if (not (eq cached 'none))
-        cached
-      (let ((library (let ((file (symbol-file mode 'defun))) (and (stringp file) (file-name-base file)))))
-        (when warm-restart--libraries (puthash mode library warm-restart--libraries))
-        library))))
+(defun warm-restart--package-state ()
+  "What the current buffer's package says is its data, none of it a setting:
+\=(:locals ALIST :minor-modes MODES), nil unless the package made
+`desktop-locals-to-save' local.  ALIST has the variables it added there
+whose value is data, each secret's text starred (`warm-restart--strip'),
+and MODES the enabled modes with a `desktop-minor-mode-handlers' entry."
+  (when (local-variable-p 'desktop-locals-to-save)
+    (list :locals (warm-restart--package-locals
+                   (cl-loop for var in desktop-locals-to-save
+                            for value = (and (local-variable-p var) (warm-restart--strip (symbol-value var) t))
+                            when (and (local-variable-p var) (warm-restart--portable-p value))
+                            collect (cons var value)))
+          :minor-modes (cl-remove-if-not (lambda (mode) (assq mode desktop-minor-mode-handlers)) local-minor-modes))))
 
 (defun warm-restart--common ()
-  "Record live buffer state, keeping modes still waiting for first display.
-Until they run, the current mode and its locals are temporary."
-  (let ((pending (car (bound-and-true-p warm-restart--deferred))))
+  "Record live buffer state, keeping modes still waiting for first display:
+until they run, the current mode and its package's data are temporary.
+How the buffer behaves (its other minor modes, its settings) is not
+recorded: the new session's init and mode hooks decide it."
+  (let* ((pending (car (bound-and-true-p warm-restart--deferred)))
+         (package (or pending (warm-restart--package-state))))
     (list :id (warm-restart--buffer-id) :name (buffer-name)
           :mode (if pending (plist-get pending :mode) major-mode)
-          :library (if pending (plist-get pending :library) (warm-restart--library major-mode))
-          :directory default-directory :point (point) :mark (mark t) :mark-active (and mark-active t)
+          :directory default-directory :coding buffer-file-coding-system
+          :point (point) :mark (mark t) :mark-active (and mark-active t)
           :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
           :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
           :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
-          :minor-modes (if pending (plist-get pending :minor-modes) (warm-restart--minor-modes))
-          :locals (if pending (plist-get pending :locals) (warm-restart--locals)))))
+          :locals (plist-get package :locals) :minor-modes (plist-get package :minor-modes))))
 
 (define-error 'warm-restart-secret "its text holds a secret")
 
@@ -261,7 +248,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
                   :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
-                 (list :file buffer-file-name :modtime (visited-file-modtime) :coding buffer-file-coding-system))
+                 (list :file buffer-file-name :modtime (visited-file-modtime)))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
 
 (defun warm-restart--unsaved-data ()
@@ -431,8 +418,7 @@ CAPTURE takes a plan entry and the blob list.  ASSEMBLE takes the
 resulting records and window renames.  Both session images and idle
 checkpoints discard temporary copies even when a write fails."
   (let ((blobs (cons 0 nil))
-        (warm-restart--staging (list nil))
-        (warm-restart--libraries (make-hash-table :test #'eq)))
+        (warm-restart--staging (list nil)))
     (unwind-protect
         (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
                (named (warm-restart--name-companions records))

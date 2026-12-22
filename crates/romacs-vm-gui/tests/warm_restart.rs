@@ -2,8 +2,9 @@
 //! session builds a session (tests/fixtures/warm-restart-session.el) and
 //! writes its image; a fresh process restores it and must observe the same
 //! buffers (text, point, mark, mark ring, narrowing, modified flag, mode,
-//! minor modes, locals, directory, hard newlines, undo), window layout
-//! with points and starts, kill ring, registers, histories and recentf.
+//! directory, hard newlines, undo), window layout with points and starts,
+//! kill ring and registers. Histories and recent files come back through
+//! savehist's and recentf's own files, saved as the old process ends.
 //! What is not carried is named in the image; a blocked buffer refuses
 //! the image; a damaged image or a buffer that cannot come back keeps the
 //! image and never loses its text. A session's idle checkpoint of its
@@ -87,6 +88,55 @@ fn a_session_round_trips_through_an_image_into_a_new_process() {
                "the regenerable log and view, the process buffer, the process and the window-configuration register are named");
     assert_eq!(tagged(&restored, "ATTACHED"), "(\"*wrt-view*\")", "the handler-owned buffer attached at activation");
     assert_eq!(tagged(&restored, "KEPT"), "(nil nil)", "a complete restore leaves neither the image nor its claim");
+}
+
+/// The histories a session with Romacs's defaults and INIT leaves the next
+/// one, whose init is the same, across a restart's image.
+fn histories_after_a_restart(name: &str, init: &str) -> (String, String) {
+    let dir = dir(name);
+    let image = lisp(&dir.join("h.image"));
+    let written = batch(&dir, &format!(
+        "(wrt-histories-start '{init}) (wrt-search {files}) (warm-restart-write nil {image})
+         (wrt-print \"HISTORIES\" (wrt-histories))", files = lisp(&dir.join("files"))));
+    let restored = batch(&dir, &format!(
+        "(wrt-histories-start '{init}) (warm-restart-restore-image {image}) (wrt-print \"HISTORIES\" (wrt-histories))"));
+    let _ = std::fs::remove_dir_all(&dir);
+    (tagged(&written, "HISTORIES").to_owned(), tagged(&restored, "HISTORIES").to_owned())
+}
+
+#[test]
+fn histories_and_recent_files_survive_through_their_own_files() {
+    let (written, restored) = histories_after_a_restart("histories", "nil");
+    assert!(written.contains("searched λ") && written.contains("recent.txt"), "{written}");
+    assert_eq!(restored, written, "with Romacs's defaults the next session has every history and recent file");
+}
+
+#[test]
+fn histories_end_with_the_session_when_the_init_turns_their_modes_off() {
+    let (_, restored) = histories_after_a_restart("no-histories", "(progn (savehist-mode -1) (recentf-mode -1))");
+    assert_eq!(restored, "(nil nil nil nil nil nil nil)", "a restart keeps no more than an exit would");
+}
+
+#[test]
+fn no_history_file_holds_a_secret_searched_for() {
+    let dir = dir("secret-histories");
+    let out = batch(&dir, "(wrt-histories-start)
+         (let ((secret (propertize \"hunter2\" 'romacs-secret t)))
+           (isearch-update-ring \"plain\")
+           (isearch-update-ring (concat \"pass \" secret))
+           (isearch-update-ring secret t)
+           (setq command-history (list (list 'search-forward secret) '(forward-char 3))))
+         (savehist-save)
+         (wrt-print \"SAVED\" (with-temp-buffer
+                                (insert-file-contents-literally savehist-file)
+                                (mapcar (lambda (text) (and (search-forward text nil t) t))
+                                        '(\"plain\" \"(forward-char 3)\"))))
+         (wrt-print \"SECRET\" (with-temp-buffer
+                                 (insert-file-contents-literally savehist-file)
+                                 (and (search-forward \"hunter2\" nil t) t)))");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(tagged(&out, "SECRET"), "nil", "a history entry holding a secret is not written");
+    assert_eq!(tagged(&out, "SAVED"), "(t t)", "the entries around it are");
 }
 
 #[test]

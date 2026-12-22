@@ -31,7 +31,8 @@
 ;; - advice and the user's hook functions stay, as `load' keeps them.
 ;; A file the session has not loaded is staged: its directory goes first
 ;; on `load-path', so a later `require' gets it.  romacs-live-report.el
-;; shows the ledger and the changes, file by file and definition by definition.
+;; shows the ledger and the changes, file by file and definition by definition;
+;; romacs-live-restart.el takes the files across a restart.
 
 ;;; Code:
 
@@ -652,31 +653,7 @@ file a file, anything else a branch or commit of REPOSITORY."
           ((file-regular-p file) (list :kind 'files :files (list file)))
           (t (list :kind 'rev :rev text :repository (or repository (romacs-live--repository)))))))
 
-;;;; Across a restart, and back to the build
-
-(defun romacs-live--image-part ()
-  "The ledger as a session image's part (`warm-restart-image-part-functions'):
-the successor puts its files back (`romacs-live-restore-ledger')."
-  (and (plist-get romacs-live-ledger :entries)
-       (cons 'romacs-live-restore-ledger (copy-tree romacs-live-ledger))))
-
-(add-hook 'warm-restart-image-part-functions #'romacs-live--image-part)
-
-;;;###autoload
-(defun romacs-live-restore-ledger (ledger done)
-  "Put LEDGER's live files back over this session, then call DONE: a
-restart's successor does, from its image (`romacs-live--image-part'),
-before any buffer comes back.  The files the build has since taken, or
-whose base it no longer has, are left out, and the report
-\(`romacs-live-ledger') says so.  A session with live files or an update
-of its own refuses: its patches would run unrecorded."
-  (when (or romacs-live--running (plist-get romacs-live-ledger :entries))
-    (user-error "This session runs live files of its own: the image's ledger is not put back"))
-  (romacs-live-start (list :kind 'ledger :ledger ledger)
-                     (lambda (report)
-                       (message "%s" (romacs-live-summary report))
-                       (romacs-live--refresh-mode-line)
-                       (funcall done))))
+;;;; Back to the build
 
 ;;;###autoload
 (defun romacs-session-reset-target ()
@@ -692,19 +669,20 @@ command names or one beside the runtime."
 ;;;###autoload
 (defun romacs-session-reset (&optional keep-buffers)
   "Restart onto the installed build with a fresh session: its image and
-init only, no live files (`romacs-live-ledger'), kill ring, registers,
-histories or kept globals; the content store loses what no session needs
-\(`romacs-live-prune-store').  Unsaved text is carried, as every restart
-carries it, and so are agent sessions and the keeper's terminals, the
-user's work outside the session.  With a prefix argument, KEEP-BUFFERS:
-the file buffers and their windows too.  The same supervised restart as
+init only, no live files (`romacs-live-ledger'), kill ring or registers;
+histories and recent files are savehist's and recentf's, and stay.  The
+content store loses what no session needs (`romacs-live-prune-store').
+Unsaved text is carried, as every restart carries it, and so are agent
+sessions and the keeper's terminals, the user's work outside the session.
+With a prefix argument, KEEP-BUFFERS: the file buffers and their windows
+too.  The same supervised restart as
 `romacs-restart', once the editor is idle (`warm-restart-request')."
   (interactive (list current-prefix-arg))
   (require 'warm-restart)
   (let ((target (romacs-session-reset-target))
         (live (length (plist-get romacs-live-ledger :entries))))
     (when (or (not (called-interactively-p 'any))
-              (yes-or-no-p (format "Reset onto %s%s, dropping histories and the kill ring%s? "
+              (yes-or-no-p (format "Reset onto %s%s, dropping the kill ring and registers%s? "
                                    (abbreviate-file-name target)
                                    (if (> live 0) (format " without its %d live files" live) "")
                                    (if keep-buffers "" " and every buffer but unsaved ones"))))
