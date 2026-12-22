@@ -152,6 +152,24 @@ fn a_wait_after_a_prompt_in_a_temporary_window_parks_outside_the_minibuffer() {
     assert_eq!((text(&mut vm, "t-sel").as_str(), selected(&mut vm).as_str()), ("(\"q\" t)", "\"t-C\""));
 }
 
+/// A key typed during the wait of a command that chose t-B for the user, and
+/// then waits in another window for a while, goes to t-B after the command.
+#[test]
+fn keys_go_to_the_window_chosen_before_a_temporary_one() {
+    let after_a_park = format!("{TEMPORARY} (select-window t-b-window) (with-selected-window t-c-window (sleep-for 0.05))");
+    for (command, parks) in [("(select-window t-b-window) (with-selected-window t-c-window (sleep-for 0.05))", 0), (&*after_a_park, 1)] {
+        let (mut vm, keys) = beside(command);
+        keys.press(CommandEvent::Named("f12".into()));
+        let mut step = step_of(vm.run_command_turn(TurnId(1)).unwrap());
+        for _ in 0..parks { step = resumed(&mut vm); }
+        assert!(events_turn(&mut vm, &keys, 2, typed("k")), "{command}");
+        while step.is_ok() { step = resumed(&mut vm); }
+        assert_eq!(text(&mut vm, r#"(mapcar (lambda (b) (with-current-buffer b (buffer-string))) '("t-A" "t-B" "t-C"))"#),
+            r#"("xyz" "!k" "")"#, "{command}");
+        assert_eq!(selected(&mut vm), "\"t-B\"", "{command}");
+    }
+}
+
 /// A window chosen for the user, a saved configuration and a minibuffer
 /// window keep their wait in place: the command ends without parking.
 #[test]

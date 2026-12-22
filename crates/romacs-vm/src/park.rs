@@ -294,7 +294,8 @@ impl Vm {
 
     /// Why the running turn may not park now, as its blocks are counted:
     /// `prompt`, a nested minibuffer or one not its own; `selected-window`,
-    /// one it chose for the user; `window-excursion`, a saved configuration.
+    /// one it chose for the user, even if it is in another for a while by
+    /// now; `window-excursion`, a saved configuration.
     /// Restoring one across another command could undo the windows it made.
     /// The host can keep a single prompt's keys. A window selected for a
     /// while (`with-selected-window`) is the turn's alone: the user waits in
