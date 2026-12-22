@@ -14,7 +14,13 @@ working on a branch and landing it.
 | Documentation only | Check references and examples | `python3 tools/lib/agents_md.py check` for instructions |
 
 `make quick` selects changed-crate unit targets, affected test files, Python
-suites, runtime Lisp lint and focused ERT suites. For a stacked branch pass `BASE=REV` to quick
+suites, runtime Lisp lint and focused ERT suites. It checks affected source
+inventories and VM source rules. Changes to `subr.el` and `files.el` also
+run named Rust readers and bootstrap checks, which may need a build.
+Other Lisp edits stay on the Lisp and Python path. For changes to other
+pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
+tests explicitly or expect their form counts to be checked at the full gate.
+For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
 evidence.
