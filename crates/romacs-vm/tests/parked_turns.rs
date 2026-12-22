@@ -1735,7 +1735,7 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
                               (read-event nil nil 0)))
            (setq t-fired nil t-timed 'waiting)
            (run-at-time 0.01 nil (lambda () (setq t-fired t)))
-           (setq t-timed (read-event nil nil 0.05))"#);
+           (setq t-timed (read-event nil nil 0.5))"#);
     text(&mut vm, r#"(progn (defvar t-dynamic 'outer)
                        (switch-to-buffer (get-buffer-create "t-B"))
                        (setq t-quit nil)
@@ -1773,7 +1773,8 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
             format!(r#"(("{answer}" inside "t-B") 0 outer {quit})"#));
     }
     assert_eq!(vm.parked_prompt(), None);
-    // The timer cuts short the first poll, not the read timeout.
+    // The timer cuts short the first poll, not the read timeout, which is
+    // longer than a collection that comes in between takes on a busy machine.
     let mut next = deadline;
     loop {
         assert!(next <= start + std::time::Duration::from_secs(5) && start.elapsed().as_secs() < 5);
@@ -1785,7 +1786,7 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
             other => panic!("unexpected timed read outcome: {other:?}"),
         }
     }
-    assert!(start.elapsed() >= std::time::Duration::from_millis(50));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(500));
     assert_eq!(text(&mut vm, "(list t-timed t-fired (minibuffer-depth))"), "(nil t 0)");
     assert!(signal.busy_owners().is_empty());
 }
