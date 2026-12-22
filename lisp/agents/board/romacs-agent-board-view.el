@@ -24,6 +24,7 @@
 (require 'romacs-agent-board-row)
 (require 'romacs-agent-board-project)
 (require 'romacs-agent-board-news)
+(require 'romacs-agent-board-order)
 (require 'romacs-list)
 (require 'romacs-popup)
 
@@ -483,8 +484,10 @@ On REFRESH keep unchanged rows of the same source and layout."
   (with-current-buffer buffer
     (let* ((source romacs-agent-board-source)
            (rows (romacs-agent-board--with-hues
-                  (romacs-agent-board--listing-rows (romacs-agent-board--listing source)
-                                                    (romacs-agent-board--view))))
+                  (romacs-agent-board--in-order
+                   (romacs-agent-board--listing-rows (romacs-agent-board--listing source)
+                                                     (romacs-agent-board--view))
+                   (list source romacs-agent-board--settled romacs-agent-board--words))))
            (width (or columns (romacs-list-columns buffer)))
            (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
@@ -524,7 +527,9 @@ store is read after a paint while shown, so what changed on disk shows."
       (with-current-buffer buffer
         (setq romacs-agent-board--listing nil)
         (romacs-agent-board--store-wanted))
-      (when shown (romacs-agent-board--render buffer nil t)))))
+      (when shown
+        (with-current-buffer buffer
+          (romacs-agent-board--draw-paced (lambda () (romacs-agent-board--render buffer nil t))))))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when

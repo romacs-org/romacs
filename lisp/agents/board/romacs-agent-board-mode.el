@@ -272,7 +272,8 @@ A parent:ID term matches threads directly delegated by session ID."
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, resetting its window; list transcripts when Settled.
 The store is read again after it paints."
-  (setq romacs-agent-board--window-size nil)
+  (setq romacs-agent-board--window-size nil
+        romacs-agent-board--order nil)
   (when romacs-agent-board--settled (romacs-agent-history-list))
   (romacs-agent-board--redraw t)
   (romacs-agent-board--refresh-soon (current-buffer)))
@@ -408,7 +409,9 @@ The store is read again after it paints."
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--store-stop nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-board--store-stop nil t))
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--store-stop nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-board--order-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--order-stop nil t))
 
 (defun romacs-agent-board--buffer ()
   "Return the board buffer, creating and initializing it if needed."
@@ -438,7 +441,8 @@ still drawn, then knows new sessions and reads the store."
                    '(display-buffer-same-window)))
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
-      (setq romacs-agent-board--window-size nil)
+      (setq romacs-agent-board--window-size nil
+            romacs-agent-board--order nil)
       (when romacs-agent-board--settled (romacs-agent-history-list))
       (romacs-agent-board--render buffer nil t)
       (romacs-agent-board--refresh-soon buffer))
