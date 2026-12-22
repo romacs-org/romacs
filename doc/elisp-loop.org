@@ -15,7 +15,7 @@ This file is that loop, step by step, and what each step does underneath.
 4. =M-x romacs-live-test= runs the suites of the libraries you loaded,
    from the worktree, as =tools/dev-check= runs them.
 5. Commit, then land the branch on =beta= (see [[*Landing][Landing]]).
-6. =M-x romacs-session-reset= when you want the installed build back with
+6. =M-x romacs-restart-clean= when you want the installed build back with
    none of it.
 
 Agents run the same loop with the MCP tools =romacs_live_update= and
@@ -130,7 +130,7 @@ What the copies cost:
   compile publishes, so a live copy's artifact goes once nothing loads it.
 - The content store keeps the source copies, one directory a blob,
   source-sized (a file's own bytes). Sessions share it, and a restart's
-  image names its copies. =romacs-session-reset= prunes it: a directory
+  image names its copies. =romacs-restart-clean= prunes it: a directory
   goes when no session image on disk names it, the resetting session's
   ledger does not, and nobody used it for =romacs-live-store-keep-days=
   (7). A session with live files marks its own directories used when it
@@ -190,9 +190,10 @@ file it already has is dropped as landed. The others are named in a
 warning and in the report, and =M-x romacs-live-reapply= loads them. One
 the new build changed since is superseded, and =romacs-live-update= loads
 it from its source. A session that ends any other way, by an exit or a
-crash, leaves no live files behind: update again.
+crash, loads none of them: after a crash the session that goes on from
+its image names them, and =M-x romacs-live-reapply= loads them.
 
-=romacs-session-reset= restarts onto the installed build with a fresh
+=romacs-restart-clean= restarts onto the installed build with a fresh
 session: no live files, kill ring or registers. Histories and recent files
 stay, as =savehist-mode= and =recentf-mode= keep them across any exit.
 Unsaved text is carried, as every restart carries it, and so are agent

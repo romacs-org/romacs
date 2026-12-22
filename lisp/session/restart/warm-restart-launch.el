@@ -144,7 +144,7 @@ deadline rolls the restart back."
 \=(`romacs-restart--side'), restoring IMAGE; return its file.
 The image is kept beside it for a rollback, as the restore consumes it."
   (let* ((dir (progn (make-directory (romacs-restart--directory) t) (romacs-restart--directory)))
-         (id (file-name-base image))
+         (id (format "%s-%d" (format-time-string "%Y%m%dT%H%M%S") (emacs-pid)))
          (keep (expand-file-name (concat id ".image") dir))
          (file (expand-file-name (concat id ".plan.json") dir))
          (set (let ((table (make-hash-table :test #'equal)))
@@ -172,8 +172,8 @@ supervisor (`romacs --restart-supervise PLAN') outside this process's
 unit, whose end would end it too; it rolls back to this build when the
 successor does not come up, so it keeps this session's environment and
 gives the successor's changes to the successor alone.  Another session's
-successor starts once this one is gone, its output in the image's .log
-file."
+successor starts once this one is gone, its output in PID.log, this
+session's, beside the restarts' records."
   (let* ((side (romacs-restart--side-to-launch))
          (default-directory (romacs-restart--start-directory))
          (server (bound-and-true-p romacs-server-name))
@@ -182,7 +182,9 @@ file."
          (process-environment (if server (plist-get side :inherited) (romacs-restart--side-environment side))))
     (if server (romacs-restart--supervise plan server)
       (romacs-restart--start (cons (plist-get side :exe) (plist-get side :flags))
-                             image (concat (file-name-sans-extension image) ".log")))))
+                             image (expand-file-name (format "%d.log" (emacs-pid))
+                                                     (progn (make-directory (romacs-restart--directory) t)
+                                                            (romacs-restart--directory)))))))
 
 (defun romacs-restart--supervise (plan server)
   "Start PLAN's supervisor for server SERVER, this build's own binary,

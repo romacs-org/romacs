@@ -17,11 +17,16 @@
 (require 'warm-restart-paths)
 (require 'warm-restart-kept-out)
 (require 'warm-restart-gnosis)
+(require 'warm-restart-windows)
 
+(declare-function romacs-checkpoint--meta "romacs-checkpoint-write" ())
+(declare-function romacs-checkpoint--bounded-undo "romacs-checkpoint-write" (list limit))
+(declare-function romacs-checkpoint--disk-meta "romacs-checkpoint-write" (record))
 (declare-function romacs--session-image-write "session_image.rs" (file form buffers &optional background))
 
 (defvar uniquify-managed)
 (defvar warm-restart--deferred)
+(defvar romacs-checkpoint-undo-limit)
 
 (defcustom warm-restart-buffer-properties '(hard)
   "Text properties carried with a buffer's text: those a mode cannot
@@ -50,18 +55,23 @@ rebuild, such as `hard' newlines the user typed."
   "Why the current buffer cannot be handed over now, or nil."
   (run-hook-with-args-until-success 'warm-restart-blocker-functions))
 
+(defun warm-restart--form-p ()
+  "Non-nil when the current buffer holds widgets: its text is generated,
+and what makes it work can't be carried.  A field may hold a password,
+shown as stars its text does not have."
+  (memq 'widget-before-change before-change-functions))
+
 (defun warm-restart-unsaved-p ()
   "Non-nil when the current buffer holds unsaved text someone typed: a
 modified file buffer, or a modified writable buffer.  Not a read-only
-view its package fills (a mail search, the agent board), nor a widget
-buffer, whose text is generated and whose widgets, which make it work,
-can't be carried.  A process's buffer only in a comint mode, whose
+view its package fills (a mail search, the agent board), nor a form
+\(`warm-restart--form-p').  A process's buffer only in a comint mode, whose
 process mark ends the output: when text follows the mark (narrowing
 aside), input typed and not yet sent, or when the mark is not placed."
   (and (buffer-modified-p)
        (or buffer-file-name
            (and (not buffer-read-only)
-                (not (memq 'widget-before-change before-change-functions))
+                (not (warm-restart--form-p))
                 (let ((process (get-buffer-process (current-buffer))))
                   (or (not process)
                       (and (derived-mode-p 'comint-mode)
@@ -78,6 +88,7 @@ aside), input typed and not yet sent, or when the mark is not placed."
 (defun warm-restart--regenerable ()
   "Why the current buffer is a view rebuilt by its package, or nil."
   (cond ((warm-restart-unsaved-p) nil)
+        ((warm-restart--form-p) "form; its package reopens it")
         ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
          "generated buffer")
         ((stringp warm-restart-regenerable) warm-restart-regenerable)
@@ -236,8 +247,10 @@ recorded: the new session's init and mode hooks decide it."
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
 onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
-  (let* ((undo (warm-restart--portable-undo buffer-undo-list))
-         (carry (or (eq strategy 'text) (buffer-modified-p) (not (file-exists-p buffer-file-name)))))
+  (let* ((bounded (romacs-checkpoint--bounded-undo
+                   buffer-undo-list (and warm-restart-unattended romacs-checkpoint-undo-limit)))
+         (undo (warm-restart--portable-undo (car bounded)))
+         (carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
     ;; Its text would go as it is, a secret's too, and its stars, would it
     ;; go starred, could come back in its file's buffer: a companion takes
     ;; it (`warm-restart--record-or-companion').
@@ -245,7 +258,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
       (signal 'warm-restart-secret nil))
     (append (warm-restart--common)
             (list :strategy strategy :hash (buffer-hash) :size (buffer-size)
-                  :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (cdr undo)
+                  :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (or (cdr bounded) (cdr undo))
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
                  (list :file buffer-file-name :modtime (visited-file-modtime)))
@@ -280,12 +293,26 @@ is not portable."
 
 ;;;; Capturing the session
 
+(defun warm-restart--entry (buffer)
+  "BUFFER's entry in a plan, or nil for an internal one."
+  (with-current-buffer buffer
+    (when-let* ((class (warm-restart--classify)))
+      (list :name (buffer-name) :strategy (car class) :reason (cdr class)
+            :modified (and (buffer-modified-p) t) :unsaved (warm-restart-unsaved-p) :buffer buffer))))
+
+(defun warm-restart--file-gone-p ()
+  "Whether the visited file is gone, or may be: its existence could not be
+checked.  Unattended (`warm-restart-unattended'), another host's is not
+asked about."
+  (and buffer-file-name
+       (not (and warm-restart-unattended (find-file-name-handler buffer-file-name 'file-exists-p)))
+       (condition-case nil (not (file-exists-p buffer-file-name)) (error t))))
+
 (defun warm-restart--text-at-risk-p ()
   "Whether the current buffer's text is nowhere else: typed and not saved
-\(`warm-restart-unsaved-p'), or a file's whose file is gone, or may be:
-its existence could not be checked."
-  (or (warm-restart-unsaved-p)
-      (and buffer-file-name (condition-case nil (not (file-exists-p buffer-file-name)) (error t)))))
+\(`warm-restart-unsaved-p'), or a file's whose file is gone
+\(`warm-restart--file-gone-p')."
+  (or (warm-restart-unsaved-p) (warm-restart--file-gone-p)))
 
 (defun warm-restart--failure (condition)
   "CONDITION as an image or a refusal may name it: its kind's message,
@@ -412,22 +439,126 @@ and the renames of the windows that showed those buffers, as (RECORDS
                   records)
           renames)))
 
-(defun warm-restart--write-records (file entries capture assemble &optional background)
-  "Write ENTRIES to FILE and return the image form and the image's size.
-CAPTURE takes a plan entry and the blob list.  ASSEMBLE takes the
-resulting records and window renames.  With BACKGROUND, return a ticket
-in place of the size, the image still on its way to the disk
-\(`romacs--session-image-settle').  Both session images and idle
-checkpoints discard temporary copies even when a write fails."
-  (let ((blobs (cons 0 nil))
-        (warm-restart--staging (list nil)))
-    (unwind-protect
-        (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
-               (named (warm-restart--name-companions records))
-               (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
-          (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs))
-                                                  background)))
-      (mapc #'kill-buffer (car warm-restart--staging)))))
+;; A record is printed on its own, so one that stands for an unchanged
+;; buffer needs no second printing (romacs-checkpoint-write.el).
+(cl-defstruct (warm-restart--captured (:constructor warm-restart--captured (record text blob)))
+  "A buffer's RECORD, without its `:blob'; TEXT, that printed; and BLOB,
+the buffer holding the text it carries, or nil."
+  record text blob)
+
+(defun warm-restart--capture (entry)
+  "Plan ENTRY's buffer captured.  An edited file's record says which file
+on disk its buffer read (`romacs-checkpoint--disk-meta')."
+  (let* ((blobs (cons 0 nil))
+         (record (warm-restart--record-or-companion entry blobs))
+         (record (if (cdr blobs)
+                     (with-current-buffer (plist-get entry :buffer) (romacs-checkpoint--disk-meta record))
+                   record))
+         (record (cl-loop for (key value) on record by #'cddr unless (eq key :blob) append (list key value))))
+    (warm-restart--captured record (warm-restart--print record) (cadr blobs))))
+
+(defun warm-restart--named (captured)
+  "CAPTURED with its records named and based for one image, those of no
+buffer apart: (CAPTURED LOST-RECORDS RENAMES)."
+  (pcase-let* ((`(,records . ,renames)
+                (warm-restart--name-companions (mapcar #'warm-restart--captured-record captured)))
+               (kept nil) (lost nil))
+    (cl-loop for one in captured for record in (warm-restart--based records)
+             do (cond ((plist-member record :lost) (push record lost))
+                      ((eq record (warm-restart--captured-record one)) (push one kept))
+                      (t (push (warm-restart--captured record (warm-restart--print record)
+                                                       (warm-restart--captured-blob one))
+                               kept))))
+    (list (nreverse kept) (nreverse lost) renames)))
+
+(defun warm-restart--joined (one index)
+  "Captured ONE's printed record, naming its text as blob INDEX."
+  (let ((text (warm-restart--captured-text one)))
+    (if (warm-restart--captured-blob one) (format "%s :blob %d)" (substring text 0 -1) index) text)))
+
+(defun warm-restart--image (captured assemble)
+  "The image of CAPTURED as (TEXT BUFFERS RECORDS): its form printed, the
+buffers holding its blobs, and the records in it.  ASSEMBLE gives the rest
+of the form, called with the records of no buffer and the windows' renames."
+  (pcase-let* ((`(,kept ,lost ,renames) (warm-restart--named captured)) (index -1))
+    (list (concat "(:buffers ("
+                  (mapconcat (lambda (one) (warm-restart--joined one (if (warm-restart--captured-blob one) (cl-incf index) index)))
+                             kept " ")
+                  ") " (substring (warm-restart--print (funcall assemble lost renames)) 1))
+          (delq nil (mapcar #'warm-restart--captured-blob kept))
+          (mapcar #'warm-restart--captured-record kept))))
+
+(defun warm-restart--write-image (file image head &optional background)
+  "Write IMAGE (`warm-restart--image') to FILE, HEAD, a plist, in its form:
+its size, or with BACKGROUND a ticket (`romacs--session-image-settle')."
+  (romacs--session-image-write
+   file (concat (substring (car image) 0 -1) " " (substring (warm-restart--print head) 1)) (nth 1 image) background))
+
+(defun warm-restart--with-staging (function)
+  "Call FUNCTION, then kill the staging buffers made in it
+\(`warm-restart--staging'), also when it fails."
+  (declare (indent 0))
+  (let ((warm-restart--staging (list nil)))
+    (unwind-protect (funcall function) (mapc #'kill-buffer (car warm-restart--staging)))))
+
+;;;; The rest of a session
+
+(defun warm-restart--register (value)
+  "Register VALUE as data: a position becomes (file-query FILE POS) in a
+file's buffer or (warm-restart-position ID POS) in another carried one.
+nil when it cannot be carried, or is a secret."
+  (cond ((warm-restart--secret-p value) nil)
+        ((markerp value)
+         (let ((buffer (marker-buffer value)))
+           (cond ((null buffer) nil)
+                 ((buffer-file-name buffer) (list 'file-query (buffer-file-name buffer) (marker-position value)))
+                 (t (list 'warm-restart-position (with-current-buffer buffer (warm-restart--buffer-id))
+                          (marker-position value))))))
+        (t (let ((value (warm-restart--strip value))) (and (warm-restart--portable-p value) value)))))
+
+(defun warm-restart--globals ()
+  "The session-wide part of an image, and what of it is lost.
+The kill ring's secrets (`warm-restart--secret-p') are left out."
+  (let ((registers (mapcar (lambda (cell) (cons (car cell) (warm-restart--register (cdr cell)))) register-alist))
+        (kills (seq-remove #'warm-restart--secret-p kill-ring)))
+    (list :kill-ring (mapcar #'substring-no-properties kills)
+          :yank-index (- (length kills) (length (seq-remove #'warm-restart--secret-p kill-ring-yank-pointer)))
+          :registers (cl-remove-if-not #'cdr registers)
+          :lost (cl-loop for (char . value) in registers unless value
+                         collect (list :register char :reason "not data")))))
+
+(defun warm-restart--omissions (plan records globals)
+  "List what PLAN, RECORDS and GLOBALS leave out of the image."
+  (append (cl-loop for entry in (plist-get plan :buffers)
+                   when (eq (plist-get entry :strategy) 'dropped)
+                   collect (append (list :buffer (plist-get entry :name) :reason (plist-get entry :reason))
+                                   (and (plist-get entry :unsaved) (list :unsaved t))))
+          (cl-loop for record in records when (plist-member record :lost)
+                   collect (append (list :buffer (plist-get record :lost) :reason (plist-get record :reason))
+                                   (and (plist-get record :failed) (list :failed t))))
+          (mapcar (lambda (process) (append process (list :reason "ends with this process")))
+                  (plist-get plan :processes))
+          (plist-get globals :lost)))
+
+(defun warm-restart--session (plan lost renames)
+  "What PLAN's session image holds besides its buffers, LOST the records of
+those it could not hold and RENAMES what their windows show instead.  An
+unattended one (`warm-restart-unattended') has no kill ring or registers,
+where a password copied elsewhere may be, and its parts are `:left-parts',
+which no successor takes."
+  (let ((globals (unless (or warm-restart-fresh warm-restart-unattended) (warm-restart--globals))))
+    (append (list :frames (and (not (eq warm-restart-fresh 'unsaved))
+                               (warm-restart--renamed-in (warm-restart--frames) renames))
+                  (if warm-restart-unattended :left-parts :parts) (and (not warm-restart-fresh) (warm-restart--parts))
+                  :lost (warm-restart--omissions plan lost globals))
+            (cl-loop for (key value) on globals by #'cddr
+                     unless (eq key :lost) append (list key value)))))
+
+(defun warm-restart--head ()
+  "What says which session wrote an image, how and when."
+  (list :schema warm-restart--schema :pid (emacs-pid) :created (format-time-string "%FT%T%z")
+        :transcripts t :emacs-version emacs-version
+        :checkpoint (append (romacs-checkpoint--meta) (unless warm-restart-unattended '(:handover t)))))
 
 (provide 'warm-restart-capture)
 ;;; warm-restart-capture.el ends here

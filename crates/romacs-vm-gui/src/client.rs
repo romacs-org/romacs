@@ -487,6 +487,9 @@ fn run(argv: &[String]) -> Result<i32, String> {
     }
     let (mut stream, started) = connect(&request)?;
     let connected = begun.elapsed();
+    if !started && request.launch.iter().any(|option| option == "--clean") {
+        eprintln!("romacs: {} already runs; M-x romacs-restart-clean there starts it clean", request.name);
+    }
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut id = 0;
     let mut next = || { id += 1; id };

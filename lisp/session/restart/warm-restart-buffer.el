@@ -287,6 +287,25 @@ it, and the problem names both."
             warm-restart--problems)))
   existing)
 
+(defun warm-restart--restore-crashed (record blobs buffers)
+  "Restore RECORD, unsaved text of a session that ended by itself, as crash
+recovery does (`romacs-checkpoint--recover-record'), which never lets it
+replace what its file holds since: beside it then, and the file as it is
+when the text was saved."
+  (let* ((record (plist-put (copy-sequence record) :crashed nil))
+         (result (romacs-checkpoint--recover-record record blobs buffers)))
+    (dolist (reason (plist-get result :problems))
+      (push (list :buffer (plist-get record :name) :reason reason) warm-restart--problems))
+    (pcase (plist-get result :action)
+      ('already-saved
+       (warm-restart--restore-buffer
+        (cl-loop for (key value) on record by #'cddr
+                 unless (memq key '(:blob :undo :modified)) append (list key value))
+        blobs buffers))
+      ((or 'beside 'conflict-beside)
+       (push (list :buffer (plist-get record :name) :reason (format "its unsaved text is in %s" (plist-get result :into)))
+             warm-restart--problems)))))
+
 ;;;; Transcripts in older images
 
 (defun warm-restart--prepare (form)
@@ -298,12 +317,18 @@ carried as transcripts (no `:transcripts') may name a shell's mode for a
 file, text or indirect buffer: each such record carries `:legacy-names',
 a table of the image's names shared by them all, for
 `warm-restart--legacy-destination' to choose its buffer's name from at
-its own turn, before its buffer is made."
-  (let ((records (mapcar (lambda (record)
-                           (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
-                               (plist-put (copy-sequence record) :modified t)
-                             record))
-                         (plist-get form :buffers))))
+its own turn, before its buffer is made.  A record of unsaved text no
+session handed over is `:crashed': its file may have changed since
+\(`warm-restart--restore-crashed')."
+  (let* ((unplanned (warm-restart--unplanned-p form))
+         (records (mapcar (lambda (record)
+                            (cond ((and unplanned (not (eq (plist-get record :strategy) 'handler))
+                                        (romacs-checkpoint--unsaved-record-p record))
+                                   (append (list :crashed t :modified t) record))
+                                  ((and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
+                                   (plist-put (copy-sequence record) :modified t))
+                                  (t record)))
+                          (plist-get form :buffers))))
     (if (plist-get form :transcripts)
         records
       (let ((names (make-hash-table :test #'equal)))
@@ -407,7 +432,10 @@ opened: recentf's list stays.  Its problems."
         (warm-restart-passive t) (create-lockfiles nil) (inhibit-interaction t)
         (vc-follow-symlinks (warm-restart--follow-symlinks)) (warm-restart--problems nil))
     ;; Whatever fails in one record, the next ones are restored.
-    (condition-case err (warm-restart--restore-buffer record blobs buffers)
+    (condition-case err
+        (if (plist-get record :crashed)
+            (warm-restart--restore-crashed record blobs buffers)
+          (warm-restart--restore-buffer record blobs buffers))
       (error (push (list :buffer (plist-get record :name) :reason (format "not restored: %s" (error-message-string err)))
                    warm-restart--problems)))
     warm-restart--problems))

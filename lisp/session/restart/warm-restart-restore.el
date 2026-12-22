@@ -25,9 +25,6 @@
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
 
-(defvar warm-restart--operation nil
-  "The session handover in progress, `restore' or `restart', across turns.")
-
 (defun warm-restart--obstacle ()
   "Return the reason another handover must wait, or nil."
   (pcase warm-restart--operation
@@ -61,8 +58,9 @@ restore from the command loop runs."
 (defun warm-restart--restore-parts (form then)
   "Hand each part of FORM to its reader, one after another, and call THEN
 with the problems once every reader is through: one a reader that is
-undefined or signalled."
-  (let ((parts (plist-get form :parts)) (problems nil))
+undefined or signalled.  Those of a session that ended by itself, FORM's
+`:left-parts', are named and not taken (`warm-restart-part-left')."
+  (let* ((left (plist-get form :left-parts)) (parts (or (plist-get form :parts) left)) (problems nil))
     (cl-labels ((next ()
                   (if (null parts)
                       (funcall then (nreverse problems))
@@ -73,7 +71,7 @@ undefined or signalled."
                                     (warm-restart--timed (list :part reader) start)
                                     (next))))
                         (condition-case err
-                            (funcall reader data #'through)
+                            (let ((warm-restart-part-left (and left t))) (funcall reader data #'through))
                           (error (push (list :part reader :reason (error-message-string err)) problems)
                                  (through))))))))
       (next))))
@@ -149,70 +147,53 @@ windows and all but its registers were already (`warm-restart--lay-out')."
 (defun warm-restart--lay-out (form records buffers)
   "Show FORM's windows with the buffers of RECORDS restored so far in
 BUFFERS, first in the buffer list, and its kill ring; its registers wait
-for every buffer.  The problems."
-  (let ((warm-restart--problems nil))
+for every buffer.  The problems.  A file this session was started to
+visit stays shown, at the line asked for, over a workspace nobody handed
+over."
+  (let* ((warm-restart--problems nil)
+         (asked (and (warm-restart--unplanned-p form) (window-buffer)))
+         (line (and asked (window-point))))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
     (warm-restart--show-windows form records buffers)
+    (when (and asked (buffer-file-name asked))
+      (select-window (or (get-buffer-window asked) (selected-window)))
+      (switch-to-buffer asked nil t)
+      (when (> line 1) (goto-char line)))
     warm-restart--problems))
 
 ;;;; Claiming the image
 
 (defun warm-restart--own-image-p (file)
-  "Non-nil when FILE is in one of Romacs's two image directories.  One kept
-anywhere else, as a supervisor's rollback copy, is never renamed or deleted."
+  "Non-nil when FILE is in one of Romacs's two image directories, an older
+build's among them.  One kept anywhere else, as a supervisor's rollback
+copy, is never renamed or deleted."
   (member (file-name-directory (expand-file-name file))
           (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
 
 (defun warm-restart--claim (image)
-  "Claim IMAGE for this process, then remove the pending record naming it;
-the file to restore.  In that order: until the claim is made the record
-leads the next start to the image, and after it the claim is found once
-this process is gone (`romacs-checkpoint-stale').  An IMAGE kept
-elsewhere, or that cannot be claimed, stays where it is, its record too."
+  "Claim IMAGE for this process (`romacs-checkpoint--claim'); the file to
+restore.  One kept elsewhere, or that cannot be claimed, stays where it
+is, its pending record too."
   (let ((source (romacs-checkpoint--image-source image)))
-    (when (and (warm-restart--own-image-p source) (romacs-checkpoint--claim image))
-      (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending source)))
+    (when (warm-restart--own-image-p source) (romacs-checkpoint--claim image))
     (or (romacs-checkpoint--image-file image) source)))
-
-(defun warm-restart--copies (file)
-  "The image and claims that are copies of image FILE, by name and digest:
-what an attempt at the same restart that ended left."
-  (let* ((name (romacs-checkpoint--original-name (file-name-nondirectory file)))
-         (directory (romacs-checkpoint--directory))
-         (digest (lambda (image) (ignore-errors (nth 3 (romacs-checkpoint--read-header image)))))
-         (own (funcall digest file)))
-    (seq-filter (lambda (copy) (and own (equal own (funcall digest copy))))
-                (cons (expand-file-name name (warm-restart--base-directory))
-                      (seq-filter (lambda (claim) (memq (romacs-checkpoint--file-status claim) '(self dead)))
-                                  (and (file-directory-p directory)
-                                       (directory-files directory t (format "\\`claiming-.*-%s\\'" (regexp-quote name)))))))))
-
-(defun warm-restart--discard-image (file)
-  "Delete image FILE, unless it is kept elsewhere (`warm-restart--own-image-p'),
-its copies (`warm-restart--copies'), and a record left naming none."
-  (let ((image (expand-file-name (romacs-checkpoint--original-name (file-name-nondirectory file))
-                                 (warm-restart--base-directory))))
-    (dolist (copy (append (warm-restart--copies file) (and (warm-restart--own-image-p file) (list file))))
-      (ignore-error file-missing (delete-file copy)))
-    (unless (file-exists-p image) (warm-restart--claim-pending image))))
 
 (defun warm-restart--settle (image state)
   "Delete IMAGE, which STATE restored whole, once this session's own
 checkpoint holds its unsaved text (`romacs-checkpoint--hold'); a problem
-saying why it stays, else nil.  A view's own data (a chat's draft) is its
-package's again: no checkpoint carries it."
+saying why it stays, else nil."
   (condition-case err
       (let ((unsaved (cl-loop for record in (plist-get state :records)
                               for buffer = (gethash (plist-get record :id) (plist-get state :buffers))
-                              when (and (not (eq (plist-get record :strategy) 'handler))
-                                        (romacs-checkpoint--unsaved-record-p record)
-                                        (buffer-live-p buffer)
-                                        (with-current-buffer buffer (warm-restart-unsaved-p)))
+                              when (and (romacs-checkpoint--unsaved-record-p record) (buffer-live-p buffer)
+                                        (with-current-buffer buffer
+                                          (or (warm-restart-unsaved-p) (warm-restart--unsaved-data))))
                               collect buffer)))
         (unless (romacs-checkpoint--hold unsaved)
           (error "This session's checkpoint does not hold its unsaved text"))
-        (warm-restart--discard-image (romacs-checkpoint--image-file image))
+        (let ((file (romacs-checkpoint--image-file image)))
+          (when (warm-restart--own-image-p file) (delete-file file)))
         nil)
     ;; Cut short once the image was gone, it had settled.
     ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))
@@ -306,7 +287,10 @@ the count done and the problems."
                                        :done (warm-restart--accounted report) :of (plist-get report :records)
                                        :error (plist-get report :error) :seconds (plist-get report :seconds)))
         report)
-    (setq warm-restart--operation nil)))
+    (setq warm-restart--operation nil)
+    ;; Other gone sessions' unsaved text, and that of a build this restore
+    ;; rolled back.
+    (when (bound-and-true-p romacs-checkpoint-mode) (run-at-time 0 nil #'romacs-checkpoint--recover-rest))))
 
 ;;;; Activation and reporting
 
@@ -330,14 +314,17 @@ the report."
     ;; The adopters have claimed what they restore.  What the previous
     ;; session left in the keeper and nobody claimed ends here, as it
     ;; would have ended with that session; what is marked kept stays.
-    (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p))
-      (ignore-errors (romacs-keeper-close-orphans)))
+    ;; An image nobody handed over may be older than some of them.
+    (cond ((warm-restart--unplanned-p form)
+           (when (fboundp 'romacs-term-adopt-orphans) (ignore-errors (romacs-term-adopt-orphans))))
+          ((and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p))
+           (ignore-errors (romacs-keeper-close-orphans))))
     (let ((modified (cl-loop for buffer being the hash-values of buffers
                              if (null buffer) do (cl-incf skipped)
                              else if (buffer-modified-p buffer) collect buffer)))
       (run-at-time 0 nil #'warm-restart--lock modified))
     (list :buffers (- (hash-table-count buffers) skipped) :skipped skipped
-          :records (length records) :lost (plist-get form :lost)
+          :records (length records) :unplanned (warm-restart--unplanned-p form) :lost (plist-get form :lost)
           :companions (cl-loop for record in records
                                for buffer = (gethash (plist-get record :id) buffers)
                                when (and (plist-get record :companion) (buffer-live-p buffer))
@@ -373,7 +360,9 @@ Either way it names each buffer whose unsaved text the image left out."
                          (format "Session restore incomplete: %s; the image stays at %s (M-x warm-restart-report)%s"
                                  (or (plist-get report :error) (format "%d problems" problems))
                                  (plist-get report :file) unsaved))
-      (message "Session restored: %d buffers in %.2f s%s%s%s%s"
+      (message "%s: %d buffers in %.2f s%s%s%s%s"
+               (if (plist-get report :unplanned) "The last session is back (M-x romacs-restart-clean starts without it)"
+                 "Session restored")
                (plist-get report :buffers) (plist-get report :seconds) unsaved
                (if (> lost 0) (format "; %d not carried" lost) "")
                (if (> problems 0) (format "; %d problems" problems) "")

@@ -4,7 +4,7 @@
 (require 'romacs-server)
 
 (defvar warm-restart-directory)
-(defvar romacs-checkpoint--inhibit-recovery)
+(defvar romacs-checkpoint--start-with)
 
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
@@ -161,17 +161,17 @@
   ;; leaves the record: agents' relays read it as a restart still coming.
   (let* ((warm-restart-directory (file-name-as-directory (make-temp-file "romacs-server-wr-" t)))
          (image (expand-file-name "s.image" warm-restart-directory))
-         (romacs-checkpoint--inhibit-recovery nil) (timers 0))
+         (romacs-checkpoint--start-with nil) (timers 0))
     (unwind-protect
         (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) (cl-incf timers))))
           (write-region "" nil image nil 'silent)
           (warm-restart--publish-pending image "s")
           (romacs-server--adopt-restart "s")
-          (should (equal (list timers romacs-checkpoint--inhibit-recovery) '(1 t)))
+          (should (equal (list timers romacs-checkpoint--start-with) '(1 restore)))
           (should (file-exists-p (warm-restart-pending-file "s")))
-          (setq romacs-checkpoint--inhibit-recovery nil)
+          (setq romacs-checkpoint--start-with nil)
           (delete-file image)
           (romacs-server--adopt-restart "s")
-          (should (equal (list timers romacs-checkpoint--inhibit-recovery) '(1 nil)))
+          (should (equal (list timers romacs-checkpoint--start-with) '(1 nil)))
           (should-not (file-exists-p (warm-restart-pending-file "s"))))
       (delete-directory warm-restart-directory t))))

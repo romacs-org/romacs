@@ -245,13 +245,13 @@ mod tests {
         let writer = writer();
         ended(writer, writer.start(image(&file, "kept")).unwrap()).unwrap();
         let writing = writer.start(image(&file, &"x".repeat(8 << 20))).unwrap();
-        let waiting = writer.start(image(&file, "waiting")).unwrap();
-        writer.cancel(waiting);
+        let second = writer.start(image(&file, "second")).unwrap();
+        writer.cancel(second);
         // Once its temporary file is there, the cancel itself removes it.
         while writer.lock().writing.as_ref().is_some_and(|writing| writing.temporary.is_none()) { std::thread::yield_now(); }
         writer.cancel(writing);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "a process ending now leaves no temporary file");
-        assert!(writer.take(writing).is_err() && writer.take(waiting).is_err());
+        assert!(writer.take(writing).is_err() && writer.take(second).is_err());
         while !writer.idle() { std::thread::sleep(Duration::from_millis(1)); }
         assert!(holds(&file, "kept"));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file stays");

@@ -1721,11 +1721,12 @@ and wait for it to end."
 
 (ert-deftest warm-restart-an-image-goes-once-this-sessions-checkpoint-holds-its-text ()
   (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
-         (romacs-checkpoint--owner-pid nil) (kill-emacs-hook kill-emacs-hook) (after-save-hook after-save-hook)
+         (romacs-checkpoint--owner-pid nil) (kill-emacs-hook kill-emacs-hook)
          (claims (lambda () (directory-files (romacs-checkpoint--directory) t "\\`claiming-")))
          (carry (lambda ()
                   (with-current-buffer (generate-new-buffer "wr-settle") (insert "typed")
-                    (prog1 (warm-restart-write (list :buffers (list (list :name (buffer-name) :strategy 'text :modified t :buffer (current-buffer)))))
+                    (prog1 (warm-restart-write (list :buffers (list (list :name (buffer-name) :strategy 'text :modified t :buffer (current-buffer))))
+                                              (expand-file-name "s.image" (warm-restart--directory)))
                       (kill-buffer))))))
     (unwind-protect
         (progn
@@ -1747,8 +1748,8 @@ and wait for it to end."
           (let ((image (funcall carry)))
             (should-not (warm-restart--keep-p (warm-restart-restore-image image)))
             (should-not (or (file-exists-p image) (funcall claims)))
-            (should (equal (mapcar (lambda (r) (plist-get r :name)) (plist-get (car (warm-restart--read romacs-checkpoint--file)) :buffers))
-                           '("wr-settle")))))
+            (should (member "wr-settle" (mapcar (lambda (r) (plist-get r :name))
+                                         (plist-get (car (warm-restart--read (plist-get romacs-checkpoint--written :file))) :buffers))))))
       (when (get-buffer "wr-settle") (with-current-buffer "wr-settle" (set-buffer-modified-p nil)) (kill-buffer "wr-settle"))
       (romacs-checkpoint--clear)
       (delete-directory warm-restart-directory t))))

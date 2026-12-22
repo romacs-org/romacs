@@ -22,8 +22,8 @@ its checkpoint directory its own."
   `(let* ((root (make-temp-file "romacs-ckpt-" t))
           (romacs-checkpoint-directory (expand-file-name "checkpoints/" root))
           (romacs-checkpoint--owner-pid nil) (romacs-checkpoint--token nil)
-          (romacs-checkpoint--file nil) (romacs-checkpoint--last-signature nil)
-          (romacs-checkpoint--last-ids nil) (romacs-checkpoint--writing nil)
+          (romacs-checkpoint--written nil) (romacs-checkpoint--writing nil)
+          (romacs-checkpoint--captured (make-hash-table :test #'eq))
           (romacs-checkpoint--exit-confirmed nil) (noninteractive nil)
           (rcb-draft (generate-new-buffer "rcb-draft")))
      (unwind-protect
@@ -48,7 +48,8 @@ its checkpoint directory its own."
   "The draft's text in the one image on the disk."
   (pcase-let* ((`(,file) (directory-files romacs-checkpoint-directory t "\\.image\\'"))
                (`(,form . ,blobs) (warm-restart--read file)))
-    (aref blobs (plist-get (car (plist-get form :buffers)) :blob))))
+    (aref blobs (plist-get (cl-find "rcb-draft" (plist-get form :buffers) :key (lambda (r) (plist-get r :name)) :test #'equal)
+                           :blob))))
 
 (defmacro rcb--on-a-slow-disk (&rest body)
   "Run BODY while a write that is only looked for is never found done."
@@ -63,13 +64,13 @@ its checkpoint directory its own."
     (rcb--on-a-slow-disk
       (romacs-checkpoint--on-idle)
       (should romacs-checkpoint--writing)
-      (should-not romacs-checkpoint--file)
+      (should-not romacs-checkpoint--written)
       (should-not (romacs-checkpoint--covers-p (list rcb-draft)))
       ;; Whoever relies on it waits for it.
       (should (romacs-checkpoint--hold (list rcb-draft))))
     (should-not romacs-checkpoint--writing)
     (should (equal (rcb--saved) "first"))
-    (should (equal (rcb--files) (list (file-name-nondirectory romacs-checkpoint--file))))))
+    (should (equal (rcb--files) (list (file-name-nondirectory (plist-get romacs-checkpoint--written :file)))))))
 
 (ert-deftest romacs-checkpoint-background-an-exit-waits-and-writes-the-newest-text ()
   (rcb--with
@@ -93,8 +94,6 @@ its checkpoint directory its own."
 
 (ert-deftest romacs-checkpoint-background-a-cleared-one-never-lands ()
   (dolist (clear (list #'romacs-checkpoint--clear
-                       (lambda () (with-current-buffer rcb-draft (set-buffer-modified-p nil))
-                         (romacs-checkpoint--after-save))
                        (lambda () (let ((romacs-checkpoint--exit-confirmed t)) (romacs-checkpoint--at-exit)))))
     (rcb--with
       (rcb--type (make-string 4000000 ?x))

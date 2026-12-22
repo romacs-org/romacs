@@ -20,6 +20,8 @@ Usage: romacs [OPTION...] [[+LINE[:COLUMN]] FILE]...
   --batch               Run without a window and exit
   --server NAME         Start or reuse a named session
   -n, --no-wait         With --server, return without waiting for C-x #
+  --clean               Start without the last session's workspace; its
+                        unsaved text still returns
   --version             Show the Romacs version
   --help                Show this help
   --help-all            Also show startup and diagnostic options
@@ -78,9 +80,21 @@ pub(super) struct Server {
     pub landing: bool,
 }
 
+/// What a session goes on from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Workspace {
+    /// The image the last session left, if it left one.
+    #[default]
+    Last,
+    /// The image `--restore` names.
+    Given,
+    /// None: unsaved text alone comes back.
+    Clean,
+}
+
 #[derive(Default)]
 pub(super) struct Restart {
-    pub restoring: bool,
+    pub workspace: Workspace,
     pub flags: Vec<String>,
 }
 
@@ -293,7 +307,9 @@ impl Options {
         if !self.apply(&arg, remaining)? {
             // Init may run checkpoint recovery before the queued actions.
             let name = arg.split('=').next().unwrap_or_default();
-            self.session.restart.restoring |= startup::StartupOption::parse(name) == Some(startup::StartupOption::Restore);
+            if startup::StartupOption::parse(name) == Some(startup::StartupOption::Restore) {
+                self.session.restart.workspace = Workspace::Given;
+            }
             batch_line::take_action(actions, arg, remaining);
         }
         Ok(())
@@ -314,6 +330,7 @@ impl Options {
             }
             "--serve-frame" => session.server.frame = true,
             "--serve-landing" => session.server.landing = true,
+            "--clean" => session.restart.workspace = Workspace::Clean,
             "--gc-between-snapshot-and-paint" => session.force_gc = true,
             "--g1" => session.g1 = true,
             _ => return self.launch_option(arg, remaining),
@@ -429,7 +446,7 @@ mod tests {
 
     #[test]
     fn restart_repeats_launch_options_without_one_shot_flags() {
-        let args = ["--loadup", "--quick", "--serve-frame", "--geometry", "900x640", "--g1",
+        let args = ["--loadup", "--quick", "--serve-frame", "--geometry", "900x640", "--g1", "--clean",
                     "--wayland", "probe", "--live", "--gc-floor", "123"];
         let Command::Session(options) = parse(args.map(str::to_owned).into()).unwrap() else { panic!("expected a session") };
         assert_eq!(options.session.restart.flags, ["--loadup", "--quick", "--geometry", "900x640",
@@ -437,17 +454,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_restore_action_inhibits_startup_recovery() {
-        for (extra, restoring) in [
-            (vec!["--restore", "file"], true), (vec!["--restore=file"], true),
-            (vec!["--", "--restore", "--loadup"], false), (vec!["-l", "--restore"], false),
+    fn only_its_own_switches_say_what_a_session_goes_on_from() {
+        for (extra, workspace) in [
+            (vec!["--restore", "file"], Workspace::Given), (vec!["--restore=file"], Workspace::Given),
+            (vec!["--", "--restore", "--loadup"], Workspace::Last), (vec!["-l", "--restore"], Workspace::Last),
+            (vec!["--clean"], Workspace::Clean), (vec!["-l", "--clean"], Workspace::Last),
         ] {
             let mut options = Options::default();
             let mut actions = Vec::new();
             let mut args = ["--world-store", "store", "--eval", "--live"].into_iter().chain(extra)
                 .map(str::to_owned).collect::<Vec<_>>().into_iter();
             while let Some(arg) = args.next() { options.take(arg, &mut args, &mut actions).unwrap(); }
-            assert_eq!(options.session.restart.restoring, restoring);
+            assert_eq!(options.session.restart.workspace, workspace);
             let store = std::path::absolute("store").unwrap();
             assert_eq!(options.session.restart.flags, ["--world-store", store.to_str().unwrap()]);
         }
