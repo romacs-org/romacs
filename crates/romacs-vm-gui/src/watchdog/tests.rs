@@ -426,8 +426,12 @@ fn a_waiting_sample_takes_the_stack_only_its_own_wait_gives() {
     stall.name_wait(2, stack(&["file-exists-p", "caller"]));
     assert_eq!(stall.samples[2], stack(&["file-exists-p", "caller"]), "a primitive its stack holds is not said twice");
 
+    stall.take(busy::Glance::Ask("lisp"), None);
+    answer(&mut stall, r#"{"frames":[{"fn":"waiter"}]}"#, Some(at(45)));
+    assert_eq!(stall.sample_info.last().unwrap()["in"], "waiting", "Lisp asked for its stack had begun to wait");
+
     while stall.samples.len() < SAMPLES { stall.commit(Vec::new(), serde_json::json!({}), None); }
-    for (ms, requests) in [(50, 4), (60, 5)] {
+    for (ms, requests) in [(50, 5), (60, 6)] {
         stall.take(wait(&[], ms), None);
         assert!(matches!(stall.asked, Some((_, Want::Stack(sample, seen))) if (sample, seen) == (SAMPLES - 1, at(ms))));
         assert_eq!(stall.requests, requests, "a sample that takes the last place asks for itself");

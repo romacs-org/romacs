@@ -71,9 +71,10 @@
 //! kernel `wchan`), or `polled` (cooperative inspection fallback); C the
 //! evaluator's CPU ms since the sample before.  A `waiting` sample asks for
 //! the stack too, which the evaluator gives at its next poll.  A turn's
-//! wait (`Vm::block`) answers from inside, and the sample is that stack if
-//! that wait had begun when the sample was taken.  Any other wait (a slow
-//! file call, a page read from the disk) names at most the primitive that
+//! wait that looks for a quit (`Vm::block`) answers from inside, and the
+//! sample is that stack if that wait had begun when the sample was taken.
+//! Any other wait (a slow file call, a page read from the disk, a wait no
+//! quit ends) names at most the primitive that
 //! waits; the stack that came later is the sample's `next`, `next_ms` into
 //! the span, which need not be what waited.
 //! BN and BMS are the blocking host calls the evaluator made in the span
@@ -514,7 +515,10 @@ impl Stall {
         let (frames, buffer) = stack(&parsed);
         let at_ms = EPOCH.get().map_or(0, |epoch| tick(answer.at, *epoch).saturating_sub(self.since) / 1_000_000);
         match want {
-            Want::Sample(label) => self.commit(frames, serde_json::json!({"at_ms": at_ms, "in": label}), answer.cpu),
+            Want::Sample(label) => {
+                let place = if answer.waiting.is_some() { "waiting" } else { label };
+                self.commit(frames, serde_json::json!({"at_ms": at_ms, "in": place}), answer.cpu);
+            }
             // One wait held the evaluator from before the sample until now.
             Want::Stack(sample, seen) if answer.waiting.is_some_and(|began| began <= seen) => self.name_wait(sample, frames),
             Want::Stack(sample, _) => {
