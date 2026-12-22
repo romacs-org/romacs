@@ -333,14 +333,18 @@ cheap enough for a redraw (`M-x romacs-services')."
 \(`romacs-agent--sentinel').")
 
 (defun romacs-agent-tools--start-time (pid)
-  "When process PID started, in clock ticks since boot: field 22 of its
-`/proc/PID/stat', as its supervisor keeps its own (`startTime'), or nil."
+  "When process PID started, as its supervisor keeps its own (`startTime'), or nil.
+Clock ticks since boot, field 22 of `/proc/PID/stat'; where there is no
+/proc (macOS), microseconds since the epoch
+\(crates/romacs-keeper/src/process.rs)."
   (ignore-errors
-    (with-temp-buffer
-      (insert-file-contents (format "/proc/%d/stat" pid))
-      (goto-char (point-max))
-      (search-backward ")")
-      (string-to-number (nth 19 (split-string (buffer-substring (1+ (point)) (point-max))))))))
+    (if (not (file-exists-p "/proc/self/stat"))
+        (car (time-convert (alist-get 'start (process-attributes pid)) 1000000))
+      (with-temp-buffer
+        (insert-file-contents (format "/proc/%d/stat" pid))
+        (goto-char (point-max))
+        (search-backward ")")
+        (string-to-number (nth 19 (split-string (buffer-substring (1+ (point)) (point-max)))))))))
 
 (defun romacs-agent-tools--host-pid-p (pid host socket)
   "Whether PID is still the supervisor its HOST record (`host.json') names,

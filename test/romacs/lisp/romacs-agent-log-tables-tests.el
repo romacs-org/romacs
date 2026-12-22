@@ -149,6 +149,91 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (should-not (get-text-property (+ start 5) 'romacs-agent-log-entry))
       (should (get-text-property (+ start 5) 'read-only)))))
 
+;; A chat is drawn inside its callers' excursions, so the reader's place may
+;; be a marker only: it stays at its word as the grid takes its table's place.
+(ert-deftest romacs-agent-log-tables-a-place-in-a-table-follows-its-word ()
+  (romacs-agent-log-tables-tests--with 70
+    (draw :type 'delta :text romacs-agent-log-tables-tests--table)
+    (goto-char (point-min))
+    (search-forward "low")
+    (let ((held (copy-marker (match-beginning 0))))
+      (goto-char (point-max))
+      (draw :type 'message-end)
+      (should (string-match-p "^\\+-" (transcript)))
+      (should (equal (buffer-substring-no-properties held (+ held 3)) "low")))))
+
+(defun romacs-agent-log-tables-tests--long (rows)
+  "A table of ROWS rows of sentences, each with a word of its own."
+  (concat "| Finding | Why it matters | Fix |\n|---|---|---|\n"
+          (mapconcat (lambda (i) (format "| Row%dx reads the repository again whenever a file is saved | It blocks typing for a while with many files open | Ask only for the paths%dx that changed |\n" i i))
+                     (number-sequence 1 rows) "")))
+
+(ert-deftest romacs-agent-log-tables-places-in-a-long-table-follow-their-words ()
+  ;; As it is drawn, refitted, and put back as Markdown.  A row's words
+  ;; repeat in every other: only its own say where a place went.
+  (let ((source (romacs-agent-log-tables-tests--long 40)))
+    (with-temp-buffer
+      (insert "before\n" source "after")
+      (let ((beg 8) (end (+ 8 (length source))) (places nil) (overlays nil))
+        (dolist (word '("Row1x" "Row7x" "paths20x" "Row40x" "paths40x"))
+          (goto-char (point-min))
+          (search-forward word)
+          (push (cons word (copy-marker (match-beginning 0))) places)
+          (push (make-overlay (match-beginning 0) (match-end 0)) overlays))
+        (goto-char (point-min))
+        (dolist (text (list (romacs-agent-log-tables--grid source 100) (romacs-agent-log-tables--grid source 60)
+                            (romacs-agent-log-tables--grid source 120) source))
+          (setq end (+ beg (romacs-agent-log-tables--put beg end text)))
+          (should (equal (buffer-substring-no-properties beg end) (substring-no-properties text)))
+          (pcase-dolist (`(,word . ,place) places)
+            (should (equal (buffer-substring-no-properties place (+ place (length word))) word)))
+          (dolist (overlay overlays)
+            (should (member (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
+                            (mapcar #'car places)))))))))
+
+(ert-deftest romacs-agent-log-tables-rows-end-alike-in-source-and-grid ()
+  (dolist (source (list romacs-agent-log-tables-tests--table "| a | b |\n|---|---|" "| a |\n|---|\n| + | \n| +-x |"
+                        (romacs-agent-log-tables-tests--long 3)))
+    (let* ((grid (romacs-agent-log-tables--grid source 40))
+           (rows (lambda (text) (let ((at 0)) (mapcar (lambda (end) (prog1 (substring text at end) (setq at end)))
+                                                      (romacs-agent-log-tables--row-ends text)))))
+           (drawn (funcall rows grid)))
+      (should (equal (apply #'concat (funcall rows source)) source))
+      (should (equal-including-properties (apply #'concat drawn) grid))
+      (should (= (length drawn) (length (funcall rows source)))))))
+
+(ert-deftest romacs-agent-log-tables-places-around-a-table-stay-around-it ()
+  (dolist (held '(nil t))
+    (with-temp-buffer
+      (insert "before\n" romacs-agent-log-tables-tests--table "after")
+      (let* ((beg 8) (end (+ beg (length romacs-agent-log-tables-tests--table)))
+             (grid (romacs-agent-log-tables--grid romacs-agent-log-tables-tests--table 70))
+             (start (copy-marker beg)) (stop (copy-marker end)) (next (copy-marker end t)))
+        (goto-char (if held (+ beg 3) (point-min)))
+        (should (eq (romacs--position-held-p beg end) held))
+        (romacs-agent-log-tables--put beg end grid)
+        (should (equal (buffer-string) (concat "before\n" grid "after")))
+        (should (= start beg))
+        (should (= next (+ beg (length grid))))
+        ;; Compared, the grid's last line goes in at the table's end.
+        (unless held (should (= stop next)))))))
+
+(ert-deftest romacs-agent-log-tables-only-a-place-within-holds-text ()
+  (with-temp-buffer
+    (insert "é one two three")
+    (goto-char 3)
+    (let ((marker (copy-marker 6)))
+      (should-not (romacs--position-held-p 3 6))
+      (should-not (romacs--position-held-p 6 9))
+      (should (romacs--position-held-p 5 7))
+      (should (romacs--position-held-p 2 4))
+      (should-not (romacs--position-held-p 6 6))
+      (set-marker marker nil)
+      (should-not (romacs--position-held-p 5 7))
+      (save-excursion (goto-char 1) (should (romacs--position-held-p 2 4)))
+      (narrow-to-region 2 5)
+      (should-error (romacs--position-held-p 2 6) :type 'args-out-of-range))))
+
 (ert-deftest romacs-agent-log-tables-no-table-no-change ()
   (romacs-agent-log-tables-tests--with 70
     (reply "Plain words | with a pipe, but no table.")
@@ -549,13 +634,14 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (message "quit=%S state=%S target=%S next=%S" caught (romacs-agent-log-tables-tests--state "quit-grid")
                  romacs-agent-log-tables--target romacs-agent-log-tables--next)
         (should (= (romacs-agent-log-tables-tests--state "quit-grid") (romacs-agent-log-tables--width)))))))
-(ert-deftest romacs-agent-log-tables-tests--quit-during-table-replacement ()
+(defun romacs-agent-log-tables-tests--quit-in-replacement (held)
+  "Quit as a table's text is replaced, before its properties, point in it if HELD."
   (romacs-agent-log-tables-tests--with nil
     (ignore #'transcript)
     (let* ((quit-flag nil)
            (win (selected-window))
            (chat (current-buffer))
-           (set-props (symbol-function 'set-text-properties))
+           (replace (symbol-function 'replace-region-contents))
            (source (concat "| Name | Detail |\n|---|---|\n| quit-copy | "
                            (make-string 140 ?a) " |"))
            interrupted)
@@ -565,16 +651,16 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (romacs--run-window-change-functions)
       (let ((before (filter-buffer-substring (point-min) romacs-agent-log--end)))
         (should (equal before (concat source "\n")))
+        (goto-char (point-min))
+        (when held (search-forward "quit-c"))
         (set-window-margins win 9 9)
         (condition-case nil
-            (cl-letf (((symbol-function 'set-text-properties)
-                       (lambda (beg end props &optional object)
-                         (if (and (eq (current-buffer) chat) (null object)
-                                  (plist-get props 'romacs-agent-log-table) (not interrupted))
-                             (progn (setq interrupted t quit-flag t)
-                                    (unless inhibit-quit (signal 'quit nil))
-                                    (funcall set-props beg end props object))
-                           (funcall set-props beg end props object)))))
+            (cl-letf (((symbol-function 'replace-region-contents)
+                       (lambda (&rest args)
+                         (prog1 (apply replace args)
+                           (when (and (eq (current-buffer) chat) (not interrupted))
+                             (setq interrupted t quit-flag t)
+                             (unless inhibit-quit (signal 'quit nil)))))))
               (romacs--run-window-change-functions))
           (quit nil))
         (setq quit-flag nil)
@@ -591,6 +677,10 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
           (message "before chars=%S after=%S transcript copies=%S" (length before) (length after) copies)
           (should (= copies 1))
           (should (equal after before)))))))
+
+(ert-deftest romacs-agent-log-tables-tests--quit-during-table-replacement ()
+  (romacs-agent-log-tables-tests--quit-in-replacement nil)
+  (romacs-agent-log-tables-tests--quit-in-replacement t))
 (defun romacs-agent-log-tables-tests--nested-chat (buffer session)
   (with-current-buffer buffer
     (romacs-agent-log-mode)

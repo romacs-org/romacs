@@ -239,15 +239,19 @@ hold, and only those are parsed."
         (key (format "\"type\":%s" (json-serialize type))) (notes nil))
     (when (file-readable-p journal)
       (with-temp-buffer
-        (let ((coding-system-for-read 'utf-8)) (insert-file-contents journal nil (or from 0) end))
+        ;; Bytes, exactly: only a line found is decoded, and a journal may
+        ;; be hundreds of megabytes.
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally journal nil (or from 0) end)
         (goto-char (point-min))
-        (while (search-forward key nil t)
-          (let* ((line (buffer-substring (line-beginning-position) (line-end-position)))
-                 (record (ignore-errors (json-parse-string line :object-type 'hash-table
-                                                           :null-object :null :false-object :false)))
-                 (note (and (hash-table-p record) (gethash "note" record))))
-            (when (and (hash-table-p note) (equal (gethash "type" note) type)) (push note notes)))
-          (forward-line 1))))
+        (let ((case-fold-search nil))
+          (while (search-forward key nil t)
+            (let* ((line (decode-coding-string (buffer-substring (line-beginning-position) (line-end-position)) 'utf-8))
+                   (record (ignore-errors (json-parse-string line :object-type 'hash-table
+                                                             :null-object :null :false-object :false)))
+                   (note (and (hash-table-p record) (gethash "note" record))))
+              (when (and (hash-table-p note) (equal (gethash "type" note) type)) (push note notes)))
+            (forward-line 1)))))
     (nreverse notes)))
 
 (provide 'romacs-agent-journal-file)

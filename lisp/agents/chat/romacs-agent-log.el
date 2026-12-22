@@ -22,7 +22,9 @@
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-log-place)
+(require 'romacs-agent-log-fill)
 (require 'romacs-agent-log-draft)
+(require 'romacs-agent-log-draft-keep)
 (require 'romacs-agent-log-links)
 (require 'romacs-agent-actions)
 (require 'romacs-agent-rows)
@@ -65,11 +67,15 @@ says what the chat's session says after each."
         (setq romacs-agent-log--title (romacs-agent-title session))
         (romacs-agent-log--set-session session))
       (pcase (plist-get event :type)
-        ('ring-reattach
-         (when (> (or (plist-get event :host-seq) 0) romacs-agent-log--seq)
-           (romacs-agent-log--refill-ring session)))
-        (_ (romacs-agent-log-draw session event)))
-      (when (and seq (plist-get event :last)) (setq romacs-agent-log--seq seq))
+        ('ring-reattach (romacs-agent-log-fill-gap session (or (plist-get event :host-seq) 0)))
+        ((guard romacs-agent-log--awaited) (romacs-agent-log-fill-meanwhile session event))
+        ((guard (and seq (romacs-agent-log-fill-replay-p session))) (romacs-agent-log-fill-replayed session event))
+        (_ (romacs-agent-log-draw session event)
+           (cond ((and seq (plist-get event :last)) (setq romacs-agent-log--seq seq))
+                 ;; Its connection ended: all it heard is drawn, records
+                 ;; that say nothing at its end too.
+                 ((and (null seq) (eq (romacs-agent-state session) 'detached) (eq romacs-agent-log--source romacs-agent-log-local))
+                  (setq romacs-agent-log--seq (max romacs-agent-log--seq (romacs-agent-seq session)))))))
       (romacs-agent-composer-observe-event (current-buffer) session event)
       (romacs-agent-log--separator)
       (when (eq (car romacs-agent-log--state) 'working) (romacs-agent-log--tick-start)))
@@ -138,6 +144,7 @@ where the chat reads and acts on SESSION, this editor by default
         (set-marker-insertion-type romacs-agent-log--end t)
         (romacs-agent-log--separator t)
         (puthash (romacs-agent-id session) buffer chats)
+        (romacs-agent-log--draft-keep)
         (add-hook 'kill-buffer-hook #'romacs-agent-log--unregister-chat nil t)
         (add-hook 'window-buffer-change-functions #'romacs-agent-log--shown nil t)))
     (unless later (with-current-buffer buffer (romacs-agent-log--ensure-filled)))
@@ -236,21 +243,10 @@ session, this editor's by default."
 ;; A session outlives the editor in its supervisor: a restored chat
 ;; (desktop.el, warm-restart.el) carries which session it shows and the
 ;; composer's unsent text; its transcript is drawn from the records.
-(defun romacs-agent-log--unsent ()
-  "The composer's text to save (`romacs-agent-log--draft-saved'), or nil
-when it is a queued message's.
-Such a message, there to edit, is no draft: it waits where it was, as it
-was, for the next session.  Gone from the queue meanwhile, the composer's
-text is all there is of it: a draft."
-  (unless (and romacs-agent-log-queue--editing
-               (memq romacs-agent-log-queue--editing
-                     (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
-    (romacs-agent-log--draft-saved)))
-
 (defun romacs-agent-log--desktop-save (_dirname)
   "Return desktop save metadata for the current agent chat buffer."
   (list :session (romacs-agent-id romacs-agent-log--session)
-        :draft (or (romacs-agent-log--unsent) "")
+        :draft (romacs-agent-log--draft-saved) :at (float-time)
         :places (romacs-agent-log-places)))
 
 (defun romacs-agent-log-desktop-restore (_file _name misc)
@@ -267,12 +263,7 @@ Return nil when the session is gone or settled without a non-blank draft."
       (when-let* ((buffer (romacs-agent-log-chat session t)))
         (with-current-buffer buffer
           (romacs-agent-log-place-carry (plist-get misc :places))
-          ;; A chat sending its draft has one already: the one it sends.
-          (unless (or romacs-agent-log--sending (string-empty-p draft))
-            (romacs-agent-log--edit-draft
-             (lambda () (save-excursion (goto-char (point-max)) (insert draft))))
-            (when romacs-agent-log--floating
-              (romacs-agent-composer-sync-pill (current-buffer)))))
+          (romacs-agent-log--draft-from-image draft (plist-get misc :at)))
         buffer))))
 
 (add-to-list 'desktop-buffer-mode-handlers '(romacs-agent-log-mode . romacs-agent-log-desktop-restore))
@@ -768,7 +759,7 @@ On the transcript's text:
   (setq-local scroll-conservatively 101)
   (setq-local header-line-format "")
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
-  (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--unsent)
+  (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)
   (setq-local pending-undo-list nil undo-in-region nil)
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)

@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Whether GitHub's checks passed for exactly one commit.
+
+    tools/ci/hosted-checks COMMIT [--repo OWNER/NAME]
+
+Reads the runs of .github/workflows/pr.yml that tested COMMIT itself: a push
+to beta, or a manual run. A pull request's run tests its merge with the base,
+so it is no evidence for the commit. One run must have every job of REQUIRED
+succeed. Exits 0 when one has, 1 when a job failed, 2 when the checks are
+missing, unfinished or never got a runner. Needs an authenticated `gh`.
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+WORKFLOW = 'pr.yml'
+# pr.yml's job names, held to that file by tools/tests/test_hosted_checks.py.
+REQUIRED = ('Source checks', 'Linux workspace', 'macOS base crates and host layer', 'macOS GUI and helpers')
+PASSED, FAILED, INCOMPLETE = 0, 1, 2
+
+
+def job_state(job):
+    """(STATE, WORD) of one JOB, None when the run has no such job."""
+    if job is None:
+        return INCOMPLETE, 'missing'
+    if job['status'] != 'completed':
+        return INCOMPLETE, job['status']
+    if job['conclusion'] == 'success':
+        return PASSED, 'passed'
+    if not job.get('runner_id') and not job.get('steps'):
+        return INCOMPLETE, 'never got a runner'
+    if job['conclusion'] in ('cancelled', 'skipped'):
+        return INCOMPLETE, job['conclusion']
+    return FAILED, job['conclusion']
+
+
+def judge(runs):
+    """(STATE, LINES) for RUNS, each (RUN, JOBS), newest first."""
+    states, lines = [], []
+    for run, jobs in runs:
+        named = {job['name']: job for job in jobs}
+        found = {name: job_state(named.get(name)) for name in REQUIRED}
+        state = max((state for state, _ in found.values()), key=(PASSED, INCOMPLETE, FAILED).index)
+        if state == PASSED:
+            return PASSED, [f'{run["html_url"]}: all {len(REQUIRED)} jobs passed']
+        states.append(state)
+        lines += [f'{run["html_url"]}: {name}: {word}' for name, (job, word) in found.items() if job != PASSED]
+        if any(word == 'never got a runner' for _, word in found.values()):
+            lines.append(f'  ; fix: gh run rerun {run["id"]} --failed')
+    if not runs:
+        lines = [f'no push or manual run of {WORKFLOW} tested this commit']
+    return FAILED if FAILED in states else INCOMPLETE, lines
+
+
+def gh(path):
+    """Every page of the GitHub API's answer to PATH."""
+    out = subprocess.run(['gh', 'api', '--paginate', '--slurp', path], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return json.loads(out)
+
+
+def runs_of(repo, commit):
+    pages = gh(f'repos/{repo}/actions/workflows/{WORKFLOW}/runs?head_sha={commit}&per_page=100')
+    runs = [run for page in pages for run in page['workflow_runs']
+            if run['head_sha'] == commit and run['event'] in ('push', 'workflow_dispatch')]
+    for run in sorted(runs, key=lambda run: run['id'], reverse=True):
+        pages = gh(f'repos/{repo}/actions/runs/{run["id"]}/jobs?filter=latest&per_page=100')
+        yield run, [job for page in pages for job in page['jobs']]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('commit')
+    parser.add_argument('--repo', default='romacs-org/romacs')
+    options = parser.parse_args()
+    if not re.fullmatch('[0-9a-f]{40}', options.commit):
+        parser.error('COMMIT is a full 40-digit commit id')
+    try:
+        state, lines = judge(list(runs_of(options.repo, options.commit)))
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        print(f'hosted-checks: GitHub did not answer: {error}', file=sys.stderr)
+        return INCOMPLETE
+    print('\n'.join(lines))
+    print(f'hosted-checks: {("passed", "FAILED", "incomplete")[state]} for {options.commit}')
+    return state
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

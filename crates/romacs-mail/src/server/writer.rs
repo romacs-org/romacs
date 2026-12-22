@@ -1,6 +1,7 @@
 //! The daemon's only writable connection, search slots and Maildir rescan schedule.
 
 use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan};
+use crate::db::fast_index::FastIndex;
 use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, execute_search};
@@ -141,6 +142,9 @@ impl Writer {
                 if !tags.changed_threads.is_empty() {
                     self.shared.emit_changed(&tags.changed_threads);
                 }
+                if let Some(why) = tags.not_learnt {
+                    self.shared.emit_untrained(&why);
+                }
             }
             Err(err) => {
                 let _ = cmd.reply.send(Err(err));
@@ -184,11 +188,15 @@ impl Writer {
         }
     }
 
+    /// What is committed is so whatever goes wrong here: an index half
+    /// refreshed is read anew.
     fn refresh_threads(&self, threads: &[i64]) {
         if !threads.is_empty()
             && let Ok(mut index) = self.shared.fast_index.write()
+            && index.refresh_threads(&self.conn, threads).is_err()
+            && let Ok(read) = FastIndex::load(&self.conn)
         {
-            let _ = index.refresh_threads(&self.conn, threads);
+            *index = read;
         }
     }
 }

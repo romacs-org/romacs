@@ -166,6 +166,10 @@ LIMIT of them; return how many."
       (cl-incf retired))
     retired))
 
+(defvar romacs-mcp-serving nil
+  "Non-nil in an agent's call, for its own turn alone: bound, never set,
+unlike `romacs-mcp--active', which every turn sees while the call waits.")
+
 (defun romacs-mcp--run (request)
   "Run REQUEST, the active one, and answer it unless it answers later.
 Return non-nil when it was answered now, not deferred, held or quit."
@@ -177,7 +181,7 @@ Return non-nil when it was answered now, not deferred, held or quit."
     (condition-case failure
         (if (plist-get request :error)
             (signal 'romacs-mcp-protocol-error (plist-get request :error))
-          (let ((result (romacs-mcp--dispatch peer message)))
+          (let ((result (let ((romacs-mcp-serving t)) (romacs-mcp--dispatch peer message))))
             (setq deferred (eq (car-safe result) 'romacs-mcp--deferred))
             (if deferred
                 (romacs-mcp--defer-request request id (nth 1 result) (nth 3 result)

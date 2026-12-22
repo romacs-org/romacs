@@ -292,11 +292,13 @@ fn batch_command_line_matches_pinned_gnu() {
 }
 
 /// `--world-build` in DIR, the HOME `run` gives: the store, the GUI's world
-/// and the batch world.
+/// and the batch world. `ROMACS_WORLD_STORE` names that store to a builder
+/// whose own cache is elsewhere: one world serves every HOME.
 fn world_build(dir: &Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["--loadup", "--world-build"]).current_dir(dir)
-        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("builder-cache"))
         .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
+        .env("ROMACS_WORLD_STORE", dir.join("cache/romacs/worlds"))
         .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").env_remove("ROMACS_WORLD").output().unwrap();
     assert!(output.status.success(), "--world-build: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(stored(dir, "rwi").len(), 2, "--world-build built the GUI's and the batch world");

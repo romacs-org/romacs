@@ -25,29 +25,15 @@
   (when (romacs-agent-log-local-source-p romacs-agent-board-source)
     (romacs-agent-board--refresh)))
 
-(defun romacs-agent-board--listing-event (session event)
-  "Invalidate the local listing when EVENT can move its filter inputs.
-A settlement of a SESSION not loaded reads its row alone again."
-  (when-let* ((type (plist-get event :type))
-              ((memq type '(changed selection cwd title settled)))
+(defun romacs-agent-board--listing-event (_session event)
+  "Invalidate the local listing when EVENT can move its filter inputs."
+  (when-let* (((memq (plist-get event :type) '(changed selection cwd title settled)))
               ((romacs-agent-log-local-source-p romacs-agent-board-source))
               (buffer (get-buffer romacs-agent-board--name)))
-    (with-current-buffer buffer
-      (if (not (eq type 'settled))
-          (setq romacs-agent-board--listing nil)
-        (unless (romacs-agent-loaded (romacs-agent-id session))
-          (romacs-agent-board--reread-row (romacs-agent-id session))
-          (setq romacs-agent-board--listing nil))))))
-
-(defun romacs-agent-board--unloaded ()
-  "Read the store after paint, now when shown or once shown again:
-sessions unloaded are known by their rows."
-  (when-let* ((buffer (get-buffer romacs-agent-board--name)))
-    (with-current-buffer buffer (romacs-agent-board--store-wanted))
-    (when (romacs-agent-board--shown) (romacs-agent-board--refresh-soon buffer))))
+    (with-current-buffer buffer (setq romacs-agent-board--listing nil))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-board--listing-event)
-(add-hook 'romacs-agent-unloaded-hook #'romacs-agent-board--unloaded)
+(add-hook 'romacs-agent-unloaded-hook #'romacs-agent-board--local-refresh)
 (add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)
 
 (with-eval-after-load 'romacs-mode-menu

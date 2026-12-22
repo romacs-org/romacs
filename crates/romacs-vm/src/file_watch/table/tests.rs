@@ -209,7 +209,8 @@ fn remove_cancels_pending_rename_and_refcounts_directory() {
     assert!(table.deadline().is_some());
 
     let (rm1, pending1, deadline_changed1) = table.remove(w1);
-    assert_eq!(rm1, None);
+    assert_eq!(rm1, Some(1));
+    assert!(table.has_dir(1), "the file watch still needs the directory");
     assert!(deadline_changed1);
     assert!(table.deadline().is_none());
     let pending1 = pending1.expect("pending moved-from flushed as deleted");
@@ -218,6 +219,7 @@ fn remove_cancels_pending_rename_and_refcounts_directory() {
 
     let (rm2, pending2, deadline_changed2) = table.remove(w2);
     assert_eq!(rm2, Some(1));
+    assert!(!table.has_dir(1));
     assert!(pending2.is_none());
     assert!(!deadline_changed2);
     assert!(table.is_empty());

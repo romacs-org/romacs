@@ -93,7 +93,7 @@ const SIDES: &[(&str, Side)] = &[
     // browser_service.rs: the pages' mirror is locked against the thread
     // that reads the helper's pushes, and requests go down its socket.
     ("browser.open", Cross), ("browser.navigate", Cross), ("browser.go", Cross), ("browser.resize", Cross),
-    ("browser.set_hidden", Cross), ("browser.focus", Cross), ("browser.key", Cross), ("browser.text", Cross), ("browser.mouse", Cross),
+    ("browser.set_hidden", Cross), ("browser.set_watched", Cross), ("browser.focus", Cross), ("browser.key", Cross), ("browser.text", Cross), ("browser.mouse", Cross),
     ("browser.close", Cross), ("browser.page_state", Cross),
     ("browser.settled", Cross), ("browser.call", Cross), ("browser.take_reply", Cross), ("browser.cancel", Cross),
     ("browser.answer", Cross), ("browser.download", Cross),
@@ -299,6 +299,7 @@ impl crate::BrowserHost for Counted<Box<dyn crate::BrowserHost>> {
         fn go(&mut self, page: u64, go: crate::BrowserGo) -> Result<(), String>;
         fn resize(&mut self, page: u64, width: u32, height: u32, scale: f32) -> Result<(), String>;
         fn set_hidden(&mut self, page: u64, hidden: bool) -> Result<(), String>;
+        fn set_watched(&mut self, page: u64, watched: bool) -> Result<(), String>;
         fn focus(&mut self, page: u64, focused: bool) -> Result<(), String>;
         fn key(&mut self, page: u64, key: &crate::BrowserKey) -> Result<(), String>;
         fn mouse(&mut self, page: u64, mouse: &crate::BrowserMouse) -> Result<(), String>;

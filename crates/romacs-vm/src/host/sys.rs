@@ -14,9 +14,11 @@
 //! `exit_group` are in its runtime module, a feature left off here: it is for
 //! C runtimes that replace the C library rather than run beside it.
 //!
-//! On macOS: no `ioprio_set` (niceness alone lowers a worker), no
+//! On macOS: no `ioprio_set` (a priority class or a thread's quality of
+//! service stands in), no
 //! `perf_event_open` (no instruction counter), entropy from
 //! `getentropy`, and no pidfd (`ENOSYS`).
+use super::Priority;
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io;
@@ -45,20 +47,43 @@ pub(super) fn close_owned(fd: OwnedFd) -> io::Result<()> {
     close(fd.into_raw_fd())
 }
 
-/// `ioprio_set(2)` of the calling thread to IO (class << 13 | level); best
-/// effort. rustix has no ioprio call.
+/// `ioprio_set(2)` of the calling thread for PRIORITY; best effort. rustix
+/// has no ioprio call.
 #[cfg(target_os = "linux")]
-pub(super) fn set_io_priority(io: libc::c_long) {
+pub(super) fn step_back(priority: Priority) {
     const IOPRIO_WHO_PROCESS: libc::c_long = 1;
+    const IOPRIO_CLASS_BE: libc::c_long = 2;
+    const IOPRIO_CLASS_IDLE: libc::c_long = 3;
+    let io = match priority {
+        Priority::Idle => IOPRIO_CLASS_IDLE << 13,
+        Priority::Worker => (IOPRIO_CLASS_BE << 13) | 7,
+    };
     // UNSAFE(rustix has no ioprio_set: a raw system call)
     // SAFETY: ioprio_set takes three integers and reads no memory.
     unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0 as libc::c_long, io) };
 }
 
-/// Nothing: macOS has no `ioprio_set`, and the C library's I/O policy
-/// call (`setiopolicy_np`) is not in the libc crate.
+/// The process's background band for idle work: the efficiency cores and
+/// throttled I/O. A worker keeps the ordinary band, as the session waits
+/// for it. Best effort.
 #[cfg(target_os = "macos")]
-pub(super) fn set_io_priority(_io: libc::c_long) {}
+pub(super) fn step_back(priority: Priority) {
+    if priority == Priority::Idle {
+        // UNSAFE(rustix has no Darwin priority classes: only the C library's setpriority takes them)
+        // SAFETY: setpriority takes three integers and reads no memory.
+        unsafe { libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, libc::PRIO_DARWIN_BG) };
+    }
+}
+
+/// The calling thread's quality of service: utility, below the session's
+/// threads. Never background, whose throttled I/O would hold up a restart
+/// that waits for an image. Best effort.
+#[cfg(target_os = "macos")]
+pub(super) fn step_thread_back(_: Priority) {
+    // UNSAFE(rustix has no thread quality of service: a C library call)
+    // SAFETY: the call takes a class and a priority, and changes this thread alone.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
+}
 
 /// sysconf(3) of NAME: the C library's answer, which for the processor
 /// counts and `ARG_MAX` no kernel interface rustix wraps gives.

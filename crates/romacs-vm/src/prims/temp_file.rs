@@ -151,7 +151,7 @@ pub(super) fn make_temp(cx: &mut Leaf<'_>, args: [Value; 3], dir_flag: Value) ->
     let (head, tail) = (cx.string_text(args[0])?, cx.string_text(args[1])?);
     utf8_file_names(cx, "filesave")?;
     let kind = Kind::of(dir_flag);
-    if cx.can_park_file_io() {
+    if cx.parks_file_io("make-temp-file") {
         return cx.temp_file_job(
             move |stop| {
                 #[cfg(test)]

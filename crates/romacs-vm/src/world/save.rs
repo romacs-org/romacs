@@ -254,7 +254,7 @@ fn retire(replaced: Written) {
     let retiring = std::thread::Builder::new().name("romacs-live-image-end".into())
         // HOST(pure): starts a thread of this process, no outside resource (rule 5)
         .spawn(move || {
-            crate::host::lower_priority(crate::host::Priority::Idle);
+            crate::host::lower_thread_priority(crate::host::Priority::Idle);
             drop(replaced);
         });
     // With no thread to be had the image went here, with the closure.
@@ -333,7 +333,7 @@ fn write(copy: Copy, world: &[u8; 32], generation: u32, pass: Report) -> Result<
     // Off a busy machine's CPUs while the session's threads want them: a
     // profile on a saturated host saw the session's threads wait on the run
     // queue behind the writer.
-    crate::host::lower_priority(crate::host::Priority::Idle);
+    crate::host::lower_thread_priority(crate::host::Priority::Idle);
     let published = publish(copy, live_key(world, generation));
     drop(closing);
     let image = published?;

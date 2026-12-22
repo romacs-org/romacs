@@ -89,7 +89,7 @@ pub(super) fn attach_cells(vm: &mut Vm) {
 /// does: a throw out of that loop ends the session normally. The VM up to
 /// the chain's end is the batch world's ([`boot`]).
 pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), String> {
-    let store = batch_store(store, |name| std::env::var_os(name));
+    let store = store.or_else(environment_store);
     configure_compiled_lisp(store.as_deref(), false, None);
     super::spawn_evaluator(move || -> Result<(), String> {
         let mut vm = boot(store, false)?;
@@ -116,12 +116,17 @@ pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Resu
     })?.join().map_err(|_| "batch evaluator panicked".to_owned())?
 }
 
-/// The world store a batch session that names none on its command line
-/// takes from its environment: what a test runner hands the sessions its
-/// tests start, which inherit it, as its hosts take `--world-store`.
+/// The world store a session, live or batch, that names none on its command
+/// line takes from its environment: what a test runner hands the sessions
+/// its tests start, which inherit it, so that one world serves every HOME.
 const STORE_ENV: &str = "ROMACS_WORLD_STORE";
 
-/// A batch session's store: GIVEN by `--world-store`, else the one
+/// The store this process's environment names, if any.
+pub fn environment_store() -> Option<PathBuf> {
+    batch_store(None, |name| std::env::var_os(name))
+}
+
+/// A session's store: GIVEN by `--world-store`, else the one
 /// [`STORE_ENV`] names in GET's environment, absolute as `--world-store`
 /// makes it; none when that is unset or empty.
 fn batch_store(given: Option<PathBuf>, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {

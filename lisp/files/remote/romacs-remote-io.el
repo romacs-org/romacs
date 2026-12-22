@@ -5,8 +5,8 @@
 
 ;;; Commentary:
 
-;; Zero-temp-file `insert-file-contents' and `write-region', single-RPC Dired
-;; `insert-directory', remote-side copy/rename, and `file-local-copy'.
+;; Zero-temp-file `insert-file-contents' and `write-region', `insert-directory'
+;; through ls-lisp, remote-side copy/rename, and `file-local-copy'.
 
 ;;; Code:
 
@@ -24,6 +24,7 @@
 (declare-function romacs--remote-delete "remote.rs" (filename &optional recursive is-dir))
 (declare-function romacs--remote-file-p "remote.rs" (filename))
 (declare-function romacs--remote-parse "remote.rs" (filename))
+(declare-function ls-lisp--insert-directory "ls-lisp" (file switches wildcard full-directory-p))
 
 (defun romacs-remote--decode-bytes (bytes filename)
   "Decode unibyte BYTES for FILENAME using Emacs coding settings."
@@ -102,38 +103,19 @@
         (message "Wrote %s" expanded))
       nil)))
 
-(defun romacs-remote--format-dired-time (mtime)
-  "Format MTIME as a compact ls-style timestamp string."
-  (format-time-string "%Y-%m-%d %H:%M" mtime))
-
-(defun romacs-remote--insert-dired-entry (name attr)
-  "Insert one formatted Dired line for NAME with `file-attributes' ATTR."
-  (let* ((ftype (nth 0 attr))
-         (nlinks (or (nth 1 attr) 1))
-         (uid (format "%s" (or (nth 2 attr) "?")))
-         (gid (format "%s" (or (nth 3 attr) "?")))
-         (mtime (romacs-remote--format-dired-time (nth 5 attr)))
-         (size (or (nth 7 attr) 0))
-         (modes (or (nth 8 attr) "----------")))
-    (insert (format "  %s %3d %-8s %-8s %8d %s " modes nlinks uid gid size mtime))
-    (let ((beg (point)))
-      (insert name)
-      (put-text-property beg (point) 'dired-filename t))
-    (when (stringp ftype)
-      (insert " -> " ftype))
-    (insert "\n")))
-
-(defun romacs-remote--insert-directory (filename _switches &optional _wildcard full-directory-p)
-  "Handle `insert-directory' via a single `romacs--remote-read-dir' RPC."
-  (let ((expanded (expand-file-name filename)))
-    (if (and full-directory-p (file-directory-p expanded))
-        (let ((entries (romacs--remote-read-dir expanded t 'string)))
-          (insert (format "  total %d\n" (length entries)))
-          (dolist (entry entries)
-            (when (cdr entry)
-              (romacs-remote--insert-dired-entry (car entry) (cdr entry)))))
-      (when-let* ((attr (romacs--remote-stat expanded nil 'string)))
-        (romacs-remote--insert-dired-entry (file-name-nondirectory (directory-file-name expanded)) attr)))))
+(defun romacs-remote--insert-directory (filename switches &optional wildcard full-directory-p)
+  "Handle `insert-directory' with ls-lisp, over one read of the directory.
+SWITCHES is a string or a list of strings, as `insert-directory' takes it.
+A single file that is gone lists as nothing, for a list of files to go on
+past it as `ls' does; its name is a pattern only with WILDCARD."
+  (require 'ls-lisp)
+  (condition-case err
+      (let ((ls-lisp-support-shell-wildcards (and wildcard ls-lisp-support-shell-wildcards)))
+        (ls-lisp--insert-directory filename (if (listp switches) (string-join switches " ") switches)
+                                   wildcard full-directory-p))
+    (file-error
+     (when (or wildcard full-directory-p (file-exists-p filename))
+       (signal (car err) (cdr err))))))
 
 (defun romacs-remote--same-host-p (a b)
   "Return non-nil when A and B reside on the same remote connection."

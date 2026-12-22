@@ -678,6 +678,8 @@ SWITCHES is a list of characters.  Default sorting is alphabetic."
 	(while file-alist
 	  (if (or (eq (cadr (setq el (car file-alist))) t) ; directory
                   (and (stringp (cadr el))
+                       ;; Each target is a round trip on a remote host.
+                       (not (file-remote-p default-directory))
                        (file-directory-p (cadr el)))) ; symlink to a directory
 	      (setq dirs (cons el dirs))
 	    (setq files (cons el files)))

@@ -28,7 +28,6 @@ mod fs;
 mod inspect;
 mod isolate;
 mod process;
-#[cfg(target_os = "macos")]
 mod proc_table;
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -47,6 +46,8 @@ pub use sys::Passwd;
 pub use blocking::{Blocking, Since, Tally, blocked, blocking, blocking_now, set_span, take_blocked_by};
 #[cfg(test)]
 pub(crate) use blocking::tests::as_evaluator;
+#[cfg(test)]
+pub(crate) use fs::listing::tests::{entries_read, entries_read_with};
 
 pub use clock::{
     boot_clock, clock, clock_ticks_per_second, collection_clock, collection_time, cpu_sampler, instruction_count, load_average, memory_info,
@@ -61,10 +62,11 @@ pub use env::{
 pub(crate) use env::RUNTIME_EPOCH;
 
 pub use fs::{
-    DirEntry, FsUsage, Ids, Input, Probe, ReadDir, absolute, access, canonicalize, entry_type, file_metadata, metadata,
-    names_working_directory, open_child_input, open_input, posix_acl, probe, random_source, read_dir, read_file,
+    FsUsage, Ids, Input, Probe, absolute, access, canonicalize, entry_type, file_metadata, metadata,
+    names_working_directory, open_child_input, open_input, posix_acl, probe, random_source, read_file,
     read_link, read_to_string, statvfs, symlink_metadata,
 };
+pub use fs::listing::{DirEntry, ReadDir, read_dir};
 pub use fs::output::{
     chmod, clone_file, close_file, create_dir, create_dir_all, fchown, hard_link, open_output, remove_dir, remove_file, rename,
     rename_noreplace, set_posix_acl, set_times, symlink, sync_all, sync_dir, temp_file, truncate, write,
@@ -92,11 +94,11 @@ pub use inspect::{inspect_answer, inspect_enable, inspect_request, inspect_targe
 
 #[cfg(any(test, feature = "test-hooks"))]
 pub use isolate::test_block;
-pub(crate) use isolate::fork_threaded;
+pub(crate) use isolate::{end_with_parent, fork_threaded, forks_possible, passable_pidfd, signal_worker, worker_sockets_end};
 pub use isolate::{
     USER_SIGNAL_NAMES, await_gate, catch_isolate_signals, catch_user_signals, clear_user_signal_arrival, drain_isolate_wake, exit_at_once,
     fork_isolate, forked_child, forked_child_reset, interrupt_pending, isolate_wake_fd, limit_termination, open_gate, other_threads, parent_pid,
-    packet_region, pidfd_send_signal, process_pss, read_packet_region, recv_packet, safepoint_pending, send_packet, set_nonblocking, set_parent_death_signal,
+    packet_region, pidfd_send_signal, process_pss, read_packet_region, recv_packet, safepoint_pending, send_packet, set_nonblocking,
     socketpair, spawn_isolate, take_interrupt, take_terminate_quit, take_user_signal, take_user_signals, terminate_pending, thread_affinity,
     thread_id, user_signal_waiting, workers_possible,
 };
@@ -104,10 +106,12 @@ pub use isolate::{
 pub use quit_wake::{QuitWake, forget_quit_wake, made_quit_wake, quit_wake};
 
 pub(crate) use process::message_writer;
+#[cfg(target_os = "macos")]
+pub(crate) use process::descriptor_limit;
 pub use process::{
     Priority, Processors, account_names, allocate_pty, catch_termination_signals, child, close_standard_stream, command,
     command_line_max, current_dir, current_exe, daemon, die_with_parent, egid, emergency_writer, error_text, euid, event_line, eventfd, foreign, gid,
-    group_by_gid, group_by_name, kill, lower_priority, messages_to_stderr, open_tty, os_release, pid, pidfd_open, pipe, processors,
+    group_by_gid, group_by_name, kill, lower_priority, lower_thread_priority, messages_to_stderr, open_tty, os_release, pid, pidfd_open, pipe, process_alive, processors, raise_descriptor_limit,
     set_daemon, set_emergency_writer, set_gui_messages, set_process_name, set_thread_name, set_umask, signal_text, spawn_child, sqlite_open, system_name,
     termination_signal, uid, umask, user_by_name, user_by_uid, with_signals_blocked,
 };
@@ -117,8 +121,10 @@ pub use socket::{
     keeper_reconnect, listen, listen_local, lookup_addresses, resolve,
 };
 
+pub use proc_table::process_ids;
+pub(crate) use proc_table::{Attribute, process_attributes};
 #[cfg(target_os = "macos")]
-pub use proc_table::{ProcessRecord, Task, Usage, process_arguments, process_ids, process_record, process_state};
+pub use proc_table::{process_arguments, process_state};
 
 pub use record::{
     Fact, FactClass, Mode, P_ENV, Pinned, Site, SiteGuard, begin_recipe, class, encoded, end_at_dump_point, enter_build, enter_record, form_site,

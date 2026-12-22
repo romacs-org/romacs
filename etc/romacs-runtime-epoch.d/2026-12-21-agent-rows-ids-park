@@ -1,0 +1,1 @@
+Agent id lookups take a list of prefixes and answer t where the turn cannot wait for a scan.

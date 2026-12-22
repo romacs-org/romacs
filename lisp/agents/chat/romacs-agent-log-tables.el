@@ -53,6 +53,56 @@ LABELS, and LINKS on `romacs-agent-log-table'."
   '(face invisible display fontified composition romacs-agent-log-table romacs-markdown-link-target)
   "What a table's text carries of its drawing, not of the transcript.")
 
+(defconst romacs-agent-log-tables--diff-cost 2048
+  "How far a table's row is compared with its grid (`replace-region-contents').
+Unbounded, that grows with the square of the row.")
+
+(defun romacs-agent-log-tables--held-p (beg end)
+  "Whether point, a marker or an overlay's edge lies between BEG and END."
+  (or (romacs--position-held-p beg end) (< (next-overlay-change beg) end)))
+
+(defun romacs-agent-log-tables--row-ends (text)
+  "Where each row of TEXT ends, a table's Markdown or its grid, in order.
+The header's row holds the rule under it, a grid's rows each the rule that
+ends them."
+  (let ((drawn (string-prefix-p "+-" text)) (at 0) (ends nil))
+    (while (< at (length text))
+      (let ((next (if-let* ((newline (string-search "\n" text at))) (1+ newline) (length text))))
+        (when (and (> at 0) (or (not drawn) (eq (aref text at) ?+)))
+          (push next ends))
+        (setq at next)))
+    (nreverse ends)))
+
+(defun romacs-agent-log-tables--replace-row (beg end row)
+  "Replace BEG..END with ROW, its properties and no others.
+Point, the markers and the overlays within follow the words they are at."
+  (if (not (romacs-agent-log-tables--held-p beg end))
+      (replace-region-contents beg end row 0)
+    (replace-region-contents beg end row nil romacs-agent-log-tables--diff-cost)
+    ;; The characters that matched kept their old properties.
+    (let ((at 0))
+      (while (< at (length row))
+        (let ((next (next-property-change at row (length row))))
+          (set-text-properties (+ beg at) (+ beg next) (text-properties-at at row))
+          (setq at next))))))
+
+(defun romacs-agent-log-tables--replace (beg end grid)
+  "Replace the table BEG..END with GRID, another drawing of it, row by row.
+Only a row that holds someone's place is compared with its new text.  When
+the two have different numbers of rows, as when only one is a grid in panels,
+the table is compared as one row."
+  (let ((old (and (romacs-agent-log-tables--held-p beg end)
+                  (romacs-agent-log-tables--row-ends (buffer-substring-no-properties beg end))))
+        (new (romacs-agent-log-tables--row-ends grid)))
+    (if (or (null old) (/= (length old) (length new)))
+        (romacs-agent-log-tables--replace-row beg end grid)
+      ;; From the last, so the places of those before stay.
+      (cl-loop for (old-end old-start) on (nreverse (cons 0 old))
+               for (new-end new-start) on (nreverse (cons 0 new))
+               while old-start
+               do (romacs-agent-log-tables--replace-row (+ beg old-start) (+ beg old-end)
+                                                        (substring grid new-start new-end))))))
+
 (defun romacs-agent-log-tables--put (beg end grid)
   "Put GRID, or the source it is drawn from, in place of BEG..END, with
 what the transcript marks there:
@@ -70,14 +120,7 @@ its entry and round on the first character, the rest throughout."
     (setq grid (romacs-agent-log--sealed grid))
     (romacs-agent-log--writing
       (let ((inhibit-quit t))
-        ;; Diff the text so point, mark, and narrowing follow the surviving cells.
-        (replace-region-contents beg end grid)
-        ;; Matching characters keep old properties in `replace-region-contents'.
-        (let ((at 0))
-          (while (< at (length grid))
-            (let ((next (next-property-change at grid (length grid))))
-              (set-text-properties (+ beg at) (+ beg next) (text-properties-at at grid))
-              (setq at next))))))
+        (romacs-agent-log-tables--replace beg end grid)))
     (length grid)))
 
 (defun romacs-agent-log-tables--ended-p (stop end)
@@ -89,19 +132,24 @@ A line still coming may yet become a row."
     (and (search-forward "\n" end t)
          (progn (goto-char stop) (re-search-forward "[^ \t\n]" end t)))))
 
+(defun romacs-agent-log-tables--links-p (table)
+  "Whether TABLE, a block, may hold a link: what one opens with is in it."
+  (save-excursion
+    (goto-char (nth 1 table))
+    (re-search-forward "[[<]" (nth 2 table) t)))
+
 (defun romacs-agent-log-tables--entry-links (start end)
   "Return Markdown links in START..END with already-drawn tables masked out."
-  (when (save-excursion (goto-char start) (re-search-forward "[\\[<]" end t))
-    (let ((at start) (parts nil))
-      (while (< at end)
-        (if (get-text-property at 'romacs-agent-log-table)
-            (let ((next (next-single-property-change at 'romacs-agent-log-table nil end)))
-              (push (make-string (- next at) ?\s) parts)
-              (setq at next))
-          (let ((next (or (text-property-not-all at end 'romacs-agent-log-table nil) end)))
-            (push (buffer-substring-no-properties at next) parts)
-            (setq at next))))
-      (romacs-markdown-links-in-string (apply #'concat (nreverse parts))))))
+  (let ((at start) (parts nil))
+    (while (< at end)
+      (if (get-text-property at 'romacs-agent-log-table)
+          (let ((next (next-single-property-change at 'romacs-agent-log-table nil end)))
+            (push (make-string (- next at) ?\s) parts)
+            (setq at next))
+        (let ((next (or (text-property-not-all at end 'romacs-agent-log-table nil) end)))
+          (push (buffer-substring-no-properties at next) parts)
+          (setq at next))))
+    (romacs-markdown-links-in-string (apply #'concat (nreverse parts)))))
 
 (defun romacs-agent-log-tables--slice-links (links start beg stop)
   "Return LINKS inside BEG..STOP with offsets relative to BEG (origin START)."
@@ -124,7 +172,8 @@ drawn ends, if any."
     (let ((width (romacs-agent-log-tables--width))
           (labels (and (save-excursion (goto-char start) (search-forward "]:" end t))
                        (romacs-markdown-labels start end)))
-          (entry-links (romacs-agent-log-tables--entry-links start end))
+          (entry-links (and (cl-some #'romacs-agent-log-tables--links-p tables)
+                            (romacs-agent-log-tables--entry-links start end)))
           last)
       ;; From the last, so the places of those before stay.
       (pcase-dolist (`(,_ ,beg ,stop . ,_) (reverse tables))

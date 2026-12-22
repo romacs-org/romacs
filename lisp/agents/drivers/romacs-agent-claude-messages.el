@@ -40,7 +40,7 @@ every replay."
            (uuid (romacs-agent--value (gethash "uuid" line)))
            (id (concat "m-" (or uuid (secure-hash 'md5 text))))
            (message (romacs-agent-make-message id "external" from nil body))
-           (time (romacs-agent-transcript--time (gethash "timestamp" line))))
+           (time (romacs-agent-transcript-time (gethash "timestamp" line))))
       (list (list :type 'input :text body :messages (list (append message (list :time time))))))))
 
 (defun romacs-agent--claude-reply-line (address)

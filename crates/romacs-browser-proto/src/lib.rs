@@ -11,13 +11,14 @@
 //! - **frames** (class [`FRAME_CLASS`]): the helper sends each accelerated
 //!   paint as DMA-BUF planes, their descriptors beside the record, and waits
 //!   for the frame's ack, bounded. The display runtime reads this socket; the
-//!   VM never does.
+//!   VM never does. Only a page a surface shows ([`Request::Watched`]) sends.
 //!
 //! A page is named by the id the session gave it when it opened it, or,
 //! for a page a page opened (a popup, a link to a new tab), by the id the
 //! helper gave it, from the base [`Request::PopupIds`] gives it (at least
-//! [`POPUP_BASE`]): one id everywhere, the frame socket's included. Both sides are built from one tree, so each speaks exactly [`VERSION`], and
-//! [`FRAME_VERSION`] on the frame socket.
+//! [`POPUP_BASE`]): one id everywhere, the frame socket's included. Each side
+//! speaks control [`VERSION`] to [`WATCHED_VERSION`], and exactly [`FRAME_VERSION`]
+//! on the frame socket.
 //!
 //! What a page asks the user (a dialog, a file, a permission, credentials,
 //! a download's path) is one seam, [`prompt`]: a [`Push::Prompt`] the
@@ -46,6 +47,8 @@ pub const FRAME_NAME: &str = "browser-frames";
 pub const VERSION: u16 = 6;
 /// Control v7: adds [`Request::SoftwareDisplay`] and typed [`Presentation`] negotiation.
 pub const PRESENTATION_VERSION: u16 = 7;
+/// Control v8: adds [`Request::Watched`]. A session of an older one sends none.
+pub const WATCHED_VERSION: u16 = 8;
 /// Maximum DMA-BUF `(fourcc, modifier)` pairs a [`DmabufDisplay`] may carry (`u16::MAX`).
 pub const MAX_DMABUF_FORMATS: usize = u16::MAX as usize;
 /// The least base of the ids the helper gives pages pages open; the
@@ -61,9 +64,9 @@ pub const FRAME_VERSION: u16 = 5;
 
 /// Legacy v6-only control class, kept for existing v6 peers.
 #[must_use] pub fn class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=VERSION) }
-/// Control class supporting legacy v6 Linux peers and v7 [`Presentation`] negotiation.
-#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=PRESENTATION_VERSION) }
-/// Control class requiring v7 [`Presentation`] negotiation (`Shm` or non-Linux helpers).
+/// Every control version a helper speaks, legacy v6 Linux peers' included.
+#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=WATCHED_VERSION) }
+/// The control class of a peer of v7 alone, which has [`Presentation`] negotiation and no [`Request::Watched`].
 #[must_use] pub fn presentation_class() -> ClassRange { ClassRange::new(CLASS, NAME, PRESENTATION_VERSION..=PRESENTATION_VERSION) }
 #[must_use] pub fn frame_class() -> ClassRange { ClassRange::new(FRAME_CLASS, FRAME_NAME, FRAME_VERSION..=FRAME_VERSION) }
 
@@ -174,6 +177,9 @@ pub enum Request {
     /// [`POPUP_BASE`] below [`POPUP_LIMIT`]: each helper the session starts
     /// gets a new one first, so no id names pages of two helpers.
     PopupIds { base: u64 },
+    /// Whether a surface shows PAGE's paints. A page starts unwatched: in
+    /// a helper with a frame socket it paints slowly and sends none.
+    Watched { page: u64, watched: bool },
 }
 
 /// A mouse button, as CEF numbers them.
@@ -284,6 +290,8 @@ pub mod kind {
     pub const POPUP_IDS: u16 = 16;
     /// Control v7 software presentation (`Request::SoftwareDisplay`): no body.
     pub const SOFTWARE_DISPLAY: u16 = 17;
+    /// page u64, watched u8.
+    pub const WATCHED: u16 = 18;
 
     /// Helper: cef version str, chromium version str, api version u32.
     /// Sent once, after libcef initialised.
@@ -305,6 +313,7 @@ pub mod kind {
     /// Helper: opener u64, page u64, url str, disposition u8 (0 popup,
     /// 1 foreground tab, 2 background tab, 3 new window).
     pub const POPUP_OPENED: u16 = 28;
+    pub const MAILTO: u16 = 29; // Helper: page u64, url str.
 }
 
 impl Request {
@@ -340,6 +349,7 @@ impl Request {
             Request::PromptReply { prompt, ok, values } => (kind::PROMPT_REPLY, prompt::write_values(w.u64(*prompt).u8(u8::from(*ok)), values)),
             Request::Download { download, action } => (kind::DOWNLOAD, w.u32(*download).u8(action.code())),
             Request::PopupIds { base } => (kind::POPUP_IDS, w.u64(*base)),
+            Request::Watched { page, watched } => (kind::WATCHED, w.u64(*page).u8(u8::from(*watched))),
         };
         (kind, w.finish())
     }
@@ -383,6 +393,7 @@ impl Request {
             kind::DOWNLOAD => Request::Download { download: r.u32()?, action: DownloadAction::of(r.u8()?)? },
             kind::POPUP_IDS => Request::PopupIds { base: r.u64()? },
             kind::SOFTWARE_DISPLAY => Request::SoftwareDisplay,
+            kind::WATCHED => Request::Watched { page: r.u64()?, watched: r.u8()? != 0 },
             _ => return Ok(None),
         }))
     }
@@ -502,6 +513,8 @@ pub enum Push {
     /// yet), which wants to be shown as DISPOSITION says: it comes before
     /// anything else of PAGE's, whose first load's serial is 1.
     PopupOpened { opener: u64, page: u64, url: String, disposition: PopupDisposition },
+    /// The user followed a `mailto:` link in PAGE, which stays where it is.
+    Mailto { page: u64, url: String },
 }
 
 impl Push {
@@ -518,6 +531,7 @@ impl Push {
             Push::PromptGone { page, prompt } => (kind::PROMPT_GONE, w.u64(*page).u64(*prompt)),
             Push::Download { page, download } => (kind::DOWNLOAD_STATE, download.write(w.u64(*page))),
             Push::PopupOpened { opener, page, url, disposition } => (kind::POPUP_OPENED, w.u64(*opener).u64(*page).str(url).u8(disposition.code())),
+            Push::Mailto { page, url } => (kind::MAILTO, w.u64(*page).str(url)),
         };
         (kind, w.finish())
     }
@@ -547,6 +561,7 @@ impl Push {
                 let Some(disposition) = PopupDisposition::of(r.u8()?) else { return Ok(None) };
                 Push::PopupOpened { opener, page, url, disposition }
             }
+            kind::MAILTO => Push::Mailto { page: r.u64()?, url: r.str()?.to_owned() },
             _ => return Ok(None),
         }))
     }
@@ -745,7 +760,7 @@ impl Presentation {
     #[must_use] pub fn label(&self) -> &'static str { match self { Self::Headless => "headless", Self::Shm => "shm", Self::Dmabuf(_) => "dmabuf" } }
     #[must_use] pub fn uses_frame_socket(&self) -> bool { !matches!(self, Self::Headless) }
     #[must_use] pub fn min_control_version(&self) -> u16 { if matches!(self, Self::Shm) { PRESENTATION_VERSION } else { VERSION } }
-    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=PRESENTATION_VERSION) }
+    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=WATCHED_VERSION) }
     /// # Errors
     /// Returns a human-readable refusal when `theirs` lacks a compatible version.
     pub fn agree_control(&self, theirs: &[ClassRange]) -> Result<u16, String> {
@@ -761,9 +776,9 @@ impl Presentation {
     /// Returns [`PresentationError::UnsupportedVersion`] for unsupported versions or v6 `Shm`.
     pub fn startup_request(&self, agreed_version: u16) -> Result<Option<Request>, PresentationError> {
         match (agreed_version, self) {
-            (VERSION | PRESENTATION_VERSION, Self::Headless) => Ok(None),
-            (VERSION | PRESENTATION_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
-            (PRESENTATION_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
+            (VERSION..=WATCHED_VERSION, Self::Headless) => Ok(None),
+            (VERSION..=WATCHED_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
+            (PRESENTATION_VERSION..=WATCHED_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
             _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: self.label() }),
         }
     }
@@ -771,12 +786,12 @@ impl Presentation {
     /// Rejects `Request::SoftwareDisplay` on v6, invalid DMA-BUF formats, or non-display requests.
     pub fn from_startup_request(agreed_version: u16, request: Request) -> Result<Self, PresentationError> {
         match (agreed_version, request) {
-            (VERSION | PRESENTATION_VERSION, Request::Display { render_node, formats }) => {
+            (VERSION..=WATCHED_VERSION, Request::Display { render_node, formats }) => {
                 DmabufDisplay::from_raw(render_node, formats).map(Self::Dmabuf).map_err(PresentationError::Display)
             }
-            (PRESENTATION_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
+            (PRESENTATION_VERSION..=WATCHED_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
             (VERSION, Request::SoftwareDisplay) => Err(PresentationError::UnsupportedVersion { version: VERSION, presentation: "shm" }),
-            (VERSION | PRESENTATION_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
+            (VERSION..=WATCHED_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
             _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: "display" }),
         }
     }

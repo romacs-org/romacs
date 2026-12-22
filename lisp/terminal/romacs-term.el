@@ -718,17 +718,23 @@ create a new terminal buffer.  An exited terminal starts afresh."
   (make-local-variable 'kill-buffer-query-functions)
   (setq default-directory directory
         romacs-term-title nil
-        romacs-term--exit-notified nil)
+        romacs-term--exit-notified nil
+        kill-buffer-hook '(romacs-term--close t)
+        kill-buffer-query-functions '(romacs-term--kill-query t))
   (romacs-term-mode))
 
 (defun romacs-term--bound ()
   "Finish buffer setup once `romacs-term-session' is bound."
   (romacs-term--ensure-keymaps)
-  (setq kill-buffer-hook '(romacs-term--close)
-        kill-buffer-query-functions '(romacs-term--kill-query)
-        mode-line-process '(:eval (romacs-term--mode-line-process)))
+  (setq mode-line-process '(:eval (romacs-term--mode-line-process)))
   (romacs-term--sync-mode-line)
   (run-hooks 'romacs-term-mode-hook))
+
+(defun romacs-term--discard (buffer)
+  "Kill BUFFER, whose terminal did not start, without asking first."
+  (when (buffer-live-p buffer)
+    (let ((romacs-term--closing t))
+      (kill-buffer buffer))))
 
 (defun romacs-term-create-buffer (name shell directory cols rows &optional focus)
   "Create terminal buffer NAME running SHELL in DIRECTORY of COLS by ROWS.
@@ -745,11 +751,7 @@ Display and select the buffer only when FOCUS is non-nil; return the buffer."
             (romacs-term--bound))
           (setq completed t)
           buffer)
-      (unless completed
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer (romacs-term--close))
-          (let ((kill-buffer-query-functions nil) (kill-buffer-hook nil))
-            (kill-buffer buffer)))))))
+      (unless completed (romacs-term--discard buffer)))))
 
 (defun romacs-term--start (name shell directory)
   "Create terminal buffer NAME running SHELL in DIRECTORY and display it."
@@ -764,11 +766,7 @@ Display and select the buffer only when FOCUS is non-nil; return the buffer."
             (romacs-term--bound))
           (setq completed t)
           buffer)
-      (unless completed
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer (romacs-term--close))
-          (let ((kill-buffer-query-functions nil) (kill-buffer-hook nil))
-            (kill-buffer buffer)))))))
+      (unless completed (romacs-term--discard buffer)))))
 
 (when (fboundp 'custom-declare-variable)
   (custom-declare-variable

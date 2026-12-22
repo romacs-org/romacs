@@ -3,9 +3,11 @@
 use crate::db::schema::expand_tilde;
 use crate::model::MailError;
 use rustc_hash::{FxHashMap, FxHashSet};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::io::Errno;
 use std::collections::HashSet;
 use std::hash::BuildHasher;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -352,15 +354,71 @@ pub fn plan_flag_rename(path: &Path, tags: &[String]) -> Option<PathBuf> {
     (target_path != path).then_some(target_path)
 }
 
+/// Rename `from` to `to`, unless something has that name: then the error is
+/// `AlreadyExists` and both stay.  A filesystem that cannot refuse in the
+/// rename itself (NFS, some FUSE) gets the new name as a hard link, which
+/// refuses as well; where neither works the file keeps its name.
+fn rename_to_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let done = match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => link_to_new(from, to),
+        done => done.map_err(Into::into),
+    };
+    done.map_err(|err| match err.kind() {
+        ErrorKind::AlreadyExists => {
+            std::io::Error::new(err.kind(), format!("cannot rename {}: {} is there already", from.display(), to.display()))
+        }
+        _ => err,
+    })
+}
+
+fn link_to_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
+}
+
+/// The flag renames of one change to the index: undone when dropped, unless
+/// the index kept them.
+#[derive(Debug, Default)]
+pub struct FlagRenames(Vec<(PathBuf, PathBuf)>);
+
+impl FlagRenames {
+    /// Rename `from` to `to` as [`apply_flag_rename`] does.
+    ///
+    /// # Errors
+    /// Returns `MailError::Io` as it does.
+    pub fn apply(&mut self, from: &Path, to: &Path) -> Result<(), MailError> {
+        apply_flag_rename(from, to)?;
+        self.0.push((from.to_path_buf(), to.to_path_buf()));
+        Ok(())
+    }
+
+    /// The index has the new names.
+    pub fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for FlagRenames {
+    fn drop(&mut self) {
+        for (from, to) in self.0.iter().rev() {
+            // What cannot be undone the next rescan finds.
+            let _ = rename_to_new(to, from);
+        }
+    }
+}
+
 /// Apply a planned Maildir flag rename on disk (ensures `cur/` exists when moving from `new/`).
 ///
 /// # Errors
-/// Returns `MailError::Io` if creating `cur/` or renaming fails.
+/// Returns `MailError::Io` if creating `cur/` or renaming fails, and of kind
+/// `AlreadyExists` when another file has the name.
 pub fn apply_flag_rename(from: &Path, to: &Path) -> Result<(), MailError> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::rename(from, to)?;
+    rename_to_new(from, to)?;
     Ok(())
 }
 
@@ -427,9 +485,9 @@ impl StagedDelivery {
     /// Rename this staged `tmp/` delivery into `cur/` or `new/`.
     ///
     /// # Errors
-    /// I/O errors from renaming the file (on error, `Drop` removes `tmp`).
+    /// I/O errors from renaming the file, also when `dest` is there (on error, `Drop` removes `tmp`).
     pub fn publish(&mut self) -> std::io::Result<PathBuf> {
-        std::fs::rename(&self.tmp, &self.dest)?;
+        rename_to_new(&self.tmp, &self.dest)?;
         self.published = true;
         Ok(self.dest.clone())
     }
@@ -500,5 +558,23 @@ pub fn split_maildir_info(name: &str) -> (&str, &str) {
         (&name[..idx], &name[idx + 3..])
     } else {
         (name, "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_in_place_of_a_rename_replaces_nothing_either() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let [one, two, three] = ["one", "two", "three"].map(|name| dir.path().join(name));
+        std::fs::write(&one, "1").expect("write");
+        std::fs::write(&two, "2").expect("write");
+        assert_eq!(link_to_new(&one, &two).expect_err("there").kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&two).expect("read"), b"2");
+        link_to_new(&one, &three).expect("free");
+        assert!(!one.exists());
+        assert_eq!(std::fs::read(&three).expect("read"), b"1");
     }
 }

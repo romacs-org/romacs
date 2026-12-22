@@ -28,7 +28,6 @@
 ;;; Code:
 
 (require 'quail)
-(require 'kkc)
 
 (defvar quail-japanese-use-double-n nil
   "If non-nil, use type \"nn\" to insert ん.")
@@ -66,41 +65,33 @@
 
 ;; Convert Hiragana <-> Katakana in the current translation region.
 (defun quail-japanese-toggle-kana ()
+  "Turn the pending hiragana to katakana, or back, a final `n' as ん."
   (interactive)
   (setq quail-translating nil)
   (let ((start (overlay-start quail-conv-overlay))
 	(end (overlay-end quail-conv-overlay)))
     (save-excursion
+      (when (equal quail-current-str "n")
+        (goto-char (1- end))
+        (insert ?ん)
+        (delete-char 1))
       (goto-char start)
       (if (re-search-forward "\\cH" end t)
 	  (japanese-katakana-region start end)
 	(japanese-hiragana-region start end)))
-    (setq quail-conversion-str
+    ;; The region holds what the current key gave: it is not to come again.
+    (setq quail-current-str nil
+          quail-conversion-str
 	  (buffer-substring (overlay-start quail-conv-overlay)
 			    (overlay-end quail-conv-overlay)))))
 
-;; Convert Hiragana in the current translation region to Kanji by KKC
-;; (Kana Kanji Converter) utility.
-(defun quail-japanese-kanji-kkc ()
+(defun quail-japanese-accept-kana ()
+  "Accept the current translation region, a final `n' in it as ん."
   (interactive)
-  (when (= (char-before (overlay-end quail-conv-overlay)) ?n)
-    ;; The last char is `n'.  We had better convert it to `ん'
-    ;; before kana-kanji conversion.
-    (goto-char (1- (overlay-end quail-conv-overlay)))
-    (insert ?ん)
-    (delete-char 1))
-  (let* ((from (copy-marker (overlay-start quail-conv-overlay)))
-	 (len (- (overlay-end quail-conv-overlay) from)))
-    (quail-delete-overlays)
-    (setq quail-current-str nil)
-    (unwind-protect
-	(let ((result (kkc-region from (+ from len))))
-	  (move-overlay quail-conv-overlay from (point))
-	  (setq quail-conversion-str (buffer-substring from (point)))
-	  (if (= (+ from result) (point))
-	      (setq quail-converting nil))
-	  (setq quail-translating nil))
-      (set-marker from nil))))
+  (when (equal quail-current-str "n")
+    (setq quail-current-str "ん"))
+  (quail-terminate-translation)
+  (quail-no-conversion))
 
 (defun quail-japanese-self-insert-and-switch-to-alpha (key idx)
   (quail-delete-region)
@@ -251,13 +242,7 @@
     ))
 
 
-;; ローマ字入力及び仮名漢字変換による日本語入力メソッド
-;;
-;; この入力メソッドでの日本語の入力は二つのステージ「ローマ字仮名変換」
-;; と「仮名漢字変換」からなる。最初はローマ字仮名変換のステージで、ス
-;; ペースキーを押すことにより、次のステージ「仮名漢字変換」へ進む。
-;;
-;; 「ローマ字仮名変換」
+;; ローマ字入力による日本語（仮名）入力メソッド
 ;;
 ;; 平仮名は小文字キー（列）を打つことにより入力。句読点、括弧類は対応
 ;; する英字キーを打つことにより入力。その他のシンボルは `z' に続けて何
@@ -271,7 +256,8 @@
 ;; qz	`japanese-zenkaku' 入力メソッドにシフト
 ;;	qh と打てば元に戻る
 ;; RET	現在の入力文字列を確定
-;; SPC	仮名漢字変換に進む
+;; SPC	現在の入力文字列を確定。末尾の n は「ん」になる。空白は挿入
+;;	しない
 ;;
 ;; `japanese-ascii' 入力メソッドは ASCII 文字を入力するのに使う。これ
 ;; は入力メソッドをオフにするのとほとんど同じである。異なるのは qq と
@@ -279,62 +265,12 @@
 ;;
 ;; `japanese-zenkaku' 入力メソッドは全角英数字を入力するのに使う。
 ;;
-;; 「ローマ字仮名変換」ステージでのキーシーケンスのリストは最後に付け
-;; てある。
-;;
-;; 「仮名漢字変換」
-;;
-;; このステージでは、前ステージで入力された文字列を仮名漢字変換する。
-;; 変換された文字列は、注目文節（反転表示）と残りの入力（下線表示）に
-;; 分けられる。注目文節に対しては以下のコマンドが使える。
-;;
-;; SPC, C-n	kkc-next
-;;	次の変換候補を表示
-;;	kkc-show-conversion-list-count 以上続けて打てば、変換候補リス
-;;	トをエコーエリアに表示
-;; C-p		kkc-prev
-;;	前の変換候補を表示
-;;	kkc-show-conversion-list-count 以上続けて打てば、変換候補リス
-;;	トをエコーエリアに表示
-;; l		kkc-show-conversion-list-or-next-group
-;;	最高１０個までの変換候補をエコーエリアに表示。
-;;	続けて打たれれば、次の１０候補を表示。
-;; L		kkc-show-conversion-list-or-prev-group
-;;	最高１０個までの変換候補をエコーエリアに表示。
-;;	続けて打たれれば、前の１０候補を表示。
-;; 0..9		kkc-select-from-list
-;;	打たれた数字の変換候補を選択
-;; H		kkc-hiragana
-;;	注目文節を平仮名に変換
-;; K		kkc-katakana
-;;	注目文節を片仮名に変換
-;; C-o		kkc-longer
-;;	注目文節を後ろに一文字伸ばす
-;; C-i		kkc-shorter
-;;	注目文節を後ろから一文字縮める
-;; C-f		kkc-next-phrase
-;;	注目文節を確定させる。もし残りの入力がまだあれば、最初の文節を
-;;	選択し、それを注目文節とし、その最初の変換候補を表示する。
-;; DEL, C-c	kkc-cancel
-;;	仮名漢字変換をキャンセルし、ローマ字仮名変換のステージに戻る。
-;; return		kkc-terminate
-;;	全文節を確定させる。
-;; C-SPC, C-@	kkc-first-char-only
-;;	最初の文字を確定させ、残りは削除する。
-;; C-h		kkc-help
-;;	これらのキーバインドのリストを表示する。あ
+;; ローマ字仮名変換のキーシーケンスのリストは最後に付けてある。
 
 (quail-define-package
  "japanese" "Japanese" "Aあ"
  nil
- "Japanese input method by Roman transliteration and Kana-Kanji conversion.
-
-When you use this input method, text entry proceeds in two stages:
-Roman-Kana transliteration and Kana-Kanji conversion.  When you start
-to enter text, you are in the first stage, Roman-Kana transliteration.
-Type SPC to proceed to the next stage, Kana-Kanji conversion.
-
-:: Roman-Kana transliteration ::
+ "Japanese kana input method by Roman transliteration.
 
 You can input any Hiragana character as a sequence of lower-case
 letters, Japanese punctuation characters by typing punctuation keys,
@@ -349,7 +285,8 @@ qq	Toggle between this input method and the input method `japanese-ascii'.
 qz	Shift to the input method `japanese-zenkaku'.
 	Typing \"qh\" will put you back to this input method.
 RET	Accept the current character sequence.
-SPC	Proceed to the next stage, Kana-Kanji conversion.
+SPC	Accept the current character sequence, a final `n' as ん.
+	No space is inserted.
 
 The input method `japanese-ascii' is used to enter ASCII characters.
 This is almost the same as turning off the input method.  The only
@@ -361,60 +298,11 @@ JISX0208 characters corresponding to typed ASCII characters.
 
 List of all the key sequences for Roman-Kana transliteration is shown
 at the tail.
-
-:: Kana-Kanji conversion ::
-
-You can convert the current Japanese characters (underlined) to
-Kana-Kanji mixed text.  In this stage, the converted text is divided
-into two parts, the current phrase (highlighted) and the remaining
-input (underlined).  The following commands can be used on the
-current phrase.
-
-SPC, C-n	kkc-next
-	Show the next candidate for the current phrase.
-	If successively typed `kkc-show-conversion-list-count' times,
-	conversion candidates are shown in the echo area.
-C-p		kkc-prev
-	Show the previous candidate for the current phrase.
-	If successively typed `kkc-show-conversion-list-count' times,
-	conversion candidates are shown in the echo area.
-l		kkc-show-conversion-list-or-next-group
-	Show at most 10 candidates for the current phrase in echo area.
-	If typed repeatedly, show the next 10 candidates.
-L		kkc-show-conversion-list-or-prev-group
-	Show at most 10 candidates for the current phrase in echo area.
-	If typed repeatedly, show the previous 10 candidates.
-0..9		kkc-select-from-list
-	Select a candidate corresponding to the typed number.
-H		kkc-hiragana
-	Convert the current phrase to Hiragana
-K		kkc-katakana
-	Convert the current phrase to Katakana
-C-o		kkc-longer
-	Extend the current phrase; pull in the first character of
-	the remaining input.
-C-i		kkc-shorter
-	Contract the current phrase; drop its last character
-	back into the remaining input.
-C-f		kkc-next-phrase
-	Accept the current phrase.  If there remains input, select
-	the first phrase as the current one, and show the first
-	candidate for the conversion.
-DEL, C-c	kkc-cancel
-	Cancel the conversion, shift back to the Roman-Kana
-	transliteration.
-return		kkc-terminate
-	Accept the whole conversion.
-C-SPC, C-@	kkc-first-char-only
-	Accept the first character of the current conversion,
-	delete the remaining input.
-C-h		kkc-help
-	List these key bindings.
 "
  nil t t nil nil nil nil nil
  #'quail-japanese-update-translation
  '(("K" . quail-japanese-toggle-kana)
-   (" " . quail-japanese-kanji-kkc)
+   (" " . quail-japanese-accept-kana)
    ("\C-m" . quail-no-conversion)
    ([return] . quail-no-conversion))
  )

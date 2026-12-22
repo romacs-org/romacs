@@ -435,6 +435,28 @@ configuration but the store."
                                           :max 1 :require '(:secret)))))
       (should (equal (auth-info-password found) "jabber-secret")))))
 
+(ert-deftest romacs-pass-prefers-the-entry-naming-the-user ()
+  "Among one host's entries, the one whose user field matches answers.
+A user no entry names still gets the first entry, and the search stops
+at the match."
+  (let* ((entries '(("home/example.com" (secret . "alice-secret") ("user" . "alice"))
+                    ("work/example.com" (secret . "bob-secret") ("user" . "bob"))
+                    ("zoo/example.com" (secret . "carol-secret") ("user" . "carol"))))
+         (read nil)
+         (auth-source-pass-filename temporary-file-directory)
+         (auth-sources '(password-store))
+         (auth-source-do-cache nil))
+    (cl-letf (((symbol-function 'auth-source-pass-entries) (lambda () (mapcar #'car entries)))
+              ((symbol-function 'auth-source-pass-parse-entry)
+               (lambda (entry) (push entry read) (cdr (assoc entry entries)))))
+      (cl-flet ((login (user)
+                  (setq read nil)
+                  (let ((found (car (auth-source-search :host "example.com" :user user :max 1))))
+                    (list (plist-get found :user) (auth-info-password found) (length read)))))
+        (should (equal (login "alice") '("alice" "alice-secret" 1)))
+        (should (equal (login "bob") '("bob" "bob-secret" 2)))
+        (should (equal (login "nobody") '("alice" "alice-secret" 3)))))))
+
 (defun romacs-pass-tests--smtp-server (heard)
   "A local SMTP server that accepts any mail, and calls HEARD with each
 line it reads.  It offers AUTH PLAIN only."
