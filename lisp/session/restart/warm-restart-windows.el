@@ -144,8 +144,6 @@ buffer."
   (let ((window-restore-killed-buffer-windows t))
     (window-state-put state (frame-root-window frame) 'safe)))
 
-(defvar warm-restart--operation)
-
 (defvar warm-restart--layouts nil
   "What the last restore laid out, until the first command: a list of
 \(FRAME SIZE SHOWN STATE SAVED), FRAME's pixel size and windows
@@ -247,30 +245,28 @@ showed since."
                                        when (and buffer (not (memq buffer had))) collect buffer)))))))
   (setq warm-restart--histories nil))
 
-(defun warm-restart--restore-frames (frames names)
-  "Lay out FRAMES' window states; NAMES is `warm-restart--live-leaf''s.
-The first frame's goes in the selected frame; another needs a new frame."
-  (warm-restart--forget-layouts)
-  (cl-loop for spec in frames
-           for first = t then nil
-           for frame = (if first (selected-frame) (ignore-errors (make-frame)))
-           for state = (let ((state (plist-get spec :state)))
-                         (cons (car state) (warm-restart--live-tree (cdr state) names)))
-           if (frame-live-p frame)
-           do (warm-restart--lay-out-frame frame state (plist-get spec :state))
-           else do (push (list :frame (1+ (length warm-restart--problems)) :reason "no frame for its windows")
-                         warm-restart--problems)))
-
 (defun warm-restart--marker (buffer pos)
   "A marker at POS in BUFFER, or nil when BUFFER is not live."
   (and (buffer-live-p buffer) (with-current-buffer buffer (copy-marker (min pos (1+ (buffer-size)))))))
 
 (defun warm-restart--show-windows (form records buffers)
-  "Order BUFFERS by RECORDS and lay out FORM's windows, recording failures."
+  "Order BUFFERS by RECORDS and lay out FORM's windows; what failed.
+The first frame's go in the selected frame; another's need a new frame."
   (warm-restart--order records buffers)
-  (condition-case err
-      (warm-restart--restore-frames (plist-get form :frames) (warm-restart--names records buffers))
-    (error (push (list :frame 1 :reason (error-message-string err)) warm-restart--problems))))
+  (let ((problems nil))
+    (condition-case err
+        (let ((names (warm-restart--names records buffers)))
+          (warm-restart--forget-layouts)
+          (cl-loop for spec in (plist-get form :frames)
+                   for number from 1
+                   for frame = (if (= number 1) (selected-frame) (ignore-errors (make-frame)))
+                   for state = (let ((state (plist-get spec :state)))
+                                 (cons (car state) (warm-restart--live-tree (cdr state) names)))
+                   if (frame-live-p frame)
+                   do (warm-restart--lay-out-frame frame state (plist-get spec :state))
+                   else do (push (list :frame number :reason "no frame for its windows") problems)))
+      (error (push (list :frame 1 :reason (error-message-string err)) problems)))
+    problems))
 
 (provide 'warm-restart-windows)
 ;;; warm-restart-windows.el ends here

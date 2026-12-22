@@ -86,8 +86,11 @@ XDG state directory."
 
 (defconst warm-restart--schema 1 "The image form's schema.")
 
+(defvar warm-restart--operation nil
+  "The session handover in progress, `restore' or `restart', across turns.")
+
 (defvar warm-restart--problems nil
-  "What went wrong in the restore running now, as `lost'-style entries.")
+  "What went wrong in the record being restored, as `lost'-style entries.")
 
 (defvar warm-restart-last-report nil
   "What the last restore did, as a plist: the image, the buffers restored,

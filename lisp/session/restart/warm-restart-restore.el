@@ -26,9 +26,6 @@
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
 
-(defvar warm-restart--operation nil
-  "The session handover in progress, `restore' or `restart', across turns.")
-
 (defvar warm-restart-windows-awaited nil
   "Non-nil from a start's `--restore' until its windows are laid out or the
 restore ends.  The host (romacs-vm-gui prompt/discard.rs) keeps the launch
@@ -166,17 +163,17 @@ BUFFERS, first in the buffer list, and its kill ring; its registers wait
 for every buffer.  A terminal or a view shown takes up its work now, not
 after the buffers no window shows.  The problems: an error or a quit here
 is one, which keeps the image, and the other buffers still come back."
-  (let ((warm-restart--problems nil))
+  (let ((problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (condition-case err
         (progn
           (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
-          (warm-restart--show-windows form records buffers)
+          (setq problems (warm-restart--show-windows form records buffers))
           (setq warm-restart-windows-awaited nil)
-          (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems)))
-      ((error quit) (push (list :activate 'windows :text t :reason (error-message-string err)) warm-restart--problems)))
+          (setq problems (append (warm-restart--activate) problems)))
+      ((error quit) (push (list :activate 'windows :text t :reason (error-message-string err)) problems)))
     (setq warm-restart-windows-awaited nil)
-    warm-restart--problems))
+    problems))
 
 ;;;; Claiming the image
 
@@ -343,23 +340,23 @@ the report."
          (records (plist-get state :records))
          (buffers (plist-get state :buffers))
          (skipped 0)
-         (warm-restart--problems nil))
+         (problems nil))
     (if (plist-get state :laid-out)
         ;; Laid out before every buffer was back: their windows' histories
         ;; now, and at any layout put again.
         (progn (setq warm-restart--history-names (warm-restart--names records buffers))
                (warm-restart--restore-histories warm-restart--history-names))
       (setq warm-restart--history-names nil)
-      (warm-restart--show-windows form records buffers))
+      (setq problems (warm-restart--show-windows form records buffers)))
     (setq warm-restart--histories nil)
-    (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems))
+    (setq problems (append (warm-restart--activate) problems))
     ;; The adopters have claimed what they restore.  What the previous
     ;; session left in the keeper and nobody claimed ends here, as it
     ;; would have ended with that session; what is marked kept stays, and
     ;; all of it when a quit kept an adopter from its claim.
     (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p)
                (cl-notany (lambda (problem) (and (plist-get problem :activate) (plist-get problem :text)))
-                          (append warm-restart--problems (plist-get state :problems))))
+                          (append problems (plist-get state :problems))))
       (ignore-errors (romacs-keeper-close-orphans)))
     (let ((modified (cl-loop for buffer being the hash-values of buffers
                              if (null buffer) do (cl-incf skipped)
@@ -372,7 +369,7 @@ the report."
                                when (and (plist-get record :companion) (buffer-live-p buffer))
                                collect (append (list :buffer (plist-get record :companion) :carried-in (buffer-name buffer))
                                                (and (plist-get record :transcript-of) '(:transcript t))))
-          :problems (append (plist-get state :problems) (nreverse warm-restart--problems)))))
+          :problems (append (plist-get state :problems) (nreverse problems)))))
 
 (defun warm-restart--accounted (report)
   "How many of REPORT's records were restored or explicitly declined."
