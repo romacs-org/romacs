@@ -67,12 +67,13 @@ impl CommandLoop<'_> {
         }
         // Check the channel too. A quit behind the key that ended the
         // idle wait takes priority over an I/O result ready in this pass.
-        let reader = vm.parked_prompt();
-        if reader.is_some() && let Some((_, root)) = vm.blocked_prompt() {
+        let hold = vm.input_hold();
+        let reader = vm.parked_prompt().or(hold.map(|(id, _)| id));
+        host.borrow_mut().hold_input(hold.map(|(_, root)| root), vm.parked_prompt().is_none());
+        if hold.is_some() {
             let mut shared = host.borrow_mut();
-            shared.reserve_prompt(root);
             prompt::take_arrivals(&mut shared, sender.input(), Some(sender.input_cutoff()));
-            shared.prompt_quits(|id| vm.quit_prompt_wait(id));
+            shared.prompt_quits(|id| vm.quit_input_hold(id));
         }
         // Parked commands whose waits ended, or a C-g in their buffers quit.
         for (id, woke) in self.waits.take_turns(vm, Instant::now()) {
@@ -108,11 +109,12 @@ impl CommandLoop<'_> {
         prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
         let mut unread_budget = presentation::UNREAD_PER_PASS;
         loop {
-            if vm.parked_prompt().is_some() {
-                let Some((_, root)) = vm.blocked_prompt() else { return Ok(Batch::Parked) };
+            let hold = vm.input_hold();
+            if hold.is_none() && vm.parked_prompt().is_some() { return Ok(Batch::Parked); }
+            {
                 let mut shared = host.borrow_mut();
-                shared.reserve_prompt(root);
-                if shared.prompt_quits(|id| vm.quit_prompt_wait(id)) { return Ok(Batch::Parked); }
+                shared.hold_input(hold.map(|(_, root)| root), vm.parked_prompt().is_none());
+                if shared.prompt_quits(|id| vm.quit_input_hold(id)) { return Ok(Batch::Parked); }
             }
             // Drop the queue borrow before Lisp or a nested read can use it.
             let input = presentation::next_pass_input(vm, live, &mut queue(host), &mut unread_budget);

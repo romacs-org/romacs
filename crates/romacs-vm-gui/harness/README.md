@@ -142,7 +142,8 @@ and its comparison policy in its docstring:
 * `slow_disk_live.py`: a file system that stops answering for 5 s
   (`slow_disk.py`, over FUSE) under a command in buffer A: whether keys reach
   buffer B, whether C-g ends the command, and whether the stall record names
-  the file call.  The cases known to freeze are in its `EXPECTED_FAILURES`.
+  the file call.  Its `JOURNEYS` check where each key typed around one such
+  call lands.  The cases known to freeze are in its `EXPECTED_FAILURES`.
 * `eshell_parity_live.py`: `M-x eshell` from *scratch* through Eshell's own
   `ls`, `echo`, `cd` and `pwd`, `cat` of a file several screens long, an
   external `printf`, `C-c C-c` on an external `sleep 5`, `M-p`, `C-c C-u`

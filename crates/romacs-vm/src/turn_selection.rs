@@ -134,11 +134,19 @@ impl Vm {
     }
 
     /// Whether the turn that BEGAN in another window selected this one for a
-    /// while, with NORECORD as `with-selected-window` does, and BEGAN is
-    /// still there for the user. A minibuffer window is a prompt's.
+    /// while, with NORECORD as `with-selected-window` does, and the user's
+    /// place is still BEGAN: live, and no other chosen for the user since. A
+    /// minibuffer window is a prompt's.
     pub(crate) fn selected_for_a_while(&self, began: Selection) -> bool {
-        self.window(self.selected_window_peek()).is_ok_and(|w| !w.mini && self.mutator.turn_chose != Some(w.id))
+        self.window(self.selected_window_peek()).is_ok_and(|w| !w.mini)
+            && self.mutator.turn_chose.is_none_or(|chosen| chosen == began.window)
             && self.live_window_with_id(began).is_some()
+    }
+
+    /// The id of the top-level frame AT is on, while its frame lives.
+    pub(crate) fn root_of_selection(&self, at: Selection) -> Option<u64> {
+        let frame = self.frame_of_id(at.frame).ok()?;
+        self.frame(self.top_frame(frame)).ok().map(|root| root.id)
     }
 
     /// The running turn, which began at HOME, parks (PARKS) or ends: select

@@ -13,7 +13,11 @@ anything.  A key in buffer A runs a command that makes one file call there
   quit          once the call waits, C-g.  PASS: the command ends, by `quit',
                 within LIMIT of it.
 
-Neither verdict is given unless the disk held the call for its whole stall
+JOURNEYS are whole key sequences typed around one such call, each checked by
+what the buffers hold once the disk is back: a key lands where it would with
+no wait at all.  A quit in one must end within LIMIT too.
+
+No verdict is given unless the disk held the call for its whole stall
 and, where the command did not quit, the command waited for it: a run whose
 stall reached nothing is an error, not a pass.
 
@@ -66,11 +70,23 @@ SCENARIOS = {
 # What starts a scenario's command, when F5 alone does not: its keys, and
 # the text on screen before the last of them.
 STARTS = {'menu': (K('F8'), 'Run the call', ['a']), 'after-prompt': (K('F5'), 'Slow: ', K('Return'))}
+# A journey's keys up to the call, what it types during the wait, and what
+# `slow-disk-state' says after it: buffer A, B and C's text, the selected
+# window's buffer, and whether the calendar shows.  `calendar-move-hook'
+# makes the call, so moving a day waits.  A timer's `sit-for' runs all along:
+# what it reads must not take a key from the command it is for.
+JOURNEYS = {
+    # A command that chose window B for the user and then waits in window C.
+    'chosen-window': ([K('F10')], [['x']], ('slow-a: ', 'slow-b: x', 'slow-c: ', 'slow-b', None)),
+    # The calendar, moved, then reopened from buffer B: `q' closes it.
+    'menu-reopened': ([K('F9'), C('f')], [K('F7'), K('F9'), ['q']], ('slow-a: ', 'slow-b: ', 'slow-c: ', 'slow-b', None)),
+    # C-g gives up the reopening alone, at once, and B takes keys again.
+    'menu-reopened-quit': ([K('F9'), C('f')], [K('F7'), K('F9'), C('g'), ['z']], ('slow-a: ', 'slow-b: z', 'slow-c: ', 'slow-b', None)),
+}
 # The call each waits in where it waits on the evaluator, as `blocked_by' names it.
-WAITS_IN = {'find-file': 'entry-type', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
+WAITS_IN = {'find-file': 'probe', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
             'insert-file-contents': 'open', 'load': 'probe',
-            **dict.fromkeys(('directory-files', 'menu', 'after-prompt'), 'opendir')}
-VERDICTS = ('other-buffer', 'quit', 'attribution')
+            **dict.fromkeys(('directory-files', 'menu', 'after-prompt', *JOURNEYS), 'opendir')}
 ON_EVALUATOR = 'the call waits on the evaluator thread'
 EXPECTED_FAILURES = {
     (name, verdict): ON_EVALUATOR
@@ -109,10 +125,31 @@ INIT = ''';; -*- lexical-binding: t -*-
     (romacs-popup-show 'panel (current-buffer) :columns 24)
     (romacs-popup-take-keys (current-buffer))))
 (global-set-key [f8] #'slow-disk-menu)
+;; A journey's commands.
+(defun slow-disk-chosen ()
+  "Select window B for the user, then wait in window C."
+  (interactive)
+  (select-window (get-buffer-window "slow-b"))
+  (with-selected-window (get-buffer-window "slow-c") (slow-disk-command)))
+(global-set-key [f9] #'calendar)
+(global-set-key [f10] #'slow-disk-chosen)
+(defun slow-disk-windows ()
+  "Show buffers A, B and C in windows of their own, A's selected."
+  (slow-disk-to-a)
+  (dolist (name '("slow-b" "slow-c")) (set-window-buffer (split-window) name)))
+(defvar slow-disk-timer nil "Reads input for a moment, over and over, in a journey.")
+(defun slow-disk-moved () (slow-disk-command))
+(defun slow-disk-state ()
+  (list (mapcar (lambda (name) (with-current-buffer name (buffer-string))) '("slow-a" "slow-b" "slow-c"))
+        (buffer-name (window-buffer (selected-window)))
+        (and (fboundp 'calendar-floater--shown-p) (calendar-floater--shown-p) t)))
 (defun slow-disk-prepare (form)
   (romacs-popup-dismiss)
+  (delete-other-windows)
+  (remove-hook 'calendar-move-hook #'slow-disk-moved)
+  (when slow-disk-timer (cancel-timer slow-disk-timer))
   (dolist (buffer (buffer-list)) (when (buffer-file-name buffer) (kill-buffer buffer)))
-  (dolist (name '("slow-a" "slow-b"))
+  (dolist (name '("slow-a" "slow-b" "slow-c"))
     (with-current-buffer (get-buffer-create name)
       (fundamental-mode) (erase-buffer) (insert name ": ")))
   (setq slow-disk-form form slow-disk-run nil)
@@ -127,7 +164,7 @@ def files():
     """The mount's files: a directory of its own for each run, so no run
     finds what another left in a cache."""
     return {f'{name}-{run}/{file}': b';; on the slow disk\n'
-            for name in SCENARIOS for run in ('other-buffer', 'quit') for file in ('file.txt', 'second', 'third')}
+            for name in (*SCENARIOS, *JOURNEYS) for run in ('other-buffer', 'quit', 'keys') for file in ('file.txt', 'second', 'third')}
 
 
 class Session:
@@ -163,17 +200,25 @@ class Session:
     def begin(self, name, run):
         """Start NAME's command with the disk about to stall; when its call
         arrived there, and the request it made."""
+        self.prepare(name, run, SCENARIOS[name])
+        first, prompt, last = STARTS.get(name, (None, None, K('F5')))
+        if first:
+            self.engine.keys(first)
+            assert self.shows(prompt, 10), f'{prompt!r} is not on screen'
+        return self.stall_at(last, name)
+
+    def prepare(self, name, run, call):
+        """Buffer A on screen, and CALL on RUN's own files to be made."""
         file = self.disk.mount / f'{name}-{run}' / 'file.txt'
-        form = (SCENARIOS[name].replace('FILE', lisp_string(str(file))).replace('DIR', lisp_string(str(file.parent))))
+        form = call.replace('FILE', lisp_string(str(file))).replace('DIR', lisp_string(str(file.parent)))
         self.engine.ask(f"(slow-disk-prepare '{form})")
         assert self.shows('slow-a: ', 10), 'buffer A is not on screen'
         self.read()
         self.stalls = []
         self.blocks = self.block_counts()
-        first, prompt, last = STARTS.get(name, (None, None, K('F5')))
-        if first:
-            self.engine.keys(first)
-            assert self.shows(prompt, 10), f'{prompt!r} is not on screen'
+
+    def stall_at(self, last, name):
+        """Type LAST, whose command finds the disk stalled: its request."""
         self.disk.stall(STALL)
         self.engine.keys(last)
         wait(lambda: self.disk.requests, 10, f'{name} to reach the disk', self.engine.process, .002)
@@ -234,6 +279,41 @@ def quit_run(session, name):
     return request, unfit(request, outcome, seconds), result
 
 
+def journey(session, name):
+    """NAME's keys typed around a stalled call, and where each went."""
+    opening, during, (*texts, selected, shown) = JOURNEYS[name]
+    session.prepare(name, 'keys', '(directory-files DIR)')
+    session.engine.ask("(progn (setq slow-disk-timer (run-with-timer .1 .1 (lambda () (sit-for .01)))) t)")
+    if name == 'chosen-window':
+        session.engine.ask('(slow-disk-windows)')
+    for keys in opening[:-1]:
+        session.engine.keys(keys)
+        wait(lambda: session.engine.ask('(caddr (slow-disk-state))'), 10, 'the calendar to show', session.engine.process, .05)
+    if opening[1:]:
+        session.engine.ask("(add-hook 'calendar-move-hook #'slow-disk-moved)")
+    request = session.stall_at(opening[-1], name)
+    typed = {}
+    for keys in during:
+        typed[json.dumps(keys)] = time.time()
+        session.engine.keys(keys)
+        time.sleep(.2)
+    result, live = {}, True
+    if pressed := typed.get(json.dumps(C('g'))):
+        seen = session.shows(texts[1], 2 * STALL)
+        result['quit_to_frame_ms'] = seen and round((seen - pressed) * 1000)
+        live = bool(seen and seen - pressed < LIMIT)
+    wait(lambda: 'seconds' in request, 2 * STALL, 'the disk to come back', session.engine.process)
+    outcome, seconds, _ = session.finish()
+    wait(lambda: session.engine.ask('(null (romacs-turn-waits))', timeout=4 * STALL), 20, 'the commands to end', session.engine.process, .05)
+    time.sleep(.5)  # the keys typed behind them
+    state = session.engine.ask('(slow-disk-state)')
+    result.update(state=state, command=outcome, command_s=round(seconds, 2), in_place=session.blocked(), disk_held_s=request.get('seconds'))
+    result['pass'] = live and outcome == 'finished' and state == [texts, selected, shown]
+    if error := unfit(request, outcome, seconds):
+        result['error'] = error
+    return {'keys': result, 'attribution': attribution(session, name, request['arrived'])}
+
+
 def attribution(session, name, arrived):
     """What the stall records put down to NAME's call: the evaluator's stalls that
     ended after the call ARRIVED at the disk, long enough to be the disk's.
@@ -290,7 +370,7 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--work', default=os.environ.get('TMPDIR', '/tmp'))
     parser.add_argument('--tools', default=TOOLS)
-    parser.add_argument('--scenario', action='append', choices=SCENARIOS)
+    parser.add_argument('--scenario', action='append', choices=(*SCENARIOS, *JOURNEYS))
     parser.add_argument('--timeout', type=float, default=60)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -312,9 +392,9 @@ def main():
         engine = romacs_engine(args.binary, root, home, env, init, None, args.timeout, args.tools,
                                args=['--trace-scene'], wait_ready=True)
         session = Session(engine, disk)
-        for name in args.scenario or SCENARIOS:
-            results = report['scenarios'][name] = scenario(session, name)
-            for verdict in VERDICTS:
+        for name in args.scenario or (*SCENARIOS, *JOURNEYS):
+            results = report['scenarios'][name] = (journey if name in JOURNEYS else scenario)(session, name)
+            for verdict in results:
                 results[verdict]['status'] = judge(name, verdict, results[verdict])
                 report_line(name, verdict, results[verdict])
     finally:

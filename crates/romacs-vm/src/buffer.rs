@@ -102,6 +102,15 @@ impl Vm {
         (id != 0).then_some(id)
     }
 
+    /// The busy id BUFFER's text is claimed by: its base's, for an indirect one.
+    pub(super) fn base_busy_id(&self, buffer: Value) -> Option<u64> {
+        let base = match self.object_if(buffer)? {
+            Object::Buffer(b) if b.base != Value::NIL => b.base,
+            _ => buffer,
+        };
+        self.busy_buffer_id(base)
+    }
+
     /// Whether the buffer with busy id ID (`buffer_id_at`) is live.
     pub(super) fn buffer_with_id_live(&self, id: u64) -> bool {
         self.buffer_order.iter().any(|buffer| {

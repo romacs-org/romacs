@@ -420,9 +420,9 @@ impl Vm {
         self.queue_turn_quit(id)
     }
 
-    /// Route one quit press from ROOT to its blocked prompt, if any.
-    pub fn quit_prompt_wait(&mut self, root: u64) -> bool {
-        self.blocked_prompt().is_some_and(|(id, own)| root == own && self.queue_turn_quit(id))
+    /// Route one quit press from ROOT to the turn that holds its keys, if any.
+    pub fn quit_input_hold(&mut self, root: u64) -> bool {
+        self.input_hold().is_some_and(|(id, own)| root == own && self.queue_turn_quit(id))
     }
 
     fn queue_turn_quit(&mut self, id: TurnId) -> bool {
@@ -490,8 +490,30 @@ impl Vm {
         }
     }
 
+    /// The turn that keeps a native root's later keys for now, and the root:
+    /// a prompt at a real wait, or a queued command (`Vm::queued_command`).
+    pub fn input_hold(&self) -> Option<(TurnId, u64)> {
+        if self.owner_turns.input_owner.is_some() { return self.blocked_prompt(); }
+        self.owner_turns.waiting.iter().find_map(|(&id, turn)| Some((id, self.queued_command(id, turn)?)))
+    }
+
+    /// The root where the user typed TURN's command, if the keys after it
+    /// must wait for it: it queues to write a buffer it was not typed in,
+    /// which another command holds that waits in a window it selected for a
+    /// while (`turn_selection.rs`), or handed over just now. A menu reopened
+    /// while its last command waits takes its keys only once it has run. No
+    /// key waits behind a turn no key began, or one itself queued.
+    fn queued_command(&self, id: TurnId, turn: &ParkedTurn) -> Option<u64> {
+        let key @ ClaimKey::Buffer(wanted) = turn.wait_claim()? else { return None };
+        if self.base_busy_id(turn.owner?) == Some(wanted.0) { return None; }
+        let holder = self.turn_claims.holder(key)?;
+        let waits = holder == id || self.owner_turns.waiting.get(&holder).is_some_and(ParkedTurn::waits_away);
+        if !waits { return None; }
+        self.root_of_selection(turn.mutator.turn_window?)
+    }
+
     /// The prompt at a real wait and the native root whose keys it keeps.
-    pub fn blocked_prompt(&self) -> Option<(TurnId, u64)> {
+    pub(crate) fn blocked_prompt(&self) -> Option<(TurnId, u64)> {
         match self.owner_turns.input_owner? {
             InputOwner::Waiting(id, root) => Some((id, root)),
             InputOwner::Reading(_) => None,
@@ -547,6 +569,11 @@ impl ParkedTurn {
     /// The buffer its command runs for, if a command's.
     pub(super) fn owner(&self) -> Option<Value> {
         self.owner
+    }
+
+    /// A command at a wait of its own in a window other than the user's.
+    fn waits_away(&self) -> bool {
+        self.owner.is_some() && self.wait_claim().is_none() && self.selection != self.mutator.turn_window
     }
 
     /// The buffer whose claim it waits for, if it parked on one.

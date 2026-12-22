@@ -80,6 +80,10 @@ impl TurnClaims {
         self.claims.holder(key).is_some_and(|id| Some(id) != self.running)
     }
 
+    pub(crate) fn holder(&self, key: ClaimKey) -> Option<TurnId> {
+        self.claims.holder(key)
+    }
+
     pub(crate) fn feature_claimed(&self, slot: usize) -> bool {
         self.claims.holder(ClaimKey::Feature(slot)).is_some()
     }

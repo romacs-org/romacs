@@ -385,6 +385,7 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
               processes: &[(std::os::fd::RawFd, i16)]) -> Result<HostEvent, String> {
     let deadline = timeout.map(|timeout| std::time::Instant::now() + timeout);
     shared.borrow_mut().event_frame = None;
+    shared.borrow_mut().lend_typeahead();
     loop {
         if crate::display_loss::lost_during_termination() { return Ok(HostEvent::DisplayLost); }
         let queued = next_queued(&mut shared.borrow_mut());

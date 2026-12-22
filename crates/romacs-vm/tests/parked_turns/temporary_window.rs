@@ -2,7 +2,7 @@
 //! `with-selected-window` and a floater's menu do: it parks with the user in
 //! the window it began in, and runs on in its own.
 use super::{Keys, events_turn, host_in_a, key_turn, polled_until, step_of, text, typed, wait_in_a};
-use romacs_core::{TurnId, Wait, Woke};
+use romacs_core::{ClaimKey, Step, TurnId, Wait, Woke};
 use romacs_vm::{CommandEvent, CommandStep, Vm};
 
 /// F12 in window A runs COMMAND, `t-b-window` showing t-B beside it and
@@ -150,6 +150,91 @@ fn a_wait_after_a_prompt_in_a_temporary_window_parks_outside_the_minibuffer() {
     assert!(events_turn(&mut vm, &keys, 2, typed("k")), "another command runs");
     assert_eq!(step_of(polled_until(&mut vm, 1, step, |_| false)), Err(None));
     assert_eq!((text(&mut vm, "t-sel").as_str(), selected(&mut vm).as_str()), ("(\"q\" t)", "\"t-C\""));
+}
+
+/// A key typed during the wait of a command that chose t-B for the user, and
+/// then waits in another window for a while, goes to t-B after the command.
+#[test]
+fn keys_go_to_the_window_chosen_before_a_temporary_one() {
+    let after_a_park = format!("{TEMPORARY} (select-window t-b-window) (with-selected-window t-c-window (sleep-for 0.05))");
+    for (command, parks) in [("(select-window t-b-window) (with-selected-window t-c-window (sleep-for 0.05))", 0), (&*after_a_park, 1)] {
+        let (mut vm, keys) = beside(command);
+        keys.press(CommandEvent::Named("f12".into()));
+        let mut step = step_of(vm.run_command_turn(TurnId(1)).unwrap());
+        for _ in 0..parks { step = resumed(&mut vm); }
+        assert!(events_turn(&mut vm, &keys, 2, typed("k")), "{command}");
+        while step.is_ok() { step = resumed(&mut vm); }
+        assert_eq!(text(&mut vm, r#"(mapcar (lambda (b) (with-current-buffer b (buffer-string))) '("t-A" "t-B" "t-C"))"#),
+            r#"("xyz" "!k" "")"#, "{command}");
+        assert_eq!(selected(&mut vm), "\"t-B\"", "{command}");
+    }
+}
+
+/// Window A's command writes t-C and waits, as WAIT says, and F11 typed in
+/// t-B queues to write t-C after it.
+fn queued_behind(wait: &str) -> (Vm, Keys) {
+    let (mut vm, keys) = waiting_beside(wait);
+    text(&mut vm, r#"(progn (select-window t-b-window)
+        (global-set-key [f11] (lambda () (interactive) (with-current-buffer "t-C" (insert "2")))))"#);
+    let queued = key_turn(&mut vm, &keys, 2, CommandEvent::Named("f11".into()));
+    assert!(matches!(queued, Some(ClaimKey::Buffer(_))), "F11 waits for t-C: {queued:?}");
+    (vm, keys)
+}
+
+const MENU_WRITES: &str = r#"(with-selected-window t-c-window (insert "1") (sleep-for 0.05))"#;
+
+/// A command queued behind one that waits in a temporary window keeps the
+/// keys typed after it until it has run: they may be for what it shows.
+#[test]
+fn a_command_queued_behind_a_temporary_window_s_holds_the_next_keys() {
+    let (mut vm, _keys) = queued_behind(MENU_WRITES);
+    let hold = Some((TurnId(2), vm.selected_root_id()));
+    assert_eq!(vm.input_hold(), hold);
+    assert_eq!(resumed(&mut vm), Err(None));
+    assert_eq!(vm.input_hold(), hold, "handed the buffer, it has yet to run");
+    assert_eq!(super::handed(&mut vm, 2), Err(None));
+    assert_eq!(vm.input_hold(), None);
+    assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (buffer-string))"), "\"12\"");
+}
+
+/// C-g while keys are held quits the command that holds them.
+#[test]
+fn c_g_quits_the_command_that_holds_the_keys() {
+    let (mut vm, _keys) = queued_behind(MENU_WRITES);
+    let root = vm.selected_root_id();
+    assert!(!vm.quit_input_hold(root + 1), "another frame's");
+    assert!(vm.quit_input_hold(root));
+    assert_eq!(vm.take_turn_quits(), vec![TurnId(2)]);
+    assert_eq!(step_of(vm.resume_command_turn(TurnId(2), Woke::Quit).unwrap()), Err(Some("quit".into())));
+    assert_eq!(vm.input_hold(), None);
+    assert_eq!(resumed(&mut vm), Err(None));
+    assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (buffer-string))"), "\"1\"");
+}
+
+/// A timer's `sit-for` leaves the held keys alone; a question takes them.
+#[test]
+fn a_timed_read_takes_a_held_key_only_if_it_asks() {
+    let (mut vm, keys) = queued_behind(MENU_WRITES);
+    keys.press(CommandEvent::Character(i64::from(b'q')));
+    assert_eq!(text(&mut vm, "(list (sit-for 0.01) (read-event nil nil 0.01) unread-command-events)"), "(t nil nil)");
+    assert_eq!(text(&mut vm, "(read-event \"Which? \" nil 1)"), "113");
+}
+
+/// Keys stay live behind a command waiting in its own window, behind a
+/// background turn, and behind a letter typed in the waiting command's
+/// buffer.
+#[test]
+fn other_queued_commands_hold_no_keys() {
+    let (vm, _keys) = queued_behind("(with-current-buffer \"t-C\" (insert \"1\") (sleep-for 0.05))");
+    assert_eq!(vm.input_hold(), None);
+    let (mut vm, keys) = beside("(ignore)");
+    assert!(matches!(vm.run_turn(TurnId(1), MENU_WRITES).unwrap(), Step::Waiting(_)));
+    text(&mut vm, r#"(progn (select-window t-b-window) (global-set-key [f11] (lambda () (interactive) (with-current-buffer "t-C" (insert "2")))))"#);
+    assert!(key_turn(&mut vm, &keys, 2, CommandEvent::Named("f11".into())).is_some());
+    assert_eq!(vm.input_hold(), None, "no background turn holds a key up");
+    let (mut vm, keys) = waiting_beside(MENU_WRITES);
+    assert!(key_turn(&mut vm, &keys, 2, CommandEvent::Character(i64::from(b'k'))).is_some(), "it waits for t-A");
+    assert_eq!(vm.input_hold(), None);
 }
 
 /// A window chosen for the user, a saved configuration and a minibuffer
