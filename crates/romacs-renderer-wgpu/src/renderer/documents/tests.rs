@@ -132,6 +132,32 @@ fn a_document_tint_blends_over_the_page() {
     r.document_free(4);
 }
 
+/// A scrolled view's redraws put their quads in the frame's vertex arena:
+/// one buffer, made by the first, holds them all, and two views drawn in one
+/// frame each keep their own.
+#[test]
+fn document_redraws_share_the_frames_vertex_buffer() {
+    let Some(mut r) = try_renderer() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let red = solid_page(4, 2, [255, 0, 0, 255]);
+    for id in [3, 4] {
+        r.document_target(id, (8, 4), 1.0).unwrap();
+        r.document_page_upload(id, KEY, 4, 2, &red).unwrap();
+    }
+    for _ in 0..20 {
+        r.arenas.begin_frame();
+        r.document_draw(3, &page_draw(BLUE, [0.0, 0.0, 4.0, 4.0], vec![])).unwrap();
+        r.document_draw(4, &page_draw(BLUE, [4.0, 0.0, 8.0, 4.0], vec![])).unwrap();
+    }
+    assert_eq!(r.arenas.glyph.buffers_created(), 1);
+    assert_eq!([pixel(&r, 3, 1, 1), pixel(&r, 3, 6, 1)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+    assert_eq!([pixel(&r, 4, 1, 1), pixel(&r, 4, 6, 1)], [[0, 0, 255, 255], [255, 0, 0, 255]]);
+    r.document_free(3);
+    r.document_free(4);
+}
+
 #[test]
 fn a_document_draw_leaves_out_missing_pages() {
     let Some(mut r) = try_renderer() else {

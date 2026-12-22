@@ -14,6 +14,7 @@ use romacs_display_protocol::px;
 use romacs_display_protocol::types::Color;
 
 use super::WgpuRenderer;
+use super::dynamic_buffer::{FrameVertexArena, VertexUpload};
 use crate::document::{DocumentDraw, DocumentGpuHost, PageKey};
 use crate::model::gpu::{clear_color, model_target_px, scoped};
 use crate::shader_surface_cache::ShaderSurfaceCache;
@@ -191,10 +192,13 @@ fn page_refusal(width: u32, height: u32, len: usize, max_edge: u32) -> Option<St
         .then(|| format!("document page {width}x{height} has {len} bytes, not RGBA8"))
 }
 
-/// Draw `batch` into `view`, cleared to `background`, in one pass.
+/// Draw `batch` into `view`, cleared to `background`, in one pass, its
+/// vertices in `arena`: the frame resets it, never a document, so a view
+/// drawn before another in the same frame keeps its own.
 fn encode_draw(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    arena: &mut FrameVertexArena<GlyphVertex>,
     pipelines: &DocumentPipelines,
     view: &wgpu::TextureView,
     background: [f32; 3],
@@ -202,8 +206,7 @@ fn encode_draw(
 ) -> Result<(), String> {
     let [r, g, b] = background;
     scoped(device, "document draw rejected", || {
-        let buffer =
-            (!batch.vertices.is_empty()).then(|| vertex_buffer(device, queue, &batch.vertices));
+        let vertices = arena.upload(device, queue, &batch.vertices);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("document draw"),
         });
@@ -224,37 +227,21 @@ fn encode_draw(
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if let Some(buffer) = &buffer {
-                draw_quads(&mut pass, pipelines, buffer, batch);
+            if let Some(vertices) = &vertices {
+                draw_quads(&mut pass, pipelines, vertices, batch);
             }
         }
         queue.submit(Some(encoder.finish()));
     })
 }
 
-fn vertex_buffer(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    vertices: &[GlyphVertex],
-) -> wgpu::Buffer {
-    let bytes: &[u8] = bytemuck::cast_slice(vertices);
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("document vertices"),
-        size: bytes.len() as wgpu::BufferAddress,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&buffer, 0, bytes);
-    buffer
-}
-
 fn draw_quads(
     pass: &mut wgpu::RenderPass<'_>,
     pipelines: &DocumentPipelines,
-    buffer: &wgpu::Buffer,
+    vertices: &VertexUpload,
     batch: &Batch<'_>,
 ) {
-    pass.set_vertex_buffer(0, buffer.slice(..));
+    pass.set_vertex_buffer(0, vertices.buffer_slice());
     pass.set_pipeline(&pipelines.page);
     let mut first = 0;
     for group in &batch.pages {
@@ -415,6 +402,7 @@ impl DocumentGpuHost for WgpuRenderer {
         encode_draw(
             &self.device,
             &self.queue,
+            &mut self.arenas.glyph,
             pipelines,
             &surface.view,
             draw.background,
