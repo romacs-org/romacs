@@ -562,7 +562,8 @@ it no longer has the row's branch and commit out."
   "s" ("Status" vc-review-status))
 
 (defun vc-review--repository-changed (key)
-  "An operation ended in the repository KEY names: read its lists anew."
+  "An operation ended in the repository KEY names: read its lists anew.
+Hidden ones too: the change views opened from a list act on its rows."
   (dolist (buffer (buffer-list))
     (when (and (eq (buffer-local-value 'major-mode buffer) 'vc-review-mode)
                (equal (vc-ops-repository (buffer-local-value 'vc-review--root buffer)) key))
