@@ -1,7 +1,7 @@
 //! Changes to the session store while the editor and agent hosts can
 //! write it. A scan that sees a new stamp in its last directory must
 //! not advance past a write it missed in its first directory.
-use super::{SincePlace, Stamp, Stop, dir_names, open_root, rel_path, stopped};
+use super::{SincePlace, Stamp, Stop, dir_names, open_root, rel_path, statx_mtime, stopped};
 use rustix::fd::OwnedFd;
 use std::collections::HashSet;
 use std::io;
@@ -51,6 +51,16 @@ impl<'a> Scan<'a> {
         Self { floor, seen, until: before_scan().max(stamp), next: SincePlace { stamp, at_floor: Vec::new() } }
     }
 
+    /// Whether no file of session ID can be at the last cursor or past it:
+    /// its directory's time tells of every file but the journal, which
+    /// alone grows in place.
+    fn passed(&self, root_fd: &OwnedFd, id: &str, rel: &mut String) -> bool {
+        self.floor.is_some_and(|floor| {
+            statx_mtime(root_fd, id).is_some_and(|dir| dir < floor)
+                && statx_mtime(root_fd, rel_path(rel, id, "/journal.jsonl")).is_none_or(|journal| journal < floor)
+        })
+    }
+
     /// Check the previous cursor and include this file in the next one.
     /// A file since UNTIL is already reported, but doesn't raise the floor
     /// above another concurrent write that the next scan still has to see.
@@ -86,6 +96,7 @@ pub fn rows_since(root: &Path, since: Option<&SincePlace>, stop: Stop<'_>) -> io
         #[cfg(test)]
         held(root, stop);
         if stop() { return Err(stopped()); }
+        if scan.passed(&root_fd, &id, &mut rel) { continue; }
         let mut id_changed = false;
         for suffix in WATCHED_SUFFIXES {
             let path = rel_path(&mut rel, &id, suffix);

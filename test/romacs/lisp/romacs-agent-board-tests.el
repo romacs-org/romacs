@@ -134,7 +134,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (mk "a" "a" 'idle 10)
     (let ((last (car (last (rows :reading t :settled t)))))
       (should (eq (plist-get last :kind) 'reading))
-      (should (string-match-p "Reading harness transcripts" (substring-no-properties (romacs-agent-board--line last 80)))))
+      (should (string-match-p "Reading sessions" (substring-no-properties (romacs-agent-board--line last 80)))))
     (should-not (cl-find 'reading (rows :reading t :settled t
                                         :history (list (list :path "/h/x" :title "x" :cwd "/p/one" :mtime now)))
                          :key (lambda (row) (plist-get row :kind))))
@@ -273,7 +273,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 ;; on the first, never followed a change again.
 (ert-deftest romacs-agent-board-follows-any-local-source ()
   (let ((romacs-agent-board-source (romacs-agent-log--local-source)) (refreshed 0))
-    (cl-letf (((symbol-function 'romacs-agent-board--refresh) (lambda () (cl-incf refreshed))))
+    (cl-letf (((symbol-function 'romacs-agent-board--refresh) (lambda (&rest _) (cl-incf refreshed))))
       (romacs-agent-board--local-refresh)
       (should (= refreshed 1)))
     (let ((before romacs-agent-log-local))
@@ -706,7 +706,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (romacs-list--resized (selected-window))
           (should (equal (with-current-buffer other (buffer-string)) "the user's text")))))))
 
-(ert-deftest romacs-agent-board-filter-reuses-the-listing ()
+(ert-deftest romacs-agent-board-filter-lists-no-whole-store ()
   (romacs-agent-board-tests--with
     (mk "one" "alpha" 'idle 1)
     (mk "two" "beta" 'idle 2)
@@ -727,7 +727,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
             (romacs-agent-board--redraw))
           (should (romacs-list--find "one"))
           (should-not (romacs-list--find "two"))
-          (should (= listings archives 1)))))))
+          (should (= listings archives 0)))))))
 
 ;;; A job watched by a delegated session
 

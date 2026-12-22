@@ -1,0 +1,131 @@
+use super::*;
+use serde_json::{Value as Json, json};
+use tempfile::TempDir;
+
+struct Store(TempDir);
+
+impl Store {
+    fn new() -> Self { Store(TempDir::new().unwrap()) }
+
+    /// Session ID, last active AT, with MORE in its manifest.
+    fn write(&self, id: &str, at: i64, more: &Json) {
+        let mut manifest = json!({"id": id, "harness": "codex", "provider": "codex", "cwd": "/work/proj",
+                                  "title": format!("Title {id}"), "created": at});
+        manifest.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        self.replace(id, "manifest.json", &manifest);
+    }
+
+    fn ask(&self, id: &str) {
+        self.replace(id, "host.json", &json!({"hostRun": "r1"}));
+        self.replace(id, "status.json", &json!({"harness": "codex", "hostRun": "r1", "state": "ask", "updated": 5.0}));
+    }
+
+    /// As every writer of a session's files does: by a rename.
+    fn replace(&self, id: &str, file: &str, text: &Json) {
+        let dir = self.0.path().join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("new.tmp"), text.to_string()).unwrap();
+        std::fs::rename(dir.join("new.tmp"), dir.join(file)).unwrap();
+    }
+
+    fn window(&self, index: &mut Index, exclude: &[&str], query: &Query) -> (Vec<String>, usize) {
+        let fd = open_root(self.0.path()).unwrap().unwrap();
+        index.refresh(self.0.path(), &fd, &|| false).unwrap();
+        let exclude: HashSet<String> = exclude.iter().map(|id| (*id).to_owned()).collect();
+        let found = index.window(&exclude, query);
+        (found.rows.into_iter().map(|row| row.id).collect(), found.more)
+    }
+}
+
+fn query(limit: usize, settled: bool, words: &[&str]) -> Query {
+    Query { limit, settled, words: words.iter().map(|word| (*word).to_owned()).collect(), names: HashSet::new() }
+}
+
+#[test]
+fn a_window_holds_the_newest_matches_and_counts_the_rest() {
+    let (store, mut index) = (Store::new(), Index::default());
+    for n in 0..5 { store.write(&format!("open{n}"), 100 + n, &json!({})); }
+    for n in 0..3 { store.write(&format!("done{n}"), 200 + n, &json!({"settledSeq": -1})); }
+    store.write("kid", 900, &json!({"options": {"parent": "open0"}}));
+    store.write("greek", 50, &json!({"title": "ΝΈΟΣ ΚΌΣΜΟΣ", "provider": "Claude"}));
+    let mut ask = |exclude: &[&str], q: &Query| store.window(&mut index, exclude, q);
+    let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    assert_eq!(ask(&[], &query(2, false, &[])), (owned(&["open4", "open3"]), 4));
+    assert_eq!(ask(&["open4", "open2"], &query(2, false, &[])), (owned(&["open3", "open1"]), 2));
+    assert_eq!(ask(&[], &query(2, true, &[])), (owned(&["done2", "done1"]), 1));
+    assert_eq!(ask(&[], &query(9, false, &["title", "open1"])), (owned(&["open1"]), 0));
+    // Each letter as `downcase' has it: a last sigma like any other.
+    assert_eq!(ask(&[], &query(9, false, &["κόσμοσ", "claude"])), (owned(&["greek"]), 0));
+    assert_eq!(ask(&[], &query(9, false, &["parent:open0"])), (owned(&["kid"]), 0));
+    assert_eq!(ask(&[], &query(9, false, &["parent:open0", "greek"])), (Vec::new(), 0));
+}
+
+#[test]
+fn attention_comes_with_its_ancestors_beside_the_window() {
+    let (store, mut index) = (Store::new(), Index::default());
+    for n in 0..4 { store.write(&format!("open{n}"), 100 + n, &json!({})); }
+    store.write("top", 1, &json!({"settledSeq": -1}));
+    store.write("mid", 2, &json!({"options": {"parent": "top"}}));
+    store.write("asks", 3, &json!({"options": {"parent": "mid"}}));
+    store.ask("asks");
+    let (rows, more) = store.window(&mut index, &[], &query(1, false, &[]));
+    assert_eq!((rows, more), (["open3", "asks", "mid", "top"].map(str::to_owned).to_vec(), 3));
+    // One loaded elsewhere is left to it, and ends the walk.
+    let (rows, _) = store.window(&mut index, &["mid"], &query(1, false, &[]));
+    assert_eq!(rows, ["open3", "asks"]);
+}
+
+#[test]
+fn a_changed_or_deleted_session_is_read_again_and_no_other() {
+    let (store, mut index) = (Store::new(), Index::default());
+    for n in 0..3 { store.write(&format!("s{n}"), 100 + n, &json!({})); }
+    let past = |id: &str| {
+        let old = rustix::fs::Timespec { tv_sec: 1000, tv_nsec: 0 };
+        let times = rustix::fs::Timestamps { last_access: old, last_modification: old };
+        rustix::fs::utimensat(rustix::fs::CWD, store.0.path().join(id), &times, rustix::fs::AtFlags::empty()).unwrap();
+    };
+    for id in ["s0", "s1", "s2"] { past(id); }
+    let all = query(9, false, &[]);
+    assert_eq!(store.window(&mut index, &[], &all).0, ["s2", "s1", "s0"]);
+    // Written in place, which no writer does, and its directory's time
+    // the same: not read again, so the index answered.
+    std::fs::write(store.0.path().join("s1/manifest.json"), "{}").unwrap();
+    assert_eq!(store.window(&mut index, &[], &all).0, ["s2", "s1", "s0"]);
+    store.write("s0", 500, &json!({}));
+    std::fs::remove_dir_all(store.0.path().join("s2")).unwrap();
+    assert_eq!(store.window(&mut index, &[], &all).0, ["s0", "s1"]);
+    // A directory changed within the clock's tick is not trusted.
+    std::fs::write(store.0.path().join("s0/manifest.json"), r#"{"id":"s0","created":1}"#).unwrap();
+    assert_eq!(store.window(&mut index, &[], &all).0, ["s1", "s0"]);
+    // An old session's journal grows in place.
+    std::fs::write(store.0.path().join("s1/journal.jsonl"), "{}\n").unwrap();
+    past("s1");
+    store.window(&mut index, &[], &all);
+    let journal = std::fs::File::options().append(true).open(store.0.path().join("s1/journal.jsonl")).unwrap();
+    journal.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(7)).unwrap();
+    assert_eq!(store.window(&mut index, &[], &all).0, ["s1", "s0"]);
+    assert_eq!(index.sessions["s1"].row.as_ref().unwrap().last_time, Some(7.0));
+}
+
+#[test]
+fn a_named_conversation_says_which_session_goes_on_with_it() {
+    let store = Store::new();
+    store.write("a", 1, &json!({"harnessSession": "native-1", "settledSeq": -1}));
+    store.write("b", 2, &json!({"imported": {"path": "/t/two.jsonl"}}));
+    store.write("c", 3, &json!({"harnessSession": "native-3"}));
+    let names = ["native-1", "/t/two.jsonl", "none"].map(str::to_owned).into_iter().collect();
+    let found = read_window(store.0.path(), &HashSet::<String>::new(), &Query { names, ..Query::default() }, &|| false).unwrap();
+    let mut claimed: Vec<_> = found.claimed.into_iter().map(|row| row.id).collect();
+    claimed.sort();
+    assert_eq!((claimed, found.rows.len(), found.more, found.total), (vec!["a".to_owned(), "b".to_owned()], 0, 2, 3));
+}
+
+#[test]
+fn a_scan_given_up_keeps_what_was_known() {
+    let (store, mut index) = (Store::new(), Index::default());
+    store.write("s0", 1, &json!({}));
+    store.window(&mut index, &[], &query(1, false, &[]));
+    let fd = open_root(store.0.path()).unwrap().unwrap();
+    assert_eq!(index.refresh(store.0.path(), &fd, &|| true).unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert!(index.sessions.contains_key("s0"));
+}

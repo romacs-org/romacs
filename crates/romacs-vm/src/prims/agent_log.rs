@@ -53,22 +53,18 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
     cx.quittable(|cx| cx.agent_journal_inputs(path, ids))
 }}
 
-// (romacs--agent-rows-candidates ROOT EXCLUDE OFFSET LIMIT INCLUDE-CHILDREN
-// INCLUDE-SETTLED): select filtered candidate IDs under ROOT in one scan.
-// Return (:attention IDS :recent PAIRS :more N :total TOTAL), PAIRS a page
-// [OFFSET, OFFSET + LIMIT) of (ID . DISPLAY-TIME) newest first.  The scan
-// runs on a worker while the caller's turn waits parked; C-g gives it up.
-defsubr! { name = "romacs--agent-rows-candidates", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_candidates(cx, root: Value, exclude: Value, offset: Integer, limit: Integer,
-                         include_children: Value, include_settled: Value) -> Next {
-    cx.agent_rows_candidates(
-        root,
-        exclude,
-        offset.0,
-        limit.0,
-        include_children != Value::NIL,
-        include_settled != Value::NIL,
-    )
+// (romacs--agent-rows-window ROOT EXCLUDE LIMIT SETTLED WORDS NAMES): the
+// rows a list of the sessions under ROOT shows, but those EXCLUDE names:
+// those that need attention with their ancestors, and the newest LIMIT
+// roots, SETTLED or not, whose lower-case text holds every one of WORDS
+// (`parent:ID' there lists ID's children instead).  Return (:rows ROWS
+// :more N :total TOTAL :claimed ROWS), N the matches left out and the
+// claimed rows those of a harness conversation id or transcript path in
+// NAMES.  A worker answers from its index, reading only sessions changed
+// since it last did, while the caller's turn waits parked; C-g gives it up.
+defsubr! { name = "romacs--agent-rows-window", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_window(cx, root: Value, exclude: Value, limit: Integer, settled: Value, words: Value, names: Value) -> Next {
+    cx.agent_rows_window(root, exclude, limit.0, settled != Value::NIL, words, names)
 }}
 
 // (romacs--agent-rows-all ROOT PARENT EXCLUDE): read every non-excluded row
@@ -131,9 +127,10 @@ fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value) {
 // (romacs--agent-transcripts-scan PLACES LIMIT CACHE): scan PLACES (list of
 // (DIR HARNESS PROVIDER CONFIG-DIR) for `claude' and `codex'), up to LIMIT
 // newest transcripts per place. CACHE is a list of (PATH SIZE MTIME) entries
-// already described so unchanged files are not opened.
+// already described so unchanged files are not opened.  The scan runs on a
+// worker while the caller's turn waits parked.
 defsubr! { name = "romacs--agent-transcripts-scan", gnu = "romacs:agent-log", effect = Global,
-fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) {
+fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) -> Next {
     cx.agent_transcripts_scan(places, limit.0, cache)
 }}
 

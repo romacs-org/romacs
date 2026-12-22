@@ -124,25 +124,16 @@ itself, its record made from it alone (`romacs-agent-store--row-of')."
                         (romacs-agent-summary--row-entry row (known (romacs-agent-store-row-parent row))))
                       rows)))))
 
-(defvar romacs-agent-summary--window-more 0
-  "Unread older sessions remaining from the last windowed `romacs-agent-summary'.")
-
 (defvar romacs-agent-summary--unloaded-rows :unbound
   "When bound to nil around a list of every `romacs-agent-summary', holds
 the unloaded rows it listed.")
 
 (defun romacs-agent-summary--unloaded (window)
-  "The unloaded rows WINDOW asks for (`romacs-agent-summary'), newest first:
-read earlier as (rows . ROWS), only the newest WINDOW roots, or all."
-  (let ((rows (cond ((eq (car-safe window) 'rows)
-                     (setq romacs-agent-summary--window-more 0)
-                     (cl-remove-if (lambda (row) (gethash (car row) romacs-agent--sessions)) (cdr window)))
-                    ((and (integerp window) (> window 0))
-                     (let ((res (romacs-agent-index-window window nil nil)))
-                       (setq romacs-agent-summary--window-more (or (plist-get res :more) 0))
-                       (plist-get res :rows)))
-                    (t (setq romacs-agent-summary--window-more 0)
-                       (romacs-agent-index-unloaded)))))
+  "The unloaded rows WINDOW gives (`romacs-agent-summary'), newest first:
+those read earlier as (rows . ROWS), or all, read now."
+  (let ((rows (if (eq (car-safe window) 'rows)
+                  (cl-remove-if (lambda (row) (gethash (car row) romacs-agent--sessions)) (cdr window))
+                (romacs-agent-index-unloaded))))
     (unless (eq romacs-agent-summary--unloaded-rows :unbound)
       (setq romacs-agent-summary--unloaded-rows rows))
     rows))
@@ -300,18 +291,16 @@ made from that record as it was."
 session is known by ID; with ID nil, a list of every session's.  The
 sessions are SOURCE's (`romacs-agent-log--source'), by default this
 editor's own: one not loaded is read from disk alone, as
-`romacs-agent-index-session' makes it, and stays unloaded.  When ID is nil
-and WINDOW is a positive integer for the local source, read only the newest
-WINDOW unloaded root sessions; WINDOW (rows . ROWS) lists unloaded rows
-read earlier (`romacs-agent-summary--unloaded-rows'), reading no disk.
+`romacs-agent-index-session' makes it, and stays unloaded.  When ID is nil,
+WINDOW (rows . ROWS) lists for the local source the unloaded ROWS read
+earlier (`romacs-agent-index-window'), reading no disk.
 Each is made once, and kept while what it was made from holds."
   (romacs-agent-summary--still)
   ;; This editor's own read without a generic's dispatch: views and tools
   ;; read a summary often.
   (let* ((local (or (null source) (romacs-agent-log-local-source-p source)))
          (entries (if (and source (not local))
-                      (progn (setq romacs-agent-summary--window-more 0)
-                             (romacs-agent-summary--entries source id))
+                      (romacs-agent-summary--entries source id)
                     (romacs-agent-summary--own id window))))
     (if id
         (and entries (romacs-agent-summary--kept source (car entries)))

@@ -211,15 +211,20 @@ nil when its head names no prompt; nil when no transcript has it."
         (append (list :path path :size size :mtime mtime :harness harness :id id :config-dir config-dir)
                 (romacs-agent-history--describe path size mtime harness))))))
 
-(defun romacs-agent-history-items (&optional rows)
+(defun romacs-agent-history-names ()
+  "The conversation id and path of every listed transcript."
+  (mapcan (lambda (item) (delq nil (list (plist-get item :id) (plist-get item :path))))
+          romacs-agent-history--listing))
+
+(cl-defun romacs-agent-history-items (&optional (rows nil read))
   "The listed transcripts no Romacs session continues, loaded or a row,
-newest first.  Optional ROWS supplies already-read unloaded session rows
-from `romacs-agent-index-unloaded' to avoid a second manifest scan."
+newest first.  ROWS, when given, are the unloaded rows that may continue
+one, read already (`romacs-agent-history-names'); else every row is read."
   (when romacs-agent-history--listing
     (let ((known (make-hash-table :test #'equal))
           ;; Read before the loaded, as its scan may wait.
-          (unloaded (or rows (and (file-directory-p (romacs-agent--state-root))
-                                  (romacs-agent-index-unloaded)))))
+          (unloaded (if read rows
+                      (and (file-directory-p (romacs-agent--state-root)) (romacs-agent-index-unloaded)))))
       ;; A conversation by its identity: two configuration directories can
       ;; hold the same id.
       (maphash (lambda (_id session)

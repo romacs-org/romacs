@@ -33,12 +33,17 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
                                               :state 'idle :last-time (+ 2e9 i))))
              (puthash (romacs-agent-id session) session romacs-agent--sessions)))
          (cl-letf (((symbol-function 'romacs-agent-index-window)
-                    (lambda (limit &rest _)
+                    (lambda (limit &optional settled words _names)
                       (push limit reads)
                       (when during (funcall (prog1 during (setq during nil))))
-                      ;; As the store's window: unsettled roots alone.
-                      (let ((visible (seq-remove (lambda (row) (nth 14 row)) stored)))
-                        (list :rows (seq-take visible limit) :more (max 0 (- (length visible) limit))))))
+                      ;; As the store's window: the roots of the view asked for.
+                      (let ((found (seq-filter
+                                    (lambda (row)
+                                      (and (eq (and (nth 14 row) t) settled)
+                                           (seq-every-p (lambda (word) (string-search word (nth 4 row))) words)))
+                                    stored)))
+                        (list :rows (seq-take found limit) :more (max 0 (- (length found) limit))
+                              :total (length found)))))
                    ((symbol-function 'romacs-agent-index-one)
                     (lambda (id) (push id one) (assoc id stored)))
                    ((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) stored))
@@ -54,6 +59,10 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
 
 (defun romacs-agent-board-store-tests--ids ()
   (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
+
+(defun romacs-agent-board-store-tests--read (&rest rows)
+  "A finished read of the active view that found ROWS."
+  (romacs-agent-board--read-make :source romacs-agent-log-local :view '(nil) :limit 64 :rows rows))
 
 (defun romacs-agent-board-store-tests--after-paint ()
   "Run the board's pending store read as its idle timer would."
@@ -98,7 +107,7 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
                    (romacs-agent-board--refresh-soon (current-buffer))
                    (should (eq romacs-agent-board--store-timer 'again))
                    (romacs-agent-board--keep-unloaded
-                    (list romacs-agent-log-local 64 0 (romacs-agent-board-store-tests--row "newer" 2e8)))))
+                    (romacs-agent-board-store-tests--read (romacs-agent-board-store-tests--row "newer" 2e8)))))
     (romacs-agent-board-store-tests--after-paint)
     (should (equal reads '(64)))
     (romacs-agent-board--redraw t)
@@ -109,30 +118,89 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
     (should (equal reads '(64 64)))
     (should-not romacs-agent-board--store-timer)
     (romacs-agent-board--keep-unloaded
-     (list romacs-agent-log-local 64 0 (romacs-agent-board-store-tests--row "newer" 2e8)))
+     (romacs-agent-board-store-tests--read (romacs-agent-board-store-tests--row "newer" 2e8)))
     ;; Another source while it waits: dropped too.
     (romacs-agent-board--refresh-soon (current-buffer))
     (setq during (lambda () (setq-local romacs-agent-board-source (copy-sequence romacs-agent-log-local))))
     (romacs-agent-board-store-tests--after-paint)
-    (should (equal (car (last romacs-agent-board--unloaded)) (romacs-agent-board-store-tests--row "newer" 2e8)))))
+    (should (equal (romacs-agent-board--read-rows romacs-agent-board--unloaded)
+                   (list (romacs-agent-board-store-tests--row "newer" 2e8))))))
 
-(ert-deftest romacs-agent-board-store-filter-and-settled-read-everything ()
+(ert-deftest romacs-agent-board-store-filter-and-settled-paint-first ()
   (romacs-agent-board-store-tests--with
     (setq stored (list (romacs-agent-board-store-tests--row "kept" 1e9)
-                       (romacs-agent-board-store-tests--row "done" 9e8 t)))
+                       (romacs-agent-board-store-tests--row "other" 9e8)
+                       (romacs-agent-board-store-tests--row "done" 8e8 t)))
+    (setq romacs-agent-board--history-stale nil)
     (romacs-agent-board--show)
     (romacs-agent-board-store-tests--after-paint)
-    (let ((full 0) (summary (symbol-function 'romacs-agent-summary)))
-      (cl-letf (((symbol-function 'romacs-agent-summary)
-                 (lambda (id &rest args) (unless id (cl-incf full)) (apply summary id args))))
-        (setq romacs-agent-board--words '("stored"))
-        (romacs-agent-board--redraw)
-        (should (= full 1))
-        (should (equal (romacs-agent-board-store-tests--ids) '("kept")))
-        (setq romacs-agent-board--words nil)
-        (romacs-agent-board-toggle-settled)
-        (should (= full 2))
-        (should (member "done" (romacs-agent-board-store-tests--ids)))))))
+    ;; A filter narrows what is drawn at once and reads its own rows after.
+    (setq romacs-agent-board--words '("Kept"))
+    (romacs-agent-board--redraw)
+    (should (equal (romacs-agent-board-store-tests--ids) '("kept")))
+    (should (equal reads '(64)))
+    (should (romacs-agent-board--reading-p))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal reads '(64 64)))
+    (should (equal (romacs-agent-board-store-tests--ids) '("kept")))
+    (should-not (romacs-agent-board--reading-p))
+    ;; Settled paints before its read too, without the active rows.
+    (setq romacs-agent-board--words nil)
+    (romacs-agent-board-toggle-settled)
+    (should (equal reads '(64 64)))
+    (should-not (seq-intersection '("kept" "other") (romacs-agent-board-store-tests--ids)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (romacs-agent-board-store-tests--ids) '("done")))))
+
+(ert-deftest romacs-agent-board-store-a-view-shown-before-paints-its-last-read ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (list (romacs-agent-board-store-tests--row "kept" 1e9)
+                       (romacs-agent-board-store-tests--row "done" 8e8 t))
+          romacs-agent-board--history-stale nil)
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-toggle-settled)
+    (romacs-agent-board-store-tests--after-paint)
+    ;; Back to the active view: its last read at once, then read anew.
+    (romacs-agent-board-toggle-settled)
+    (should (member "kept" (romacs-agent-board-store-tests--ids)))
+    (should-not (romacs-agent-board--reading-p))
+    (should (equal reads '(64 64)))
+    (push (romacs-agent-board-store-tests--row "newer" 1.1e9) stored)
+    (romacs-agent-board-store-tests--after-paint)
+    (should (member "newer" (romacs-agent-board-store-tests--ids)))))
+
+(ert-deftest romacs-agent-board-store-an-empty-board-says-it-is-still-reading ()
+  (romacs-agent-board-store-tests--with
+    (clrhash romacs-agent--sessions)
+    (romacs-agent-board--show)
+    (should (string-search "Reading sessions" (buffer-string)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (string-search "No active sessions" (buffer-string)))
+    (should-not (string-search "Reading sessions" (buffer-string)))))
+
+(ert-deftest romacs-agent-board-store-typing-a-filter-ends-with-its-own-read ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (list (romacs-agent-board-store-tests--row "alpha" 1e9)
+                       (romacs-agent-board-store-tests--row "beta" 9e8)))
+    (romacs-agent-board--show)
+    ;; The filter changes while the first read waits: that read is dropped.
+    (setq during (lambda () (setq romacs-agent-board--words '("beta")) (romacs-agent-board--redraw)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (romacs-agent-board--reading-p))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (romacs-agent-board-store-tests--ids) '("beta")))
+    (should-not romacs-agent-board--store-timer)))
+
+(ert-deftest romacs-agent-board-store-other-sessions-events-are-paced ()
+  (romacs-agent-board-store-tests--with
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board--refresh-soon (current-buffer) t)
+    ;; Soon after a read, another session's event waits; asking does not.
+    (should (memq romacs-agent-board--store-timer timer-list))
+    (romacs-agent-board--refresh-soon (current-buffer))
+    (should (memq romacs-agent-board--store-timer timer-idle-list))))
 
 (ert-deftest romacs-agent-board-store-settling-unloaded-reads-its-row-alone ()
   (romacs-agent-board-store-tests--with
@@ -148,15 +216,20 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
     (should (equal reads '(64)))
     (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0" "u2")))))
 
-(ert-deftest romacs-agent-board-store-scrolling-past-the-read-reads-now ()
+(ert-deftest romacs-agent-board-store-scrolling-past-the-read-reads-after-paint ()
   (romacs-agent-board-store-tests--with
     (setq stored (cl-loop for i below 6 collect (romacs-agent-board-store-tests--row (format "u%d" i) (- 1e9 i))))
     (let ((romacs-agent-board-window-limit 2))
       (romacs-agent-board--show)
       (romacs-agent-board-store-tests--after-paint)
       (should (= romacs-agent-board--more-sessions 4))
+      ;; The header counts them all: three loaded, six stored.
+      (should (string-suffix-p "9" (string-trim-right (substring-no-properties header-line-format))))
       (setq romacs-agent-board--window-size 4)
       (romacs-agent-board--redraw)
+      (should (equal reads '(2)))
+      (should (= (length (romacs-agent-board-store-tests--ids)) 5))
+      (romacs-agent-board-store-tests--after-paint)
       (should (equal reads '(4 2)))
       (should (= (length (romacs-agent-board-store-tests--ids)) 7)))))
 
@@ -235,10 +308,11 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
     (cl-letf (((symbol-function 'romacs-agent-board--shown) #'ignore))
       (run-hooks 'romacs-agent-ui-changed-hook))
     (should-not romacs-agent-board--store-timer)
-    ;; A filter reads everything itself: no window read after paint.
+    ;; Filtered, a batch reads the filter's rows after paint too.
     (setq romacs-agent-board--words '("ext"))
     (run-hooks 'romacs-agent-ui-changed-hook)
-    (should-not romacs-agent-board--store-timer)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (member "ext" (romacs-agent-board-store-tests--ids)))))
 
 (ert-deftest romacs-agent-board-store-back-to-local-reads-after-paint ()
   (romacs-agent-board-store-tests--with
@@ -286,13 +360,16 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
     (romacs-agent-board-store-tests--after-paint)
     (should-not (member "u1" (romacs-agent-board-store-tests--ids)))
     (should (equal reads '(64 64)))
-    ;; In Settled while it waits: read once the active view shows again.
+    ;; In Settled while it waits: that view reads its own rows, and the
+    ;; active one reads again once it shows.
     (romacs-agent-board--refresh-soon (current-buffer))
     (setq during (lambda ()
                    (setq romacs-agent-board--settled t)
                    (setq stored (list (romacs-agent-board-store-tests--row "u1" 1e9)))
                    (romacs-agent--raise (romacs-agent--make :id "u1") (list :type 'settled))))
     (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (car (romacs-agent-board--read-view romacs-agent-board--unloaded)) t))
     (should-not romacs-agent-board--store-timer)
     (setq romacs-agent-board--settled nil)
     (romacs-agent-board--redraw t)

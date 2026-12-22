@@ -23,7 +23,7 @@
 (defun romacs-agent-board--local-refresh ()
   "Refresh the board when its listing is this editor's own."
   (when (romacs-agent-log-local-source-p romacs-agent-board-source)
-    (romacs-agent-board--refresh)))
+    (romacs-agent-board--refresh 'later)))
 
 (defun romacs-agent-board--listing-event (session event)
   "Invalidate the local listing when EVENT can move its filter inputs.

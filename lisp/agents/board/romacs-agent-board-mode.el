@@ -240,7 +240,7 @@ A parent:ID term matches threads directly delegated by session ID."
   "Switch between the active todo inbox and the Settled view."
   (interactive nil romacs-agent-board-mode)
   (setq romacs-agent-board--settled (not romacs-agent-board--settled))
-  (when romacs-agent-board--settled (romacs-agent-history-list))
+  (setq romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
   (romacs-agent-board--redraw t)
   (goto-char (point-min))
   (unless (romacs-list-row) (romacs-list-next 1))
@@ -254,14 +254,14 @@ A parent:ID term matches threads directly delegated by session ID."
   (if romacs-agent-board--settled
       (setq romacs-agent-board--all-history (not romacs-agent-board--all-history))
     (setq romacs-agent-board--settled t romacs-agent-board--all-history t))
-  (romacs-agent-history-list)
+  (setq romacs-agent-board--history-stale t)
+  (romacs-agent-board--store-wanted)
   (romacs-agent-board--redraw t))
 
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, resetting its window; list transcripts when Settled.
 The store is read again after it paints."
-  (setq romacs-agent-board--window-size nil)
-  (when romacs-agent-board--settled (romacs-agent-history-list))
+  (setq romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
   (romacs-agent-board--redraw t)
   (romacs-agent-board--refresh-soon (current-buffer)))
 
@@ -288,8 +288,10 @@ The store is read again after it paints."
   "Load the next board window when point or WINDOW nears the end of loaded rows."
   (when (and (not romacs-agent-board--growing)
              (> romacs-agent-board--more-sessions 0)
-             (integerp romacs-agent-board-window-limit)
              (not (romacs-agent-board--full-needed-p romacs-agent-board-source))
+             ;; One step at a time: the last asked for is read first.
+             (romacs-agent-board--covers-p romacs-agent-board--unloaded romacs-agent-board-source
+                                           (romacs-agent-board--asked) (romacs-agent-board--target))
              (if window
                  (and (> start (point-min))
                       (romacs-agent-board--near-end-p (window-end window t)))
@@ -297,7 +299,7 @@ The store is read again after it paints."
                     (> (point) (point-min))
                     (romacs-agent-board--near-end-p (point)))))
     (let ((romacs-agent-board--growing t)
-          (base (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
+          (base (romacs-agent-board--target)))
       (setq romacs-agent-board--window-size (* 2 (max base 1)))
       (romacs-agent-board--redraw))))
 
@@ -383,6 +385,7 @@ The store is read again after it paints."
               romacs-list-multiline t
               romacs-list-selection-bar (propertize "▎" 'face 'romacs-agent-board-bar)
               romacs-list-redraw-function #'romacs-agent-board--redraw
+              romacs-agent-board--store-changed-function #'romacs-agent-board--store-drawn
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-rule-face 'romacs-agent-rule
               romacs-list-empty-function #'romacs-agent-board--empty
@@ -423,8 +426,7 @@ still drawn, then knows new sessions and reads the store."
                    '(display-buffer-same-window)))
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
-      (setq romacs-agent-board--window-size nil)
-      (when romacs-agent-board--settled (romacs-agent-history-list))
+      (setq romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
       (romacs-agent-board--render buffer nil t)
       (romacs-agent-board--refresh-soon buffer))
     (when window

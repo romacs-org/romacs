@@ -314,7 +314,8 @@
         (with-temp-buffer
           (romacs-agent-board-mode)
           (romacs-agent-board--redraw t)
-          (should (and (> resolved 0) (<= resolved 12)))
+          ;; The window's rows come from its worker: none is read here.
+          (should (= resolved 0))
           (should (> romacs-agent-board--more-sessions 0))
           (should (= 4 (length (romacs-list-shown-rows))))
           (should-not (romacs-list--find 'more-sessions))
@@ -418,7 +419,8 @@
             (dotimes (i 65)
               (romacs-agent-index-tests--seed root (+ i 100) 'claude 'idle :status "idle"
                                               :project "recent" :at (+ 1700000100 i)))
-            (let ((windowed (romacs-agent-summary nil romacs-agent-log-local 64)))
+            (let ((windowed (romacs-agent-summary nil romacs-agent-log-local
+                                                  (cons 'rows (plist-get (romacs-agent-index-window 64) :rows)))))
               (should (eq (romacs-agent-summary-state-key
                            (cl-find (romacs-agent-id child) windowed
                                     :key #'romacs-agent-summary-id :test #'equal))
@@ -475,8 +477,8 @@
       (romacs-agent-index-tests--seed root (+ i 701) 'claude 'idle :status "idle" :settled -1
                                       :at (+ 1700000010 i) :project (format "settled-%03d" i)))
     (let ((scans 0))
-      (cl-letf* ((orig (symbol-function 'romacs--agent-rows-candidates))
-                 ((symbol-function 'romacs--agent-rows-candidates)
+      (cl-letf* ((orig (symbol-function 'romacs--agent-rows-window))
+                 ((symbol-function 'romacs--agent-rows-window)
                   (lambda (&rest args) (cl-incf scans) (apply orig args))))
         (with-temp-buffer
           (romacs-agent-board-mode)
@@ -515,11 +517,9 @@
 
 ;; A scan that waits: other turns load and unload sessions meanwhile.
 (ert-deftest romacs-agent-index-window-lists-sessions-loaded-while-it-waits-once ()
-  ;; Meanwhile "b", passed over as loaded, is unloaded and "a", a
-  ;; candidate, loaded; during the second scan "c", its row already taken,
-  ;; is loaded.  Each session is listed once, a loaded one as loaded.
+  ;; Meanwhile "b", passed over as loaded, is unloaded and "a", read as a
+  ;; row, loaded.  Each session is listed once, a loaded one as loaded.
   (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (romacs-agent-summary--window-more 0)
          (row (lambda (id at) (list id nil "claude" nil nil nil "/p/" nil "idle" at nil nil 0
                                     nil nil nil 0 nil nil nil nil 0 nil)))
          (rows (mapcar (lambda (id) (cons id (funcall row id (if (equal id "b") 2 1)))) '("a" "b" "c" "d")))
@@ -527,28 +527,24 @@
     (puthash "b" (romacs-agent--make :id "b") romacs-agent--sessions)
     (cl-letf (((symbol-function 'romacs-agent--state-root) #'ignore)
               ((symbol-function 'romacs-agent-index-one) (lambda (id) (cdr (assoc id rows))))
-              ((symbol-function 'romacs--agent-rows-candidates)
-               (lambda (_root loaded offset &rest _)
-                 (push (cons offset loaded) scans)
-                 (if (= offset 0)
-                     (progn (remhash "b" romacs-agent--sessions)
-                            (puthash "a" (romacs-agent--make :id "a") romacs-agent--sessions)
-                            (list :recent (list (list "a") (list "c")) :more 1 :total 3))
-                   (puthash "c" (romacs-agent--make :id "c") romacs-agent--sessions)
-                   (list :recent (list (list "d")) :more 0)))))
-      (let ((entries (romacs-agent-summary--own nil 3)))
-        (should (equal (reverse scans) '((0 "b") (2 "b"))))
+              ((symbol-function 'romacs--agent-rows-window)
+               (lambda (_root loaded limit &rest _)
+                 (push (cons limit loaded) scans)
+                 (remhash "b" romacs-agent--sessions)
+                 (puthash "a" (romacs-agent--make :id "a") romacs-agent--sessions)
+                 (list :rows (mapcar (lambda (id) (cdr (assoc id rows))) '("a" "c" "d"))
+                       :more 0 :total 3 :claimed nil))))
+      (let ((entries (romacs-agent-summary--own nil (cons 'rows (plist-get (romacs-agent-index-window 3) :rows)))))
+        (should (equal scans '((3 "b"))))
         (should (equal (sort (mapcar (lambda (entry) (cons (car entry) (romacs-agent-p (cadr entry)))) entries)
                              (lambda (x y) (string< (car x) (car y))))
-                       '(("a" . t) ("b") ("c" . t) ("d"))))
-        (should (= romacs-agent-summary--window-more 0))))))
+                       '(("a" . t) ("b") ("c") ("d"))))))))
 
 (ert-deftest romacs-agent-index-unloaded-lists-sessions-loaded-while-it-waits-once ()
   ;; The whole scan waits; meanwhile "b", passed over as loaded, is
   ;; unloaded and "a", read as a row, is loaded.  The rows are those of
   ;; the sessions unloaded once it is answered, newest first, PARENT's alone.
   (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (romacs-agent-summary--window-more 0)
          (row (lambda (id at parent) (list id nil "claude" nil nil nil "/p/" parent "idle" at nil nil 0
                                            nil nil nil 0 nil nil nil nil 0 nil nil nil nil)))
          (rows (list (cons "a" (funcall row "a" 4 "p")) (cons "b" (funcall row "b" 3 "p"))

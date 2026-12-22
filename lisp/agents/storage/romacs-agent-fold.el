@@ -400,7 +400,9 @@ when any was loaded.  The store not read yet: none loaded now, a later
 view asks again; STRICT, `romacs-agent-store-unread' says so."
   (let ((loaded nil))
     (dolist (dir (condition-case err
-                     (pcase-let ((`(,dirs . ,few) (romacs-agent--recorded-since))) (romacs-agent--to-load dirs few))
+                     (pcase-let ((`(,dirs . ,few) (romacs-agent--recorded-since)))
+                       ;; Mostly none: then no directory is listed either.
+                       (and dirs (romacs-agent--to-load dirs few)))
                    (romacs-agent-store-unread (when strict (signal (car err) (cdr err))))))
       (romacs-agent--load dir)
       (when (gethash (file-name-nondirectory dir) romacs-agent--sessions) (setq loaded t)))

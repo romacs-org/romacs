@@ -1,0 +1,208 @@
+//! What a list of sessions shows: the few rows it asks for, picked from an
+//! index of every session that is kept between questions.
+//!
+//! A session's files are replaced by a rename (`write_atomic` in the host,
+//! `romacs-mcp-write-private` in Lisp) or made and deleted, so its
+//! directory's time says whether any changed; only an old journal grows in
+//! place. A question so stats each directory once and reads the files of
+//! those that changed.
+use super::{SessionRow, Stamp, Stop, dir_names, open_root, read_dir, rel_path, statx_mtime, stopped};
+use rustix::fd::OwnedFd;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// Which sessions a list shows.
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    /// How many roots, newest first, beside those that need attention.
+    pub limit: usize,
+    /// The settled sessions, else those that are not.
+    pub settled: bool,
+    /// Lower-case words the title, project, provider or model hold, every
+    /// one; `parent:ID` instead lists ID's children.
+    pub words: Vec<String>,
+    /// Harness conversation ids and transcript paths asked about (`Window::claimed`).
+    pub names: HashSet<String>,
+}
+
+/// A query's answer.
+#[derive(Clone, Debug, Default)]
+pub struct Window {
+    /// The sessions that need attention, their ancestors, and the newest
+    /// asked for, newest first.
+    pub rows: Vec<SessionRow>,
+    /// The sessions the query matches beyond ROWS.
+    pub more: usize,
+    /// The sessions recorded.
+    pub total: usize,
+    /// The sessions that go on with one of the query's `names`.
+    pub claimed: Vec<SessionRow>,
+}
+
+/// A session as last read.
+struct Kept {
+    dir: Option<Stamp>,
+    /// Its journal's time, when its row came from that.
+    journal: Option<Option<Stamp>>,
+    /// Whether DIR was old enough when read that a later write shows in it.
+    settled_clock: bool,
+    row: Option<SessionRow>,
+    /// What a query's words match.
+    text: String,
+}
+
+/// Every session of one root, as last read.
+#[derive(Default)]
+struct Index {
+    root: PathBuf,
+    sessions: HashMap<String, Kept>,
+}
+
+const LIVE: [&str; 3] = ["starting", "running", "waiting-approval"];
+
+/// A clock's coarsest tick, with room to spare: a file written within it of
+/// a read can leave its directory's time as the read found it.
+const TICK: i64 = 2;
+
+impl Kept {
+    fn read(root: &Path, fd: &OwnedFd, id: &str, now: i64, rel: &mut String, buf: &mut Vec<u8>) -> Self {
+        // Before its files: one replaced meanwhile makes the time read old.
+        let dir = statx_mtime(fd, id);
+        let journal = statx_mtime(fd, rel_path(rel, id, "/journal.jsonl"));
+        let read = read_dir(root, fd, id, None, rel, buf);
+        let text = read.as_ref().map(|(row, _)| text(row)).unwrap_or_default();
+        Kept {
+            dir,
+            journal: read.as_ref().is_none_or(|(_, status)| !status).then_some(journal),
+            settled_clock: dir.is_some_and(|(sec, _)| sec + TICK < now),
+            row: read.map(|(row, _)| row),
+            text,
+        }
+    }
+
+    /// Whether the files still say what they said: never known of a session
+    /// at work, whose supervisor can end and write nothing.
+    fn holds(&self, fd: &OwnedFd, id: &str, rel: &mut String) -> bool {
+        self.settled_clock
+            && self.row.as_ref().is_none_or(|row| !LIVE.contains(&row.state.as_str()))
+            && self.dir == statx_mtime(fd, id)
+            && self.journal.is_none_or(|was| was == statx_mtime(fd, rel_path(rel, id, "/journal.jsonl")))
+    }
+}
+
+/// Lower case a character at a time, as Lisp's `downcase' does: no Greek
+/// sigma changes with its place in a word.
+fn text(row: &SessionRow) -> String {
+    [row.title.as_deref(), row.cwd.as_deref(), Some(row.provider.as_str()), row.model.as_deref()]
+        .into_iter().flatten().collect::<Vec<_>>().join(" ")
+        .chars().flat_map(char::to_lowercase).collect()
+}
+
+fn is_settled(row: &SessionRow) -> bool {
+    row.settled_seq.is_some_and(|seq| seq == -1 || seq >= row.input_seq.unwrap_or(0).max(row.done_seq))
+}
+
+fn wants_attention(row: &SessionRow) -> bool {
+    row.settled_seq != Some(-1) && (LIVE.contains(&row.state.as_str()) || row.failed || row.plan_offer.is_some())
+}
+
+fn newest_first(a: &SessionRow, b: &SessionRow) -> Ordering {
+    b.last_time.unwrap_or(0.0).total_cmp(&a.last_time.unwrap_or(0.0)).then_with(|| b.id.cmp(&a.id))
+}
+
+impl Query {
+    fn matches(&self, kept: &Kept, row: &SessionRow) -> bool {
+        let mut child = false;
+        is_settled(row) == self.settled
+            && self.words.iter().all(|word| match word.strip_prefix("parent:") {
+                Some(parent) => { child = true; row.parent.as_deref() == Some(parent) }
+                None => memchr::memmem::find(kept.text.as_bytes(), word.as_bytes()).is_some(),
+            })
+            && (child || row.parent.is_none())
+    }
+
+    fn claims(&self, row: &SessionRow) -> bool {
+        [&row.harness_session, &row.imported_path].into_iter().flatten().any(|name| self.names.contains(name))
+    }
+}
+
+impl Index {
+    /// Read again the sessions of ROOT that changed since the last question.
+    fn refresh(&mut self, root: &Path, fd: &OwnedFd, stop: Stop<'_>) -> io::Result<()> {
+        if self.root != root {
+            *self = Index { root: root.to_owned(), sessions: HashMap::new() };
+        }
+        let now = crate::host::clock().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let now = i64::try_from(now).unwrap_or(i64::MAX);
+        let (names, sessions) = (dir_names(root)?, &self.sessions);
+        let changed: Vec<Option<Kept>> = super::super::par_map_chunks(&names, 256, |chunk| {
+            let (mut rel, mut buf) = (String::with_capacity(64), Vec::with_capacity(4096));
+            chunk.iter().take_while(|_| !stop()).map(|id| {
+                let holds = sessions.get(id).is_some_and(|kept| kept.holds(fd, id, &mut rel));
+                (!holds).then(|| Kept::read(root, fd, id, now, &mut rel, &mut buf))
+            }).collect::<Vec<_>>()
+        }).into_iter().flatten().collect();
+        if stop() || changed.len() != names.len() { return Err(stopped()); }
+        let mut before = std::mem::take(&mut self.sessions);
+        self.sessions = names.into_iter().zip(changed)
+            .filter_map(|(id, read)| { let kept = read.or_else(|| before.remove(&id))?; Some((id, kept)) }).collect();
+        Ok(())
+    }
+
+    /// The sessions beside EXCLUDE that need attention, and their ancestors.
+    fn attention<'a, S: BuildHasher>(&'a self, exclude: &HashSet<String, S>) -> HashMap<&'a str, &'a SessionRow> {
+        let mut found = HashMap::new();
+        for (id, kept) in &self.sessions {
+            let mut next = kept.row.as_ref().filter(|row| wants_attention(row)).map(|row| (id.as_str(), row));
+            while let Some((id, row)) = next.filter(|(id, _)| !exclude.contains(*id) && !found.contains_key(id)) {
+                found.insert(id, row);
+                next = row.parent.as_deref()
+                    .and_then(|parent| self.sessions.get_key_value(parent))
+                    .and_then(|(id, kept)| Some((id.as_str(), kept.row.as_ref()?)));
+            }
+        }
+        found
+    }
+
+    fn window<S: BuildHasher>(&self, exclude: &HashSet<String, S>, query: &Query) -> Window {
+        let first = self.attention(exclude);
+        let rows = || self.sessions.iter().filter_map(|(id, kept)| Some((id, kept, kept.row.as_ref()?)));
+        let mut found: Vec<&SessionRow> = rows()
+            .filter(|(id, kept, row)| !exclude.contains(*id) && !first.contains_key(id.as_str()) && query.matches(kept, row))
+            .map(|(_, _, row)| row).collect();
+        let more = found.len().saturating_sub(query.limit);
+        if more > 0 {
+            found.select_nth_unstable_by(query.limit, |a, b| newest_first(a, b));
+            found.truncate(query.limit);
+        }
+        found.extend(first.values());
+        found.sort_unstable_by(|a, b| newest_first(a, b));
+        let claimed = if query.names.is_empty() { Vec::new() } else {
+            rows().filter(|(_, _, row)| query.claims(row)).map(|(_, _, row)| row.clone()).collect()
+        };
+        Window { rows: found.into_iter().cloned().collect(), more, total: rows().count(), claimed }
+    }
+}
+
+/// QUERY's answer over the sessions of ROOT but those EXCLUDE names.
+///
+/// # Errors
+/// Returns an I/O error if `root` exists but cannot be opened or listed,
+/// or `Interrupted` once STOP holds.
+pub fn read_window<S: BuildHasher>(root: &Path, exclude: &HashSet<String, S>, query: &Query, stop: Stop<'_>) -> io::Result<Window> {
+    // One root's at a time: a process has one, a test's many.
+    // CELL(Plain)
+    static INDEX: Mutex<Option<Index>> = Mutex::new(None);
+    let Some(fd) = open_root(root)? else { return Ok(Window::default()) };
+    let mut kept = INDEX.lock().unwrap_or_else(PoisonError::into_inner);
+    let index = kept.get_or_insert_default();
+    index.refresh(root, &fd, stop)?;
+    Ok(index.window(exclude, query))
+}
+
+#[cfg(test)]
+mod tests;

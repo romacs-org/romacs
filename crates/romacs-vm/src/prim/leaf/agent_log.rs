@@ -35,9 +35,10 @@ pub(crate) struct AgentLogs {
 /// A rows scan's answer, as its worker leaves it.
 pub(crate) enum Scanned {
     Since(std::io::Result<(Vec<String>, SincePlace)>),
-    Candidates(std::io::Result<rows::CandidatesResult>),
+    Window(std::io::Result<rows::Window>),
     All(std::io::Result<Vec<SessionRow>>),
     Requested(std::io::Result<rows::Matches>),
+    Transcripts(Vec<transcripts::ScannedTranscript>),
 }
 
 /// Read on the turn that asked (`job_wait.rs`).
@@ -53,7 +54,8 @@ impl super::job_wait::Parked for Scanned {
             Scanned::Requested(rows) => cx.agent_requested_value(&rows.map_err(failed)?, args[0]),
             Scanned::All(rows) => cx.agent_rows_list(&rows.map_err(failed)?),
             Scanned::Since(since) => cx.agent_rows_since_value(since.map_err(failed)?),
-            Scanned::Candidates(found) => cx.agent_rows_candidates_value(&found.map_err(failed)?),
+            Scanned::Transcripts(items) => cx.agent_transcripts_value(&items),
+            Scanned::Window(found) => cx.agent_rows_window_value(&found.map_err(failed)?),
         }.map(Step::Done)
     }
 }
@@ -295,41 +297,26 @@ impl Leaf<'_> {
         self.job_park(ticket, args)
     }
 
-    /// Select filtered candidate IDs under ROOT (`offset`..`offset + limit`).
-    pub(crate) fn agent_rows_candidates(
-        &mut self,
-        root: Value,
-        exclude: Value,
-        offset: i64,
-        limit: i64,
-        include_children: bool,
-        include_settled: bool,
+    /// The rows a list of the sessions under ROOT shows (`rows::Query`).
+    pub(crate) fn agent_rows_window(
+        &mut self, root: Value, exclude: Value, limit: i64, settled: bool, words: Value, names: Value,
     ) -> Next {
         gated()?;
         let root = self.file_name_path(root)?;
         let exclude = self.agent_rows_exclude(exclude)?;
-        let offset = usize::try_from(offset.max(0)).unwrap_or(0);
-        let limit = usize::try_from(limit.max(0)).unwrap_or(0);
-        self.agent_rows_scan(&[], move |stop| {
-            Scanned::Candidates(rows::read_candidates(&root, &exclude, offset, limit, include_children, include_settled, stop))
-        })
+        let words = self.list_elements(words)?.into_iter().map(|word| self.string_text(word)).collect::<Result<_>>()?;
+        let names = self.agent_rows_exclude(names)?;
+        let query = rows::Query { limit: usize::try_from(limit.max(0)).unwrap_or(0), settled, words, names };
+        self.agent_rows_scan(&[], move |stop| Scanned::Window(rows::read_window(&root, &exclude, &query, stop)))
     }
 
-    fn agent_rows_candidates_value(&mut self, res: &rows::CandidatesResult) -> Out {
-        let attn_vals: Vec<Value> = res.attention.iter().map(|s| self.string(s)).collect();
-        let attn = self.vm.list_value(&attn_vals);
-        let mut recent_vals = Vec::with_capacity(res.recent.len());
-        for (id, mtime) in &res.recent {
-            let id_v = self.string(id);
-            let mt_v = self.float(*mtime);
-            recent_vals.push(self.cons(id_v, mt_v));
-        }
-        let recent = self.vm.list_value(&recent_vals);
+    fn agent_rows_window_value(&mut self, found: &rows::Window) -> Out {
+        let number = |n: usize| Value::integer(n as u64).map_err(Fault::Error);
         let fields = [
-            (":attention", attn),
-            (":recent", recent),
-            (":more", number(res.more as u64)?),
-            (":total", number(res.total as u64)?),
+            (":rows", self.agent_rows_list(&found.rows)?),
+            (":more", number(found.more)?),
+            (":total", number(found.total)?),
+            (":claimed", self.agent_rows_list(&found.claimed)?),
         ];
         let mut plist = Vec::with_capacity(fields.len() * 2);
         for (key, value) in fields {
@@ -541,14 +528,17 @@ impl Leaf<'_> {
     }
 
     /// Scan configured Claude/Codex transcript places up to LIMIT newest per place.
-    pub(crate) fn agent_transcripts_scan(&mut self, places: Value, limit: i64, cache: Value) -> Out {
+    pub(crate) fn agent_transcripts_scan(&mut self, places: Value, limit: i64, cache: Value) -> Next {
         gated()?;
         let places = self.decode_transcript_places(places)?;
         let limit = usize::try_from(limit.max(0)).unwrap_or(0);
         let cache = self.decode_transcript_cache(cache)?;
-        let items = transcripts::scan_transcripts(&places, limit, &cache);
+        self.agent_rows_scan(&[], move |_| Scanned::Transcripts(transcripts::scan_transcripts(&places, limit, &cache)))
+    }
+
+    fn agent_transcripts_value(&mut self, items: &[transcripts::ScannedTranscript]) -> Out {
         let mut out = Vec::with_capacity(items.len());
-        for item in &items {
+        for item in items {
             out.push(self.encode_scanned_transcript(item)?);
         }
         Ok(self.vm.list_value(&out))
