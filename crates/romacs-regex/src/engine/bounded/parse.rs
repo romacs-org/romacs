@@ -17,6 +17,8 @@ use crate::syntax_class::SyntaxClass;
 /// The alternatives of the innermost open group.
 #[derive(Default)]
 struct Arms {
+    /// First instruction of the first arm.
+    first: usize,
     /// First instruction of the current arm.
     start: usize,
     /// The jumps that leave the finished arms.
@@ -29,7 +31,7 @@ struct Arms {
 
 impl Arms {
     fn at(start: usize) -> Self {
-        Self { start, exits: Vec::new(), empty: true, any_empty: false }
+        Self { first: start, start, exits: Vec::new(), empty: true, any_empty: false }
     }
 }
 
@@ -252,6 +254,7 @@ impl Parser<'_> {
 
     fn close_group(&mut self) -> Result<(), RegexCompileError> {
         let group = self.open.pop().ok_or_else(|| RegexCompileError::new("Unmatched ) or \\)"))?;
+        self.join_arms();
         self.close_arms();
         if let Some(n) = group.number { self.save(n, 1); }
         let empty = self.arms.any_empty;
@@ -259,6 +262,34 @@ impl Parser<'_> {
         self.last = Some(Atom { start: group.start, empty, before: self.arms.empty });
         self.arms.empty &= empty;
         Ok(())
+    }
+
+    /// Make alternatives of one character each a single class.
+    fn join_arms(&mut self) {
+        let from = self.arms.first;
+        let arms: Vec<_> = self.draft.insts[from..].iter().skip(1).step_by(3).copied().chain(self.draft.insts.last().copied()).collect();
+        let count = self.arms.exits.len() + 1;
+        let single = |inst: &Inst| match *inst {
+            Inst::One(_) => true,
+            Inst::Lit { at, len } => self.literal_char(at).1 == len as usize,
+            _ => false,
+        };
+        // Each but the last is `Split; one; Jump`.
+        if count < 2 || self.here() - from != 3 * count - 2 || arms.len() != count || !arms.iter().all(single) { return; }
+        let of = arms.into_iter().map(|inst| match inst {
+            Inst::One(class) => self.draft.classes[class as usize].clone(),
+            Inst::Lit { at, .. } => Class::new(Kind::Char(self.literal_char(at).0), self.fold.as_ref()),
+            _ => unreachable!("each is a class or a literal"),
+        }).collect();
+        self.draft.insts.truncate(from);
+        self.arms.exits.clear();
+        self.one(Kind::Union(of));
+    }
+
+    /// The character at AT of the literal pool and its length.
+    fn literal_char(&self, at: u32) -> (u32, usize) {
+        let bytes = &self.draft.pool[at as usize..];
+        if self.multibyte { emacs_char::string_char(bytes) } else { (regex_unibyte_to_char(bytes[0]), 1) }
     }
 
     fn close_arms(&mut self) {
@@ -287,8 +318,7 @@ impl Parser<'_> {
         let class = match self.draft.insts[start] {
             Inst::One(class) => class,
             Inst::Lit { at, .. } => {
-                let bytes = &self.draft.pool[at as usize..];
-                let code = if self.multibyte { emacs_char::string_char(bytes).0 } else { regex_unibyte_to_char(bytes[0]) };
+                let code = self.literal_char(at).0;
                 self.class(Kind::Char(code))
             }
             _ => return false,

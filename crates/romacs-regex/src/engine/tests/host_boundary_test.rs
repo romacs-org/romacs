@@ -3,6 +3,7 @@
 
 use crate::CaseTable;
 use crate::SyntaxClass;
+use crate::engine::bounded::{MODE, run::Recording};
 use crate::engine::compile::regex_compile;
 use crate::engine::dfa;
 use crate::engine::matcher::route::with_backtracker_forced;
@@ -193,6 +194,7 @@ fn a_quit_stops_a_long_search_soon() {
         static LEFT: Cell<u32> = const { Cell::new(0) };
         static AFTER: Cell<u32> = const { Cell::new(0) };
     }
+    MODE.set(Some(Recording::WhenBusy));
     let compiled = regex_compile(r"\(\(a*\)*\)*b", false, false).unwrap();
     let text = "a".repeat(200_000);
     let size = text.len().cast_signed();
@@ -211,5 +213,6 @@ fn a_quit_stops_a_long_search_soon() {
         }
     }
     let _ = host::set_quit_probe(previous);
+    MODE.set(None);
     assert!(seen.iter().all(|&(none, after, overflow)| none && after >= 1 && !overflow), "{seen:?}");
 }

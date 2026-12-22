@@ -11,6 +11,7 @@ use crate::engine::class::{
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
 use crate::engine::translate::{CaseTranslation, re_tr};
 
+#[derive(Clone)]
 pub(crate) enum Kind {
     /// The case-folded character.
     Char(u32),
@@ -18,8 +19,11 @@ pub(crate) enum Kind {
     Set { negate: bool, bitmap: [u8; 32], ranges: Vec<(u32, u32)>, classes: u32 },
     Syntax { class: u8, negate: bool },
     Category { category: u8, negate: bool },
+    /// Alternatives of one character each.
+    Union(Vec<Class>),
 }
 
+#[derive(Clone)]
 pub(crate) struct Class {
     ascii: [u64; 2],
     /// An ASCII character outside `ascii` still has to ask the host.
@@ -88,6 +92,10 @@ impl Class {
         let baked = |set| (false, set, set);
         let (host_ascii, hit, possible) = match &kind {
             Kind::Syntax { .. } | Kind::Category { .. } => (true, 0, u128::MAX),
+            Kind::Union(of) => of.iter().fold((false, 0, 0), |(host, hit, possible), class| {
+                let ascii = class.ascii.map(u128::from);
+                (host || class.host_ascii, hit | ascii[0] | ascii[1] << 64, possible | class.first.ascii())
+            }),
             Kind::Any => baked(!Fold::ascii_of(fold, u32::from(b'\n'))),
             Kind::Char(c) => baked(Fold::ascii_of(fold, *c)),
             Kind::Set { negate, bitmap, classes, .. } => {
@@ -104,7 +112,11 @@ impl Class {
                 }
             }
         };
-        let high = !matches!(kind, Kind::Char(c) if c < 0x80 && !fold.is_some_and(Fold::from_wide));
+        let high = match &kind {
+            Kind::Union(of) => of.iter().any(|class| class.first.has(0x80)),
+            Kind::Char(c) => *c >= 0x80 || fold.is_some_and(Fold::from_wide),
+            _ => true,
+        };
         let first = First::new(possible, high);
         Self { ascii: [first_word(hit), first_word(hit >> 64)], host_ascii, kind, first }
     }
@@ -136,6 +148,7 @@ impl Class {
 
     fn accepts(&self, reader: &Reader<'_>, code: u32, d: usize) -> bool {
         match &self.kind {
+            Kind::Union(of) => of.iter().any(|class| class.accepts(reader, code, d)),
             Kind::Char(wanted) => char_equal(reader, code, *wanted),
             Kind::Any => re_tr(reader.translate, code) != u32::from(b'\n'),
             Kind::Syntax { class, negate } => {

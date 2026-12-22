@@ -129,6 +129,8 @@ impl Drop for MatchScratchLease {
 }
 
 fn re_match_candidate(subject: &Subject<'_>, pos: usize, horizon: bool) -> HorizonMatch {
+    // A caller's limit may lie past the text.
+    let subject = &Subject { stop: subject.stop.min(subject.text.len()), ..*subject };
     let mut regs = MatchRegisters::default();
     let mut run = |scratch: &mut MatchScratch| {
         scratch.parity_abandoned = false;

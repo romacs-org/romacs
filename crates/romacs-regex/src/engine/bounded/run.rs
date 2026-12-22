@@ -97,6 +97,30 @@ enum End {
     Record(usize, usize),
 }
 
+/// Where a search has arrived at its program's `Arrive`, for some of the
+/// positions last seen: a candidate that begins on a loop an earlier one has
+/// followed fails at once, long before the full record is worth starting.
+#[derive(Default)]
+struct Arrivals {
+    /// Per block of 64 positions, its search and number, and a bit for each.
+    blocks: [((u64, usize), u64); 16],
+    /// Counts searches, so that a new one need not clear the blocks.
+    search: u64,
+}
+
+impl Arrivals {
+    /// Note an arrival at D. Whether it is the first known one.
+    #[inline]
+    fn first(&mut self, d: usize) -> bool {
+        let (tag, bit) = ((self.search, d / 64), 1 << (d % 64));
+        let block = &mut self.blocks[d / 64 % 16];
+        if block.0 != tag { *block = (tag, 0); }
+        let first = block.1 & bit == 0;
+        block.1 |= bit;
+        first
+    }
+}
+
 /// One search's state, its storage reused by the next.
 #[derive(Default)]
 pub(crate) struct Search {
@@ -105,6 +129,7 @@ pub(crate) struct Search {
     slots: Vec<usize>,
     best: Option<(usize, Vec<usize>)>,
     memo: Option<Memo>,
+    arrivals: Arrivals,
     fuel: i64,
     /// What `fuel` was last filled to.
     filled: i64,
@@ -128,6 +153,7 @@ impl Search {
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
         self.memo = None;
+        self.arrivals.search += 1;
         self.dirty = false;
         self.stopped = None;
         self.span = span;
@@ -173,8 +199,6 @@ impl Search {
 
     /// Match at POS, filling REGS. `None` with `stopped` set is no answer.
     pub(crate) fn candidate(&mut self, program: &Program, subject: &Subject<'_>, horizon: bool, pos: usize, regs: &mut MatchRegisters) -> Option<usize> {
-        // A caller's limit may lie past the text.
-        let subject = &Subject { stop: subject.stop.min(subject.text.len()), ..*subject };
         if self.stopped.is_some() || (pos > self.skip.0 && pos <= self.skip.1) { return None; }
         if pos < subject.stop && !program.first[0].has(subject.text[pos]) { return None; }
         self.fuel -= 1;
@@ -316,6 +340,10 @@ impl Machine<'_> {
                         pc = to as usize;
                         self.search.fuel -= 1;
                         if self.search.fuel < 0 { flow!(self.refuel::<RECORD>(pc, d)); }
+                    }
+                    Inst::Arrive => {
+                        go = RECORD || self.search.arrivals.first(d);
+                        pc += 1;
                     }
                     Inst::Save(slot) => {
                         flow!(self.set(slot, d));
