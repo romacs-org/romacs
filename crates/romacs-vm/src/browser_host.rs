@@ -231,6 +231,9 @@ pub trait BrowserHost {
     fn go(&mut self, page: u64, go: BrowserGo) -> Result<(), String>;
     fn resize(&mut self, page: u64, width: u32, height: u32, scale: f32) -> Result<(), String>;
     fn set_hidden(&mut self, page: u64, hidden: bool) -> Result<(), String>;
+    /// Say whether a surface shows PAGE's paints: until one does, its
+    /// helper paints it slowly and sends none.
+    fn set_watched(&mut self, page: u64, watched: bool) -> Result<(), String>;
     fn focus(&mut self, page: u64, focused: bool) -> Result<(), String>;
     /// Press KEY on PAGE: down, its text, up.
     fn key(&mut self, page: u64, key: &BrowserKey) -> Result<(), String>;

@@ -29,9 +29,9 @@ mismatched libcef does, STUB-LOCKED as a locked profile does unless the
 profile is temporary, and STUB-SLOW takes two seconds to be ready.
 
 With STUB-LOG there, holding a file's name, it appends to that file a
-line for each open, resize, hidden, focus and mouse request: `open PAGE
+line for each open, resize, hidden, focus, watched and mouse request: `open PAGE
 WIDTH HEIGHT SCALE', `resize PAGE WIDTH HEIGHT SCALE', `hidden PAGE 0|1',
-`focus PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up, wheel
+`focus PAGE 0|1', `watched PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up, wheel
 or leave); and for each prompt's answer and each download action, `answer
 PROMPT 0|1 VALUE...' and `download ID ACTION'.
 """
@@ -50,6 +50,7 @@ DISPLAY = 10
 SOFTWARE_DISPLAY = 17
 MOUSE = 13
 PROMPT_REPLY, DOWNLOAD, POPUP_IDS = 14, 15, 16
+WATCHED = 18
 READY, STATE, EVENT, REPLY, CLOSED = range(20, 25)
 PROMPT, PROMPT_GONE, DOWNLOAD_STATE, POPUP_OPENED = 25, 26, 27, 28
 POPUP_BASE = 1 << 32
@@ -261,6 +262,8 @@ def serve(sock):
             log(f'hidden {r.u64()} {r.u8()}')
         elif kind == FOCUS:
             log(f'focus {r.u64()} {r.u8()}')
+        elif kind == WATCHED:
+            log(f'watched {r.u64()} {r.u8()}')
         elif kind == MOUSE:
             page, action = r.u64(), MOUSE_ACTIONS.get(r.u8(), '?')
             if action in ('down', 'up'):
