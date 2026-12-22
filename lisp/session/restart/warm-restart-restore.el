@@ -140,12 +140,15 @@ A file changed on disk since it was read is named: saving asks."
       (setq warm-restart-last-report (plist-put warm-restart-last-report :locks problems)))))
 
 (defun warm-restart--activate ()
-  "Run and clear `warm-restart-activate-functions'; return their problems."
+  "Run and clear `warm-restart-activate-functions'; return their problems.
+A quit ends the one it reached alone: what that one had to take up may
+not have arrived, so its problem keeps the image."
   (let ((functions warm-restart-activate-functions) problems)
     (setq warm-restart-activate-functions nil)
     (dolist (function functions)
       (condition-case err (funcall function)
-        (error (push (list :activate function :reason (error-message-string err)) problems))))
+        (error (push (list :activate function :reason (error-message-string err)) problems))
+        (quit (push (list :activate function :text t :reason (error-message-string err)) problems))))
     (nreverse problems)))
 
 (defun warm-restart--applied (form records buffers problems &optional laid-out)
@@ -160,13 +163,19 @@ windows and all but its registers were already (`warm-restart--lay-out')."
   "Show FORM's windows with the buffers of RECORDS restored so far in
 BUFFERS, first in the buffer list, and its kill ring; its registers wait
 for every buffer.  A terminal or a view shown takes up its work now, not
-after the buffers no window shows.  The problems."
+after the buffers no window shows.  The problems: an error or a quit here
+is one, which keeps the image, and the other buffers still come back."
   (let ((warm-restart--problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
-    (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
-    (warm-restart--show-windows form records buffers)
+    (condition-case err
+        (progn
+          (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
+          (warm-restart--show-windows form records buffers)
+          (setq warm-restart-windows-awaited nil)
+          (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems)))
+      ((error quit) (push (list :activate 'windows :text t :reason (error-message-string err)) warm-restart--problems)))
     (setq warm-restart-windows-awaited nil)
-    (append (warm-restart--activate) warm-restart--problems)))
+    warm-restart--problems))
 
 ;;;; Claiming the image
 
@@ -315,7 +324,7 @@ the count done and the problems."
         (romacs-startup-progress 'restore (if (plist-get report :error) "Session restore failed" "Session restored")
                                  (list :status (if (plist-get report :error) 'failed 'done)
                                        :done (warm-restart--accounted report) :of (plist-get report :records)
-                                       :error (plist-get report :error) :seconds (plist-get report :seconds)))
+                                       :error (plist-get report :error) :warned t :seconds (plist-get report :seconds)))
         (warm-restart--log-event (if (plist-get report :error) "restore-failed" "restored"))
         report)
     (setq warm-restart--operation nil warm-restart-windows-awaited nil)))
@@ -341,8 +350,11 @@ the report."
     (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems))
     ;; The adopters have claimed what they restore.  What the previous
     ;; session left in the keeper and nobody claimed ends here, as it
-    ;; would have ended with that session; what is marked kept stays.
-    (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p))
+    ;; would have ended with that session; what is marked kept stays, and
+    ;; all of it when a quit kept an adopter from its claim.
+    (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p)
+               (cl-notany (lambda (problem) (and (plist-get problem :activate) (plist-get problem :text)))
+                          (append warm-restart--problems (plist-get state :problems))))
       (ignore-errors (romacs-keeper-close-orphans)))
     (let ((modified (cl-loop for buffer being the hash-values of buffers
                              if (null buffer) do (cl-incf skipped)

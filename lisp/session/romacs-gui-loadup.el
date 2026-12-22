@@ -134,7 +134,8 @@ recompute display-dependent faces for the selected frame."
 (defvar romacs-progress-state nil
   "Each startup stage's latest state, as (STAGE :label LABEL . STATE), kept
 by `romacs-startup-progress': STATE a plist of :status (`running', `done'
-or `failed'), :done, :of, :name, :error and :seconds.  A restart's
+or `failed'), :done, :of, :name, :error, :seconds and :warned, that a
+warning says its failure.  A restart's
 supervisor reads it over the server's socket.")
 
 ;; A start's long steps (a restore's buffers, the agent sessions) show on

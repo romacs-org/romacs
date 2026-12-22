@@ -293,14 +293,17 @@ fn env_read(form: &str, name: &[u8], value: Option<&OsString>) {
 
 /// The launch protocol's variables: each tells this process what to be (a
 /// world builder, and the lock it is handed; a compile's parent, and where it
-/// records). They are this process's alone:
+/// records; a restarted session, and its colours). They are this process's alone:
 /// it acts on each once (`take_marker`), its Lisp's environment lists leave
 /// them out (`env_snapshot`), and no child inherits them (`command`,
 /// `inherited_env`); a child that is to have one is given it. The
 /// environment itself is never changed to hide them: a change while another
 /// thread reads it is undefined behaviour in the C library.
-pub const LAUNCH_MARKERS: [&str; 4] =
-    ["ROMACS_WORLD_BUILD", "ROMACS_WORLD_LOCK_FD", "ROMACS_COMPILE_RECORD", "ROMACS_COMPILE_PARENT"];
+pub const LAUNCH_MARKERS: [&str; 5] =
+    ["ROMACS_WORLD_BUILD", "ROMACS_WORLD_LOCK_FD", "ROMACS_COMPILE_RECORD", "ROMACS_COMPILE_PARENT", LAUNCH_COLOURS];
+
+/// The marker a restart gives its successor with this session's colours.
+pub const LAUNCH_COLOURS: &str = "ROMACS_LAUNCH_COLOURS";
 
 fn is_marker(name: &OsStr) -> bool {
     LAUNCH_MARKERS.iter().any(|marker| name == *marker)

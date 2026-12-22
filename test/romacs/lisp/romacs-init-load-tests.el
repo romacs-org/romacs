@@ -68,7 +68,9 @@
               (should (string-match-p "romacs-init-load-tests--no-such" (buffer-string))))
             (let ((init-state (alist-get 'init romacs-progress-state)))
               (should (eq (plist-get init-state :status) 'failed))
-              (should (equal (plist-get init-state :error) said))))
+              (should (equal (plist-get init-state :error) said))
+              ;; The card and *Messages* leave it to the warning.
+              (should (plist-get init-state :warned))))
         (kill-buffer "*Warnings*")))))
 
 ;;; romacs-init-load-tests.el ends here

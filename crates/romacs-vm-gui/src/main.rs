@@ -383,7 +383,8 @@ impl Evaluator {
     fn launch_screen(&self, sender: &std::sync::Arc<PaintSender>) -> Option<loading::Loading> {
         if !self.session.live || (self.session.server.name.is_some() && !self.session.server.frame) { return None; }
         let (width, height) = self.size;
-        loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path()).ok()
+        let look = loading::Look::new(world::LaunchFont::session().screen(), loading::Colours::given());
+        loading::start(sender.clone(), (width, height), look, loading::profile_path(), self.session.restart.restoring).ok()
     }
 }
 
