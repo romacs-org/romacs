@@ -860,6 +860,49 @@ kept: (CLAIM . IMAGE)."
           (should (eq (and (rct--claims) t) kept))
           (when kept (should (equal (rct--claims) (list (plist-get warm-restart-last-report :file))))))))))
 
+;; A quit there ended the whole restore: no unseen buffer came back, and no
+;; other shell or view took up its work.
+(ert-deftest romacs-checkpoint-tests-a-quit-as-the-shown-buffers-start-ends-only-that ()
+  (dolist (cut '(function function-error activation activation-error windows))
+    (rct--with
+      (let* ((warm-restart-directory rct-root) (warning-minimum-log-level :emergency) (names '("rct-a" "rct-b" "rct-c"))
+             (ran nil) (orphans-closed nil) (cuts 0) (image nil)
+             (fail (lambda (&rest _)
+                     (when (= (cl-incf cuts) 1)
+                       (if (memq cut '(function-error activation-error)) (error "Cut") (signal 'quit nil)))))
+             (warm-restart-activate-functions
+              (append (and (memq cut '(function function-error)) (list fail)) (list (lambda () (push 'other ran)))))
+             (advised (pcase cut ((or 'activation 'activation-error) 'warm-restart--activate) ('windows 'warm-restart--show-windows)))
+             (texts (mapcar (lambda (name) (rct--text name (concat name " typed"))) names)) (shown (rct--text "rct-shown" "seen")))
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer shown)
+          (setq image (rct--hand-over "rct"))
+          (switch-to-buffer "*scratch*")
+          (mapc #'rct--forget (cons shown texts))
+          (unwind-protect
+              (cl-letf (((symbol-function 'romacs-keeper-attached-p) #'always)
+                        ((symbol-function 'romacs-keeper-close-orphans) (lambda () (setq orphans-closed t))))
+                (when advised (advice-add advised :before fail))
+                (warm-restart-restore-image image t)
+                (let ((deadline (+ (float-time) 5)))
+                  (while (and warm-restart--operation (< (float-time) deadline)) (sleep-for 0.02))))
+            (when advised (advice-remove advised fail))))
+        (should-not warm-restart--operation)
+        (should-not (bound-and-true-p warm-restart-windows-awaited))
+        (dolist (name (cons "rct-shown" names)) (should (get-buffer name)))
+        (dolist (name names)
+          (should (equal (with-current-buffer name (buffer-string)) (concat name " typed"))))
+        (should (equal ran '(other)))
+        (let ((report warm-restart-last-report) (kept (not (eq cut 'function-error))))
+          (should-not (plist-get report :error))
+          (should (= (plist-get report :buffers) (plist-get report :records)))
+          (should (= (cl-count-if (lambda (problem) (plist-get problem :activate)) (plist-get report :problems)) 1))
+          ;; A step that failed by itself is only named, as before.
+          (should (eq (and (warm-restart--keep-p report) t) kept))
+          (should (eq orphans-closed (not kept)))
+          (should (equal (rct--claims) (and kept (list (plist-get report :file))))))))))
+
 (ert-deftest romacs-checkpoint-tests-a-quit-while-settling-a-recovery-is-reported ()
   (rct--with
     (let ((notes (rct--text "rct-notes" "typed")))
