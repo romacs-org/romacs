@@ -284,3 +284,21 @@ fn handler_clauses_that_do_not_match_allocate_nothing() {
     let many = count_calls(&mut vm, &form(&"(no-such 1) ((no-such nor-this) 2) ".repeat(20)), "caught");
     assert!(many <= one + 8, "{one} allocations with one clause that does not match, {many} with 40");
 }
+
+/// A file name is copied into the name made from it, never to look at it.
+#[test]
+fn file_name_parts_copy_only_what_they_answer() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    vm.eval_source("(progn (setq directory (concat \"/\" (make-string 65536 ?d) \"/\")) (setq file (concat directory \"f\")))").unwrap();
+    for (form, expected, copies) in [
+        ("(file-name-nondirectory file)", "\"f\"", 0),
+        ("(length (file-name-directory file))", "65538", 1),
+        ("(length (file-name-as-directory directory))", "65538", 1),
+        ("(length (directory-file-name directory))", "65537", 1),
+        ("(eq file (expand-file-name file))", "t", 2),
+    ] {
+        let bytes = bytes(&mut vm, form, expected);
+        assert!(bytes < (copies + 1) * 65536, "{form}: {bytes} bytes, for {copies} copies of 64 KiB");
+    }
+}
