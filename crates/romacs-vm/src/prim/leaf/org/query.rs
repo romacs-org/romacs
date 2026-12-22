@@ -51,8 +51,7 @@ impl Leaf<'_> {
     /// Query headlines in `[beg, end)` via `TextBody.org`, optionally filtering
     /// headline lines in Rust with `filter_str` and returning either positions
     /// `((BEG END LEVEL LINE-END) ...)` or Org `headline` AST nodes (with real
-    /// `:parent` ancestry up to `org-data`, or `'fallback` when zeroth section
-    /// has a `:PROPERTIES:` drawer).
+    /// `:parent` ancestry up to `org-data`).
     pub(crate) fn org_headlines(
         &mut self,
         beg: Value,
@@ -424,9 +423,7 @@ impl Leaf<'_> {
     ) -> R<Value> {
         let syms = OrgSyms::resolve(self);
         let mut mapper = ByteCharMapper::new(text);
-        let Some(org_data) = self.org_build_org_data_node(buffer, text, &mut mapper, &syms, cfg, 0..doc_len, Value::NIL)? else {
-            return Ok(syms.fallback);
-        };
+        let org_data = self.org_build_org_data_node(buffer, text, &mut mapper, &syms, cfg)?;
         if batch.items.is_empty() {
             return Ok(Value::NIL);
         }

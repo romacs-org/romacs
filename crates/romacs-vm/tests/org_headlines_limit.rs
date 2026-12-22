@@ -109,20 +109,20 @@ fn org_headlines_filtered_limit_handles_sparse_hits_multibyte_and_chunks() {
 }
 
 #[test]
-fn org_headlines_limit_preserves_zeroth_drawer_fallback() {
+fn org_headlines_limit_reads_nodes_below_a_file_drawer() {
     let mut vm = Vm::new();
-    let fb = eval(
+    let read = eval(
         &mut vm,
         r#"(progn
              (set-buffer (get-buffer-create " *org-limit-fb*"))
              (erase-buffer)
              (insert ":PROPERTIES:\n:ID: doc\n:END:\n* One\n* Two\n")
              (list (romacs-org--headlines nil nil nil 0 'nodes nil)
-                   (romacs-org--headlines nil nil nil 1 'nodes nil)
-                   (romacs-org--headlines nil nil "^\\*+ " 1 'nodes nil)
+                   (car (car (romacs-org--headlines nil nil nil 1 'nodes nil)))
+                   (car (car (romacs-org--headlines nil nil "^\\*+ " 1 'nodes nil)))
                    (length (romacs-org--headlines nil nil "^\\*+ " 1 'positions nil))))"#,
     );
-    assert_eq!(fb, "(fallback fallback fallback 1)");
+    assert_eq!(read, "(nil headline headline 1)");
 }
 
 #[test]
