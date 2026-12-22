@@ -64,7 +64,7 @@ MESSAGE names shortened."
                                 (lambda (entries error)
                                   (when (and (buffer-live-p buffer) (eq stop (buffer-local-value 'vc-reflog--stop buffer)))
                                     (vc-reflog--came buffer entries error)))))
-    (setq vc-reflog--stop stop)))
+    (setq vc-reflog--stop stop vc-ops-stale nil)))
 
 (defun vc-reflog--empty ()
   "What the reflog shows with no entry: why, or that it is still read."
@@ -73,11 +73,11 @@ MESSAGE names shortened."
         (t (propertize "  No entries." 'face 'shadow))))
 
 (defun vc-reflog--repository-changed (key)
-  "An operation ended in the repository KEY names: read its reflogs anew."
+  "The repository KEY names changed: read its reflogs anew, once shown."
   (dolist (buffer (buffer-list))
     (when (and (eq (buffer-local-value 'major-mode buffer) 'vc-reflog-mode)
                (equal (vc-ops-repository (buffer-local-value 'vc-reflog--root buffer)) key))
-      (with-current-buffer buffer (vc-reflog-refresh)))))
+      (vc-ops-view-changed buffer))))
 
 (add-hook 'vc-ops-changed-functions #'vc-reflog--repository-changed)
 
@@ -148,6 +148,7 @@ MESSAGE names shortened."
               revert-buffer-function (lambda (&rest _) (vc-reflog-refresh))
               vc-ops-revision-function #'vc-reflog--commit-at-point
               vc-ops-shows-function #'vc-reflog--shows-p)
+  (vc-ops-refresh-when-shown #'vc-reflog-refresh)
   (add-hook 'kill-buffer-hook (lambda () (vc-change-cancel vc-reflog--stop)) nil t))
 
 ;;;; Entry points
