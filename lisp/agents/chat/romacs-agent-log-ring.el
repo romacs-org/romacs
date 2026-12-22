@@ -3,9 +3,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A ring host keeps every record of a turn until its harness has logged
-;; it: a long turn's are many megabytes.  A chat opens on the last of them
-;; (`romacs-agent-log-ring-snapshot') and reads earlier ones as asked.
+;; A chat opens on the last records its host's ring holds
+;; (`romacs-agent-log-ring-snapshot') and reads earlier ones as asked, a
+;; page at a time (romacs-agent-ring.el).
 ;;
 ;; A delta query answers the records asked for and, before them, the ones
 ;; they need to be decoded.  A window (`romacs-agent-log-ring-window')
@@ -19,9 +19,14 @@
 (require 'cl-lib)
 (require 'seq)
 
-(declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query))
+(require 'romacs-agent-ring)
 
-(defcustom romacs-agent-log-ring-records 800
+(declare-function romacs-agent-seq "romacs-agent-core" (session))
+(declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query wait))
+(declare-function romacs-agent--request-ring "romacs-agent-journal" (session query then))
+(declare-function romacs-agent--ring-snapshot "romacs-agent-journal" (reply))
+
+(defcustom romacs-agent-log-ring-records 200
   "How many of the records a live session's host holds its chat draws at a
 time: as it opens, and for each page of earlier ones."
   :type 'natnum :group 'romacs-agent)
@@ -43,6 +48,10 @@ AFTER nil, it is on all there is, and has begun."
   (romacs-agent-log-ring-window--make
    :after (or after 0) :cut (or after 0) :first (1+ (or after 0)) :started (null after)
    :drawn (and later (append (romacs-agent-log-ring-window-calls later) (romacs-agent-log-ring-window-drawn later)))))
+
+(defun romacs-agent-log-ring-rest (after)
+  "A window on what goes on from seq AFTER, drawn up to there already."
+  (romacs-agent-log-ring-window--make :after after :cut after :first (1+ after) :started t))
 
 (defconst romacs-agent-log-ring--entries
   '(input arrival tool approval plan done error compacted rolled-back)
@@ -127,49 +136,42 @@ what a subagent did in this page is under its call here too."
 
 ;; What a page reads
 
-(defun romacs-agent-log-ring--after (first end)
-  "The seq a page ending at END reads after, of a ring holding FIRST on;
-nil when it reads all that is before END."
-  (let ((after (- end (max 1 romacs-agent-log-ring-records))))
-    (and (integerp first) (<= first after) after)))
+(defconst romacs-agent-log-ring-wait 0.5
+  "How long, in seconds, a chat waits for its host as it is drawn: a host
+that replays its records to an attachment answers only after them.")
 
-(defun romacs-agent-log-ring-holds-p (snap seq)
-  "Whether the ring SNAP is of still holds what it had from SEQ on."
-  (let ((first (gethash "firstSeq" (plist-get snap :meta))))
-    (and (integerp first) (<= first seq))))
+(defun romacs-agent-log-ring--ask (session &optional wait)
+  "What asks SESSION's host for a page (`romacs-agent-ring-page'), waiting
+for it, WAIT seconds at most (`romacs-agent--fetch-ring')."
+  (lambda (query then) (funcall then (romacs-agent--fetch-ring session query wait))))
+
+(defun romacs-agent-log-ring--last (session ask then)
+  "Call THEN with the last page of SESSION's ring, read by ASK, its :asked
+the session's seq then: the page has all it was sent up to there."
+  (let ((asked (romacs-agent-seq session)))
+    (romacs-agent-ring-page ask nil romacs-agent-log-ring-records
+                            (lambda (snap) (funcall then (and snap (append (list :asked asked) snap)))))))
 
 (defun romacs-agent-log-ring-snapshot (session)
-  "SESSION's ring snapshot (`romacs-agent--fetch-ring'), of its last
-records alone when it holds more than `romacs-agent-log-ring-records':
-its :after is then the seq they follow.  Nil for none."
-  (when-let* ((meta (plist-get (romacs-agent--fetch-ring session '(:meta-only t)) :meta)))
-    (let* ((after (romacs-agent-log-ring--after (gethash "firstSeq" meta) (gethash "seq" meta 0)))
-           (tail (and after (romacs-agent--fetch-ring session (list :after after :upto most-positive-fixnum)))))
-      (cond ((and after (null tail)) nil)
-            ((and after (romacs-agent-log-ring-holds-p tail (1+ after))) (append (list :after after) tail))
-            ;; Logged and let go since: what is left is no more than was asked.
-            (t (romacs-agent--fetch-ring session))))))
-
-(defun romacs-agent-log-ring--page (session snap cut)
-  "The page of SESSION's ring up to seq CUT, SNAP saying what it holds.
-As `romacs-agent-log-ring-earlier'."
-  (let ((first (gethash "firstSeq" (plist-get snap :meta))))
-    (if (not (romacs-agent-log-ring-holds-p snap cut))
-        (list :meta (plist-get snap :meta))
-      (let* ((after (romacs-agent-log-ring--after first cut))
-             (from (or after (max 0 (1- first))))
-             (page (romacs-agent--fetch-ring session (list :after from :upto cut))))
-        (cond ((null page) nil)
-              ((romacs-agent-log-ring-holds-p page (1+ from)) (append (list :after after) page))
-              ;; It let some of that go meanwhile, and answered with none.
-              (t (romacs-agent-log-ring--page session page cut)))))))
+  "The last `romacs-agent-log-ring-records' SESSION's host holds
+\(`romacs-agent-ring-page'), or nil when it does not answer at once."
+  (romacs-agent-log-ring--last session (romacs-agent-log-ring--ask session romacs-agent-log-ring-wait) #'identity))
 
 (defun romacs-agent-log-ring-earlier (session window)
-  "SESSION's ring snapshot of the page before WINDOW, its :after the seq
-that page follows, nil at the ring's start.  Nil for no answer; without
-:records when nothing is before WINDOW there any more."
-  (when-let* ((snap (romacs-agent--fetch-ring session '(:meta-only t))))
-    (romacs-agent-log-ring--page session snap (romacs-agent-log-ring-window-cut window))))
+  "The page of SESSION's ring before WINDOW, or nil for no answer."
+  (romacs-agent-ring-page (romacs-agent-log-ring--ask session)
+                          (romacs-agent-log-ring-window-cut window) romacs-agent-log-ring-records #'identity))
+
+(defun romacs-agent-log-ring-request (session query then)
+  "Call THEN with SESSION's ring snapshot of QUERY, or with nil, not waiting
+for it.  Return nil when it has no such host: THEN was called with nil."
+  (or (romacs-agent--request-ring session query (lambda (reply) (funcall then (romacs-agent--ring-snapshot reply))))
+      (progn (funcall then nil) nil)))
+
+(defun romacs-agent-log-ring-await (session then)
+  "Call THEN with what `romacs-agent-log-ring-snapshot' returns of SESSION,
+as `romacs-agent-log-ring-request' does."
+  (romacs-agent-log-ring--last session (apply-partially #'romacs-agent-log-ring-request session) then))
 
 (defun romacs-agent-log-ring-selections (session)
   "The ring metadata of SESSION that lists the selections of its logged turns."

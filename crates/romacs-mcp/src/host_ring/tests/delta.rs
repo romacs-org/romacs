@@ -774,3 +774,36 @@ fn a_claude_results_page_has_its_call() {
     assert_eq!(delta(&mut store, 9, 10), [5, 7, 8, 10]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_unanswered_ask_is_not_where_the_held_records_start() {
+    let dir = temp_dir("ask-outlives-turn");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    let user = json!({"type":"user","uuid":"u1"});
+    let answer = json!({"type":"assistant","uuid":"a1"});
+    keep_one(&mut store, 1, "in", &user);
+    keep_one(
+        &mut store,
+        2,
+        "out",
+        &json!({"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool"}}),
+    );
+    keep_one(&mut store, 3, "out", &answer);
+    let meta = |store: &mut RingStore| store.chat_snapshot_query(SnapshotQuery::MetaOnly).1;
+    assert_eq!(meta(&mut store)["heldSeq"], 1);
+    keep_one(&mut store, 4, "out", &json!({"type":"result"}));
+    append_log(&log, &user);
+    append_log(&log, &answer);
+    // Its turn is logged and let go: the ask alone is held.
+    let (page, idle) = store.chat_snapshot();
+    assert_eq!(seqs_of(&page), [2]);
+    assert_eq!(idle["firstSeq"], 2);
+    assert!(idle["heldSeq"].is_null());
+    keep_one(&mut store, 5, "in", &json!({"type":"user","uuid":"u2"}));
+    let next = meta(&mut store);
+    assert_eq!(next["firstSeq"], 2);
+    assert_eq!(next["heldSeq"], 5);
+    std::fs::remove_dir_all(dir).unwrap();
+}

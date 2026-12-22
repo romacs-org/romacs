@@ -11,7 +11,7 @@ use std::path::Path;
 pub enum SnapshotQuery {
     /// Full retained ring snapshot (cold chat open / attachment), optionally capped at `upto`.
     Full { upto: Option<u64> },
-    /// Metadata only (`logEnd`, `logPath`, `seq`, `firstSeq`, `selections`, etc.) with zero records.
+    /// Metadata only (`logEnd`, `logPath`, `seq`, `firstSeq`, `heldSeq`, `selections`, etc.) with zero records.
     MetaOnly,
     /// Bounded sequence delta `(after, upto]` plus minimal active-turn context.
     Delta { after: u64, upto: u64 },
@@ -336,26 +336,23 @@ fn turn_overlaps(turn: &RingTurn, from: u64, upto: u64) -> bool {
 }
 
 impl RingStore {
+    /// The `seq` every kept record from there on is held since, in O(turns).
+    /// An unanswered ask does not count: it outlives its turn, whose other
+    /// records are then in the harness log alone.
+    fn snapshot_held_seq(&self) -> Option<u64> {
+        let unstarted = self.status.state == HostState::Unstarted;
+        self.turns
+            .iter()
+            .filter_map(|turn| turn.records.first())
+            .chain(self.pending_notes.front())
+            .chain(self.handshake.first().filter(|_| unstarted))
+            .map(|entry| entry.seq)
+            .min()
+    }
+
     /// Earliest retained `seq` visible in a full chat snapshot, in O(turns + asks).
     pub(super) fn snapshot_first_seq(&self) -> Option<u64> {
-        let mut min_seq = self.pending_notes.front().map(|note| note.seq);
-        let mut consider = |seq: u64| {
-            min_seq = Some(min_seq.map_or(seq, |m| m.min(seq)));
-        };
-        if self.status.state == HostState::Unstarted
-            && let Some(first) = self.handshake.first()
-        {
-            consider(first.seq);
-        }
-        for turn in &self.turns {
-            if let Some(first) = turn.records.first() {
-                consider(first.seq);
-            }
-        }
-        for entry in self.status.asks.values() {
-            consider(entry.seq);
-        }
-        min_seq
+        self.status.asks.values().map(|ask| ask.seq).chain(self.snapshot_held_seq()).min()
     }
 
     fn snapshot_meta(
@@ -370,6 +367,7 @@ impl RingStore {
             "seq": self.status.seq,
             "turnSeq": self.active_turn_seq(),
             "firstSeq": first_seq,
+            "heldSeq": self.snapshot_held_seq(),
             "logEnd": log_end,
             "logPath": self.log_path.as_deref().and_then(Path::to_str),
             "boundaryUuid": boundary_uuid,
