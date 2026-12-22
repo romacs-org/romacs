@@ -173,14 +173,6 @@ impl Leaf<'_> {
         self.quittable(|cx| cx.vm.file_buffer(key))
     }
 
-    pub(crate) fn visit_candidates(&mut self, key: &crate::forwarded::VisitKey) -> std::result::Result<Vec<Value>, Fault> {
-        self.quittable(|cx| cx.vm.visit_candidates(key))
-    }
-
-    pub(crate) fn visit_name(&self, buffer: Value) -> Option<Vec<u8>> {
-        self.vm.visit_name(buffer)
-    }
-
     pub fn visit_truename(&self, buffer: Value) -> Option<Vec<u8>> {
         self.vm.visit_truename(buffer)
     }

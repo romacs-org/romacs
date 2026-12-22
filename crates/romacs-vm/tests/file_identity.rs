@@ -28,22 +28,14 @@ fn file_identity_native_aliases_and_replacement() {
     assert_ne!(format!("{:?}", rooted.get(&vm).unwrap()), bits, "IDENTITY_BUFFER_ACTUALLY_MOVED");
     for alias in [&hard, &sym] {
         assert_eq!(eval(&mut vm, &format!("(get-file-buffer {})", quote(alias))), "nil", "IDENTITY_GNU_GET_FILE_BUFFER_IS_PATH_ONLY");
-        assert_eq!(eval(&mut vm, &format!("(eq (romacs-find-buffer-visiting {}) identity-buffer)", quote(alias))), "t", "IDENTITY_NATIVE_INODE_ALIAS: {}", alias.display());
     }
-    // An atomic replacement must not bind the surviving old hardlink to the
-    // buffer now visiting a different inode at its original name.
+    // The name is what counts, whichever inode it now leads to.
     let replacement = root.join("replacement");
     std::fs::write(&replacement, "new").unwrap();
     std::fs::rename(&replacement, &file).unwrap();
-    assert_eq!(eval(&mut vm, &format!("(romacs-find-buffer-visiting {})", quote(&hard))), "nil", "IDENTITY_REPLACED_VISITED_INODE");
-    let new_alias = root.join("new-hard");
-    std::fs::hard_link(&file, &new_alias).unwrap();
-    assert_eq!(eval(&mut vm, &format!("(romacs-find-buffer-visiting {})", quote(&new_alias))), "nil", "IDENTITY_NEW_INODE_IS_NOT_OLD_VISIT");
     assert_eq!(eval(&mut vm, &format!("(eq (get-file-buffer {}) identity-buffer)", quote(&file))), "t", "IDENTITY_EXACT_NAME_SURVIVES_REPLACEMENT");
-    assert_eq!(eval(&mut vm, &format!("(eq (romacs-find-buffer-visiting {}) identity-buffer)", quote(&sym))), "t", "IDENTITY_TRUENAME_SURVIVES_REPLACEMENT");
     std::fs::remove_file(&file).unwrap();
-    assert_eq!(eval(&mut vm, &format!("(romacs-find-buffer-visiting {})", quote(&hard))), "nil", "IDENTITY_REMOVED_VISITED_NAME");
-    assert_eq!(eval(&mut vm, "(progn (setq buffer-file-name nil) (romacs-find-buffer-visiting \"nonexistent\"))"), "nil", "IDENTITY_CLEARED_VISIT");
+    assert_eq!(eval(&mut vm, &format!("(progn (setq buffer-file-name nil) (get-file-buffer {}))", quote(&file))), "nil", "IDENTITY_CLEARED_VISIT");
     assert_eq!(eval(&mut vm, &format!("(with-temp-buffer (insert-file-contents {} t) (eq (get-file-buffer {}) (current-buffer)))", quote(&hard), quote(&hard))), "t", "IDENTITY_CURRENT_ANONYMOUS_BUFFER");
     std::fs::remove_dir_all(root).unwrap();
 }
