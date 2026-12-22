@@ -42,6 +42,10 @@ saying how many it holds.  A filtered list may go past it by a slice."
 (defconst romacs-list-rows--rest 1 "The seconds growth rests after its source changed or failed.")
 (defconst romacs-list-rows--often 0.1 "The seconds from a draw because rows changed to the next.")
 
+(defvar romacs-list-rows--looks 200000
+  "The most lines looked at for rows that changed, each looked for from the
+first; past it the list is drawn again.")
+
 (defvar-local romacs-list-rows-slice 500
   "The rows one slice of growth asks for.  A list whose rows take Lisp to
 make or print asks for fewer, so that no slice outlasts a key.")
@@ -50,7 +54,9 @@ make or print asks for fewer, so that no slice outlasts a key.")
 (defvar-local romacs-list-rows--ends nil
   "The stretch, a plist: :first and :last, (ID . KEY) of its first and last
 row, :less and :more, whether rows come past them, :rows, how many it has,
-:stamp, the source's when it was read, and :read, the time it was.")
+:stamp, the source's when it was last read, and :since and :read, its stamp
+when all of it was and the time: a row read anew alone tells nothing of the
+others.")
 (defvar-local romacs-list-rows--ticket nil "What a page still to come goes by.")
 (defvar-local romacs-list-rows--timer nil "The timer the stretch grows by.")
 (defvar-local romacs-list-rows--rests nil
@@ -98,7 +104,8 @@ moves until it is drawn stays on the row it moved to.")
             romacs-list-rows--ends
             (list :first (romacs-list-rows--end page nil) :last (romacs-list-rows--end page t)
                   :less (plist-get page :less) :more (plist-get page :more)
-                  :rows (romacs-list-rows--size page) :stamp (plist-get page :stamp) :read (float-time)))
+                  :rows (romacs-list-rows--size page) :stamp (plist-get page :stamp) :since (plist-get page :stamp)
+                  :read (float-time)))
       ;; What could be undone is gone.
       (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))))
   (romacs-list-rows--say))
@@ -359,7 +366,7 @@ SOURCE's, as `romacs-list-rows-redraw' keeps them."
   (setq mode-line-process (romacs-list-filter-lighter (plist-get view :filter)))
   (setq romacs-list-rows--source source romacs-list-rows--view view romacs-list-rows--ends nil
         romacs-list-rows--spots nil romacs-list-rows--jump nil romacs-list-rows--rests nil romacs-list-rows--due nil
-        romacs-list-rows--asked nil)
+        romacs-list-rows--asked nil romacs-list-rows--named nil)
   (let ((buffer (current-buffer)))
     (romacs-rows-listen source buffer (lambda (ids) (romacs-list-rows--changed buffer ids)))))
 
@@ -375,9 +382,10 @@ those named IDS alone when non-nil."
   (with-current-buffer buffer
     (romacs-list-rows--cancel)
     (let ((renews (eq (car romacs-list-rows--due) #'romacs-list-rows--renew)))
-      (setq romacs-list-rows--named (and ids (append ids (and renews romacs-list-rows--named)))
+      (setq renews (and ids (if romacs-list-rows--due (and renews romacs-list-rows--named) t))
+            romacs-list-rows--named (and renews (append ids romacs-list-rows--named))
             romacs-list-rows--due
-            (cond ((and ids (or renews (not romacs-list-rows--due))) (cons #'romacs-list-rows--renew #'romacs-list-rows-redraw))
+            (cond (renews (cons #'romacs-list-rows--renew #'romacs-list-rows-redraw))
                   (romacs-list-rows--due (cons (cdr romacs-list-rows--due) (cdr romacs-list-rows--due)))
                   (t (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw)))))
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
@@ -572,11 +580,11 @@ narrowed list only when ASKED: it is widened."
 
 (defun romacs-list-rows--shown ()
   "Bring the list, shown again, up to its source: its `romacs-list-shown-function'."
-  (cond ((eq (car romacs-list-rows--due) #'romacs-list-rows--renew) (romacs-list-rows--freshen))
-        ((or romacs-list-rows--due (not (romacs-list-rows--laid-out-p))
-             (not (romacs-rows-current-p romacs-list-rows--source (plist-get romacs-list-rows--ends :stamp)
-                                         (plist-get romacs-list-rows--ends :read))))
-         (romacs-list-rows-redraw)))
+  (let ((renews (eq (car romacs-list-rows--due) #'romacs-list-rows--renew)) (ends romacs-list-rows--ends))
+    (cond ((not (and (or renews (not romacs-list-rows--due)) (romacs-list-rows--laid-out-p)
+                     (romacs-rows-current-p romacs-list-rows--source (plist-get ends :since) (plist-get ends :read))))
+           (romacs-list-rows-redraw))
+          (renews (romacs-list-rows--freshen))))
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows--renewal (id)
@@ -591,10 +599,12 @@ when neither the list nor its source has it; or `moved'."
         (if (and (eq there (and at t)) (or (not at) (equal key (plist-get page :first)))) (cons at page) 'moved)))))
 
 (defun romacs-list-rows--rewrite (at page)
-  "Write the line at AT anew as PAGE's row, each window and point at its column."
+  "Write the line at AT anew as PAGE's row, each window, the mark and point at
+its column."
   (let* ((windows (seq-filter (lambda (window) (= (romacs-list-rows--bol window) at)) (romacs-list-windows (current-buffer))))
          (columns (mapcar (lambda (window) (save-excursion (goto-char (window-point window)) (current-column))) windows))
-         (column (and (= (pos-bol) at) (current-column))))
+         (column (and (= (pos-bol) at) (current-column)))
+         (mark (and (mark t) (save-excursion (goto-char (mark t)) (and (= (pos-bol) at) (current-column))))))
     (save-excursion
       (goto-char at)
       (romacs-list-rows--drawing
@@ -602,15 +612,17 @@ when neither the list nor its source has it; or `moved'."
         (delete-region at (pos-eol))
         (romacs-list-rows--insert page)
         (delete-char 1)))
+    (when mark (set-marker (mark-marker) (save-excursion (goto-char at) (move-to-column mark) (point))))
     (when column (goto-char at) (move-to-column column))
     (cl-loop for window in windows for column in columns
              do (set-window-point window (save-excursion (goto-char at) (move-to-column column) (point))))))
 
 (defun romacs-list-rows--renew ()
   "Write the rows of `romacs-list-rows--named' anew, each in its place; draw
-the list again when one came, went or moved, or they are more than a page."
-  (let* ((ids (delete-dups (copy-sequence romacs-list-rows--named)))
+the list again when one came, went or moved, or they are too many to look for."
+  (let* ((ids (delete-dups (prog1 romacs-list-rows--named (setq romacs-list-rows--named nil))))
          (renewals (and ids (length< ids (romacs-list-rows--page-size)) (romacs-list-rows--laid-out-p)
+                        (< (* (length ids) (plist-get romacs-list-rows--ends :rows)) romacs-list-rows--looks)
                         (not (plist-get romacs-list-rows--view :filter))
                         (mapcar #'romacs-list-rows--renewal ids)))
          (stamps (delete-dups (mapcar (lambda (renewal) (plist-get (cdr-safe renewal) :stamp)) renewals))))
@@ -620,7 +632,7 @@ the list again when one came, went or moved, or they are more than a page."
         (pcase-dolist (`(,at . ,page) (sort (seq-filter #'car renewals) (lambda (a b) (> (car a) (car b)))))
           (romacs-list-rows--rewrite at page))
         (setq romacs-list-rows--ends (plist-put (copy-sequence romacs-list-rows--ends) :stamp (car stamps))
-              romacs-list-rows--named nil romacs-list-rows--due nil))
+              romacs-list-rows--due nil))
       (romacs-list-highlight))))
 
 ;;; The filter
