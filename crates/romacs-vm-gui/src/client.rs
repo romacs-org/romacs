@@ -225,7 +225,7 @@ fn start(request: &Request) -> Result<Option<Started>, String> {
     unset.push("WAYLAND_SOCKET");
     let exe = std::env::current_exe().map_err(|e| format!("own executable: {e}"))?;
     let home = std::env::var_os("HOME").unwrap_or_else(|| "/".into());
-    let mut launch = server_launch(&request.launch);
+    let mut launch = request.launch.clone();
     launch.extend(window_options(request).iter().map(ToString::to_string));
     // A systemd user unit is Linux's; macOS goes straight to the detached server.
     if cfg!(target_os = "linux") {
@@ -374,13 +374,6 @@ fn crash_notice(name: &str, result: &str, code: &str, status: &str) -> Option<(S
         _ => result.to_owned(),
     };
     Some((format!("Romacs exited ({how})"), format!("Log: journalctl --user -u {}", unit(name))))
-}
-
-/// LAUNCH as a server's: GNU's Lisp (`--loadup`) unless it names a mode,
-/// since a server runs server.el.
-fn server_launch(launch: &[String]) -> Vec<String> {
-    let mode = launch.iter().any(|a| ["--loadup", "--gnu-lisp", "--no-gnu-lisp"].contains(&a.as_str()));
-    (!mode).then(|| "--loadup".to_owned()).into_iter().chain(launch.iter().cloned()).collect()
 }
 
 /// The unit's last journal lines, for a server that did not start.
@@ -650,12 +643,6 @@ mod tests {
         let request = parse(&args(&["--server=s", "--stop=all", "-e", "(+ 1 2)"]), Path::new("/")).unwrap();
         assert_eq!((request.stop.as_deref(), request.eval.as_deref()), (Some("all"), Some("(+ 1 2)")));
         assert!(parse(&args(&["--server=s", "--stop=maybe"]), Path::new("/")).is_err());
-    }
-
-    #[test]
-    fn a_server_runs_gnu_lisp_unless_told_a_mode() {
-        assert_eq!(server_launch(&args(&["-Q"])), args(&["--loadup", "-Q"]));
-        assert_eq!(server_launch(&args(&["--gnu-lisp"])), args(&["--gnu-lisp"]));
     }
 
     #[test]
