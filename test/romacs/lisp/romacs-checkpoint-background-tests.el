@@ -304,12 +304,12 @@ timer that follows an image on its way running early."
       (romacs-checkpoint--on-idle)
       (let ((romacs-checkpoint--exit-confirmed t) (file romacs-checkpoint--file))
         (should (string-search file (rcb--logged (romacs-checkpoint--at-exit))))))
-    ;; The one on its way neither outlives the removal nor is followed.
-    (sleep-for 0.3)
-    (should-not (rcb--files))
-    ;; Known to be gone only now.
-    (should (romacs-checkpoint--collect))
-    (should-not romacs-checkpoint--file)))
+    ;; Known to be gone only once the disk says so, however long that takes.
+    (should romacs-checkpoint--file)
+    (should (eq (romacs-checkpoint--collect t) t))
+    (should-not romacs-checkpoint--file)
+    ;; The one on its way did not outlive the removal.
+    (should-not (rcb--files))))
 
 (ert-deftest romacs-checkpoint-background-a-key-ends-the-wait-not-the-exit ()
   (rcb--with
