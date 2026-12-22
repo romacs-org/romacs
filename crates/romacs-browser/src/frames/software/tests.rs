@@ -11,7 +11,7 @@ use std::time::Duration;
 use romacs_record::surface::{self, PixelFormat, RegionMap, SURFACE_CLASS, ShmPaint, surface_class};
 use romacs_record::{Decoder, Hello, Record, RegionReader};
 
-use super::super::tests::{age, fill};
+use super::super::tests::fill;
 use super::super::{Change, Counts, Frames, Outcome, Pixels};
 use super::{Picture, compose};
 
@@ -191,27 +191,18 @@ fn mapped(frames: &Frames) -> bool {
 
 #[test]
 fn an_unacked_region_is_never_overwritten() {
-    let (red, green, blue) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0, 0xff, 0, 0xff]), solid(2, 2, [0xff, 0, 0, 0xff]));
+    let (red, green) = (solid(2, 2, [0, 0, 0xff, 0xff]), solid(2, 2, [0, 0xff, 0, 0xff]));
     let (helper, theirs) = UnixStream::pair().expect("pair");
     let mut display = Display::new(theirs);
     let mut frames = Frames::software(helper).expect("frames");
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Late));
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &green))), Some(Outcome::Skipped));
-    // Given up on, it may be read still: the next picture has a region of
-    // its own, and the display maps it only after the old paint.
-    age(&mut frames);
-    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &blue))), Some(Outcome::Late));
     let first = display.picture();
-    assert_eq!((first.1, display.maps), (red, 1));
-    let second = display.picture();
-    assert_eq!((second.1, display.maps), (blue.clone(), 2));
-    // A late ack of the given-up paint frees nothing; the second's does.
+    assert_eq!(first.1, red);
     display.ack(&first.0);
-    assert_eq!(frames.present(1, Change::View(pixels(2, 2, &green))), Some(Outcome::Skipped));
-    display.ack(&second.0);
     assert_eq!(crosses(&mut frames, &mut display, &green), green);
-    assert_eq!(display.maps, 2, "a region acked is used again");
-    assert_eq!(frames.counts, Counts { sent: 3, acked: 1, dropped: 4 });
+    assert_eq!(display.maps, 1, "a region acked is used again");
+    assert_eq!(frames.counts, Counts { sent: 2, acked: 1, dropped: 2 });
 }
 
 #[test]

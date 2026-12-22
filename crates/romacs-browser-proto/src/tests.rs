@@ -264,13 +264,13 @@ fn software_display_and_dmabuf_display_startup_requests_validate_and_round_trip(
 }
 
 #[test]
-fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
+fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     let dmabuf = Presentation::Dmabuf(DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
     let v5 = [romacs_record::ClassRange::new(CLASS, NAME, 5..=5)];
     let v6 = [class()];
-    let v6_v7 = [control_class()];
+    let every = [control_class()];
     let v7 = [presentation_class()];
-    let v8 = [romacs_record::ClassRange::new(CLASS, NAME, 8..=8)];
+    let v9 = [romacs_record::ClassRange::new(CLASS, NAME, 9..=9)];
 
     // Legacy v6 peer supports Headless and Dmabuf, and is explicitly refused for Shm.
     assert_eq!(Presentation::Headless.agree_control(&v6), Ok(VERSION));
@@ -278,18 +278,18 @@ fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
     let shm_v6 = Presentation::Shm.agree_control(&v6).expect_err("v6 cannot do shm");
     assert!(shm_v6.contains("v6") && shm_v6.contains("v7") && shm_v6.contains("shared-memory"), "{shm_v6}");
 
-    // v7 peers negotiate v7 for every presentation mode.
-    for peer in [&v6_v7, &v7] {
-        assert_eq!(Presentation::Headless.agree_control(peer), Ok(PRESENTATION_VERSION));
-        assert_eq!(Presentation::Shm.agree_control(peer), Ok(PRESENTATION_VERSION));
-        assert_eq!(dmabuf.agree_control(peer), Ok(PRESENTATION_VERSION));
+    // Later peers negotiate their highest for every presentation mode.
+    for (peer, highest) in [(&every, WATCHED_VERSION), (&v7, PRESENTATION_VERSION)] {
+        for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
+            assert_eq!(presentation.agree_control(peer), Ok(highest));
+        }
     }
 
     // Incompatible versions and missing/renamed classes are rejected explicitly.
     let renamed = [romacs_record::ClassRange::new(CLASS, "other", 6..=7)];
     for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
         assert!(presentation.agree_control(&v5).is_err());
-        assert!(presentation.agree_control(&v8).is_err());
+        assert!(presentation.agree_control(&v9).is_err());
         assert!(presentation.agree_control(&[]).is_err());
         assert!(presentation.agree_control(&renamed).is_err());
     }
@@ -302,7 +302,11 @@ fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
     let req6 = dmabuf.startup_request(VERSION).expect("v6 dmabuf").expect("request");
     assert_eq!(Presentation::from_startup_request(VERSION, req6), Ok(dmabuf.clone()));
     let req7 = dmabuf.startup_request(PRESENTATION_VERSION).expect("v7 dmabuf").expect("request");
-    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf));
+    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf.clone()));
+    for presentation in [Presentation::Shm, dmabuf] {
+        let request = presentation.startup_request(WATCHED_VERSION).expect("v8").expect("request");
+        assert_eq!(Presentation::from_startup_request(WATCHED_VERSION, request), Ok(presentation));
+    }
 
     // Frame class v5 and popup wire contract remain unchanged.
     assert_eq!(FRAME_VERSION, 5);

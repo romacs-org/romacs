@@ -25,8 +25,8 @@ and drives its pages over one control socket; Chromium runs it again as each sub
   waiting, the state before the end says loading ended.
 - A framed page a surface shows (`Request::Watched`) paints at most 120 a second, any
   other 10, none sent, each still letting held input go (`watch.rs`; rates: `pace.rs`).
-- One paint per helper is outstanding: awaited 50 ms, given up on after 1 s; one
-  behind it is skipped, then repainted (`paint.rs`). `pace.rs` slows a page that is late.
+- One paint per helper is outstanding until its ack or the stream's end, awaited 50 ms; one
+  behind it is skipped. A skipped or late one is repainted (`paint.rs`), its page slowed (`pace.rs`).
   Popups go at their last `OnPopupSize` origin, a pending hide before the page's next paint;
   software paints compose them here. A broken frame socket alone ends the helper.
 

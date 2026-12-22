@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 
-use romacs_browser_proto::{Push, Request};
+use romacs_browser_proto::{Push, Request, WATCHED_VERSION};
 use romacs_record::record::MAX_PAYLOAD;
 use romacs_record::{Decoder, Hello, Record};
 
@@ -51,6 +51,17 @@ pub struct Receiver {
     version: u16,
     stream: UnixStream,
     decoder: Decoder,
+    /// What an older session's last request says besides.
+    implied: Option<Request>,
+}
+
+/// What REQUEST of a session that never says [`Request::Watched`] says
+/// besides: a page it shows is watched.
+fn implied(request: &Request) -> Option<Request> {
+    match request {
+        Request::Open { page, hidden, .. } | Request::Hidden { page, hidden } => Some(Request::Watched { page: *page, watched: !hidden }),
+        _ => None,
+    }
 }
 
 impl Receiver {
@@ -88,14 +99,20 @@ impl Receiver {
 
     /// The session's next request, or `None` once the session is gone.
     /// Records of another class and kinds this version does not name are
-    /// passed over.
+    /// passed over. What an older session implies follows its request.
     pub fn next_request(&mut self) -> Option<Request> {
+        if let Some(request) = self.implied.take() {
+            return Some(request);
+        }
         loop {
             let record = Self::record(&mut self.stream, &mut self.decoder)?;
             if record.class != romacs_browser_proto::CLASS {
                 continue;
             }
             if let Ok(Some(request)) = Request::decode(record.kind, &record.payload) {
+                if self.version < WATCHED_VERSION {
+                    self.implied = implied(&request);
+                }
                 return Some(request);
             }
         }
@@ -117,7 +134,7 @@ pub fn hello(mut stream: UnixStream) -> Result<(Sender, Receiver), String> {
     let first = Receiver::record(&mut stream, &mut decoder).ok_or("the session closed the control socket before its hello")?;
     let theirs = Hello::read(&first).map_err(|error| format!("the session's hello: {error}"))?;
     let version = romacs_record::hello::agree(&romacs_browser_proto::control_class(), &theirs.classes).version()?;
-    let receiver = Receiver { version, stream, decoder };
+    let receiver = Receiver { version, stream, decoder, implied: None };
     Ok((Sender { stream: writer, seq: 0 }, receiver))
 }
 
@@ -158,7 +175,7 @@ mod tests {
     #[test]
     fn requests_arrive_and_pushes_leave_after_the_hello() {
         let (helper, mut session) = UnixStream::pair().expect("pair");
-        let mut wire = session_hello(vec![romacs_browser_proto::class()]);
+        let mut wire = session_hello(vec![romacs_browser_proto::control_class()]);
         let open = Request::Open { page: 1, url: "about:blank".into(), viewport: Viewport { width: 8, height: 8, scale: 1.0 }, hidden: false, load: 1 };
         let (open_kind, payload) = open.encode();
         romacs_record::record::encode(1, romacs_browser_proto::CLASS, open_kind, &payload, &mut wire);
@@ -178,6 +195,33 @@ mod tests {
         assert!(Hello::read(&theirs).is_ok());
         let closed = decoder.pop().expect("decode").expect("closed");
         assert_eq!((closed.seq, Push::decode(closed.kind, &closed.payload)), (1, Ok(Some(Push::Closed { page: 1, itself: false }))));
+    }
+
+    /// What the helper hears of REQUESTS from a session that speaks RANGE.
+    fn heard(range: romacs_record::ClassRange, requests: &[Request]) -> Vec<Request> {
+        let (helper, mut session) = UnixStream::pair().expect("pair");
+        let mut wire = session_hello(vec![range]);
+        for request in requests {
+            let (kind, payload) = request.encode();
+            romacs_record::record::encode(1, romacs_browser_proto::CLASS, kind, &payload, &mut wire);
+        }
+        session.write_all(&wire).expect("write");
+        session.shutdown(std::net::Shutdown::Write).expect("the session ends");
+        let (_, mut receiver) = hello(helper).expect("hello");
+        std::iter::from_fn(|| receiver.next_request()).collect()
+    }
+
+    #[test]
+    fn a_page_an_older_session_shows_is_watched() {
+        let open = |page, hidden| Request::Open { page, url: "about:blank".into(), viewport: Viewport { width: 8, height: 8, scale: 1.0 }, hidden, load: 1 };
+        let hidden = |page, hidden| Request::Hidden { page, hidden };
+        let watched = |page, watched| Request::Watched { page, watched };
+        let said = [open(1, false), hidden(1, true), hidden(2, false), Request::Close { page: 1 }];
+        let old = [open(1, false), watched(1, true), hidden(1, true), watched(1, false), hidden(2, false), watched(2, true), Request::Close { page: 1 }];
+        for range in [romacs_browser_proto::class(), romacs_browser_proto::presentation_class()] {
+            assert_eq!(heard(range, &said), old);
+        }
+        assert_eq!(heard(romacs_browser_proto::control_class(), &said), said, "a session that says it is taken at its word");
     }
 
     #[test]

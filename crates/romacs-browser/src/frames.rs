@@ -12,9 +12,11 @@
 //! One paint at most is outstanding, whatever its page. While it is
 //! unacked, every other paint is skipped at once: the caller runs on CEF's
 //! UI thread, and a display that stalls must not stall the pages' input.
-//! A skipped paint may be the last a page makes, so the caller has CEF
-//! paint the page again later. A paint unacked for [`GIVE_UP`] is given up
-//! on, so a lost ack freezes no page.
+//! A skipped paint may be the last a page makes, and CEF may draw in a late
+//! one's buffer while the display still copies it, so the caller has CEF
+//! paint either again later. No ack is lost: the display acks every paint
+//! it reads or ends the stream, so an unacked paint is waited for as long
+//! as the stream lasts.
 //!
 //! A record goes whole or not at all, or breaks the stream ([`Link::send`]).
 //! One that did not go is a skipped paint. A popup's hide that did not go
@@ -44,10 +46,6 @@ pub use software::{Change, Pixels};
 
 /// How long a paint waits for its ack.
 pub const ACK_BOUND: Duration = Duration::from_millis(50);
-
-/// How long a paint stays outstanding: as long as the display waits for
-/// its GPU to copy one (`COPY_WAIT` in its importer).
-const GIVE_UP: Duration = Duration::from_secs(1);
 
 /// What became of the paints so far. A dropped one was late, skipped or
 /// had no open socket.
@@ -91,20 +89,15 @@ impl Mode {
     }
 }
 
-/// The paint the display has and did not ack.
-struct Outstanding {
-    /// Its page and sequence number, as its ack names it.
-    paint: (u64, u64),
-    since: Instant,
-}
-
 /// The helper's end of the frame socket.
 ///
 /// The `_at` methods take the time they start at, for the tests to choose.
 pub struct Frames {
     link: Link,
     mode: Mode,
-    outstanding: Option<Outstanding>,
+    /// The paint the display has and did not ack: its page and sequence
+    /// number, as its ack names it.
+    outstanding: Option<(u64, u64)>,
     /// The pages whose popup's hide has not gone (accelerated only: a
     /// software picture is composed without the popup).
     hides: HashSet<u64>,
@@ -180,13 +173,11 @@ impl Frames {
 
     /// Send PAGE's hide if one is pending and the display keeps up, as
     /// [`Frames::hide_popup`] says.
-    pub fn retry_hide(&mut self, page: u64) -> Option<Outcome> { self.retry_hide_at(Instant::now(), page) }
-
-    fn retry_hide_at(&mut self, now: Instant, page: u64) -> Option<Outcome> {
+    pub fn retry_hide(&mut self, page: u64) -> Option<Outcome> {
         if self.link.closed || !self.hides.contains(&page) {
             return None;
         }
-        let sent = self.ready(now).and_then(|ready| if ready { self.send_hide(now, page) } else { Ok(Sent::Nothing) });
+        let sent = self.ready().and_then(|ready| if ready { self.send_hide(Instant::now(), page) } else { Ok(Sent::Nothing) });
         self.settle_hide(sent)
     }
 
@@ -222,13 +213,10 @@ impl Frames {
 
     /// Send PAGE's composed picture as an SHM paint and wait for its ack.
     fn send_picture(&mut self, now: Instant, page: u64) -> Result<Outcome, String> {
-        if !self.ready(now)? {
+        if !self.ready()? {
             return Ok(Outcome::Skipped);
         }
         let Mode::Software(pictures) = &mut self.mode else { return Ok(Outcome::Dropped) };
-        if self.outstanding.is_some() {
-            pictures.abandon();
-        }
         let (copying, seq) = (Instant::now(), self.link.number());
         let (map, paint) = match pictures.prepare(page, seq) {
             Ok(Some(prepared)) => (prepared.map, prepared.paint),
@@ -240,13 +228,13 @@ impl Frames {
         let deadline = now + copying.elapsed() + ACK_BOUND;
         if let Some((map, fd)) = map {
             if self.link.send(seq, SURFACE_CLASS, surface::REGION_MAP, &map.encode(), &[fd], deadline)? == Sent::Nothing {
-                return Ok(self.refused(now));
+                return Ok(Outcome::Skipped);
             }
             pictures.mapped();
         }
         match self.link.send(seq, SURFACE_CLASS, surface::SHM_PAINT, &paint.encode(), &[], deadline)? {
-            Sent::Whole => self.await_ack((page, seq), now, deadline),
-            Sent::Nothing => Ok(self.refused(now)),
+            Sent::Whole => self.await_ack((page, seq), deadline),
+            Sent::Nothing => Ok(Outcome::Skipped),
         }
     }
 
@@ -258,7 +246,7 @@ impl Frames {
     }
 
     fn try_exchange(&mut self, now: Instant, page: u64, kind: u16, fds: &[BorrowedFd<'_>], encode: impl FnOnce(u64) -> Vec<u8>) -> Result<Outcome, String> {
-        if !self.ready(now)? {
+        if !self.ready()? {
             return Ok(Outcome::Skipped);
         }
         // A popup's paint replaces the popup a pending hide would close.
@@ -267,46 +255,35 @@ impl Frames {
         }
         let (seq, deadline) = (self.link.number(), now + ACK_BOUND);
         if self.link.send(seq, FRAME_CLASS, kind, &encode(seq), fds, deadline)? == Sent::Nothing {
-            return Ok(self.refused(now));
+            return Ok(Outcome::Skipped);
         }
         self.hides.remove(&page);
-        self.await_ack((page, seq), now, deadline)
+        self.await_ack((page, seq), deadline)
     }
 
     /// Send PAGE's hide, pending until it went.
     fn send_hide(&mut self, now: Instant, page: u64) -> Result<Sent, String> {
         let seq = self.link.number();
         let sent = self.link.send(seq, FRAME_CLASS, frame::POPUP_HIDE, &frame::hide(page), &[], now + ACK_BOUND)?;
-        match sent {
-            Sent::Whole => { self.hides.remove(&page); }
-            Sent::Nothing => { self.refused(now); }
+        if sent == Sent::Whole {
+            self.hides.remove(&page);
         }
         Ok(sent)
     }
 
-    /// The socket took nothing at NOW. A paint given up on is waited for
-    /// anew, so a socket that stays full is not tried, and waited on, at
-    /// every paint.
-    fn refused(&mut self, now: Instant) -> Outcome {
-        if let Some(outstanding) = &mut self.outstanding {
-            outstanding.since = outstanding.since.max(now);
-        }
-        Outcome::Skipped
-    }
-
-    /// Whether a paint may go at NOW: none is outstanding, by the acks that
-    /// already came, or the one that is was given up on.
-    fn ready(&mut self, now: Instant) -> Result<bool, String> {
+    /// Whether a paint may go: none is outstanding, by the acks that
+    /// already came.
+    fn ready(&mut self) -> Result<bool, String> {
         while let Some(record) = self.link.next(None)? {
             self.take(&record)?;
         }
-        Ok(self.outstanding.as_ref().is_none_or(|paint| now.saturating_duration_since(paint.since) >= GIVE_UP))
+        Ok(self.outstanding.is_none())
     }
 
-    /// PAINT, a (page, seq), went at NOW: wait for its ack until DEADLINE.
-    fn await_ack(&mut self, paint: (u64, u64), now: Instant, deadline: Instant) -> Result<Outcome, String> {
+    /// PAINT, a (page, seq), went: wait for its ack until DEADLINE.
+    fn await_ack(&mut self, paint: (u64, u64), deadline: Instant) -> Result<Outcome, String> {
         self.counts.sent += 1;
-        self.outstanding = Some(Outstanding { paint, since: now });
+        self.outstanding = Some(paint);
         while let Some(record) = self.link.next(Some(deadline))? {
             self.take(&record)?;
             if self.outstanding.is_none() {
@@ -317,8 +294,7 @@ impl Frames {
     }
 
     /// Take in RECORD from the display. Its hello must agree on the class,
-    /// and the outstanding paint's ack ends it; anything else, the ack of
-    /// a paint given up on among them, is passed over.
+    /// and the outstanding paint's ack ends it; anything else is passed over.
     fn take(&mut self, record: &Record) -> Result<(), String> {
         if let Ok(hello) = Hello::read(record) {
             return romacs_record::hello::agree(&self.mode.class(), &hello.classes).version().map(drop);
@@ -328,7 +304,7 @@ impl Frames {
             (Mode::Software(_), SURFACE_CLASS, surface::ACK) => surface::read_ack(&record.payload).ok(),
             _ => None,
         };
-        self.outstanding.take_if(|outstanding| Some(outstanding.paint) == ack);
+        self.outstanding.take_if(|paint| Some(*paint) == ack);
         Ok(())
     }
 

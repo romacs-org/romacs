@@ -12,10 +12,7 @@
 //! Each page is its own producer, numbered as the page. The region holds
 //! one picture until its paint is acked: the display may read it until
 //! then. One paint at most is outstanding ([`super`]), so one region does
-//! for every page, and it is free whenever a paint may go. A paint given up
-//! on may be read still, so its region is left to it
-//! ([`Software::abandon`]) and a new one mapped in its place: the display
-//! reads the records in order, the old paint before the new map.
+//! for every page, and it is free whenever a paint may go.
 //!
 //! The display knows a region once its map went, with or without a paint
 //! after it. So the map goes again only when it did not go
@@ -135,10 +132,6 @@ impl Software {
 
     /// Forget PAGE's pictures.
     pub fn forget(&mut self, page: u64) { self.pages.remove(&page); }
-
-    /// The region's paint was given up on: leave the region to it, and
-    /// put the next picture in a new one.
-    pub fn abandon(&mut self) { self.region = None; }
 
     /// The region's map went.
     pub fn mapped(&mut self) {

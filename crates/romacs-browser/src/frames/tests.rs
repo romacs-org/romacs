@@ -77,11 +77,8 @@ fn an_acked_paint_crosses_with_its_descriptors() {
 
 fn long_ago() -> Instant { Instant::now().checked_sub(Duration::from_secs(1)).expect("a host up for a second") }
 
-/// The outstanding paint is as old as one given up on.
-pub(super) fn age(frames: &mut Frames) {
-    let outstanding = frames.outstanding.as_mut().expect("an outstanding paint");
-    outstanding.since = outstanding.since.checked_sub(GIVE_UP).expect("a host up for a second");
-}
+/// A paint started now that waited for anything would wait past any test.
+fn far_off() -> Instant { Instant::now() + Duration::from_hours(1) }
 
 /// Send small records of no class, LIMIT at most, until the socket takes
 /// no more; how many went. FRAMES' sends no longer wait.
@@ -216,21 +213,29 @@ fn a_record_cut_short_closes_the_socket() {
     let (mut frames, theirs, _decoder) = pair();
     // Larger than any socket buffer, and nothing waits for room.
     frames.link.stream.set_nonblocking(true).expect("nonblocking");
-    let Outcome::Closed(reason) = frames.exchange(Instant::now(), 1, frame::PAINT, &[], |_| vec![0; 8 << 20]) else { panic!("not closed") };
+    let Outcome::Closed(reason) = frames.exchange(far_off(), 1, frame::PAINT, &[], |_| vec![0; 8 << 20]) else { panic!("not closed") };
     assert!(reason.contains("cut short"), "{reason}");
     assert_eq!(frames.paint(paint(1), &[]), Outcome::Dropped);
     (&theirs).read_to_end(&mut Vec::new()).expect("the display reads its end");
 }
 
 #[test]
-fn a_paint_behind_an_unacked_one_is_skipped_and_never_sent() {
+fn a_paint_behind_an_unacked_one_is_skipped_at_once_and_never_sent() {
     let (mut frames, theirs, mut decoder) = pair();
     assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
-    assert_eq!(frames.paint(paint(1), &[]), Outcome::Skipped);
-    assert_eq!(frames.paint(paint(2), &[]), Outcome::Skipped, "one paint is outstanding, whatever its page");
-    assert_eq!(frames.popup(popup(1), &[]), Outcome::Skipped);
+    assert_eq!(frames.paint_at(far_off(), paint(1), &[]), Outcome::Skipped);
+    assert_eq!(frames.paint_at(far_off(), paint(2), &[]), Outcome::Skipped, "one paint is outstanding, whatever its page");
+    assert_eq!(frames.popup_at(far_off(), popup(1), &[]), Outcome::Skipped);
     assert_eq!(frames.counts, Counts { sent: 1, acked: 0, dropped: 4 });
     assert_eq!(unread(&theirs, &mut decoder), [frame::PAINT]);
+}
+
+#[test]
+fn a_display_that_ends_with_a_paint_unacked_closes_the_socket() {
+    let (mut frames, theirs, _decoder) = pair();
+    assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
+    drop(theirs);
+    assert!(matches!(frames.paint_at(far_off(), paint(1), &[]), Outcome::Closed(_)));
 }
 
 #[test]
@@ -243,27 +248,6 @@ fn a_late_ack_lets_the_next_paint_go() {
     ack(&theirs, 1, late.seq);
     assert_eq!(acked(&mut frames, 1, &theirs, &mut decoder), [frame::PAINT]);
     assert_eq!(frames.counts, Counts { sent: 2, acked: 1, dropped: 2 });
-}
-
-#[test]
-fn a_paint_whose_ack_is_lost_is_given_up_on() {
-    let (mut frames, theirs, mut decoder) = pair();
-    assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
-    age(&mut frames);
-    assert_eq!(unread(&theirs, &mut decoder), [frame::PAINT]);
-    assert_eq!(acked(&mut frames, 1, &theirs, &mut decoder), [frame::PAINT]);
-}
-
-#[test]
-fn a_full_socket_is_not_tried_again_at_every_paint_once_an_ack_is_lost() {
-    let (mut frames, theirs, mut decoder) = pair();
-    assert_eq!(frames.paint(paint(1), &[]), Outcome::Late);
-    age(&mut frames);
-    fill(&frames, usize::MAX);
-    assert_eq!(frames.paint(paint(1), &[]), Outcome::Skipped);
-    assert_eq!(unread(&theirs, &mut decoder), [frame::PAINT]);
-    assert_eq!(frames.paint(paint(1), &[]), Outcome::Skipped, "waited for anew, though there is room");
-    assert_eq!(unread(&theirs, &mut decoder), NOTHING);
 }
 
 #[test]

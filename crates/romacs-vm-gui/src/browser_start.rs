@@ -588,7 +588,7 @@ mod tests {
         let Err(HandshakeError::Incompatible(err)) = res else { panic!("expected v6 shm refusal: {res:?}") };
         assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
 
-        // v7 peers (both 6..=7 and 7..=7): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
+        // Later peers (of every version and of v7 alone): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
         for peer in [vec![proto::control_class()], vec![proto::presentation_class()]] {
             let (res, rec) = peer_exchange(&peer, &Presentation::Headless, false);
             assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
@@ -601,8 +601,8 @@ mod tests {
             }
         }
 
-        // Incompatible v5 and v8 peers are rejected explicitly.
-        for bad in [5, 8] {
+        // Incompatible v5 and v9 peers are rejected explicitly.
+        for bad in [5, 9] {
             let peer = vec![romacs_record::ClassRange::new(proto::CLASS, proto::NAME, bad..=bad)];
             for mode in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
                 let (res, _) = peer_exchange(&peer, mode, false);

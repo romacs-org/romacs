@@ -7,7 +7,7 @@ use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,22 +22,26 @@ use super::runtime::cef;
 use super::session::{BOUND, Launch, Session, evaluate_call, fixture, scratch, shut, spawn_with, staged, value_of, viewport, wait};
 use super::POPUP;
 
+/// The paints not acked, by page and sequence number, while acks are
+/// withheld.
+type Withheld = Option<Vec<(u64, u64)>>;
+
 /// The test's side of a frame socket: it plays the display runtime, keeps
-/// each paint and when it came, and acks them while `ack` holds.
+/// each paint and when it came, and acks them unless they are withheld.
 struct Display {
     stream: UnixStream,
     paints: Arc<Mutex<Vec<(Instant, frame::Paint)>>>,
     /// Descriptors that came beside the paints.
     fds: Arc<Mutex<usize>>,
-    ack: Arc<AtomicBool>,
+    withheld: Arc<Mutex<Withheld>>,
     /// Paints of popup widgets, acked as the page's are.
     popups: Arc<AtomicUsize>,
 }
 
 impl Display {
     fn play(stream: UnixStream) -> Self {
-        let display = Self { stream: stream.try_clone().expect("clone"), paints: Arc::default(), fds: Arc::default(), ack: Arc::new(AtomicBool::new(true)), popups: Arc::default() };
-        let (paints, fds, ack, popups) = (display.paints.clone(), display.fds.clone(), display.ack.clone(), display.popups.clone());
+        let display = Self { stream: stream.try_clone().expect("clone"), paints: Arc::default(), fds: Arc::default(), withheld: Arc::default(), popups: Arc::default() };
+        let (paints, fds, withheld, popups) = (display.paints.clone(), display.fds.clone(), display.withheld.clone(), display.popups.clone());
         let mut bytes = Vec::new();
         Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::frame_class()] }.record().encode_into(&mut bytes);
         (&stream).write_all(&bytes).expect("the display's hello");
@@ -59,10 +63,9 @@ impl Display {
                         }
                         _ => continue,
                     };
-                    if ack.load(Ordering::SeqCst) {
-                        let mut bytes = Vec::new();
-                        romacs_record::record::encode(paint.seq, FRAME_CLASS, frame::ACK, &frame::ack(paint.page, paint.seq), &mut bytes);
-                        let _ = (&stream).write_all(&bytes);
+                    match &mut *withheld.lock().expect("withheld") {
+                        Some(paints) => paints.push((paint.page, paint.seq)),
+                        None => ack(&stream, (paint.page, paint.seq)),
                     }
                     if record.kind == frame::PAINT {
                         paints.lock().expect("paints").push((Instant::now(), paint));
@@ -71,6 +74,15 @@ impl Display {
             }
         });
         display
+    }
+
+    /// Ack no paint from now on.
+    fn withhold(&self) { *self.withheld.lock().expect("withheld") = Some(Vec::new()); }
+
+    /// Ack what was withheld, and every paint from now on.
+    fn release(&self) {
+        let mut withheld = self.withheld.lock().expect("withheld");
+        withheld.take().into_iter().flatten().for_each(|paint| ack(&self.stream, paint));
     }
 
     fn count(&self) -> usize { self.paints.lock().expect("paints").len() }
@@ -106,6 +118,13 @@ impl Display {
             assert!(!paint.planes.is_empty() && paint.width > 0 && paint.height > 0, "{paint:?}");
         }
     }
+}
+
+/// Ack a paint, by its page and sequence number.
+fn ack(mut stream: &UnixStream, (page, seq): (u64, u64)) {
+    let mut bytes = Vec::new();
+    romacs_record::record::encode(seq, FRAME_CLASS, frame::ACK, &frame::ack(page, seq), &mut bytes);
+    let _ = stream.write_all(&bytes);
 }
 
 /// The GPU the display side names, or a visible skip.
@@ -201,8 +220,8 @@ fn a_framed_page_paints_at_its_rate_only_while_it_changes_and_shows() {
     assert_eq!(code, Some(0), "{stderr}");
 }
 
-/// While the display acks nothing, one paint at most is outstanding, for
-/// a second each, and the page answers; once acks return it paints on.
+/// While the display acks nothing, no paint follows the outstanding one,
+/// and the page answers; once acks return it paints on.
 #[test]
 fn a_page_answers_while_its_display_acks_nothing_and_paints_once_it_does() {
     let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
@@ -211,46 +230,48 @@ fn a_page_answers_while_its_display_acks_nothing_and_paints_once_it_does() {
     open(&mut session, animation(&dir), true);
     session.wait_for_load(1, 1);
     display.after(0);
-    display.ack.store(false, Ordering::SeqCst);
+    display.withhold();
     display.after(display.count());
     let (start, before) = (Instant::now(), display.count());
     for request in 0..20 {
         assert_eq!(session.evaluate(100 + request, "6 * 7"), Some(serde_json::json!(42)));
     }
-    let answered = start.elapsed();
-    display.after(before + 1);
-    let (unacked, waited) = (display.count() - before, start.elapsed());
-    println!("unacked: 20 calls answered in {answered:?}, {unacked} paints in {waited:?}");
-    assert!(unacked as u64 <= waited.as_secs() + 2, "{unacked} unacked paints in {waited:?}: more than one outstanding");
-    display.ack.store(true, Ordering::SeqCst);
-    let resumed = display.count();
-    display.after(resumed + 60);
+    println!("unacked: 20 calls answered in {:?}", start.elapsed());
+    assert_eq!(display.over(Duration::from_secs(1)), 0, "a paint behind an unacked one");
+    assert_eq!(display.count(), before, "a paint behind an unacked one");
+    display.release();
+    display.after(before + 60);
     session.send(&Request::Shutdown);
     let (code, stderr) = wait(&mut child);
     println!("exit {code:?}: {stderr}");
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(dropped(&stderr) > unacked as u64, "paints behind the unacked ones were skipped: {stderr}");
+    assert!(dropped(&stderr) > 1, "paints behind the unacked ones were skipped: {stderr}");
 }
 
-/// The last change of a page that then stays still is painted, though its
-/// first paint was skipped: nothing but the helper asks for another.
+/// The last change of a page that then stays still is painted again,
+/// whether its first paint was late or skipped: nothing but the helper asks
+/// for another.
 #[test]
-fn a_still_page_paints_what_was_skipped() {
+fn a_still_page_paints_again_what_was_late_or_skipped() {
     let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
     let dir = scratch("framed-skipped");
     let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
     open(&mut session, fixture(&dir, "still.html", "Still"), true);
     session.wait_for_load(1, 1);
     display.after(0);
-    std::thread::sleep(Duration::from_millis(500));
-    // The first change's ack is lost; the second's paint comes behind it.
-    display.ack.store(false, Ordering::SeqCst);
-    let before = display.count();
-    assert!(session.evaluate(11, "document.body.style.background = 'red'").is_some());
-    display.after(before);
-    let first = display.count();
-    assert!(session.evaluate(12, "document.body.style.background = 'blue'").is_some());
-    display.after(first);
+    for (call, colours) in [(11, &["red"][..]), (21, &["green", "blue"])] {
+        while display.over(Duration::from_millis(500)) > 0 {}
+        display.withhold();
+        let before = display.count();
+        for (nth, colour) in (0..).zip(colours) {
+            assert!(session.evaluate(call + nth, &format!("document.body.style.background = '{colour}'")).is_some());
+            display.after(before);
+        }
+        assert_eq!(display.over(Duration::from_millis(500)), 0, "a paint behind an unacked one");
+        let unacked = display.count();
+        display.release();
+        display.after(unacked);
+    }
     shut(child, session);
 }
 
@@ -503,7 +524,7 @@ fn a_page_slows_with_its_display_and_recovers() {
     open(&mut session, counting(&dir), true);
     session.wait_for_load(1, 1);
     frame_rate_until("acked", &mut session, |rate| rate >= 60.0);
-    display.ack.store(false, Ordering::SeqCst);
+    display.withhold();
     frame_rate_until("unacked", &mut session, |rate| rate <= 40.0);
     session.send(&Request::Watched { page: 1, watched: false });
     frame_rate_until("unacked, unwatched", &mut session, |rate| rate <= 15.0);
@@ -511,7 +532,7 @@ fn a_page_slows_with_its_display_and_recovers() {
     frame_rate_until("unacked, watched again", &mut session, |rate| rate >= 20.0);
     let rate = frame_rate(&mut session);
     assert!(rate <= 40.0, "a page watched again lost its slowed pace: {rate:.1} frames a second");
-    display.ack.store(true, Ordering::SeqCst);
+    display.release();
     frame_rate_until("acked again", &mut session, |rate| rate >= 60.0);
     shut(child, session);
 }

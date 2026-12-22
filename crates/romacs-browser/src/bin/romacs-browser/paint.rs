@@ -16,7 +16,7 @@
 //! software paint's pixels are copied out before the callback returns.
 //!
 //! Each paint's end ([`settle`]) may ask more of CEF: another frame rate,
-//! or, when the paint was skipped, the page's repaint a moment later, since
+//! or, when the paint was skipped or late, its repaint a moment later, since
 //! a page that stops changing paints no more by itself. A frame socket that
 //! broke cannot be had again by this helper, so it hangs up its control
 //! socket: the session then marks its pages dead and ends it.
@@ -30,14 +30,11 @@ use cef::*;
 #[cfg(target_os = "linux")]
 use cef::sys::cef_color_type_t;
 use romacs_browser::frames::{Change, Outcome, Pixels};
+use romacs_browser::pace::Element;
 #[cfg(target_os = "linux")]
 use romacs_browser_proto::frame;
 
 use crate::{requests, state, watch};
-
-/// How long a skipped paint's page waits to paint again: a few frames of
-/// a display that is behind, and short to the eye once it catches up.
-const REPAINT_MS: i64 = 100;
 
 wrap_task! {
     struct Repaint { page: u64 }
@@ -59,7 +56,7 @@ const AB24: u32 = u32::from_le_bytes(*b"AB24");
 pub fn send(page: u64, info: &AcceleratedPaintInfo) {
     let Some((paint, fds)) = describe(page, info) else { return };
     let outcome = state::with(|helper| helper.frames_for(page).map(|frames| frames.paint(paint, &fds))).flatten();
-    settle(page, outcome);
+    settle(page, Element::View, outcome);
 }
 
 #[cfg(target_os = "linux")]
@@ -72,7 +69,7 @@ pub fn send_popup(page: u64, info: &AcceleratedPaintInfo) {
         let popup = frame::PopupPaint { x: rect.x, y: rect.y, paint };
         helper.frames_for(page).map(|frames| frames.popup(popup, &fds))
     });
-    settle(page, outcome.flatten());
+    settle(page, Element::Popup, outcome.flatten());
 }
 
 /// Send PAGE's software paint, of its VIEW or else its popup widget:
@@ -99,7 +96,7 @@ pub fn send_software(page: u64, view: bool, buffer: *const u8, width: c_int, hei
         };
         helper.frames_for(page)?.present(page, change)
     });
-    settle(page, outcome.flatten());
+    settle(page, Element::View, outcome.flatten());
 }
 
 /// Place PAGE's popup widget at RECT, CSS pixels as CEF gives it; a
@@ -111,7 +108,7 @@ pub fn place_popup(page: u64, rect: (i32, i32, i32, i32)) {
         entry.popup = Some(placed);
         helper.frames.as_mut()?.present(page, Change::Moved((placed.x, placed.y)))
     });
-    settle(page, outcome.flatten());
+    settle(page, Element::View, outcome.flatten());
 }
 
 /// PAGE's popup widget closed: forget its place, and tell the display.
@@ -120,14 +117,15 @@ pub fn hide_popup(page: u64) {
         helper.pages.get_mut(&page)?.popup = None;
         helper.frames.as_mut()?.hide_popup(page)
     });
-    settle(page, outcome.flatten());
+    settle(page, Element::View, outcome.flatten());
 }
 
-/// Do what OUTCOME, the end of PAGE's paint or hide if there was one, asks,
-/// outside the state's borrow: a broken frame socket is said, once, and
-/// ends the helper by way of the session; any other end sets the page's
-/// rate and posts its repaint as its upkeep says.
-fn settle(page: u64, outcome: Option<Outcome>) {
+/// Do what OUTCOME, the end of a paint of PAGE's ELEMENT if there was one,
+/// asks, outside the state's borrow: a broken frame socket is said, once,
+/// and ends the helper by way of the session; any other end sets the page's
+/// rate and posts its repaint as its upkeep says. A popup's hide ends as
+/// the view, whose next paint it goes before.
+fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
     let Some(outcome) = outcome else { return };
     if let Outcome::Closed(reason) = &outcome {
         eprintln!("frames-closed: {reason}; later paints are dropped");
@@ -136,7 +134,7 @@ fn settle(page: u64, outcome: Option<Outcome>) {
     }
     let due = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
-        let (upkeep, due) = entry.upkeep.after(&outcome);
+        let (upkeep, due) = entry.upkeep.after(element, &outcome);
         entry.upkeep = upkeep;
         Some(due)
     });
@@ -144,22 +142,28 @@ fn settle(page: u64, outcome: Option<Outcome>) {
     if due.paced && let Some(host) = requests::host(page) {
         watch::set_rate(page, &host);
     }
-    if due.repaint {
-        cef::post_delayed_task(ThreadId::UI, Some(&mut Repaint::new(page)), REPAINT_MS);
+    if let Some(delay) = due.repaint {
+        cef::post_delayed_task(ThreadId::UI, Some(&mut Repaint::new(page)), delay);
     }
 }
 
-/// Make up for what PAGE skipped: send its popup's hide if that is still
-/// pending, and have CEF paint again what a surface shows of it.
+/// Make up for what PAGE's surface lacks: send its popup's hide if that is
+/// still pending, and have CEF paint again what is owed longest.
 fn repaint(page: u64) {
-    let hide = state::with(|helper| {
+    let due = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
-        entry.upkeep = entry.upkeep.repainting();
-        helper.frames.as_mut()?.retry_hide(page)
+        let (upkeep, element) = entry.upkeep.repainting(entry.popup.is_some());
+        entry.upkeep = upkeep;
+        let hide = helper.frames.as_mut()?.retry_hide(page);
+        Some((hide, element.filter(|_| upkeep.watched)))
     });
-    settle(page, hide.flatten());
-    if let Some(host) = requests::host(page) {
-        watch::repaint(page, &host);
+    let Some((hide, element)) = due.flatten() else { return };
+    settle(page, Element::View, hide);
+    if let (Some(element), Some(host)) = (element, requests::host(page)) {
+        host.invalidate(match element {
+            Element::View => PaintElementType::VIEW,
+            Element::Popup => PaintElementType::POPUP,
+        });
     }
 }
 
