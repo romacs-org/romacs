@@ -338,7 +338,7 @@ Return the buffers whose marks changed."
          (stays-p (lambda (item)
                     (and keep (funcall keep (romacs-problems--item-problem item) (romacs-problems--item-mark item)))))
          (gone (unless (eq keep t) (cl-remove-if stays-p before))))
-    (when (cl-some (lambda (group) (not (eq (car group) (current-buffer)))) groups)
+    (when (cl-loop for group in groups thereis (not (eq (car group) (current-buffer))))
       (setf (romacs-problems--store-away store) t))
     (romacs-problems--batch
       (dolist (item gone) (setf (romacs-problems--item-gone item) t))
