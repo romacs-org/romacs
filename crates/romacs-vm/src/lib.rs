@@ -108,6 +108,7 @@ pub use layout_host::LayoutHost;
 pub use display::{cursor_colour, placed_animations};
 pub use display_host::{DECODE_QUIT, DisplayHost, DocumentCreate, FaceFont, FontEntity, FontQuery, GlyphMetrics, ModelCreate, NO_MODELS, OpenedFont, OtfTable};
 pub use graphics::{ImageFacts, ImageQuery, ImageSource};
+pub use session_end::SessionVm;
 pub use ui::SessionHost;
 pub use romacs_layout_input::WindowEnd;
 pub use browser_host::{
@@ -183,6 +184,7 @@ mod symkey;
 mod display;
 mod motion;
 mod display_stats;
+mod session_end;
 mod step_call;
 pub use display_stats::TriggerBracket;
 mod fringe;
@@ -473,6 +475,11 @@ pub struct Vm {
     // GC_CLASS(Free)
     // CELL(Plain)
     temp_file_jobs: worker_jobs::JobTickets<prim::prims::temp_file::Created>,
+    /// The sqlite objects of `objects`, by weak handles: no
+    /// Value. A capture refuses a live one (`Object::foreign_resource`).
+    #[snapshot(at_rest)]
+    // GC_CLASS(Free)
+    sqlite_open: sqlite::Open,
     // GC_CLASS(Free)
     scan_ids: syntax_index::ScanIds,
     // An alias names a symbol slot, a Value in all but type.
