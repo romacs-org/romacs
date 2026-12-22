@@ -68,10 +68,12 @@ With PERSIST, write the change before publishing and scheduling it."
 
 (defun romacs-agent-watch-stop (session)
   "Retire SESSION's watches when its user stops or cancels it."
-  (romacs-agent-watch--unschedule (romacs-agent-id session))
-  (when (or (gethash (romacs-agent-id session) romacs-agent-watch--watches)
-            (and (romacs-agent-dir session) (file-exists-p (romacs-agent-watch--file session))))
-    (romacs-agent-watch--set session nil t)))
+  (let ((id (romacs-agent-id session)))
+    (romacs-agent-watch--drop-checking id)
+    (romacs-agent-watch--unschedule id)
+    (when (or (gethash id romacs-agent-watch--watches)
+              (and (romacs-agent-dir session) (file-exists-p (romacs-agent-watch--file session))))
+      (romacs-agent-watch--set session nil t))))
 
 (defun romacs-agent-watch--load (session)
   "SESSION's watches kept in its directory, known again."
@@ -86,8 +88,9 @@ With PERSIST, write the change before publishing and scheduling it."
     (when (vectorp kept)
       (let ((now (float-time)))
         (romacs-agent-watch--set
-         session (delq nil (mapcar (lambda (w) (and (hash-table-p w) (romacs-agent-watch--decode w now)))
-                                   kept)))))))
+         session (romacs-agent-watch--dedup-units
+                  (delq nil (mapcar (lambda (w) (and (hash-table-p w) (romacs-agent-watch--decode w now)))
+                                    kept))))))))
 
 ;;; Reading systemd
 
@@ -262,14 +265,6 @@ reset."
               (session (romacs-agent-get parent)))
     (romacs-agent-watch--stopped-p session)))
 
-(defun romacs-agent-watch--reassessment-p (watch &optional unit)
-  "Whether WATCH is a Forge one-shot for UNIT, or any unit if omitted."
-  (and (equal (plist-get watch :max-ticks) 1)
-       (equal (plist-get watch :every) 1800)
-       (string-prefix-p "reassess-forge-watch-" (plist-get watch :interval))
-       (string-suffix-p ".service" (plist-get watch :interval))
-       (or (null unit) (equal (plist-get watch :interval) (concat "reassess-" unit)))))
-
 (defun romacs-agent-watch--tick-interval (id watch now)
   "Send task ID WATCH's prompt when due at NOW.
 Busy tasks defer ordinary intervals one period.  Forge reassessments
@@ -341,9 +336,9 @@ interval watches retired, its others kept."
 (defun romacs-agent-watch--forget (id watches)
   "Retire WATCHES of the task with ID."
   (if-let* ((task (romacs-agent-get id)))
-      (romacs-agent-watch--set task (cl-remove-if (lambda (watch) (memq watch watches))
-                                                (gethash id romacs-agent-watch--watches))
-                               t)
+      (let* ((current (gethash id romacs-agent-watch--watches))
+             (rest (cl-remove-if (lambda (watch) (memq watch watches)) current)))
+        (unless (= (length rest) (length current)) (romacs-agent-watch--set task rest t)))
     (romacs-agent-watch--put id nil)
     (romacs-agent-watch--schedule)))
 
@@ -528,11 +523,15 @@ from now; with STOP, only its name."
           (t (romacs-agent-watch--interval name every prompt (+ (float-time) every) 0 max)))))
 
 (defun romacs-agent-watch--add (id task watch)
-  "Watch WATCH for TASK, whose id is ID, and keep it in its directory."
+  "Watch WATCH for TASK, whose id is ID, and keep it in its directory.
+A unit watch replaces any earlier watch for the same unit on TASK."
   (let ((watches (gethash id romacs-agent-watch--watches))
         (unit (plist-get watch :unit)))
-    (when (and unit (string-prefix-p "forge-watch-" unit))
-      (setq watches (cl-remove-if (lambda (w) (romacs-agent-watch--reassessment-p w unit)) watches)))
+    (when unit
+      (remhash (cons id unit) romacs-agent-watch--checking)
+      (setq watches (cl-remove-if (lambda (w) (or (equal (plist-get w :unit) unit)
+                                                  (romacs-agent-watch--reassessment-p w unit)))
+                                  watches)))
     (romacs-agent-watch--set task (append watches (list watch)) t)))
 
 (defun romacs-agent-watch--dev-check (unit report invocation)
@@ -562,17 +561,12 @@ A unit watch keeps the invocation it watches and the unit's CollectMode."
                                t))
      ((null unit) (unless known (romacs-agent-watch--add id task watch)))
      ((romacs-agent-watch--running-p (plist-get status :state))
-      (unless (cl-find (plist-get status :invocation) known :test #'equal :key (lambda (w) (plist-get w :invocation)))
-        (romacs-agent-watch--add id task (append watch (list :invocation (plist-get status :invocation)
-                                                             :collect (plist-get status :collect))))))
+      (when-let* ((next (romacs-agent-watch--unit-replacement watch known status)))
+        (romacs-agent-watch--add id task next)))
      ((null known)
       (user-error "Unit %s is not running (%s): start it first, or read its end yourself" unit
                   (plist-get status :state))))
     (romacs-agent-watch--reply id watch stop)))
-
-(defvar romacs-agent-watch--checking (make-hash-table :test #'equal)
-  "(TASK-ID . UNIT) to the token of its registration still checking its
-unit: a stop meanwhile drops it, and that registration installs nothing.")
 
 (defun romacs-agent-watch--register-unit (task caller watch)
   "Defer registering TASK's unit WATCH until systemd replies to CALLER's

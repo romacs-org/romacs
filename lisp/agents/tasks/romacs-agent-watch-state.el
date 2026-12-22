@@ -27,6 +27,10 @@
 (defvar romacs-agent-watch--schedules (make-hash-table :test #'equal)
   "Task id to its in-memory prompt schedule, independent of saved watches.")
 
+(defvar romacs-agent-watch--checking (make-hash-table :test #'equal)
+  "(TASK-ID . UNIT) to the token of its registration still checking its
+unit: a stop or replacement drops it, and that registration installs nothing.")
+
 (defvar romacs-agent-watch--watches (make-hash-table :test #'equal)
   "A task's id to its watches, oldest first, each a plist: (:unit UNIT
 :output FILE :invocation ID), (:file FILE :section HEADING :seen KEYS
@@ -133,6 +137,43 @@ told TICKS times, ended after MAX-TICKS when that is non-nil."
 follows (`romacs-agent-watch-unit')."
   (if watches (puthash id watches romacs-agent-watch--watches) (remhash id romacs-agent-watch--watches))
   (romacs-agent--summary-stale id))
+
+(defun romacs-agent-watch--drop-checking (id)
+  "Drop every pending unit registration check belonging to task ID."
+  (dolist (key (hash-table-keys romacs-agent-watch--checking))
+    (when (equal (car key) id) (remhash key romacs-agent-watch--checking))))
+
+(defun romacs-agent-watch--reassessment-p (watch &optional unit)
+  "Whether WATCH is a Forge one-shot for UNIT, or any unit if omitted."
+  (and (equal (plist-get watch :max-ticks) 1)
+       (equal (plist-get watch :every) 1800)
+       (string-prefix-p "reassess-forge-watch-" (plist-get watch :interval))
+       (string-suffix-p ".service" (plist-get watch :interval))
+       (or (null unit) (equal (plist-get watch :interval) (concat "reassess-" unit)))))
+
+(defun romacs-agent-watch--dedup-units (watches)
+  "Keep only the latest watch per unit in WATCHES, preserving order."
+  (let ((seen (make-hash-table :test #'equal)) (kept nil))
+    (dolist (watch (reverse watches) kept)
+      (let ((unit (plist-get watch :unit)))
+        (unless (and unit (gethash unit seen))
+          (when unit (puthash unit t seen))
+          (push watch kept))))))
+
+(defun romacs-agent-watch--unit-replacement (watch known status)
+  "Return the fresh unit watch for WATCH and STATUS replacing KNOWN, or nil
+when KNOWN already holds that exact running invocation and metadata."
+  (let* ((invocation (plist-get status :invocation))
+         (collect (plist-get status :collect))
+         (same (and invocation
+                    (cl-find invocation known :test #'equal
+                             :key (lambda (w) (plist-get w :invocation)))))
+         (output (or (plist-get watch :output) (and same (plist-get same :output)))))
+    (unless (and same (= (length known) 1)
+                 (equal output (plist-get same :output))
+                 (equal collect (plist-get same :collect)))
+      (list :unit (plist-get watch :unit) :output output
+            :invocation invocation :collect collect))))
 
 (provide 'romacs-agent-watch-state)
 ;;; romacs-agent-watch-state.el ends here
