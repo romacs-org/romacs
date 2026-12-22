@@ -147,7 +147,9 @@ def start(args, base, name):
 def visit(engine, path):
     engine.keys(C('x'), C('f'))
     ready(engine, '(minibufferp)', 'find-file prompt')
-    engine.keys(C('a'), C('k'), T(str(path)), K('Return'))
+    # After the default directory: `//' starts over from the root. C-a and
+    # C-k act on the row shown, and a long directory wraps.
+    engine.keys(T(str(path)), K('Return'))
     ready(engine, f'(equal (buffer-file-name) {lisp_string(str(path))})', f'{path.name} visited')
 
 
