@@ -65,6 +65,9 @@ your branch, as does `romacs_dev_guide` given a worktree.
   return values or transitions. Keep effects and `&mut Vm` at the edges.
   Use an enum for coupled flags. Put pure helpers inside an existing crate.
   A new crate needs a real dependency or ownership boundary.
+- Linux and macOS share one policy. Put `cfg` on the smallest native
+  operation that differs, never on a copy of the policy or its test. Select a
+  test of such code for both systems in `.github/workflows/pr.yml`.
 - Prefer safe APIs in `Cargo.lock` such as rustix, memmap2, libloading and
   tree-sitter. Confine unavoidable unsafe code to one small safe wrapper per
   module. Immediately above each new site put `// SAFETY:` with the proof and

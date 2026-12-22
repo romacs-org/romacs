@@ -67,6 +67,38 @@ jobs:
       - run: cargo test --locked -p romacs-browser --lib
 
       - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
+      - name: Test file watches and ACLs from Lisp
+        run: |
+          target/debug/romacs-vm-gui -Q --batch -l ert \
+            -l test/romacs/lisp/file-notify-native-tests.el \
+            -l test/romacs/lisp/file-acl-native-tests.el -f ert-run-tests-batch-and-exit
+      # A worker's interrupted parse loads the C grammar Romacs ships.
+      - name: Build the pinned C grammar for the VM tests
+        run: |
+          manifest=$(cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu |
+            jq -er '.packages[] | select(.name == "tree-sitter-c") | .manifest_path')
+          src="$(dirname "$manifest")/src"
+          cc -shared -fPIC -I "$src" "$src/parser.c" -o target/debug/deps/libtree-sitter-c.so
+      # The macOS job runs these files too. Here they reach Linux's own code:
+      # inotify, forked zygotes, image files and sealed memfds, X11 selections.
+      - name: Test file watches, process attributes, the clipboard, isolates and live images
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/shared-tests.log"
+          # One filter a run, so that none can match nothing unseen. The first
+          # failure ends the group, and its status the step.
+          {
+            for tests in file_watch:: isolate:: proc_table:: system_process:: world::save::; do
+              cargo test --locked -p romacs-vm --lib -- "$tests" || exit
+            done
+            cargo test --locked -p romacs-vm --test clipboard --test inotify --test process_attributes_linux &&
+            cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
+              --test live_image -- --test-threads=1 &&
+            # The live tests take the clipboard of a private display.
+            xvfb-run -a bash -c 'ROMACS_CLIPBOARD_LIVE_TEST=1 ROMACS_TEST_X11_DISPLAY=$DISPLAY \
+              cargo test --locked -p romacs-display-runtime --lib -- clipboard:: --test-threads=1 --nocapture'
+          } 2>&1 | tee "$log" || exit
+          if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
 
   macos:
     env:
@@ -104,6 +136,7 @@ jobs:
       # Two tests that assume a thread is scheduled within a few milliseconds
       # are skipped too: a runner's few cores miss that window.
       - name: Test the VM's library and its host-layer integration tests
+        shell: bash
         run: |
           cargo test --locked -p romacs-vm --lib -- \
             --skip forwarded::forwarded_tests::c_specials_cite_their_defvar_and_are_localizable \
@@ -111,16 +144,27 @@ jobs:
             --skip map_keymap_tests::map_keymap_real_autoload_top_and_embedded \
             --skip prim::prims::invisible::tests::invisible_gnu_oracle \
             --skip prim::prims::key_description::tests::key_description_gnu_oracle
-          cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact
-          cargo test --locked -p romacs-vm --test buffer_order -- --skip pinned_gnu
-          cargo test --locked -p romacs-vm --test inotify -- a_watch_is_refused_without_inotify --exact
-          cargo test --locked -p romacs-vm --test all -- directory_files_and_attributes:: \
-            environment::the_keepers_socket_lies_in_the_sessions_runtime_directory \
-            external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: \
-            process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace:: \
-            --skip line_events::a_quit_stops_between_runs_after_batching_starts
-          cargo test --locked -p romacs-vm --test o7m_frozen_code
-          cargo test --locked -p romacs-vm --test isolates --test live_image -- --test-threads=1
+          log="$RUNNER_TEMP/vm-tests.log"
+          selected=(clipboard:: directory_files_and_attributes::
+                    environment::the_keepers_socket_lies_in_the_sessions_runtime_directory
+                    external_surfaces:: fileio:: filesave:: gc_payload:: line_events::
+                    process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace::)
+          # The first failure ends the group, and its status the step.
+          {
+            cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact &&
+            cargo test --locked -p romacs-vm --test buffer_order -- --skip pinned_gnu &&
+            cargo test --locked -p romacs-vm --test inotify &&
+            cargo test --locked -p romacs-vm --test all -- "${selected[@]}" \
+              --skip line_events::a_quit_stops_between_runs_after_batching_starts &&
+            cargo test --locked -p romacs-vm --test o7m_frozen_code &&
+            cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
+              --test live_image -- --test-threads=1
+          } 2>&1 | tee "$log" || exit
+          # A run of no tests passes, as does a filter that names none.
+          if grep '^test result: ok\. 0 passed' "$log"; then exit 1; fi
+          for name in "${selected[@]}"; do
+            grep -q "^test $name.* ok$" "$log" || { echo "no test ran for $name"; exit 1; }
+          done
 
   macos-gui:
     name: macOS GUI and helpers
@@ -176,14 +220,19 @@ jobs:
         run: |
           python3 crates/romacs-vm-gui/tests/fixtures/macos-journey.py \
             "$RUNNER_TEMP/Mac smoke/root/romacs-aarch64-macos/bin/romacs-vm-gui" --cef "$ROMACS_TEST_CEF"
-      - name: Verify shared-memory surface pixels and acknowledgements on Metal
+      - name: Verify the pasteboard, and shared-memory surface pixels and acknowledgements on Metal
         shell: bash
+        env:
+          # The runner's pasteboard is nobody's: check the real one.
+          ROMACS_CLIPBOARD_LIVE_TEST: "1"
         run: |
-          log="$RUNNER_TEMP/surface-tests.log"
-          cargo test --locked -p romacs-display-runtime --lib -- external_frames::shm_tests:: \
-            --test-threads=1 --nocapture 2>&1 | tee "$log"
-          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
-          if grep -F 'skipped:' "$log"; then exit 1; fi
+          log="$RUNNER_TEMP/display-tests.log"
+          for tests in clipboard:: external_frames::shm_tests::; do
+            cargo test --locked -p romacs-display-runtime --lib -- "$tests" \
+              --test-threads=1 --nocapture 2>&1 | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+            if grep -F 'skipped:' "$log"; then exit 1; fi
+          done
       # The GUI layer stays compiled on macOS. Its tests run where they
       # exercise macOS's own code: the NS modifier policy and how a Mac
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,
