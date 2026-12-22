@@ -50,8 +50,16 @@ def _read_exact(stream, n):
     return b"".join(chunks)
 
 
+def _error(code, message, number=None):
+    return {"Error": {"code": code, "errno": number, "message": message}}
+
+
 def _send_frame(out, obj):
     raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    if len(raw) > MAX_FRAME and "Response" in obj:
+        message = f"{len(raw)} bytes exceed the remote link's limit of {MAX_FRAME} per message"
+        obj = {"Response": {"id": obj["Response"]["id"], "res": _error("Io", message)}}
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
     flags = 0
     if len(raw) >= COMPRESS_THRESH:
         comp = zlib.compress(raw, 1)
@@ -87,7 +95,7 @@ def _err_from_os(exc):
         errno.EINVAL: "InvalidInput",
     }
     en = getattr(exc, "errno", None)
-    return {"Error": {"code": code_map.get(en, "Io"), "errno": en, "message": str(exc)}}
+    return _error(code_map.get(en, "Io"), str(exc), en)
 
 
 def _file_kind(mode):
@@ -189,7 +197,8 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
         st = os.fstat(f.fileno())
         if offset:
             f.seek(offset)
-        data = f.read() if max_bytes is None else f.read(max_bytes)
+        # A longer reply could not be sent; one this long already cannot.
+        data = f.read(MAX_FRAME if max_bytes is None else min(max_bytes, MAX_FRAME))
     digest = hashlib.sha256(data).digest()
     want = base64.b64decode(if_hash) if if_hash is not None else None
     unchanged = want is not None and want == digest
@@ -281,12 +290,12 @@ def _handle_exec(p, cancel_ev):
     if cancel_ev.is_set():
         proc.kill()
         proc.wait()
-        return {"Error": {"code": "Cancelled", "errno": None, "message": "Remote command cancelled"}}
+        return _error("Cancelled", "Remote command cancelled")
     proc.wait()
     for t in threads:
         t.join()
     if cancel_ev.is_set():
-        return {"Error": {"code": "Cancelled", "errno": None, "message": "Remote command cancelled"}}
+        return _error("Cancelled", "Remote command cancelled")
     rc = proc.returncode
     return {
         "Exec": {
@@ -435,7 +444,7 @@ def _dispatch(out, op, cancel_ev):
         if op == "SystemProcesses":
             return {"SysProcs": []}
         if not isinstance(op, dict) or len(op) != 1:
-            return {"Error": {"code": "InvalidInput", "errno": None, "message": "bad request"}}
+            return _error("InvalidInput", "bad request")
         kind, p = next(iter(op.items()))
         if kind == "Hello":
             u = os.getuid()
@@ -492,12 +501,12 @@ def _dispatch(out, op, cancel_ev):
             return "Ok"
         if kind == "Rename":
             if not p["replace"] and os.path.exists(p["to"]):
-                return {"Error": {"code": "AlreadyExists", "errno": errno.EEXIST, "message": "File already exists"}}
+                return _error("AlreadyExists", "File already exists", errno.EEXIST)
             os.replace(p["from"], p["to"])
             return "Ok"
         if kind == "Copy":
             if not p["replace"] and os.path.exists(p["to"]):
-                return {"Error": {"code": "AlreadyExists", "errno": errno.EEXIST, "message": "File already exists"}}
+                return _error("AlreadyExists", "File already exists", errno.EEXIST)
             if p["preserve_time"]:
                 shutil.copy2(p["from"], p["to"])
             else:
@@ -536,7 +545,7 @@ def _dispatch(out, op, cancel_ev):
             with _procs_lock:
                 entry = _procs.get(p["proc_id"])
             if not entry:
-                return {"Error": {"code": "NotFound", "errno": None, "message": "Unknown remote process"}}
+                return _error("NotFound", "Unknown remote process")
             data = base64.b64decode(p["data"])
             if entry["master"] is not None:
                 if data: os.write(entry["master"], data)
@@ -564,18 +573,18 @@ def _dispatch(out, op, cancel_ev):
                     pass
             return "Ok"
         if kind == "WatchAdd":
-            return {"Error": {"code": "Unsupported", "errno": None, "message": "inotify requires native romacs-remote"}}
+            return _error("Unsupported", "inotify requires native romacs-remote")
         if kind == "WatchRemove":
             return "Ok"
         if kind == "ProjectFiles":
             return _handle_project_files(p["root"], p["ignores"], p["max_entries"])
         if kind == "Grep":
             return _handle_grep(p["root"], p["pattern"], p["case_insensitive"], p["max_matches"])
-        return {"Error": {"code": "Unsupported", "errno": None, "message": f"Unknown op {kind}"}}
+        return _error("Unsupported", f"Unknown op {kind}")
     except OSError as e:
         return _err_from_os(e)
     except Exception as e:
-        return {"Error": {"code": "Io", "errno": None, "message": str(e)}}
+        return _error("Io", str(e))
 
 
 def main():

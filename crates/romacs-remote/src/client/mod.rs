@@ -2,6 +2,7 @@
 //! remote process pipe bridge, and file-watch event queue.
 pub mod cache;
 pub mod conn;
+pub mod link;
 pub mod ops;
 mod procs;
 pub mod pty_bridge;

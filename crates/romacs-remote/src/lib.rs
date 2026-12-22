@@ -14,5 +14,10 @@ pub mod client;
 pub mod server;
 mod sys;
 
+/// MUTEX, locked, though a thread panicked while it held it.
+pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Zero-dependency Python 3 fallback agent speaking `RMTR` (`Codec::Json`).
 pub const FALLBACK_PYTHON_AGENT: &str = include_str!("fallback_agent.py");

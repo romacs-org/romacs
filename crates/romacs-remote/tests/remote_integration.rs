@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use romacs_remote::FALLBACK_PYTHON_AGENT;
 use romacs_remote::client::RemoteManager;
 use romacs_remote::client::conn::RemoteConn;
+use romacs_remote::client::link::Link;
 use romacs_remote_proto::msg::{Request, Response};
 use romacs_remote_proto::path::parse_remote_path;
 
@@ -142,9 +143,9 @@ fn python3_fallback_agent_speaks_identical_protocol() {
         "py3".into(),
         stdout,
         stdin,
+        Link::child(child),
         Duration::from_secs(5),
         Arc::new(|_| {}),
-        None,
     )
     .expect("handshake with python3 agent");
     assert_eq!(conn.hello.backend, "python3-fallback");
@@ -206,6 +207,4 @@ fn python3_fallback_agent_speaks_identical_protocol() {
     }
 
     conn.close();
-    let _ = child.kill();
-    let _ = child.wait();
 }

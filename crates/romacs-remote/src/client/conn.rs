@@ -2,20 +2,61 @@
 //! push-event routing, and cache invalidation over one transport stream.
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use romacs_remote_proto::frame::{
-    Codec, read_frame, read_handshake, write_frame_with_hint, write_handshake,
+    Codec, FrameError, read_frame, read_handshake, write_frame_with_hint, write_handshake,
 };
 use romacs_remote_proto::msg::{ErrorCode, Event, Frame, HelloOk, Request, Response, RpcError};
 
 use super::cache::RemoteCache;
+use super::link::Link;
+use crate::lock;
 
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// The calls awaiting a reply, or `None` once the connection is closed: a
+/// call either finds it open and is failed by the close, or finds it closed.
+struct Calls(Mutex<Option<HashMap<u64, Sender<Response>>>>);
+
+impl Calls {
+    fn new() -> Self {
+        Self(Mutex::new(Some(HashMap::new())))
+    }
+
+    fn is_open(&self) -> bool {
+        lock(&self.0).is_some()
+    }
+
+    fn await_reply(&self, id: u64) -> Option<Receiver<Response>> {
+        let (tx, rx) = bounded(1);
+        lock(&self.0).as_mut()?.insert(id, tx);
+        Some(rx)
+    }
+
+    /// Hand RES to the caller waiting on ID, if one still is.
+    fn finish(&self, id: u64, res: Response) {
+        let waiter = lock(&self.0).as_mut().and_then(|calls| calls.remove(&id));
+        if let Some(tx) = waiter {
+            let _ = tx.send(res);
+        }
+    }
+
+    fn forget(&self, id: u64) {
+        if let Some(calls) = lock(&self.0).as_mut() {
+            calls.remove(&id);
+        }
+    }
+
+    /// Fail every waiting call, and each later one.
+    fn close(&self) {
+        *lock(&self.0) = None;
+    }
+}
 
 pub struct RemoteConn {
     pub key: String,
@@ -24,23 +65,24 @@ pub struct RemoteConn {
     pub codec: Codec,
     next_id: AtomicU64,
     tx: Sender<Frame>,
-    pending: Arc<Mutex<HashMap<u64, Sender<Response>>>>,
-    alive: Arc<AtomicBool>,
+    calls: Arc<Calls>,
+    link: Arc<Link>,
     pub cache: Arc<Mutex<RemoteCache>>,
     pub last_rtt_us: AtomicU64,
     pub rpcs_sent: AtomicU64,
-    child_guard: Mutex<Option<Box<dyn Send>>>,
 }
 
 impl RemoteConn {
+    /// Greet the agent READER and WRITER reach over LINK, and serve calls
+    /// to it until LINK ends. Failing closes LINK.
     pub fn from_streams<R, W>(
         key: String,
         transport_kind: String,
         reader: R,
         writer: W,
+        link: Link,
         cache_ttl: Duration,
         event_sink: EventSink,
-        guard: Option<Box<dyn Send>>,
     ) -> Result<Arc<Self>, RpcError>
     where
         R: Read + Send + 'static,
@@ -48,42 +90,81 @@ impl RemoteConn {
     {
         let mut reader = BufReader::with_capacity(64 * 1024, reader);
         let mut writer = BufWriter::with_capacity(64 * 1024, writer);
-        let (_ver, codec) = read_handshake(&mut reader)
-            .map_err(|e| RpcError::new(ErrorCode::Io, format!("handshake read failed: {e}")))?;
-        let t0 = Instant::now();
-        write_handshake(&mut writer, codec)
-            .map_err(|e| RpcError::new(ErrorCode::Io, format!("handshake write failed: {e}")))?;
-
-        // Read unsolicited server Hello (id 0) with zero extra RTT.
-        let hello = read_initial_hello(&mut reader, codec)?;
-        let rtt_us = t0.elapsed().as_micros() as u64;
+        let (codec, hello, rtt_us) = greet(&mut reader, &mut writer).inspect_err(|_| link.close())?;
 
         let (tx, rx) = unbounded::<Frame>();
-        let pending: Arc<Mutex<HashMap<u64, Sender<Response>>>> = Arc::new(Mutex::new(HashMap::new()));
-        let alive = Arc::new(AtomicBool::new(true));
-        let cache = Arc::new(Mutex::new(RemoteCache::new(cache_ttl)));
-        let compress = Arc::new(AtomicBool::new(rtt_us >= 5_000));
-        spawn_writer_thread(writer, rx, codec, Arc::clone(&alive), compress);
-        spawn_reader_thread(reader, codec, Arc::clone(&pending), Arc::clone(&cache), Arc::clone(&alive), event_sink);
-
-        Ok(Arc::new(Self {
+        let conn = Arc::new(Self {
             key,
             transport_kind,
             hello,
             codec,
             next_id: AtomicU64::new(1),
             tx,
-            pending,
-            alive,
-            cache,
+            calls: Arc::new(Calls::new()),
+            link: Arc::new(link),
+            cache: Arc::new(Mutex::new(RemoteCache::new(cache_ttl))),
             last_rtt_us: AtomicU64::new(rtt_us),
             rpcs_sent: AtomicU64::new(0),
-            child_guard: Mutex::new(guard),
-        }))
+        });
+        conn.spawn_writer(writer, rx, rtt_us >= 5_000)?;
+        conn.spawn_reader(reader, event_sink)?;
+        Ok(conn)
+    }
+
+    /// Write queued frames until the last sender goes or the link fails. One
+    /// that cannot be framed fails its own call: nothing of it was written.
+    fn spawn_writer<W>(&self, mut writer: BufWriter<W>, rx: Receiver<Frame>, compress: bool) -> Result<(), RpcError>
+    where
+        W: Write + Send + 'static,
+    {
+        let (codec, calls, link) = (self.codec, Arc::clone(&self.calls), Arc::clone(&self.link));
+        spawn("romacs-rc-tx", move || {
+            while let Ok(frame) = rx.recv() {
+                match write_frame_with_hint(&mut writer, &frame, codec, compress, compress) {
+                    Ok(()) => {}
+                    Err(FrameError::Io(_)) => break,
+                    Err(unsent) => {
+                        if let Frame::Request { id, .. } = frame {
+                            calls.finish(id, Response::Error(RpcError::new(ErrorCode::Io, unsent.to_string())));
+                        }
+                    }
+                }
+                if rx.is_empty() && writer.flush().is_err() {
+                    break;
+                }
+            }
+            link.close();
+        })
+    }
+
+    /// Route what the agent sends until the link ends, then close the connection.
+    fn spawn_reader<R>(&self, mut reader: BufReader<R>, event_sink: EventSink) -> Result<(), RpcError>
+    where
+        R: Read + Send + 'static,
+    {
+        let (codec, calls, link) = (self.codec, Arc::clone(&self.calls), Arc::clone(&self.link));
+        let cache = Arc::clone(&self.cache);
+        spawn("romacs-rc-rx", move || {
+            while let Ok(frame) = read_frame(&mut reader, codec) {
+                match frame {
+                    Frame::Response { id, res } => calls.finish(id, res),
+                    Frame::Event(Event::CacheInvalidate { paths }) => {
+                        let mut c = lock(&cache);
+                        for p in &paths {
+                            c.invalidate_path(p);
+                        }
+                    }
+                    Frame::Event(ev) => (event_sink)(ev),
+                    Frame::Request { .. } | Frame::Cancel { .. } => {}
+                }
+            }
+            calls.close();
+            link.close();
+        })
     }
 
     pub fn is_alive(&self) -> bool {
-        self.alive.load(Ordering::Relaxed)
+        self.calls.is_open()
     }
 
     /// Issue a synchronous RPC with timeout (default 30s).
@@ -97,26 +178,16 @@ impl RemoteConn {
     where
         F: FnMut() -> bool,
     {
-        if !self.is_alive() {
-            return Err(RpcError::new(ErrorCode::Io, "remote connection closed"));
-        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (resp_tx, resp_rx) = bounded::<Response>(1);
-        self.pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, resp_tx);
+        let resp_rx = self.calls.await_reply(id).ok_or_else(closed)?;
         self.rpcs_sent.fetch_add(1, Ordering::Relaxed);
-        if self.tx.send(Frame::Request { id, op }).is_err() {
-            self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
-            return Err(RpcError::new(ErrorCode::Io, "remote writer closed"));
-        }
+        self.tx.send(Frame::Request { id, op }).map_err(|_| closed())?;
         let start = Instant::now();
         let step = Duration::from_millis(15);
         loop {
             match resp_rx.recv_timeout(step) {
                 Ok(resp) => {
-                    self.last_rtt_us.store(start.elapsed().as_micros() as u64, Ordering::Relaxed);
+                    self.last_rtt_us.store(micros(start), Ordering::Relaxed);
                     return match resp {
                         Response::Error(err) => Err(err),
                         ok => Ok(ok),
@@ -125,12 +196,12 @@ impl RemoteConn {
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     if poll_quit() {
                         let _ = self.tx.send(Frame::Cancel { id });
-                        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+                        self.calls.forget(id);
                         return Err(RpcError::new(ErrorCode::Cancelled, "quit"));
                     }
                     if start.elapsed() >= timeout {
                         let _ = self.tx.send(Frame::Cancel { id });
-                        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+                        self.calls.forget(id);
                         return Err(RpcError::new(ErrorCode::Io, "remote RPC timed out"));
                     }
                 }
@@ -147,31 +218,61 @@ impl RemoteConn {
 
     pub fn fire_and_forget(&self, op: Request) -> Result<(), RpcError> {
         if !self.is_alive() {
-            return Err(RpcError::new(ErrorCode::Io, "remote connection closed"));
+            return Err(closed());
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.rpcs_sent.fetch_add(1, Ordering::Relaxed);
         self.tx
             .send(Frame::Request { id, op })
-            .map_err(|_| RpcError::new(ErrorCode::Io, "remote writer closed"))
+            .map_err(|_| closed())
     }
 
     pub fn ping_us(&self) -> Result<u64, RpcError> {
         let t0 = Instant::now();
         let _ = self.call_with_timeout(Request::Ping, Duration::from_secs(5))?;
-        let us = t0.elapsed().as_micros() as u64;
+        let us = micros(t0);
         self.last_rtt_us.store(us, Ordering::Relaxed);
         Ok(us)
     }
 
+    /// Fail the waiting calls and end the transport; the reader does the rest.
     pub fn close(&self) {
-        self.alive.store(false, Ordering::Relaxed);
-        let mut guard = self.child_guard.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = None;
+        self.calls.close();
+        self.link.close();
     }
 }
 
-fn read_initial_hello<R: Read>(reader: &mut BufReader<R>, codec: Codec) -> Result<HelloOk, RpcError> {
+impl Drop for RemoteConn {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn closed() -> RpcError {
+    RpcError::new(ErrorCode::Io, "remote connection closed")
+}
+
+fn micros(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+pub(super) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), RpcError> {
+    thread::Builder::new().name(name.to_owned()).spawn(body).map(drop).map_err(|e| RpcError::from_io(&e))
+}
+
+/// Agree with the agent on a codec, and time its answer.
+fn greet(reader: &mut impl Read, writer: &mut impl Write) -> Result<(Codec, HelloOk, u64), RpcError> {
+    let (_ver, codec) =
+        read_handshake(reader).map_err(|e| RpcError::new(ErrorCode::Io, format!("handshake read failed: {e}")))?;
+    let t0 = Instant::now();
+    write_handshake(writer, codec)
+        .map_err(|e| RpcError::new(ErrorCode::Io, format!("handshake write failed: {e}")))?;
+    // The agent sends its Hello (id 0) unasked, which saves a round trip.
+    let hello = read_initial_hello(reader, codec)?;
+    Ok((codec, hello, micros(t0)))
+}
+
+fn read_initial_hello(reader: &mut impl Read, codec: Codec) -> Result<HelloOk, RpcError> {
     match read_frame(reader, codec)
         .map_err(|e| RpcError::new(ErrorCode::Io, format!("initial hello read failed: {e}")))?
     {
@@ -179,60 +280,4 @@ fn read_initial_hello<R: Read>(reader: &mut BufReader<R>, codec: Codec) -> Resul
         Frame::Response { res: Response::Error(e), .. } => Err(e),
         other => Err(RpcError::new(ErrorCode::Io, format!("expected initial Hello, got {other:?}"))),
     }
-}
-
-fn spawn_writer_thread<W: Write + Send + 'static>(
-    mut writer: BufWriter<W>,
-    rx: Receiver<Frame>,
-    codec: Codec,
-    alive: Arc<AtomicBool>,
-    compress: Arc<AtomicBool>,
-) {
-    let _ = thread::Builder::new().name("romacs-rc-tx".into()).spawn(move || {
-        let use_compress = compress.load(Ordering::Relaxed);
-        while let Ok(frame) = rx.recv() {
-            if write_frame_with_hint(&mut writer, &frame, codec, use_compress, use_compress).is_err() {
-                break;
-            }
-            if rx.is_empty() && writer.flush().is_err() {
-                break;
-            }
-        }
-        alive.store(false, Ordering::Relaxed);
-    });
-}
-
-fn spawn_reader_thread<R: Read + Send + 'static>(
-    mut reader: BufReader<R>,
-    codec: Codec,
-    pending: Arc<Mutex<HashMap<u64, Sender<Response>>>>,
-    cache: Arc<Mutex<RemoteCache>>,
-    alive: Arc<AtomicBool>,
-    event_sink: EventSink,
-) {
-    let _ = thread::Builder::new().name("romacs-rc-rx".into()).spawn(move || {
-        while let Ok(frame) = read_frame(&mut reader, codec) {
-            match frame {
-                Frame::Response { id, res } => {
-                    let waiter = pending
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .remove(&id);
-                    if let Some(tx) = waiter {
-                        let _ = tx.send(res);
-                    }
-                }
-                Frame::Event(Event::CacheInvalidate { paths }) => {
-                    let mut c = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    for p in &paths {
-                        c.invalidate_path(p);
-                    }
-                }
-                Frame::Event(ev) => (event_sink)(ev),
-                Frame::Request { .. } | Frame::Cancel { .. } => {}
-            }
-        }
-        alive.store(false, Ordering::Relaxed);
-        pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-    });
 }

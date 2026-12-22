@@ -51,7 +51,7 @@ pub enum FrameError {
     UnsupportedVersion(u16),
     #[error("unknown wire codec {0}")]
     UnknownCodec(u8),
-    #[error("frame length {0} exceeds maximum {MAX_FRAME_LEN}")]
+    #[error("{0} bytes exceed the remote link's limit of {MAX_FRAME_LEN} per message")]
     FrameTooLarge(usize),
     #[error("unknown frame flags 0x{0:02x}")]
     UnknownFlags(u8),

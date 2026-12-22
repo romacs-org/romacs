@@ -4,10 +4,11 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
 use romacs_remote_proto::msg::{ErrorCode, RpcError};
@@ -15,7 +16,8 @@ use romacs_remote_proto::path::{Hop, Method, RemotePath};
 
 use crate::FALLBACK_PYTHON_AGENT;
 
-use super::conn::{EventSink, RemoteConn};
+use super::conn::{self, EventSink, RemoteConn};
+use super::link::Link;
 use super::tailscale::{
     CachedEndpoint, EndpointState, load_endpoint_state, mark_endpoint_unreachable,
     resolve_tailscale_ip, save_cached_endpoint,
@@ -56,17 +58,6 @@ fn bootstrap_script(serve: Serve) -> String {
          echo 'romacs-remote: neither romacs-remote nor python3 found on remote host' >&2; exit 127",
         serve.subcommand()
     )
-}
-
-struct ChildGuard(Option<Child>);
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
 }
 
 /// Reader that replays `prefix` bytes before delegating to `inner`.
@@ -128,30 +119,35 @@ fn connect_local_daemon(
     let socket = crate::server::daemon::default_socket_path();
     let stream = crate::server::daemon::connect_or_start(&socket)
         .map_err(|e| RpcError::new(ErrorCode::Io, e))?;
-    let writer = stream.try_clone().map_err(|e| RpcError::from_io(&e))?;
-    RemoteConn::from_streams(key, "local-daemon".to_owned(), stream, writer, cache_ttl, event_sink, None)
+    connect_socket(key, "local-daemon", stream.into(), cache_ttl, event_sink)
 }
 
-/// In-process loopback transport over real OS pipes for offline unit/ERT tests.
+/// In-process loopback transport over a socket pair for offline unit/ERT tests.
 fn connect_mock(
     key: String,
     cache_ttl: Duration,
     event_sink: EventSink,
 ) -> Result<Arc<RemoteConn>, RpcError> {
-    let (c2s_r, c2s_w) = crate::sys::pipe(false).map_err(|e| RpcError::from_io(&e))?;
-    let (s2c_r, s2c_w) = crate::sys::pipe(false).map_err(|e| RpcError::from_io(&e))?;
-    let _ = thread::Builder::new().name("romacs-remote-mock".into()).spawn(move || {
-        let _ = crate::server::serve_stream(File::from(c2s_r), File::from(s2c_w), 1);
-    });
-    RemoteConn::from_streams(
-        key,
-        "mock-native".to_owned(),
-        File::from(s2c_r),
-        File::from(c2s_w),
-        cache_ttl,
-        event_sink,
-        None,
-    )
+    let (ours, theirs) = UnixStream::pair().map_err(|e| RpcError::from_io(&e))?;
+    let reader = theirs.try_clone().map_err(|e| RpcError::from_io(&e))?;
+    conn::spawn("romacs-remote-mock", move || {
+        let _ = crate::server::serve_stream(reader, theirs, 1);
+    })?;
+    connect_socket(key, "mock-native", ours.into(), cache_ttl, event_sink)
+}
+
+/// Greet the agent at the other end of SOCKET.
+fn connect_socket(
+    key: String,
+    transport_kind: &str,
+    socket: OwnedFd,
+    cache_ttl: Duration,
+    event_sink: EventSink,
+) -> Result<Arc<RemoteConn>, RpcError> {
+    let link = Link::socket(&socket).map_err(|e| RpcError::from_io(&e))?;
+    let reader = File::from(socket.try_clone().map_err(|e| RpcError::from_io(&e))?);
+    let writer = File::from(socket);
+    RemoteConn::from_streams(key, transport_kind.to_owned(), reader, writer, link, cache_ttl, event_sink)
 }
 
 fn connect_container(
@@ -254,16 +250,7 @@ fn connect_tailscale_endpoint(
     let _ = stream.set_nodelay(true);
     stream.write_all(&token).map_err(|e| RpcError::from_io(&e))?;
     stream.flush().map_err(|e| RpcError::from_io(&e))?;
-    let writer = stream.try_clone().map_err(|e| RpcError::from_io(&e))?;
-    RemoteConn::from_streams(
-        key.to_owned(),
-        "tailscale-direct".to_owned(),
-        stream,
-        writer,
-        cache_ttl,
-        event_sink,
-        None,
-    )
+    connect_socket(key.to_owned(), "tailscale-direct", stream.into(), cache_ttl, event_sink)
 }
 
 fn bootstrap_tailscale_daemon(target: &Hop, ts_ip: &str) -> Result<CachedEndpoint, RpcError> {
@@ -319,11 +306,12 @@ fn connect_stdio_child(
     match sniff_bootstrap(&mut stdout) {
         Ok(BootstrapProbe::Native(prefix)) => {
             let reader = PrefixedReader { prefix, pos: 0, inner: stdout };
-            RemoteConn::from_streams(key, transport_kind, reader, stdin, cache_ttl, event_sink, Some(Box::new(ChildGuard(Some(child)))))
+            RemoteConn::from_streams(key, transport_kind, reader, stdin, Link::child(child), cache_ttl, event_sink)
         }
         Ok(BootstrapProbe::Python3) => {
-            send_python_bootstrap(&mut stdin)?;
-            RemoteConn::from_streams(key, format!("{transport_kind}+py3"), stdout, stdin, cache_ttl, event_sink, Some(Box::new(ChildGuard(Some(child)))))
+            let link = Link::child(child);
+            send_python_bootstrap(&mut stdin).inspect_err(|_| link.close())?;
+            RemoteConn::from_streams(key, format!("{transport_kind}+py3"), stdout, stdin, link, cache_ttl, event_sink)
         }
         Err(err) => Err(bootstrap_failure(child, stderr, &err)),
     }

@@ -19,7 +19,7 @@ use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use romacs_remote_proto::frame::{
-    Codec, PROTOCOL_VERSION, read_frame_with_hint, read_handshake, write_frame_opts,
+    Codec, FrameError, PROTOCOL_VERSION, read_frame_with_hint, read_handshake, write_frame_opts,
     write_handshake,
 };
 use romacs_remote_proto::msg::{
@@ -31,6 +31,7 @@ use self::fs::IdNames;
 use self::proc::ProcManager;
 use self::pty::{OpenSpec, PtyRegistry, is_persistent_id};
 use self::watch::Watcher;
+use crate::lock;
 
 struct SessionCtx {
     ids: IdNames,
@@ -42,6 +43,14 @@ struct SessionCtx {
     tx: Sender<Frame>,
     in_flight: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     daemon_epoch: u64,
+}
+
+impl SessionCtx {
+    /// Send the client RES for call ID, which is then over.
+    fn answer(&self, id: u64, res: Response) {
+        lock(&self.in_flight).remove(&id);
+        let _ = self.tx.send(Frame::Response { id, res });
+    }
 }
 
 /// Serve one remote client over `reader` and `writer` until EOF or error.
@@ -115,13 +124,13 @@ fn spawn_writer<W: Write + Send + 'static>(
     thread::Builder::new()
         .name("romacs-remote-tx".into())
         .spawn(move || {
-            while let Ok(frame) = rx.recv() {
+            while let Ok(mut frame) = rx.recv() {
                 let large_file = matches!(
                     &frame,
                     Frame::Response { res: Response::FileData { data, .. }, .. } if data.len() >= 32_768
                 );
                 let compress = want_compress.load(Ordering::Relaxed) || large_file;
-                if write_frame_opts(&mut writer, &frame, codec, compress).is_err() {
+                if write_or_refuse(&mut writer, &mut frame, codec, compress).is_err() {
                     break;
                 }
                 if rx.is_empty() && writer.flush().is_err() {
@@ -132,13 +141,23 @@ fn spawn_writer<W: Write + Send + 'static>(
         .unwrap_or_else(|_| thread::spawn(|| {}))
 }
 
+/// Write FRAME. A reply that cannot be framed becomes the error it met, as
+/// nothing of it was written and its caller waits; an event is dropped.
+/// Only a failed link is an error.
+fn write_or_refuse(writer: &mut impl Write, frame: &mut Frame, codec: Codec, compress: bool) -> Result<(), FrameError> {
+    match write_frame_opts(writer, frame, codec, compress) {
+        Err(FrameError::Io(error)) => Err(error.into()),
+        Err(unsent) => {
+            let Frame::Response { res, .. } = frame else { return Ok(()) };
+            *res = Response::Error(RpcError::new(ErrorCode::Io, unsent.to_string()));
+            write_frame_opts(writer, frame, codec, compress)
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
 fn cancel_request(ctx: &SessionCtx, id: u64) {
-    if let Some(flag) = ctx
-        .in_flight
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&id)
-    {
+    if let Some(flag) = lock(&ctx.in_flight).get(&id) {
         flag.store(true, Ordering::Relaxed);
     }
 }
@@ -158,21 +177,18 @@ fn is_blocking_request(op: &Request) -> bool {
 fn dispatch_request(ctx: Arc<SessionCtx>, id: u64, op: Request) {
     let cancelled = Arc::new(AtomicBool::new(false));
     if is_blocking_request(&op) {
-        ctx.in_flight
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, Arc::clone(&cancelled));
-        let _ = thread::Builder::new().name(format!("romacs-rpc-{id}")).spawn(move || {
+        lock(&ctx.in_flight).insert(id, Arc::clone(&cancelled));
+        let session = Arc::clone(&ctx);
+        let started = thread::Builder::new().name(format!("romacs-rpc-{id}")).spawn(move || {
             let res = handle_request(&ctx, op, &cancelled);
-            ctx.in_flight
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&id);
-            let _ = ctx.tx.send(Frame::Response { id, res });
+            ctx.answer(id, res);
         });
+        if let Err(error) = started {
+            session.answer(id, Response::Error(RpcError::from_io(&error)));
+        }
     } else {
         let res = handle_request(&ctx, op, &cancelled);
-        let _ = ctx.tx.send(Frame::Response { id, res });
+        ctx.answer(id, res);
     }
 }
 

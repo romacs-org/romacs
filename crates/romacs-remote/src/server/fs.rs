@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::Path;
 
+use romacs_remote_proto::frame::MAX_FRAME_LEN;
 use romacs_remote_proto::msg::{
     DirEntry, ErrorCode, FileAttr, FileKind, FsInfo, GrepMatch, OpenProbeResult, Response,
     RpcError, SysProcInfo,
@@ -243,16 +244,16 @@ pub fn read_file(
     if offset > 0 {
         file.seek(SeekFrom::Start(offset)).map_err(|e| RpcError::from_io(&e))?;
     }
-    let remaining = total_size.saturating_sub(offset);
-    let hint = max_bytes.map_or(remaining, |limit| remaining.min(limit)).min(16 * 1024 * 1024);
+    // No more is read than a reply can carry, whatever the file holds.
+    let most = MAX_FRAME_LEN as u64;
+    let hint = total_size.saturating_sub(offset).min(max_bytes.unwrap_or(most)).min(most);
     let mut data = Vec::with_capacity(usize::try_from(hint).unwrap_or(0));
-    match max_bytes {
-        Some(limit) => {
-            file.take(limit).read_to_end(&mut data).map_err(|e| RpcError::from_io(&e))?;
-        }
-        None => {
-            file.read_to_end(&mut data).map_err(|e| RpcError::from_io(&e))?;
-        }
+    file.take(max_bytes.unwrap_or(u64::MAX).min(most + 1))
+        .read_to_end(&mut data)
+        .map_err(|e| RpcError::from_io(&e))?;
+    if data.len() > MAX_FRAME_LEN {
+        let error = format!("{} is too large to read whole over the remote link", path.display());
+        return Err(RpcError::new(ErrorCode::Io, error));
     }
     let sha256 = Sha256::digest(&data).to_vec();
     if if_hash_differs.is_some_and(|h| h == sha256.as_slice()) {
