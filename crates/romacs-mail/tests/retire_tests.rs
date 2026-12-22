@@ -151,11 +151,15 @@ fn an_upgrade_is_told_and_waited_for() {
     }
     let second = home.serve();
     within("no second one stays", || (!home.runs(second)).then_some(()));
-    let asked = home.command(&["count", "*"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("count");
+    let mut asked = home.command(&["count", "*"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("count");
+    // Only once it is told is it one that waits.
+    let mut told = String::new();
+    BufReader::new(asked.stderr.take().expect("stderr")).read_line(&mut told).expect("told");
+    assert!(told.contains("being upgraded"), "{told}");
     assert_eq!(unnamed(&held), 1);
     held.execute_batch("ROLLBACK").expect("let go");
     let output = asked.wait_with_output().expect("answer");
-    assert!(output.status.success() && String::from_utf8_lossy(&output.stderr).contains("being upgraded"), "{output:?}");
+    assert!(output.status.success(), "{output:?}");
     assert_eq!(unnamed(&held), 0);
     assert!(home.runs(daemon));
 }
