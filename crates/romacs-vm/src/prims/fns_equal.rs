@@ -91,7 +91,7 @@ pub(super) fn equal(cx: &Leaf<'_>, a: Value, b: Value) -> std::result::Result<bo
 // else a new one), anything else `(wrong-type-argument sequencep SEQ)'. The new
 // vector/string is a Leaf allocation, which never collects, and no Value is
 // held across a wait point, so nothing here can be moved under us.
-fn delete_equal(cx: &mut Leaf<'_>, elt: Value, seq: Value) -> Out {
+pub(super) fn delete_equal(cx: &mut Leaf<'_>, elt: Value, seq: Value) -> Out {
     if seq == Value::NIL {
         return Ok(seq);
     }
