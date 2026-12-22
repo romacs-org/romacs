@@ -134,9 +134,9 @@ at each.")
 (defun romacs-landing--workspace (width)
   (romacs-landing--section
    'worktree "Workspace" width
-   (list (romacs-landing--entry 'find-file "Open file" width)
-         (romacs-landing--entry 'project-switch-project "Open project" width)
-         (romacs-landing--entry 'romacs-agent-start "Start agent" width))))
+   (list (romacs-landing--entry 'romacs-agent-start "Start agent" width)
+         (romacs-landing--entry 'find-file "Open file" width)
+         (romacs-landing--entry 'project-switch-project "Open project" width))))
 
 (defun romacs-landing--editing (width)
   (romacs-landing--section
@@ -433,9 +433,9 @@ the logo's motion.  The display places it wherever the window scrolls."
       :description (lambda () (concat "Romacs · " (cadr (romacs-landing--style))))
       :exit-key "C-g" :persistent nil
       :group "Workspace"
+      romacs-agent-start "Start agent"
       find-file "Open file"
       project-switch-project "Open project"
-      romacs-agent-start "Start agent"
       :group "Editing style"
       romacs-landing-use-emacs "Enlightened (Emacs)"
       romacs-landing-use-vim (lambda () (if (< (window-body-width) 45)
