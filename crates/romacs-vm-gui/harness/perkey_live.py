@@ -95,7 +95,7 @@ on: the key phases then type in a buffer whose mode line shows them; a
 fourth phase, region, sets the mark (C-SPC, not counted) and moves N C-f
 with the region active.
 
-usage: perkey_live.py --binary PATH --output DIR [--regime loadup|workspace]
+usage: perkey_live.py --binary PATH --output DIR
                       [--lines 200] [--sessions 5] [--latency-sessions 1]
                       [--record PHASE] [--tools DIR:DIR] [--classic] [--state]
                       [--mode WxH] [--populate] [--line-numbers TYPE] [--sample FILE]
@@ -493,7 +493,7 @@ class Session:
         self.keyboard = subprocess.Popen(['wtype', '-s', '600000', '-k', 'Shift_L'], env=env,
                                          stdout=log, stderr=log)
         time.sleep(.3)
-        argv = [str(self.args.binary), '-Q'] + (['--loadup'] if self.args.regime == 'loadup' else []) \
+        argv = [str(self.args.binary), '-Q', '--loadup'] \
             + (['--trace-latency'] if self.latency else []) \
             + (['--eval', self.state_form()] if self.args.state else []) \
             + (['--eval', self.host_calls_form()] if getattr(self.args, 'host_calls', False) else []) + [str(self.file)]
@@ -501,8 +501,7 @@ class Session:
                                         stdout=self.stdout.open('w'), stderr=self.stderr.open('w'))
         self.wait(lambda: any(r.get('ready') for r in records(self.stdout)), self.args.timeout, 'ready')
         self.tid = self.evaluator()
-        if self.args.regime == 'loadup':
-            self.no_idle_auto_save()
+        self.no_idle_auto_save()
         self.quiesce()
         stderr_text = self.stderr.read_text(errors='replace')
         self.commands = bindings(stderr_text)
@@ -872,7 +871,6 @@ def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--regime', choices=('loadup', 'workspace'), default='loadup')
     parser.add_argument('--lines', type=int, default=200)
     parser.add_argument('--sample', type=Path, help='visit a copy of this file (its name picks the mode) instead of --lines of prose')
     parser.add_argument('--keys', type=int, default=40)
@@ -893,7 +891,7 @@ def arguments(argv=None):
     parser.add_argument('--split', type=int, default=1, choices=(1, 2, 3), help='windows in the frame, each with its own buffer')
     parser.add_argument('--state', action='store_true', help='record collections and the window around each phase')
     parser.add_argument('--mode', default='1600x1000', help="the output's size")
-    parser.add_argument('--setup', action='append', help='a form the M-: setup also evaluates (--regime loadup)')
+    parser.add_argument('--setup', action='append', help='a form the M-: setup also evaluates')
     parser.add_argument('--host-calls', action='store_true', help='count the calls out of the VM per command, by side')
     parser.add_argument('--stream', choices=('shown', 'real', 'fast'),
                         help='an agent chat below the typed buffer: shown idle, or streaming through the phases')
@@ -904,8 +902,6 @@ def arguments(argv=None):
     parser.add_argument('--inherit', action='store_true',
                         help='also count the threads the evaluator starts during a phase (default: the evaluator alone)')
     args = parser.parse_args(argv)
-    if (args.line_numbers or args.setup or args.stream) and args.regime != 'loadup':
-        parser.error('--line-numbers, --setup and --stream need --regime loadup, whose M-: setup evaluates them')
     if args.stream_loops is None:
         args.stream_loops = 10 if args.stream == 'fast' else 1
     return args
@@ -922,7 +918,7 @@ def main():
     rejected |= {f'latency-{i}': why for i, r in enumerate(timed) if (why := invalid(r))}
     good = [r for r in counted if not invalid(r)]
     report = {'binary': str(args.binary), 'binary_sha256': hashlib.sha256(args.binary.read_bytes()).hexdigest(),
-              'regime': args.regime, 'lines': args.lines, 'sample': str(args.sample) if args.sample else None, 'keys_per_phase': args.keys, 'gap_s': args.gap,
+              'lines': args.lines, 'sample': str(args.sample) if args.sample else None, 'keys_per_phase': args.keys, 'gap_s': args.gap,
               'counter': f"instructions:u, evaluator thread{' and the threads it starts' if args.inherit else ' alone'}, idle-subtracted",
               'latency': 'key ingress to its frame drawn (--trace-latency, joined), perf-free sessions',
               'instructions_per_key': per_key(good, args.keys) if good else None,
@@ -944,7 +940,7 @@ def main():
                                    for name, p in r['phases'].items() if p['coalesced']}),
               'valid_sessions': len(good), 'rejected': rejected, 'sessions': counted, 'latency_sessions': timed}
     (args.output / 'report.json').write_text(json.dumps(report, indent=1) + '\n')
-    print(json.dumps({k: report[k] for k in ('regime', 'lines', 'instructions_per_key', 'latency_ms', 'after_stream_instructions_per_s', 'major_mode', 'host_calls_per_command', 'host_calls_per_prompt_key',
+    print(json.dumps({k: report[k] for k in ('lines', 'instructions_per_key', 'latency_ms', 'after_stream_instructions_per_s', 'major_mode', 'host_calls_per_command', 'host_calls_per_prompt_key',
                                              'renderer', 'coalesced', 'valid_sessions', 'rejected')}, indent=1))
     refused = any(report['refused_phases'].values())
     return 0 if len(good) == args.sessions and not rejected and not refused else 1

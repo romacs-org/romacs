@@ -4,7 +4,7 @@
     tools/ci/hosted-checks COMMIT [--repo OWNER/NAME]
 
 Reads the runs of .github/workflows/pr.yml that tested COMMIT itself: a push
-to beta, or a manual run. A pull request's run tests its merge with the base,
+to ci/full, or a manual run. A pull request's run tests its merge with the base,
 so it is no evidence for the commit. One run must have every job of REQUIRED
 succeed. Exits 0 when one has, 1 when a job failed, 2 when the checks are
 missing, unfinished or never got a runner. Needs an authenticated `gh`.
@@ -50,7 +50,7 @@ def judge(runs):
         if any(word == 'never got a runner' for _, word in found.values()):
             lines.append(f'  ; fix: gh run rerun {run["id"]} --failed')
     if not runs:
-        lines = [f'no push or manual run of {WORKFLOW} tested this commit']
+        lines = [f'no full run tested this commit; dispatch {WORKFLOW} or push the candidate to ci/full']
     return FAILED if FAILED in states else INCOMPLETE, lines
 
 
@@ -60,10 +60,14 @@ def gh(path):
     return json.loads(out)
 
 
+def full_run(run):
+    return run['event'] == 'workflow_dispatch' or (run['event'] == 'push' and run['head_branch'] == 'ci/full')
+
+
 def runs_of(repo, commit):
     pages = gh(f'repos/{repo}/actions/workflows/{WORKFLOW}/runs?head_sha={commit}&per_page=100')
     runs = [run for page in pages for run in page['workflow_runs']
-            if run['head_sha'] == commit and run['event'] in ('push', 'workflow_dispatch')]
+            if run['head_sha'] == commit and full_run(run)]
     for run in sorted(runs, key=lambda run: run['id'], reverse=True):
         pages = gh(f'repos/{repo}/actions/runs/{run["id"]}/jobs?filter=latest&per_page=100')
         yield run, [job for page in pages for job in page['jobs']]

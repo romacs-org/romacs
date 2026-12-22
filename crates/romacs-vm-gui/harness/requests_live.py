@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Window ends across JSON requests in the --wayland transport.
 
-One private headless labwc and `romacs-vm-gui --wayland SOCKET`.  The first
+One private headless labwc and `romacs-vm-gui --loadup --wayland SOCKET`.  The first
 request fills the shown buffer past the window and is painted, which applies
 the layout's window ends.  The second selects the buffer the window already
 shows: that resets the window's end, though the frame stays the same.  The
@@ -59,7 +59,8 @@ def main():
                    'XDG_CACHE_HOME': str(home / 'cache'), 'XDG_DATA_HOME': str(home / 'data'),
                    'XDG_STATE_HOME': str(home / 'state'), 'TMPDIR': str(runtime),
                    'WLR_BACKENDS': 'headless', 'WLR_HEADLESS_OUTPUTS': '1', 'WLR_RENDERER': 'pixman',
-                   'WLR_LIBINPUT_NO_DEVICES': '1', 'LIBSEAT_BACKEND': 'noop'}
+                   'WLR_LIBINPUT_NO_DEVICES': '1', 'LIBSEAT_BACKEND': 'noop',
+                   **{key: os.environ[key] for key in live.SESSION_PASSED if key in os.environ}}
             with (args.output / 'compositor.log').open('w') as comp_log, \
                     (args.output / 'binary.stderr').open('w') as binary_log:
                 comp = subprocess.Popen([args.labwc, '-C', str(runtime / 'config')], env=private_runtime.compositor_env(env, runtime),
@@ -73,7 +74,7 @@ def main():
                 env['WAYLAND_DISPLAY'] = str(socket)
                 subprocess.run([args.wlr_randr, '--output', 'HEADLESS-1', '--custom-mode', f'{live.WIDTH}x{live.HEIGHT}'],
                                env=env, check=True, timeout=10, stdout=subprocess.DEVNULL)
-                proc = subprocess.Popen([args.binary, '--wayland', str(socket)], env=env, stdin=subprocess.PIPE,
+                proc = subprocess.Popen([args.binary, '--loadup', '--wayland', str(socket)], env=env, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=binary_log)
                 reader = live.ReplyReader(proc, args.timeout)
                 if reader.read().get('ready') is not True:
