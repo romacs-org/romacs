@@ -58,16 +58,54 @@
       (should (= (plist-get g :lines) 4))
       (should-not (plist-get g :fits)))))
 
-(ert-deftest romacs-input-geometry-honours-display-overlay-and-extra-lines ()
-  "String `display' overlays and :extra-lines-fn affect buffer row count cleanly."
+(ert-deftest romacs-input-rows-are-the-input-s-own ()
+  "A draft wraps as its input does, whatever the window under it does."
+  (with-temp-buffer
+    (romacs-layer-wrap-words)
+    (insert (string-join (make-list 18 "word") " "))
+    (let ((truncate-partial-width-windows 500) (draft (current-buffer)) (text (buffer-string))
+          (rows (romacs-input--text-rows (current-buffer) 30 11)))
+      (should (= rows 3))
+      (save-window-excursion
+        (select-window (split-window-right))
+        (set-window-hscroll (selected-window) 2)
+        (should (= (romacs-input--text-rows draft 30 11) rows))
+        (should (= (romacs-input--text-rows text 30 11) rows))))
+    ;; Only the end of a draft that fills the input is left unread, and
+    ;; one its overlays shorten is read on.
+    (erase-buffer)
+    (insert (make-string 3000 ?x) "\nend\n")
+    (should (= (romacs-input--text-rows (current-buffer) 30 11) 11))
+    (overlay-put (make-overlay 1 3001) 'display "[x]")
+    (should (= (romacs-input--text-rows (current-buffer) 30 11) 3))
+    (should (eq buffer-display-table (romacs-layer-display-table)))))
+
+(ert-deftest romacs-input-long-draft-is-measured-by-what-shows ()
+  "Counting the rows of a longer draft costs no more, in many lines or in one."
+  (skip-unless (romacs-instructions))
+  (dolist (text '("some words go here\n" "some words — go here " "λίγες λέξεις εδώ "))
+    (let ((cost (lambda (count)
+                  (with-temp-buffer
+                    (romacs-layer-wrap-words)
+                    (overlay-put (make-overlay 1 1) 'before-string "one.png\n")
+                    (dotimes (_ count) (insert text))
+                    (romacs-input--text-rows (current-buffer) 60 11)
+                    ;; A key's edit comes before each count.
+                    (insert "é")
+                    (let ((from (romacs-instructions)))
+                      (should (= (romacs-input--text-rows (current-buffer) 60 11) 11))
+                      (- (romacs-instructions) from))))))
+      (should (< (funcall cost 40000) (* 3 (funcall cost 400)))))))
+
+(ert-deftest romacs-input-geometry-honours-overlay-display-and-strings ()
+  "A `display' overlay and the lines a chip tray shows before the text count."
   (with-temp-buffer
     (insert "hello " (make-string 300 ?x) " world")
     (let ((ov (make-overlay 7 307)))
       (overlay-put ov 'display "[img]")
-      (let ((g (romacs-input-geometry 800 400 10 20 10 (current-buffer) 1 10
-                                      :header-lines 1
-                                      :extra-lines-fn (lambda (_buf _cols) 2))))
-        ;; "hello [img] world" fits on 1 row + 2 extra rows = 3 body rows.
+      (overlay-put (make-overlay 1 1) 'before-string "one.png\ntwo.png\n")
+      (let ((g (romacs-input-geometry 800 400 10 20 10 (current-buffer) 1 10 :header-lines 1)))
+        ;; "hello [img] world" fits on 1 row + the tray's 2 = 3 body rows.
         (should (= (plist-get g :body) 3))
         (should (= (plist-get g :lines) 4))
         (should (plist-get g :fits))))))
@@ -606,6 +644,7 @@
            (lbl-a "▣ alpha_long_word beta_long_word.png")
            (lbl-b "▣ gamma_long_word delta_long_word.png")
            (rendered (concat "Compare " lbl-a " and " lbl-b " please")))
+      (romacs-layer-wrap-words)
       (insert "Compare ")
       (let ((a-beg (point)))
         (insert a)
@@ -782,6 +821,28 @@ layer it was asked from is anchored to."
           (select-window input)
           (should (eq (romacs-input--default-anchor-window) home)))
       (select-window home) (delete-window input))))
+
+(ert-deftest romacs-input-follow-writes-no-pill-of-a-hidden-owner ()
+  "A window change costs nothing for the drafts of owners no window shows."
+  (let* ((owner (generate-new-buffer " *test-input-hidden*"))
+         (comp (generate-new-buffer " *test-input-hidden-comp*"))
+         (written 0)
+         (romacs-input--sessions nil)
+         (session (romacs-input-create :owner owner :buffer comp
+                                       :pill-fn (lambda () (setq written (1+ written)) "draft"))))
+    (unwind-protect
+        (progn
+          (setf (romacs-input-session-pending-pill-p session) t)
+          (romacs-input--follow)
+          (should (= written 0))
+          (should (romacs-input-session-pending-pill-p session))
+          (save-window-excursion
+            (switch-to-buffer owner)
+            (romacs-input--follow)
+            (should (> written 0))))
+      (romacs-input-destroy session)
+      (kill-buffer owner)
+      (kill-buffer comp))))
 
 (provide 'romacs-input-tests)
 ;;; romacs-input-tests.el ends here
