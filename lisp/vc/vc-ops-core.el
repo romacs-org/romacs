@@ -146,9 +146,12 @@ The view's refresh, whoever asks for it, sets it to nil.")
 
 (defun vc-ops-view-changed (view)
   "What VIEW shows changed: refresh it, or mark it stale while hidden.
-A window of an iconified frame shows it: nothing tells once that is back."
+A window of an iconified frame shows it: nothing tells once that is back.
+A buffer without `vc-ops-refresh-function' is left alone."
   (with-current-buffer view
-    (if (get-buffer-window view t) (funcall vc-ops-refresh-function) (setq vc-ops-stale t))))
+    (cond ((null vc-ops-refresh-function))
+          ((get-buffer-window view t) (funcall vc-ops-refresh-function))
+          (t (setq vc-ops-stale t)))))
 
 ;;;; Running
 
