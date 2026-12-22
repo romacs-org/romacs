@@ -106,20 +106,24 @@ impl Backend {
         self.next = next;
         self.dirs.insert(wd, dir);
         if let Err(err) = self.subscribe_target(wd, &spec.target, table) {
-            self.remove(wd);
+            self.close(wd);
             return Err(err);
         }
         Ok((wd, mask))
     }
 
-    pub(super) fn remove(&mut self, wd: i32) {
+    fn close(&mut self, wd: i32) {
         if self.dirs.remove(&wd).is_some_and(|dir| dir.timer_active) {
             let _ = self.queue.timer(wd, false);
         }
     }
 
-    pub(super) fn prune(&mut self, wd: i32, table: &Table) {
-        if let Some(dir) = self.dirs.get_mut(&wd) {
+    /// Keep the descriptors, sampling and timer TABLE's watches on WD still
+    /// need, none once it has no watch there.
+    pub(super) fn release(&mut self, wd: i32, table: &Table) {
+        if !table.has_dir(wd) {
+            self.close(wd);
+        } else if let Some(dir) = self.dirs.get_mut(&wd) {
             dir.deferred_files.retain(|name| table.watches_file(wd, name));
             let need_sample = table.watches_directory(wd) || !dir.deferred_files.is_empty();
             if !need_sample {
@@ -433,23 +437,13 @@ fn sample_directory(state: &State, wd: i32) {
     }
 }
 
-pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) {
+pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) -> io::Result<()> {
     while !state.stop.load(Ordering::Acquire) {
-        let events = vnode::wait(queue);
+        let events = vnode::wait(queue)?;
         if state.stop.load(Ordering::Acquire) {
-            return;
+            return Ok(());
         }
         let mut shared = state.lock();
-        let Ok(events) = events else {
-            state.stop.store(true, Ordering::Release);
-            let mut out = Vec::new();
-            let mut rm = Vec::new();
-            for (wd, _, _) in shared.table.dir_probes() {
-                shared.table.invalidate_dir(wd, true, &mut out, &mut rm);
-            }
-            deliver(&mut shared, state, out, rm);
-            return;
-        };
         if events.iter().any(|e| e.0 == 0) {
             drain_eventfd(control);
         }
@@ -457,13 +451,14 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) {
         drop(shared);
         for &(wd, token, _) in &events {
             if state.stop.load(Ordering::Acquire) {
-                return;
+                return Ok(());
             }
             if token == vnode::TIMER {
                 sample_directory(state, wd);
             }
         }
     }
+    Ok(())
 }
 
 fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
@@ -506,8 +501,10 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
     let mut out = Vec::new();
     let mut rm = Vec::new();
     shared.table.route(&records, host::monotonic(), &mut out, &mut rm);
+    // A file stops on its own only when its directory changed, and a refresh
+    // may have opened the last file that was sampled.
     for wd in dirty {
-        shared.backend.prune(wd, &shared.table);
+        shared.release(wd);
     }
     deliver(shared, state, out, rm);
 }

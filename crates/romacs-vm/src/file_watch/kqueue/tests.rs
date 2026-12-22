@@ -1,29 +1,9 @@
 use super::*;
-use crate::file_watch::{Action, Client, FileWatch};
+use crate::file_watch::worker::tests::{expect_event, subscribe};
+use crate::file_watch::{Action, FileWatch};
 use std::fs;
 use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
-
-fn subscribe(watch: &mut FileWatch, path: &Path, name: Option<&[u8]>) -> u64 {
-    let dir = path.as_os_str().as_bytes().to_vec();
-    let target = match name {
-        Some(name) => Target::File { dir, name: name.to_vec() },
-        None => Target::Directory(dir),
-    };
-    watch.add(Spec { target, change: true, attributes: true, client: Client::Callback }).unwrap()
-}
-
-fn expect_event(watch: &mut FileWatch, id: u64, action: Action, path: &Path) {
-    let limit = Instant::now() + Duration::from_secs(5);
-    loop {
-        let deliveries = watch.take_deliveries();
-        if deliveries.iter().any(|d| d.id == id && d.action == action && d.file == path.as_os_str().as_bytes()) {
-            return;
-        }
-        assert!(watch.valid(id) && Instant::now() < limit, "missing {action:?} for {path:?}: {deliveries:?}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
 
 #[test]
 fn fifo_and_socket_do_not_block_or_stop_regular_watches() {
@@ -196,7 +176,7 @@ fn refresh_retries_after_temporary_descriptor_pressure_and_delivers_changes() {
     loop {
         let pending = {
             let shared = watch.worker.as_ref().unwrap().state.lock();
-            let wd = shared.table.directory_of(dir_id).unwrap();
+            let wd = shared.table.wd_for_dir(dir.as_os_str().as_bytes()).unwrap();
             let entry = &shared.backend.dirs[&wd];
             entry.refresh_retry.is_pending() && entry.timer_active
         };
@@ -214,7 +194,7 @@ fn refresh_retries_after_temporary_descriptor_pressure_and_delivers_changes() {
     assert!(!watch.valid(file_id));
     {
         let shared = watch.worker.as_ref().unwrap().state.lock();
-        let wd = shared.table.directory_of(dir_id).unwrap();
+        let wd = shared.table.wd_for_dir(dir.as_os_str().as_bytes()).unwrap();
         let entry = &shared.backend.dirs[&wd];
         assert!(!entry.refresh_retry.is_pending());
         assert!(!entry.timer_active);
@@ -232,16 +212,16 @@ fn old_registration_and_parent_link_count_do_not_notify() {
     let mut watch = FileWatch::default();
     let keep = subscribe(&mut watch, path, Some(b"a"));
     let old = subscribe(&mut watch, path, Some(b"b"));
-    let token = {
+    let (wd, token) = {
         let shared = watch.worker.as_ref().unwrap().state.lock();
-        let wd = shared.table.directory_of(old).unwrap();
-        shared.backend.dirs[&wd].children[b"b".as_slice()].0
+        let wd = shared.table.wd_for_dir(path.as_os_str().as_bytes()).unwrap();
+        (wd, shared.backend.dirs[&wd].children[b"b".as_slice()].0)
     };
     watch.remove(old);
     let new = subscribe(&mut watch, path, Some(b"b"));
     let shared = watch.worker.as_ref().unwrap().state.lock();
-    let wd = shared.table.directory_of(keep).unwrap();
-    assert_eq!(shared.table.directory_of(new), Some(wd));
+    assert!(shared.table.valid(keep) && shared.table.valid(new));
+    assert_eq!(shared.table.wd_for_dir(path.as_os_str().as_bytes()), Some(wd));
     let dir = &shared.backend.dirs[&wd];
     assert_ne!(dir.children[b"b".as_slice()].0, token);
     let mut out = Vec::new();
@@ -256,9 +236,9 @@ fn directory_revoke_stops_without_delete_and_preserves_delete_or_rename() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path();
     let mut watch = FileWatch::default();
-    let id = subscribe(&mut watch, path, None);
+    subscribe(&mut watch, path, None);
     let shared = watch.worker.as_ref().unwrap().state.lock();
-    let wd = shared.table.directory_of(id).unwrap();
+    let wd = shared.table.wd_for_dir(path.as_os_str().as_bytes()).unwrap();
     let dir = &shared.backend.dirs[&wd];
 
     for (notes, expected) in [
@@ -274,4 +254,39 @@ fn directory_revoke_stops_without_delete_and_preserves_delete_or_rename() {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].mask, expected);
     }
+}
+
+#[test]
+fn a_directory_watch_that_leaves_closes_all_but_files_watched_by_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    for name in ["a", "b", "c"] {
+        fs::write(path.join(name), "x").unwrap();
+    }
+    let mut watch = FileWatch::default();
+    let whole = subscribe(&mut watch, path, None);
+    let file = subscribe(&mut watch, path, Some(b"a"));
+    let open = |watch: &FileWatch| {
+        let shared = watch.worker.as_ref().unwrap().state.lock();
+        let wd = shared.table.wd_for_dir(path.as_os_str().as_bytes()).unwrap();
+        let mut names: Vec<_> = shared.backend.dirs[&wd].children.keys().cloned().collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(open(&watch), [b"a", b"b", b"c"]);
+    watch.remove(whole);
+    assert_eq!(open(&watch), [b"a"]);
+    watch.remove(file);
+    assert!(watch.is_empty());
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_ends_the_loop_with_its_error() {
+    let mut watch = FileWatch::default();
+    let tmp = tempfile::tempdir().unwrap();
+    let id = subscribe(&mut watch, tmp.path(), None);
+    let null = || File::open("/dev/null").unwrap();
+    let state = &watch.worker.as_ref().unwrap().state;
+    assert!(watch_loop(state, &OwnedFd::from(null()), &null()).is_err());
+    watch.remove(id);
 }

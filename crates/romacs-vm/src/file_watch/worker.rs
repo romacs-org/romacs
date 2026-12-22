@@ -30,6 +30,21 @@ impl State {
     pub(super) fn lock(&self) -> MutexGuard<'_, Shared> {
         self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    /// The reader can see no more events. Main hears that every watch stopped,
+    /// and once it has, the next `add` starts another reader.
+    fn fail(&self) {
+        let mut shared = self.lock();
+        if self.stop.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut out = Vec::new();
+        let mut rm_wds = Vec::new();
+        for (wd, _, _) in shared.table.dir_probes() {
+            shared.table.invalidate_dir(wd, true, &mut out, &mut rm_wds);
+        }
+        deliver(&mut shared, self, out, rm_wds);
+    }
 }
 
 pub(super) struct Worker {
@@ -37,6 +52,28 @@ pub(super) struct Worker {
     main_wake: std::fs::File,
     ctrl_wake: std::fs::File,
     thread: Option<JoinHandle<()>>,
+}
+
+impl Shared {
+    /// Let go of what no watch still needs of directory WD.
+    pub(super) fn release(&mut self, wd: i32) {
+        self.backend.release(wd, &self.table);
+    }
+}
+
+impl Worker {
+    /// Publish what SHARED still holds after main took or cancelled
+    /// deliveries. True when no watch and no delivery is left to stay for.
+    fn settle(&self, shared: &Shared) -> bool {
+        let delivered = shared.deliveries.is_empty();
+        if delivered {
+            self.state.has_deliveries.store(false, Ordering::Release);
+            drain_eventfd(&self.main_wake);
+        }
+        let watching = !shared.table.is_empty();
+        self.state.has_watches.store(watching, Ordering::Release);
+        delivered && !watching
+    }
 }
 
 /// Native file-watch instance for `filenotify.el` and `autorevert.el`, kept
@@ -97,7 +134,7 @@ impl FileWatch {
                     worker.state.has_watches.store(true, Ordering::Release);
                     Ok(id)
                 }
-                Err(e) => Err((e, table.is_empty() && shared.deliveries.is_empty())),
+                Err(e) => Err((e, worker.settle(&shared))),
             }
         };
         match result {
@@ -121,24 +158,11 @@ impl FileWatch {
         let (pending_deleted, should_stop, wake_reader) = {
             let mut shared = worker.state.lock();
             shared.deliveries.retain(|d| d.id != id);
-            #[cfg(target_os = "macos")]
-            let previous = shared.table.directory_of(id);
-            let (rm_wd, pending_deleted, deadline_changed) = shared.table.remove(id);
-            if let Some(wd) = rm_wd {
-                shared.backend.remove(wd);
+            let (wd, pending_deleted, deadline_changed) = shared.table.remove(id);
+            if let Some(wd) = wd {
+                shared.release(wd);
             }
-            #[cfg(target_os = "macos")]
-            if let Some(wd) = previous {
-                let Shared { backend, table, .. } = &mut *shared;
-                backend.prune(wd, table);
-            }
-            if shared.deliveries.is_empty() {
-                worker.state.has_deliveries.store(false, Ordering::Release);
-                drain_eventfd(&worker.main_wake);
-            }
-            let empty_table = shared.table.is_empty();
-            worker.state.has_watches.store(!empty_table, Ordering::Release);
-            let stop = empty_table && shared.deliveries.is_empty();
+            let stop = worker.settle(&shared);
             (pending_deleted, stop, !stop && deadline_changed)
         };
         if wake_reader {
@@ -167,11 +191,8 @@ impl FileWatch {
         let (deliveries, should_stop) = {
             let mut shared = worker.state.lock();
             let deliveries = std::mem::take(&mut shared.deliveries);
-            worker.state.has_deliveries.store(false, Ordering::Release);
-            drain_eventfd(&worker.main_wake);
-            let empty_table = shared.table.is_empty();
-            worker.state.has_watches.store(!empty_table, Ordering::Release);
-            (deliveries, empty_table)
+            let stop = worker.settle(&shared);
+            (deliveries, stop)
         };
         if should_stop {
             self.stop_worker();
@@ -202,7 +223,11 @@ impl FileWatch {
         let thread_state = Arc::clone(&state);
         let builder = std::thread::Builder::new().name("romacs-file-watch".into()).stack_size(128 * 1024);
         // HOST(pure): starts a thread of this process, no outside resource (rule 5)
-        let thread = builder.spawn(move || watch_loop(&thread_state, &reader, &ctrl_read))?;
+        let thread = builder.spawn(move || {
+            if watch_loop(&thread_state, &reader, &ctrl_read).is_err() {
+                thread_state.fail();
+            }
+        })?;
         self.worker = Some(Worker { state, main_wake, ctrl_wake, thread: Some(thread) });
         Ok(())
     }
@@ -225,7 +250,7 @@ impl Drop for FileWatch {
 
 pub(super) fn deliver(shared: &mut Shared, state: &State, out: Vec<Delivery>, rm_wds: Vec<i32>) {
     for wd in rm_wds {
-        shared.backend.remove(wd);
+        shared.release(wd);
     }
     if !out.is_empty() {
         for delivery in out {
@@ -249,54 +274,4 @@ pub(super) fn drain_eventfd(fd: &std::fs::File) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::file_watch::table::{Client, Target};
-    use std::os::unix::ffi::OsStrExt;
-
-    #[test]
-    fn stopped_reader_without_deliveries_restarts_on_add() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut watch = FileWatch::default();
-        watch.ensure_worker().unwrap();
-        let previous = Arc::clone(&watch.worker.as_ref().unwrap().state);
-        previous.stop.store(true, Ordering::Release);
-        let id = watch
-            .add(Spec {
-                target: Target::Directory(dir.path().as_os_str().as_bytes().to_vec()),
-                change: true,
-                attributes: false,
-                client: Client::Callback,
-            })
-            .unwrap();
-        assert!(watch.valid(id));
-        assert!(!Arc::ptr_eq(&previous, &watch.worker.as_ref().unwrap().state));
-        watch.remove(id);
-        assert!(watch.is_empty());
-    }
-
-    #[test]
-    fn watch_ids_never_recycle_across_worker_restarts() {
-        let dir = std::env::temp_dir().join(format!("romacs-fw-id-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir_bytes = dir.as_os_str().as_bytes().to_vec();
-        let spec = || Spec {
-            target: Target::Directory(dir_bytes.clone()),
-            change: true,
-            attributes: false,
-            client: Client::Callback,
-        };
-        let mut fw = FileWatch::default();
-        let id1 = fw.add(spec()).unwrap();
-        fw.remove(id1);
-        assert!(fw.is_empty(), "worker stops when last watch leaves");
-
-        let id2 = fw.add(spec()).unwrap();
-        assert!(id2 > id1, "replacement watch must get a fresh VM-lifetime ID");
-        // Removing the stale stopped ID must not touch the new watch.
-        fw.remove(id1);
-        assert!(fw.valid(id2));
-        fw.remove(id2);
-        let _ = std::fs::remove_dir(&dir);
-    }
-}
+pub(super) mod tests;

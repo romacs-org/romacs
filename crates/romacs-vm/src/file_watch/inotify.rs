@@ -28,55 +28,48 @@ impl Backend {
         }
     }
 
-    pub(super) fn remove(&self, wd: i32) {
-        let _ = crate::host::inotify_rm_watch(self.0.as_fd(), wd);
+    /// The kernel holds one watch for all of WD's, so it stays until the last leaves.
+    pub(super) fn release(&self, wd: i32, table: &Table) {
+        if !table.has_dir(wd) {
+            let _ = crate::host::inotify_rm_watch(self.0.as_fd(), wd);
+        }
     }
 }
 
-pub(super) fn watch_loop(state: &State, inotify_raw: &impl AsRawFd, ctrl_read: &std::fs::File) {
+pub(super) fn watch_loop(state: &State, inotify_raw: &impl AsRawFd, ctrl_read: &std::fs::File) -> io::Result<()> {
     let fds = [(inotify_raw.as_raw_fd(), libc::POLLIN), (ctrl_read.as_raw_fd(), libc::POLLIN)];
     loop {
         if state.stop.load(Ordering::Acquire) {
-            return;
+            return Ok(());
         }
         let timeout = {
             let shared = state.lock();
             shared.table.deadline().map(|d| d.saturating_duration_since(crate::host::monotonic()))
         };
-        let Ok(revents) = crate::subprocess::poll(&fds, timeout) else {
-            return;
-        };
+        let revents = crate::subprocess::poll(&fds, timeout)?;
         if state.stop.load(Ordering::Acquire) {
-            return;
+            return Ok(());
         }
         if revents[1] != 0 {
             drain_eventfd(ctrl_read);
         }
         let mut shared = state.lock();
-        drain_locked(&mut shared, state, revents[0] != 0);
+        drain_locked(&mut shared, state, revents[0] != 0)?;
     }
 }
 
-fn drain_locked(shared: &mut Shared, state: &State, readable: bool) {
+fn drain_locked(shared: &mut Shared, state: &State, readable: bool) -> io::Result<()> {
+    let bytes = if readable { crate::host::inotify_read(shared.backend.0.as_fd())? } else { Vec::new() };
+    let recs = records(&bytes);
     let now = crate::host::monotonic();
     let mut out = Vec::new();
     let mut rm_wds = Vec::new();
-    let mut saw_overflow = false;
-    if readable && let Ok(bytes) = crate::host::inotify_read(shared.backend.0.as_fd()) {
-        if bytes.is_empty() {
-            shared.table.expire(now, &mut out, &mut rm_wds);
-        } else {
-            let recs = records(&bytes);
-            saw_overflow = recs.iter().any(|r| r.mask & IN_Q_OVERFLOW != 0);
-            shared.table.route(&recs, now, &mut out, &mut rm_wds);
-        }
-    } else {
-        shared.table.expire(now, &mut out, &mut rm_wds);
-    }
-    if saw_overflow {
+    shared.table.route(&recs, now, &mut out, &mut rm_wds);
+    if recs.iter().any(|r| r.mask & IN_Q_OVERFLOW != 0) {
         revalidate_dirs(shared, &mut out, &mut rm_wds);
     }
     deliver(shared, state, out, rm_wds);
+    Ok(())
 }
 
 /// After `IN_Q_OVERFLOW` (which may have dropped `IN_IGNORED` or
@@ -91,7 +84,8 @@ fn revalidate_dirs(shared: &mut Shared, out: &mut Vec<Delivery>, rm_wds: &mut Ve
         match crate::host::inotify_add_watch(shared.backend.0.as_fd(), &dir_cstr, mask) {
             Ok(got) if got == wd => {}
             Ok(got) => {
-                let _ = crate::host::inotify_rm_watch(shared.backend.0.as_fd(), got);
+                // A watch the probe made. One another path holds stays.
+                shared.release(got);
                 shared.table.invalidate_dir(wd, true, out, rm_wds);
             }
             Err(_) => {
@@ -107,7 +101,9 @@ mod tests {
     use super::*;
     use crate::file_watch::FileWatch;
     use crate::file_watch::table::{Action, Client, Target};
+    use crate::file_watch::worker::tests::{expect_event, subscribe};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
 
     #[test]
     fn overflow_revalidation_invalidates_replaced_directory() {
@@ -140,5 +136,47 @@ mod tests {
         assert!(!fw.valid(id), "replaced directory watch must be invalidated");
         assert!(out.iter().any(|d| d.id == id && d.action == Action::Stopped));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Two paths can reach one directory, and the kernel gives it one watch.
+    #[test]
+    fn overflow_revalidation_keeps_a_directory_another_path_now_reaches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (kept, link) = (tmp.path().join("x/d"), tmp.path().join("link"));
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(tmp.path().join("y/d")).unwrap();
+        symlink(tmp.path().join("y"), &link).unwrap();
+        let mut watch = FileWatch::default();
+        let keep = subscribe(&mut watch, &kept, None);
+        let moved = subscribe(&mut watch, &link.join("d"), None);
+        std::fs::remove_file(&link).unwrap();
+        symlink(tmp.path().join("x"), &link).unwrap();
+        {
+            let state = &watch.worker.as_ref().unwrap().state;
+            let mut shared = state.lock();
+            let (mut out, mut rm_wds) = (Vec::new(), Vec::new());
+            revalidate_dirs(&mut shared, &mut out, &mut rm_wds);
+            deliver(&mut shared, state, out, rm_wds);
+        }
+        assert!(!watch.valid(moved));
+        let file = kept.join("f");
+        std::fs::write(&file, "x").unwrap();
+        expect_event(&mut watch, keep, Action::Created, &file);
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_read_stops_its_watches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut watch = FileWatch::default();
+        let id = subscribe(&mut watch, tmp.path(), None);
+        // The reader still polls the real queue, and reads what cannot be one.
+        let _queue = {
+            let mut shared = watch.worker.as_ref().unwrap().state.lock();
+            let null = std::fs::File::open("/dev/null").unwrap();
+            std::mem::replace(&mut shared.backend, Backend(null.into()))
+        };
+        std::fs::write(tmp.path().join("f"), "x").unwrap();
+        expect_event(&mut watch, id, Action::Stopped, tmp.path());
+        assert!(watch.is_empty());
     }
 }
