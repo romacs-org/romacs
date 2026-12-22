@@ -143,7 +143,7 @@ impl World {
     fn files(&self) -> Vec<(String, String)> {
         let mut found = Vec::new();
         for folder in ["All", "Inbox"] {
-            for path in romacs_mail::maildir::list_message_files(&self.path(folder)).expect("list").unwrap_or_default() {
+            for path in romacs_mail::maildir::list_message_files(&self.path(folder)).expect("list").0 {
                 let text = std::fs::read_to_string(&path).expect("read");
                 let id = text.split_once('<').and_then(|(_, rest)| rest.split_once('@')).expect("id").0.to_owned();
                 found.push((format!("{folder}/{}", path.file_name().expect("name").to_string_lossy()), id));

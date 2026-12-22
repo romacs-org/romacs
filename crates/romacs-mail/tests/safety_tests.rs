@@ -32,7 +32,7 @@ fn put(root: &Path, name: &str, id: &str) -> PathBuf {
 /// Every mail file below `root/Inbox`, with its text.
 fn files(root: &Path) -> BTreeMap<String, String> {
     let read = |path: &PathBuf| std::fs::read_to_string(path).expect("read");
-    let found = list_message_files(&root.join("Inbox")).expect("list").unwrap_or_default();
+    let found = list_message_files(&root.join("Inbox")).expect("list").0;
     found.iter().map(|path| (path.to_string_lossy().into_owned(), read(path))).collect()
 }
 
