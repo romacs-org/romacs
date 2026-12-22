@@ -59,7 +59,7 @@ pub fn wait(vm: &mut Vm, input: &Receiver<InputEvent>, native: &Receiver<()>,
     host_wait::wait(input, native, timeout.map(|timeout| timeout.saturating_sub(start.elapsed())), processes)
 }
 
-/// Ask Lisp where the image goes, then begin its pass on VM: whether one
+/// Have Lisp ask for an image, then begin its pass on VM: whether one
 /// is under way. Lisp runs only here, once a pass is due and the session
 /// quiet.
 fn begin(vm: &mut Vm) -> bool {

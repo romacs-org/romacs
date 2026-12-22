@@ -15,7 +15,7 @@
 //!
 //! It is an unlinked memory file only this process holds
 //! (`arena::write_live`), handed to a worker by descriptor at its spawn
-//! (`Vm::live_image_handoff`). A session's copy never reaches a disk, and
+//! (`Saver::handoff`). A session's copy never reaches a disk, and
 //! ends with the last process that holds it, however that process ends.
 use super::arena;
 use crate::Vm;
@@ -121,6 +121,16 @@ pub(crate) struct Saver {
 }
 
 impl Saver {
+    /// The image of GENERATION, the last or the one before, for a worker
+    /// spawned to boot from it (`romacs--isolate-start`); None for any
+    /// other generation. Only a spawn that asks for that generation gets it.
+    /// Borrowed, so a spawn never holds an image's last descriptor
+    /// (`retire`).
+    pub(crate) fn handoff(&mut self, generation: u32) -> Option<&std::fs::File> {
+        self.poll_writer();
+        self.last.iter().chain(&self.previous).find(|written| written.generation == generation).map(|written| &*written.image)
+    }
+
     /// Whether a pass should start: asked for, none running or writing.
     fn wants_start(&self) -> bool {
         self.asked.is_some() && self.pass.is_none() && self.writer.is_none()
@@ -164,8 +174,9 @@ impl Saver {
         self.attempted = Some(features);
         match writer.join() {
             Ok(Ok(written)) => {
-                self.previous = self.last.take();
-                self.last = Some(written);
+                if let Some(replaced) = std::mem::replace(&mut self.previous, self.last.replace(written)) {
+                    retire(replaced);
+                }
             }
             Ok(Err(why)) => self.why = Some(why),
             Err(_) => self.why = Some("the live image's writer panicked".into()),
@@ -235,6 +246,19 @@ impl Saver {
             }
         }
     }
+}
+
+/// Let go of REPLACED on a thread of its own: closing an image's last
+/// descriptor frees its pages, tens of milliseconds for a session's.
+fn retire(replaced: Written) {
+    let retiring = std::thread::Builder::new().name("romacs-live-image-end".into())
+        // HOST(pure): starts a thread of this process, no outside resource (rule 5)
+        .spawn(move || {
+            crate::host::lower_priority(crate::host::Priority::Idle);
+            drop(replaced);
+        });
+    // With no thread to be had the image went here, with the closure.
+    drop(retiring);
 }
 
 /// This thread's CPU time since FROM, in whole microseconds, saturated.
@@ -333,7 +357,7 @@ fn settle(copy: Copy, key: [u8; 32]) -> Result<arena::ImageFields, String> {
 
 /// COPY published as the image KEY: an unlinked memory file this process
 /// alone holds, which only a worker spawned for it receives
-/// (`Vm::live_image_handoff`).
+/// (`Saver::handoff`).
 fn publish(copy: Copy, key: [u8; 32]) -> Result<Arc<std::fs::File>, String> {
     let fields = settle(copy, key)?;
     // UNSAFE(write_live's root is a promise only this caller can keep)
@@ -348,15 +372,6 @@ impl Vm {
     /// (`romacs--live-image-start`): `live_image_begin` begins its pass.
     pub(crate) fn live_image_ask(&mut self, world: [u8; 32]) {
         self.live_image.asked = Some(world);
-    }
-
-    /// The image of GENERATION, the last or the one before, for a worker
-    /// spawned to boot from it (`romacs--isolate-start`); None for any
-    /// other generation. Only a spawn that asks for that generation gets it.
-    pub(crate) fn live_image_handoff(&mut self, generation: u32) -> Option<Arc<std::fs::File>> {
-        self.live_image.poll_writer();
-        let saver = &self.live_image;
-        saver.last.iter().chain(&saver.previous).find(|written| written.generation == generation).map(|written| Arc::clone(&written.image))
     }
 
     /// The last live image's generation, None before one is written: what
@@ -548,16 +563,48 @@ fn live_image_delay_accepts_only_nonnegative_fixnums_and_finite_durations() {
     assert_eq!(vm.live_image_delay(max), Some(Duration::from_secs(1 << 61)));
 }
 
+/// The image a new one replaces is closed off the VM's thread: closing the
+/// last descriptor frees its pages, which costs with their number.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_replaced_image_is_closed_off_the_vm_thread() {
+    const BYTES: usize = 64 << 20;
+    let image = |bytes, generation| Written { image: Arc::new(crate::host::sealed_memfd(&vec![1; bytes]).unwrap()),
+                                              at: std::time::UNIX_EPOCH, generation, pass: Report::default() };
+    let own = image(BYTES, 0);
+    let from = thread_cpu();
+    drop(own);
+    let own = cpu_since(from);
+    let mut vm = Vm::new();
+    let (replaced, last, written) = (image(BYTES, 1), image(1, 2), image(1, 3));
+    let closed = Arc::downgrade(&replaced.image);
+    vm.live_image.previous = Some(replaced);
+    vm.live_image.last = Some(last);
+    let writer = std::thread::spawn(move || Ok(written));
+    while !writer.is_finished() { std::thread::yield_now(); }
+    vm.live_image.writer = Some((writer, 1));
+    let from = thread_cpu();
+    vm.live_image_poll();
+    let taken = cpu_since(from);
+    assert_eq!(vm.live_image_generation(), Some(3));
+    assert!(taken < own / 4, "replacing an image took the VM's thread {taken} us, closing one takes {own} us");
+    for _ in 0..3000 {
+        if closed.strong_count() == 0 { return; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the replaced image stays open");
+}
+
 #[test]
 fn only_a_held_generation_is_handed_to_a_worker() {
     let mut vm = Vm::new();
     let [before, last] = [2, 3].map(|generation| Written { image: Arc::new(tempfile::tempfile().unwrap()), at: std::time::UNIX_EPOCH, generation, pass: Report::default() });
     vm.live_image.previous = Some(before.clone());
     vm.live_image.last = Some(last.clone());
-    assert!(vm.live_image_handoff(3).is_some_and(|handed| Arc::ptr_eq(&handed, &last.image)));
-    assert!(vm.live_image_handoff(2).is_some_and(|handed| Arc::ptr_eq(&handed, &before.image)));
-    assert!(vm.live_image_handoff(1).is_none(), "a generation no longer held");
-    assert!(vm.live_image_handoff(4).is_none(), "a generation not yet written");
+    assert!(vm.live_image.handoff(3).is_some_and(|handed| std::ptr::eq(handed, &raw const *last.image)));
+    assert!(vm.live_image.handoff(2).is_some_and(|handed| std::ptr::eq(handed, &raw const *before.image)));
+    assert!(vm.live_image.handoff(1).is_none(), "a generation no longer held");
+    assert!(vm.live_image.handoff(4).is_none(), "a generation not yet written");
     drop(vm);
     assert_eq!(Arc::strong_count(&last.image), 1, "an ended session holds no descriptor of it");
 }

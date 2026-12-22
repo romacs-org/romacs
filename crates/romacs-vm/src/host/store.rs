@@ -1,5 +1,5 @@
-//! World-store and live-image files and directories, advisory locks,
-//! descriptor flags, sealed memfds, and the agent-log gate.
+//! World-store files and directories, advisory locks, descriptor flags,
+//! sealed memfds, and the agent-log gate.
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};

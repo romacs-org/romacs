@@ -282,7 +282,13 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     assert_eq!(profiled_out, "(nil 42 42)");
     ask(&mut vm);
     let (_, third) = pass(&mut vm, Duration::from_millis(1));
-    assert!(!held(&image) && held(&next), "two images are kept: {third:?}");
+    // The image replaced is closed by a thread of its own.
+    let start = Instant::now();
+    while held(&image) {
+        assert!(start.elapsed() < Duration::from_secs(30), "two images are kept: {third:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(held(&next), "two images are kept: {third:?}");
     eval(&mut vm, "(delete-process live-sleeper)");
     drop(vm);
     // One save arena a process: the next VM's passes after this one's.
