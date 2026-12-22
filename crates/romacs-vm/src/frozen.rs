@@ -779,3 +779,5 @@ impl Vm {
 
 #[cfg(test)]
 mod frozen_tests;
+#[cfg(test)]
+mod property_tests;
