@@ -317,8 +317,9 @@ stand when one no window shows is back: its words stay."
 
 (defun warm-restart--stopped (image start records done err)
   "End the restore of IMAGE begun at START, stopped by ERR after DONE of RECORDS."
-  (warm-restart--report-later image start (list :error (format "stopped after %d of %d records: %s" done (length records)
-                                                             (error-message-string err)))))
+  (warm-restart--report-later image start (list :error (format "stopped after %d of %d buffers: %s" done (length records)
+                                                             (error-message-string err))
+                                                :buffers done)))
 
 (defun warm-restart--report-later (image start state)
   "Finish the restore of IMAGE begun at START with STATE, as the
@@ -388,24 +389,25 @@ Either way it names each buffer whose unsaved text the image left out."
   (let* ((lost (length (plist-get report :lost)))
          (unsaved (cl-loop for entry in (plist-get report :lost)
                            when (plist-get entry :unsaved) collect (plist-get entry :buffer)))
-         (unsaved (if unsaved (format "; unsaved text not carried: %s" (string-join unsaved ", ")) ""))
+         (unsaved (if unsaved (format "\nUnsaved text not carried: %s" (string-join unsaved ", ")) ""))
          (failed (cl-loop for entry in (plist-get report :lost)
                           when (plist-get entry :failed) collect (plist-get entry :buffer)))
          (unsaved (concat unsaved
-                          (mapconcat (lambda (c) (format "; text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
+                          (mapconcat (lambda (c) (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
                                      (plist-get report :companions) "")
-                          (if failed (format "; could not be saved: %s" (string-join failed ", ")) "")))
-         (problems (length (plist-get report :problems))))
+                          (if failed (format "\nSome could not be saved: %s" (string-join failed ", ")) "")))
+         (problems (length (plist-get report :problems)))
+         (counts (delq nil (list (and (> lost 0) (format "%d not brought back" lost))
+                                 (and (> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems)))))
+         (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0)))
     (if (warm-restart--keep-p report)
         (display-warning 'warm-restart
-                         (format "Session restore incomplete: %s; the image stays at %s (M-x warm-restart-report)%s"
-                                 (or (plist-get report :error) (format "%d problems" problems))
-                                 (plist-get report :file) unsaved))
-      (message "Session restored: %d buffers in %.2f s%s%s%s%s"
-               (plist-get report :buffers) (plist-get report :seconds) unsaved
-               (if (> lost 0) (format "; %d not carried" lost) "")
-               (if (> problems 0) (format "; %d problems" problems) "")
-               (if (> (+ lost problems) 0) " (M-x warm-restart-report)" "")))))
+                         (format "Session %s: %s. %s(M-x warm-restart-report).%s"
+                                 (if (and error (= buffers 0)) "not restored" "restored in part")
+                                 (string-remove-suffix "." (or error (if counts (string-join counts ", ") "not every buffer is back")))
+                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept " "") unsaved))
+      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
+               (if counts (format "\n%s: M-x warm-restart-report" (string-join counts ", ")) "") unsaved))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
@@ -419,7 +421,7 @@ nothing: the restart's own messages come first.  The host calls this
     (let ((report (append (list :file (or (romacs-checkpoint--image-file image) (romacs-checkpoint--image-source image)))
                           (if (plist-get state :error) state
                             (condition-case err (warm-restart--finish state)
-                              ((error quit) (list :error (error-message-string err))))))))
+                              ((error quit) (list :error (error-message-string err) :buffers (length (plist-get state :records)))))))))
       (setq report (append (list :seconds (- (float-time) start) :steps (reverse warm-restart--steps)) report))
       (setq warm-restart--steps nil warm-restart--step-end nil)
       (unless (warm-restart--keep-p report)

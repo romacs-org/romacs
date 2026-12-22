@@ -1348,6 +1348,37 @@ and wait for it to end."
       (kill-buffer "*Warm Restart*"))))
 
 
+;; The path filled the warning, a semicolon ended the toast's line, and
+;; "incomplete" was said of a session that was not restored at all.
+(ert-deftest warm-restart-says-what-came-back-and-what-to-do ()
+  (let* ((image (make-temp-file "wr-announce-")) (kept " Your saved session is kept (M-x warm-restart-report)."))
+    (pcase-dolist (`(,report ,how ,text)
+                   `(((:buffers 12 :records 12 :seconds 0.5) message "Session restored: 12 buffers")
+                     ((:buffers 1 :records 1) message "Session restored: 1 buffer")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a") (:buffer "b") (:buffer "c")))
+                      message "Session restored: 12 buffers\n3 not brought back: M-x warm-restart-report")
+                     ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
+                      message "Session restored: 2 buffers\n1 not brought back, 1 problem: M-x warm-restart-report\nUnsaved text not carried: a")
+                     ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
+                     ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image. (M-x warm-restart-report).")
+                     ((:error "Quit" :buffers 3) warning ,(concat "Session restored in part: Quit." kept))
+                     ((:buffers 2 :records 2 :problems ((:text t) (:text t))) warning ,(concat "Session restored in part: 2 problems." kept))
+                     ((:buffers 1 :records 2) warning ,(concat "Session restored in part: not every buffer is back." kept))))
+      (let ((said nil))
+        (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (list 'message (apply #'format args)) said)))
+                  ((symbol-function 'display-warning) (lambda (_type text &rest _) (push (list 'warning text) said))))
+          (warm-restart--announce (append report (list :file image))))
+        (should (equal said (list (list how text))))))
+    (delete-file image)))
+
+(ert-deftest warm-restart-a-stopped-restore-says-how-far-it-came ()
+  (let ((warm-restart--steps nil) (romacs-progress-state nil) (warm-restart-last-report nil) (warm-restart--operation 'restore) (said nil))
+    (cl-letf (((symbol-function 'display-warning) (lambda (_type text &rest _) (push text said))))
+      (dolist (done '(0 1))
+        (warm-restart--stopped (romacs-checkpoint--image "/nonexistent/x.image") (float-time) '(a b) done '(quit))))
+    (should (equal said '("Session restored in part: stopped after 1 of 2 buffers: Quit. (M-x warm-restart-report)."
+                          "Session not restored: stopped after 0 of 2 buffers: Quit. (M-x warm-restart-report).")))))
+
 (ert-deftest warm-restart-a-register-in-a-left-out-shell-file-goes-by-its-file ()
   ;; A shell's file buffer the image leaves out: its register names the
   ;; file, not an id no record has.
