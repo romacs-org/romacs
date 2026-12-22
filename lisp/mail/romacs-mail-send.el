@@ -635,13 +635,17 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
       (pop-to-buffer buf)
       buf)))
 
+(defun romacs-mail-send-unconfirmed-text (reason)
+  "Return what to say of a send that may have gone through, given REASON."
+  (format "The mail may have been sent, check before sending again: %s" reason))
+
 (defun romacs-mail-send-unconfirmed (err)
   "Return what to say of a send that failed with daemon error ERR, or nil.
 Non-nil when the server may have taken the message all the same: no
 answer came to it, or the daemon went away before its reply."
   (let ((data (gethash "data" err)))
     (when (and (hash-table-p data) (member (gethash "kind" data) '("unconfirmed" "disconnected")))
-      (format "The mail may have been sent, check before sending again: %s" (gethash "message" err)))))
+      (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
 
 (defun romacs-mail-send--failed (failed err)
   "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
@@ -678,11 +682,12 @@ When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
        (when (and (stringp replied-id) (not (string-empty-p replied-id)))
          (romacs-mail-tag-message replied-id '("replied") nil))))))
 
-(defun romacs-mail-send-keep-unsaved (spool copy-error)
-  "Keep the sent message at SPOOL, its only copy, and return its file.
-COPY-ERROR says why it has no Sent copy.  The file goes from the outbox,
-which goes with the login, to `romacs-mail-unsaved-dir', or stays when it
-cannot.  *Messages* names it."
+(defun romacs-mail-send-keep-unsaved (spool why)
+  "Keep the message at SPOOL, maybe its only copy, and return its file.
+The file goes from the outbox, which goes with the login, to
+`romacs-mail-unsaved-dir', or stays when it cannot.  Return nil when there
+is none: the daemon removes it once the message has its Sent copy.
+*Messages* says WHY, a sentence without its period, and names the file."
   (let ((file (condition-case nil
                   (let* ((dir (romacs-mail-unsaved-dir))
                          (kept (expand-file-name (file-name-nondirectory spool) dir)))
@@ -691,14 +696,16 @@ cannot.  *Messages* names it."
                     kept)
                 ((error quit) spool)))
         (inhibit-message t))
-    (message "Sent, but no copy saved: %s.  The message is in %s" copy-error file)
-    file))
+    (if (file-exists-p file)
+        (progn (message "%s.  The message is in %s" why file) file)
+      (message "%s" why)
+      nil)))
 
 (defun romacs-mail-send--notify-sent (spool copy-error)
   "Tell that the message at SPOOL was sent, but has no Sent copy for COPY-ERROR."
   (if (not copy-error)
       (romacs-mail--notify "Sent" nil 'mail-sent 'success)
-    (romacs-mail-send-keep-unsaved spool copy-error)
+    (romacs-mail-send-keep-unsaved spool (concat "Sent, but no copy saved: " copy-error))
     (romacs-mail--notify "Sent, but no copy saved · see *Messages*" 'warning)))
 
 (defun romacs-mail-send-it ()

@@ -22,7 +22,8 @@
 (declare-function romacs-mail-index-db "romacs-mail" ())
 (declare-function romacs-mail-tag-message "romacs-mail" (message-id add remove))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
-(declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool copy-error))
+(declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool why))
+(declare-function romacs-mail-send-unconfirmed-text "romacs-mail-send" (reason))
 (declare-function romacs-mail-send-unconfirmed "romacs-mail-send" (err))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
@@ -74,10 +75,12 @@
           ((stringp msg) msg)
           (t "Mail daemon request failed"))))
 
-(defun romacs-agent-mail--defer (timeout start &optional cleanup)
+(defun romacs-agent-mail--defer (timeout start &optional cleanup late)
   "Run async START with `(RESOLVE REJECT)', deferring up to TIMEOUT seconds.
-CLEANUP runs with no arguments when the deferred request retires."
+CLEANUP runs with no arguments when the deferred request retires.  LATE,
+a function of what is said at the timeout, returns what to say instead."
   (let ((state nil)
+        (late-text (funcall (or late #'identity) (format "Mail daemon did not answer within %ds" timeout)))
         (deadline (+ (float-time) timeout)))
     (cl-labels ((resolve (value)
                   (unless state
@@ -97,7 +100,7 @@ CLEANUP runs with no arguments when the deferred request retires."
                 (`(ok ,val) (list val))
                 (`(err ,msg) (user-error "%s" msg))
                 (_ (when (>= (float-time) deadline)
-                     (user-error "Mail daemon did not answer within %ds" timeout)))))
+                     (user-error "%s" late-text)))))
             deadline
             (lambda ()
               (unless state (setq state 'cancelled))
@@ -471,7 +474,9 @@ can make the mail unsent, so what fails there is only told."
     (puthash "message_id" (or (gethash "message_id" result) "") summary)
     (when copy-error
       (puthash "sent_copy_error" copy-error summary)
-      (puthash "message_file" (romacs-mail-send-keep-unsaved (plist-get encoded :spool) copy-error) summary))
+      (when-let* ((file (romacs-mail-send-keep-unsaved
+                         (plist-get encoded :spool) (concat "Sent, but no copy saved: " copy-error))))
+        (puthash "message_file" file summary)))
     (funcall resolve summary)
     (dolist (step (list (lambda ()
                           (when (and (stringp replied-id) (not (string-empty-p replied-id)))
@@ -484,11 +489,13 @@ can make the mail unsent, so what fails there is only told."
 (defun romacs-agent-mail--send-failed (err encoded owned-buf reject)
   "Answer REJECT that ENCODED was not sent, or may have been, as ERR says.
 The transient compose buffer OWNED-BUF goes, with its spool file unless
-the server may have the message."
-  (let ((spool (plist-get encoded :spool))
-        (unconfirmed (romacs-mail-send-unconfirmed err)))
-    (funcall reject (if unconfirmed (format "%s (the message is in %s)" unconfirmed spool)
-                      (romacs-agent-mail--err-text err)))
+the server may have the message: that file is kept, and named."
+  (let* ((spool (plist-get encoded :spool))
+         (unconfirmed (romacs-mail-send-unconfirmed err))
+         (file (and unconfirmed (romacs-mail-send-keep-unsaved spool unconfirmed))))
+    (funcall reject (cond (file (format "%s (the message is in %s)" unconfirmed file))
+                          (unconfirmed)
+                          (t (romacs-agent-mail--err-text err))))
     (when owned-buf
       (unless unconfirmed (ignore-errors (delete-file spool)))
       (romacs-agent-mail--kill-draft owned-buf))))
@@ -519,7 +526,7 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
 
 (defun romacs-agent-mail--send (arguments)
   "Send a draft buffer or compose/reply/forward and send through `romacs-mail'."
-  (require 'romacs-mail)
+  (require 'romacs-mail-send)
   (let* ((draft-name (romacs-agent-mail--nonempty-arg arguments "draft"))
          (mode (or (romacs-mcp-arg arguments "mode") "compose"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t)))
@@ -541,7 +548,10 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
                           (funcall reject (error-message-string err)))))))
            (if (equal mode "compose")
                (finish nil)
-             (romacs-agent-mail--fetch-target-message arguments #'finish reject))))))))
+             (romacs-agent-mail--fetch-target-message arguments #'finish reject)))))
+     nil
+     ;; The answer still comes, and tidies up; only the agent is gone.
+     (unless dry-run #'romacs-mail-send-unconfirmed-text))))
 
 (defun romacs-agent-mail--syncable-accounts ()
   "Return names of configured accounts in `romacs-mail-accounts' with `:imap'."
