@@ -1,6 +1,7 @@
 //! Command journeys which use the library's restored loadup image.
 mod editing_commands;
 mod find_file;
+mod install_command;
 
 use romacs_vm::Vm;
 

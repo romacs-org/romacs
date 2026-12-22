@@ -1,22 +1,18 @@
-#[path = "support/evaluator.rs"]
-mod evaluator;
-use evaluator::on_evaluator;
-#[path = "../../romacs-vm/tests/support/own_test.rs"]
+use crate::evaluator::on_evaluator;
+#[path = "../../../romacs-vm/tests/support/own_test.rs"]
 mod own_test;
 
-use romacs_vm_gui::{command, presentation, startup};
+use crate::{command, presentation};
+use crate::test_world::{Boot, editor};
 use romacs_vm::{CommandEvent, Vm};
-#[path = "support/home.rs"]
-mod home;
 
 fn printed(vm: &mut Vm, source: &str) -> String {
     vm.eval_source(source).unwrap().display().unwrap()
 }
 fn vm() -> Vm {
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+    let mut vm = editor(Boot::LOADUP.frame, "install-command");
     vm.set_collection_floor(1);
-    startup::initialize_files(&mut vm, &[]).unwrap();
+    printed(&mut vm, "(goto-char (point-max)) (setq romacs-test-start (point))");
     vm
 }
 
@@ -38,7 +34,7 @@ fn install_command_real_global_map_dispatch() {
             assert!(outcome.signal.is_none(), "{outcome:?}");
         }
     }
-    assert_eq!(printed(&mut vm, "(buffer-substring romacs-gui-scratch-start (point-max))"), "\"installed\"", "INSTALL_SEAM_PRODUCTION_DISPATCH");
+    assert_eq!(printed(&mut vm, "(buffer-substring romacs-test-start (point-max))"), "\"installed\"", "INSTALL_SEAM_PRODUCTION_DISPATCH");
     vm.collect_garbage();
     assert_eq!(printed(&mut vm, "(key-binding [24 57345])"), "romacs-gui-install-probe");
 }
@@ -46,11 +42,7 @@ fn install_command_real_global_map_dispatch() {
 #[test]
 fn install_command_after_gnu_loadup() {
     on_evaluator(|| {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        home::private_home(&mut vm, "install-command");
-        let started = startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
-        startup::finish_loadup(&mut vm, &started).unwrap();
+        let mut vm = vm();
         assert_eq!(printed(&mut vm, "(lookup-key (current-global-map) [24 6])"), "find-file");
         assert!(vm.eval_source("(romacs-gui-install-command [24 6] '(defun romacs-gui-must-not-replace () (interactive) nil))").is_err());
         assert_eq!(printed(&mut vm, "(lookup-key (current-global-map) [24 6])"), "find-file");
@@ -83,7 +75,7 @@ fn install_command_module_activates_during_initialize() {
                 assert!(outcome.signal.is_none(), "{outcome:?}");
             }
         }
-        assert_eq!(printed(&mut vm, "(buffer-substring romacs-gui-scratch-start (point-max))"), "\"module\"", "INSTALL_SEAM_MODULE_DISPATCH");
+        assert_eq!(printed(&mut vm, "(buffer-substring romacs-test-start (point-max))"), "\"module\"", "INSTALL_SEAM_MODULE_DISPATCH");
         return;
     }
     let root = std::env::temp_dir().join(format!("romacs-install-seam-{}", std::process::id()));
