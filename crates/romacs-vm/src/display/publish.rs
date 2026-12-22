@@ -804,11 +804,23 @@ mod tests {
         vm.eval_source_raw(r##"(set-buffer (window-buffer))
             (romacs--create-frame `((parent-frame . ,(selected-frame))
                 (width . 30) (height . 8) (background-color . "#123456")))"##).unwrap();
-        for _ in 0..3 {
+        let child = |vm: &mut Vm| {
             let frame = vm.frame_snapshot(800, 600).unwrap();
-            let child = &frame.children[0].windows[0].snapshot;
-            assert_eq!(child.faces[0].background, [0x12, 0x34, 0x56]);
+            let child = std::sync::Arc::clone(&frame.children[0].windows[0].snapshot);
             assert_eq!(vm.display_state.previous[&child.id].faces[0].background, frame.windows[0].snapshot.faces[0].background);
-        }
+            child
+        };
+        for _ in 0..3 { assert_eq!(child(&mut vm).faces[0].background, [0x12, 0x34, 0x56]); }
+        let same = |a: &std::sync::Arc<_>, b: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(a, b);
+        let first = child(&mut vm);
+        assert!(same(&first, &child(&mut vm)), "an unchanged child frame's window is recoloured once");
+        vm.eval_source_raw(r##"(modify-frame-parameters (car (delq (selected-frame) (frame-list))) '((background-color . "#654321")))"##).unwrap();
+        let recoloured = child(&mut vm);
+        assert_eq!(recoloured.faces[0].background, [0x65, 0x43, 0x21]);
+        vm.eval_source_raw(r#"(insert "new")"#).unwrap();
+        let edited = child(&mut vm);
+        assert!(!same(&recoloured, &edited) && edited.text.utf8 == "new" && edited.faces[0].background == [0x65, 0x43, 0x21]);
+        vm.display_state.forget_window(edited.id);
+        assert!(!vm.display_state.recoloured.contains_key(&edited.id));
     }
 }

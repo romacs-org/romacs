@@ -90,6 +90,10 @@ pub(super) struct DisplayState {
     /// churning.
     #[snapshot(fresh)]
     previous: BTreeMap<u64, std::sync::Arc<WindowSnapshot>>,
+    /// Per window id, its last publication over a child frame's own
+    /// background (`DisplayState::over_background`).
+    #[snapshot(fresh)]
+    recoloured: BTreeMap<u64, Recoloured>,
     /// Per window id, what its last full snapshot read (`ShownKey`), for
     /// GNU's redisplay shortcuts (`Vm::reuse_shown`).
     #[snapshot(fresh)]
@@ -179,6 +183,14 @@ pub(super) struct DisplayState {
     check_told: BTreeMap<u64, u16>,
 }
 
+/// SHOWN is SOURCE with its faces' background CHANGE.0 made CHANGE.1.
+#[derive(romacs_snapshot::Snapshot)]
+struct Recoloured {
+    source: std::sync::Arc<WindowSnapshot>,
+    change: ([u8; 3], [u8; 3]),
+    shown: std::sync::Arc<WindowSnapshot>,
+}
+
 /// `Send`, as a `Vm` moving to another thread needs its display state to be.
 const _: fn() = || { fn send<T: Send>() {} send::<DisplayState>(); };
 
@@ -235,6 +247,22 @@ impl DisplayState {
             variables: [Value::NIL; DISPLAY_VARIABLES.len()], tables: TableEdits::default(), header: Value::NIL };
         self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0 }));
     }
+    /// SOURCE with each face showing background CHANGE.0 in CHANGE.1: the
+    /// one made before while SOURCE is the same publication, so a frame
+    /// that changes nothing in it copies nothing.
+    fn over_background(&mut self, source: &std::sync::Arc<WindowSnapshot>, change: ([u8; 3], [u8; 3])) -> std::sync::Arc<WindowSnapshot> {
+        use std::sync::Arc;
+        if let Some(kept) = self.recoloured.get(&source.id) && kept.change == change && Arc::ptr_eq(&kept.source, source) {
+            return Arc::clone(&kept.shown);
+        }
+        let mut shown = WindowSnapshot::clone(source);
+        for face in &mut shown.faces {
+            if face.background == change.0 { face.background = change.1; }
+        }
+        let shown = Arc::new(shown);
+        self.recoloured.insert(source.id, Recoloured { source: Arc::clone(source), change, shown: Arc::clone(&shown) });
+        shown
+    }
     /// Republish window ID in full next time (force-window-update).
     pub(super) fn repaint_window(&mut self, id: u64) {
         self.previous.remove(&id);
@@ -251,6 +279,7 @@ impl DisplayState {
     /// reused, so without this the map grows for the life of the VM.
     pub(super) fn forget_window(&mut self, id: u64) {
         self.previous.remove(&id);
+        self.recoloured.remove(&id);
         self.shown.remove(&id);
         self.laid.remove(&id);
         self.walks.remove(&id);
