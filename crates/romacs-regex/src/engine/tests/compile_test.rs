@@ -4,18 +4,47 @@ use crate::engine::pattern::regex_compile;
 use crate::engine::search::{re_match, re_search};
 use crate::engine::syntax::DefaultSyntaxLookup;
 
+fn too_big(source: &str) -> bool {
+    match regex_compile(source, false, false) {
+        Ok(_) => false,
+        Err(error) => {
+            assert_eq!(error.message, "Regular expression too big");
+            true
+        }
+    }
+}
+
+/// The limit is on instructions. A literal is one, however long: Lisp's
+/// `search-forward` compiles its string.
 #[test]
-fn an_oversize_loop_alternative_or_group_number_is_too_big() {
-    let long = "x".repeat(32_768);
-    for source in [
-        format!(r"\(?:{long}\)*"),
-        format!(r"{long}\|y"),
-        r"\(?2147483648:x\)".to_owned(),
-    ] {
-        let Err(error) = regex_compile(&source, false, false) else {
-            panic!("accepted an unrepresentable operand");
-        };
-        assert_eq!(error.message, "Regular expression too big");
+fn a_program_past_the_limit_is_too_big() {
+    let long = "x".repeat(1 << 20);
+    for source in [long.clone(), format!(r"\(?:{long}\)*"), format!(r"{long}\|y"), r"\(?2147483647:x\)".to_owned(), ".".repeat(32_766)] {
+        assert!(!too_big(&source), "{} bytes", source.len());
+    }
+    for source in [".".repeat(32_767), "a?".repeat(1 << 16), r"\(?:a\|".repeat(20_000), r"\(?2147483648:x\)".to_owned()] {
+        assert!(too_big(&source), "{} bytes", source.len());
+    }
+}
+
+/// Each level of a nest hands its characters to the next.
+#[test]
+fn nested_alternatives_make_one_flat_class() {
+    let depth = 5000;
+    let source = format!(r"{}b{}", r"\(?:a\|".repeat(depth), r"\)".repeat(depth));
+    let pattern = regex_compile(&source, false, false).expect("compiles");
+    assert_eq!(pattern.program.classes.len(), 1);
+    assert_eq!(re_search(&pattern, b"xb", 0, 2, &DefaultSyntaxLookup, 0).map(|(at, _)| at), Some(1));
+}
+
+/// Loops around loops leave the states and the first bytes in bounds.
+#[test]
+fn states_are_bounded() {
+    let optional = format!(r"\(?:a*\)*z\(?:{}\)\{{4095\}}", "b?".repeat(2048));
+    let nest = format!("{}a{}", r"\(?:".repeat(8000), r"*b\)*".repeat(8000));
+    for source in [optional, nest] {
+        let program = regex_compile(&source, false, false).expect("compiles").program;
+        assert!(program.states <= 1 << 17, "{}", program.states);
     }
 }
 
@@ -33,8 +62,7 @@ fn group_numbers_above_gnus_max_regnum_never_alias_lower_slots() {
         assert_eq!((regs.start[0], regs.end[0]), (0, 4));
         assert_eq!((regs.start[1], regs.end[1]), (0, 1));
         assert_eq!((regs.start[255], regs.end[255]), (1, 2));
-        assert_eq!(&regs.start[256..], &[-1, -1]);
-        assert_eq!(&regs.end[256..], &[-1, -1]);
+        assert_eq!(regs.num_regs(), 256, "later groups take no room");
     }
 }
 

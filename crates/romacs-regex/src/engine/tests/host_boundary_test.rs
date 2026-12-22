@@ -39,6 +39,50 @@ fn a_quit_stops_a_long_search_soon() {
     assert!(seen.iter().all(|seen| *seen == (None, 1, None)), "{seen:?}");
 }
 
+/// Whether RUN asked for a quit within its first LEFT + 1 looks, and
+/// stopped at it.
+fn stops<R>(left: usize, run: impl FnOnce() -> R) -> (R, bool) {
+    thread_local! {
+        static LEFT: Cell<usize> = const { Cell::new(0) };
+        static SAID: Cell<usize> = const { Cell::new(0) };
+    }
+    LEFT.set(left);
+    SAID.set(0);
+    let previous = host::set_quit_probe(Some(|| {
+        if LEFT.get() == 0 { SAID.set(SAID.get() + 1); return true; }
+        LEFT.set(LEFT.get() - 1);
+        false
+    }));
+    let result = run();
+    let _ = host::set_quit_probe(previous);
+    (result, SAID.get() > 0)
+}
+
+/// Work that never fails, or fails without a try, looks for a quit too:
+/// about every 4096 characters.
+#[test]
+fn long_scans_stop_at_a_quit() {
+    let run = "a".repeat(1 << 20);
+    let (twice, other) = (format!("{}!{}", &run[..1 << 19], "A".repeat(1 << 19)), format!("{run}{run}b"));
+    for (source, fold, text) in [
+        ("a*", false, &run), ("a*?$", false, &run), ("a*[^a]", false, &run), ("a+b", false, &run),
+        (r"\(?:a*\)*;", false, &run), (r"\(a*\)!\1", true, &twice), (r"a\{60000\}c", false, &other),
+    ] {
+        let pattern = regex_compile(source, false, fold).unwrap();
+        let search = || re_search(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
+        assert_eq!(stops(100, search), (None, true), "{source}");
+    }
+}
+
+/// The compiler looks as it reads, and as it folds a wide range.
+#[test]
+fn a_long_compilation_stops_at_a_quit() {
+    for (source, left) in [(r"\(?:ab\)\{2\}".repeat(3000), 100), ("[é-\u{10ffff}]".to_owned(), 20)] {
+        let (compiled, asked) = stops(left, || regex_compile(&source, false, true));
+        assert!(asked && compiled.is_err_and(|error| error.is_quit()), "{} bytes", source.len());
+    }
+}
+
 /// A thread without a probe, or with no quit pending, runs to the answer.
 #[test]
 fn a_probe_with_no_quit_pending_changes_nothing() {

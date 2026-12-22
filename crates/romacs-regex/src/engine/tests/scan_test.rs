@@ -96,6 +96,15 @@ fn a_scan_agrees_with_every_start() {
     }
 }
 
+/// A host may start a search inside a character: the match begins at the
+/// next one.
+#[test]
+fn a_search_from_inside_a_character_starts_at_the_next_one() {
+    let pattern = regex_compile(".", false, false).expect("compiles");
+    let (at, regs) = re_search(&pattern, "éa".as_bytes(), 1, 2, &DefaultSyntaxLookup, 0).expect("`.` matches the `a`");
+    assert_eq!((at, regs.start[0], regs.end[0]), (2, 2, 3));
+}
+
 /// The same past the span from which a search looks for literals.
 #[test]
 fn a_long_scan_agrees_with_every_start() {

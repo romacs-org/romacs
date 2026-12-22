@@ -17,7 +17,8 @@ pub(super) struct Memo {
 }
 
 impl Memo {
-    /// A record for STATES over at most SPAN bytes of text in LIMIT bytes.
+    /// A record for STATES over at most SPAN bytes of text in LIMIT bytes, or
+    /// in one block, which a program's own limit on states keeps to 1 MB.
     /// The kernel supplies zeroed pages as they are touched.
     pub(super) fn new(states: usize, span: usize, limit: usize) -> Self {
         let width = states + 1;

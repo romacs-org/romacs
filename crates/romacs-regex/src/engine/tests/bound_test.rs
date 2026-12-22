@@ -153,6 +153,17 @@ fn memory_is_under_a_fixed_limit() {
     assert!(full > 0, "no search filled its stacks");
 }
 
+/// So does a pattern with millions of states, which get no more room in the
+/// record than a block of a megabyte.
+#[test]
+fn a_program_of_many_states_keeps_to_the_limit() {
+    let wide = format!(r"\(?:a*\)*z\(?:{}\)\{{4095\}}", "b?".repeat(2048));
+    PEAK_STORAGE.set(0);
+    let (_, gave_up) = work(&wide, &"a".repeat(1000), true, Recording::ALWAYS);
+    let peak = PEAK_STORAGE.get();
+    assert!(!gave_up && (1 << 20..=17 << 20).contains(&peak), "{peak} bytes");
+}
+
 /// A back reference cannot use the record: its work limit ends it, and the
 /// error says so.
 #[test]

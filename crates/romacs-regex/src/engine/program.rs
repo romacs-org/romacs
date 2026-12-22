@@ -73,7 +73,7 @@ impl First {
         Self(std::array::from_fn(|i| f(self.0[i], other.0[i])))
     }
 
-    fn or(self, other: Self) -> Self {
+    pub(super) fn or(self, other: Self) -> Self {
         self.zip(other, |a, b| a | b)
     }
 
@@ -94,6 +94,12 @@ pub(crate) struct Node {
 pub(crate) const NO_NODE: u32 = u32::MAX;
 /// States one instruction may have: the product of the counts around it.
 const MAX_STATES: usize = 4096;
+/// States a program may have, one word each in a block of the record.
+/// Instructions past it are tried without a record.
+const MAX_ALL_STATES: usize = 1 << 17;
+/// Passes over a program for its first bytes. Each settles one more level
+/// of nested loops.
+const MAX_PASSES: usize = 32;
 
 #[derive(Clone)]
 #[expect(clippy::struct_excessive_bools, reason = "each is one independent fact about the pattern")]
@@ -230,7 +236,7 @@ fn join_literals(insts: Vec<Inst>) -> Vec<Inst> {
 fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
     let insts = &draft.insts;
     let mut first = vec![First::default(); insts.len()];
-    loop {
+    for _ in 0..MAX_PASSES {
         let mut changed = false;
         for pc in (0..insts.len()).rev() {
             let next = |n: usize| first.get(n).copied().unwrap_or_default();
@@ -259,23 +265,35 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
             return first;
         }
     }
+    // Every byte is always a sound answer.
+    first.fill(First::ALL);
+    first
 }
 
-/// The counted loops as (slot, states, first, last instruction).
-fn counted_loops(insts: &[Inst]) -> Vec<(u32, u32, usize, usize)> {
-    let mut loops = Vec::new();
+/// A counted loop: its counter, the values it takes, and the first and
+/// last instruction that run while it counts.
+struct Counted {
+    slot: u32,
+    states: u32,
+    first: usize,
+    last: usize,
+}
+
+/// The counted loops in program order, so that one comes before those in it.
+fn counted_loops(insts: &[Inst], slots: usize) -> Vec<Counted> {
+    let mut found: Vec<(Option<u16>, usize)> = vec![(None, 0); slots];
     for (pc, inst) in insts.iter().enumerate() {
-        let Inst::Zero(slot) = *inst else { continue };
-        let limit = insts[pc..].iter().find_map(|inst| match *inst {
-            Inst::Inc { slot: s, limit } if s == slot => Some(u32::from(limit)),
-            _ => None,
-        });
-        let last = (pc..insts.len()).rfind(|&at| insts[at] == Inst::Jump(index(pc + 1)));
-        if let (Some(limit), Some(last)) = (limit, last) {
-            loops.push((slot, limit + 1, pc + 1, last));
+        match *inst {
+            Inst::Inc { slot, limit } => found[slot as usize].0 = Some(limit),
+            Inst::Jump(to) if to > 0 && let Inst::Zero(slot) = insts[to as usize - 1] => found[slot as usize].1 = pc,
+            _ => {}
         }
     }
-    loops
+    insts.iter().enumerate().filter_map(|(pc, inst)| {
+        let Inst::Zero(slot) = *inst else { return None };
+        let (limit, last) = found[slot as usize];
+        Some(Counted { slot, states: u32::from(limit?) + 1, first: pc + 1, last })
+    }).collect()
 }
 
 fn leading_run(insts: &[Inst]) -> Option<usize> {
@@ -353,32 +371,38 @@ impl Program {
     /// need a record. The exits of a bounded run are reached from many
     /// starts of the run.
     fn number_states(&mut self) {
-        let loops = counted_loops(&self.insts);
+        let loops = counted_loops(&self.insts, self.slots);
+        let mut ahead = loops.iter().peekable();
+        // The loops around an instruction, the innermost last.
+        let mut around: Vec<&Counted> = Vec::new();
         let degree = in_degrees(&self.insts);
-        for (pc, &paths) in degree.iter().enumerate().take(self.insts.len()) {
+        for (pc, &paths) in degree.iter().enumerate() {
+            while around.pop_if(|inner| inner.last < pc).is_some() {}
+            around.extend(std::iter::from_fn(|| ahead.next_if(|inner| inner.first <= pc)));
             let after_bounded = pc > 0 && matches!(self.insts[pc - 1], Inst::Run { max: 1.., .. });
             let star = matches!(self.insts[pc], Inst::Run { max: 0, .. });
             let joined = (paths > 1 || after_bounded) && !matches!(self.insts[pc], Inst::Fail);
-            let node = self.node(joined, pc, &loops);
+            let node = self.node(joined, &around);
             self.nodes.push(node);
-            let node = self.node(star, pc, &loops);
+            let node = self.node(star, &around);
             self.stars.push(node);
         }
     }
 
-    fn node(&mut self, wanted: bool, pc: usize, loops: &[(u32, u32, usize, usize)]) -> Node {
+    /// The states of an instruction within the loops AROUND it, if WANTED.
+    fn node(&mut self, wanted: bool, around: &[&Counted]) -> Node {
+        const NONE: Node = Node { base: NO_NODE, counters: (0, 0) };
+        if !wanted { return NONE; }
         let from = self.counters.len();
         let mut states = 1usize;
-        for &(slot, count, first, last) in loops {
-            if (first..=last).contains(&pc) {
-                self.counters.push((slot, index(states)));
-                states = states.saturating_mul(count as usize);
-                if states > MAX_STATES { break; }
-            }
+        for counted in around {
+            self.counters.push((counted.slot, index(states)));
+            states *= counted.states as usize;
+            if states > MAX_STATES { break; }
         }
-        if !wanted || states > MAX_STATES {
+        if states > MAX_STATES || self.states + states > MAX_ALL_STATES {
             self.counters.truncate(from);
-            return Node { base: NO_NODE, counters: (0, 0) };
+            return NONE;
         }
         let base = index(self.states);
         self.states += states;

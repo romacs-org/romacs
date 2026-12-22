@@ -111,3 +111,13 @@ fn backslash_at_end_is_trailing() {
 fn interval_without_preceding_atom_is_literal() {
     assert_eq!(match_len("\\{1\\}", "{1}"), Some(3));
 }
+
+/// It repeats all of what it follows, the operator too. GNU's answers.
+#[test]
+fn interval_after_a_postfix_takes_the_whole_operand() {
+    assert_eq!(match_len("a*\\{2\\}", "aa"), Some(2));
+    assert_eq!(match_len("a*\\{2\\}", ""), Some(0));
+    assert_eq!(match_len("a+\\{2\\}", "aa"), Some(2));
+    assert_eq!(match_len("a+\\{2\\}", "a"), None);
+    assert_eq!(match_len("ba?\\{2\\}c", "baac"), Some(4));
+}

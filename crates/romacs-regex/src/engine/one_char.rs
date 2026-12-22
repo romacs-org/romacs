@@ -20,7 +20,7 @@ pub(crate) enum Kind {
     Set { negate: bool, bitmap: [u8; 32], ranges: Vec<(u32, u32)>, classes: u32 },
     Syntax { class: u8, negate: bool },
     Category { category: u8, negate: bool },
-    /// Alternatives of one character each.
+    /// Alternatives of one character each, none a union itself.
     Union(Vec<Class>),
 }
 
@@ -104,10 +104,7 @@ impl Class {
         let baked = |set| (false, set, set);
         let (host_ascii, hit, possible) = match &kind {
             Kind::Syntax { .. } | Kind::Category { .. } => (true, 0, u128::MAX),
-            Kind::Union(of) => of.iter().fold((false, 0, 0), |(host, hit, possible), class| {
-                let ascii = class.ascii.map(u128::from);
-                (host || class.host_ascii, hit | ascii[0] | ascii[1] << 64, possible | class.first.ascii())
-            }),
+            Kind::Union(_) => unreachable!("`Class::union` makes those"),
             Kind::Any => baked(!Fold::ascii_of(fold, u32::from(b'\n'))),
             Kind::Char(c) => baked(Fold::ascii_of(fold, *c)),
             Kind::Set { negate, bitmap, classes, .. } => {
@@ -125,12 +122,32 @@ impl Class {
             }
         };
         let high = match &kind {
-            Kind::Union(of) => of.iter().any(|class| class.first.has(0x80)),
             Kind::Char(c) => *c >= 0x80 || fold.is_some_and(Fold::takes_wide),
             _ => true,
         };
         let first = First::new(possible, high);
         Self { ascii: [first_word(hit), first_word(hit >> 64)], host_ascii, kind, first }
+    }
+
+    /// One of OF. The members of a union among them join it, so that the
+    /// test does not recur as deep as the pattern nests.
+    pub(crate) fn union(of: Vec<Self>) -> Self {
+        let mut union = Self { ascii: [0; 2], host_ascii: false, kind: Kind::Any, first: First::default() };
+        let mut members = Vec::new();
+        for class in of {
+            union.ascii = std::array::from_fn(|i| union.ascii[i] | class.ascii[i]);
+            union.host_ascii |= class.host_ascii;
+            union.first = union.first.or(class.first);
+            let Kind::Union(mut more) = class.kind else {
+                members.push(class);
+                continue;
+            };
+            // Move the fewer.
+            if more.len() > members.len() { std::mem::swap(&mut more, &mut members); }
+            members.append(&mut more);
+        }
+        union.kind = Kind::Union(members);
+        union
     }
 
     pub(crate) fn first(&self) -> First {

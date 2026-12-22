@@ -14,9 +14,12 @@
 //! is recorded only when its visit has failed. Elsewhere it is recorded on
 //! arrival, which is the same thing and needs no stack.
 
+mod loops;
+
 use super::memo::Memo;
 use super::one_char::{Reader, char_equal};
-use super::program::{First, Inst, Mode, NO_NODE, Node, Program};
+use super::parse::MAX_GROUP;
+use super::program::{Inst, NO_NODE, Node, Program};
 use super::search::filters_off;
 use super::subject::{Subject, text_char};
 use crate::emacs_char;
@@ -33,6 +36,8 @@ const STACK_LIMIT: usize = 1 << 20;
 const STACK_KEPT: usize = 1 << 14;
 /// Work between looks at the clock: `C-g`, and the budgets below.
 const QUANTUM: i64 = 4096;
+/// Characters a loop or comparison passes between looks for `C-g`.
+const STRETCH: usize = 4096;
 /// Work a search may do before it starts the record: a base, and so much
 /// per byte it has covered.
 const PLAIN_WORK: u64 = 8192;
@@ -64,15 +69,12 @@ const VISIT: usize = usize::MAX - 1;
 pub(crate) struct Recording {
     /// Work a search may do before it starts; `None` starts at once.
     pub(crate) after: Option<u64>,
-    /// Bytes the record may take; none, and the search gives up instead.
+    /// Bytes the record may take.
     pub(crate) limit: usize,
 }
 
 impl Recording {
     pub(crate) const WHEN_BUSY: Self = Self { after: Some(PLAIN_WORK), limit: RECORD_LIMIT };
-    /// Gives up where only a record would help.
-    #[cfg(test)]
-    pub(crate) const NEVER: Self = Self { after: Some(1 << 18), limit: 0 };
     #[cfg(test)]
     pub(crate) const ALWAYS: Self = Self { after: None, limit: RECORD_LIMIT };
     /// One block: failures are mostly forgotten.
@@ -197,7 +199,8 @@ pub(crate) struct Matcher {
     origin: Option<usize>,
     /// The candidate being tried.
     at: usize,
-    /// Candidates after `.0`, up to `.1`, that must fail.
+    /// Candidates after `.0`, up to `.1`, that must fail: they begin within
+    /// the leading run of one that has failed.
     skip: (usize, usize),
     dirty: bool,
     record_limit: usize,
@@ -265,9 +268,10 @@ impl Matcher {
         #[cfg(test)]
         ATTEMPTS.set(ATTEMPTS.get() + 1);
         if self.stopped.is_some() { return None; }
-        if !filters_off() {
-            if pos > self.skip.0 && pos <= self.skip.1 { return None; }
-            if pos < subject.stop && !program.first[0].has(subject.text[pos]) { return None; }
+        if !filters_off()
+            && ((pos > self.skip.0 && pos <= self.skip.1) || (pos < subject.stop && !program.first[0].has(subject.text[pos])))
+        {
+            return self.pass_over();
         }
         self.start_at(pos);
         let reader = Reader {
@@ -299,6 +303,17 @@ impl Matcher {
         }
     }
 
+    /// A candidate that must fail. Many in a row must still hear `C-g`.
+    #[inline]
+    fn pass_over(&mut self) -> Option<usize> {
+        self.fuel -= 1;
+        if self.fuel < -QUANTUM {
+            self.settle(0);
+            if crate::host::quit_pending() { self.stopped = Some(Stop::Quit); }
+        }
+        None
+    }
+
     /// Forget the candidate before the one at POS.
     #[inline]
     fn start_at(&mut self, pos: usize) {
@@ -321,15 +336,13 @@ impl Matcher {
         regs.start.push(register_position(pos));
         regs.end.push(register_position(end));
         let position = |slot: usize| if slot == UNSET { -1 } else { register_position(slot) };
-        for group in 1..=program.groups.min(255) {
+        // Later groups count but capture nothing, and need no room.
+        for group in 1..=program.groups.min(MAX_GROUP) {
             let (start, end) = (self.slots[2 * group], self.slots[2 * group + 1]);
             // An end is only meaningful once its group has begun again.
             regs.start.push(position(start));
             regs.end.push(position(end));
         }
-        // Later groups count but capture nothing.
-        regs.start.resize(program.groups + 1, -1);
-        regs.end.resize(program.groups + 1, -1);
     }
 }
 
@@ -434,7 +447,7 @@ impl Machine<'_> {
                         pc += 1;
                     }
                     Inst::Backref(group) => {
-                        (go, d) = self.backref(usize::from(group), d);
+                        (go, d) = flow!(self.backref(usize::from(group), d));
                         pc += 1;
                     }
                     Inst::Match => {
@@ -467,7 +480,7 @@ impl Machine<'_> {
         let covered = if RECORD { 0 } else { matcher.at.abs_diff(matcher.origin.unwrap_or(d)) + d.abs_diff(matcher.at) };
         let earned = PLAIN_WORK_PER_BYTE * covered as u64;
         if matcher.work <= matcher.budget.saturating_add(QUANTUM.cast_unsigned() + earned) { return Ok(()); }
-        if RECORD || self.program.backrefs || matcher.record_limit == 0 { return Err(End::Stopped(Stop::Work)); }
+        if RECORD || self.program.backrefs { return Err(End::Stopped(Stop::Work)); }
         Err(End::Record(pc, d))
     }
 
@@ -586,193 +599,40 @@ impl Machine<'_> {
         (true, d)
     }
 
-    fn backref(&mut self, group: usize, d: usize) -> (bool, usize) {
+    /// Whether the text at D repeats GROUP. It spans as many bytes, as in
+    /// GNU, even where characters of other lengths fold together.
+    fn backref(&mut self, group: usize, d: usize) -> Flow<(bool, usize)> {
         let text = self.subject.text;
         let (start, end) = (self.matcher.slots[2 * group], self.matcher.slots[2 * group + 1]);
-        let Some(captured) = (start != UNSET && end != UNSET).then(|| text.get(start..end)).flatten() else { return (false, d) };
+        let Some(captured) = (start != UNSET && end != UNSET).then(|| text.get(start..end)).flatten() else { return Ok((false, d)) };
         let next = d + captured.len();
-        if next > self.subject.stop { return (false, self.subject.stop.max(d)); }
+        if next > self.subject.stop { return Ok((false, self.subject.stop.max(d))); }
         let window = &text[d..next];
-        let equal = |a: &[u8], b: &[u8]| {
-            let fold = |&b: &u8| re_tr(self.reader.translate, u32::from(b));
-            a == b || (self.reader.translate.is_some() && a.iter().map(fold).eq(b.iter().map(fold)))
-        };
-        // Most differ early: only the rest of a long one is worth charging.
-        let head = captured.len().min(64);
-        let mut same = equal(&captured[..head], &window[..head]);
-        if same && head < captured.len() {
-            same = equal(&captured[head..], &window[head..]);
-            self.matcher.fuel -= (captured.len() / 128).cast_signed() as i64;
-        }
-        (same, next)
+        let same = captured == window;
+        // Most differ early: only a long one that agrees is worth charging.
+        if same { self.matcher.fuel -= (captured.len() / 128).cast_signed() as i64; }
+        Ok((same || (self.reader.translate.is_some() && self.folds_to(captured, window)?), next))
     }
 
-    /// Enter the one-character loop at PC. Returns its first exit.
-    #[inline]
-    fn run_loop<const RECORD: bool>(&mut self, pc: usize, d: usize) -> Flow<Option<usize>> {
-        let Inst::Run { class, min, max, mode } = self.program.insts[pc] else { return Ok(None) };
-        let class = &self.program.classes[class as usize];
-        let (text, stop) = (self.subject.text, self.subject.stop);
-        let mut lo = d;
-        for _ in 0..min {
-            let len = if lo < stop { class.step(&self.reader, text, lo) } else { 0 };
-            if len == 0 { return self.short(lo); }
-            lo += len;
-        }
-        if RECORD { return self.record_loop(pc, d, lo); }
-        if mode == Mode::Lazy { return self.lazy_exit::<false>(pc, lo, lo, true); }
-        let mut hi = lo;
-        let mut left = if max == 0 { usize::MAX } else { usize::from(max - min) };
-        while left != 0 {
-            if hi >= stop {
-                if self.horizon { return Err(End::Stopped(Stop::Horizon)); }
-                break;
-            }
-            let len = class.step(&self.reader, text, hi);
-            if len == 0 { break; }
-            hi += len;
-            left -= 1;
-        }
-        self.matcher.fuel -= (hi - d).cast_signed() as i64;
-        // A later start in this run has only some of the same exits.
-        if self.program.leading_run == Some(pc) { self.matcher.skip.1 = hi; }
-        if mode == Mode::Possessive || hi == lo { return Ok(Some(hi)); }
-        let Some(at) = self.exit_below(pc, lo, hi) else { return Ok(None) };
-        if at > lo { self.push(pc, at, lo)?; }
-        Ok(Some(at))
-    }
-
-    /// A loop that cannot make its minimum fails, or needs more text.
-    fn short(&self, d: usize) -> Flow<Option<usize>> {
-        if self.horizon && d >= self.subject.stop { Err(End::Stopped(Stop::Horizon)) } else { Ok(None) }
-    }
-
-    /// The last position in `lo..=hi` whose next byte can go on.
-    #[inline]
-    fn exit_below(&self, pc: usize, lo: usize, hi: usize) -> Option<usize> {
-        let first: First = self.program.first[pc + 1];
-        let text = self.subject.text;
-        if hi >= self.subject.stop { return Some(hi); }
-        let multibyte = self.reader.multibyte;
-        text[lo..=hi].iter().rposition(|&b| first.has(b) && !(multibyte && b & 0xC0 == 0x80)).map(|at| lo + at)
-    }
-
-    /// The next exit of a loop whose last one failed; drops its frame when
-    /// none is left.
-    fn next_exit<const RECORD: bool>(&mut self, frame: Frame) -> Flow<Option<usize>> {
-        let pc = frame.pc as usize;
-        let Inst::Run { mode, .. } = self.program.insts[pc] else { return Ok(None) };
-        if mode == Mode::Lazy { return self.lazy_exit::<RECORD>(pc, frame.lo, frame.d, false); }
-        let at = if frame.d > frame.lo { self.exit_below(pc, frame.lo, frame.d - 1) } else { None };
-        self.matcher.fuel -= (frame.d - at.unwrap_or(frame.lo)).cast_signed() as i64;
-        if RECORD && self.program.reentrant {
-            self.record_star(pc, at.map_or(frame.lo, |at| at + 1), frame.d);
-        }
-        match at {
-            Some(at) if at > frame.lo || (RECORD && self.program.reentrant) => {
-                self.matcher.frames.last_mut().expect("the frame being retried").d = at;
-            }
-            _ => { self.matcher.frames.pop(); }
-        }
-        Ok(at)
-    }
-
-    /// The first exit of a lazy loop at D, or the next one past it.
-    fn lazy_exit<const RECORD: bool>(&mut self, pc: usize, lo: usize, mut d: usize, entering: bool) -> Flow<Option<usize>> {
-        let Inst::Run { class, .. } = self.program.insts[pc] else { return Ok(None) };
-        let class = &self.program.classes[class as usize];
-        let (text, stop) = (self.subject.text, self.subject.stop);
-        let first = self.program.first[pc + 1];
-        let star = if RECORD { self.star(pc) } else { None };
-        let from = d;
-        let mut try_here = entering;
-        let found = loop {
-            if try_here {
-                if let Some(star) = star
-                    && let Some(memo) = &mut self.matcher.memo
-                {
-                    if memo.failed(star, d) { break None; }
-                    if !self.program.reentrant { memo.record(star, d); }
-                }
-                if d >= stop || first.has(text[d]) { break Some(d); }
-            }
-            try_here = true;
-            if d >= stop {
-                if self.horizon { return Err(End::Stopped(Stop::Horizon)); }
-                break None;
-            }
-            let len = class.step(&self.reader, text, d);
-            if len == 0 { break None; }
-            d += len;
-        };
-        self.matcher.fuel -= (d - from).cast_signed() as i64;
-        match found {
-            Some(at) if entering => self.push(pc, at, lo)?,
-            Some(at) => self.matcher.frames.last_mut().expect("the frame being retried").d = at,
-            None => {
-                if RECORD && self.program.reentrant { self.record_star(pc, lo, d); }
-                if !entering { self.matcher.frames.pop(); }
-            }
-        }
-        Ok(found)
-    }
-
-    fn star(&self, pc: usize) -> Option<usize> {
-        let node = self.program.stars[pc];
-        (node.base != NO_NODE).then(|| self.state(node))
-    }
-
-    /// Every exit of the loop at PC from LO to HI has failed.
-    fn record_star(&mut self, pc: usize, lo: usize, hi: usize) {
-        if let Some(star) = self.star(pc) {
-            for d in lo..=hi { self.record(star, d); }
-        }
-    }
-
-    /// Enter a loop with the record on: stop where an earlier visit of the
-    /// loop has already tried every exit further on.
-    fn record_loop(&mut self, pc: usize, entry: usize, lo: usize) -> Flow<Option<usize>> {
-        let Inst::Run { class, min, max, mode } = self.program.insts[pc] else { return Ok(None) };
-        if mode == Mode::Lazy { return self.lazy_exit::<true>(pc, lo, lo, true); }
-        let class = &self.program.classes[class as usize];
-        let (text, stop) = (self.subject.text, self.subject.stop);
-        let star = self.star(pc);
-        let reentrant = self.program.reentrant;
-        let mut left = if max == 0 { usize::MAX } else { usize::from(max - min) };
-        // The last position not known to fail.
-        let mut hi = None;
-        let mut d = lo;
+    /// Whether A and B are the same characters but for their case.
+    fn folds_to(&mut self, a: &[u8], b: &[u8]) -> Flow<bool> {
+        let (mut at, mut other, mut seen) = (0, 0, 0usize);
         loop {
-            if let Some(star) = star && let Some(memo) = &mut self.matcher.memo {
-                if memo.failed(star, d) {
-                    // The longest run is the only one that could match.
-                    if mode == Mode::Possessive && !reentrant { hi = None; }
-                    break;
-                }
-                if !reentrant { memo.record(star, d); }
-            }
-            hi = Some(d);
-            if left == 0 { break; }
-            if d >= stop {
-                if self.horizon { return Err(End::Stopped(Stop::Horizon)); }
-                break;
-            }
-            let len = class.step(&self.reader, text, d);
-            if len == 0 { break; }
-            d += len;
-            left -= 1;
+            let multibyte = self.reader.multibyte;
+            let (Some((x, width)), Some((y, wide))) = (text_char(a, at, multibyte), text_char(b, other, multibyte)) else {
+                return Ok(at == a.len() && other == b.len());
+            };
+            if x != y && re_tr(self.reader.translate, x) != re_tr(self.reader.translate, y) { return Ok(false); }
+            (at, other, seen) = (at + width, other + wide, seen + 1);
+            if seen.is_multiple_of(STRETCH) { poll()?; }
+            if seen.is_multiple_of(16) { self.matcher.fuel -= 1; }
         }
-        self.matcher.fuel -= (d - entry).cast_signed() as i64;
-        let Some(hi) = hi else { return Ok(None) };
-        if !reentrant && mode == Mode::Possessive { return Ok(Some(hi)); }
-        let at = self.exit_below(pc, lo, hi);
-        if reentrant {
-            self.record_star(pc, at.map_or(lo, |at| at + 1), hi);
-        }
-        let Some(at) = at else { return Ok(None) };
-        if at > lo || reentrant { self.push(pc, at, lo)?; }
-        Ok(Some(at))
     }
+}
+
+/// Stop for a pending `C-g`.
+fn poll() -> Flow<()> {
+    if crate::host::quit_pending() { Err(End::Stopped(Stop::Quit)) } else { Ok(()) }
 }
 
 #[cold]

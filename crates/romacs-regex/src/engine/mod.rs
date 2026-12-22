@@ -14,6 +14,7 @@
 //! | `one_char` | one-character tests | `execute_charset`, `skip_one_char` |
 //! | `subject` | the text, and tests of a position | `AT_WORD_BOUNDARY` |
 //! | `run` | the matcher | `re_match_2_internal` |
+//! | `run::loops` | loops over one character | `re_match_2_internal`'s `on_failure_jump_smart` |
 //! | `memo` | the failures it has recorded | none |
 //! | `search` | one match, and the search loops | `re_match_2`, `re_search_2` |
 //! | `literals`, `required`, `syntax_lead` | what a match must begin with or hold | `re_compile_fastmap` |
@@ -49,6 +50,9 @@ mod bound_tests;
 #[cfg(test)]
 #[path = "tests/compile_test.rs"]
 mod compile_tests;
+#[cfg(test)]
+#[path = "tests/differential_test.rs"]
+mod differential_tests;
 #[cfg(test)]
 #[path = "tests/emacs_test.rs"]
 mod construct_tests;

@@ -1,15 +1,14 @@
-//! Loops: GNU's rules for an iteration that matches empty, long runs, and
-//! that recording failures changes no answer.
+//! Loops: GNU's rules for an iteration that matches empty, and long runs.
 //!
 //! GNU-pinned values below are GNU's `(and (string-match RE S) (match-data t))`
 //! under the standard syntax table. `tools/regex_oracle.py` records them live.
 
-use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile, register_position};
+use crate::engine::pattern::{MatchRegisters, regex_compile, register_position};
 use crate::engine::run::Recording;
-use crate::engine::search::{re_match, re_search};
+use crate::engine::search::re_search;
 use crate::engine::syntax::DefaultSyntaxLookup;
 use crate::take_matcher_error;
-use crate::test_utils::{Rng, every_start, recording};
+use crate::test_utils::recording;
 
 const WAYS: [Recording; 3] = [Recording::WHEN_BUSY, Recording::ALWAYS, Recording::TINY];
 
@@ -129,120 +128,4 @@ fn searches_gnu_gives_up_are_answered() {
 fn a_full_stack_is_an_error() {
     let text = "ab".repeat(2_000_000);
     assert_eq!(string_match("\\(\\(a\\|b\\|ab\\)\\)*\\2c", &text), Err("Stack overflow in regexp matcher"));
-}
-
-const ATOMS: &[&str] = &[
-    "a",
-    "b",
-    "ab",
-    ".",
-    "[ab]",
-    "[^a]",
-    "\\w",
-    "\\W",
-    "\\s-",
-    "\\S-",
-    "\\sw",
-    "é",
-    "\\b",
-    "\\B",
-    "\\<",
-    "\\>",
-    "\\_<",
-    "\\_>",
-    "^",
-    "$",
-    "\\`",
-    "\\'",
-    "\\=",
-    "\\cl",
-    "[[:alpha:]]",
-    "_",
-];
-const QUANTIFIERS: &[&str] = &["", "", "", "*", "+", "?", "*?", "+?", "??", "\\{0,2\\}", "\\{2,3\\}"];
-
-fn gen_pattern(rng: &mut Rng, depth: usize) -> String {
-    let mut out = String::new();
-    let terms = 1 + rng.below(3);
-    for _ in 0..terms {
-        if depth > 0 && rng.below(3) == 0 {
-            out.push_str(rng.pick(&["\\(", "\\(?:"]));
-            let arms = 1 + rng.below(3);
-            for arm in 0..arms {
-                if arm > 0 {
-                    out.push_str("\\|");
-                }
-                // An empty arm makes the group nullable.
-                if rng.below(5) != 0 {
-                    out.push_str(&gen_pattern(rng, depth - 1));
-                }
-            }
-            out.push_str("\\)");
-        } else {
-            out.push_str(rng.pick(ATOMS));
-        }
-        out.push_str(rng.pick(QUANTIFIERS));
-    }
-    out
-}
-
-fn gen_text(rng: &mut Rng, max_len: usize) -> Vec<u8> {
-    let mut text = String::new();
-    for _ in 0..rng.below(max_len + 1) {
-        text.push_str(rng.pick(&["a", "a", "b", " ", "\n", "é", "_", "-"]));
-    }
-    text.into_bytes()
-}
-
-fn char_boundaries(text: &[u8]) -> Vec<usize> {
-    (0..=text.len())
-        .filter(|&i| i == text.len() || (text[i] & 0xC0) != 0x80)
-        .collect()
-}
-
-/// Over random patterns with nested, nullable, lazy and counted loops,
-/// alternations with empty arms, every assertion, syntax and category
-/// classes, POSIX matching, multibyte text and case folding: a search
-/// answers alike whatever it records and whatever starts it passes over, in
-/// both directions, and so does a match at each position.
-#[test]
-fn recording_and_filters_change_no_answer() {
-    let mut rng = Rng(0x5105_2026_1018);
-    let (mut compared, mut unsettled) = (0, 0);
-    for case in 0..40_000 {
-        let source = gen_pattern(&mut rng, 2);
-        let (fold, posix) = (rng.below(4) == 0, rng.below(8) == 0);
-        let Ok(pattern) = regex_compile(&source, posix, fold) else { continue };
-        let text = gen_text(&mut rng, 10);
-        let bounds = char_boundaries(&text);
-        let [start, stop, point] = std::array::from_fn(|_| bounds[rng.below(bounds.len())]);
-        let run = || answers(&pattern, &text, start, stop, point);
-        let expected = recording(Recording::NEVER, || every_start(run));
-        if expected.is_err() {
-            unsettled += 1;
-            continue;
-        }
-        for how in WAYS {
-            assert_eq!(
-                recording(how, run),
-                expected,
-                "case {case}: {source:?} (fold {fold}, posix {posix}) {how:?} on {:?} from {start} to {stop}, point {point}",
-                String::from_utf8_lossy(&text)
-            );
-        }
-        compared += 1;
-    }
-    assert!(compared > 20_000 && unsettled * 50 < compared, "{compared} compared, {unsettled} too long without a record");
-}
-
-type Answer = Option<(usize, MatchRegisters)>;
-
-fn answers(pattern: &CompiledPattern, text: &[u8], start: usize, stop: usize, point: usize) -> Result<[Answer; 3], &'static str> {
-    let syntax = &DefaultSyntaxLookup;
-    let settled = |answer: Answer| take_matcher_error().map_or(Ok(answer), Err);
-    Ok([
-        settled(re_search(pattern, text, start, stop.cast_signed() - start.cast_signed(), syntax, point))?,
-        settled(re_search(pattern, text, start, -start.cast_signed(), syntax, point))?,
-        settled(re_match(pattern, text, start, text.len(), syntax, point))?,
-    ])
 }

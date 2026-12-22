@@ -10,6 +10,7 @@ use crate::emacs_char;
 use crate::engine::charset::parse_charset;
 use crate::engine::class::{regex_char_to_unibyte, regex_unibyte_to_char};
 use crate::engine::translate::CaseTranslation;
+use crate::host::quit_pending;
 use crate::syntax_class::SyntaxClass;
 
 /// Error from regex compilation.
@@ -33,6 +34,16 @@ impl RegexCompileError {
 
     fn too_big() -> Self {
         Self::new("Regular expression too big")
+    }
+
+    fn quit() -> Self {
+        Self::new("Quit")
+    }
+
+    /// Whether the host's quit stopped the compiler, not the pattern.
+    #[must_use]
+    pub fn is_quit(&self) -> bool {
+        self.message == "Quit"
     }
 
     fn invalid() -> Self {
@@ -74,6 +85,8 @@ struct Atom {
     start: usize,
     empty: bool,
     before: bool,
+    /// Only the last character of the literal at `start`.
+    character: bool,
 }
 
 struct Parser<'a> {
@@ -94,7 +107,14 @@ const LOOP_SLOTS: u32 = 1 << 24;
 const PREMATURE: &str = "Premature end of regular expression";
 
 /// GNU `MAX_REGNUM`: later groups count but capture nothing.
-const MAX_GROUP: usize = 255;
+pub(super) const MAX_GROUP: usize = 255;
+
+/// Instructions a program may have, a literal counting as one. GNU's
+/// compiled pattern may not pass as many bytes, and each instruction takes
+/// one there at least, so no pattern GNU accepts is refused.
+const MAX_INSTS: usize = 1 << 15;
+/// Characters or operators read between looks for a quit.
+const POLL: usize = 64;
 
 pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Option<&CaseTranslation>) -> Result<Program, RegexCompileError> {
     let draft = Draft { insts: Vec::new(), pool: Vec::new(), classes: Vec::new(), groups: 0, slots: 0, posix, nullable: false, reads_lookup: false };
@@ -123,13 +143,17 @@ fn distance(from: usize, to: usize) -> u32 {
 
 impl Parser<'_> {
     fn parse(&mut self) -> Result<(), RegexCompileError> {
+        let mut steps = 0;
         while let Some(&c) = self.bytes.get(self.pos) {
             self.pos += 1;
+            steps += 1;
+            if steps % POLL == 0 && quit_pending() { return Err(RegexCompileError::quit()); }
+            if self.here() > MAX_INSTS { return Err(RegexCompileError::too_big()); }
             match c {
                 b'^' if self.pos == 1 || at_begline_loc_p(self.bytes, self.pos) => self.anchor(Assertion::LineStart),
                 b'$' if self.pos == self.bytes.len() || at_endline_loc_p(self.bytes, self.pos) => self.assertion(Assertion::LineEnd),
                 b'.' => self.one(Kind::Any),
-                b'*' | b'+' | b'?' if self.last.is_some() => self.postfix(c)?,
+                b'*' | b'+' | b'?' if self.last.is_some() => self.postfix(c),
                 b'[' => self.charset()?,
                 b'\\' => self.escape()?,
                 _ => self.literal(c),
@@ -139,6 +163,8 @@ impl Parser<'_> {
             return Err(RegexCompileError::new("Unmatched ( or \\("));
         }
         self.close_arms();
+        // Two more end every program.
+        if self.here() + 2 > MAX_INSTS { return Err(RegexCompileError::too_big()); }
         self.draft.nullable = self.arms.any_empty;
         Ok(())
     }
@@ -154,7 +180,7 @@ impl Parser<'_> {
     }
 
     fn atom(&mut self, inst: Inst, empty: bool) {
-        self.last = Some(Atom { start: self.here(), empty, before: self.arms.empty });
+        self.last = Some(Atom { start: self.here(), empty, before: self.arms.empty, character: false });
         self.arms.empty &= empty;
         self.draft.insts.push(inst);
     }
@@ -183,6 +209,8 @@ impl Parser<'_> {
 
     fn charset(&mut self) -> Result<(), RegexCompileError> {
         let (negate, set) = parse_charset(self.bytes, &mut self.pos, self.multibyte, self.translate)?;
+        // Folding a wide range is long, and a quit cuts it short.
+        if quit_pending() { return Err(RegexCompileError::quit()); }
         self.one(Kind::Set { negate, bitmap: set.bitmap, ranges: set.ranges, classes: set.classes });
         Ok(())
     }
@@ -192,7 +220,7 @@ impl Parser<'_> {
         match c {
             b'(' => self.open_group()?,
             b')' => self.close_group()?,
-            b'|' => self.alternate()?,
+            b'|' => self.alternate(),
             b'`' => self.anchor(Assertion::TextStart),
             b'\'' => self.assertion(Assertion::TextEnd),
             b'=' => self.assertion(Assertion::Point),
@@ -292,7 +320,7 @@ impl Parser<'_> {
         if let Some(n) = group.number { self.save(n, 1); }
         let empty = self.arms.any_empty;
         self.arms = group.outer;
-        self.last = Some(Atom { start: group.start, empty, before: self.arms.empty });
+        self.last = Some(Atom { start: group.start, empty, before: self.arms.empty, character: false });
         self.arms.empty &= empty;
         Ok(())
     }
@@ -300,23 +328,30 @@ impl Parser<'_> {
     /// Make alternatives of one character each a single class.
     fn join_arms(&mut self) {
         let from = self.arms.first;
-        let arms: Vec<_> = self.draft.insts[from..].iter().skip(1).step_by(3).copied().chain(self.draft.insts.last().copied()).collect();
         let count = self.arms.exits.len() + 1;
+        // Each but the last is `Split; one; Jump`.
+        if count < 2 || self.here() - from != 3 * count - 2 { return; }
+        let arms: Vec<_> = self.draft.insts[from..].iter().skip(1).step_by(3).copied().chain(self.draft.insts.last().copied()).collect();
         let single = |inst: &Inst| match *inst {
             Inst::One(_) => true,
             Inst::Lit { at, len } => self.literal_char(at).1 == len as usize,
             _ => false,
         };
-        // Each but the last is `Split; one; Jump`.
-        if count < 2 || self.here() - from != 3 * count - 2 || arms.len() != count || !arms.iter().all(single) { return; }
-        let of = arms.into_iter().map(|inst| match inst {
-            Inst::One(class) => self.draft.classes[class as usize].clone(),
-            Inst::Lit { at, .. } => Class::new(Kind::Char(self.literal_char(at).0), self.fold.as_ref()),
-            _ => unreachable!("each is a class or a literal"),
+        if arms.len() != count || !arms.iter().all(single) { return; }
+        // The group's classes are the last made. Take them, for a copy at
+        // each level of a nest would add up.
+        let own = arms.iter().filter_map(|inst| if let Inst::One(class) = inst { Some(*class as usize) } else { None }).min();
+        let base = own.unwrap_or(self.draft.classes.len());
+        let mut taken: Vec<_> = self.draft.classes.split_off(base).into_iter().map(Some).collect();
+        let of = arms.into_iter().filter_map(|inst| match inst {
+            Inst::One(class) => taken[class as usize - base].take(),
+            Inst::Lit { at, .. } => Some(Class::new(Kind::Char(self.literal_char(at).0), self.fold.as_ref())),
+            _ => None,
         }).collect();
         self.draft.insts.truncate(from);
         self.arms.exits.clear();
-        self.one(Kind::Union(of));
+        self.draft.classes.push(Class::union(of));
+        self.atom(Inst::One(index(self.draft.classes.len() - 1)), false);
     }
 
     /// The character at AT of the literal pool and its length.
@@ -333,16 +368,8 @@ impl Parser<'_> {
         self.arms.any_empty |= self.arms.empty;
     }
 
-    /// GNU's compiled pattern may not pass 2^15 bytes. The same number of
-    /// instructions as the limit of one repeated or alternated part keeps
-    /// what a pattern of loops within loops moves small.
-    fn check_size(&self, start: usize) -> Result<(), RegexCompileError> {
-        if self.here() - start < 1 << 15 { Ok(()) } else { Err(RegexCompileError::too_big()) }
-    }
-
-    fn alternate(&mut self) -> Result<(), RegexCompileError> {
+    fn alternate(&mut self) {
         let start = self.arms.start;
-        self.check_size(start)?;
         let next = self.here() + 2;
         self.draft.insts.insert(start, Inst::Split { first: 1, second: distance(start, next) });
         self.arms.exits.push(self.here());
@@ -351,7 +378,23 @@ impl Parser<'_> {
         self.arms.any_empty |= self.arms.empty;
         self.arms.empty = true;
         self.last = None;
-        Ok(())
+    }
+
+    /// The atom a postfix operator or interval takes, an instruction of its
+    /// own if it is the last character of a literal.
+    fn operand(&mut self) -> Option<Atom> {
+        let mut atom = self.last.take()?;
+        if atom.character && let Inst::Lit { at, len } = self.draft.insts[atom.start] {
+            let bytes = &self.draft.pool[at as usize..(at + len) as usize];
+            let lead = if self.multibyte { bytes.iter().rposition(|&b| b & 0xC0 != 0x80).unwrap_or(0) } else { bytes.len() - 1 };
+            if lead > 0 {
+                self.draft.insts[atom.start] = Inst::Lit { at, len: index(lead) };
+                atom.start += 1;
+                self.draft.insts.push(Inst::Lit { at: at + index(lead), len: len - index(lead) });
+            }
+        }
+        atom.character = false;
+        Some(atom)
     }
 
     /// Replace a one-character atom by a loop over its class.
@@ -359,7 +402,7 @@ impl Parser<'_> {
         if start + 1 != self.here() { return false; }
         let class = match self.draft.insts[start] {
             Inst::One(class) => class,
-            Inst::Lit { at, .. } => {
+            Inst::Lit { at, len } if self.literal_char(at).1 == len as usize => {
                 let code = self.literal_char(at).0;
                 self.class(Kind::Char(code))
             }
@@ -378,9 +421,8 @@ impl Parser<'_> {
         LOOP_SLOTS + self.loops - 1
     }
 
-    fn postfix(&mut self, first: u8) -> Result<(), RegexCompileError> {
-        let Some(atom) = self.last.take() else { return Ok(()) };
-        self.check_size(atom.start)?;
+    fn postfix(&mut self, first: u8) {
+        let Some(atom) = self.operand() else { return };
         // GNU collapses adjacent operators, with any trailing ? marking
         // the resulting quantifier non-greedy. Intervals stay separate.
         let mut zero = first != b'+';
@@ -393,8 +435,12 @@ impl Parser<'_> {
                 many = true;
             }
         }
-        self.arms.empty = atom.before && (zero || atom.empty);
+        let empty = zero || atom.empty;
+        self.arms.empty = atom.before && empty;
+        // An interval may follow, and takes the whole of it.
+        self.last = Some(Atom { empty, ..atom });
         let start = atom.start;
+        if start == self.here() { return; }
         let mode = if greedy { Mode::Greedy } else { Mode::Lazy };
         if !many {
             let end = distance(start, self.here() + 1);
@@ -402,7 +448,6 @@ impl Parser<'_> {
         } else if !self.run(start, u16::from(!zero), 0, mode) {
             self.repeat(start, zero, greedy, atom.empty);
         }
-        Ok(())
     }
 
     /// `*` tests before its body, `+` after it.
@@ -431,14 +476,13 @@ impl Parser<'_> {
     fn interval(&mut self) -> Result<(), RegexCompileError> {
         let after_brace = self.pos;
         let (min, max) = parse_interval(self.bytes, &mut self.pos)?;
-        let Some(atom) = self.last.take() else {
+        let Some(atom) = self.operand() else {
             // GNU unfetch_interval: validate first, then treat the opening
             // brace as literal if there was no preceding atom.
             self.pos = after_brace;
             self.literal(b'{');
             return Ok(());
         };
-        self.check_size(atom.start)?;
         let empty = min == 0 || atom.empty;
         self.arms.empty = atom.before && empty;
         self.last = Some(Atom { empty, ..atom });
@@ -500,7 +544,15 @@ impl Parser<'_> {
         };
         let at = index(self.draft.pool.len());
         self.draft.pool.extend_from_slice(&encoded[..usize::from(len)]);
-        self.atom(Inst::Lit { at, len: u32::from(len) }, false);
+        let joins = self.last.is_some_and(|atom| atom.start + 1 == self.here());
+        if joins && let Some(Inst::Lit { at: start, len: before }) = self.draft.insts.last_mut() && *start + *before == at {
+            *before += u32::from(len);
+            let start = self.here() - 1;
+            self.last = Some(Atom { start, empty: false, before: self.arms.empty, character: true });
+            self.arms.empty = false;
+        } else {
+            self.atom(Inst::Lit { at, len: u32::from(len) }, false);
+        }
     }
 }
 

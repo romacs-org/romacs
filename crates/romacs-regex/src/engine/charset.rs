@@ -136,6 +136,8 @@ impl Charset<'_> {
         self.ranges.push((lo, hi));
         let Some(table) = self.translate else { return };
         for code in lo..=hi {
+            // The compiler asks again, and stops.
+            if (code - lo).is_multiple_of(1 << 14) && crate::host::quit_pending() { return; }
             let translated = table.translate(code);
             if let Some(byte) = regex_char_to_unibyte(translated) {
                 self.set(byte);
