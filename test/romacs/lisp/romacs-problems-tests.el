@@ -43,8 +43,50 @@
         (should-not (romacs-problems-publish 'lint again))
         (should (= 1 changes))
         (should (equal marks (overlays-in 1 14)))
-        ;; The new records are the ones read, with what their source put in them.
-        (should (cl-every (lambda (problem) (memq problem again)) (romacs-problems)))))))
+        ;; A record with something new in it is the one read.
+        (setf (romacs-problem-data (car again)) 'new)
+        (should-not (romacs-problems-publish 'lint again))
+        (should (equal marks (overlays-in 1 14)))
+        (should (equal '(new nil) (sort (mapcar #'romacs-problem-data (romacs-problems)))))))))
+
+(ert-deftest romacs-problems-lists-are-their-sources ()
+  "A source may say its own list and records again, and finds them as they were."
+  (romacs-problems-tests--with "one two three"
+    (let* ((pulled (romacs-problems-tests--here '(1 4 "a") '(5 8 "b")))
+           (pushed (romacs-problems-tests--here '(9 14 "c")))
+           (lists (list (copy-sequence pulled) (copy-sequence pushed))) marks)
+      (dotimes (_ 3)
+        (romacs-problems-publish 'lint pulled)
+        (romacs-problems-publish 'lint pushed t)
+        (should (equal '((1 4 "a") (5 8 "b") (9 14 "c")) (romacs-problems-tests--shown)))
+        (should (= 3 (length (romacs-problems-found 'lint)))))
+      (setq marks (overlays-in 1 14))
+      (romacs-problems-publish 'lint (append pulled pushed))
+      (should (equal marks (overlays-in 1 14)))
+      (should (equal lists (list pulled pushed)))
+      ;; Said again after the text moved, a record's old mark goes.
+      (goto-char 1) (insert "0 ")
+      (romacs-problems-publish 'lint pulled)
+      (should (equal '((1 4 "a") (5 8 "b")) (romacs-problems-tests--shown))))))
+
+(ert-deftest romacs-problems-in-the-order-said ()
+  "Of those at one place the first said is marked first."
+  (romacs-problems-tests--with "one two"
+    (let ((said (romacs-problems-tests--here '(1 4 "a") '(1 4 "b") '(1 4 "c"))) one-by-one)
+      (dolist (problem said) (overlay-put (make-overlay 1 4) 'one (romacs-problem-message problem)))
+      (setq one-by-one (delq nil (mapcar (lambda (mark) (overlay-get mark 'one)) (overlays-in 1 4))))
+      (romacs-problems-publish 'lint said)
+      (should (equal one-by-one (mapcar #'romacs-problem-message (romacs-problems))))
+      (should (equal '("a" "b" "c") (mapcar #'romacs-problem-message (romacs-problems-found 'lint)))))))
+
+(ert-deftest romacs-problems-a-failing-reader ()
+  "It keeps neither the others nor the list from being told and kept."
+  (romacs-problems-tests--with "one two"
+    (let ((debug-on-error nil) (inhibit-message t))
+      (push (lambda () (error "No")) romacs-problems-changed-hook)
+      (should (equal (list here) (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a")))))
+      (should (= 1 changes))
+      (should (= 1 (length (romacs-problems-found 'lint)))))))
 
 (ert-deftest romacs-problems-only-what-changed-moves ()
   (romacs-problems-tests--with "(one two three"
@@ -61,15 +103,20 @@
   (romacs-problems-tests--with "one two"
     (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a")))
     (let ((problem (car (romacs-problems-tests--here '(1 4 "a")))))
-      (setf (romacs-problem-properties problem) '((face . shadow)))
-      (should (romacs-problems-publish 'lint (list problem)))
-      (should (equal '(shadow) (mapcar (lambda (mark) (overlay-get mark 'face)) (overlays-at 1)))))))
+      (dolist (look (list 'shadow (propertize "!" 'face 'error) (propertize "!" 'face 'shadow)))
+        ;; In place, as Flymake settles a record it is given again.
+        (setf (romacs-problem-properties problem) `((look . ,look)))
+        (should (romacs-problems-publish 'lint (list problem)))
+        (should (cl-every #'equal-including-properties
+                          (list look) (mapcar (lambda (mark) (overlay-get mark 'look)) (overlays-at 1))))
+        (should (= 1 (length (overlays-at 1))))))))
 
 (ert-deftest romacs-problems-one-mark-for-one-problem ()
   (romacs-problems-tests--with "one two"
     (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a") '(1 4 "a")))
     (should (equal '((1 4 "a")) (romacs-problems-tests--shown)))
-    (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a")) #'always)
+    (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a")) t)
+    (should (= 1 (length (romacs-problems-found 'lint))))
     (should (equal '((1 4 "a")) (romacs-problems-tests--shown)))
     ;; Another source's is another problem.
     (romacs-problems-publish 'server (romacs-problems-tests--here '(1 4 "a")))
@@ -100,6 +147,10 @@
   (romacs-problems-tests--with "one two"
     (romacs-problems-publish 'lint (romacs-problems-tests--here '(4 1 "a") '(5 99 "b") '(3 3 "c")))
     (should (equal '((1 4 "a") (5 8 "b")) (romacs-problems-tests--shown)))
+    (should (= 3 (length (romacs-problems-found 'lint))))
+    ;; One that is nowhere is an error, before anything changes.
+    (should-error (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 2 "d") '(nil nil "e"))))
+    (should (equal '((1 4 "a") (5 8 "b")) (romacs-problems-tests--shown)))
     (should (= 3 (length (romacs-problems-found 'lint))))))
 
 (defmacro romacs-problems-tests--with-files (&rest body)
@@ -127,6 +178,11 @@
       (delete-region 1 2)
       (romacs-problems-show)
       (should (equal '((12 13 "b")) (romacs-problems-tests--shown))))
+    ;; Past the end of its line and of the file it is on the line.
+    (romacs-problems-publish 'cc (list (romacs-problems-tests--problem file '(2 . 99) nil "c")
+                                       (romacs-problems-tests--problem file '(1 . 1) '(9 . 99) "d")))
+    (with-current-buffer other
+      (should (equal '((1 8 "d") (8 14 "c")) (romacs-problems-tests--shown))))
     (romacs-problems-hide)
     (with-current-buffer other
       (should-not (romacs-problems))
@@ -147,7 +203,37 @@
       (from-here)
       (should (equal (list other) (loci)))
       (romacs-problems-publish 'cc nil)
-      (should (equal (list other) (loci))))))
+      (should (equal (list other) (loci)))
+      ;; The one that lost comes back once the other is cleared, if asked.
+      (from-here)
+      (with-current-buffer other (romacs-problems-publish 'cc nil))
+      (should-not (loci))
+      (with-current-buffer other (romacs-problems-show))
+      (should (equal (list file) (loci)))
+      ;; What the text took along does not.
+      (with-current-buffer other (delete-region 5 6) (romacs-problems-show))
+      (should-not (loci)))))
+
+(ert-deftest romacs-problems-two-files-find-one ()
+  "It is marked once, and still is when the first no longer finds it."
+  (romacs-problems-tests--with-files
+    (with-current-buffer other (romacs-problems-show))
+    (cl-flet ((from (buffer rows)
+                (with-current-buffer buffer
+                  (romacs-problems-publish
+                   'cc (mapcar (lambda (row) (apply #'romacs-problems-tests--problem file row)) rows))))
+              (count () (with-current-buffer other (length (romacs-problems)))))
+      (with-temp-buffer
+        (romacs-problems-show)
+        (from here '((5 6 "a")))
+        (from (current-buffer) '((5 6 "a")))
+        (should (= 1 (count)))
+        (from here nil)
+        (should (= 0 (count)))
+        (with-current-buffer other (romacs-problems-show))
+        (should (= 1 (count)))
+        (romacs-problems-hide)
+        (should (= 0 (count)))))))
 
 (ert-deftest romacs-problems-clone-has-its-own ()
   (romacs-problems-tests--with "one two"
@@ -156,10 +242,12 @@
       (unwind-protect
           (progn
             (with-current-buffer clone
-              ;; As `clone-indirect-buffer' has it, copies of the marks included.
-              (dolist (mark (with-current-buffer here (overlays-in 1 8))) (move-overlay (copy-overlay mark) 1 4 clone))
+              ;; It has copies of the marks, and reading changes nothing.
+              (should (equal '(1 0 0) (romacs-problems-counts)))
               (should-not (romacs-problems-found 'lint))
-              (romacs-problems-publish 'lint nil))
+              (should (= 1 (length (romacs-problems))))
+              (romacs-problems-publish 'lint nil)
+              (should-not (romacs-problems)))
             (should (equal '((1 4 "a")) (romacs-problems-tests--shown))))
         (kill-buffer clone)))))
 

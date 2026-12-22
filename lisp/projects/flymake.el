@@ -948,6 +948,9 @@ What the backend reported is `romacs-problems-found' of it.")
   (cl-remove-if-not (lambda (diag) (eq (flymake--diag-locus diag) (current-buffer)))
                     (romacs-problems-found (flymake--state-backend state))))
 
+(defvar-local flymake--annotations nil
+  "The overlays that show diagnostics after this buffer's lines.")
+
 (defvar-local flymake--state-buffer nil
   "The buffer `flymake--state' is of.
 An indirect clone starts with its base's, and copies of the base's marks.")
@@ -957,8 +960,7 @@ An indirect clone starts with its base's, and copies of the base's marks.")
   (unless (eq flymake--state-buffer (current-buffer))
     (when flymake--state-buffer
       (mapc #'delete-overlay (flymake--really-all-overlays))
-      (setq flymake--state nil flymake-timer nil)
-      (when flymake-mode (romacs-problems-show)))
+      (setq flymake--state nil flymake-timer nil flymake--annotations nil))
     (setq flymake--state-buffer (current-buffer)))
   (unless flymake--state (setq flymake--state (make-hash-table))))
 
@@ -1023,7 +1025,10 @@ report applies to that region."
                                 (format "Unknown action %S" report-action))
       (flymake-error "Expected report, but got unknown key %s" report-action))
      (t
-      (flymake--publish report-action backend state region)
+      ;; What is shown after a line goes stale as the text moves, marks
+      ;; aside: `flymake--problems-changed' did it if any changed here.
+      (unless (memq (current-buffer) (flymake--publish report-action backend state region))
+        (flymake--annotate-lines))
       (when flymake-check-start-time
         (flymake-log :debug "backend %s reported %d diagnostics in %.2f second(s)"
                      backend
@@ -1041,19 +1046,21 @@ report applies to that region."
 (defun flymake--publish (diags backend state region)
   "Publish DIAGS, BACKEND's report in the run STATE is of.
 A run's first report replaces the last run's and a later one adds to it.
-One about REGION replaces the marks it touches, and none in other files."
+One about REGION replaces the marks it touches, and none in other files.
+Return the buffers whose marks changed."
   (flymake--settle-looks diags)
   (romacs-problems-publish
    backend diags
-   (cond (region (lambda (diag) (not (flymake--in-region-p diag region))))
-         ((flymake--state-reported-p state) #'always))))
+   (cond ((null region) (flymake--state-reported-p state))
+         ;; An empty one touches nothing, as Eglot means by it.
+         ((= (car region) (cdr region)) t)
+         (t (lambda (diag mark) (not (flymake--in-region-p diag mark region)))))))
 
-(defun flymake--in-region-p (diag region)
-  "Whether DIAG is one of this buffer that REGION, (BEG . END), touches."
+(defun flymake--in-region-p (diag mark region)
+  "Whether DIAG, whose overlay is MARK, is one of this buffer that REGION touches."
   (and (eq (flymake--diag-locus diag) (current-buffer))
-       (let ((mark (flymake--diag-overlay diag)))
-         (or (null mark) (null (overlay-buffer mark))
-             (flymake--intersects-p (overlay-start mark) (overlay-end mark) (car region) (cdr region))))))
+       (or (null mark) (null (overlay-buffer mark))
+           (flymake--intersects-p (overlay-start mark) (overlay-end mark) (car region) (cdr region)))))
 
 (defun flymake--problems-changed ()
   "Count and annotate this buffer's diagnostics anew."
@@ -1203,6 +1210,7 @@ Interactively, with a prefix arg, FORCE is t."
                        'append 'local))
             (flymake-mode
              (flymake--own-state)
+             (romacs-problems-show)
              ;; The buffer about to be annotated is visible.  Check
              ;; necessary conditions to auto-set margins here (bug#77313)
              (when-let* ((w (and (eq flymake-indicator-type 'auto)
@@ -2148,11 +2156,11 @@ some of this variable's contents the diagnostic listings.")
 (defun flymake--annotate-lines ()
   "Show this buffer's diagnostics after their lines anew.
 `flymake-inline-diagnostics' says whether and how."
-  (save-restriction
-    (widen)
-    (remove-overlays (point-min) (point-max) 'flymake--eol-overlay t)
-    (setq flymake--eol-current-overlay nil)
-    (when flymake-inline-diagnostics
+  (mapc #'delete-overlay flymake--annotations)
+  (setq flymake--annotations nil flymake--eol-current-overlay nil)
+  (when flymake-inline-diagnostics
+    (save-restriction
+      (widen)
       (let ((lines (make-hash-table)))
         (dolist (diag (flymake-diagnostics))
           (let ((mark (flymake--diag-overlay diag)))
@@ -2167,7 +2175,8 @@ some of this variable's contents the diagnostic listings.")
     (overlay-put annotation 'flymake--eol-overlay t)
     (overlay-put annotation 'flymake-eol-source-overlays marks)
     (overlay-put annotation 'evaporate (< end (point-max)))
-    (overlay-put annotation 'display (flymake--eol-overlay-summary annotation))))
+    (overlay-put annotation 'display (flymake--eol-overlay-summary annotation))
+    (push annotation flymake--annotations)))
 
 (defun flymake--eol-default-style ()
   (cond ((not (consp flymake-inline-diagnostics))
@@ -2266,7 +2275,7 @@ some of this variable's contents the diagnostic listings.")
       (insert-rectangle rect)
       (+ height-to-clear (length rect)))))
 
-(defun flymake--eol-draw-fancy (diags summarize-fn)
+(cl-defun flymake--eol-draw-fancy (diags summarize-fn &aux (buffer (current-buffer)))
   (with-temp-buffer
     (cl-loop
      with sorted = (cl-sort diags #'> :key #'flymake-diagnostic-beg)
@@ -2275,7 +2284,8 @@ some of this variable's contents the diagnostic listings.")
      for beg = (flymake-diagnostic-beg diag)
      for prev-line-beg-col = nil then line-beg-col
      for line-beg-col =
-     (with-current-buffer (flymake-diagnostic-buffer diag)
+     ;; Where it is marked: one found from another buffer names the file.
+     (with-current-buffer buffer
        (save-excursion (goto-char beg) (1+ (current-column))))
      for height-to-clear = 0 then ret
      for i from 0
