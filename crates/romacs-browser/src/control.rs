@@ -40,6 +40,10 @@ impl Sender {
         romacs_record::record::encode(self.seq, romacs_browser_proto::CLASS, kind, &payload, &mut bytes);
         self.stream.write_all(&bytes)
     }
+
+    /// Say no more: the session reads the end of the socket after what was
+    /// sent. Its requests still arrive.
+    pub fn hang_up(&self) { let _ = self.stream.shutdown(std::net::Shutdown::Write); }
 }
 
 /// The helper's side of receiving.
@@ -174,6 +178,21 @@ mod tests {
         assert!(Hello::read(&theirs).is_ok());
         let closed = decoder.pop().expect("decode").expect("closed");
         assert_eq!((closed.seq, Push::decode(closed.kind, &closed.payload)), (1, Ok(Some(Push::Closed { page: 1, itself: false }))));
+    }
+
+    #[test]
+    fn a_helper_that_hung_up_still_hears_shutdown() {
+        let (helper, mut session) = UnixStream::pair().expect("pair");
+        session.write_all(&session_hello(vec![romacs_browser_proto::class()])).expect("write");
+        let (mut sender, mut receiver) = hello(helper).expect("hello");
+        sender.hang_up();
+        let mut said = Vec::new();
+        session.read_to_end(&mut said).expect("the session reads the end while the helper lives");
+        assert!(sender.send(&Push::Closed { page: 1, itself: false }).is_err());
+        let mut wire = Vec::new();
+        romacs_record::record::encode(1, romacs_browser_proto::CLASS, kind::SHUTDOWN, &[], &mut wire);
+        session.write_all(&wire).expect("the helper still reads");
+        assert_eq!(receiver.next_request(), Some(Request::Shutdown));
     }
 
     #[test]
