@@ -227,7 +227,7 @@ fn child_spec(
         argv: build_argv(&resolved, args),
         env: merged_env(env),
         cwd: cwd.as_bytes().to_vec(),
-        umask: current_umask(),
+        umask: crate::sys::umask(),
         limits: Vec::new(),
         sigmask: 0,
         setsid: true,
@@ -499,12 +499,6 @@ fn merged_env(extra: &[(String, String)]) -> Vec<Vec<u8>> {
         map.insert(k.clone(), v.clone());
     }
     map.into_iter().map(|(k, v)| format!("{k}={v}").into_bytes()).collect()
-}
-
-fn current_umask() -> u32 {
-    let prev = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
-    rustix::process::umask(prev);
-    crate::sys::mode_bits(prev)
 }
 
 fn pts_name(master: &OwnedFd) -> Option<String> {
