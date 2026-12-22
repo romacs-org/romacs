@@ -553,3 +553,10 @@ fn completion_filters_and_sorts_quit_between_candidates() {
     assert!(invoke(&mut vm, call).is_ok());
     assert_eq!(eval(&mut vm, "quit-flag"), Value::TRUE);
 }
+
+#[test]
+fn a_comparison_for_replacement_quits_before_any_change() {
+    let texts = r#"(progn (insert (apply #'concat (make-list 3000 "abcdefg")))
+                          (setq other (apply #'concat (make-list 2000 "abcdefghijk"))))"#;
+    reaches("romacs--replace-runs", texts, "(list 1 (point-max) other 1000000 nil)", "(= (buffer-size) 21000)");
+}
