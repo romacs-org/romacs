@@ -381,10 +381,10 @@ Nil with none."
 
 (defun romacs-agent--codex-conversation-files (home session)
   "The files under HOME, relative to it, that hold SESSION's Codex
-thread: its rollout, wherever its day put it."
+thread: its rollout, wherever its day put it, compressed or not."
   (when-let* ((thread (romacs-agent-harness-session session)))
     (mapcar (lambda (rollout) (file-relative-name rollout home))
-            (romacs-agent-codex-history--rollouts home thread))))
+            (romacs-agent-codex-history--files home thread))))
 
 (defun romacs-agent--codex-log-path (session)
   "Existing Codex rollout JSONL path for SESSION, or nil for a fresh thread."
