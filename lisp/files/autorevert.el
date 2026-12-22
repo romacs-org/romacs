@@ -349,13 +349,23 @@ The timer function `auto-revert-buffers' is responsible for purging
 the list of old buffers.")
 
 (defvar-local auto-revert--global-mode nil
-  "Non-nil if buffer is handled by Global Auto-Revert mode.")
+  "Non-nil if buffer is handled by Global Auto-Revert mode.
+The value `last' says only until the change already notified is reverted.")
+(put 'auto-revert--global-mode 'permanent-local t)
 
 (defvar auto-revert-remaining-buffers ()
-  "Buffers not checked when user input stopped execution.")
+  "Buffers waiting for their turn to be checked, in order.
+Those a file notification queued, and those not checked when user input
+stopped execution.")
+
+(defvar auto-revert--queue-timer nil
+  "Timer about to run `auto-revert--revert-queued', or nil.")
 
 (defvar auto-revert-tail-pos 0
   "Position of last known end of file.")
+;; `auto-revert-tail-mode' outlives a major mode change, and from 0 it would
+;; append the whole file again.
+(put 'auto-revert-tail-pos 'permanent-local t)
 
 (defun auto-revert-find-file-function ()
   (setq-local auto-revert-tail-pos
@@ -384,6 +394,7 @@ waiting on a deferred revert (unsaved edits, inhibition, or lockout).")
 (defvar-local auto-revert-notify-modified-p nil
   "Non-nil when file has been modified on the file system.
 This has been reported by a file notification event.")
+(put 'auto-revert-notify-modified-p 'permanent-local t)
 
 (defvar-local auto-revert--last-time 0 ;; Epoch.
   "The last time of buffer was reverted.")
@@ -579,41 +590,60 @@ specifies in the mode line."
     (dolist (buf (buffer-list))
       (with-current-buffer buf
         (when auto-revert--global-mode
-          (setq auto-revert--global-mode nil)
-          (when (and auto-revert-notify-watch-descriptor
-                     (not (or auto-revert-mode auto-revert-tail-mode)))
-	    (auto-revert-notify-rm-watch))
-          (auto-revert--sync-polled)))))
+          (auto-revert--global-remove-current-buffer)))))
   ;; Once the buffers are adopted and watched: with
   ;; `auto-revert-avoid-polling', a timer set before would see no buffer
   ;; to poll, and an unwatched one would never be polled.
   (auto-revert-set-timer))
 
+(defun auto-revert--global-eligible-p ()
+  "Whether Global Auto-Revert should track the current buffer."
+  (and (not (buffer-base-buffer))
+       (or buffer-file-name
+           (and global-auto-revert-non-file-buffers
+                (not (string-prefix-p " " (buffer-name)))
+                ;; Any non-file buffer must have a custom
+                ;; `buffer-stale-function' to be tracked, since
+                ;; we wouldn't know when to revert it otherwise.
+                (not (eq buffer-stale-function
+                         #'buffer-stale--default-function))))
+       (not (memq major-mode global-auto-revert-ignore-modes))
+       (or (null global-auto-revert-ignore-buffer)
+           (if (functionp global-auto-revert-ignore-buffer)
+               (not (funcall global-auto-revert-ignore-buffer
+                             (current-buffer)))
+             nil))))
+
 (defun auto-revert--global-add-current-buffer ()
   "Set current buffer to be tracked by Global Auto-Revert if appropriate."
   (when (and (not auto-revert--global-mode)
-             (not (buffer-base-buffer))
-             (or buffer-file-name
-                 (and global-auto-revert-non-file-buffers
-                      (not (string-prefix-p " " (buffer-name)))
-                      ;; Any non-file buffer must have a custom
-                      ;; `buffer-stale-function' to be tracked, since
-                      ;; we wouldn't know when to revert it otherwise.
-                      (not (eq buffer-stale-function
-                               #'buffer-stale--default-function))))
-             (not (memq major-mode global-auto-revert-ignore-modes))
-             (or (null global-auto-revert-ignore-buffer)
-                 (if (functionp global-auto-revert-ignore-buffer)
-                     (not (funcall global-auto-revert-ignore-buffer
-                                   (current-buffer)))
-                   nil)))
+             (auto-revert--global-eligible-p))
     (setq auto-revert--global-mode t)
     (add-hook 'kill-buffer-hook #'auto-revert-remove-current-buffer nil t)
     (auto-revert-buffer (current-buffer))))
 
+(defun auto-revert--global-remove-current-buffer ()
+  "Stop tracking the current buffer by Global Auto-Revert."
+  (setq auto-revert--global-mode nil)
+  (when (and auto-revert-notify-watch-descriptor
+             (not (or auto-revert-mode auto-revert-tail-mode)))
+    (auto-revert-notify-rm-watch))
+  (auto-revert--sync-polled))
+
+(defun auto-revert--global-recheck-current-buffer ()
+  "Stop tracking the current buffer if its new major mode makes it ineligible.
+A change of its file already notified is reverted first."
+  (when auto-revert--global-mode
+    (cond ((auto-revert--global-eligible-p) (setq auto-revert--global-mode t))
+          ((and buffer-file-name auto-revert-notify-modified-p)
+           (setq auto-revert--global-mode 'last))
+          (t (auto-revert--global-remove-current-buffer)))))
+
 (defun auto-revert--global-possibly-adopt-current-buffer ()
   "Consider tracking current buffer in a running Global Auto-Revert mode.
-This tracks buffers if `global-auto-revert-non-file-buffers' is non-nil."
+This tracks buffers if `global-auto-revert-non-file-buffers' is non-nil.
+A buffer tracked already stays so while it is eligible."
+  (auto-revert--global-recheck-current-buffer)
   (when global-auto-revert-non-file-buffers
     (auto-revert--global-adopt-current-buffer)))
 
@@ -725,10 +755,15 @@ will use an up-to-date value of `auto-revert-interval'."
 ;; often, we want to skip some revert operations so that we don't spend all our
 ;; time reverting the buffer.
 ;;
-;; We do this by reverting immediately in response to the first in a
+;; We do this by queueing the buffer in response to the first in a
 ;; flurry of notifications. Any notifications during the following
 ;; `auto-revert--lockout-interval' seconds are noted but not acted upon
 ;; until the end of that interval.
+;;
+;; One external action can change every visited file at once, and their
+;; notifications are handled together: the queue is emptied right after,
+;; by the loop of `auto-revert-buffers', which stops on user input.  Only
+;; the selected window's buffer is reverted at once.
 
 (defconst auto-revert--lockout-interval 2.5
   "Duration, in seconds, of the Auto-Revert Mode notification lockout.
@@ -739,6 +774,43 @@ system.")
 
 (defvar-local auto-revert--lockout-timer nil
   "Timer awaiting the end of the notification lockout interval, or nil.")
+
+(defconst auto-revert--queue-retry-interval 0.1
+  "Seconds until queued buffers are tried again after user input.")
+
+(defun auto-revert--schedule-queue (delay)
+  "Run `auto-revert--revert-queued' in DELAY seconds, unless it is due already."
+  (unless auto-revert--queue-timer
+    (setq auto-revert--queue-timer
+          (run-with-timer delay nil #'auto-revert--revert-queued))))
+
+(defun auto-revert--revert-selected ()
+  "Revert the selected window's buffer if it waits, whatever input does.
+Keys waiting are for that buffer: they must not land in its old text."
+  (let ((buffer (window-buffer (selected-window))))
+    (when (memq buffer auto-revert-remaining-buffers)
+      (setq auto-revert-remaining-buffers (delq buffer auto-revert-remaining-buffers))
+      (save-match-data (auto-revert-buffer buffer)))))
+
+(defun auto-revert--queue-buffer (buffer)
+  "Have BUFFER reverted before the other waiting ones, right after this.
+The selected window's buffer is reverted now."
+  (unless (memq buffer auto-revert-remaining-buffers)
+    (push buffer auto-revert-remaining-buffers))
+  (auto-revert--schedule-queue 0)
+  (auto-revert--revert-selected))
+
+(defun auto-revert--revert-queued ()
+  "Revert the waiting buffers; come back soon for those user input held up.
+Buffers whose revert is deferred (unsaved edits or inhibition) are polled."
+  (setq auto-revert--queue-timer nil)
+  (unwind-protect
+      (progn (auto-revert--revert-selected)
+             (auto-revert--revert-remaining))
+    (cond (auto-revert-remaining-buffers
+           (auto-revert--schedule-queue auto-revert--queue-retry-interval))
+          ((and (not auto-revert-timer) (auto-revert--need-polling-p))
+           (auto-revert-set-timer)))))
 
 (defun auto-revert-notify-handler (event)
   "Handle an EVENT returned from file notification."
@@ -807,21 +879,18 @@ system.")
                 ;; Revert it when first entry or it was reverted intervals ago.
                 (when (> (float-time (time-since auto-revert--last-time))
                          auto-revert--lockout-interval)
-                  (auto-revert-buffer buffer)))
-              ;; If the revert was deferred (unsaved edits, inhibition, or
-              ;; lockout), keep the buffer in the poll set so polling retries.
-              (auto-revert--sync-polled buffer)
-              (when (and auto-revert-notify-modified-p (not auto-revert-timer))
-                (auto-revert-set-timer)))))))))
+                  (auto-revert--queue-buffer buffer)))
+              ;; Until it is reverted, keep the buffer in the poll set.
+              (auto-revert--sync-polled buffer))))))))
 
 (defun auto-revert--end-lockout (buffer)
   "End the lockout period after a notification.
-If the buffer needs to be reverted, do it now."
+If the buffer needs to be reverted, queue it."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq auto-revert--lockout-timer nil)
       (when auto-revert-notify-modified-p
-        (auto-revert-buffer buffer)))))
+        (auto-revert--queue-buffer buffer)))))
 
 ;;;###autoload
 (progn
@@ -1012,8 +1081,20 @@ Auto-Revert Modes."
                          (or buffer-file-name
                              buffer-auto-revert-by-notification))
                 (auto-revert-notify-add-watch))
-              (auto-revert-handler))
+              (auto-revert-handler)
+              (when (and (eq auto-revert--global-mode 'last)
+                         (not auto-revert-notify-modified-p))
+                (auto-revert--global-remove-current-buffer)))
           (auto-revert--sync-polled buf))))))
+
+(defun auto-revert--revert-remaining ()
+  "Revert `auto-revert-remaining-buffers' in order until there is user input.
+Each leaves the list at its turn: one queued during a revert is not lost."
+  (save-match-data
+    (while (and auto-revert-remaining-buffers
+                (not (and auto-revert-stop-on-user-input
+                          (input-pending-p))))
+      (auto-revert-buffer (pop auto-revert-remaining-buffers)))))
 
 (defun auto-revert-buffers ()
   "Revert buffers as specified by Auto-Revert and Global Auto-Revert Mode.
@@ -1039,17 +1120,13 @@ This function is also responsible for removing buffers no longer in
 Auto-Revert Mode from `auto-revert-buffer-list', and for canceling
 the timer when no buffers need to be checked."
   (save-match-data
-    (let ((bufs (auto-revert--buffer-candidates)))
-      (while (and bufs
-		  (not (and auto-revert-stop-on-user-input
-			    (input-pending-p))))
-        (auto-revert-buffer (pop bufs)))
-      (setq auto-revert-remaining-buffers bufs)
-      ;; Check if we should cancel the timer.
-      (unless (auto-revert--need-polling-p)
-        (when (timerp auto-revert-timer)
-          (cancel-timer auto-revert-timer))
-	(setq auto-revert-timer nil)))))
+    (setq auto-revert-remaining-buffers (auto-revert--buffer-candidates))
+    (auto-revert--revert-remaining)
+    ;; Check if we should cancel the timer.
+    (unless (auto-revert--need-polling-p)
+      (when (timerp auto-revert-timer)
+        (cancel-timer auto-revert-timer))
+      (setq auto-revert-timer nil))))
 
 (provide 'autorevert)
 
