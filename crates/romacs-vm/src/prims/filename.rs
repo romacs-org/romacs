@@ -140,10 +140,11 @@ fn completion_expanded(cx: &mut Leaf<'_>, directory: Value, saved: &[Value]) -> 
     if path.len() > 1 && path.last() == Some(&b'/') { path.pop(); }
     let path = PathBuf::from(std::ffi::OsString::from_vec(path));
     let prefix = cx.file_name_bytes(file)?;
-    // A nonempty folded prefix needs the buffer's case table before
-    // probing a possible symlink. An empty prefix always matches.
-    if (prefix.is_empty() || fold == Value::NIL) && cx.can_park_file_io() {
-        return complete_directory(cx, path, prefix, &args);
+    if cx.parks_file_io(operation) {
+        // A nonempty folded prefix needs the buffer's case table before
+        // probing a possible symlink. An empty prefix always matches.
+        if prefix.is_empty() || fold == Value::NIL { return complete_directory(cx, path, prefix, &args); }
+        cx.count_in_place(operation, Some("case-table"));
     }
     let entries = completion_entries(&path).map_err(|e| io_fault(cx, "Opening directory", directory, &e))?;
     cx.quittable(|cx| complete_names(cx, &args, &path, &prefix, entries))

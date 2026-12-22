@@ -1,7 +1,7 @@
-//! Filesystem queries, reads (`Input`) and directory listings (`ReadDir`).
+//! Filesystem queries and reads (`Input`). Directory listings live in `listing`.
 //! File writes live in `output` and file notifications in `host::notify`.
 use serde_json::{Value as Json, json};
-use std::ffi::{CStr, OsStr, OsString};
+use std::ffi::{CStr, OsStr};
 use std::fs::{File, FileType, Metadata, OpenOptions};
 use std::io;
 use std::os::fd::OwnedFd;
@@ -17,6 +17,7 @@ use super::{bytes, os, sys};
 #[cfg(target_os = "macos")]
 pub(super) mod acl;
 mod chunks;
+pub(super) mod listing;
 #[cfg(test)]
 mod metered_tests;
 pub(super) mod output;
@@ -398,105 +399,6 @@ pub fn read_link(path: impl AsRef<Path>) -> io::Result<PathBuf> {
         probed("readlink", path.as_ref(), observed);
     }
     result
-}
-
-/// The entries of PATH, as the host yields them. In build mode the listing
-/// records the names in enumeration order and how it ended (§6.3 `DirList`).
-///
-/// # Errors
-/// Returns the directory open error. Later enumeration errors appear as items
-/// of the iterator.
-// HOST(pure): a stat, a listing or a path query
-pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
-    let result = host_call("opendir", "pure", || std::fs::read_dir(&path));
-    if !building() {
-        return result.map(|entries| ReadDir(entries, None));
-    }
-    let path = path.as_ref();
-    match result {
-        Ok(entries) if keyed_path(path, "listing") => Ok(ReadDir(entries, Some(Listing { path: path_json(path), names: Vec::new(), end: None }))),
-        Ok(entries) => Ok(ReadDir(entries, None)),
-        Err(e) => {
-            if keyed_path(path, "listing") {
-                record("dir-list", json!({"path": path_json(path), "open": errno(&e)}));
-            }
-            Err(e)
-        }
-    }
-}
-
-/// A directory listing whose entries answer their queries here.
-pub struct ReadDir(std::fs::ReadDir, Option<Listing>);
-
-/// A listing as far as it was read: `end` is None while it may continue.
-struct Listing {
-    path: Json,
-    names: Vec<Json>,
-    end: Option<Json>,
-}
-
-impl Iterator for ReadDir {
-    type Item = io::Result<DirEntry>;
-    // HOST(pure): a stat, a listing or a path query
-    fn next(&mut self) -> Option<Self::Item> {
-        let next = host_call("readdir", "pure", || self.0.next());
-        if let Some(listing) = self.1.as_mut().filter(|l| l.end.is_none()) {
-            match &next {
-                Some(Ok(entry)) => listing.names.push(encoded(entry.file_name().as_bytes())),
-                Some(Err(e)) => listing.end = Some(errno(e)),
-                None => listing.end = Some(json!("end")),
-            }
-        }
-        next.map(|entry| entry.map(|entry| DirEntry(entry, self.1.is_some())))
-    }
-}
-
-impl Drop for ReadDir {
-    // HOST(escape): ends a directory stream, which std's own drop closes: no inverse (the closing rule)
-    fn drop(&mut self) {
-        if let Some(listing) = self.1.take() {
-            let terminal = listing.end.unwrap_or_else(|| json!("stopped"));
-            record("dir-list", json!({"path": listing.path, "open": "ok", "names": listing.names, "terminal": terminal}));
-        }
-    }
-}
-
-/// An entry of a listing; it records its type query when its listing does.
-pub struct DirEntry(std::fs::DirEntry, bool);
-
-impl DirEntry {
-    // HOST(pure): vnode identity from the listing, without another stat
-    #[cfg(target_os = "macos")]
-    pub(crate) fn inode(&self) -> u64 {
-        use std::os::unix::fs::DirEntryExt;
-        self.0.ino()
-    }
-
-    // HOST(pure): a stat, a listing or a path query
-    #[must_use]
-    pub fn file_name(&self) -> OsString {
-        self.0.file_name()
-    }
-
-    // HOST(pure): a stat, a listing or a path query
-    #[must_use]
-    pub fn path(&self) -> PathBuf {
-        self.0.path()
-    }
-
-    /// The type the listing gave, else an lstat's.
-    ///
-    /// # Errors
-    /// Returns the metadata error if the directory entry lacks type information
-    /// and the lookup fails.
-    // HOST(pure): a stat, a listing or a path query
-    pub fn file_type(&self) -> io::Result<FileType> {
-        let result = host_call("entry-type", "pure", || self.0.file_type());
-        if self.1 {
-            probed("entry-type", &self.0.path(), entry_type_json(&result));
-        }
-        result
-    }
 }
 
 /// The type of the entry PATH names, not following a symlink: an lstat

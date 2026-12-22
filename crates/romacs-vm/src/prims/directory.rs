@@ -227,7 +227,7 @@ impl Completion {
 
 /// GNU enumerates the two dot entries first. Rust omits them.
 pub(super) fn completion_entries(path: &Path) -> io::Result<impl Iterator<Item = io::Result<Completion>> + use<>> {
-    let entries = crate::host::read_dir(path)?;
+    let entries = crate::host::read_dir(path)?.typed();
     let dots = [".", ".."].map(|name| Ok(Completion { raw: name.as_bytes().to_vec(), directory: Some(true) }));
     Ok(dots.into_iter().chain(entries.map(|entry| {
         let entry = entry?;
@@ -283,13 +283,6 @@ pub(super) fn lookup_names(cx: &mut Leaf<'_>, mut row: Attributes, tables: [Valu
     }, &tables)
 }
 
-/// The running turn makes NAME's file calls in place, for WHY, where a
-/// worker would have made them while it parked: a block, as a wait's is.
-fn count_in_place(cx: &mut Leaf<'_>, name: &'static str, why: Option<&'static str>) {
-    let vm = cx.vm_mut();
-    vm.owner_turns.count_block(vm.turn_claims.running(), name, why);
-}
-
 pub(super) fn list_directory(cx: &mut Leaf<'_>, directory: Value, file: Value, saved: &[Value]) -> Next {
     let [full, pattern, nosort, count, attrs, id_format] = saved[..6] else { unreachable!() };
     let dir = cx.string_view(directory)?;
@@ -309,14 +302,14 @@ pub(super) fn list_directory(cx: &mut Leaf<'_>, directory: Value, file: Value, s
     let named = (attrs != Value::NIL).then(|| id_format != Value::NIL && id_format != cx.intern("integer"));
     let listing = Listing { prefix, path, limit, sort: nosort == Value::NIL, named, hits: Vec::new() };
     let args = [file, directory];
-    if cx.can_park_file_io() {
+    if cx.parks_file_io(name) {
         let compiled = if pattern == Value::NIL { None } else { cx.directory_pattern(pattern) };
         if pattern == Value::NIL || compiled.is_some() {
             return cx.directory_job(move |stop| {
                 Answer(listing.scan(&mut Worker { pattern: compiled, stop }).map(Contents::Listing))
             }, &args);
         }
-        count_in_place(cx, name, Some("pattern"));
+        cx.count_in_place(name, Some("pattern"));
         // A table-dependent pattern needs the VM. Finish matching before
         // sending any hits for stat and NSS, in the same order as scan.
         if named == Some(true) {
@@ -329,9 +322,6 @@ pub(super) fn list_directory(cx: &mut Leaf<'_>, directory: Value, file: Value, s
                 Answer(listing.order(&mut Worker { pattern: None, stop }).map(Contents::Listing))
             }, &args);
         }
-    } else {
-        let refused = cx.vm_mut().turn_blocks_at();
-        count_in_place(cx, name, refused);
     }
     cx.quittable(|cx| {
         let scanned = listing.scan(&mut InPlace { cx: &mut *cx, pattern });

@@ -611,7 +611,7 @@ pub fn replay(record: &Json) -> Option<Json> {
             "file-read" => { let _ = super::fs::read_file(path()?); }
             "probe" => replay_probe(record["probe"].as_str()?, path()?)?,
             "dir-list" => {
-                if let Ok(entries) = super::fs::read_dir(path()?) {
+                if let Ok(entries) = super::fs::listing::read_dir(path()?) {
                     let read = if record["terminal"] == "stopped" { record["names"].as_array()?.len() } else { usize::MAX };
                     entries.take(read).for_each(drop);
                 }

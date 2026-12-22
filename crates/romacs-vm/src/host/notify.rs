@@ -145,7 +145,9 @@ pub(crate) mod vnode {
     pub(crate) fn watch(queue: &OwnedFd, path: &Path, wd: i32, token: u32) -> io::Result<File> {
         gate(|| format!("vnode watch {}", path.display()))?;
         let flags = if token == 0 { libc::O_DIRECTORY } else { libc::O_NOFOLLOW };
-        let file = File::options().read(true).custom_flags(libc::O_EVTONLY | libc::O_NONBLOCK | flags).open(path)?;
+        let file = crate::host::blocking("vnode-open", "acquisition", || {
+            File::options().read(true).custom_flags(libc::O_EVTONLY | libc::O_NONBLOCK | flags).open(path)
+        })?;
         let notes = libc::NOTE_WRITE | libc::NOTE_EXTEND | libc::NOTE_ATTRIB
             | libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE;
         let notes = if token == 0 { notes } else { notes | libc::NOTE_LINK };

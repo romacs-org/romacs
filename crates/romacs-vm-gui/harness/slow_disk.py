@@ -49,6 +49,10 @@ def available():
     return None if shutil.which('fusermount3') else 'no fusermount3'
 
 
+class Unavailable(RuntimeError):
+    """The machine refused the mount (a sandbox, a mount limit)."""
+
+
 class Node:
     def __init__(self, number, path, content):
         self.number, self.path, self.content = number, path, content
@@ -93,7 +97,7 @@ class SlowDisk:
         for _, _, data in ancillary:
             fds.frombytes(data)
         if len(fds) != 1:
-            raise RuntimeError(f'fusermount3 mounted nothing at {self.mount}')
+            raise Unavailable(f'fusermount3 mounted nothing at {self.mount}')
         return fds[0]
 
     def close(self):

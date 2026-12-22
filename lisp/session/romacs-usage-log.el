@@ -38,10 +38,13 @@
 ;;       hooks' too), since the last write.  Written with the counts, when
 ;;       any.  S is what waited: `read' a prompt's or prefix key's read,
 ;;       `read-timed' a `sit-for', `process', `call-process',
-;;       `directory-files' a listing read in place, ...  W is what kept the
+;;       `directory-files', `file-attributes', `account-names' (its owner
+;;       lookup), `file-name-completion', `make-temp-file', `write-region'
+;;       to a pipe, ... file calls made in place.  W is what kept the
 ;;       turn from parking: `prompt' a minibuffer being read,
 ;;       `selected-window' another window selected than the turn began in,
-;;       `window-excursion', `pattern' a regexp only the VM can match; it is
+;;       `window-excursion', `pattern' a regexp only the VM can match,
+;;       `case-table' a completion folded by the buffer's; it is
 ;;       absent where the wait never parks or runs nested in native code.
 ;;       Logs from before 2026-12-21 have no "why": there the site itself
 ;;       is `minibuffer' (either of the first two) or `window-excursion'
