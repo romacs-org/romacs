@@ -256,9 +256,11 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
                               ("query" "\"\"")))
                 (dolist (dry '(nil t))
                   (ert-info ((format "%S" args))
-                    (should-not (car (romacs-agent-mail-tests--call
-                                      "mail_tag" (apply #'romacs-mcp--object "action" "delete"
-                                                        (append args (and dry '("dry_run" t))))))))))
+                    ;; What is blank is not the current buffer's to say.
+                    (should-not (car (with-syntax-table emacs-lisp-mode-syntax-table
+                                       (romacs-agent-mail-tests--call
+                                        "mail_tag" (apply #'romacs-mcp--object "action" "delete"
+                                                          (append args (and dry '("dry_run" t)))))))))))
               (should (equal before (files)))
               ;; Mail that is named, also by what it is not, and a `*' in quotes.
               (dolist (args '(("query" "not tag:x and subject:invoice*") ("query" "\"a * b\"") ("unread" :false)))
