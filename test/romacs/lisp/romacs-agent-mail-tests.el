@@ -254,7 +254,7 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
     (index nil)
     (dolist (call '(("mail_tag" "action" "delete") ("mail_read") ("mail_send" "mode" "reply" "body" "Hi" "dry_run" t)))
       (let ((why (apply #'romacs-agent-mail-tests--error (car call) "message" "mine@example.org" (cdr call))) (start 0) (names nil))
-        (while (string-match "mine@example\\.org~[0-9a-f]\\{20\\}" why start)
+        (while (string-match "mine@example\\.org~[0-9a-f]\\{32\\}" why start)
           (cl-pushnew (match-string 0 why) names :test #'equal)
           (setq start (match-end 0)))
         (should (= 2 (length names)))))

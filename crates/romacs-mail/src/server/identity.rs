@@ -3,7 +3,7 @@
 //! mail.  Its name is always the same mail's (`db::name`), so a client that
 //! said `client` uses only those; editors of before still send numbers.
 
-use crate::db::name::{named, no_mail, the_mail};
+use crate::db::name::{no_mail, the_mail, the_thread};
 use crate::model::MailError;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::Connection;
@@ -27,9 +27,9 @@ pub(super) fn thread(conn: &Connection, params: &Value) -> Result<i64, MailError
         return super::req_i64(params, "thread");
     };
     for text in &names {
-        // Mails with one Message-ID are in one thread.
-        if let Some((_, thread)) = named(conn, text)?.first() {
-            return Ok(*thread);
+        match the_thread(conn, text) {
+            Err(MailError::NotFound(_)) => {}
+            found => return found,
         }
     }
     Err(no_mail(first))

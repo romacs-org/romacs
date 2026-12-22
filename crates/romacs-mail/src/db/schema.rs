@@ -154,6 +154,7 @@ pub fn open_writer_telling(path: &Path, upgrading: impl FnOnce()) -> Result<Conn
     conn.execute_batch(crate::sync::store::SYNC_SCHEMA)?;
     conn.execute_batch(crate::spam::SPAM_SCHEMA)?;
     crate::db::split::name_mails(&mut conn)?;
+    conn.execute_batch(crate::db::split::UNSORTED_INDEX)?;
     crate::db::migrate::upgrade(&mut conn)?;
     Ok(conn)
 }

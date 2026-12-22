@@ -60,12 +60,14 @@ One JSON object a line, JSON-RPC 2.0 shapes, as
 * What names mail
 
 Whoever writes a mail chooses its Message-ID, so different mails can have
-one.  Files that agree in Message-ID, the sender's address and the date are
+one.  Files that agree in Message-ID, the sender's addresses and the date are
 copies of one mail; each mail is one message of the index.  Its name, =mail=
 in replies, is =ID~STAMP=: the Message-ID without the outer brackets, or for
 mail without one (none, empty, =<>=) =notmuch-sha1-= and the SHA-1 of its
-file, then the first 20 hex digits of the SHA-1 of its sender's addresses, a
-newline and its date in Unix seconds, empty when it has none.  It comes from
+file, then the first 32 hex digits of a SHA-256.  That is of the addresses in
+=From=, in lower case and one a line, a newline, and its date in Unix seconds,
+empty when it has none.  In an address a backslash is =\\= and a newline
+=\n=; an entry that is a name alone counts as =\ NAME=.  The name comes from
 the mail alone, so an index built again gives the same.
 
 The numbers in replies (=id=, =thread=, =parent=) are the index's own.  A
@@ -84,13 +86,20 @@ other and with events (=changed=).
 - A Message-ID alone does for a name, as drafts, saved searches and desktops
   of before have it.  In a search and as =thread= it is every mail with that
   ID, which are in one thread.  As =message=, and in what =tag= changes, it is
-  =kind= =invalid= when several have it, and the error names them.
+  =kind= =invalid= when several have it, and the error names them.  A
+  Message-ID can itself be another mail's name: a search for it finds both,
+  and =message=, =thread= and =tag= refuse it in the same way.
 - An index from before names gets them at the first start, before the daemon
   answers, in one transaction: one that breaks off, as on a full disk,
-  leaves the index as it was.  A row that held files of different mails
-  becomes one for each, all with its tags.  The build of before still opens
-  that index, shows such mails as it did and may add mail.  The next start
-  names what it added and gives each mail back the tags it had.
+  leaves the index as it was.  It reads the headers of every file, and has
+  the names and threads an index built again would.  A row that held files of
+  different mails becomes one for each, all with its tags.  Only =unread=,
+  =flagged=, =replied= and =deleted= are as each mail's own file says, unless
+  the files agree and the row says otherwise: it was changed in the index
+  alone.  A file that cannot be read stays with its row until it can.  The
+  build of before still opens that index, shows such mails as it did and may
+  add mail.  The next start names what it added and gives each mail back the
+  tags it had.
 - A client says =client= first.  From then on a number where mail is named
   is =kind= =invalid=, also inside a query.  Clients that never say it, the
   editors of before, may still use numbers.
@@ -232,7 +241,7 @@ folder =folder:F= takes.
 =message=.  Each M:
 
 #+begin_src json
-{"id": 12, "thread": 7, "mail": "ID~0123456789abcdef0123", "message_id": "ID", "date": 1764900000,
+{"id": 12, "thread": 7, "mail": "ID~0123456789abcdef0123456789abcdef", "message_id": "ID", "date": 1764900000,
  "from": "Name <addr>", "to": "...", "cc": "...", "subject": "...",
  "tags": ["inbox", "unread"], "path": "/home/.../cur/...",
  "digest": "a9993e36...",
@@ -263,7 +272,7 @@ one row per message in reply order: each root (by date) then its replies
 depth first, siblings by date.  Each R:
 
 #+begin_src json
-{"id": 12, "mail": "m12@example.org~0123456789abcdef0123", "parent": 11, "depth": 2,
+{"id": 12, "mail": "m12@example.org~0123456789abcdef0123456789abcdef", "parent": 11, "depth": 2,
  "name": "Ann", "from": "Ann <ann@example.org>", "date": 1764900000,
  "tags": ["inbox", "unread"], "snippet": "",
  "subject": "Re: Topic", "subject_changed": false}

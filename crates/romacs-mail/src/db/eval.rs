@@ -11,6 +11,7 @@ use crate::query::compiler::{compute_excl_mask, try_pure_fts_match};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term};
 use rusqlite::Connection;
+use rustc_hash::FxHashSet;
 
 /// When a query is evaluated: date terms resolve against it.
 #[derive(Debug, Clone, Copy)]
@@ -79,7 +80,7 @@ fn positive_cost(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock) -
         Expr::All => usize::MAX,
         Expr::Term(Term::Id(_)) => 1,
         Expr::Term(Term::Thread(t)) => fi.thread_len(*t),
-        Expr::Term(Term::ThreadOf(mid)) => thread_by_id(fi, conn, mid)?.map_or(0, |t| fi.thread_len(t)),
+        Expr::Term(Term::ThreadOf(mid)) => threads_by_id(fi, conn, mid)?.iter().map(|t| fi.thread_len(*t)).sum(),
         Expr::Term(Term::Tag(tag)) => fi.tag_set(tag).map_or(0, Bitset::count),
         Expr::Term(Term::Folder(folder)) => fi.folder_set(folder).map_or(0, Bitset::count),
         Expr::Term(Term::Date(spec)) => {
@@ -286,7 +287,7 @@ fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -
         Term::Tag(tag) => fi.tagged(tag),
         Term::Folder(folder) => fi.in_folder(folder),
         Term::Thread(thread) => fi.in_thread(*thread),
-        Term::ThreadOf(mid) => thread_by_id(fi, conn, mid)?.map_or_else(Bitset::default, |t| fi.in_thread(t)),
+        Term::ThreadOf(mid) => threads_by_id(fi, conn, mid)?.iter().flat_map(|t| fi.in_thread(*t).iter().collect::<Vec<_>>()).collect(),
         Term::Date(spec) => {
             let range = parse_date_range(spec, clock.now, clock.utc_offset)?;
             fi.dated(range.start, range.end)
@@ -309,9 +310,9 @@ fn fts_messages(conn: &Connection, fts: &str) -> Result<Bitset, MailError> {
     Ok(set)
 }
 
-/// Mails with one Message-ID are in one thread.
-fn thread_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<Option<i64>, MailError> {
-    Ok(name::named(conn, mid)?.first().and_then(|(message, _)| usize::try_from(*message).ok()).map(|message| fi.thread_of(message)))
+/// The threads with what `mid` names, each once.
+fn threads_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<FxHashSet<i64>, MailError> {
+    Ok(name::named(conn, mid)?.into_iter().filter_map(|(message, _)| usize::try_from(message).ok()).map(|message| fi.thread_of(message)).collect())
 }
 
 /// Which of a few messages a query matches, each asked alone: full text
@@ -377,7 +378,7 @@ impl<'a> Scoped<'a> {
             Term::Tag(tag) => self.fi.has_tag(i, tag),
             Term::Folder(folder) => self.fi.has_folder(i, folder),
             Term::Thread(thread) => self.fi.thread_of(i) == *thread,
-            Term::ThreadOf(mid) => thread_by_id(self.fi, self.conn, mid)? == Some(self.fi.thread_of(i)),
+            Term::ThreadOf(mid) => threads_by_id(self.fi, self.conn, mid)?.contains(&self.fi.thread_of(i)),
             Term::Date(spec) => {
                 let range = parse_date_range(spec, self.clock.now, self.clock.utc_offset)?;
                 self.fi.date_within(i, range.start, range.end)

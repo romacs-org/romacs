@@ -213,10 +213,10 @@ message left so."
         (when (and show (= 3 (length romacs-mail-show--messages))) (romacs-mail-show-toggle))
         (let ((id (funcall id-here)) (shown (buffer-string)) (restored (romacs-mail-desktop-tests--restart view)))
           (dolist (mail (append romacs-mail-desktop-tests--messages romacs-mail-desktop-tests--rows nil))
-            (puthash "mail" (concat (gethash "mail" mail) "~0123456789abcdef0123") mail))
+            (puthash "mail" (concat (gethash "mail" mail) "~0123456789abcdef0123456789abcdef") mail))
           (romacs-mail-desktop-tests--show restored)
           (romacs-mail-desktop-tests--settled restored)
-          (should (equal (concat id "~0123456789abcdef0123") (funcall id-here)))
+          (should (equal (concat id "~0123456789abcdef0123456789abcdef") (funcall id-here)))
           (should (equal shown (buffer-string))))))))
 
 ;;; One read at a time

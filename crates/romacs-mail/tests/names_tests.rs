@@ -44,7 +44,11 @@ impl Mail {
 
     fn index(&mut self) {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let root = self.dir.path().join("Mail").to_string_lossy().into_owned();
+        self.index_of(&self.dir.path().join("Mail"));
+    }
+
+    fn index_of(&mut self, root: &std::path::Path) {
+        let root = root.to_string_lossy().into_owned();
         let config = MailConfig { root, ignore: Vec::new(), readonly: true, accounts: Vec::new(), extra: serde_json::Map::new() };
         index_maildir(&mut self.conn, &config, |_, _| {}).expect("index");
     }
@@ -128,7 +132,7 @@ fn index_of_before(mail: &mut Mail) {
     mail.conn
         .execute_batch(
             "UPDATE files SET sorted = 0, message_id = (SELECT MIN(b.id) FROM messages a JOIN messages b
-                 ON substr(a.name, 1, length(a.name) - 21) = substr(b.name, 1, length(b.name) - 21) WHERE a.id = files.message_id);
+                 ON substr(a.name, 1, instr(a.name, '~')) = substr(b.name, 1, instr(b.name, '~')) WHERE a.id = files.message_id);
              DELETE FROM tags WHERE message_id NOT IN (SELECT message_id FROM files);
              DELETE FROM message_refs WHERE message_id NOT IN (SELECT message_id FROM files);
              DELETE FROM fts WHERE rowid NOT IN (SELECT message_id FROM files);
@@ -144,7 +148,7 @@ fn mails(mail: &Mail) -> Vec<(String, String, String, i64)> {
     let mut stmt = mail
         .conn
         .prepare(
-            "SELECT substr(name, 1, length(name) - 21), from_addr,
+            "SELECT substr(name, 1, instr(name, '~') - 1), from_addr,
                     COALESCE((SELECT group_concat(tag, ' ' ORDER BY tag) FROM tags WHERE message_id = m.id), ''),
                     (SELECT COUNT(*) FROM files WHERE message_id = m.id AND sorted = 1)
              FROM messages m ORDER BY 1, 2",
@@ -215,7 +219,7 @@ fn mails_that_were_one_row_keep_its_tags() {
         mails(&mail),
         [
             row("copied@x", "ann", "mine", 2),
-            row("gone@x", "ann", "mine", 1),
+            row("gone@x", "ann", "mine", 0),
             row("reply@x", "bob", "", 1),
             row("two@x", "ann", "mine", 1),
             row("two@x", "eve", "mine", 2),
@@ -320,4 +324,234 @@ fn a_mail_is_known_by_a_file_it_still_has() {
         assert_eq!(missing, ["new@x"]);
         assert!(threads.iter().all(|(_, thread)| *thread == threads[0].1), "{threads:?}");
     }
+}
+
+/// What an index says of mail and threads, but for what rows are numbered.
+fn known(conn: &Connection) -> (Vec<String>, Vec<String>) {
+    let list = |sql: &str| conn.prepare(sql).expect("sql").query_map([], |r| r.get(0)).expect("rows").collect::<Result<_, _>>().expect("row");
+    (
+        list("SELECT m.name || '|' || m.from_addr || '|' || m.subject || '|' || m.date || '|' || m.in_reply_to || '|' || m.references_ids
+                  || '|' || (SELECT group_concat(path, ' ' ORDER BY path) FROM files WHERE message_id = m.id AND sorted = 1)
+                  || '|' || (SELECT group_concat(name, ' ' ORDER BY name) FROM messages WHERE thread_id = m.thread_id)
+                  || '|' || (SELECT total FROM threads WHERE id = m.thread_id)
+              FROM messages m ORDER BY 1"),
+        list("SELECT DISTINCT ref_mid FROM message_refs ORDER BY 1"),
+    )
+}
+
+/// The same of an index made anew of the files there are.
+fn known_anew(mail: &Mail) -> (Vec<String>, Vec<String>) {
+    let conn = open_writer(&mail.dir.path().join("anew.sqlite")).expect("open");
+    let mut anew = Mail { dir: tempfile::tempdir().expect("tempdir"), conn };
+    anew.index_of(&mail.dir.path().join("Mail"));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(mail.dir.path().join(format!("anew.sqlite{suffix}")));
+    }
+    known(&anew.conn)
+}
+
+/// Write the file `name` as it is, dated `mtime`.
+fn write(mail: &Mail, name: &str, text: &str, mtime: u64) {
+    let file = mail.file(name);
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&file, text).expect("write");
+    touch(&file, mtime);
+}
+
+fn touch(file: &std::path::Path, mtime: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
+    std::fs::File::open(file).expect("open").set_modified(time).expect("date");
+}
+
+const DATED: &str = "Date: Thu, 03 Dec 2026 10:00:00 +0000\r\n";
+
+/// Have `file`, which the index has, dated `mtime` on disk and as the build
+/// from before found it then.
+fn dated_anew(mail: &Mail, name: &str, mtime: u64) {
+    touch(&mail.file(name), mtime);
+    mail.conn
+        .execute(&format!("UPDATE files SET mtime = {mtime} WHERE path = ?1"), [mail.file(name).to_string_lossy()])
+        .expect("mtime");
+}
+
+/// Mails a row can be wrong about: each file says what mail it is.
+#[test]
+fn an_upgraded_index_knows_what_one_made_anew_does() {
+    let mut mail = mixed();
+    // An address with a comma or a space in it, and names that look like one.
+    let senders = [
+        "ann@bank.example",
+        "\"ann@bank.example,\" <\"a b\"@evil.example>",
+        "\"x <ann@bank.example>, y\" <\"a b\"@evil.example>",
+        "\"Doe, Ann\" <ann@bank.example>, bob@bank.example",
+    ];
+    for (n, from) in senders.iter().enumerate() {
+        write(&mail, &format!("A/1{n}"), &format!("Message-ID: <who@x>\r\nFrom: {from}\r\n{DATED}Subject: {n}\r\n\r\ntext\r\n"), 1000);
+    }
+    // One split off is in another's thread, and names an author as a parent.
+    mail.put("A/20", "root@x", "ann", "", "text");
+    mail.put("A/21", "split@x", "ann", "", "text");
+    mail.put("B/21", "split@x", "eve", "In-Reply-To: <root@x>\r\nReferences: <bob@example.org> <nowhere@x>\r\n", "text");
+    mail.put("C/21", "split@x", "cid", "In-Reply-To: <later@x>\r\n", "text");
+    mail.put("A/22", "later@x", "bob", "", "text");
+    // No date, and a file that is not the one indexed first.
+    write(&mail, "A/30", "Message-ID: <undated2@x>\r\nFrom: ann@example.org\r\nSubject: S\r\n\r\ntext\r\n", 1000);
+    // Of one size, the first of which goes.
+    write(&mail, "A/31", &format!("Message-ID: <same@x>\r\nFrom: ann@example.org\r\n{DATED}Subject: AAA\r\n\r\ntext\r\n"), 1000);
+    write(&mail, "B/31", &format!("Message-ID: <same@x>\r\nFrom: eve@example.org\r\n{DATED}Subject: EEE\r\n\r\ntext\r\n"), 1000);
+    // A copy with other links than the one that goes.
+    mail.put("A/32", "copy@x", "ann", "In-Reply-To: <gone@x>\r\n", "text");
+    mail.put("B/32", "copy@x", "ann", "In-Reply-To: <root@x>\r\n", "text and a footer");
+    write(&mail, "A/33", "From: ann@example.org\r\nSubject: no ID\r\n\r\ntext\r\n", 1000);
+    mail.index();
+    index_of_before(&mut mail);
+    dated_anew(&mail, "A/30", 2000);
+    for name in ["A/31", "A/32"] {
+        mail.conn.execute("DELETE FROM files WHERE path = ?1", [mail.file(name).to_string_lossy()]).expect("forget");
+        mail.remove(name);
+    }
+    let mut mail = mail.open_again();
+    let is = known(&mail.conn);
+    assert_eq!(is, known_anew(&mail));
+    mail.index();
+    assert_eq!(known(&mail.conn), is);
+}
+
+/// Another program renames the file: it is the mail it was.
+#[test]
+fn mail_keeps_its_tags_when_its_file_is_renamed_after_an_upgrade() {
+    let text = "Message-ID: <undated@x>\r\nFrom: \"Doe, Ann\" <ann@example.org>\r\nSubject: S\r\n\r\ntext\r\n";
+    for renamed in ["after", "before", "before, and another mail comes"] {
+        let mut mail = Mail::new();
+        write(&mail, "A/1", text, 1000);
+        mail.index();
+        index_of_before(&mut mail);
+        dated_anew(&mail, "A/1", 2000);
+        mail.conn.execute_batch("INSERT INTO tags SELECT id, 'mine' FROM messages").expect("tag");
+        let rename = |mail: &Mail| std::fs::rename(mail.file("A/1"), mail.file("A/1").with_file_name("1:2,FS")).expect("rename");
+        if renamed != "after" {
+            rename(&mail);
+        }
+        let mut mail = mail.open_again();
+        if renamed == "after" {
+            rename(&mail);
+        } else if renamed != "before" {
+            write(&mail, "B/1", &text.replace("ann@", "eve@"), 1000);
+        }
+        mail.index();
+        let ann: Vec<_> = mails(&mail).into_iter().filter(|(_, from, ..)| from.contains("ann@")).map(|(_, _, tags, _)| tags).collect();
+        assert_eq!(ann, ["flagged mine"], "{renamed}");
+        assert_eq!(mails(&mail).iter().filter(|(_, from, tags, _)| from.contains("eve@") && tags.contains("mine")).count(), 0);
+    }
+}
+
+/// A build from before gives a copy a row of its own when no mail has the
+/// plain Message-ID.  Whether its file can be read or not, each row has a name.
+#[test]
+fn no_row_is_left_without_a_name() {
+    use std::os::unix::fs::PermissionsExt;
+    for from in ["eve@example.org", "\"Doe, Eve\" <eve@example.org>"] {
+        for unreadable in ["", "gone", "locked"] {
+            let mut mail = Mail::new();
+            let text = format!("Message-ID: <one@x>\r\nFrom: {from}\r\n{DATED}Subject: S\r\n\r\ntext\r\n");
+            write(&mail, "A/1", &text, 1000);
+            write(&mail, "C/1", &text, 1000);
+            mail.index();
+            let copy = mail.file("C/1");
+            mail.conn
+                .execute_batch(
+                    "UPDATE messages SET message_id = ' ' || name;
+                     INSERT INTO messages (id, message_id, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject, size)
+                         SELECT 9, 'one@x', 9, date, from_addr, from_name, to_addr, cc_addr, subject, size FROM messages;
+                     UPDATE files SET message_id = 9, sorted = 0 WHERE path LIKE '%/C/%';
+                     INSERT INTO tags VALUES (9, 'unread'), (9, 'later'), (1, 'mine')",
+                )
+                .expect("as before");
+            match unreadable {
+                "gone" => std::fs::remove_file(&copy).expect("remove"),
+                "locked" => std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o000)).expect("chmod"),
+                _ => {}
+            }
+            let mail = mail.open_again();
+            let nameless: i64 = mail.conn.query_row("SELECT COUNT(*) FROM messages WHERE name IS NULL", [], |r| r.get(0)).expect("count");
+            assert_eq!(nameless, 0, "{from} {unreadable}");
+            if unreadable != "gone" {
+                std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+                let mail = mail.open_again();
+                let row = mails(&mail);
+                assert_eq!(row.len(), 1, "{row:?}");
+                assert_eq!((row[0].2.as_str(), row[0].3), ("later mine", 2), "{from} {unreadable}");
+            }
+        }
+    }
+}
+
+/// The tags of a row go to each mail that was in it; what flags say is as
+/// each one's file has it, unless the files agree and the row says otherwise.
+#[test]
+fn mails_that_were_one_row_are_not_tagged_as_each_other() {
+    for (tags, ann, eve, folder, anns, eves) in [
+        // Tagged in the index alone.
+        ("deleted flagged mine", "S", "S", "B", "deleted flagged mine", "deleted flagged mine"),
+        ("flagged mine unread", "S", "", "old-archive", "flagged mine unread", "flagged mine unread"),
+        // One of the two was thrown away, flagged or read.
+        ("deleted mine", "S", "ST", "B", "mine", "deleted mine"),
+        ("mine", "S", "ST", "B", "mine", "deleted mine"),
+        ("inbox mine unread", "FS", "", "B", "flagged inbox mine", "inbox mine unread"),
+    ] {
+        let mut mail = Mail::new();
+        for (who, folder, flags) in [("ann", "A", ann), ("eve", folder, eve)] {
+            mail.put(&format!("{folder}/1"), "one@x", who, "", "text");
+            let file = mail.file(&format!("{folder}/1"));
+            std::fs::rename(&file, file.with_file_name(format!("1:2,{flags}"))).expect("flags");
+        }
+        mail.index();
+        index_of_before(&mut mail);
+        mail.conn.execute("DELETE FROM tags", []).expect("untag");
+        for tag in tags.split(' ') {
+            mail.conn.execute("INSERT INTO tags SELECT id, ?1 FROM messages", [tag]).expect("tag");
+        }
+        let mail = mail.open_again();
+        let said: Vec<_> = mails(&mail).into_iter().map(|(_, _, tags, _)| tags).collect();
+        assert_eq!(said, [anns, eves], "{tags}: {ann}, {eve} in {folder}");
+    }
+}
+
+/// A build from before put a copy of a mail in another's row, or dropped the
+/// row of one without tags and did so with all: it takes none of that other's.
+#[test]
+fn a_mail_that_had_its_own_row_keeps_its_own_tags() {
+    for dropped in [false, true] {
+        let mut mail = Mail::new();
+        mail.put("A/1", "one@x", "ann", "", "text");
+        mail.index();
+        mail.put("B/1", "one@x", "eve", "", "text");
+        mail.put("C/1", "one@x", "eve", "", "text");
+        mail.index();
+        mail.conn.execute_batch("DELETE FROM tags; INSERT INTO tags SELECT id, 'deleted' FROM messages WHERE from_addr LIKE 'ann%'").expect("tag");
+        let lost = if dropped { "%" } else { "%/C/%" };
+        mail.conn
+            .execute_batch(&format!(
+                "CREATE TEMP TABLE was AS SELECT * FROM files WHERE path LIKE '{lost}' AND path NOT LIKE '%/A/%';
+                 DELETE FROM files WHERE path IN (SELECT path FROM was);
+                 DELETE FROM messages WHERE id NOT IN (SELECT message_id FROM files);
+                 INSERT INTO files (path, message_id, folder, mtime, size)
+                     SELECT path, (SELECT id FROM messages WHERE from_addr LIKE 'ann%'), folder, mtime, size FROM was"
+            ))
+            .expect("as before");
+        let mail = mail.open_again();
+        let row = |who: &str, tags: &str, files: i64| ("one@x".to_owned(), format!("{who}@example.org"), tags.to_owned(), files);
+        assert_eq!(mails(&mail), [row("ann", "deleted", 1), row("eve", "", 2)], "{dropped}");
+    }
+}
+
+/// Nothing is written to an index that is as it should be.
+#[test]
+fn a_start_with_nothing_to_do_waits_for_no_one() {
+    let mail = mixed();
+    let writer = Connection::open(mail.dir.path().join("index.sqlite")).expect("open");
+    writer.execute_batch("BEGIN IMMEDIATE").expect("hold");
+    drop(open_writer(&mail.dir.path().join("index.sqlite")).expect("open"));
+    let plan: String = writer.query_row("EXPLAIN QUERY PLAN SELECT message_id FROM files WHERE sorted = 0", [], |r| r.get(3)).expect("plan");
+    assert!(plan.contains("INDEX"), "{plan}");
 }

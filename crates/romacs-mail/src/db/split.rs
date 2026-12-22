@@ -2,14 +2,21 @@
 //! files of different mails.  A row that a build from before adds has no name
 //! and a file it adds is not `sorted`, so this also puts right an index that
 //! was used with one in between.
+//!
+//! What a mail is comes from its file, never from what the index has: a row
+//! keeps the files of the mail it was made from, and each other file goes in
+//! anew, as one that arrives does.
 
 use crate::db::files::{par_map, read_headers};
-use crate::db::index::{forget_message, insert_message_with_tags, mail_named, parse_one_file, sync_maildir_flag_tags};
-use crate::db::name::{message_id, name};
+use crate::db::index::{
+    FLAGS, IndexStats, ParsedFile, Tagger, forget_message, insert_file_row, insert_incremental_file, insert_new, mail_named,
+    parse_one_file, update_message_excluded_mask,
+};
+use crate::db::name::{mails_with_id, message_id, name};
 use crate::db::threads::{refresh_one_thread, regroup_threads};
-use crate::maildir::{is_archive_export_folder, tags_from_maildir_flags};
-use crate::mime::envelope_in;
-use crate::model::MailError;
+use crate::maildir::{indexer_tags, is_archive_export_folder, split_maildir_info, tags_from_maildir_flags};
+use crate::mime::{headers_for_index, senders_of_stored};
+use crate::model::{MailConfig, MailError};
 use rusqlite::{Connection, TransactionBehavior, params};
 use rustc_hash::FxHashSet;
 use std::path::Path;
@@ -17,18 +24,27 @@ use std::path::Path;
 /// Rows held at once: an index can have a million.
 const BATCH: usize = 4096;
 
+/// Tags mail gets as it comes, which say nothing of what a user did.
+const ARRIVED: [&str; 2] = ["inbox", "unread"];
+
 /// A build from before takes a renamed file of a mail for one of the mail that
 /// has the plain Message-ID, and drops the row left without files.  What tags
-/// that row had is kept here, by name, for this build to give them back.
+/// that row had is kept here, by name, for this build to give them back; an
+/// empty one says that it had no other.
 const LEFT_TAGS: &str = "
 CREATE TABLE IF NOT EXISTS left_tags (name TEXT NOT NULL, tag TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS keep_left_tags AFTER DELETE ON files
 WHEN NOT EXISTS (SELECT 1 FROM files WHERE message_id = OLD.message_id)
 BEGIN
-    INSERT INTO left_tags SELECT m.name, t.tag FROM messages m JOIN tags t ON t.message_id = m.id
+    INSERT INTO left_tags SELECT m.name, '' FROM messages m WHERE m.id = OLD.message_id AND m.message_id LIKE ' %'
+    UNION SELECT m.name, t.tag FROM messages m JOIN tags t ON t.message_id = m.id
     WHERE m.id = OLD.message_id AND m.message_id LIKE ' %';
 END;
 ";
+
+/// Files not known to be of the mail whose row has them, for a start with
+/// none to find that at once.
+pub const UNSORTED_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_files_unsorted ON files (message_id) WHERE sorted = 0";
 
 /// Add what an index from before names lacks.  Builds from then leave it empty.
 ///
@@ -56,42 +72,71 @@ struct Row {
     name: Option<String>,
     from: String,
     date: i64,
-    /// Folder and path of each file.
-    files: Vec<(String, String)>,
-    /// Whether its one file is, by its size, what the row was made from, and
-    /// is not what dates it.
-    plain: bool,
+    files: Vec<File>,
+    /// Whether the file it was made from is gone, by its size.
+    stale: bool,
 }
 
-/// A row's name, and of each of its files its mail's, if it can be read.
-#[derive(Clone, Default)]
-struct Told {
-    row: String,
-    files: Vec<Option<String>>,
+#[derive(serde::Deserialize)]
+struct File {
+    folder: String,
+    path: String,
+    mtime: i64,
+    sorted: u8,
+}
+
+/// Which mail a file is, and what of it dates and heads a row.
+#[derive(Clone)]
+struct Mail {
+    name: String,
+    from: String,
+    date: Option<i64>,
+}
+
+impl Row {
+    /// The name of the mail this row was made from, or nothing when that has
+    /// no file.  `mails` are those of its files, none for one that cannot be
+    /// read, which can then be it.  The name it has can be from before that
+    /// file could be read.
+    fn own(&self, mails: &[Option<Mail>]) -> Option<String> {
+        let id = self.name.as_deref().and_then(message_id).unwrap_or(&self.message_id);
+        let read: Vec<_> = self.files.iter().zip(mails).filter_map(|(file, mail)| Some((file, mail.as_ref()?))).collect();
+        let made = |(file, mail): &&(&File, &Mail)| {
+            mail.from == self.from && mail.date.unwrap_or(file.mtime) == self.date && message_id(&mail.name) == Some(id)
+        };
+        let named = read.iter().find(|(_, mail)| self.name.as_ref() == Some(&mail.name));
+        if !self.stale && let Some((_, mail)) = named.or_else(|| read.iter().find(made)) {
+            return Some(mail.name.clone());
+        }
+        let unread = mails.iter().any(Option::is_none);
+        unread.then(|| self.name.clone().unwrap_or_else(|| name(&self.message_id, &senders_of_stored(&self.from), Some(self.date))))
+    }
 }
 
 /// Name every mail that has no name, and give different mails in one row a
-/// row each, all in one transaction.
+/// row each, all in one transaction, or do nothing when all is so.
 /// A file that cannot be read stays where it is, for the next start to try.
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn name_mails(conn: &mut Connection) -> Result<(), MailError> {
+    if unsorted(conn, "LIMIT 1")?.is_empty() {
+        return Ok(());
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let ids = unsorted(&tx)?;
     let mut several = Vec::new();
-    for batch in ids.chunks(BATCH) {
-        for (row, told) in rows(&tx, batch)? {
-            if !name_row(&tx, &row, &told)? {
+    for batch in unsorted(&tx, "")?.chunks(BATCH) {
+        let rows = rows(&tx, batch)?;
+        for (row, mails) in rows.iter().zip(par_map(&rows, |row| row.files.iter().map(|file| read(&file.path)).collect::<Vec<_>>())) {
+            if !name_row(&tx, row, &mails)? {
                 several.push(row.id);
             }
         }
     }
     let mut threads = Vec::new();
     for batch in several.chunks(BATCH) {
-        for (row, told) in rows(&tx, batch)? {
-            threads.push(row.thread);
-            separate(&tx, &row, &told, &mut threads)?;
+        for row in rows(&tx, batch)? {
+            separate(&tx, &row, &mut threads)?;
         }
     }
     for thread in regroup_threads(&tx, threads)? {
@@ -102,18 +147,18 @@ pub fn name_mails(conn: &mut Connection) -> Result<(), MailError> {
     Ok(())
 }
 
-/// The numbers of the rows to name or sort.
-fn unsorted(conn: &Connection) -> Result<Vec<i64>, MailError> {
-    let mut stmt = conn.prepare("SELECT id FROM messages WHERE name IS NULL UNION SELECT message_id FROM files WHERE sorted = 0")?;
+/// The numbers of the rows to name or sort, or some, by `limit`.
+fn unsorted(conn: &Connection, limit: &str) -> Result<Vec<i64>, MailError> {
+    let mut stmt = conn.prepare(&format!("SELECT id FROM messages WHERE name IS NULL UNION SELECT message_id FROM files WHERE sorted = 0 {limit}"))?;
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-/// The rows `ids`, and what their files tell.
-fn rows(conn: &Connection, ids: &[i64]) -> Result<Vec<(Row, Told)>, MailError> {
+fn rows(conn: &Connection, ids: &[i64]) -> Result<Vec<Row>, MailError> {
     let mut stmt = conn.prepare_cached(
         "SELECT m.id, m.thread_id, m.message_id, m.name, m.from_addr, m.date,
-                json_group_array(json_array(f.folder, f.path) ORDER BY f.path) FILTER (WHERE f.path IS NOT NULL),
-                COUNT(f.path) <= 1 AND TOTAL(f.size <> m.size OR f.mtime = m.date) = 0
+                json_group_array(json_object('folder', f.folder, 'path', f.path, 'mtime', f.mtime, 'sorted', f.sorted) ORDER BY f.path)
+                    FILTER (WHERE f.path IS NOT NULL),
+                TOTAL(f.size = m.size) = 0
          FROM messages m LEFT JOIN files f ON f.message_id = m.id
          WHERE m.id IN (SELECT value FROM json_each(?1))
          GROUP BY m.id",
@@ -127,43 +172,40 @@ fn rows(conn: &Connection, ids: &[i64]) -> Result<Vec<(Row, Told)>, MailError> {
             from: r.get(4)?,
             date: r.get(5)?,
             files: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
-            plain: r.get(7)?,
+            stale: r.get(7)?,
         })
     })?;
-    let rows: Vec<Row> = rows.collect::<Result<_, _>>()?;
-    let told = par_map(&rows, tell);
-    Ok(rows.into_iter().zip(told).collect())
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn tell(row: &Row) -> Told {
-    let id = row.name.as_deref().and_then(message_id).unwrap_or(&row.message_id);
-    let dated = name(id, &row.from, Some(row.date));
-    if row.plain && row.name.as_ref().is_none_or(|name| *name == dated) {
-        return Told { files: vec![Some(dated.clone()); row.files.len()], row: dated };
+/// The mail in the file at `path`, as an index made anew has it.
+fn read(path: &str) -> Option<Mail> {
+    let said = headers_for_index(&read_headers(path)?);
+    if said.message_id.is_empty() {
+        // Its name is of the whole file.
+        return parse_one_file("", Path::new(path)).as_ref().map(mail_of);
     }
-    let undated = name(id, &row.from, None);
-    let of_file = |(_, path): &(String, String)| {
-        let said = envelope_in(&read_headers(path)?);
-        Some(name(id, &said.from, said.date))
-    };
-    let files: Vec<_> = row.files.iter().map(of_file).collect();
-    let has = |name: &String| files.iter().flatten().any(|file| file == name);
-    let own = if !has(&dated) && has(&undated) { undated } else { dated };
-    Told { row: row.name.clone().unwrap_or(own), files }
+    Some(Mail { name: name(&said.message_id, &said.senders, said.date), from: said.from_addr, date: said.date })
+}
+
+fn mail_of(item: &ParsedFile) -> Mail {
+    Mail { name: item.name.clone(), from: item.parsed.from_addr.clone(), date: item.parsed.date }
 }
 
 /// Name `row`, and mark its files as sorted.  Whether that is all: a file can
 /// be of another mail, another row the same mail, or tags be kept for it.
-fn name_row(tx: &Connection, row: &Row, told: &Told) -> Result<bool, MailError> {
-    if row.name.is_none() {
-        tx.prepare_cached("UPDATE OR IGNORE messages SET name = ?1 WHERE id = ?2")?.execute(params![told.row, row.id])?;
+fn name_row(tx: &Connection, row: &Row, mails: &[Option<Mail>]) -> Result<bool, MailError> {
+    let Some(own) = row.own(mails) else {
+        return Ok(false);
+    };
+    if !take_name(tx, row, &own)? {
+        return Ok(false);
     }
-    let kept = tx.prepare_cached("SELECT 1 FROM left_tags WHERE name = ?1")?.exists([&told.row])?;
-    let mut one = !kept && mail_named(tx, &told.row)?.is_some_and(|(id, _)| id == row.id);
-    for ((_, path), name) in row.files.iter().zip(&told.files) {
-        match name {
-            Some(name) if *name == told.row => {
-                tx.prepare_cached("UPDATE files SET sorted = 1 WHERE path = ?1")?.execute([path])?;
+    let mut one = !tx.prepare_cached("SELECT 1 FROM left_tags WHERE name = ?1")?.exists([&own])?;
+    for (file, mail) in row.files.iter().zip(mails) {
+        match mail {
+            Some(mail) if mail.name == own => {
+                tx.prepare_cached("UPDATE files SET sorted = 1 WHERE path = ?1")?.execute([&file.path])?;
             }
             Some(_) => one = false,
             None => {}
@@ -172,49 +214,125 @@ fn name_row(tx: &Connection, row: &Row, told: &Told) -> Result<bool, MailError> 
     Ok(one)
 }
 
-/// Give each mail among the files of `row` its row, tagged as its files say
-/// and else as `row` was.  `row` stays while a file can be its own.  A new row
-/// is a thread for now, added to `threads`.
-fn separate(tx: &Connection, row: &Row, told: &Told, threads: &mut Vec<i64>) -> Result<(), MailError> {
-    let mut seen = FxHashSet::default();
-    for name in told.files.iter().flatten().filter(|name| seen.insert(*name)) {
-        let files: Vec<_> = row.files.iter().zip(&told.files).filter(|(_, is)| is.as_ref() == Some(name)).map(|(file, _)| file).collect();
-        let id = match mail_named(tx, name)? {
-            Some((id, _)) => id,
-            None => match files.iter().find_map(|(folder, path)| parse_one_file(folder, Path::new(path))) {
-                Some(file) => {
-                    let id = tx.query_row("SELECT MAX(id) + 1 FROM messages", [], |r| r.get(0))?;
-                    insert_message_with_tags(tx, id, &file, &[])?;
-                    threads.push(id);
-                    id
-                }
-                None => continue,
-            },
-        };
-        for (_, path) in &files {
-            tx.prepare_cached("UPDATE files SET message_id = ?1, sorted = 1 WHERE path = ?2")?.execute(params![id, path])?;
-        }
-        take_tags(tx, id, name, row.id)?;
-        // What an export says is what the mail was when it was exported.
-        if let Some((_, path)) = files.iter().find(|(folder, _)| !is_archive_export_folder(folder)) {
-            sync_maildir_flag_tags(tx, id, &tags_from_maildir_flags(Path::new(path)))?;
-        }
+/// Whether `row` has the name `own` now, for another row can have it.
+fn take_name(tx: &Connection, row: &Row, own: &str) -> Result<bool, MailError> {
+    if mail_named(tx, own)?.is_none() {
+        tx.prepare_cached("UPDATE messages SET name = ?1 WHERE id = ?2")?.execute(params![own, row.id])?;
     }
-    if !tx.prepare_cached("SELECT 1 FROM files WHERE message_id = ?1")?.exists([row.id])? {
-        forget_message(tx, row.id)?;
+    Ok(mail_named(tx, own)?.is_some_and(|(id, _)| id == row.id))
+}
+
+/// Leave to `row` its own mail and put each other among its files in anew.
+/// What threads that changes is added to `threads`.
+fn separate(tx: &Connection, row: &Row, threads: &mut Vec<i64>) -> Result<(), MailError> {
+    let items: Vec<_> = row.files.iter().map(|file| parse_one_file(&file.folder, Path::new(&file.path))).collect();
+    let own = row.own(&items.iter().map(|item| item.as_ref().map(mail_of)).collect::<Vec<_>>());
+    let tags = tags_of(tx, row.id)?;
+    let flags = flags_of(row, &items, own.as_deref());
+    threads.push(row.thread);
+    match &own {
+        Some(name) if take_name(tx, row, name)? => {
+            let left = left_tags(tx, name)?.map(|left| [left, by_user(&tags)].concat());
+            tx.execute("DELETE FROM tags WHERE message_id = ?1", [row.id])?;
+            add_tags(tx, row.id, &tags_for(name, &tags, &flags, left))?;
+        }
+        Some(name) => join(tx, row, name, &by_user(&tags))?,
+        None => forget_message(tx, row.id)?,
+    }
+    let mut made: FxHashSet<String> = own.into_iter().collect();
+    for mut item in items.into_iter().flatten() {
+        match mail_named(tx, &item.name)? {
+            Some((id, _)) if made.contains(&item.name) => insert_file_row(tx, &item, id)?,
+            Some(_) => {
+                let tagger = Tagger::new(&MailConfig::default(), indexer_tags);
+                threads.extend(insert_incremental_file(tx, &mut item, &tagger, false, &mut IndexStats::default())?);
+            }
+            None => {
+                let tags = tags_for(&item.name, &tags, &flags, left_tags(tx, &item.name)?);
+                made.insert(item.name.clone());
+                threads.extend(insert_new(tx, &mut item, &tags.iter().map(String::as_str).collect::<Vec<_>>())?);
+            }
+        }
     }
     Ok(())
 }
 
-/// Tag message `id`, the mail `name`: as it was when a build from before
-/// dropped it, or as message `from` is when it has no tags itself.
-fn take_tags(tx: &Connection, id: i64, name: &str, from: i64) -> Result<(), MailError> {
-    let mut take = tx.prepare_cached(
-        "INSERT OR IGNORE INTO tags (message_id, tag)
-         SELECT ?1, tag FROM left_tags WHERE name = ?2
-         UNION SELECT ?1, tag FROM tags WHERE message_id = ?3 AND NOT EXISTS (SELECT 1 FROM left_tags WHERE name = ?2)
-                                              AND NOT EXISTS (SELECT 1 FROM tags WHERE message_id = ?1)",
-    )?;
-    take.execute(params![id, name, from])?;
-    crate::db::index::update_message_excluded_mask(tx, id)
+/// Give what `row` has to the mail `name`, which has a row and is the same.
+fn join(tx: &Connection, row: &Row, name: &str, tags: &[String]) -> Result<(), MailError> {
+    if let Some((id, thread)) = mail_named(tx, name)? {
+        tx.execute("UPDATE files SET message_id = ?1 WHERE message_id = ?2", [id, row.id])?;
+        add_tags(tx, id, tags)?;
+        forget_message(tx, row.id)?;
+        refresh_one_thread(tx, thread)?;
+    }
+    Ok(())
+}
+
+/// Whose each file of a row is, by its mail's name, and the tags its Maildir
+/// flags say.  Those of an export say what the mail was when it was exported,
+/// so they are left out.
+type FileFlags = Vec<(String, Vec<&'static str>)>;
+
+fn flags_of(row: &Row, items: &[Option<ParsedFile>], own: Option<&str>) -> FileFlags {
+    let managed = row.files.iter().zip(items).filter(|(file, _)| !is_archive_export_folder(&file.folder));
+    let flags = managed.filter_map(|(file, item)| {
+        let whose = item.as_ref().map(|item| item.name.as_str()).or(own)?;
+        Some((whose.to_owned(), tags_from_maildir_flags(Path::new(&file.path))))
+    });
+    flags.collect()
+}
+
+/// The tags of the mail `name`, which was in a row tagged `tags` with `files`.
+/// It has what it was `left` with, when a build from before dropped its row,
+/// and else what the row had.  What flags say is as its own file has it, but
+/// where all files of the row agree the row is right: the user changed it in
+/// the index alone, as in one that is read-only.
+fn tags_for(name: &str, tags: &[String], files: &FileFlags, left: Option<Vec<String>>) -> Vec<String> {
+    let its = files.iter().find(|(whose, _)| whose == name).map(|(_, flags)| flags);
+    let agree = |flag: &str| files.iter().all(|(_, flags)| flags.contains(&flag) == files[0].1.contains(&flag));
+    let shared = left.is_none();
+    let had = left.unwrap_or_else(|| tags.to_vec());
+    let by_file = |flag: &str| its.filter(|_| !(shared && agree(flag))).map(|its| its.contains(&flag));
+    let mut out: Vec<String> = had.iter().filter(|tag| !FLAGS.contains(&tag.as_str())).cloned().collect();
+    out.extend(FLAGS.iter().filter(|flag| by_file(flag).unwrap_or_else(|| had.iter().any(|tag| tag == *flag))).map(|flag| (*flag).to_owned()));
+    out
+}
+
+/// The tags for `item`, a mail without a row, when the index had its file
+/// while that could not be read: under this name but for its flags, or in a
+/// row like this mail's.  So a mail whose name was not known keeps its tags.
+pub(super) fn tags_before(tx: &Connection, item: &ParsedFile) -> Result<Option<Vec<String>>, MailError> {
+    let base = |path: &str| Path::new(path).file_name().map(|name| split_maildir_info(&name.to_string_lossy()).0.to_owned());
+    let ids: Vec<i64> = mails_with_id(tx, message_id(&item.name).unwrap_or_default())?.into_iter().map(|(id, _)| id).collect();
+    for row in rows(tx, &ids)? {
+        let alike = row.from == item.parsed.from_addr && item.parsed.date.is_none_or(|date| date == row.date);
+        if row.files.iter().any(|file| file.sorted == 0 && (alike || file.folder == item.folder && base(&file.path) == base(&item.path))) {
+            let flags = vec![(item.name.clone(), item.flag_tags.clone())];
+            return Ok(Some(tags_for(&item.name, &[], &flags, Some(tags_of(tx, row.id)?))));
+        }
+    }
+    Ok(None)
+}
+
+fn by_user(tags: &[String]) -> Vec<String> {
+    tags.iter().filter(|tag| !ARRIVED.contains(&tag.as_str())).cloned().collect()
+}
+
+fn tags_of(tx: &Connection, id: i64) -> Result<Vec<String>, MailError> {
+    let mut stmt = tx.prepare_cached("SELECT tag FROM tags WHERE message_id = ?1")?;
+    Ok(stmt.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+fn add_tags(tx: &Connection, id: i64, tags: &[String]) -> Result<(), MailError> {
+    for tag in tags {
+        tx.prepare_cached("INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)")?.execute(params![id, tag])?;
+    }
+    update_message_excluded_mask(tx, id)
+}
+
+/// What the mail `name` was tagged when a build from before dropped its row.
+fn left_tags(tx: &Connection, name: &str) -> Result<Option<Vec<String>>, MailError> {
+    let mut stmt = tx.prepare_cached("SELECT tag FROM left_tags WHERE name = ?1")?;
+    let left: Vec<String> = stmt.query_map([name], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok((!left.is_empty()).then(|| left.into_iter().filter(|tag| !tag.is_empty()).collect()))
 }

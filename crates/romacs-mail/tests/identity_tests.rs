@@ -399,6 +399,46 @@ fn a_message_id_several_mails_have_changes_none() {
     assert_eq!(thread["messages"].as_array().expect("messages").len(), 2);
 }
 
+/// Whoever writes a Message-ID can make it the name of another's mail.  Then
+/// neither is changed or shown for the other, and both are found.
+#[test]
+fn a_message_id_that_is_another_mails_name_changes_none() {
+    let mut mail = Mailbox::new();
+    put_one(&mail, "1", ANN);
+    let mut client = mail.start(1);
+    client.call("client", &json!({})).expect("client");
+    let theirs = message(&mut client, "one@example.org")["mail"].as_str().expect("name").to_owned();
+    assert_eq!(client.call("tag", &json!({"query": format!("id:\"<{theirs}>\""), "add": ["first"]})).expect("tag")["messages"], 1);
+    mail.put("2", &id_line(&theirs), "Stranger", "text");
+    rescanned(&mail, &mut client, 2);
+    let edit = |term: &str| json!({"query": format!("{term}:\"<{theirs}>\""), "add": ["second"]});
+    for (method, params) in [
+        ("tag", edit("id")),
+        ("tag", edit("thread")),
+        ("show", json!({"message": theirs})),
+        ("show", json!({"thread": theirs})),
+    ] {
+        match client.call(method, &params) {
+            Err(MailError::Invalid(why)) => assert!(why.contains(&format!("{theirs}~")) && why.contains(ANN), "{why}"),
+            other => panic!("{method} {params} answered {other:?}"),
+        }
+    }
+    for term in ["id", "thread"] {
+        let found = client.call("count", &json!({"query": format!("{term}:\"<{theirs}>\"")})).expect("count");
+        assert_eq!(found["count"], 2, "{term}");
+    }
+}
+
+/// A sender is all its address: what a name or a quoted part looks like is not.
+#[test]
+fn a_name_that_looks_like_an_address_is_no_sender() {
+    let mut mail = Mailbox::new();
+    put_one(&mail, "1", ANN);
+    put_one(&mail, "2", "\"ann@example.org,\" <\"a b\"@evil.example>");
+    let mut client = mail.start(2);
+    assert_eq!(client.call("count", &json!({"query": "id:one@example.org"})).expect("count")["count"], 1);
+}
+
 /// A copy a mailing list sent, or one in another folder, is no other mail.
 #[test]
 fn copies_of_a_mail_are_one() {

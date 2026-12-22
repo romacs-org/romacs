@@ -40,12 +40,12 @@ pub struct IndexStats {
 pub(super) struct ParsedFile {
     /// The name of the mail it is.
     pub(super) name: String,
-    path: String,
-    folder: String,
+    pub(super) path: String,
+    pub(super) folder: String,
     mtime: i64,
     size: i64,
-    flag_tags: Vec<&'static str>,
-    parsed: ParsedForIndex,
+    pub(super) flag_tags: Vec<&'static str>,
+    pub(super) parsed: ParsedForIndex,
 }
 
 /// Index or incrementally rescan `config.root` into `conn`, calling `on_progress`.
@@ -186,7 +186,7 @@ fn flush_bulk_batch(
     Ok(())
 }
 
-fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -> Result<(), MailError> {
+pub(super) fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -> Result<(), MailError> {
     let mut stmt = tx.prepare_cached(
         "INSERT OR REPLACE INTO files (path, message_id, folder, mtime, size, sorted)
          VALUES (?1, ?2, ?3, ?4, ?5, 1)",
@@ -195,7 +195,7 @@ fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -> Result<()
     Ok(())
 }
 
-pub(super) fn insert_message_with_tags(
+fn insert_message_with_tags(
     tx: &Connection,
     db_id: i64,
     item: &ParsedFile,
@@ -356,7 +356,7 @@ pub struct Tagger {
 }
 
 impl Tagger {
-    fn new(config: &MailConfig, rule: TagRule) -> Self {
+    pub(super) fn new(config: &MailConfig, rule: TagRule) -> Self {
         Self {
             own_addrs: collect_own_addresses(config),
             rule,
@@ -561,7 +561,7 @@ fn add_tags_and_flags(
     sync_maildir_flag_tags(tx, msg_id, flag_tags)
 }
 
-fn insert_incremental_file(
+pub(super) fn insert_incremental_file(
     tx: &Connection,
     item: &mut ParsedFile,
     tagger: &Tagger,
@@ -589,16 +589,24 @@ fn insert_incremental_file(
         }
         return Ok(vec![thread_id]);
     }
-    drop_authors(tx, &mut item.parsed)?;
-    let next_id: i64 =
-        tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
+    stats.messages_added += 1;
+    if let Some(tags) = crate::db::split::tags_before(tx, item)? {
+        return insert_new(tx, item, &tags.iter().map(String::as_str).collect::<Vec<_>>());
+    }
     let tags = arrival_tags(tx, item, tagger)?;
-    insert_message_with_tags(tx, next_id, item, &tags)?;
     if tags.contains(&"sent") {
         crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
     }
-    stats.messages_added += 1;
-    link(tx, next_id, item)
+    insert_new(tx, item, &tags)
+}
+
+/// Give the mail `item`, which has none, a message, tagged `tags`.  Returns
+/// the threads that changed.
+pub(super) fn insert_new(tx: &Connection, item: &mut ParsedFile, tags: &[&str]) -> Result<Vec<i64>, MailError> {
+    drop_authors(tx, &mut item.parsed)?;
+    let id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
+    insert_message_with_tags(tx, id, item, tags)?;
+    link(tx, id, item)
 }
 
 /// Put message `id`, made from `item`, in its thread.  Returns the threads that changed.
@@ -654,20 +662,8 @@ fn insert_sent_file_tx(tx: &Connection, item: &mut ParsedFile) -> Result<Vec<i64
         update_message_excluded_mask(tx, msg_id)?;
         return Ok(vec![thread_id]);
     }
-    drop_authors(tx, &mut item.parsed)?;
-    let next_id: i64 =
-        tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
-    insert_message_with_tags(tx, next_id, item, &["sent"])?;
     crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
-    let (winner, mut merged) = resolve_incremental_thread(
-        tx,
-        next_id,
-        message_id(&item.name).unwrap_or_default(),
-        &item.parsed.in_reply_to,
-        &item.parsed.references,
-    )?;
-    merged.push(winner);
-    Ok(merged)
+    insert_new(tx, item, &["sent"])
 }
 
 /// Compute initial tags for an arriving message, applying the Bayes spam filter
@@ -689,12 +685,15 @@ fn arrival_tags(
     Ok(tags)
 }
 
-pub(super) fn sync_maildir_flag_tags(
+/// The tags Maildir flags say.
+pub(super) const FLAGS: [&str; 4] = ["unread", "flagged", "replied", "deleted"];
+
+fn sync_maildir_flag_tags(
     tx: &Connection,
     msg_id: i64,
     flag_tags: &[&'static str],
 ) -> Result<(), MailError> {
-    for synced in ["unread", "flagged", "replied", "deleted"] {
+    for synced in FLAGS {
         if flag_tags.contains(&synced) {
             tx.execute(
                 "INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)",
@@ -737,7 +736,7 @@ pub(super) fn parse_one_file(folder: &str, path: &Path) -> Option<ParsedFile> {
     let parsed = parse_for_index(&bytes);
     let id = if parsed.message_id.is_empty() { content_message_id(&bytes) } else { parsed.message_id.clone() };
     Some(ParsedFile {
-        name: name(&id, &parsed.from_addr, parsed.date),
+        name: name(&id, &parsed.senders, parsed.date),
         path: path.to_string_lossy().into_owned(),
         folder: folder.to_owned(),
         mtime,

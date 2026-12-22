@@ -51,7 +51,7 @@ pub fn read_headers(path: &str) -> Option<Vec<u8>> {
     let mut head = read_head(path, 8 * 1024)?;
     let ends = |head: &[u8]| [&b"\n\r\n"[..], b"\n\n"].iter().any(|end| memchr::memmem::find(head, end).is_some());
     if !ends(&head) {
-        head = read_head(path, 256 * 1024)?;
+        head = read_head(path, u64::MAX)?;
     }
     Some(head)
 }
