@@ -1,0 +1,5 @@
+## Observable by a package
+
+| # | mechanism | GNU | romacs | why |
+|---|---|---|---|---|
+| LISP-AUTOREVERT-QUEUE | When a file notification reverts a buffer | `auto-revert-notify-handler` reverts the buffer before it returns, and so does the end of the lockout, whatever input waits; `auto-revert-remaining-buffers` holds only what user input kept `auto-revert-buffers` from checking (`lisp/autorevert.el`). | Both put the buffer at the head of `auto-revert-remaining-buffers`, and a timer due at once empties that list with the loop of `auto-revert-buffers`, which stops on user input (`auto-revert-stop-on-user-input`) and is tried again 0.1 s later. `test/romacs/lisp/autorevert-notify-tests.el` | **Package-observable:** once `file-notify-handle-event` returns, the buffer still has its old text until timers run. One external action rewriting many visited files delivers all its notifications together; reverting each in turn, two git processes a file, held the main VM and input until the last one. | <!-- symbols: auto-revert-notify-handler, auto-revert-buffers, auto-revert-remaining-buffers, auto-revert-stop-on-user-input -->

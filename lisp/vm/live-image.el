@@ -137,6 +137,7 @@ image was restored, no sentinel run (`Vm::live_reinit')."
     (when (and (boundp table) (hash-table-p (symbol-value table)))
       (clrhash (symbol-value table))))
   (dolist (variable '(file-notify--pending-rename auto-revert--polled
+                      auto-revert--queue-timer auto-revert-remaining-buffers
                       romacs-agent-service--listeners romacs-agent-service--peers))
     (when (boundp variable) (set variable nil))))
 
