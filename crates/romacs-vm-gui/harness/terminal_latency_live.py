@@ -27,7 +27,7 @@ BAR and the candidate is not worse by more than the spread; otherwise it
 FAILS.
 
 usage: terminal_latency_live.py --base PATH --candidate PATH --output DIR
-                                [--regime loadup|workspace] [--pairs 5]
+                                [--pairs 5]
                                 [--keys 250] [--delay 30] [--bar 0.02]
 """
 import argparse
@@ -96,14 +96,14 @@ def prepare(s):
     (s.work / 'original.txt').write_text('Terminal latency sentinel\n')
 
 
-def session(binary, regime, keys, delay, timeout, output, name):
+def session(binary, keys, delay, timeout, output, name):
     """One session's phases, logging to OUTPUT/NAME.stderr: {phase:
     {'latency_ns': [...], 'frames_per_key': F}}."""
     letters = ''.join(chr(ord('a') + i % 26) for i in range(keys))
     # The terminal in this process, as these journeys always measured it; a
     # kept terminal is term_keep_live.py's.  (A host copied alone has no
     # keeper beside it, and a session meant to use one would refuse.)
-    args = ('-Q', *(['--loadup'] if regime == 'loadup' else []), '--eval', '(setq romacs-keeper-enabled nil)',
+    args = ('-Q', '--loadup', '--eval', '(setq romacs-keeper-enabled nil)',
             '--trace-latency', 'original.txt')
     with live.session(binary, output, prefix='term-lat-', args=args, size='1600x1000', prepare=prepare,
                       env={'ROMACS_GUI_FONT': 'Iosevka', 'ROMACS_GUI_FONT_SIZE': '20', 'SHELL': '/bin/sh'},
@@ -186,7 +186,6 @@ def main():
     parser.add_argument('--base', required=True, type=Path)
     parser.add_argument('--candidate', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--regime', choices=['loadup', 'workspace'], default='loadup')
     parser.add_argument('--pairs', type=int, default=5)
     parser.add_argument('--keys', type=int, default=250)
     parser.add_argument('--delay', type=int, default=30)
@@ -199,11 +198,11 @@ def main():
         order = ('base', 'candidate') if pair % 2 == 0 else ('candidate', 'base')
         for who in order:
             binary = args.base if who == 'base' else args.candidate
-            phases = session(binary.resolve(), args.regime, args.keys, args.delay, args.timeout,
+            phases = session(binary.resolve(), args.keys, args.delay, args.timeout,
                              args.output, f'{who}-{pair}')
             runs[who].append(phases)
             print(who, pair, {p: v.get('refused') or (v['p50_ns'], v['p95_ns'], round(v['frames_per_key'], 3)) for p, v in phases.items()}, flush=True)
-    report = {'regime': args.regime, 'pairs': args.pairs, 'keys': args.keys, 'delay_ms': args.delay, 'bar': args.bar,
+    report = {'pairs': args.pairs, 'keys': args.keys, 'delay_ms': args.delay, 'bar': args.bar,
               'span': 'host key enqueue (key-ingress, CLOCK_MONOTONIC) to the byte read in the pty (raw-mode reader, CLOCK_MONOTONIC)',
               'phases': {}}
     for phase in ('typing', 'output'):
