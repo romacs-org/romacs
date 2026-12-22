@@ -357,14 +357,20 @@ impl Vm {
     }
 
     /// The display iterator's FAULT: Ok where it only refused the text,
-    /// which then shows as characters. Under a question Lisp asked, a quit its
-    /// poll took (C-g, `debug-on-event`) and an escape leave the question,
+    /// which then shows as characters. A cancelled layout (`STOPPED`)
+    /// always leaves the build so redisplay retries instead of falling back
+    /// to plain characters. Under a question Lisp asked, a quit its poll
+    /// took (C-g, `debug-on-event`) and an escape leave the question,
     /// behind [`crate::quit::ESCAPED`] (`Vm::rows_fault` raises them
     /// again); redisplay's polls quit nothing.
     fn iterator_refused(&mut self, fault: &crate::prim::Fault) -> Result<()> {
+        if matches!(fault, crate::prim::Fault::Error(error) if error == romacs_layout_input::cancel::STOPPED) {
+            return Err(romacs_layout_input::cancel::STOPPED.into());
+        }
         if !self.mutator.native_quit { return Ok(()); }
         match fault {
             crate::prim::Fault::Escape => {}
+            crate::prim::Fault::Error(error) if error == crate::quit::ESCAPED => {}
             &crate::prim::Fault::Signal(condition, data) if condition == self.intern("quit") =>
                 self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data)),
             _ => return Ok(()),
