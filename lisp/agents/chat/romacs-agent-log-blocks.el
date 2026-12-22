@@ -454,10 +454,9 @@ Mark FAILED calls in the error face."
                             (not failed) text)
     text))
 
-(defun romacs-agent-log--call (name input depth)
-  "The first line of tool NAME with INPUT at nesting DEPTH."
-  (concat romacs-agent-log--tool-indent
-          (romacs-agent-log--style-tool-row (romacs-agent-log--call-row name input) nil depth)))
+(defun romacs-agent-log--call (row depth)
+  "The first line of a call whose row is ROW at nesting DEPTH."
+  (concat romacs-agent-log--tool-indent (romacs-agent-log--style-tool-row row nil depth)))
 
 (defun romacs-agent-log--replace-tool-row (block row &optional failed)
   "Replace BLOCK's row text with ROW, styling it for FAILED."
@@ -483,7 +482,8 @@ Mark FAILED calls in the error face."
 of it (`romacs-agent-rows-ended'), after its mark."
   (let* ((name (romacs-agent-log-call-name block))
          (input (let ((input (romacs-agent-log-call-input block))) (if (hash-table-p input) input (make-hash-table :test #'equal))))
-         (ended (condition-case err (romacs-agent-rows-ended name input (romacs-agent-log--call-row name input) output)
+         (row (or (romacs-agent-log-call-row block) (romacs-agent-log--call-row name input)))
+         (ended (condition-case err (romacs-agent-rows-ended name input row output)
                   (error (message "The row of %s failed: %s" name (error-message-string err)) nil))))
     (when ended (romacs-agent-log--replace-tool-row block ended))))
 
@@ -608,10 +608,11 @@ its call, in place of those shown before."
     (let* ((id (plist-get event :id))
            (input (plist-get event :input))
            (name (romacs-agent-rows-name (plist-get event :name)))
+           (row (romacs-agent-log--call-row name input))
            (place (lambda () (copy-marker (if parent (romacs-agent-log-call-under parent) romacs-agent-log--end))))
            (start (funcall place)))
       (romacs-agent-log--put (romacs-agent-log--indent
-                              (propertize (romacs-agent-log--entry (romacs-agent-log--call name input depth) 'tool event)
+                              (propertize (romacs-agent-log--entry (romacs-agent-log--call row depth) 'tool event)
                                           'romacs-agent-log-full (list input) 'romacs-agent-log-tool name)
                               depth)
                              parent)
@@ -622,7 +623,7 @@ its call, in place of those shown before."
         (unless romacs-agent-log--current (setq romacs-agent-log--current (make-hash-table :test #'equal)))
         (puthash id t romacs-agent-log--current))
       (unless romacs-agent-log--blocks (setq romacs-agent-log--blocks (make-hash-table :test #'equal)))
-      (puthash id (romacs-agent-log-call--make :id id :name name :input input :depth depth
+      (puthash id (romacs-agent-log-call--make :id id :name name :input input :row row :depth depth
                                                :parent (and parent (romacs-agent-log-call-id parent))
                                                :start start :under (funcall place)
                                                :indent (1- (length (romacs-agent-log--indent "x" depth))))
@@ -654,7 +655,9 @@ RET on it shows all."
       (romacs-agent-log--writing (delete-region live (romacs-agent-log-call-under block)))
       (set-marker live nil))
     ;; Some calls fill their input in only as they end.
-    (when-let* ((input (plist-get event :input))) (setf (romacs-agent-log-call-input block) input))
+    (when-let* ((input (plist-get event :input)))
+      (setf (romacs-agent-log-call-input block) input
+            (romacs-agent-log-call-row block) nil))
     (let ((full (cons (romacs-agent-log-call-input block) output)))
       (romacs-agent-log--writing
         (put-text-property start (save-excursion (goto-char start) (line-end-position)) 'romacs-agent-log-full full))

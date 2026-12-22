@@ -2396,4 +2396,24 @@ none when dropped.")
             (should-not called)))
       (kill-buffer buffer))))
 
+(ert-deftest romacs-agent-log-an-ended-call-s-row-says-its-last-input ()
+  ;; Some harnesses give a call's input only as it ends; with none given,
+  ;; the row is what it said as it started, drawn from its input once.
+  (dolist (case '((nil "started" 1) ("ended" "ended" 2)))
+    (pcase-let* ((`(,given ,said ,drawn) case)
+                 (input (lambda (path) (let ((table (make-hash-table :test #'equal))) (puthash "file_path" path table) table)))
+                 (session (romacs-agent--make :id "row" :harness 'claude :state 'running))
+                 (rows 0) (romacs-agent-rows (copy-hash-table romacs-agent-rows)))
+      (romacs-agent-rows-define "Look" :row (lambda (input) (cl-incf rows) (concat "look " (gethash "file_path" input))))
+      (with-temp-buffer
+        (romacs-agent-log-mode)
+        (setq romacs-agent-log--session session
+              romacs-agent-log--end (copy-marker (point-min) t)
+              romacs-agent-log--input (point-min-marker))
+        (romacs-agent-log-draw session (list :type 'tool :state 'started :id "1" :name "Look" :input (funcall input "started")))
+        (romacs-agent-log-draw session (append (list :type 'tool :state 'completed :id "1" :output "a\nb")
+                                               (and given (list :input (funcall input given)))))
+        (should (string-search (format "look %s · 2 lines" said) (buffer-string)))
+        (should (= rows drawn))))))
+
 ;;; romacs-agent-log-tests.el ends here
