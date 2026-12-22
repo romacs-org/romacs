@@ -25,7 +25,7 @@ pub(super) fn poll_resume(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
     }
     // Before the debugger and collection: an inspection changes nothing and
     // answers from any engine, nested or not.
-    if crate::host::inspect_pending() { e.vm.inspect_capture(); }
+    if crate::host::inspect_pending() { e.vm.inspect_capture(None); }
     if e.vm.profiler.debug_call {
         return debug_on_call(e, pc);
     }

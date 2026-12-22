@@ -196,8 +196,9 @@ impl Vm {
         }
         out.push_str("]}");
     }
-    /// The call stack as JSON, innermost frame first.
-    pub(crate) fn inspect_snapshot(&self) -> String {
+    /// The call stack as JSON, innermost frame first; with PLACE, `in` says
+    /// where the evaluator answers.
+    pub(crate) fn inspect_snapshot(&self, place: Option<&str>) -> String {
         let mut out = String::from(r#"{"frames":["#);
         let (mut total, mut shown) = (0, 0);
         for entry in self.backtrace_entries() {
@@ -213,19 +214,28 @@ impl Vm {
             out.push_str(r#","buffer":"#);
             string(&mut out, name.as_bytes());
         }
+        if let Some(place) = place {
+            out.push_str(r#","in":"#);
+            json_string(&mut out, place);
+        }
         out.push('}');
         out
     }
-    /// Answer the pending inspect request. Out of line, so the poll that
-    /// calls it keeps its sibling-call dispatch.
+    /// Answer an inspect request that waits, in PLACE, with the leaf a site
+    /// is running.
+    pub(crate) fn inspect_answer_leaf(&mut self, place: Option<&str>) {
+        if crate::host::inspect_pending() { self.with_site_leaf(|vm| vm.inspect_capture(place)); }
+    }
+    /// Answer the pending inspect request, in PLACE. Out of line, so the
+    /// poll that calls it keeps its sibling-call dispatch.
     #[cold]
     #[inline(never)]
-    pub(crate) fn inspect_capture(&self) {
+    pub(crate) fn inspect_capture(&self, place: Option<&str>) {
         // A request (SIGUSR2, the listener) is the process's own mutator's
         // to answer: a second one never marks it served.
         if !self.mutator.process_signals { return; }
         let generation = crate::host::inspect_generation();
-        crate::host::inspect_publish(generation, self.inspect_snapshot());
+        crate::host::inspect_publish(generation, self.inspect_snapshot(place));
     }
 }
 
@@ -284,6 +294,40 @@ pub(crate) mod tests {
         let answer = crate::host::inspect_answer().expect("an answer");
         assert!(answer.contains(r#""fn":"next-single-char-property-change""#), "{answer}");
         assert_eq!((vm.mutator.backtrace.frames.len(), vm.mutator_rest.site_leaf), (depth, (0, 0)));
+    }
+
+    /// A wait answers an inspection asked while it blocks, with the Lisp
+    /// that waits, and goes on until its press.
+    #[test]
+    fn a_wait_answers_an_inspection_before_it_ends() {
+        let _turn = inspection();
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        vm.eval_source("(defun wait-long (&optional time) (sleep-for (or time 30)))").unwrap();
+        // One asked before the wait began is not the wait's.
+        crate::host::inspect_request();
+        vm.eval_source("(wait-long 0.1)").unwrap();
+        let early = crate::host::inspect_answer().expect("an answer");
+        assert!(!early.contains(r#""in":"wait""#), "{early}");
+        let asker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let generation = crate::host::inspect_raise();
+            let asked = std::time::Instant::now();
+            let mut answer = None;
+            while answer.is_none() && asked.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                answer = crate::host::inspect_answer_since(generation);
+            }
+            assert!(signal.interrupt(), "a busy evaluator takes the press");
+            answer
+        });
+        assert!(vm.eval_source("(wait-long)").is_err(), "the press ends the wait");
+        let answer = asker.join().unwrap().expect("the wait left the inspection unanswered");
+        assert!(answer.json.contains(r#""fn":"wait-long""#), "{}", answer.json);
+        assert!(answer.json.ends_with(r#","in":"wait"}"#), "{}", answer.json);
     }
 
     /// The matcher answers an inspection without a VM to record on: a search

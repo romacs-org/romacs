@@ -33,8 +33,10 @@ const DUTY: u64 = 90;
 
 /// What the evaluator is in now, read off its thread.
 pub(super) enum Glance {
-    /// Blocked, or in a native primitive: the sample, at once.
+    /// In a native primitive: the sample, at once.
     Now(Vec<String>, serde_json::Value),
+    /// Blocked: the sample, whose callers an inspection must ask for.
+    Waiting(Vec<String>, serde_json::Value),
     /// Running Lisp: an inspection must ask for its stack, labelled so.
     Ask(&'static str),
 }
@@ -51,7 +53,7 @@ pub(super) fn glance(at: u64) -> Glance {
         Some((ch, wchan)) if *ch != 'R' => {
             let mut info = serde_json::json!({"at_ms": at, "in": "waiting", "state": ch.to_string()});
             if !wchan.is_empty() { info["wchan"] = wchan.clone().into(); }
-            Glance::Now(named(), info)
+            Glance::Waiting(named(), info)
         }
         _ if native.is_some() => Glance::Now(named(), serde_json::json!({"at_ms": at, "in": "native"})),
         _ => Glance::Ask(if state.is_some() { "lisp" } else { "polled" }),
@@ -115,7 +117,7 @@ impl Busy {
         if self.last.is_some_and(|last| last.elapsed() < LATEST) { return; }
         self.last = Some(Instant::now());
         match glance(ran / 1_000_000) {
-            Glance::Now(frames, info) => self.keep(frames, info),
+            Glance::Now(frames, info) | Glance::Waiting(frames, info) => self.keep(frames, info),
             Glance::Ask(label) => if self.asked.is_none() {
                 self.asked = Some((romacs_vm::host::inspect_raise(), label));
             },

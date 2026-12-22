@@ -25,7 +25,7 @@ impl Vm {
     /// is nil (under it either stays pending), or a debug event whatever it
     /// is. GNU's `maybe_quit` reads `Vquit_flag` the same way.
     fn native_quit_wanted(&mut self) -> bool {
-        if crate::host::inspect_pending() { self.with_site_leaf(|vm| vm.inspect_capture()); }
+        self.inspect_answer_leaf(None);
         if !self.mutator.native_quit || !self.native_quit_reached() { return false; }
         crate::gap_probe::safepoint(Some(self));
         let [flag, inhibit, _] = self.quit_variables();
@@ -124,7 +124,7 @@ impl Vm {
     /// At a child's wait, take one physical press. A second still belongs
     /// to the stop. Report a spent call budget so its owner bounds cleanup.
     pub(crate) fn native_poll_child(&mut self) -> (Option<crate::prim::Fault>, bool) {
-        if crate::host::inspect_pending() { self.with_site_leaf(|vm| vm.inspect_capture()); }
+        self.inspect_answer_leaf(None);
         if let Err(fault) = self.stop_at_wait() { return (Some(fault), true); }
         if !self.mutator.native_quit || !self.native_quit_reached() { return (None, false); }
         crate::gap_probe::safepoint(Some(self));
