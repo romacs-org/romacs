@@ -53,7 +53,21 @@ class HostedChecksTests(unittest.TestCase):
 
     def test_the_required_jobs_are_the_workflows(self):
         text = (ROOT / '.github/workflows/pr.yml').read_text()
-        self.assertEqual(sorted(re.findall(r'^    name: (.+)$', text, re.M)), sorted(checks.REQUIRED))
+        names = re.findall(r'^    name: (.+)$', text, re.M)
+        names.remove('Protocol tests (${{ matrix.os }})')
+        self.assertEqual(sorted(names), sorted(checks.REQUIRED))
+
+    def test_routine_checks_cannot_qualify_a_release(self):
+        self.assertFalse(checks.full_run(dict(event='push', head_branch='beta')))
+        self.assertFalse(checks.full_run(dict(event='pull_request', head_branch='ci/full')))
+        self.assertTrue(checks.full_run(dict(event='push', head_branch='ci/full')))
+        self.assertTrue(checks.full_run(dict(event='workflow_dispatch', head_branch='beta')))
+        self.assertIn('dispatch pr.yml', self.judged()[1])
+        candidate, jobs = run()
+        routine = [job for job in jobs if job['name'] == 'Source checks']
+        for os in ('ubuntu-24.04', 'macos-15'):
+            routine.append(dict(routine[0], name=f'Protocol tests ({os})'))
+        self.assertEqual(self.judged((candidate, routine))[0], checks.INCOMPLETE)
 
     def test_a_release_waits_for_them(self):
         text = (ROOT / '.github/workflows/release.yml').read_text()
