@@ -142,6 +142,10 @@ from the bytes before alone, or nil."
   "The harness's own conversation id of the session ROW is, or nil."
   (nth 24 row))
 
+(defun romacs-agent-store-row-owed-p (row)
+  "Whether the session ROW is marked as owing its parent an end."
+  (eql (nth 26 row) 1))
+
 (defun romacs-agent-store--row-of (row)
   "The `romacs-agent' record constructed from session ROW alone."
   (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
@@ -156,12 +160,6 @@ from the bytes before alone, or nil."
                         :input-seq input :done-seq (or done 0) :seen-seq seen :settled-seq settled
                         :failed (eql failed 1) :permission-mode mode :context-used used
                         :context-window window :plan-offer offer :harness-session native)))
-
-(defun romacs-agent-store--row-settled-p (row)
-  "Whether 23-element ROW is settled."
-  (when-let* ((settled (nth 14 row)))
-    (or (eql settled romacs-agent--inactive-settlement)
-        (>= settled (max (or (nth 11 row) 0) (or (nth 12 row) 0))))))
 
 ;;; Messages waiting in a session's queue (romacs#287)
 

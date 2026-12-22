@@ -1,0 +1,118 @@
+use super::super::tests::{corpus, resumed, text, vm};
+use romacs_core::{Step, TurnId, Woke};
+use std::path::Path;
+
+fn ids(root: &Path, prefix: &str) -> String { format!("(romacs--agent-rows-ids {root:?} {prefix})") }
+
+/// The ids of the rows FORM answers.
+fn named(form: &str) -> String {
+    format!("(let ((rows {form}) (ids nil)) (while rows (setq ids (cons (car (car rows)) ids) rows (cdr rows))) (nreverse ids))")
+}
+
+fn all(root: &Path) -> String { named(&format!("(romacs--agent-rows-all {root:?} nil loaded)")) }
+
+fn record(root: &Path, id: &str) {
+    std::fs::create_dir_all(root.join(id)).unwrap();
+    std::fs::write(root.join(id).join("manifest.json"), format!("{{\"id\":\"{id}\"}}")).unwrap();
+}
+
+fn asking(vm: &mut crate::Vm, turn: u64, name: &str, form: &str) -> Step {
+    vm.run_turn(TurnId(turn), &format!("(setq {name} (condition-case nil {form} (quit 'quit)))")).unwrap()
+}
+
+/// Every question asked while the store is read parks its turn, others run
+/// meanwhile, a quit ends one wait and not the look, and the rest are
+/// answered by the sessions loaded as they are.
+#[test]
+fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let held = tmp.path().join("held");
+    corpus(&held);
+    let mut vm = vm();
+    text(&mut vm, "(setq loaded (make-hash-table :test #'equal))");
+    let forms = [
+        all(&held),
+        named(&format!("(car (cdr (romacs--agent-rows-window {held:?} loaded 2)))")),
+        format!("(car (romacs--agent-rows-since {held:?} 0))"),
+        format!("(romacs--agent-rows-requested {held:?} nil \"r\" loaded)"),
+    ];
+    let mut waits: Vec<(TurnId, Step)> = Vec::new();
+    for (n, form) in (1..).zip(forms.iter().chain([&all(&held)])) {
+        let step = asking(&mut vm, n, &format!("r{n}"), form);
+        assert!(matches!(step, Step::Waiting(_)), "{form} parked its turn: {step:?}");
+        waits.push((TurnId(n), step));
+    }
+    assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-window {held:?} loaded 2 nil t)")), "t", "told now");
+    assert_eq!(text(&mut vm, &format!("(nth 0 (romacs--agent-rows-one {held:?} \"bb000002\"))")), "\"bb000002\"");
+    assert_eq!(text(&mut vm, &format!("(integerp (romacs--agent-rows-place {held:?}))")), "t");
+    assert_eq!(vm.resume_turn(TurnId(5), Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(text(&mut vm, "(list r5 (boundp 'r1))"), "(quit nil)");
+    text(&mut vm, "(puthash \"cc000003\" t loaded)");
+    std::fs::write(tmp.path().join("release"), "").unwrap();
+    waits.truncate(4);
+    for (turn, step) in waits { resumed(&mut vm, turn, step); }
+    assert_eq!(text(&mut vm, "(list r1 r2 r3 r4)"),
+               "((\"bb000002\" \"aa000001\") (\"bb000002\" \"aa000001\") (\"aa000001\" \"bb000002\" \"cc000003\") nil)");
+    assert!(vm.agent_logs.scans.is_empty(), "each wait's ticket is retired");
+    assert_eq!(vm.agent_logs.store.reads.len(), 3, "one look answered them all");
+    assert_eq!(asking(&mut vm, 9, "again", &all(&held)), Step::Done, "read, it waits no more");
+}
+
+/// Names are listed apart, so a start does not wait for every file.
+#[test]
+fn names_are_answered_while_the_store_is_read() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (held, plain) = (tmp.path().join("held-ids"), tmp.path().join("plain"));
+    corpus(&held);
+    corpus(&plain);
+    std::fs::create_dir(plain.join("aa000009")).unwrap();
+    let mut vm = vm();
+    let step = asking(&mut vm, 1, "one", &ids(&held, "nil"));
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(text(&mut vm, "one"), "quit");
+    // The quitted listing freed its worker; the look at HELD still runs.
+    let step = asking(&mut vm, 2, "two", &ids(&held, "\"bb\""));
+    std::fs::write(tmp.path().join("release"), "").unwrap();
+    resumed(&mut vm, TurnId(2), step);
+    assert_eq!(text(&mut vm, "two"), "(\"bb000002\")");
+    for (prefix, expected) in [
+        ("'(\"aa\" \"cc00\" \"aa0\" \"zz\")", "(\"aa000001\" \"cc000003\")"),
+        ("'(\"aa\") t", "(\"aa000001\" \"aa000009\")"),
+        ("\"\"", "(\"aa000001\" \"bb000002\" \"cc000003\")"),
+        ("\"aa000001-longer\"", "nil"),
+        ("nil", "(\"aa000001\" \"bb000002\" \"cc000003\")"),
+    ] {
+        assert_eq!(text(&mut vm, &ids(&plain, prefix)), expected, "{prefix}");
+    }
+    record(&plain, "aa000004");
+    assert_eq!(text(&mut vm, &ids(&plain, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
+    assert_eq!(text(&mut vm, &format!("(condition-case nil {} (wrong-type-argument 'type))", ids(&plain, "'(7)"))), "type");
+}
+
+/// A turn that cannot park reads nothing: a held root would hold it. Once
+/// another turn's wait is over it is answered, and of later changes too.
+#[test]
+fn where_the_turn_cannot_park_only_the_index_answers() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().join("held-later");
+    corpus(&root);
+    let mut vm = vm();
+    text(&mut vm, "(setq loaded nil)");
+    vm.set_host_parking(true);
+    for form in [ids(&root, "\"aa\""), ids(&root, "nil"), format!("(romacs--agent-rows-all {root:?} nil nil)"),
+                 format!("(romacs--agent-rows-requested {root:?} nil \"r\" nil)")] {
+        assert_eq!(text(&mut vm, &form), "t", "{form}");
+    }
+    // Held as it is inside `save-window-excursion`.
+    let form = format!("(progn (current-window-configuration) (setq held {}))", ids(&root, "\"aa\""));
+    assert_eq!(vm.run_turn(TurnId(1), &form).unwrap(), Step::Done);
+    assert_eq!(text(&mut vm, "held"), "t");
+    let step = asking(&mut vm, 2, "rows", &all(&root));
+    std::fs::write(tmp.path().join("release"), "").unwrap();
+    resumed(&mut vm, TurnId(2), step);
+    std::fs::remove_file(tmp.path().join("release")).unwrap();
+    record(&root, "aa000004");
+    assert_eq!(text(&mut vm, &ids(&root, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
+    assert_eq!(text(&mut vm, &all(&root)), "(\"aa000004\" \"cc000003\" \"bb000002\" \"aa000001\")");
+}

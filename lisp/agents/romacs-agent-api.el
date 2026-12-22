@@ -161,7 +161,8 @@ A PARENT that names no session is a `user-error'."
          (summaries (cond (parent-id (romacs-agent-summaries-under parent-id))
                           (loaded (delq nil (mapcar (lambda (s) (romacs-agent-summary (romacs-agent-id s)))
                                                     (romacs-agent-sessions))))
-                          (t (romacs-agent-summary nil))))
+                          ((or state (null limit)) (romacs-agent-summary nil))
+                          (t (romacs-agent-summaries-newest limit))))
          (states (ensure-list state))
          (items (cl-loop for summary in summaries
                          for id = (romacs-agent-summary-id summary)

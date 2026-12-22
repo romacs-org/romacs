@@ -258,12 +258,11 @@ A parent:ID term matches threads directly delegated by session ID."
   (romacs-agent-board--redraw t))
 
 (defun romacs-agent-board--revert (&rest _)
-  "Draw the board again, resetting its window; list transcripts when Settled.
-The store is read again after it paints."
+  "Draw the board again, resetting its window; list transcripts when Settled."
   (setq romacs-agent-board--window-size nil)
   (when romacs-agent-board--settled (romacs-agent-history-list))
   (romacs-agent-board--redraw t)
-  (romacs-agent-board--refresh-soon (current-buffer)))
+  (romacs-agent-board--catch-up))
 
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."
@@ -287,7 +286,7 @@ The store is read again after it paints."
 (defun romacs-agent-board--maybe-grow (&optional window start)
   "Load the next board window when point or WINDOW nears the end of loaded rows."
   (when (and (not romacs-agent-board--growing)
-             (> romacs-agent-board--more-sessions 0)
+             romacs-agent-board--more-sessions
              (integerp romacs-agent-board-window-limit)
              (not (romacs-agent-board--full-needed-p romacs-agent-board-source))
              (if window
@@ -392,8 +391,8 @@ The store is read again after it paints."
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
-  (add-hook 'change-major-mode-hook #'romacs-agent-board--store-stop nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-board--store-stop nil t))
+  (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--know-stop nil t))
 
 (defun romacs-agent-board--buffer ()
   "Return the board buffer, creating and initializing it if needed."
@@ -410,9 +409,9 @@ The store is read again after it paints."
 
 (defun romacs-agent-board--show ()
   "Show or refresh the agent board without toggling an open drawer closed.
-It paints from the sessions known and the last store read, keeping rows
-still drawn, then knows new sessions and reads the store."
-  (unless (romacs-agent-board--after-paint-p) (romacs-agent-know-sessions))
+It paints from the sessions known, keeping rows still drawn, then loads
+those recorded by others that want it."
+  (unless (romacs-agent-board--now-p) (romacs-agent-know-sessions))
   (let* ((buffer (romacs-agent-board--buffer))
          (drawer (romacs-agent-board--use-drawer-p))
          (action (if drawer
@@ -426,7 +425,7 @@ still drawn, then knows new sessions and reads the store."
       (setq romacs-agent-board--window-size nil)
       (when romacs-agent-board--settled (romacs-agent-history-list))
       (romacs-agent-board--render buffer nil t)
-      (romacs-agent-board--refresh-soon buffer))
+      (romacs-agent-board--catch-up))
     (when window
       (set-window-start window (with-current-buffer buffer (point-min)) t)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)

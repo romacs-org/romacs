@@ -1,0 +1,171 @@
+//! Questions of the session store (`agent_log::rows::index`), answered from
+//! the VM's index of it. Until that is read the asking turn parks behind
+//! its worker; where a turn cannot wait it gets t, never a scan in place.
+use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
+use rows::index::{Group, Index, Name, State, Store, queue_behind};
+use rows::{IdQuery, Prefixes};
+use std::path::PathBuf;
+use std::time::Instant;
+
+pub(crate) enum Query {
+    Window(Group, usize),
+    /// The newest of a parent's children, or of every session.
+    Rows(Option<String>, usize),
+    Named(Name, String),
+    Since(Option<i64>),
+    Ids(IdQuery),
+    /// By parent and request.
+    Requested(Option<String>, String),
+}
+
+/// A question as it waits for the store.
+pub(crate) struct Ask {
+    root: PathBuf,
+    query: Query,
+    /// When it was asked, where an answer from before then will not do.
+    at: Option<Instant>,
+}
+
+/// LIMIT as a count, nil for no limit.
+fn at_most(limit: Value) -> Result<usize> {
+    if limit == Value::NIL { return Ok(usize::MAX); }
+    let limit = limit.as_integer().map_err(|_| Fault::Wrong("integerp", limit))?;
+    Ok(usize::try_from(limit).unwrap_or(0))
+}
+
+pub(super) fn failed(error: &std::io::Error) -> Fault { Fault::Error(format!("Agent rows: {error}")) }
+
+impl Leaf<'_> {
+    pub(crate) fn agent_rows_window(&mut self, root: Value, skip: Value, limit: Value, group: Value, wait: bool) -> Next {
+        let group = match self.symbol_name_ref(group)? {
+            "nil" => Group::Recent,
+            "all" => Group::All,
+            "roots" => Group::Roots,
+            "delegated" => Group::Delegated,
+            _ => return Err(Fault::Error("Unknown group of agent sessions".to_owned())),
+        };
+        self.agent_ask(root, Query::Window(group, at_most(limit)?), skip, wait)
+    }
+
+    pub(crate) fn agent_rows_all(&mut self, root: Value, parent: Value, skip: Value, limit: Value, wait: bool) -> Next {
+        let parent = self.agent_rows_opt_str(parent)?;
+        self.agent_ask(root, Query::Rows(parent, at_most(limit)?), skip, wait)
+    }
+
+    pub(crate) fn agent_rows_named(&mut self, root: Value, kind: Value, name: Value) -> Next {
+        let kind = match self.symbol_name_ref(kind)? {
+            "title" => Name::Title,
+            "conversation" => Name::Conversation,
+            "import" => Name::Import,
+            _ => return Err(Fault::Error("Unknown kind of agent session name".to_owned())),
+        };
+        let name = self.string_text(name)?;
+        self.agent_ask(root, Query::Named(kind, name), Value::NIL, true)
+    }
+
+    pub(crate) fn agent_rows_since(&mut self, root: Value, place: Value) -> Next {
+        let place = if place == Value::NIL { None } else {
+            Some(place.as_integer().map_err(|_| Fault::Wrong("integerp", place))?)
+        };
+        self.agent_ask(root, Query::Since(place), Value::NIL, true)
+    }
+
+    pub(crate) fn agent_rows_ids(&mut self, root: Value, prefix: Value, unrecorded: bool) -> Next {
+        let query = IdQuery { prefixes: self.agent_id_prefixes(prefix)?, unrecorded };
+        self.agent_ask(root, Query::Ids(query), Value::NIL, true)
+    }
+
+    pub(crate) fn agent_rows_requested(&mut self, root: Value, parent: Value, request: Value, skip: Value) -> Next {
+        let query = Query::Requested(self.agent_rows_opt_str(parent)?, self.string_text(request)?);
+        self.agent_ask(root, query, skip, true)
+    }
+
+    /// Session ID's row under ROOT, from its own files until the store is read.
+    pub(crate) fn agent_rows_one(&mut self, root: Value, id: Value) -> Out {
+        gated()?;
+        let (root, id) = (self.file_name_path(root)?, self.string_text(id)?);
+        match self.vm.agent_logs.store.one(&root, &id).map_err(|error| failed(&error))? {
+            Some(row) => self.agent_row_value(&row),
+            None => Ok(Value::NIL),
+        }
+    }
+
+    pub(crate) fn agent_rows_place(&mut self, root: Value) -> Out {
+        gated()?;
+        let (root, inline) = (self.file_name_path(root)?, self.vm.isolate_has_parent());
+        let place = self.vm.agent_logs.store.place(&root, inline).map_err(|error| failed(&error))?;
+        Value::integer(place).map_err(Fault::Error)
+    }
+
+    fn agent_id_prefixes(&self, prefix: Value) -> Result<Option<Prefixes>> {
+        if prefix == Value::NIL { return Ok(None); }
+        let texts = match self.vm.list_values(prefix) {
+            Ok(items) => items.into_iter().map(|item| self.string_text(item)).collect::<Result<_>>()?,
+            Err(_) => vec![self.string_text(prefix)?],
+        };
+        Ok(Some(Prefixes::new(texts)))
+    }
+
+    fn agent_ask(&mut self, root: Value, query: Query, skip: Value, wait: bool) -> Next {
+        gated()?;
+        // Missed, a request asked again would start a second session.
+        let at = matches!(query, Query::Requested(..)).then(Instant::now);
+        self.agent_answer(Ask { root: self.file_name_path(root)?, query, at }, skip, wait)
+    }
+
+    /// ASK's answer, leaving out SKIP, now or once the store is read; t
+    /// unless WAIT, or where this turn cannot.
+    pub(super) fn agent_answer(&mut self, ask: Ask, skip: Value, wait: bool) -> Next {
+        // Out of the VM while Lisp values are made; no Lisp runs meanwhile.
+        let mut store: Store = std::mem::take(&mut self.vm.agent_logs.store);
+        let answer = match store.ask(&ask.root, ask.at, self.vm.isolate_has_parent()) {
+            Ok(State::Ready) => store.index().map(|index| self.agent_answer_from(index, &ask.query, skip)),
+            Ok(State::Reading) => None,
+            Err(error) => Some(Err(failed(&error))),
+        };
+        self.vm.agent_logs.store = store;
+        if let Some(answer) = answer { return answer.map(Step::Done); }
+        if !wait || self.agent_wait_would_block() { return Ok(Step::Done(Value::TRUE)); }
+        // Names need no file read: one listing answers a start sooner.
+        let Ask { root, query, at } = ask;
+        let ticket = match query {
+            Query::Ids(query) => super::names()?.start(move |stop| Scanned::Ids(rows::list_ids(&root, &query, stop)), || Scanned::Failed),
+            query => queue_behind(move || Scanned::Store(Ask { root, query, at }), || Scanned::Failed),
+        };
+        self.job_park(ticket.map_err(|error| failed(&error))?, &[skip])
+    }
+
+    /// Whether waiting here would hold up the editor: its host parks turns,
+    /// and this one cannot. A batch process has no other turn to hold up.
+    fn agent_wait_would_block(&self) -> bool {
+        self.vm.host_parks() && !(self.vm.may_park() && self.vm.turn_blocks_at().is_none())
+    }
+
+    fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value) -> Out {
+        let skip = self.agent_rows_exclude(skip)?;
+        match query {
+            Query::Window(group, limit) => {
+                let window = index.window(*group, *limit, &skip);
+                let rows = self.agent_rows_list(&window.rows)?;
+                Ok(self.plist(&[(":rows", rows), (":more", Value::from_bool(window.more)), (":total", number(window.total as u64)?)]))
+            }
+            Query::Rows(parent, limit) => self.agent_rows_list(&index.rows(parent.as_deref(), *limit, &skip)),
+            Query::Named(kind, name) => Ok(self.agent_ids_list(&index.named(*kind, name))),
+            Query::Since(place) => {
+                let ids = self.agent_ids_list(&place.map(|place| index.since(place)).unwrap_or_default());
+                let place = Value::integer(index.place_now()).map_err(Fault::Error)?;
+                Ok(self.cons(ids, place))
+            }
+            Query::Ids(query) => Ok(self.agent_ids_list(&index.ids(query))),
+            Query::Requested(parent, request) => Ok(self.opt_str(index.requested(parent.as_deref(), request, &skip).as_deref())),
+        }
+    }
+
+    pub(super) fn agent_ids_list(&mut self, ids: &[String]) -> Value {
+        let ids: Vec<Value> = ids.iter().map(|id| self.string(id)).collect();
+        self.vm.list_value(&ids)
+    }
+}
+
+#[cfg(test)]
+mod tests;

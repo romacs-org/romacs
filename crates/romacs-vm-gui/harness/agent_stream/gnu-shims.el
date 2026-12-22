@@ -49,11 +49,11 @@
   (defun romacs--keymap-generation () agent-stream--keymap-generation))
 
 (unless (fboundp 'romacs--agent-rows-all)
-  (defun romacs--agent-rows-all (root _parent exclude)
-    "Check that ROOT has no disk sessions besides the loaded ones in EXCLUDE."
+  (defun romacs--agent-rows-all (root _parent loaded &optional _limit)
+    "Check that ROOT has no disk sessions besides those in the table LOADED."
     (when (file-directory-p root)
       (dolist (id (directory-files root nil directory-files-no-dot-files-regexp))
-        (unless (member id exclude)
+        (unless (gethash id loaded)
           (error "Unexpected unloaded session under %s" root))))))
 
 ;; Romacs frames a process's output in lines (`set-process-framing'): the

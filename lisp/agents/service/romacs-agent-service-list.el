@@ -4,8 +4,9 @@
 
 ;;; Commentary:
 ;; An event or store write checks a session's summary and its parent's;
-;; when it comes, goes or moves, it also checks its children's summaries.
-;; Once a minute at idle, the service checks every session.  A row is
+;; when it comes, goes, moves or settles, it also checks its children's
+;; summaries.  Once a minute at idle, the service checks the sessions
+;; loaded.  Every session is checked for the first list alone.  A row is
 ;; made again when its summary changes or a child joins or leaves it.
 
 ;;; Code:
@@ -26,20 +27,23 @@ session's full title comes with the session.")
   "The session list as served: its REVISION; each id's ROW, and in TEXTS
 the (SUMMARY . JSON) it was made from and compared by; the revision
 each last changed at (SINCE); the ids REMOVED, each with the revision
-it went at; and the CHILDREN of each parent id, a table of their ids."
+it went at; the CHILDREN of each parent id, a table of their ids; what
+every session was listed UNDER (`romacs-agent-summary--made-under'), nil
+before that; and the ids checked when the LOADED last were."
   (revision 0)
   (rows (make-hash-table :test #'equal))
   (texts (make-hash-table :test #'equal))
   (since (make-hash-table :test #'equal))
   (removed (make-hash-table :test #'equal))
-  (children (make-hash-table :test #'equal)))
+  (children (make-hash-table :test #'equal))
+  under loaded)
 
 (defvar romacs-agent-service--list nil "The list as served (`romacs-agent-service--list').")
 
 (defvar romacs-agent-service--refresh-timer nil "Makes the rows that may have changed again, soon.")
 (defvar romacs-agent-service--dirty nil "The ids of the sessions whose rows may have changed.")
 (defvar romacs-agent-service--store-place nil "Where the store's rows were last looked at (`romacs-agent-rows-since').")
-(defvar romacs-agent-service--whole-at 0 "When every session was last checked.")
+(defvar romacs-agent-service--whole-at 0 "When the sessions loaded were last checked.")
 
 ;;; Rows
 
@@ -106,8 +110,8 @@ counted where the rows are kept."
 (defun romacs-agent-service--rows-of (list ids)
   "Check IDS for updates to LIST, as (ID . SUMMARY), nil for a session gone.
 Check each one's parent, whose key follows its workers, and, for one that
-came, went or moved, its children, whose keys follow their parent, and
-its old parent, whose count changed."
+came, went, moved, settled or was taken up again, its children, whose
+keys follow their parent, and its old parent, whose count changed."
   (let ((rows (romacs-agent-service--list-rows list))
         (children (romacs-agent-service--list-children list))
         (texts (romacs-agent-service--list-texts list))
@@ -122,7 +126,9 @@ its old parent, whose count changed."
             (when (if summary (not (eq summary (car-safe (gethash id texts)))) was)
               (push (cons id summary) updates))
             (when (stringp parent) (push parent todo))
-            (unless (and summary was (equal parent old))
+            (unless (and summary was (equal parent old)
+                         (eq (eq (romacs-agent-summary-state-key summary) 'settled)
+                             (equal (gethash "key" was) "settled")))
               (when old (push old todo))
               (when-let* ((kids (gethash id children)))
                 (maphash (lambda (kid _) (push kid todo)) kids)))))))
@@ -251,7 +257,9 @@ Tell watchers what changed and each session's subscribers its row."
                       (setq romacs-agent-service--dirty (append taken romacs-agent-service--dirty))
                       (signal (car err) (cdr err))))))
       (pcase-let ((`(,revision ,changed ,removed) result))
-        (when whole (setq romacs-agent-service--whole-at (float-time)))
+        (when whole
+          (setf (romacs-agent-service--list-under list) romacs-agent-summary--made-under)
+          (setq romacs-agent-service--whole-at (float-time)))
         (when (and revision (romacs-agent-service--listening-p))
           (romacs-agent-service--tell revision changed removed)
           (mapc #'romacs-agent-service--row-changed changed))))))
@@ -277,19 +285,34 @@ too big for one message, that it is stale, and they ask for what changed."
            thereis (or (romacs-agent-service--peer-watching peer)
                        (not (hash-table-empty-p (romacs-agent-service--peer-open peer))))))
 
+(defun romacs-agent-service--check-loaded (list)
+  "Queue the sessions loaded, and those waiting on one, now and when LIST
+last checked them: what they say can change with no write of theirs."
+  (let ((loaded (append (hash-table-keys romacs-agent--sessions) (hash-table-keys romacs-agent-ui--unloaded-waiting))))
+    (setq romacs-agent-service--dirty (append loaded (romacs-agent-service--list-loaded list) romacs-agent-service--dirty))
+    (setf (romacs-agent-service--list-loaded list) loaded)))
+
+(defun romacs-agent-service--whole-p (list)
+  "Whether LIST has every session as of the last place looked at."
+  (romacs-agent-summary--still)
+  (and list romacs-agent-service--store-place
+       (eq (romacs-agent-service--list-under list) romacs-agent-summary--made-under)))
+
 (defun romacs-agent-service--catch-up ()
-  "Refresh the kept rows before answering the first reader after a gap."
+  "Refresh the kept rows before answering the first reader after a gap:
+of the sessions written since the last and of those loaded, or, for the
+first reader, of every session."
   (unless (romacs-agent-service--listening-p)
-    (let ((generation romacs-agent-service--generation)
-          (previous romacs-agent-service--store-place)
-          (place (and romacs-agent-rows-since
-                      (if romacs-agent-rows-place
-                          (funcall romacs-agent-rows-place)
-                        (cdr (funcall romacs-agent-rows-since nil))))))
-      (romacs-agent-service--refresh t)
+    (let* ((generation romacs-agent-service--generation) (list romacs-agent-service--list)
+           (previous romacs-agent-service--store-place)
+           (whole (not (romacs-agent-service--whole-p list)))
+           (since (and romacs-agent-rows-since (funcall romacs-agent-rows-since (and (not whole) previous)))))
+      (when list (romacs-agent-service--check-loaded list))
+      (setq romacs-agent-service--dirty (append (car since) romacs-agent-service--dirty))
+      (romacs-agent-service--refresh whole)
       (when (and (eq generation romacs-agent-service--generation)
                  (eq previous romacs-agent-service--store-place))
-        (setq romacs-agent-service--store-place place)))))
+        (setq romacs-agent-service--store-place (cdr since))))))
 
 (defun romacs-agent-service--refresh-soon ()
   (unless romacs-agent-service--refresh-timer
@@ -299,39 +322,11 @@ too big for one message, that it is stale, and they ask for what changed."
                                 (when (romacs-agent-service--listening-p)
                                   (romacs-agent-service--refresh)))))))
 
-(defun romacs-agent-service--reconcile-ids ()
-  "Queue ids whose membership or summary changed outside the event stream.
-The scan may wait: a service stopped or started again meanwhile is left
-alone, and no other check starts.  One that could not scan is due again."
-  (let ((list romacs-agent-service--list) (before romacs-agent-service--whole-at) (ids nil))
+(defun romacs-agent-service--reconcile ()
+  "Check the sessions loaded for what changed outside the event stream."
+  (when romacs-agent-service--list
+    (romacs-agent-service--check-loaded romacs-agent-service--list)
     (setq romacs-agent-service--whole-at (float-time))
-    (unwind-protect (setq ids (ignore-error romacs-agent-store-unread (romacs-agent-index-ids)))
-      (when (and (not ids) (eq list romacs-agent-service--list))
-        (setq romacs-agent-service--whole-at before)))
-    (when (and ids list (eq list romacs-agent-service--list))
-      (romacs-agent-service--reconcile-with ids list))))
-
-(defun romacs-agent-service--reconcile-with (ids list)
-  "Queue what differs between LIST and the recorded IDS, a table, and the
-loaded sessions as they are now."
-  (let ((texts (romacs-agent-service--list-texts list))
-        dirty)
-    (romacs-agent-summary--still)
-    (maphash (lambda (id _) (puthash id t ids)) romacs-agent--sessions)
-    (maphash (lambda (id _)
-               (let* ((kept (gethash id romacs-agent--summaries))
-                      (stamp (car kept))
-                      (loaded (gethash id romacs-agent--sessions)))
-                 (unless (and kept
-                              (eq (cddr kept) (car-safe (gethash id texts)))
-                              (if loaded (eq loaded stamp)
-                                (and (consp stamp)
-                                     (not (member (nth 8 stamp) '("starting" "running" "waiting-approval"))))))
-                   (push id dirty))))
-             ids)
-    (maphash (lambda (id _) (unless (gethash id ids) (push id dirty))) texts)
-    (setq romacs-agent-service--dirty (append dirty romacs-agent-service--dirty)
-          romacs-agent-service--whole-at (float-time))
     (when romacs-agent-service--dirty (romacs-agent-service--refresh-soon))))
 
 ;;; Watching, paging
