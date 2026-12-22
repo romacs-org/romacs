@@ -1,7 +1,6 @@
 # crates/romacs-browser
-The browser helper: the one process that loads libcef. A session starts it
-staged beside the user's CEF, drives its pages over one control socket, and
-Chromium runs it again as each subprocess.
+The one process that loads libcef. A session starts it staged beside the user's CEF
+and drives its pages over one control socket; Chromium runs it again as each subprocess.
 
 ## Boundary
 - Romacs ships no CEF or Widevine CDM: it uses the user's. Only the binary
@@ -12,10 +11,9 @@ Chromium runs it again as each subprocess.
   advertises the render node and formats the session's `Display` names.
 
 ## Contracts
-- `romacs-browser --control-fd N --profile DIR` and `--headless` or
-  `--frames-fd M`; the rest is CEF's. Exits: `romacs_browser_proto::exit`.
-  Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:` (no
-  `Display` or `SoftwareDisplay`), `display-failed:` or `frames-closed:`.
+- `romacs-browser --control-fd N --profile DIR` and `--headless` or `--frames-fd M`; the rest is CEF's. Exits: `romacs_browser_proto::exit`.
+  Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:`
+  (no `Display` or `SoftwareDisplay`), `display-failed:`, `frames-closed:`.
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
 - A page's pending state is pushed before each of its events, changed
@@ -25,10 +23,12 @@ Chromium runs it again as each subprocess.
   that serial. An error page ends as its failed load, or nothing once a
   newer request came; a replaced request's abort ends nothing. With none
   waiting, the state before the end says loading ended.
-- A framed page a surface shows (`Request::Watched`, `watch.rs`) paints at most
-  120 a second; any other 10, none sent, each still letting held input go. A
-  popup widget paints at its last `OnPopupSize` origin. A paint is dropped when
-  unacked for 50 ms. Software paints hold popups and reuse regions once acked.
+- A framed page a surface shows (`Request::Watched`) paints at most 120 a second, any
+  other 10, none sent, each still letting held input go (`watch.rs`; rates: `pace.rs`).
+- One paint per helper is outstanding: awaited 50 ms, given up on after 1 s; one
+  behind it is skipped, then repainted (`paint.rs`). `pace.rs` slows a page that is late.
+  Popups go at their last `OnPopupSize` origin, a pending hide before the page's next paint;
+  software paints compose them here. A broken frame socket alone ends the helper.
 
 ## Tests
 - `cargo test --offline -p romacs-browser`: units, the staged helper (`crates/romacs-browser/tests/helper.rs`);

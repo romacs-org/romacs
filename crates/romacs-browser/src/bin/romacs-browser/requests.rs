@@ -77,7 +77,7 @@ fn browser(page: u64) -> Option<Browser> {
     state::with(|helper| helper.pages.get(&page).and_then(|entry| entry.browser.clone())).flatten()
 }
 
-fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
+pub fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
 
 fn carry(request: Request) {
     match request {
@@ -358,7 +358,7 @@ fn windowless(painting: state::Painting) -> (WindowInfo, BrowserSettings) {
 pub fn make_windowless(window: &mut WindowInfo, settings: &mut BrowserSettings, painting: state::Painting) {
     *window = window.clone().set_as_windowless(Default::default());
     window.shared_texture_enabled = i32::from(painting == state::Painting::Accelerated);
-    if let Some(rate) = watch::rate(painting, false) {
+    if let Some(rate) = watch::first_rate(painting) {
         settings.windowless_frame_rate = rate;
     }
 }

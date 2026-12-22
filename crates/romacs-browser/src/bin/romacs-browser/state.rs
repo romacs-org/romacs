@@ -17,6 +17,7 @@ use romacs_browser::adblock::fetch::Blocker;
 use romacs_browser::control::Sender;
 use romacs_browser::frames::Frames;
 use romacs_browser::hold::{Hold, Offer};
+use romacs_browser::pace::Upkeep;
 use romacs_browser_proto::{PageEvent, PageState, Push, Request, Viewport};
 
 use crate::adblock_cef::{InternalCall, PageCosmetics};
@@ -73,8 +74,9 @@ pub struct Page {
     /// The page's popup widget (an open `<select>` list), while it shows:
     /// where in the view, in device pixels.
     pub popup: Option<romacs_browser::view::DeviceRect>,
-    /// A surface shows the page's paints (`watch.rs`).
-    pub watched: bool,
+    /// Whether a surface shows its paints (`watch.rs`), how its display
+    /// keeps up, and whether its repaint is posted (`paint.rs`).
+    pub upkeep: Upkeep,
     /// A page a page opened, from CEF's word that it will be made until
     /// it was: nothing of it is pushed before the session hears of it.
     pub opening: Option<crate::popups::Opening>,
@@ -91,7 +93,7 @@ impl Page {
             requested: vec![(load, (!url.is_empty()).then(|| url.to_owned()))], latest: load, started: 0, error_end: None,
             started_url: None, failed: None, hold: Hold::new(hidden), buttons: 0, host, blocked_count,
             cosmetics: PageCosmetics::default(), bootstrap_blank: false, bootstrap_url: None, bootstrap_pending: 0,
-            closing: false, prompts: Vec::new(), popup: None, watched: false, opening: None,
+            closing: false, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), opening: None,
         }
     }
 
@@ -193,6 +195,11 @@ impl Helper {
         }
         self.control.send(push)
     }
+
+    /// Tell the session this helper is of no more use: it reads the end
+    /// of the control socket, marks every page dead, so each can be loaded
+    /// again in a new helper, and asks this one to end.
+    pub fn hang_up(&self) { self.control.hang_up(); }
 
     /// A fresh CDP message id.
     pub fn call_id(&mut self) -> i32 {
