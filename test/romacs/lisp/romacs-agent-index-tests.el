@@ -882,7 +882,9 @@ as a board of every session recorded would."
                                   (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                                 (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:3" "prompt" []))
                               (romacs-agent-index-tests--wait
-                               (lambda () (> (or (gethash "doneSeq" (romacs-agent--read-json (expand-file-name "status.json" dir))) 0) 0)))
+                               ;; Its host may not have written the file yet.
+                               (lambda () (when-let* ((status (romacs-agent--read-json (expand-file-name "status.json" dir))))
+                                            (> (or (gethash "doneSeq" status) 0) 0))))
                               (romacs-agent-index-tests--assert-parity id dir name)))))
                       (dolist (p (list client host)) (when (process-live-p p) (delete-process p)))))))))
 
