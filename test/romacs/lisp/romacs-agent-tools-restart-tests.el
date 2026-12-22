@@ -52,6 +52,11 @@ of the request: (REQUESTER WAKE-FILE MARK SAID STATUS)."
   (should (equal (romacs-agent-tools-restart-tests--run #'warm-restart-cancel nil)
                  '(nil nil nil nil cancelled))))
 
+(ert-deftest romacs-agent-tools-restart-replaced-leaves-nothing ()
+  ;; The request in its place, a user's here, is told to nobody.
+  (should (equal (romacs-agent-tools-restart-tests--run #'warm-restart-request nil)
+                 '(nil nil nil nil scheduled))))
+
 (ert-deftest romacs-agent-tools-restart-put-off-leaves-nothing ()
   ;; A user's own restart meanwhile is not this agent's; it sets all of
   ;; it again when its turn comes.

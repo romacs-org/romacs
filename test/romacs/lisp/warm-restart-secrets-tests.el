@@ -55,7 +55,8 @@
             (setq-local desktop-locals-to-save (append '(warm-restart-secrets-tests--local desktop-locals-to-save)
                                                        (default-value 'desktop-locals-to-save)))
             (setq-local warm-restart-secrets-tests--local value)
-            (push (list 'apply #'ignore value) buffer-undo-list))
+            (push (list 'apply #'ignore value) buffer-undo-list)
+            (push (cons nil (list 'hint value 1 5)) buffer-undo-list))
           (let ((warm-restart-image-part-functions (list (lambda () (cons 'wrs-part value)))))
             (dolist (file (list (warm-restart-write) (plist-get (romacs-checkpoint-now) :file)))
               (should-not (string-search "UNIQUESECRET" (warm-restart-secrets-tests--bytes file)))
@@ -68,6 +69,15 @@
                   (should (assq ?a (plist-get form :registers)))
                   (should (assq 'wrs-part (plist-get form :parts))))))))
         (should (equal (prin1-to-string value) before))))))
+
+(ert-deftest warm-restart-secrets-a-circular-register-is-carried ()
+  (warm-restart-secrets-tests--with
+    (let ((ring (list 1 (warm-restart-secrets-tests--secret))))
+      (setcdr (cdr ring) ring)
+      (set-register ?c ring)
+      (let ((carried (alist-get ?c (plist-get (car (warm-restart--read (warm-restart-write))) :registers))))
+        (should (equal (list (nth 0 carried) (nth 1 carried)) (list 1 (make-string 12 ?*))))
+        (should (eq (nthcdr 2 carried) carried))))))
 
 (ert-deftest warm-restart-secrets-in-circular-data-are-starred ()
   (let* ((secret (warm-restart-secrets-tests--secret)) (shared (vector secret "b"))
