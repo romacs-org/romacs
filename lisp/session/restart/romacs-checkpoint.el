@@ -295,6 +295,10 @@ FILE cannot be read."
          (list :hash (romacs-checkpoint--file-hash file record)) (plist-get record :hash))
       action)))
 
+(defun romacs-checkpoint--visited-file (buffer)
+  "The file BUFFER visits, or its base does: a save there writes its text."
+  (buffer-file-name (or (buffer-base-buffer buffer) buffer)))
+
 (defun romacs-checkpoint--text-recovery-action (modified file)
   "Recover text beside a namesake with MODIFIED text or a visited FILE."
   (if (or modified file) 'beside 'restore-text))
@@ -322,7 +326,7 @@ restores into a session it was handed, not a crash's."
       (_ (let ((buffer (get-buffer (plist-get record :name))))
            (romacs-checkpoint--text-recovery-action
             (romacs-checkpoint--modified-p buffer)
-            (and buffer (buffer-file-name (or (buffer-base-buffer buffer) buffer)))))))))
+            (and buffer (romacs-checkpoint--visited-file buffer))))))))
 
 (defun romacs-checkpoint--beside-header (action record)
   "The header line of RECORD's text recovered beside its buffer by ACTION."
