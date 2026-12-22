@@ -591,6 +591,21 @@ depth and unwritten; what goes on, asks, failed or owes its end shows."
       (dolist (session (list ring owes under))
         (should (eq (romacs-agent-index-tests--key session) 'completed))))))
 
+;; A finished child still waits while a loaded worker of its own goes on.
+(ert-deftest romacs-agent-index-every-root-comes-with-a-child-that-waits ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let* ((lead (romacs-agent-index-tests--seed root 1 'claude 'idle :status "idle" :settled -1))
+           (child (romacs-agent-index-tests--seed root 2 'codex 'idle :status "idle" :parent (romacs-agent-id lead)))
+           (worker (romacs-agent-index-tests--seed root 3 'claude 'idle :status "idle" :parent (romacs-agent-id child)))
+           (listed (lambda ()
+                     (cl-find (romacs-agent-id child) (plist-get (romacs-agent-summary-window nil 'roots) :summaries)
+                              :key #'romacs-agent-summary-id :test #'equal))))
+      (should-not (funcall listed))
+      (setf (romacs-agent-state worker) 'running)
+      (puthash (romacs-agent-id worker) worker romacs-agent--sessions)
+      (romacs-agent-ui--put-unloaded-waiting (romacs-agent-id child) t)
+      (should (eq (romacs-agent-summary-state-key (funcall listed)) 'waiting)))))
+
 (ert-deftest romacs-agent-index-parents-in-a-circle-are-only-known ()
   (romacs-agent-index-tests--with-no-sqlite
     (let ((a (romacs-agent-index-tests--id 1)) (b (romacs-agent-index-tests--id 2)))
