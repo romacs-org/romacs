@@ -427,6 +427,9 @@ fn a_message_id_that_is_another_mails_name_changes_none() {
         let found = client.call("count", &json!({"query": format!("{term}:\"<{theirs}>\"")})).expect("count");
         assert_eq!(found["count"], 2, "{term}");
     }
+    let strangers = name(&theirs, "ann@example.org", Some(1_796_292_000));
+    let changed = client.call("tag", &json!({"query": format!("id:\"<{strangers}>\""), "add": ["second"]})).expect("tag");
+    assert_eq!(changed["messages"], 1);
 }
 
 /// A sender is all its address: what a name or a quoted part looks like is not.

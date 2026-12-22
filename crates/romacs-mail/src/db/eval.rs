@@ -408,7 +408,7 @@ mod tests {
              CREATE TABLE threads (id INTEGER PRIMARY KEY, newest INTEGER);
              INSERT INTO threads VALUES (1, 1700001000), (2, 1700002000), (3, 1700003000);
              INSERT INTO messages VALUES
-               (1, 1, 0, 1700001000, 'm1~0123456789abcdef0123'),
+               (1, 1, 0, 1700001000, 'm1~0123456789abcdef0123456789abcdef'),
                (2, 1, 1, 1700001500, 'm2'),
                (3, 2, 0, 1700002000, 'm3'),
                (4, 3, 0, 1700003000, 'm4');
