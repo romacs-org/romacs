@@ -23,7 +23,7 @@
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-log-draft)
 
-(declare-function romacs--agent-draft-write "crates/romacs-vm/src/prims/agent_log.rs" (file text at))
+(declare-function romacs--agent-draft-write "crates/romacs-vm/src/prims/agent_draft.rs" (file text at))
 (defvar romacs-mcp-serving)
 
 (defcustom romacs-agent-log-draft-save-delay 2
