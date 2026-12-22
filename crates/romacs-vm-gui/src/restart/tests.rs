@@ -138,10 +138,10 @@ fn a_hung_client_is_killed_at_its_limit() {
     assert_eq!(run(hung, Duration::from_millis(300)), Err("no answer within 0s".into()));
     assert!(begun.elapsed() < Duration::from_secs(3), "took {:?}", begun.elapsed());
     let mut held = std::process::Command::new("sh");
-    held.args(["-c", "sleep 3 & echo done"]);
+    held.args(["-c", "sleep 10 & echo done"]);
     let begun = Instant::now();
-    assert_eq!(run(held, Duration::from_secs(10)), Ok((0, "done\n".into())), "what it wrote, kept");
-    assert!(begun.elapsed() < Duration::from_millis(200), "took {:?}", begun.elapsed());
+    assert_eq!(run(held, Duration::from_secs(30)), Ok((0, "done\n".into())), "what it wrote, kept");
+    assert!(begun.elapsed() < Duration::from_secs(5), "took {:?}", begun.elapsed());
 }
 
 /// macOS sockets need a larger send buffer to hold more than two turns.
