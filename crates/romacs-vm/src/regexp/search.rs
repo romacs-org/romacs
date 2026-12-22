@@ -21,7 +21,7 @@ pub(super) enum Outcome {
     Looking(bool),
     Found(usize, Option<usize>),
     Missing,
-    Overflow,
+    GaveUp(&'static str),
 }
 
 /// Internal multibyte text starts each character with a non-continuation byte.
@@ -68,8 +68,9 @@ fn place_registers(registers: &mut MatchRegisters, mut at: impl FnMut(usize) -> 
     }
 }
 
-pub(super) fn check_overflow() -> SearchResult<()> {
-    if regex::take_matcher_overflow() { Err(Fault::overflow()) } else { Ok(()) }
+/// The error of a last search that gave up.
+pub(super) fn check_matcher() -> SearchResult<()> {
+    regex::take_matcher_error().map_or(Ok(()), |why| Err(Fault::gave_up(why)))
 }
 
 /// GNU `at_dot` compares text pointers. A standalone string can never
@@ -102,7 +103,7 @@ pub(super) fn fast_reject(text: TextRef<'_>, pattern: &CompiledPattern) -> bool 
             TextRef::Unibyte(b) => b.byte_at(point),
         }
     };
-    pattern.fastmap_rejects_first_byte(first)
+    pattern.rejects_first_byte(first)
 }
 
 fn buffer_position(text: TextRef<'_>, byte: usize) -> SearchResult<usize> {
@@ -151,7 +152,7 @@ impl BufferSearch {
         let mut registers = matched.filter(|_| save);
         if let Some(regs) = &mut registers { place_buffer_registers(text, regs)?; }
         let outcome = match point {
-            _ if search.overflow => Outcome::Overflow,
+            _ if let Some(why) = search.gave_up => Outcome::GaveUp(why),
             _ if self.looking => Outcome::Looking(point.is_some()),
             None => Outcome::Missing,
             Some(point) => {

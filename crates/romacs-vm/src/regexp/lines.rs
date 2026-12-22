@@ -9,7 +9,7 @@
 //! Keep's deletions lie behind its searches, so it reads the text as is.
 //!
 //! Only a pattern whose matches lie within a line and read nothing but
-//! characters is planned (`romacs_regex::pattern_is_line_local`): its
+//! characters is planned (`CompiledPattern::is_line_local`): its
 //! matches cannot depend on a deleted newline's properties or syntax.
 use super::{Fault, SearchResult};
 use crate::line_events::{Budget, Lines, Planned, Registers};
@@ -53,7 +53,7 @@ struct Window { from: usize, stop: usize, copied: Option<Copied> }
 #[derive(Clone, Copy)]
 struct Copied { base: usize, begv: usize }
 
-/// The scan stopped short, its matcher having overflowed.
+/// The scan stopped short, its matcher having given up.
 pub(crate) struct Declined;
 
 /// What one window of a search found.
@@ -162,7 +162,7 @@ impl LineScan {
 
     fn run_window(&mut self, pattern: &regex::CompiledPattern, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
         let found = regex::re_search(pattern, text, self.cursor - base, (stop_at - self.cursor).cast_signed(), &regex::DefaultSyntaxLookup, 0);
-        if regex::take_matcher_overflow() { return Err(Declined); }
+        if regex::take_matcher_error().is_some() { return Err(Declined); }
         Ok(match found {
             Some((_, registers)) => {
                 let registers: Registers = super::registers::spans(&registers, |byte| base + byte).collect();
@@ -210,15 +210,15 @@ impl LineScan {
 }
 
 impl Vm {
-    /// The compiled PATTERN for a line plan of the current buffer, at
-    /// object INDEX, with `re-search-forward`'s cache and folding; None
+    /// The compiled PATTERN for a line plan of the current buffer,
+    /// with `re-search-forward`'s cache and folding; None
     /// when it does not compile, or matches beyond a line or by more than
     /// characters, or when the search would not set the match data.
-    pub(crate) fn line_pattern(&mut self, index: usize, pattern: Value) -> Result<Option<super::PatternId>, crate::prim::Fault> {
-        self.line_pattern_found(index, pattern).map_err(|fault| self.regexp_fault(fault))
+    pub(crate) fn line_pattern(&mut self, pattern: Value) -> Result<Option<super::PatternId>, crate::prim::Fault> {
+        self.line_pattern_found(pattern).map_err(|fault| self.regexp_fault(fault))
     }
 
-    fn line_pattern_found(&mut self, index: usize, pattern: Value) -> SearchResult<Option<super::PatternId>> {
+    fn line_pattern_found(&mut self, pattern: Value) -> SearchResult<Option<super::PatternId>> {
         if self.str_view(pattern).is_none() || self.regexp_preserve() {
             return Ok(None);
         }
@@ -227,13 +227,12 @@ impl Vm {
             return Ok(None);
         }
         let folded = self.regexp_case_fold()?;
-        let source = self.regexp_syntax_of(index, None)?;
-        let id = match self.regexp_compiled_string(pattern, true, false, folded, &source) {
+        let id = match self.regexp_compiled_string(pattern, true, false, folded) {
             Ok(id) => id,
             Err(Fault::Signal(..) | Fault::Text(..)) => return Ok(None),
             Err(fault) => return Err(fault),
         };
-        Ok(regex::pattern_is_line_local(self.mutator_rest.regexp_cache.pattern(id)?).then_some(id))
+        Ok(self.mutator_rest.regexp_cache.pattern(id)?.is_line_local().then_some(id))
     }
 
     /// The accessible byte range of the multibyte buffer at object INDEX.

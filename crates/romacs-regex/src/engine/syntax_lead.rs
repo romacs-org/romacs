@@ -1,27 +1,27 @@
 //! The syntax-aware first-character set: candidates for a pattern that can
-//! start with `\sC`.
+//! start with a syntax class.
 //!
 //! GNU's `analyze_first` gives up on a leading `\sC` ("this match depends
 //! on text properties"), and `re_search_2` then enters the matcher at every
-//! position.  The class of a character is the table's wherever no
+//! position. The class of a character is the table's wherever no
 //! `syntax-table` property applies, and the host says where that is
 //! ([`SyntaxLookup::plain_syntax_until`]), so there a search passes the
-//! characters no path can start with, as a fastmap would.
+//! characters no path can start with.
 
-use crate::engine::opcode::{RegexOp, extract_number_u16, jump_target, opcode_len};
-use crate::engine::pattern::CompiledPattern;
-use crate::engine::syntax::SyntaxLookup;
+use super::program::{First, Inst, Program};
+use super::syntax::SyntaxLookup;
 
-/// What a match can start with: one of `bytes`, a character whose syntax
-/// class is in `classes` (bit `1 << class`), or any non-ASCII character.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SyntaxLead {
-    bytes: [bool; 128],
-    classes: u16,
+/// What a match can start with: one of `bytes`, an ASCII character whose
+/// syntax class is in `classes` (bit `1 << class`), or any other character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SyntaxLead {
+    pub(crate) bytes: u128,
+    pub(crate) classes: u16,
 }
 
 /// The answers for the ASCII bytes one search has asked about.
 pub(crate) struct LeadMemo([Option<bool>; 128]);
+
 impl LeadMemo {
     pub(crate) fn new() -> Self {
         Self([None; 128])
@@ -29,112 +29,39 @@ impl LeadMemo {
 }
 
 impl SyntaxLead {
-    #[cfg(test)]
-    pub(crate) fn parts(&self) -> (Vec<u8>, u16) {
-        (
-            (0..128u8)
-                .filter(|&byte| self.bytes[usize::from(byte)])
-                .collect(),
-            self.classes,
-        )
+    /// The set of PROGRAM, when a syntax class is part of it and it is not
+    /// everything. The first-byte scan serves a program without one.
+    ///
+    /// Every zero-width test is taken as holding and every branch both ways.
+    pub(crate) fn of(program: &Program) -> Option<Self> {
+        if !program.reads_lookup || program.nullable || program.first[0] != First::ALL { return None; }
+        let mut lead = Self::default();
+        let mut seen = vec![false; program.insts.len()];
+        let mut left = vec![0];
+        while let Some(pc) = left.pop() {
+            if std::mem::replace(&mut seen[pc], true) { continue; }
+            match program.insts[pc] {
+                Inst::Lit { .. } => lead.bytes |= program.first[pc].ascii(),
+                Inst::One(class) | Inst::Run { class, .. } => {
+                    let (bytes, classes) = program.classes[class as usize].lead()?;
+                    lead.bytes |= bytes;
+                    lead.classes |= classes;
+                    if matches!(program.insts[pc], Inst::Run { min: 0, .. }) { left.push(pc + 1); }
+                }
+                Inst::Backref(_) | Inst::Match => return None,
+                inst => left.extend(inst.successors(pc)),
+            }
+        }
+        (lead.classes != 0 && lead.classes != u16::MAX).then_some(lead)
     }
 
-    /// Whether a match can start with `byte`, where the table alone gives
-    /// its class.  A byte inside a character starts none.
+    /// Whether a match can start with BYTE, where the table alone gives its
+    /// class.
     #[inline]
-    pub(crate) fn admits(
-        &self,
-        byte: u8,
-        multibyte: bool,
-        memo: &mut LeadMemo,
-        syntax: &dyn SyntaxLookup,
-    ) -> bool {
-        if byte >= 0x80 {
-            return !multibyte || (byte & 0xC0) != 0x80;
-        }
-        *memo.0[usize::from(byte)].get_or_insert_with(|| {
-            self.bytes[usize::from(byte)]
-                || self.classes >> (syntax.char_syntax(char::from(byte)) as u16) & 1 != 0
-        })
+    pub(crate) fn admits(&self, byte: u8, memo: &mut LeadMemo, syntax: &dyn SyntaxLookup) -> bool {
+        byte >= 0x80
+            || *memo.0[usize::from(byte)].get_or_insert_with(|| {
+                self.bytes >> byte & 1 != 0 || self.classes >> (syntax.char_syntax(char::from(byte)) as u16) & 1 != 0
+            })
     }
-}
-
-/// The opcodes that consume a character, reachable from `starts` before
-/// anything is consumed, every zero-width test taken as holding.  `None`
-/// when a path succeeds first, or meets an opcode whose first character is
-/// not one character (a back reference).
-fn consumers(bytecode: &[u8], starts: &[usize]) -> Option<Vec<usize>> {
-    let mut visited = vec![false; bytecode.len()];
-    let mut stack = starts.to_vec();
-    let mut found = Vec::new();
-    while let Some(pc) = stack.pop() {
-        if pc >= bytecode.len() {
-            return None;
-        }
-        if std::mem::replace(&mut visited[pc], true) {
-            continue;
-        }
-        let op = RegexOp::from_byte(bytecode[pc])?;
-        let next = pc + opcode_len(bytecode, pc)?;
-        match op {
-            RegexOp::Succeed | RegexOp::PosixEnd | RegexOp::Duplicate => return None,
-            op if op.consumes() => found.push(pc),
-            RegexOp::Jump => stack.push(jump_target(bytecode, pc)),
-            // Either edge, whatever the counter holds.
-            op if op.branches() => {
-                stack.push(next);
-                stack.push(jump_target(bytecode, pc));
-            }
-            _ => stack.push(next),
-        }
-    }
-    Some(found)
-}
-
-/// The first-character set of `pattern`, when a syntax class is part of it
-/// and it is not everything.  The fastmap serves a pattern without one.
-///
-/// Sound because it over-approximates: every zero-width test is taken as
-/// holding and both edges of every branch and counter are followed.  When
-/// `pattern.translate` is set, only pure syntax-class leads (no `Exactn` or
-/// `Charset` consumers, which would read translated bytes) are computed.
-pub(crate) fn syntax_lead(pattern: &CompiledPattern) -> Option<SyntaxLead> {
-    let translated = pattern.translate.is_some();
-    let bytecode = &pattern.buffer[..];
-    let mut lead = SyntaxLead {
-        bytes: [false; 128],
-        classes: 0,
-    };
-    for pc in consumers(bytecode, &[0])? {
-        match RegexOp::from_byte(bytecode[pc])? {
-            RegexOp::Exactn if !translated => {
-                if let Some(slot) = lead.bytes.get_mut(usize::from(*bytecode.get(pc + 2)?)) {
-                    *slot = true;
-                }
-            }
-            RegexOp::Charset
-                if !translated
-                    && !pattern.multibyte_charsets.contains_key(&pc)
-                    && !pattern.charset_class_bits.contains_key(&pc) =>
-            {
-                let bitmap = bytecode.get(pc + 2..pc + 2 + usize::from(bytecode[pc + 1] & 0x7F))?;
-                for (byte, slot) in lead.bytes.iter_mut().enumerate() {
-                    *slot |= bitmap
-                        .get(byte / 8)
-                        .is_some_and(|bits| bits >> (byte % 8) & 1 != 0);
-                }
-            }
-            op @ (RegexOp::SyntaxSpec | RegexOp::NotSyntaxSpec) => {
-                let class = 1u16.checked_shl(u32::from(*bytecode.get(pc + 1)?))?;
-                lead.classes |= if op == RegexOp::SyntaxSpec {
-                    class
-                } else {
-                    !class
-                };
-            }
-            RegexOp::SyntaxSpecSet => lead.classes |= extract_number_u16(bytecode, pc + 1),
-            _ => return None,
-        }
-    }
-    (lead.classes != 0 && lead.classes != u16::MAX).then_some(lead)
 }

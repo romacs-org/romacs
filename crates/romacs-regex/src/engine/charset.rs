@@ -1,41 +1,14 @@
-//! Bracket expressions (`[...]`) compiled to `charset` / `charset_not`.
+//! Bracket expressions (`[...]`).
 //!
 //! GNU: `regex_compile`'s `case '['` and the range-table work area
-//! (`SETUP_ASCII_RANGE`, `SETUP_MULTIBYTE_RANGE`) in regex-emacs.c.  Romacs
-//! keeps the multibyte ranges and class bits in side tables keyed by the
-//! charset's opcode position instead of inline.
+//! (`SETUP_ASCII_RANGE`, `SETUP_MULTIBYTE_RANGE`) in regex-emacs.c.
 
 use crate::emacs_char;
 use crate::engine::class::{
-    PosixCharClassKind, class_bits_widen_ascii_bitmap, parse_posix_char_class,
-    regex_char_to_unibyte,
+    PosixCharClassKind, parse_posix_char_class, regex_char_to_unibyte,
 };
-use crate::engine::compile::RegexCompileError;
-use crate::engine::opcode::{CHARSET_ASCII_CLASSES, RegexOp};
-use crate::engine::pattern::CompiledPattern;
+use crate::engine::parse::RegexCompileError;
 use crate::engine::translate::CaseTranslation;
-
-/// Compile a bracket expression `[...]` into charset bytecode.
-pub(crate) fn compile_charset(
-    pattern: &[u8],
-    pos: &mut usize,
-    buf: &mut CompiledPattern,
-) -> Result<(), RegexCompileError> {
-    let (negate, set) = parse_charset(pattern, pos, buf.multibyte(), buf.translate.as_ref())?;
-    let op = if negate { RegexOp::CharsetNot } else { RegexOp::Charset };
-    let pc = buf.buffer.len();
-    buf.buffer.extend_from_slice(&[op as u8, 32]);
-    buf.buffer.extend_from_slice(&set.bitmap);
-    if !set.ranges.is_empty() {
-        buf.multibyte_charsets.insert(pc, set.ranges);
-    }
-    let bits = set.classes;
-    if bits != 0 {
-        buf.note_classes(bits);
-        buf.charset_class_bits.insert(pc, bits);
-    }
-    Ok(())
-}
 
 /// The set after a `[`, and whether it is negated.
 pub(crate) fn parse_charset<'a>(
@@ -119,7 +92,7 @@ impl Charset<'_> {
     fn translated_byte(&mut self, byte: u8) {
         self.set(
             self.translate
-                .map_or(byte, |table| table.translate_byte(byte)),
+                .map_or(byte, |table| (table.translate(u32::from(byte)) & 0xFF) as u8),
         );
     }
 
@@ -206,20 +179,6 @@ impl Charset<'_> {
             // A buffer may classify newline as comment-end. Never bake
             // standard whitespace into a table-dependent class.
             Class::Space => {}
-        }
-    }
-}
-
-/// Set [`CHARSET_ASCII_CLASSES`] on every charset whose classes may admit an
-/// ASCII character its bitmap lacks.  Runs once the bytecode is final, so
-/// the flags follow the class-bit table through every splice and rewrite.
-pub(crate) fn flag_ascii_class_charsets(buf: &mut CompiledPattern) {
-    let folded = buf.translate.is_some();
-    for (&pos, &bits) in &buf.charset_class_bits {
-        if class_bits_widen_ascii_bitmap(bits, folded)
-            && let Some(header) = buf.buffer.get_mut(pos + 1)
-        {
-            *header |= CHARSET_ASCII_CLASSES;
         }
     }
 }

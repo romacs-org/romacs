@@ -1,201 +1,94 @@
 //! One ASCII byte every match of a pattern consumes, so that a short search
-//! whose text lacks it fails before the candidate scan, the existence DFA and
-//! the matcher: TRAMP's handler pattern needs a `:`, which an ordinary file
-//! name has not, and its miss otherwise runs the backtracker.
-//!
-//! GNU has no counterpart: `fast_string_match` runs the matcher on every
-//! file-name handler and `auto-mode-alist` entry.  A byte is required when no
-//! path from the pattern's start reaches a success without a literal holding
-//! it (reachability over the bytecode).  Of a pattern's required bytes only
-//! the rarest is tested ([`RARITY`]): one missing byte suffices, and each
-//! test that does not reject is pure cost.
+//! whose text lacks it fails at once. The host matches every file name
+//! against its handler and `auto-mode-alist` patterns, and most of those need
+//! a byte the name has not. Only the rarest is tested ([`RARITY`]): one
+//! missing byte suffices, and a test that does not reject is pure cost.
 
-use crate::engine::opcode::{RegexOp, jump_target, opcode_len};
-use crate::engine::pattern::{CompiledPattern, PREFILTER_MIN_BUILD_SPAN};
-use std::cell::{Cell, OnceCell};
+use super::literals::LITERAL_SCAN_SPAN;
+use super::pattern::CompiledPattern;
+use super::program::{Inst, Program};
+use std::cell::Cell;
 
-/// The bytes a pattern's required byte is chosen from, rarest first in file
-/// names and text: punctuation, digits, then lowercase letters from the least
-/// frequent in English.  A byte not here is never tested.  `.` and `/` are
-/// missing on purpose: nearly every file name holds both, so a test of either
-/// would almost never reject and would cost a scan every time (measured
-/// 2026-11-21: jka-compr's `.` cost 170 instructions a search and saved none).
+/// The bytes to choose from, rarest first in file names and text:
+/// punctuation, digits, then letters from the least frequent in English.
+/// `.` and `/` are missing on purpose: nearly every file name holds both.
 const RARITY: &[u8] = b":~#@!$%^&*+=|;,<>?'`\\\"[]{}()0123456789qjzxkvbpgwyfmculdrhsnioate";
 
-/// Where a pattern stands in finding its required byte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RequiredState {
-    /// Not yet searched over a short span.
+/// How far a pattern's required byte is known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Required {
+    #[default]
     Unseen,
-    /// One short search done: the second derives the byte, so a pattern
-    /// searched once pays nothing for it.
+    /// The second short search derives the byte, so a pattern searched once
+    /// pays nothing for it.
     SeenOnce,
-    /// Nothing to test: no byte in [`RARITY`] is required, or the pattern is
-    /// case-folded (a translation may map any byte onto a literal's) or
-    /// matches the empty string.  Every later search reads this one state.
+    /// No byte is required, or the pattern folds case.
     Absent,
-    /// The byte is derived and tested on each short search.
-    Byte,
+    Byte(u8),
 }
 
-/// A compiled pattern's required byte and how far it is known.
-#[derive(Clone, Debug)]
-pub(crate) struct RequiredByte {
-    state: Cell<RequiredState>,
-    byte: OnceCell<u8>,
-}
-
-impl Default for RequiredByte {
-    fn default() -> Self {
-        Self { state: Cell::new(RequiredState::Unseen), byte: OnceCell::new() }
-    }
-}
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RequiredByte(Cell<Required>);
 
 impl RequiredByte {
-    /// Whether a search should ask [`rejects`]: one load, false for good once
-    /// the pattern has nothing to test.
+    /// Whether a search should ask [`rejects`]: one load, false for good
+    /// once the pattern has nothing to test.
     #[inline]
     pub(crate) fn may_reject(&self) -> bool {
-        self.state.get() != RequiredState::Absent
+        self.0.get() != Required::Absent
     }
 
     #[cfg(test)]
-    pub(crate) fn state(&self) -> RequiredState {
-        self.state.get()
+    pub(crate) fn state(&self) -> Required {
+        self.0.get()
     }
 }
 
-/// Whether a search of `pattern` from `start` over `range` (`re_search`'s
-/// arguments) provably fails: its span, from the lowest candidate to the stop
-/// every match ends by (the range's end forward, `start` backward), is shorter
-/// than the prefilter's build span and lacks the required byte.  Out of line,
-/// so a search that has nothing to test pays only [`RequiredByte::may_reject`].
+/// Whether a search with its lowest start at LOWEST and its matches ending
+/// by STOP surely fails, for want of the byte.
 #[inline(never)]
-pub(crate) fn rejects(pattern: &CompiledPattern, text: &[u8], start: usize, range: isize) -> bool {
-    let (lowest, stop) = if range < 0 {
-        (start.saturating_sub(range.unsigned_abs()), start)
-    } else {
-        (start, start.saturating_add(range.unsigned_abs()))
+pub(crate) fn rejects(pattern: &CompiledPattern, text: &[u8], lowest: usize, stop: usize) -> bool {
+    let state = &pattern.required.0;
+    if pattern.translation().is_some() || pattern.program.nullable {
+        state.set(Required::Absent);
+        return false;
+    }
+    if lowest >= stop || stop - lowest >= LITERAL_SCAN_SPAN { return false; }
+    let known = match state.get() {
+        Required::Unseen => Required::SeenOnce,
+        Required::SeenOnce => derive(&pattern.program).map_or(Required::Absent, Required::Byte),
+        known => known,
     };
-    rejects_span(pattern, text, lowest, stop)
+    state.set(known);
+    matches!(known, Required::Byte(byte) if !text[lowest..stop].contains(&byte))
 }
 
-#[inline(never)]
-pub(crate) fn rejects_span(
-    pattern: &CompiledPattern,
-    text: &[u8],
-    lowest: usize,
-    stop: usize,
-) -> bool {
-    let required = &pattern.required;
-    if pattern.translate.is_some() || pattern.can_be_null() || pattern.buffer.is_empty() {
-        required.state.set(RequiredState::Absent);
-        return false;
-    }
-    let stop = stop.min(text.len());
-    if lowest >= stop || stop - lowest >= PREFILTER_MIN_BUILD_SPAN {
-        return false;
-    }
-    match required.state.get() {
-        RequiredState::Unseen => {
-            required.state.set(RequiredState::SeenOnce);
-            return false;
-        }
-        RequiredState::SeenOnce => {
-            let Some(byte) = derive_required_byte(pattern) else {
-                required.state.set(RequiredState::Absent);
-                return false;
-            };
-            let _ = required.byte.set(byte);
-            required.state.set(RequiredState::Byte);
-        }
-        RequiredState::Absent | RequiredState::Byte => {}
-    }
-    let span = &text[lowest..stop];
-    required.byte.get().is_some_and(|byte| !span.contains(byte))
+/// The rarest byte every match of a case-sensitive program consumes.
+pub(crate) fn derive(program: &Program) -> Option<u8> {
+    let held = |byte: u8| program.insts.iter().any(|inst| consumes(program, inst, byte));
+    RARITY.iter().copied().find(|&byte| held(byte) && !matches_without(program, byte))
 }
 
-/// The rarest ([`RARITY`]) ASCII byte every match of `pattern` consumes, or
-/// `None` for a case-folded or nullable pattern or one with no such byte.
-pub(crate) fn derive_required_byte(pattern: &CompiledPattern) -> Option<u8> {
-    if pattern.translate.is_some() || pattern.can_be_null() || pattern.buffer.is_empty() {
-        return None;
+/// Whether passing INST surely consumes BYTE. An ASCII byte in a literal is
+/// that character in either representation.
+fn consumes(program: &Program, inst: &Inst, byte: u8) -> bool {
+    match *inst {
+        Inst::Lit { at, len } => program.pool[at as usize..(at + len) as usize].contains(&byte),
+        Inst::One(class) | Inst::Run { class, min: 1.., .. } => program.classes[class as usize].only() == Some(u32::from(byte)),
+        _ => false,
     }
-    let mut candidates: Vec<(usize, u8)> = literal_ascii_bytes(&pattern.buffer)
-        .into_iter()
-        .filter_map(|byte| RARITY.iter().position(|&rare| rare == byte).map(|rank| (rank, byte)))
-        .collect();
-    candidates.sort_unstable();
-    candidates
-        .into_iter()
-        .map(|(_, byte)| byte)
-        .find(|&byte| reaches_end_without(&pattern.buffer, byte) == Some(false))
 }
 
-/// The distinct ASCII bytes of the pattern's literals, in bytecode order.  An
-/// ASCII byte inside an `Exactn` is that character in either representation:
-/// every byte of a multibyte or raw-byte sequence is at least 0x80.
-fn literal_ascii_bytes(bytecode: &[u8]) -> Vec<u8> {
-    let mut seen = [false; 128];
-    let mut out = Vec::new();
-    let mut pc = 0;
-    while pc < bytecode.len() {
-        let Some(len) = opcode_len(bytecode, pc) else {
-            return Vec::new();
-        };
-        if bytecode[pc] == RegexOp::Exactn as u8 {
-            for &byte in bytecode.get(pc + 2..pc + len).unwrap_or_default() {
-                if byte.is_ascii() && !seen[byte as usize] {
-                    seen[byte as usize] = true;
-                    out.push(byte);
-                }
-            }
-        }
-        pc += len;
+/// Whether some path reaches a match without consuming BYTE, every branch
+/// taken both ways and every count ignored.
+fn matches_without(program: &Program, byte: u8) -> bool {
+    let mut seen = vec![false; program.insts.len()];
+    let mut left = vec![0];
+    while let Some(pc) = left.pop() {
+        let inst = &program.insts[pc];
+        if std::mem::replace(&mut seen[pc], true) || consumes(program, inst, byte) { continue; }
+        if *inst == Inst::Match { return true; }
+        left.extend(inst.successors(pc));
     }
-    out
-}
-
-/// Whether some path from the pattern's start reaches a success without
-/// passing a literal holding `byte`: every branch is taken both ways and every
-/// counter is ignored, so the answer over-approximates the matcher's paths
-/// (`Some(false)` proves `byte` required).  `None`: malformed bytecode.
-fn reaches_end_without(bytecode: &[u8], byte: u8) -> Option<bool> {
-    let mut seen = vec![false; bytecode.len()];
-    let mut stack = vec![0usize];
-    while let Some(pc) = stack.pop() {
-        if pc >= bytecode.len() {
-            return Some(true);
-        }
-        if std::mem::replace(&mut seen[pc], true) {
-            continue;
-        }
-        let op = RegexOp::from_byte(bytecode[pc])?;
-        let len = opcode_len(bytecode, pc)?;
-        let target = || {
-            let at = jump_target(bytecode, pc);
-            (at <= bytecode.len()).then_some(at)
-        };
-        match op {
-            RegexOp::Succeed | RegexOp::PosixEnd => return Some(true),
-            RegexOp::Exactn => {
-                if !bytecode.get(pc + 2..pc + len)?.contains(&byte) {
-                    stack.push(pc + len);
-                }
-            }
-            RegexOp::Jump => stack.push(target()?),
-            RegexOp::OnFailureJump
-            | RegexOp::OnFailureKeepStringJump
-            | RegexOp::OnFailureJumpLoop
-            | RegexOp::OnFailureJumpNastyloop
-            | RegexOp::OnFailureJumpSmart
-            | RegexOp::SucceedN
-            | RegexOp::JumpN => {
-                stack.push(pc + len);
-                stack.push(target()?);
-            }
-            _ => stack.push(pc + len),
-        }
-    }
-    Some(false)
+    false
 }

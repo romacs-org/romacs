@@ -28,6 +28,5 @@ revision `b28750b822dc45ffdceda3ea44a3c8b93f4e5a6b`, compared with compiled VM2:
 This is a bounded host prerequisite for the five regexp primitives, not a
 claim to finish the syntax-table subsystem. Generic array-access diagnostics
 inherit VM2's existing primitive error adapter. See `REGEXP.md` for supported
-syntax-class and syntax-property matching. RX1's matcher-overflow-budget
-behaviour is inherited unchanged from `romacs-regex` and remains in
-the root ledger.
+syntax-class and syntax-property matching. What the matcher
+answers where GNU overflows is RX1's, in `romacs-regex`.

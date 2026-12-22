@@ -1,8 +1,10 @@
-//! `CompiledPattern::reads_lookup`: which patterns may consult the
-//! `SyntaxLookup` a search is given, so a host may pass the constant
-//! `DefaultSyntaxLookup` in place of the one it would prepare.
+//! What a pattern reads beside its text. `CompiledPattern::reads_lookup`:
+//! which may consult the `SyntaxLookup` a search is given, so a host may pass
+//! the constant `DefaultSyntaxLookup` in place of the one it would prepare.
+//! `CompiledPattern::is_line_local`: which match within a line by characters
+//! alone.
 
-use crate::engine::compile::regex_compile;
+use crate::engine::pattern::regex_compile;
 use crate::engine::search::re_search;
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
 use crate::syntax_class::SyntaxClass;
@@ -86,5 +88,26 @@ fn the_reading_patterns_do_see_the_table() {
             }),
             "{pattern}"
         );
+    }
+}
+
+fn certified(source: &str, fold: bool) -> bool {
+    regex_compile(source, false, fold).unwrap().is_line_local()
+}
+
+#[test]
+fn characters_anchors_and_loops_are_line_local() {
+    for source in ["[a-z]", "^[ \t]*$", "\\`a", "\\'", "^$", "x*", "a\\|B", "é", "[^x\n]", "\\(a\\)\\|b",
+                   "[[:alpha:]]+", "[[:blank:]]*$", ".", "a\\{2,3\\}", "a+?"] {
+        assert!(certified(source, false), "{source:?}");
+        assert!(certified(source, true), "{source:?} folded");
+    }
+}
+
+#[test]
+fn a_newline_syntax_point_or_backreference_is_not() {
+    for source in ["x\n", "[^x]", "[\n]", "[\t-\r]", "[[:space:]]", "[[:cntrl:]]", "[[:ascii:]]",
+                   "[^[:alpha:]]", "\\w", "\\sw", "\\<a", "\\_<a", "\\ba", "a\\=", "\\(a\\)\\1", "\\ca"] {
+        assert!(!certified(source, false), "{source:?}");
     }
 }

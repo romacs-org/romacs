@@ -113,11 +113,10 @@ nobody re-litigates them.
   differs from GNU only for keys mutated after insertion (undefined in GNU).
 - H7: `make-hash-table :size` is recorded exactly but slots are materialized on
   first use; `:size` ≥ 2^30 fails before allocating.
-- Regexp matching runs a linear-time Pike VM for a forward search once its
-  candidates cost more than the text justifies, and for any catastrophic
-  candidate; backreferences, intervals, `??`, nullable non-greedy loops and
-  POSIX patterns stay on the backtracker.  Same matches and registers as GNU's
-  backtracker ([RX1](RX1.md)).
+- The regexp matcher records the (state, position) pairs that failed once a
+  search has done much work for its text, and tries none twice.  Same matches
+  and registers as GNU's backtracker; what it answers where GNU overflows or
+  never finishes is [RX1](RX1.md).
 
 ---
 
@@ -218,11 +217,10 @@ user's preferences. `defface` and `face-remapping-alist` remain supported.
 Reference: GNU Emacs 32.0.50, `src/regex-emacs.c` and `src/search.c` (the
 implementation, not the docstrings).
 
-**One introduced by the linear-time matcher (R92 step 2), RX1 below.**
-Everything else the matcher returns is GNU's: the linear matcher reproduces
-the backtracker's leftmost-first priority and registers, including GNU's
-empty-loop rule, and `tools/regex_oracle.py` checks it against live GNU
-(106 cases, fresh process each, byte-compiled).
+**One, [RX1](RX1.md): searches GNU overflows on or never finishes.**
+Everything else the matcher returns is GNU's, its leftmost-first priority,
+registers and empty-loop rule included, and `tools/regex_oracle.py` checks it
+against live GNU (106 cases, fresh process each, byte-compiled).
 
 ## romacs-vm
 

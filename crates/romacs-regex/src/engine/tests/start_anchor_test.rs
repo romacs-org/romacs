@@ -1,16 +1,14 @@
-//! P3.3 Stage 0 (`ROMACS_REGEX_ANCHOR_ALT`): a pattern whose every
-//! alternative begins with `^` searches line starts only.
+//! A pattern whose every alternative begins with `^` searches line starts
+//! only, and one that begins with `` \` `` the start of the text.
 
-use crate::engine::compile::regex_compile;
-use crate::engine::dfa;
-use crate::engine::matcher::route::matcher_entry_count;
-use crate::engine::pattern::MatchRegisters;
-use crate::engine::search::{StartAnchor, re_search, with_anchor_alt, with_fastmap_disabled};
+use crate::engine::pattern::{MatchRegisters, regex_compile};
+use crate::engine::search::re_search;
+use crate::engine::search::starts::StartAnchor;
 use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::test_utils::{attempts, every_start};
+
 fn anchor_of(pattern: &str) -> StartAnchor {
-    let compiled =
-        with_anchor_alt(true, || regex_compile(pattern, false, false)).expect("pattern compiles");
-    compiled.start_anchor
+    regex_compile(pattern, false, false).expect("pattern compiles").program.anchor
 }
 
 #[test]
@@ -25,8 +23,8 @@ fn start_anchor_sees_through_alternations_groups_and_jumps() {
         ),
         ("\\(?:\\(?:^a\\)\\|\\(^b\\|^c\\)\\)", StartAnchor::Line),
         ("\\(?:\\`a\\|^b\\)", StartAnchor::Line),
-        ("\\`a\\|\\`b", StartAnchor::Buffer),
-        ("\\(?:\\`a\\|\\(\\`b\\)\\)", StartAnchor::Buffer),
+        ("\\`a\\|\\`b", StartAnchor::Text),
+        ("\\(?:\\`a\\|\\(\\`b\\)\\)", StartAnchor::Text),
         // Some path consumes, succeeds or tests something else first.
         ("\\(?:^a\\|b\\)", StartAnchor::None),
         ("\\(?:^a\\)?b", StartAnchor::None),
@@ -44,65 +42,29 @@ fn start_anchor_sees_through_alternations_groups_and_jumps() {
     }
 }
 
+/// A search tries only line starts, in either direction.
 #[test]
-fn start_anchor_is_not_computed_with_the_knob_off() {
-    let compiled = with_anchor_alt(false, || regex_compile("\\(?:^a\\|^b\\)", false, false))
-        .expect("pattern compiles");
-    assert_eq!(compiled.start_anchor, StartAnchor::None);
-}
-
-/// A forward search finds the same match with the analysis on as with it off
-/// and as the exhaustive oracle, and enters the matcher only at line starts.
-/// (The existence DFA's filter stays off: entries count the scan.)
-#[test]
-fn alternation_anchored_search_tries_line_starts_only() {
-    dfa::filter::with_dfa_mode(
-        dfa::filter::DfaMode::Off,
-        alternation_anchored_search_entries,
-    );
-}
-
-fn alternation_anchored_search_entries() {
-    let syntax = DefaultSyntaxLookup;
-    let text = b"  - item\n  plain line\n * star\n- first\n+ plus\n  + deep\n";
-    for pattern in [
-        "\\(?:^[ \t]*[-+]\\|^[ \t]+[*]\\)[ \t]+\\(.*\\)",
-        "\\(?:^ +\\*\\|^-\\) \\(\\w+\\)",
-        "\\(^zzz\\|^yyy\\)",
-    ] {
-        let on = with_anchor_alt(true, || regex_compile(pattern, false, false)).unwrap();
-        let off = with_anchor_alt(false, || regex_compile(pattern, false, false)).unwrap();
-        assert_eq!(on.start_anchor, StartAnchor::Line, "{pattern:?}");
-        for start in 0..=text.len() {
-            let range = (text.len() - start).cast_signed();
-            let before = matcher_entry_count();
-            let with = re_search(&on, text, start, range, &syntax, 0);
-            let entries_with = matcher_entry_count() - before;
-            let before = matcher_entry_count();
-            let without = re_search(&off, text, start, range, &syntax, 0);
-            let entries_without = matcher_entry_count() - before;
-            let oracle = with_fastmap_disabled(|| re_search(&on, text, start, range, &syntax, 0));
-            let norm = |r: &Option<(usize, MatchRegisters)>| {
-                r.as_ref()
-                    .map(|(at, regs)| (*at, regs.start.to_vec(), regs.end.to_vec()))
-            };
-            assert_eq!(norm(&with), norm(&without), "{pattern:?} from {start}");
-            assert_eq!(norm(&with), norm(&oracle), "{pattern:?} from {start}");
-            assert!(entries_with <= entries_without);
+fn an_anchored_search_tries_line_starts_only() {
+    let text = b"  - item\n  plain line\n * star\n- first\n+ plus\n  + deep, y, q and z\n";
+    let size = text.len().cast_signed();
+    let line_starts = 1 + memchr::memchr_iter(b'\n', text).count() as u64;
+    for pattern in ["^zzz", "\\(?:^ +\\*\\|^-\\) \\(q+\\)", "\\(^zzz\\|^yyy\\)"] {
+        let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+        for (start, range) in [(0, size), (text.len(), -size)] {
+            let (found, tried) = attempts(|| re_search(&compiled, text, start, range, &DefaultSyntaxLookup, 0));
+            assert_eq!(found, None);
+            assert_eq!(tried, line_starts, "{pattern:?} from {start}");
         }
-        // From 0, only position 0 and the byte after each newline qualify.
-        let before = matcher_entry_count();
-        let _ = re_search(&on, text, 0, text.len().cast_signed(), &syntax, 0);
-        let line_starts = 1 + memchr::memchr_iter(b'\n', text).count();
-        assert!(
-            matcher_entry_count() - before <= line_starts as u64,
-            "{pattern:?}: at most one matcher entry per line start"
-        );
+    }
+    let compiled = regex_compile("\\`zzz", false, false).expect("pattern compiles");
+    for (start, range, tries) in [(0, size, 1), (1, size - 1, 0), (text.len(), -size, 1), (text.len(), 1 - size, 0)] {
+        let (_, tried) = attempts(|| re_search(&compiled, text, start, range, &DefaultSyntaxLookup, 0));
+        assert_eq!(tried, tries, "from {start} over {range}");
     }
 }
 
-/// Random `\(?:^A\|^B\)C` shapes over texts with newlines: the analysis-on
-/// search equals the exhaustive oracle, forward and backward, at every start.
+/// Random `\(?:^A\|^B\)C` shapes over texts with newlines: the search
+/// equals the exhaustive oracle, forward and backward, at every start.
 #[test]
 fn alternation_anchor_fuzz_agrees_with_the_exhaustive_oracle() {
     let syntax = DefaultSyntaxLookup;
@@ -136,10 +98,10 @@ fn alternation_anchor_fuzz_agrees_with_the_exhaustive_oracle() {
         for _ in 0..rng.below(3) {
             pattern.push_str(atoms[rng.below(atoms.len())]);
         }
-        let Ok(compiled) = with_anchor_alt(true, || regex_compile(&pattern, false, false)) else {
+        let Ok(compiled) = regex_compile(&pattern, false, false) else {
             continue;
         };
-        if compiled.start_anchor != StartAnchor::None {
+        if compiled.program.anchor != StartAnchor::None {
             anchored += 1;
         }
         let text: Vec<u8> = (0..rng.below(30))
@@ -148,7 +110,7 @@ fn alternation_anchor_fuzz_agrees_with_the_exhaustive_oracle() {
         for start in 0..=text.len() {
             for range in [(text.len() - start).cast_signed(), -start.cast_signed()] {
                 let got = re_search(&compiled, &text, start, range, &syntax, start);
-                let want = with_fastmap_disabled(|| {
+                let want = every_start(|| {
                     re_search(&compiled, &text, start, range, &syntax, start)
                 });
                 let norm = |r: &Option<(usize, MatchRegisters)>| {

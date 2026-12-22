@@ -19,7 +19,7 @@
 //!   Lisp heap.
 use romacs_regex::{
     CompiledPattern, DefaultSyntaxLookup, MatchRegisters, re_search, regex_compile,
-    take_matcher_overflow,
+    take_matcher_error,
 };
 use std::io::{BufRead, Write};
 
@@ -89,9 +89,9 @@ fn probe() {
         let reply = match regex_compile(&pattern, posix, fold) {
             Err(_) => "invalid".to_string(),
             Ok(compiled) => {
-                let _ = take_matcher_overflow();
+                let _ = take_matcher_error();
                 let found = search(&compiled, &subject, byte_index(&subject, start));
-                if take_matcher_overflow() {
+                if take_matcher_error().is_some() {
                     "overflow".to_string()
                 } else {
                     match found {
@@ -147,9 +147,9 @@ fn bench(args: &[String]) {
             at_char
         };
         loop {
-            let _ = take_matcher_overflow();
+            let _ = take_matcher_error();
             let found = search(&compiled, &text, start);
-            if take_matcher_overflow() {
+            if take_matcher_error().is_some() {
                 checksum = checksum.wrapping_add(1 << 40);
                 break;
             }

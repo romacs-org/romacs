@@ -19,7 +19,7 @@ impl Leaf<'_> {
     /// unkept position START, to END, or nil.
     pub(crate) fn line_events(&mut self, pattern: Value, kind: LineKind, at: i64, start: i64, end: i64) -> R<Value> {
         let Some((index, window)) = self.line_window(&[at, start], end)? else { return Ok(Value::NIL) };
-        let Some(id) = self.vm.line_pattern(index, pattern)? else { return Ok(Value::NIL) };
+        let Some(id) = self.vm.line_pattern(pattern)? else { return Ok(Value::NIL) };
         let [at, start, end] = [at, start, end].map(|p| self.vm.line_byte(index, p));
         let lines = self.vm.line_view(index, window.clone());
         let mut scan = LineScan::new(kind, &lines, at?, start?, end?);

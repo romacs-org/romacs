@@ -162,7 +162,7 @@ fn shared_match_pins_follow_their_text_across_a_buffer_swap() -> crate::Result<(
 }
 
 #[test]
-fn looking_at_fastmap_rejection_builds_no_search_view() {
+fn looking_at_first_byte_rejection_builds_no_search_view() {
     let mut vm = Vm::new();
     vm.eval_source_raw("(insert \"hello world\") (goto-char 1)").unwrap();
     let before = crate::text::copied_bytes();

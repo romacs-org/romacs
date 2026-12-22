@@ -129,7 +129,7 @@ fn file_name_handler_patterns_outlive_the_pattern_cache() {
     assert_eq!(
         eval(&mut vm, r"(let ((before (match-data t))) (list (find-file-name-handler (make-string 400000 ?\s) 'file-exists-p) (equal before (match-data t))))"),
         "(nil t)",
-        "GNU's stack overflows here"
+        "GNU signals a full stack here; the answer is nil"
     );
 
     // Distinct `directory-files` match filters stay on the ordinary regexp

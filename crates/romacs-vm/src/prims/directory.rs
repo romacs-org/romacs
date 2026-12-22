@@ -50,26 +50,26 @@ trait Scan {
 }
 
 /// A worker's test: every name, or a pattern that reads no table, matched
-/// as `file_name_match` does. A matcher overflow fails the listing.
+/// as `file_name_match` does. A search given up fails the listing.
 struct Worker<'a> {
     pattern: Option<Box<regex::CompiledPattern>>,
     stop: Stop<'a>,
 }
 
-struct Overflow;
+/// Why the matcher gave up a name.
+struct GaveUp(&'static str);
 
 impl Scan for Worker<'_> {
-    type Error = Overflow;
+    type Error = GaveUp;
     fn stopped(&self) -> bool { (self.stop)() }
-    fn poll(&mut self, _: usize) -> Result<(), Failed<Overflow>> {
+    fn poll(&mut self, _: usize) -> Result<(), Failed<GaveUp>> {
         if self.stopped() { Err(Failed::Stopped) } else { Ok(()) }
     }
-    fn matches(&mut self, name: &[u8]) -> Result<bool, Overflow> {
+    fn matches(&mut self, name: &[u8]) -> Result<bool, GaveUp> {
         let Some(compiled) = &mut self.pattern else { return Ok(true) };
         compiled.set_target_multibyte(!name.is_ascii());
         let found = regex::re_search(compiled, name, 0, name.len().cast_signed(), &regex::DefaultSyntaxLookup, usize::MAX).is_some();
-        if regex::take_matcher_overflow() { return Err(Overflow); }
-        Ok(found)
+        regex::take_matcher_error().map_or(Ok(found), |why| Err(GaveUp(why)))
     }
 }
 
@@ -165,10 +165,9 @@ fn fault<E>(cx: &mut Leaf<'_>, failed: Failed<E>, args: &[Value], own: impl FnOn
     }
 }
 
-/// The matcher's stack overflow, as the VM's own search signals it.
-fn overflow(cx: &mut Leaf<'_>, _: Overflow) -> Fault {
-    let text = regex::matcher_overflow_message();
-    let data = cx.make_string(text.as_bytes().to_vec(), !text.is_ascii());
+/// The matcher's error, as the VM's own search signals it.
+fn gave_up(cx: &mut Leaf<'_>, GaveUp(why): GaveUp) -> Fault {
+    let data = cx.make_string(why.as_bytes().to_vec(), !why.is_ascii());
     let condition = cx.intern("error");
     Fault::Signal(condition, cx.cons(data, Value::NIL))
 }
@@ -181,7 +180,7 @@ enum Contents {
     Completions(PathBuf, Vec<io::Result<Completion>>),
 }
 
-pub(crate) struct Answer(Result<Contents, Failed<Overflow>>);
+pub(crate) struct Answer(Result<Contents, Failed<GaveUp>>);
 
 impl Answer {
     pub(crate) fn failed() -> Self {
@@ -202,7 +201,7 @@ impl Answer {
             Ok(Contents::Completions(path, entries)) => cx.quittable(|cx| {
                 super::filename::complete_names(cx, args, &path, &[], entries)
             }),
-            Err(failed) => Err(fault(cx, failed, args, overflow)),
+            Err(failed) => Err(fault(cx, failed, args, gave_up)),
         }
     }
 }

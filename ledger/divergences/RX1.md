@@ -2,45 +2,54 @@
 
 | # | mechanism | GNU | romacs | why |
 |---|---|---|---|---|
-| RX1 | regexp search that GNU answers with "Stack overflow in regexp matcher" only after >1,066,664 failure-point pops | freezes (minutes: `a*a*a*b` over 100,000 `a`s), then the overflow error if the limit is ever reached | GNU's backtracker decides such a candidate under a 1,066,664-pop budget; past it, returns the linear matcher's answer (match or `nil`); overflows GNU reaches on its first descent are unchanged | R92/R93: "experienced by the end user as 'Emacs froze'"; reproducing that error means reproducing the freeze |  <!-- symbols: string-match, string-match-p, re-search-forward, re-search-backward, looking-at, looking-back -->
+| RX1 | a regexp search that needs a great deal of backtracking | "Stack overflow in regexp matcher", or no answer for minutes and longer | the match, or nil, in time bounded by pattern times text; past a fixed limit on memory or, with a back reference, on tries, an error saying which | such a search is experienced as a frozen editor, and GNU's limit on failure points fails searches that have a cheap answer |  <!-- symbols: string-match, string-match-p, re-search-forward, re-search-backward, looking-at, looking-back, posix-search-forward, posix-search-backward, posix-looking-at, posix-string-match -->
 
-## RX1 — a parity run that would freeze GNU is abandoned
+## RX1 — searches GNU overflows on or never finishes
 
-**GNU** (`regex-emacs.c`, `re_match_2_internal` with `ENSURE_FAIL_STACK`):
-the backtracker searches depth first until it matches, exhausts every path,
-or its fail stack passes `emacs_re_max_failures` (40,000 failure points),
-when `re_search_2` returns -2 and `search.c` signals
-`(error "Stack overflow in regexp matcher")`.  Whether the limit is reached
-is only known by running the search to that point, which on `a*a*a*b` over
-100,000 `a`s takes longer than anyone waits: the depth stays under the limit
-while the backtracking is cubic.
+**GNU** (`regex-emacs.c`, `re_match_2_internal` with `ENSURE_FAIL_STACK`)
+searches depth first until it matches, exhausts every path, or its fail
+stack passes `emacs_re_max_failures` (40,000 failure points), when
+`search.c` signals `(error "Stack overflow in regexp matcher")`. Nothing
+bounds the paths tried below that depth: `a*a*a*b` is cubic in a run of
+`a`s and `\(a*\)*b` exponential.
 
-**romacs**: where a candidate's paths run far enough that GNU's stack could
-overflow (`fail_stack_may_overflow`), GNU's own backtracker still decides the
-candidate, so the error survives -- but under a budget of
-`4 * FAIL_STACK_ENTRY_LIMIT` = 1,066,664 failure-point pops.  GNU overflows
-on its first deep descent, well inside that (every overflow case in
-`fail_stack_parity_test` and the oracle still overflows under the budget);
-a run that pops the whole budget without overflowing is a freeze.  romacs then
-returns the linear matcher's answer for that candidate and finishes the
-search linearly without the fail-stack model.
+**romacs** tries the same paths in the same order, so a match and its
+registers are GNU's. Three things differ:
 
-**Observable?** Only by a search that GNU would answer with the overflow error
-*after* more than 1,066,664 pops -- minutes of "Emacs froze" first.  romacs
-answers it (match or `nil`) instead.  Every overflow GNU reaches on its first
-descent is unchanged and tested (`fail_stack_parity_test`,
-`linear_test::a_linear_search_keeps_gnu_fail_stack_overflow`,
-`linear_test::a_parity_run_that_would_freeze_gnu_is_abandoned`).
+- A search that has done much work for its text records the (state,
+  position) pairs that failed and never tries one twice. Its time is
+  bounded by the pattern's size times the text's, forward, backward and
+  POSIX, over all the starts together.
+- A choice that can no longer matter is not kept, and the stack holds
+  1,048,576 entries, not 40,000 failure points. Searches that overflow in
+  GNU are answered.
+- What is still too much is an error with its reason:
 
-Live GNU 32.0.50 (b28750b822dc), `(string-match "a*a*a*b" (make-string N ?a))`:
+| message | when |
+|---|---|
+| `Stack overflow in regexp matcher` | the choices to keep pass the stack's fixed size (GNU's wording, for the same event) |
+| `Regexp search gave up: its back reference takes too many tries on this text` | a pattern with a back reference, whose tries cannot be recorded by position, passes a fixed amount of work |
+| `Regexp search gave up: too much backtracking on this text` | the record, itself of fixed size, had to forget so much that work passed the bound |
 
-| N | GNU | romacs (this crate, `regex_probe`) |  <!-- not-a-divergence -->
-|---|---|---|
-| 50,000 | killed at 20 s, no answer | `nil` |  <!-- not-a-divergence -->
-| 100,000 | killed at 20 s, no answer | `nil` |  <!-- not-a-divergence -->
-| 160,000 | killed at 20 s, no answer | `nil` |  <!-- not-a-divergence -->
-| 400,000 | `(error "Stack overflow in regexp matcher")` in 0.013 s | `overflow`, same |  <!-- not-a-divergence -->
+`(string-match PATTERN (make-string N ?a))`, GNU 32.0.50 (45b0f7699df):
 
-**Why**: R92/R93 -- the maintainer's own diagnosis is that this path is
-"experienced by the end user as 'Emacs froze'"; reproducing an error that
-GNU only reaches after the freeze would mean reproducing the freeze.
+| pattern | N | GNU | romacs |
+|---|---|---|---|
+| `a*a*a*b` | 50,000 to 160,000 | no answer in 20 s | nil |
+| `a*a*a*b` | 400,000 | overflow in 0.013 s | nil |
+| `\(a*\)*b` | 40 | no answer in 20 s | nil |
+
+**Compilation.** GNU refuses a pattern whose code needs a jump over more
+than 32,767 bytes ("Regular expression too big"). Here one that needs no
+such jump itself, as 70,000 literal characters do not, compiles.
+
+**Captures.** No pattern is known whose registers differ from GNU's where
+GNU answers. The odd rule for a loop whose body matches empty (one empty
+iteration runs and keeps its registers) is reproduced.
+
+**Observable?** By code that expects the overflow error, or that relies on
+`condition-case` around a search to notice a hard pattern.
+
+**Tests**: `loops_test` (GNU's empty iterations, searches GNU gives up),
+`bound_test` (work and memory), `romacs-regex/tools/regex_oracle.py`
+(against live GNU), `test/romacs/lisp/regexp-host-tests.el`.

@@ -10,7 +10,7 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 ///
 /// Discriminant values match the GNU numbering (0–15) so the enum can be
 /// cast to `u8` and used directly in bytecode (e.g. the regex engine's
-/// `SyntaxSpec` / `NotSyntaxSpec` opcodes).
+/// `\\sC` and `\\SC`).
 #[derive(
     Clone,
     Copy,

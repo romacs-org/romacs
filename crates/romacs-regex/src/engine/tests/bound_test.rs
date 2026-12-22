@@ -1,11 +1,11 @@
 //! A search's work is bounded by its pattern times its text, counted (not
 //! timed) through the entries the host calls, in both directions.
-use crate::engine::bounded::MODE;
-use crate::engine::bounded::run::Recording;
-use crate::engine::compile::regex_compile;
+use crate::engine::pattern::regex_compile;
+use crate::engine::run::{PEAK_STORAGE, Recording};
 use crate::engine::search::{HorizonSearch, re_search, re_search_horizon};
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::{matcher_work, take_matcher_overflow};
+use crate::test_utils::recording;
+use crate::{matcher_work, take_matcher_error};
 
 /// Five doublings from FIRST.
 fn sizes(first: usize) -> [usize; 6] {
@@ -39,14 +39,12 @@ fn texts(size: usize) -> [String; 4] {
 }
 
 fn work(pattern: &str, text: &str, forward: bool, mode: Recording) -> (u64, bool) {
-    MODE.set(Some(mode));
     let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
     let size = text.len().cast_signed();
     let (start, range) = if forward { (0, size) } else { (text.len(), -size) };
     let before = matcher_work();
-    let _ = re_search(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0);
-    MODE.set(None);
-    (matcher_work() - before, take_matcher_overflow())
+    let _ = recording(mode, || re_search(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0));
+    (matcher_work() - before, take_matcher_error().is_some())
 }
 
 /// Report each doubling that costs more than 2.5 times as much. Under 32
@@ -56,7 +54,7 @@ fn superlinear(pattern: &str, first: usize) -> Vec<String> {
     let mut found = Vec::new();
     for shape in 0..4 {
         for forward in [true, false] {
-            let costs: Vec<_> = sizes.iter().map(|&n| work(pattern, &texts(n)[shape], forward, Recording::WhenBusy)).collect();
+            let costs: Vec<_> = sizes.iter().map(|&n| work(pattern, &texts(n)[shape], forward, Recording::WHEN_BUSY)).collect();
             let grows = costs.windows(2).zip(&sizes[1..]).any(|(pair, &n)| {
                 pair[1].0 > 32 * n as u64 && pair[1].0 * 2 > pair[0].0 * 5
             });
@@ -115,7 +113,7 @@ fn work_of_random_patterns_is_linear_in_the_text() {
 fn the_ceiling_stops_a_search_whose_record_is_too_small() {
     for forward in [true, false] {
         let costs: Vec<_> = [32_768, 65_536].iter()
-            .map(|&n| work(r"\(?:a\|a\)*\(?:a\|a\)*;", &"a".repeat(n), forward, Recording::Always { limit: 1 }))
+            .map(|&n| work(r"\(?:a\|a\)*\(?:a\|a\)*;", &"a".repeat(n), forward, Recording::TINY))
             .collect();
         assert!(costs.iter().all(|cost| cost.1), "no error: {costs:?}");
         assert!(costs[1].0 < costs[0].0 * 5 / 2, "{costs:?}");
@@ -125,14 +123,47 @@ fn the_ceiling_stops_a_search_whose_record_is_too_small() {
 /// A search over a tentative end does no more than one over the whole text.
 #[test]
 fn a_tentative_end_stops_at_the_first_candidate_that_reaches_it() {
-    MODE.set(Some(Recording::WhenBusy));
     let compiled = regex_compile("a*a*a*;", false, false).expect("pattern compiles");
     let text = "a".repeat(131_072);
     let before = matcher_work();
     let found = re_search_horizon(&compiled, text.as_bytes(), 0, 131_072, &DefaultSyntaxLookup, 0, true);
-    MODE.set(None);
     assert_eq!(found, HorizonSearch::HitHorizon(0));
     assert!(matcher_work() - before < 4 * 131_072);
+}
+
+/// Whatever the pattern and however long the text, a search holds at most
+/// two full stacks and the record.
+#[test]
+fn memory_is_under_a_fixed_limit() {
+    const LIMIT: usize = 57 << 20;
+    let patterns = [
+        r"a*a*a*b", r"\(\(a*\)*\|b\)*c", r"\(a\|\(a\)\|[a-z]\)*;", r"\(?:^\|a\)*;", r"\(?:a*b?\)\{3,9\};",
+        r"\(\(a\|b\|ab\)\)*\2c",
+    ];
+    let mut full = 0;
+    for pattern in patterns {
+        for text in ["a".repeat(1_100_000), "ab".repeat(550_000)] {
+            PEAK_STORAGE.set(0);
+            let (_, gave_up) = work(pattern, &text, true, Recording::WHEN_BUSY);
+            let peak = PEAK_STORAGE.get();
+            assert!(peak <= LIMIT, "{pattern}: {peak} bytes");
+            full += usize::from(gave_up && peak > LIMIT / 2);
+        }
+    }
+    assert!(full > 0, "no search filled its stacks");
+}
+
+/// A back reference cannot use the record: its work limit ends it, and the
+/// error says so.
+#[test]
+fn a_back_reference_gives_up_and_says_why() {
+    let compiled = regex_compile(r"\(a*\)*\1b", false, false).expect("pattern compiles");
+    let text = "a".repeat(3000);
+    let before = matcher_work();
+    assert_eq!(re_search(&compiled, text.as_bytes(), 0, 3000, &DefaultSyntaxLookup, 0), None);
+    assert!(matcher_work() - before < 1 << 29);
+    assert!(take_matcher_error().is_some_and(|why| why.contains("back reference")));
+    assert_eq!(take_matcher_error(), None, "asking forgets it");
 }
 
 /// More of the above: `SEED=N cargo test ... -- --ignored many_random`.
@@ -144,10 +175,10 @@ fn many_random_patterns() {
     for _ in 0..80 {
         let pattern = random.pattern(3) + ";;";
         for line in superlinear(&pattern, 512) { println!("BAD {line}"); }
-        let most = (0..4).flat_map(|shape| [true, false].map(|forward| work(&pattern, &texts(16_384)[shape], forward, Recording::WhenBusy))).max();
+        let most = (0..4).flat_map(|shape| [true, false].map(|forward| work(&pattern, &texts(16_384)[shape], forward, Recording::WHEN_BUSY))).max();
         // The last doubling, of the searches that left the ordinary phase.
         let ratio = (0..4).flat_map(|shape| [true, false].map(|forward| {
-            let [half, whole] = [8192, 16_384].map(|n| work(&pattern, &texts(n)[shape], forward, Recording::WhenBusy).0);
+            let [half, whole] = [8192, 16_384].map(|n| work(&pattern, &texts(n)[shape], forward, Recording::WHEN_BUSY).0);
             if half > 32 * 8192 { whole * 100 / half } else { 0 }
         })).max().unwrap_or(0);
         println!("COST {} {ratio} {} {pattern}", most.map_or(0, |(work, _)| work / 16_384), most.is_some_and(|(_, error)| error));

@@ -86,8 +86,9 @@ enum Fault {
     Internal(String),
 }
 impl Fault {
-    fn overflow() -> Self {
-        Self::Text("error", regex::matcher_overflow_message().into())
+    /// The matcher gave up a search, for the reason WHY.
+    fn gave_up(why: &str) -> Self {
+        Self::Text("error", why.into())
     }
 }
 fn fixnum(v: Value) -> SearchResult<i64> {
@@ -106,8 +107,7 @@ type SearchResult<T> = std::result::Result<T, Fault>;
 pub(crate) enum Translation { None, Standard, Completion(Value) }
 
 /// search.c's searchbufs: compiled patterns by source, so a pattern
-/// searched again is not compiled again (`compile_pattern`). A pattern whose
-/// compilation read the syntax table is kept for that table. GNU keeps
+/// searched again is not compiled again (`compile_pattern`). GNU keeps
 /// 20; one major mode's font-lock keywords and cc-mode's scanners use a
 /// few hundred, so this keeps enough for a session's working set and drops
 /// the least recently used beyond it.
@@ -188,19 +188,19 @@ impl PatternCache {
         self.free.push(slot);
         self.len -= 1;
     }
-    /// Without a syntax table only a pattern independent of syntax and
-    /// category lookups can answer. Otherwise check the table used to compile.
+    /// The slot of PATTERN's compilation.
     #[inline]
-    fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation, table: Option<Value>) -> Option<usize> {
+    fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
         self.index.get(pattern.emacs_bytes())?.iter().copied().find(|&slot| {
             self.entries[slot].as_ref().is_some_and(|e| {
                 e.multibyte == pattern.is_multibyte() && e.posix == posix && e.translation == key
-                    && match table {
-                        Some(table) => e.syntax.is_none_or(|t| t == table),
-                        None => e.syntax.is_none() && !e.reads_lookup,
-                    }
             })
         })
+    }
+    /// `find`, if the pattern reads no syntax or category table.
+    #[inline]
+    fn find_plain(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
+        self.find(pattern, posix, key).filter(|&slot| self.entries[slot].as_ref().is_some_and(|e| !e.compiled.reads_lookup()))
     }
     /// The pattern in SLOT (`find`), its use counted, and set for a search
     /// of MULTIBYTE text when given.
@@ -260,11 +260,6 @@ struct CachedPattern {
     /// Compiled for the longest match (search.c `posix`).
     posix: bool,
     translation: Translation,
-    /// The syntax table the compiled fastmap read (GNU `used_syntax`).
-    syntax: Option<Value>,
-    /// Whether the compilation reads a syntax or category table
-    /// (`CompiledPattern::reads_lookup`), fixed when it compiled.
-    reads_lookup: bool,
     compiled: Box<regex::CompiledPattern>,
     /// The cache's clock at the last use.
     used: u64,
@@ -391,7 +386,7 @@ impl Vm {
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let found = search::string_match(compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
         self.regexp_quit(armed)?;
-        search::check_overflow()?;
+        search::check_matcher()?;
         let Some((at, registers)) = found else { return Ok(Value::NIL) };
         if save { self.regexp_save(&registers, Value::NIL); }
         Ok(Value::integer(at)?)
@@ -428,10 +423,10 @@ impl Vm {
         let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase };
         let (outcome, registers) = search.run(self.text_at(index)?, query, save)?;
         self.regexp_quit(armed)?;
-        // Even a failed repetition or overflow publishes its last match.
+        // Even a failed repetition, or a search given up, publishes its last match.
         if let Some(registers) = registers { self.regexp_save(&registers, self.buffer_cell()); }
         let (point, result) = match outcome {
-            Outcome::Overflow => return Err(Fault::overflow()),
+            Outcome::GaveUp(why) => return Err(Fault::gave_up(why)),
             Outcome::Looking(found) => return Ok(Value::from_bool(found)),
             Outcome::Found(point, at) => (point, at),
             Outcome::Missing if noerror == Value::NIL => return Err(Fault::Signal("search-failed", vec![pattern])),

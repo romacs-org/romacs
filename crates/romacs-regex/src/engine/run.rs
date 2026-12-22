@@ -14,15 +14,16 @@
 //! is recorded only when its visit has failed. Elsewhere it is recorded on
 //! arrival, which is the same thing and needs no stack.
 
-use super::class::{Reader, char_equal};
 use super::memo::Memo;
+use super::one_char::{Reader, char_equal};
 use super::program::{First, Inst, Mode, NO_NODE, Node, Program};
+use super::search::filters_off;
+use super::subject::{Subject, text_char};
 use crate::emacs_char;
-use std::cell::Cell;
-use crate::engine::class::{regex_unibyte_to_char};
-use crate::engine::matcher::step::{Subject, re_text_char};
+use crate::engine::class::regex_unibyte_to_char;
 use crate::engine::pattern::{MatchRegisters, register_position};
 use crate::engine::translate::re_tr;
+use std::cell::Cell;
 
 /// Bytes the record of failures may take.
 const RECORD_LIMIT: usize = 16 << 20;
@@ -58,13 +59,45 @@ struct Frame {
 const BRANCH: usize = usize::MAX;
 const VISIT: usize = usize::MAX - 1;
 
-/// When to start recording failures. Tests compare all three.
+/// When to record failures, and in how much room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Recording {
-    WhenBusy,
-    #[allow(dead_code, reason = "tests")]
-    Never,
-    Always { limit: usize },
+pub(crate) struct Recording {
+    /// Work a search may do before it starts; `None` starts at once.
+    pub(crate) after: Option<u64>,
+    /// Bytes the record may take; none, and the search gives up instead.
+    pub(crate) limit: usize,
+}
+
+impl Recording {
+    pub(crate) const WHEN_BUSY: Self = Self { after: Some(PLAIN_WORK), limit: RECORD_LIMIT };
+    /// Gives up where only a record would help.
+    #[cfg(test)]
+    pub(crate) const NEVER: Self = Self { after: Some(1 << 18), limit: 0 };
+    #[cfg(test)]
+    pub(crate) const ALWAYS: Self = Self { after: None, limit: RECORD_LIMIT };
+    /// One block: failures are mostly forgotten.
+    #[cfg(test)]
+    pub(crate) const TINY: Self = Self { after: None, limit: 1 };
+
+    #[cfg(not(test))]
+    fn current() -> Self {
+        Self::WHEN_BUSY
+    }
+
+    #[cfg(test)]
+    fn current() -> Self {
+        RECORDING.get()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How the searches of a test record.
+    pub(crate) static RECORDING: Cell<Recording> = const { Cell::new(Recording::WHEN_BUSY) };
+    /// Starts tried.
+    pub(crate) static ATTEMPTS: Cell<u64> = const { Cell::new(0) };
+    /// The most bytes a search has held.
+    pub(crate) static PEAK_STORAGE: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,15 +113,17 @@ pub(crate) enum Stop {
 
 thread_local! {
     static SPENT: Cell<u64> = const { Cell::new(0) };
-    static GAVE_UP: Cell<&'static str> = const { Cell::new(STACK_FULL) };
+    static GAVE_UP: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
 /// GNU's message, for the same event: no room for another choice.
 const STACK_FULL: &str = "Stack overflow in regexp matcher";
 
-/// What the last search to give up says to the user.
-pub fn matcher_overflow_message() -> &'static str {
-    GAVE_UP.get()
+/// Why the last search gave up, if it did: a message for the user. Asking
+/// forgets it. Such a search has reported no match.
+#[must_use]
+pub fn take_matcher_error() -> Option<&'static str> {
+    GAVE_UP.take()
 }
 
 /// Work this thread's searches have done so far: candidates and choices
@@ -132,7 +167,7 @@ impl Arrivals {
 
 /// One search's state, its storage reused by the next.
 #[derive(Default)]
-pub(crate) struct Search {
+pub(crate) struct Matcher {
     frames: Vec<Frame>,
     undo: Vec<(u32, usize)>,
     slots: Vec<usize>,
@@ -152,32 +187,36 @@ pub(crate) struct Search {
     /// Candidates after `.0`, up to `.1`, that must fail.
     skip: (usize, usize),
     dirty: bool,
-    recording: Option<Recording>,
+    record_limit: usize,
     pub(crate) stopped: Option<Stop>,
 }
 
-impl Search {
-    /// Begin a search over candidates and matches within SPAN bytes.
-    pub(crate) fn begin(&mut self, program: &Program, span: usize, recording: Recording) {
+impl Matcher {
+    /// Begin a search of PATTERN over candidates and matches within SPAN bytes.
+    pub(crate) fn begin(&mut self, program: &Program, span: usize) {
+        let recording = Recording::current();
+        GAVE_UP.set(None);
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
         self.arrivals.search += 1;
         self.dirty = false;
         self.stopped = None;
         self.span = span;
-        self.recording = Some(recording);
+        self.record_limit = recording.limit;
         self.work = 0;
         self.fuel = 0;
         self.filled = 0;
         self.origin = None;
         self.skip = (0, 0);
-        self.budget = match recording {
-            _ if program.backrefs => BACKREF_WORK + 64 * span as u64,
-            Recording::WhenBusy => PLAIN_WORK,
-            // Exponential: comparisons drop the cases it cannot settle.
-            Recording::Never => 1 << 15,
-            Recording::Always { .. } => u64::MAX,
-        };
+        self.budget = if program.backrefs { BACKREF_WORK + 64 * span as u64 } else { recording.after.unwrap_or(0) };
+        if recording.after.is_none() && !program.backrefs { self.start_record(program); }
+    }
+
+    fn start_record(&mut self, program: &Program) {
+        self.memo = Some(Memo::new(program.states, self.span, self.record_limit));
+        self.work = 0;
+        let size = (program.states + program.size) as u64;
+        self.budget = RECORD_WORK_PER_STATE.saturating_mul(size).saturating_mul(self.span as u64 + 1024);
     }
 
     /// Move the fuel burnt into `work`, and refill.
@@ -190,6 +229,8 @@ impl Search {
     }
 
     pub(crate) fn finish(&mut self) {
+        #[cfg(test)]
+        PEAK_STORAGE.set(PEAK_STORAGE.get().max(self.storage()));
         self.settle(0);
         self.memo = None;
         self.frames.clear();
@@ -199,16 +240,22 @@ impl Search {
     }
 
     #[cfg(test)]
-    pub(crate) fn storage(&self) -> usize {
+    fn storage(&self) -> usize {
         self.frames.capacity() * size_of::<Frame>()
             + self.undo.capacity() * size_of::<(u32, usize)>()
             + self.memo.as_ref().map_or(0, Memo::bytes)
     }
 
     /// Match at POS, filling REGS. `None` with `stopped` set is no answer.
-    pub(crate) fn candidate(&mut self, program: &Program, subject: &Subject<'_>, horizon: bool, pos: usize, regs: &mut MatchRegisters) -> Option<usize> {
-        if self.stopped.is_some() || (pos > self.skip.0 && pos <= self.skip.1) { return None; }
-        if pos < subject.stop && !program.first[0].has(subject.text[pos]) { return None; }
+    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, horizon: bool, pos: usize, regs: &mut MatchRegisters) -> Option<usize> {
+        let program = &subject.pattern.program;
+        #[cfg(test)]
+        ATTEMPTS.set(ATTEMPTS.get() + 1);
+        if self.stopped.is_some() { return None; }
+        if !filters_off() {
+            if pos > self.skip.0 && pos <= self.skip.1 { return None; }
+            if pos < subject.stop && !program.first[0].has(subject.text[pos]) { return None; }
+        }
         self.fuel -= 1;
         self.origin.get_or_insert(pos);
         self.at = pos;
@@ -226,13 +273,10 @@ impl Search {
             multibyte: subject.pattern.target_multibyte(),
         };
         let exact = reader.translate.is_none() && subject.pattern.multibyte() == reader.multibyte;
-        let mut machine = Machine { search: self, program, subject, reader, horizon, exact };
-        if matches!(machine.search.recording, Some(Recording::Always { .. })) && machine.search.memo.is_none() && !program.backrefs {
-            machine.start_record();
-        }
-        let mut end = if machine.search.memo.is_some() { machine.run::<true>(0, pos) } else { machine.run::<false>(0, pos) };
+        let mut machine = Machine { matcher: self, program, subject, reader, horizon, exact };
+        let mut end = if machine.matcher.memo.is_some() { machine.run::<true>(0, pos) } else { machine.run::<false>(0, pos) };
         if let End::Record(pc, d) = end {
-            machine.start_record();
+            machine.matcher.start_record(program);
             end = machine.run::<true>(pc, d);
         }
         match end {
@@ -243,9 +287,10 @@ impl Search {
             End::Stopped(stop) => {
                 self.stopped = Some(stop);
                 GAVE_UP.set(match stop {
-                    Stop::Work if program.backrefs => "Regexp search gave up: its back reference takes too many tries on this text",
-                    Stop::Work => "Regexp search gave up: too much backtracking on this text",
-                    _ => STACK_FULL,
+                    Stop::Memory => Some(STACK_FULL),
+                    Stop::Work if program.backrefs => Some("Regexp search gave up: its back reference takes too many tries on this text"),
+                    Stop::Work => Some("Regexp search gave up: too much backtracking on this text"),
+                    Stop::Quit | Stop::Horizon => None,
                 });
                 None
             }
@@ -275,7 +320,7 @@ impl Search {
 }
 
 struct Machine<'a> {
-    search: &'a mut Search,
+    matcher: &'a mut Matcher,
     program: &'a Program,
     subject: &'a Subject<'a>,
     reader: Reader<'a>,
@@ -288,18 +333,6 @@ struct Machine<'a> {
 type Flow<T> = Result<T, End>;
 
 impl Machine<'_> {
-    fn start_record(&mut self) {
-        let limit = match self.search.recording {
-            Some(Recording::Always { limit }) => limit,
-            _ => RECORD_LIMIT,
-        };
-        let states = self.program.states;
-        self.search.memo = Some(Memo::new(states, self.subject.text.len(), limit));
-        self.search.work = 0;
-        let size = (states + self.program.size) as u64;
-        self.search.budget = RECORD_WORK_PER_STATE.saturating_mul(size).saturating_mul(self.search.span as u64 + 1024);
-    }
-
     #[expect(clippy::too_many_lines, reason = "one arm per instruction, each a line or two or a call")]
     fn run<const RECORD: bool>(&mut self, mut pc: usize, mut d: usize) -> End {
         let program = self.program;
@@ -351,11 +384,11 @@ impl Machine<'_> {
                     }
                     Inst::Jump(to) => {
                         pc = to as usize;
-                        self.search.fuel -= 1;
-                        if self.search.fuel < 0 { flow!(self.refuel::<RECORD>(pc, d)); }
+                        self.matcher.fuel -= 1;
+                        if self.matcher.fuel < 0 { flow!(self.refuel::<RECORD>(pc, d)); }
                     }
                     Inst::Arrive => {
-                        go = RECORD || self.search.arrivals.first(d);
+                        go = RECORD || self.matcher.arrivals.first(d);
                         pc += 1;
                     }
                     Inst::Save(slot) => {
@@ -363,7 +396,7 @@ impl Machine<'_> {
                         pc += 1;
                     }
                     Inst::Check { slot, exit } => {
-                        pc = if self.search.slots[slot as usize] == d { exit as usize } else { pc + 1 };
+                        pc = if self.matcher.slots[slot as usize] == d { exit as usize } else { pc + 1 };
                     }
                     Inst::Open(slot) => {
                         flow!(self.set(slot, d));
@@ -374,18 +407,18 @@ impl Machine<'_> {
                         pc += 1;
                     }
                     Inst::Need { slot, min, body } => {
-                        pc = if self.search.slots[slot as usize] < usize::from(min) { body as usize } else { pc + 1 };
+                        pc = if self.matcher.slots[slot as usize] < usize::from(min) { body as usize } else { pc + 1 };
                     }
                     Inst::Full { slot, max, exit } => {
-                        pc = if self.search.slots[slot as usize] >= usize::from(max) { exit as usize } else { pc + 1 };
+                        pc = if self.matcher.slots[slot as usize] >= usize::from(max) { exit as usize } else { pc + 1 };
                     }
                     Inst::Inc { slot, limit } => {
-                        let count = self.search.slots[slot as usize];
+                        let count = self.matcher.slots[slot as usize];
                         if count < usize::from(limit) { flow!(self.set(slot, count + 1)); }
                         pc += 1;
                     }
-                    Inst::Assert(op) => {
-                        go = self.subject.assertion(op, d);
+                    Inst::Assert(test) => {
+                        go = self.subject.holds(test, d);
                         pc += 1;
                     }
                     Inst::Backref(group) => {
@@ -395,8 +428,8 @@ impl Machine<'_> {
                     Inst::Match => {
                         if self.horizon && d >= stop { return End::Stopped(Stop::Horizon); }
                         if !program.posix || d >= stop { return End::Found(d); }
-                        if self.search.best.as_ref().is_none_or(|&(end, _)| d > end) {
-                            self.search.best = Some((d, self.search.slots.clone()));
+                        if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
+                            self.matcher.best = Some((d, self.matcher.slots.clone()));
                         }
                         go = false;
                     }
@@ -405,8 +438,8 @@ impl Machine<'_> {
             }
             if !go {
                 if self.horizon && d >= stop { return End::Stopped(Stop::Horizon); }
-                self.search.fuel -= 1;
-                if self.search.fuel < 0 { flow!(self.refuel::<RECORD>(program.insts.len() - 1, d)); }
+                self.matcher.fuel -= 1;
+                if self.matcher.fuel < 0 { flow!(self.refuel::<RECORD>(program.insts.len() - 1, d)); }
                 (pc, d) = flow!(self.retry::<RECORD>());
             }
         }
@@ -416,13 +449,13 @@ impl Machine<'_> {
     #[cold]
     #[inline(never)]
     fn refuel<const RECORD: bool>(&mut self, pc: usize, d: usize) -> Flow<()> {
-        let search = &mut *self.search;
-        search.settle(QUANTUM);
+        let matcher = &mut *self.matcher;
+        matcher.settle(QUANTUM);
         if crate::host::quit_pending() { return Err(End::Stopped(Stop::Quit)); }
-        let covered = if RECORD { 0 } else { search.at.abs_diff(search.origin.unwrap_or(d)) + d.abs_diff(search.at) };
+        let covered = if RECORD { 0 } else { matcher.at.abs_diff(matcher.origin.unwrap_or(d)) + d.abs_diff(matcher.at) };
         let earned = PLAIN_WORK_PER_BYTE * covered as u64;
-        if search.work <= search.budget.saturating_add(QUANTUM.cast_unsigned() + earned) { return Ok(()); }
-        if RECORD || self.program.backrefs || search.recording == Some(Recording::Never) { return Err(End::Stopped(Stop::Work)); }
+        if matcher.work <= matcher.budget.saturating_add(QUANTUM.cast_unsigned() + earned) { return Ok(()); }
+        if RECORD || self.program.backrefs || matcher.record_limit == 0 { return Err(End::Stopped(Stop::Work)); }
         Err(End::Record(pc, d))
     }
 
@@ -430,21 +463,21 @@ impl Machine<'_> {
     #[inline]
     fn retry<const RECORD: bool>(&mut self) -> Flow<(usize, usize)> {
         loop {
-            let Some(&frame) = self.search.frames.last() else {
-                let Some((end, slots)) = self.search.best.take() else { return Err(End::Failed) };
-                self.search.slots = slots;
+            let Some(&frame) = self.matcher.frames.last() else {
+                let Some((end, slots)) = self.matcher.best.take() else { return Err(End::Failed) };
+                self.matcher.slots = slots;
                 return Err(End::Found(end));
             };
-            while self.search.undo.len() > frame.undo as usize {
-                let (slot, value) = self.search.undo.pop().expect("longer than the mark");
-                self.search.slots[slot as usize] = value;
+            while self.matcher.undo.len() > frame.undo as usize {
+                let (slot, value) = self.matcher.undo.pop().expect("longer than the mark");
+                self.matcher.slots[slot as usize] = value;
             }
             if frame.lo == BRANCH {
-                self.search.frames.pop();
+                self.matcher.frames.pop();
                 return Ok((frame.pc as usize, frame.d));
             }
             if RECORD && frame.lo == VISIT {
-                self.search.frames.pop();
+                self.matcher.frames.pop();
                 self.record(frame.pc as usize, frame.d);
                 continue;
             }
@@ -456,22 +489,22 @@ impl Machine<'_> {
 
     #[inline]
     fn push(&mut self, pc: usize, d: usize, lo: usize) -> Flow<()> {
-        let search = &mut *self.search;
-        if search.frames.len() == search.frames.capacity() { grow(&mut search.frames)?; }
+        let matcher = &mut *self.matcher;
+        if matcher.frames.len() == matcher.frames.capacity() { grow(&mut matcher.frames)?; }
         #[expect(clippy::cast_possible_truncation, reason = "both are bounded far below 2^32")]
-        search.frames.push(Frame { pc: pc as u32, undo: search.undo.len() as u32, d, lo });
+        matcher.frames.push(Frame { pc: pc as u32, undo: matcher.undo.len() as u32, d, lo });
         Ok(())
     }
 
     /// Change a slot, so that the choices made before can restore it.
     #[inline]
     fn set(&mut self, slot: u32, value: usize) -> Flow<()> {
-        let search = &mut *self.search;
-        search.dirty = true;
-        let old = std::mem::replace(&mut search.slots[slot as usize], value);
-        if !search.frames.is_empty() {
-            if search.undo.len() == search.undo.capacity() { grow(&mut search.undo)?; }
-            search.undo.push((slot, old));
+        let matcher = &mut *self.matcher;
+        matcher.dirty = true;
+        let old = std::mem::replace(&mut matcher.slots[slot as usize], value);
+        if !matcher.frames.is_empty() {
+            if matcher.undo.len() == matcher.undo.capacity() { grow(&mut matcher.undo)?; }
+            matcher.undo.push((slot, old));
         }
         Ok(())
     }
@@ -479,11 +512,11 @@ impl Machine<'_> {
     fn state(&self, node: Node) -> usize {
         let (from, to) = node.counters;
         let counts = self.program.counters[from as usize..to as usize].iter();
-        node.base as usize + counts.map(|&(slot, stride)| self.search.slots[slot as usize] * stride as usize).sum::<usize>()
+        node.base as usize + counts.map(|&(slot, stride)| self.matcher.slots[slot as usize] * stride as usize).sum::<usize>()
     }
 
     fn record(&mut self, state: usize, d: usize) {
-        if let Some(memo) = &mut self.search.memo { memo.record(state, d); }
+        if let Some(memo) = &mut self.matcher.memo { memo.record(state, d); }
     }
 
     /// Whether to try the state at PC and D, or it has failed before.
@@ -492,7 +525,7 @@ impl Machine<'_> {
         let node = self.program.nodes[pc];
         if node.base == NO_NODE { return Ok(true); }
         let state = self.state(node);
-        let Some(memo) = &mut self.search.memo else { return Ok(true) };
+        let Some(memo) = &mut self.matcher.memo else { return Ok(true) };
         if memo.failed(state, d) { return Ok(false); }
         if self.program.reentrant {
             self.push(state, d, VISIT)?;
@@ -534,7 +567,7 @@ impl Machine<'_> {
             } else {
                 (regex_unibyte_to_char(wanted), 1)
             };
-            let Some((code, len)) = re_text_char(text, d, self.reader.multibyte) else { return (false, d) };
+            let Some((code, len)) = text_char(text, d, self.reader.multibyte) else { return (false, d) };
             if !char_equal(&self.reader, code, wanted) { return (false, d); }
             (at, d) = (at + width, d + len);
         }
@@ -543,7 +576,7 @@ impl Machine<'_> {
 
     fn backref(&mut self, group: usize, d: usize) -> (bool, usize) {
         let text = self.subject.text;
-        let (start, end) = (self.search.slots[2 * group], self.search.slots[2 * group + 1]);
+        let (start, end) = (self.matcher.slots[2 * group], self.matcher.slots[2 * group + 1]);
         let Some(captured) = (start != UNSET && end != UNSET).then(|| text.get(start..end)).flatten() else { return (false, d) };
         let next = d + captured.len();
         if next > self.subject.stop { return (false, self.subject.stop.max(d)); }
@@ -557,7 +590,7 @@ impl Machine<'_> {
         let mut same = equal(&captured[..head], &window[..head]);
         if same && head < captured.len() {
             same = equal(&captured[head..], &window[head..]);
-            self.search.fuel -= (captured.len() / 128).cast_signed() as i64;
+            self.matcher.fuel -= (captured.len() / 128).cast_signed() as i64;
         }
         (same, next)
     }
@@ -588,9 +621,9 @@ impl Machine<'_> {
             hi += len;
             left -= 1;
         }
-        self.search.fuel -= (hi - d).cast_signed() as i64;
+        self.matcher.fuel -= (hi - d).cast_signed() as i64;
         // A later start in this run has only some of the same exits.
-        if self.program.leading_run == Some(pc) { self.search.skip.1 = hi; }
+        if self.program.leading_run == Some(pc) { self.matcher.skip.1 = hi; }
         if mode == Mode::Possessive || hi == lo { return Ok(Some(hi)); }
         let Some(at) = self.exit_below(pc, lo, hi) else { return Ok(None) };
         if at > lo { self.push(pc, at, lo)?; }
@@ -619,15 +652,15 @@ impl Machine<'_> {
         let Inst::Run { mode, .. } = self.program.insts[pc] else { return Ok(None) };
         if mode == Mode::Lazy { return self.lazy_exit::<RECORD>(pc, frame.lo, frame.d, false); }
         let at = if frame.d > frame.lo { self.exit_below(pc, frame.lo, frame.d - 1) } else { None };
-        self.search.fuel -= (frame.d - at.unwrap_or(frame.lo)).cast_signed() as i64;
+        self.matcher.fuel -= (frame.d - at.unwrap_or(frame.lo)).cast_signed() as i64;
         if RECORD && self.program.reentrant {
             self.record_star(pc, at.map_or(frame.lo, |at| at + 1), frame.d);
         }
         match at {
             Some(at) if at > frame.lo || (RECORD && self.program.reentrant) => {
-                self.search.frames.last_mut().expect("the frame being retried").d = at;
+                self.matcher.frames.last_mut().expect("the frame being retried").d = at;
             }
-            _ => { self.search.frames.pop(); }
+            _ => { self.matcher.frames.pop(); }
         }
         Ok(at)
     }
@@ -644,7 +677,7 @@ impl Machine<'_> {
         let found = loop {
             if try_here {
                 if let Some(star) = star
-                    && let Some(memo) = &mut self.search.memo
+                    && let Some(memo) = &mut self.matcher.memo
                 {
                     if memo.failed(star, d) { break None; }
                     if !self.program.reentrant { memo.record(star, d); }
@@ -660,13 +693,13 @@ impl Machine<'_> {
             if len == 0 { break None; }
             d += len;
         };
-        self.search.fuel -= (d - from).cast_signed() as i64;
+        self.matcher.fuel -= (d - from).cast_signed() as i64;
         match found {
             Some(at) if entering => self.push(pc, at, lo)?,
-            Some(at) => self.search.frames.last_mut().expect("the frame being retried").d = at,
+            Some(at) => self.matcher.frames.last_mut().expect("the frame being retried").d = at,
             None => {
                 if RECORD && self.program.reentrant { self.record_star(pc, lo, d); }
-                if !entering { self.search.frames.pop(); }
+                if !entering { self.matcher.frames.pop(); }
             }
         }
         Ok(found)
@@ -698,7 +731,7 @@ impl Machine<'_> {
         let mut hi = None;
         let mut d = lo;
         loop {
-            if let Some(star) = star && let Some(memo) = &mut self.search.memo {
+            if let Some(star) = star && let Some(memo) = &mut self.matcher.memo {
                 if memo.failed(star, d) {
                     // The longest run is the only one that could match.
                     if mode == Mode::Possessive && !reentrant { hi = None; }
@@ -717,7 +750,7 @@ impl Machine<'_> {
             d += len;
             left -= 1;
         }
-        self.search.fuel -= (d - entry).cast_signed() as i64;
+        self.matcher.fuel -= (d - entry).cast_signed() as i64;
         let Some(hi) = hi else { return Ok(None) };
         if !reentrant && mode == Mode::Possessive { return Ok(Some(hi)); }
         let at = self.exit_below(pc, lo, hi);

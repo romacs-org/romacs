@@ -1,8 +1,10 @@
 //! The compiled program: a flat instruction list, its character classes,
 //! what each instruction can start with, and the states a search records.
 
-use super::class::{Class, Fold, literal_first};
-use crate::engine::opcode::RegexOp;
+use super::one_char::{Class, Fold, literal_first};
+use super::search::starts::{ByteScan, StartAnchor};
+use super::subject::Assertion;
+use super::syntax_lead::SyntaxLead;
 
 /// How a one-character loop leaves its run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +41,7 @@ pub(crate) enum Inst {
     Full { slot: u32, max: u16, exit: u32 },
     /// Count up to `limit` and no further.
     Inc { slot: u32, limit: u16 },
-    Assert(RegexOp),
+    Assert(Assertion),
     Backref(u8),
     Match,
     Fail,
@@ -93,6 +95,7 @@ pub(crate) const NO_NODE: u32 = u32::MAX;
 /// States one instruction may have: the product of the counts around it.
 const MAX_STATES: usize = 4096;
 
+#[derive(Clone)]
 pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) pool: Vec<u8>,
@@ -115,6 +118,15 @@ pub(crate) struct Program {
     pub(crate) posix: bool,
     pub(crate) groups: usize,
     pub(crate) slots: usize,
+    /// Some match may be empty.
+    pub(crate) nullable: bool,
+    /// The host's syntax or category table may be asked. An atom a zero
+    /// interval removes still counts.
+    pub(crate) reads_lookup: bool,
+    /// What a search looks for before it tries a match.
+    pub(crate) anchor: StartAnchor,
+    pub(crate) scan: Option<ByteScan>,
+    pub(crate) lead: Option<SyntaxLead>,
 }
 
 /// What the parser hands over, targets still relative.
@@ -125,6 +137,8 @@ pub(super) struct Draft {
     pub(super) groups: usize,
     pub(super) slots: usize,
     pub(super) posix: bool,
+    pub(super) nullable: bool,
+    pub(super) reads_lookup: bool,
 }
 
 impl Inst {
@@ -139,7 +153,7 @@ impl Inst {
         }
     }
 
-    fn successors(mut self, pc: usize) -> impl Iterator<Item = usize> {
+    pub(super) fn successors(mut self, pc: usize) -> impl Iterator<Item = usize> {
         let falls = !matches!(self, Self::Split { .. } | Self::Jump(_) | Self::Match | Self::Fail);
         let to = self.target().map(|t| t.map(|t| *t as usize));
         falls.then_some(pc + 1).into_iter().chain(to.into_iter().flatten())
@@ -231,8 +245,8 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
                     next(pc + 1).or(next(to as usize))
                 }
                 // Both are asked only before the end of the text.
-                Inst::Assert(RegexOp::EndLine) => First::new(1 << b'\n', false).and(next(pc + 1)),
-                Inst::Assert(RegexOp::EndBuf) | Inst::Fail => First::default(),
+                Inst::Assert(Assertion::LineEnd) => First::new(1 << b'\n', false).and(next(pc + 1)),
+                Inst::Assert(Assertion::TextEnd) | Inst::Fail => First::default(),
                 Inst::Assert(_) | Inst::Arrive | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
                 Inst::Backref(_) | Inst::Match => First::ALL,
             };
@@ -319,7 +333,15 @@ impl Program {
             posix: draft.posix,
             groups: draft.groups,
             slots: draft.slots,
+            nullable: draft.nullable,
+            reads_lookup: draft.reads_lookup,
+            anchor: StartAnchor::None,
+            scan: None,
+            lead: None,
         };
+        program.anchor = StartAnchor::of(&program);
+        program.scan = ByteScan::new(program.first[0]);
+        program.lead = SyntaxLead::of(&program);
         program.number_states();
         program
     }

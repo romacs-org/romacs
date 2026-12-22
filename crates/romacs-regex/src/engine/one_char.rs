@@ -5,11 +5,12 @@
 use super::program::First;
 use crate::emacs_char;
 use crate::engine::class::{
-    PosixClassCaseMode, class_bits_widen_ascii_bitmap, posix_class_matches, regex_char_to_unibyte,
-    regex_scalar_char, regex_unibyte_to_char,
+    CHARSET_CLASS_BIT_SPACE, CHARSET_CLASS_BIT_WORD, PosixClassCaseMode, posix_class_bits_read_ascii_syntax,
+    posix_class_bits_read_syntax, posix_class_matches, regex_char_to_unibyte, regex_scalar_char, regex_unibyte_to_char,
 };
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
 use crate::engine::translate::{CaseTranslation, re_tr};
+use crate::syntax_class::SyntaxClass;
 
 #[derive(Clone)]
 pub(crate) enum Kind {
@@ -21,6 +22,17 @@ pub(crate) enum Kind {
     Category { category: u8, negate: bool },
     /// Alternatives of one character each.
     Union(Vec<Class>),
+}
+
+impl Kind {
+    pub(crate) fn reads_lookup(&self) -> bool {
+        match self {
+            Self::Syntax { .. } | Self::Category { .. } => true,
+            Self::Set { classes, .. } => posix_class_bits_read_syntax(*classes),
+            Self::Union(of) => of.iter().any(|class| class.kind.reads_lookup()),
+            Self::Char(_) | Self::Any => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -103,7 +115,7 @@ impl Class {
                 let hit = fold.map_or(bits, |fold| {
                     (0..128).filter(|&c| bits >> c & 1 != 0).fold(0, |set, c| set | fold.from[c])
                 });
-                if class_bits_widen_ascii_bitmap(*classes, false) {
+                if posix_class_bits_read_ascii_syntax(*classes) {
                     // Only the host knows its table's words and spaces.
                     if *negate { (true, 0, !hit) } else { (true, hit, u128::MAX) }
                 } else {
@@ -123,6 +135,33 @@ impl Class {
 
     pub(crate) fn first(&self) -> First {
         self.first
+    }
+
+    /// The one character it stands for, case-folded.
+    pub(crate) fn only(&self) -> Option<u32> {
+        if let Kind::Char(c) = self.kind { Some(c) } else { None }
+    }
+
+    /// The ASCII characters it can match as a set, and as syntax classes
+    /// (bit `1 << class`). `None` when it is neither.
+    pub(crate) fn lead(&self) -> Option<(u128, u16)> {
+        let bit = |class: SyntaxClass| 1u16 << class as u16;
+        match &self.kind {
+            _ if !self.host_ascii => Some((self.first.ascii(), 0)),
+            Kind::Syntax { class, negate } => {
+                let classes = 1u16.checked_shl(u32::from(*class)).unwrap_or(0);
+                Some((0, if *negate { !classes } else { classes }))
+            }
+            Kind::Set { negate: false, classes, .. } => {
+                let reads = |of: u32, class| if classes & of != 0 { bit(class) } else { 0 };
+                let ascii = u128::from(self.ascii[0]) | u128::from(self.ascii[1]) << 64;
+                Some((ascii, reads(CHARSET_CLASS_BIT_SPACE, SyntaxClass::Whitespace) | reads(CHARSET_CLASS_BIT_WORD, SyntaxClass::Word)))
+            }
+            Kind::Union(of) => of.iter().try_fold((0, 0), |(ascii, classes), class| {
+                class.lead().map(|(a, c)| (ascii | a, classes | c))
+            }),
+            _ => None,
+        }
     }
 
     /// Length of the character at D if it matches, else 0.
@@ -206,4 +245,66 @@ pub(crate) fn char_equal(reader: &Reader<'_>, code: u32, wanted: u32) -> bool {
         byte
     };
     regex_char_to_unibyte(wanted) == Some(folded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::pattern::regex_compile;
+
+    /// A table unlike the standard one: `a` is whitespace, space punctuation,
+    /// `_` and `-` word constituents.
+    struct Odd;
+    impl SyntaxLookup for Odd {
+        fn char_syntax(&self, c: char) -> SyntaxClass {
+            match c {
+                'a' => SyntaxClass::Whitespace,
+                ' ' => SyntaxClass::Punctuation,
+                '_' | '-' => SyntaxClass::Word,
+                _ => DefaultSyntaxLookup.char_syntax(c),
+            }
+        }
+        fn char_has_category(&self, c: char, cat: u8) -> bool {
+            DefaultSyntaxLookup.char_has_category(c, cat)
+        }
+    }
+
+    const CLASSES: [&str; 17] = [
+        "alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper",
+        "xdigit", "ascii", "word", "nonascii", "unibyte", "multibyte",
+    ];
+
+    fn sources() -> impl Iterator<Item = String> {
+        let of_classes = CLASSES.iter().flat_map(|class| {
+            [format!("[[:{class}:]]"), format!("[^[:{class}:]]"), format!("[-_[:{class}:]]"), format!("[[:{class}:]a]\\|\\s-")]
+        });
+        let plain = ["[^\n]", ".", "k", "\u{e9}", "[a-z]", "[^k]", "[[:word:][:digit:]]\\|[^x]", "\\sw", "\\S-", "\\cl", "\\Cl", "a\\|[0-9]"];
+        of_classes.chain(plain.into_iter().map(String::from))
+    }
+
+    /// The bitmap of a class, the first-byte set and the syntax lead all
+    /// agree with the test of the character itself.
+    #[test]
+    fn an_ascii_byte_answers_as_its_character() {
+        for source in sources() {
+            for fold in [false, true] {
+                let pattern = regex_compile(&source, false, fold).expect("compiles");
+                for class in &pattern.program.classes {
+                    for syntax in [&DefaultSyntaxLookup as &dyn SyntaxLookup, &Odd] {
+                        let reader = Reader { translate: pattern.translation(), syntax, multibyte: true };
+                        for byte in 0..0x80u8 {
+                            let accepts = class.accepts(&reader, u32::from(byte), 0);
+                            assert_eq!(class.step(&reader, &[byte], 0) == 1, accepts, "{source:?} fold={fold} {byte:#x}");
+                            assert!(!accepts || class.first().has(byte), "{source:?} fold={fold} {byte:#x}");
+                            let class_bit = syntax.char_syntax(char::from(byte)) as u16;
+                            assert!(
+                                !accepts || class.lead().is_none_or(|(ascii, classes)| ascii >> byte & 1 != 0 || classes >> class_bit & 1 != 0),
+                                "{source:?} fold={fold} {byte:#x}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

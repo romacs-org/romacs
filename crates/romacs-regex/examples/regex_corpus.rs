@@ -1,7 +1,7 @@
 //! `regex_corpus PATTERNS FILE FIRST STEP WAY FOLD [each]`: every match of
 //! every STEP-th pattern from FIRST, WAY `f`orward, `b`ackward or `c`ompile
 //! only. One checksum line, or one per pattern with `each`.
-use romacs_regex::{DefaultSyntaxLookup, re_search, regex_compile, take_matcher_overflow};
+use romacs_regex::{DefaultSyntaxLookup, re_search, regex_compile, take_matcher_error};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -35,7 +35,7 @@ fn main() {
                 while text[at] & 0xC0 == 0x80 { at -= 1; }
             }
         }
-        let overflow = take_matcher_overflow();
+        let overflow = take_matcher_error().is_some();
         sum = sum.wrapping_mul(31).wrapping_add(u64::from(overflow));
         if each { println!("{n} {sum}{}", if overflow { " overflow" } else { "" }); }
     }

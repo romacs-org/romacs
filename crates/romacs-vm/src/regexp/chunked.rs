@@ -103,7 +103,8 @@ pub(super) struct ChunkSearch<'a> {
     multibyte: bool,
     point: usize,
     scratch: Vec<u8>,
-    pub(super) overflow: bool,
+    /// Why the matcher gave up the search under way.
+    pub(super) gave_up: Option<&'static str>,
 }
 
 impl<'a> ChunkSearch<'a> {
@@ -112,12 +113,14 @@ impl<'a> ChunkSearch<'a> {
         Self {
             text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
             multibyte: buffer.multibyte(), point: buffer.point().0,
-            scratch: Vec::new(), overflow: false,
+            scratch: Vec::new(), gave_up: None,
         }
     }
 
-    fn check_overflow(&mut self) -> bool {
-        if regex::take_matcher_overflow() { self.overflow = true; true } else { false }
+    /// Whether the matcher gave up the search it has just failed.
+    fn check_matcher(&mut self) -> bool {
+        self.gave_up = regex::take_matcher_error();
+        self.gave_up.is_some()
     }
 
     fn floor(&self, cur: &mut Cursor<'a>, at: usize) -> usize {
@@ -163,7 +166,7 @@ impl<'a> ChunkSearch<'a> {
                 (q.rebase)(ws);
                 match regex::re_match_horizon(q.pat, bytes, origin - ws, we.min(stop) - ws, q.syntax, rel_point(self.point, ws, we), horizon) {
                     HorizonMatch::Found(end, r) => return Some((ws + end, rebase_regs(r, ws))),
-                    HorizonMatch::NotFound => { self.check_overflow(); return None; }
+                    HorizonMatch::NotFound => { self.check_matcher(); return None; }
                     HorizonMatch::HitHorizon => {}
                 }
             }
@@ -180,7 +183,7 @@ impl<'a> ChunkSearch<'a> {
             let stop_rel = if horizon { we - ws } else { stop - ws };
             match regex::re_match_horizon(q.pat, bytes, origin - ws, stop_rel, q.syntax, pt, horizon) {
                 HorizonMatch::Found(end, r) => return Some((ws + end, rebase_regs(r, ws))),
-                HorizonMatch::NotFound => { self.check_overflow(); return None; }
+                HorizonMatch::NotFound => { self.check_matcher(); return None; }
                 HorizonMatch::HitHorizon => span = span.saturating_mul(2),
             }
         }
@@ -193,11 +196,11 @@ impl<'a> ChunkSearch<'a> {
         let mut point = self.point;
         let (mut cur, mut matched) = (self.text.cursor(), None);
         for _ in 0..count.unsigned_abs() {
-            self.overflow = false;
+            self.gave_up = None;
             let found = if looking { self.match_at(&mut cur, q, point, self.high) }
                 else if count > 0 { self.search_forward(&mut cur, q, point, limit) }
                 else { self.search_backward(&mut cur, q, point, limit) };
-            let Some((_, regs)) = found.filter(|_| !self.overflow) else { return (matched, None); };
+            let Some((_, regs)) = found.filter(|_| self.gave_up.is_none()) else { return (matched, None); };
             let end = if count > 0 { regs.end[0] } else { regs.start[0] };
             point = usize::try_from(end).unwrap_or(point);
             matched = Some(regs);
@@ -214,7 +217,7 @@ impl<'a> ChunkSearch<'a> {
                     (q.rebase)(ws);
                     let out = regex::re_search(q.pat, bytes, origin - ws, (limit - origin).cast_signed(), q.syntax, rel_point(self.point, ws, we))
                         .map(|(p, r)| (ws + p, rebase_regs(r, ws)));
-                    if out.is_none() { self.check_overflow(); }
+                    if out.is_none() { self.check_matcher(); }
                     return out;
                 }
                 self.step_fwd_chunk(cur, q, (bytes, ws, we), at, limit)
@@ -228,9 +231,9 @@ impl<'a> ChunkSearch<'a> {
 
     fn step_fwd_chunk(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, (bytes, ws, we): Chunk<'a>, at: usize, limit: usize) -> Result<Option<(usize, MatchRegisters)>, usize> {
         if at == ws && at > self.low {
-            if !q.pat.fastmap_rejects_first_byte(bytes.first().copied()) {
+            if !q.pat.rejects_first_byte(bytes.first().copied()) {
                 if let Some((_, r)) = self.match_at(cur, q, at, limit) { return Ok(Some((at, r))); }
-                if self.overflow || regex::host::quit_pending() { return Ok(None); }
+                if self.gave_up.is_some() || regex::host::quit_pending() { return Ok(None); }
             }
             return Err(self.ceil(cur, at + 1));
         }
@@ -239,7 +242,7 @@ impl<'a> ChunkSearch<'a> {
         (q.rebase)(ws);
         match regex::re_search_horizon(q.pat, bytes, at - ws, (reach - at).cast_signed(), q.syntax, rel_point(self.point, ws, we), horizon) {
             HorizonSearch::Found(p, r) => Ok(Some((ws + p, rebase_regs(r, ws)))),
-            HorizonSearch::NotFound => if self.check_overflow() || !horizon || regex::host::quit_pending() { Ok(None) } else { Err(reach) },
+            HorizonSearch::NotFound => if self.check_matcher() || !horizon || regex::host::quit_pending() { Ok(None) } else { Err(reach) },
             HorizonSearch::HitHorizon(rel) => self.resolve_fwd_horizon(cur, q, ws + rel, reach, limit),
         }
     }
@@ -254,7 +257,7 @@ impl<'a> ChunkSearch<'a> {
         (q.rebase)(ws);
         match regex::re_search_horizon(q.pat, bytes, at - ws, (target - at).cast_signed(), q.syntax, pt, horizon) {
             HorizonSearch::Found(p, r) => Ok(Some((ws + p, rebase_regs(r, ws)))),
-            HorizonSearch::NotFound => if self.check_overflow() || !horizon || regex::host::quit_pending() { Ok(None) } else { Err(target) },
+            HorizonSearch::NotFound => if self.check_matcher() || !horizon || regex::host::quit_pending() { Ok(None) } else { Err(target) },
             HorizonSearch::HitHorizon(rel) => self.resolve_fwd_horizon(cur, q, ws + rel, target, limit),
         }
     }
@@ -265,7 +268,7 @@ impl<'a> ChunkSearch<'a> {
         let bytes = self.window_bytes(cur, ws..we);
         (q.rebase)(ws);
         let out = regex::re_search(q.pat, bytes, at - ws, 0, q.syntax, pt).map(|(p, r)| (ws + p, rebase_regs(r, ws)));
-        if out.is_none() { self.check_overflow(); }
+        if out.is_none() { self.check_matcher(); }
         out
     }
 
@@ -281,7 +284,7 @@ impl<'a> ChunkSearch<'a> {
             (q.rebase)(ws);
             match regex::re_search_horizon(q.pat, bytes, cand - ws, (target - cand).cast_signed(), q.syntax, pt, horizon) {
                 HorizonSearch::Found(p, r) => return Ok(Some((ws + p, rebase_regs(r, ws)))),
-                HorizonSearch::NotFound => return if self.check_overflow() || !horizon || regex::host::quit_pending() { Ok(None) } else { Err(target) },
+                HorizonSearch::NotFound => return if self.check_matcher() || !horizon || regex::host::quit_pending() { Ok(None) } else { Err(target) },
                 HorizonSearch::HitHorizon(rel2) => {
                     let cand2 = ws + rel2;
                     if cand2 > cand { return Err(cand2); }
@@ -292,7 +295,7 @@ impl<'a> ChunkSearch<'a> {
     }
 
     fn search_backward(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, limit: usize) -> Option<(usize, MatchRegisters)> {
-        let limit = q.pat.backward_point_limit(origin, limit, self.point, || self.text.low_ascii_run_bound())
+        let limit = q.pat.backward_point_limit(origin, limit, self.point)
             .map_or(limit, |at| self.floor(cur, at));
         let probe0 = if origin > self.low { origin - 1 } else { self.low };
         if let Some((bytes, ws, we)) = self.chunk_bytes(cur, probe0)
@@ -301,10 +304,10 @@ impl<'a> ChunkSearch<'a> {
             (q.rebase)(ws);
             let out = regex::re_search(q.pat, bytes, origin - ws, -(origin - limit).cast_signed(), q.syntax, rel_point(self.point, ws, we))
                 .map(|(p, r)| (ws + p, rebase_regs(r, ws)));
-            if out.is_none() { self.check_overflow(); }
+            if out.is_none() { self.check_matcher(); }
             return out;
         }
-        let mut at = if origin > limit && q.pat.fastmap_rejects_first_byte(None) { self.floor(cur, origin - 1) } else { origin };
+        let mut at = if origin > limit && q.pat.rejects_first_byte(None) { self.floor(cur, origin - 1) } else { origin };
         let mut hits = 0usize;
         loop {
             let probe = if at > self.low { at - 1 } else { self.low };
@@ -333,10 +336,10 @@ impl<'a> ChunkSearch<'a> {
             match regex::re_search_horizon(q.pat, sub, at - ws, -(at - interior_lo).cast_signed(), q.syntax, pt, horizon) {
                 HorizonSearch::Found(p, r) => return Ok(Some((ws + p, rebase_regs(r, ws)))),
                 HorizonSearch::NotFound => {
-                    if self.check_overflow() || regex::host::quit_pending() { return Ok(None); }
-                    if interior_lo > lo && !q.pat.fastmap_rejects_first_byte(bytes.first().copied()) {
+                    if self.check_matcher() || regex::host::quit_pending() { return Ok(None); }
+                    if interior_lo > lo && !q.pat.rejects_first_byte(bytes.first().copied()) {
                         if let Some((_, r)) = self.match_at(cur, q, lo, origin) { return Ok(Some((lo, r))); }
-                        if self.overflow || regex::host::quit_pending() { return Ok(None); }
+                        if self.gave_up.is_some() || regex::host::quit_pending() { return Ok(None); }
                     }
                     return if lo <= limit { Ok(None) } else { Err(self.floor(cur, lo - 1)) };
                 }
@@ -345,15 +348,15 @@ impl<'a> ChunkSearch<'a> {
                     *hits += 1;
                     if *hits > 2 { return Ok(self.search_backward_suffix(cur, q, cand, origin, limit)); }
                     if let Some((_, r)) = self.match_at(cur, q, cand, origin) { return Ok(Some((cand, r))); }
-                    if self.overflow || cand <= limit || regex::host::quit_pending() { return Ok(None); }
+                    if self.gave_up.is_some() || cand <= limit || regex::host::quit_pending() { return Ok(None); }
                     return Err(self.floor(cur, cand - 1));
                 }
             }
         }
         let first = (at < origin).then(|| self.text.bytes(at..at + 1).first().copied()).flatten();
-        if !q.pat.fastmap_rejects_first_byte(first) {
+        if !q.pat.rejects_first_byte(first) {
             if let Some((_, r)) = self.match_at(cur, q, at, origin) { return Ok(Some((at, r))); }
-            if self.overflow || regex::host::quit_pending() { return Ok(None); }
+            if self.gave_up.is_some() || regex::host::quit_pending() { return Ok(None); }
         }
         if at <= limit { Ok(None) } else { Err(self.floor(cur, at - 1)) }
     }
@@ -371,7 +374,7 @@ impl<'a> ChunkSearch<'a> {
             if let Some((p, r)) = regex::re_search_bounded(q.pat, bytes, at - ws, range, stop, q.syntax, pt) {
                 return Some((ws + p, rebase_regs(r, ws)));
             }
-            if self.check_overflow() || regex::host::quit_pending() { return None; }
+            if self.check_matcher() || regex::host::quit_pending() { return None; }
             if lo <= limit { return None; }
             at = self.floor(cur, lo - 1);
             span = span.saturating_mul(2);
@@ -401,10 +404,10 @@ impl ChunkSearch<'_> {
         let text = StoreBidiText { replacement, text: self.text, low, high, cursor: RefCell::new(self.text.cursor()) };
         let mut cursor = self.text.cursor();
         let mut looks = |index: usize, at: usize| {
-            self.overflow = false;
+            self.gave_up = None;
             let query = Query { pat: patterns[index], syntax, rebase };
             let (end, _) = self.match_at(&mut cursor, query, low + at, high)?;
-            (!self.overflow).then(|| end - (low + at))
+            self.gave_up.is_none().then(|| end - (low + at))
         };
         body(&text, point, &mut looks)
     }

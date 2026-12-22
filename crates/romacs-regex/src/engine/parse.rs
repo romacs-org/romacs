@@ -3,16 +3,42 @@
 //! GNU: `regex_compile` in regex-emacs.c. A postfix operator inserts its
 //! instructions before the atom it repeats.
 
-use super::class::{Class, Fold, Kind};
+use super::one_char::{Class, Fold, Kind};
 use super::program::{Draft, Inst, Mode, Program};
+use super::subject::Assertion;
 use crate::emacs_char;
+use crate::engine::charset::parse_charset;
 use crate::engine::class::{regex_char_to_unibyte, regex_unibyte_to_char};
-use crate::engine::compile::charset::parse_charset;
-use crate::engine::compile::repeat::parse_interval;
-use crate::engine::compile::{RegexCompileError, at_begline_loc_p, at_endline_loc_p, syntax_spec_code};
-use crate::engine::opcode::RegexOp;
 use crate::engine::translate::CaseTranslation;
 use crate::syntax_class::SyntaxClass;
+
+/// Error from regex compilation.
+#[derive(Debug, Clone)]
+pub struct RegexCompileError {
+    pub message: String,
+}
+
+impl std::fmt::Display for RegexCompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl RegexCompileError {
+    pub(crate) fn new(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+        }
+    }
+
+    fn too_big() -> Self {
+        Self::new("Regular expression too big")
+    }
+
+    fn invalid() -> Self {
+        Self::new("Invalid regular expression")
+    }
+}
 
 /// The alternatives of the innermost open group.
 #[derive(Default)]
@@ -50,7 +76,7 @@ struct Atom {
     before: bool,
 }
 
-pub(super) struct Parser<'a> {
+struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
     multibyte: bool,
@@ -65,11 +91,13 @@ pub(super) struct Parser<'a> {
 
 /// Loop slots are numbered from here until the group count is known.
 const LOOP_SLOTS: u32 = 1 << 24;
+const PREMATURE: &str = "Premature end of regular expression";
+
 /// GNU `MAX_REGNUM`: later groups count but capture nothing.
 const MAX_GROUP: usize = 255;
 
 pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Option<&CaseTranslation>) -> Result<Program, RegexCompileError> {
-    let draft = Draft { insts: Vec::new(), pool: Vec::new(), classes: Vec::new(), groups: 0, slots: 0, posix };
+    let draft = Draft { insts: Vec::new(), pool: Vec::new(), classes: Vec::new(), groups: 0, slots: 0, posix, nullable: false, reads_lookup: false };
     let mut parser = Parser {
         bytes, pos: 0, multibyte, translate, fold: translate.map(Fold::new), draft, open: Vec::new(), arms: Arms::at(0), last: None, loops: 0,
     };
@@ -98,10 +126,10 @@ impl Parser<'_> {
         while let Some(&c) = self.bytes.get(self.pos) {
             self.pos += 1;
             match c {
-                b'^' if self.pos == 1 || at_begline_loc_p(self.bytes, self.pos) => self.anchor(RegexOp::BegLine),
-                b'$' if self.pos == self.bytes.len() || at_endline_loc_p(self.bytes, self.pos) => self.assertion(RegexOp::EndLine),
+                b'^' if self.pos == 1 || at_begline_loc_p(self.bytes, self.pos) => self.anchor(Assertion::LineStart),
+                b'$' if self.pos == self.bytes.len() || at_endline_loc_p(self.bytes, self.pos) => self.assertion(Assertion::LineEnd),
                 b'.' => self.one(Kind::Any),
-                b'*' | b'+' | b'?' if self.last.is_some() => self.postfix(c),
+                b'*' | b'+' | b'?' if self.last.is_some() => self.postfix(c)?,
                 b'[' => self.charset()?,
                 b'\\' => self.escape()?,
                 _ => self.literal(c),
@@ -111,6 +139,7 @@ impl Parser<'_> {
             return Err(RegexCompileError::new("Unmatched ( or \\("));
         }
         self.close_arms();
+        self.draft.nullable = self.arms.any_empty;
         Ok(())
     }
 
@@ -130,17 +159,19 @@ impl Parser<'_> {
         self.draft.insts.push(inst);
     }
 
-    fn assertion(&mut self, op: RegexOp) {
-        self.atom(Inst::Assert(op), true);
+    fn assertion(&mut self, test: Assertion) {
+        self.draft.reads_lookup |= test.reads_syntax();
+        self.atom(Inst::Assert(test), true);
     }
 
     // GNU gives ^ and \` no preceding atom. A following postfix is literal.
-    fn anchor(&mut self, op: RegexOp) {
+    fn anchor(&mut self, test: Assertion) {
         self.last = None;
-        self.draft.insts.push(Inst::Assert(op));
+        self.draft.insts.push(Inst::Assert(test));
     }
 
     fn class(&mut self, kind: Kind) -> u32 {
+        self.draft.reads_lookup |= kind.reads_lookup();
         self.draft.classes.push(Class::new(kind, self.fold.as_ref()));
         u32::try_from(self.draft.classes.len() - 1).expect("one class per pattern byte at most")
     }
@@ -157,22 +188,21 @@ impl Parser<'_> {
     }
 
     fn escape(&mut self) -> Result<(), RegexCompileError> {
-        const PREMATURE: &str = "Premature end of regular expression";
         let c = self.take("Trailing backslash")?;
         match c {
             b'(' => self.open_group()?,
             b')' => self.close_group()?,
-            b'|' => self.alternate(),
-            b'`' => self.anchor(RegexOp::BegBuf),
-            b'\'' => self.assertion(RegexOp::EndBuf),
-            b'=' => self.assertion(RegexOp::AtDot),
-            b'b' => self.assertion(RegexOp::WordBound),
-            b'B' => self.assertion(RegexOp::NotWordBound),
-            b'<' => self.assertion(RegexOp::WordBeg),
-            b'>' => self.assertion(RegexOp::WordEnd),
+            b'|' => self.alternate()?,
+            b'`' => self.anchor(Assertion::TextStart),
+            b'\'' => self.assertion(Assertion::TextEnd),
+            b'=' => self.assertion(Assertion::Point),
+            b'b' => self.assertion(Assertion::WordBound),
+            b'B' => self.assertion(Assertion::NotWordBound),
+            b'<' => self.assertion(Assertion::WordStart),
+            b'>' => self.assertion(Assertion::WordEnd),
             b'_' => match self.take(PREMATURE)? {
-                b'<' => self.assertion(RegexOp::SymBeg),
-                b'>' => self.assertion(RegexOp::SymEnd),
+                b'<' => self.assertion(Assertion::SymbolStart),
+                b'>' => self.assertion(Assertion::SymbolEnd),
                 _ => return Err(RegexCompileError::invalid()),
             },
             b'w' | b'W' => self.one(Kind::Syntax { class: u8::from(SyntaxClass::Word), negate: c == b'W' }),
@@ -181,8 +211,7 @@ impl Parser<'_> {
                 self.one(Kind::Syntax { class, negate: c == b'S' });
             }
             b'c' | b'C' => {
-                let error = if c == b'c' { "\\c requires category character" } else { "\\C requires category character" };
-                let category = self.take(error)?;
+                let category = self.take(PREMATURE)?;
                 self.one(Kind::Category { category, negate: c == b'C' });
             }
             b'1'..=b'9' => {
@@ -203,7 +232,8 @@ impl Parser<'_> {
     }
 
     fn group_number(&mut self) -> Result<Option<usize>, RegexCompileError> {
-        if self.bytes.get(self.pos) != Some(&b'?') {
+        // GNU reads a last `\(?` as a group that begins with `?`.
+        if self.bytes.get(self.pos) != Some(&b'?') || self.pos + 1 == self.bytes.len() {
             // Auto-numbering continues after the highest explicit group.
             return Ok(Some(self.draft.groups + 1));
         }
@@ -223,6 +253,9 @@ impl Parser<'_> {
                 .checked_mul(10)
                 .and_then(|v| v.checked_add(i32::from(digit - b'0')))
                 .ok_or_else(RegexCompileError::too_big)?;
+        }
+        if self.pos == self.bytes.len() {
+            return Err(RegexCompileError::new(PREMATURE));
         }
         let number = usize::try_from(n).map_err(|_| RegexCompileError::too_big())?;
         if number == 0 || self.bytes.get(self.pos) != Some(&b':') || (number <= self.draft.groups && self.is_open(number)) {
@@ -300,8 +333,15 @@ impl Parser<'_> {
         self.arms.any_empty |= self.arms.empty;
     }
 
-    fn alternate(&mut self) {
+    /// GNU cannot jump over more than 2^15 bytes of its code. The same
+    /// limit here keeps what a pattern of loops within loops moves small.
+    fn check_size(&self, start: usize) -> Result<(), RegexCompileError> {
+        if self.here() - start < 1 << 15 { Ok(()) } else { Err(RegexCompileError::too_big()) }
+    }
+
+    fn alternate(&mut self) -> Result<(), RegexCompileError> {
         let start = self.arms.start;
+        self.check_size(start)?;
         let next = self.here() + 2;
         self.draft.insts.insert(start, Inst::Split { first: 1, second: distance(start, next) });
         self.arms.exits.push(self.here());
@@ -310,6 +350,7 @@ impl Parser<'_> {
         self.arms.any_empty |= self.arms.empty;
         self.arms.empty = true;
         self.last = None;
+        Ok(())
     }
 
     /// Replace a one-character atom by a loop over its class.
@@ -336,8 +377,9 @@ impl Parser<'_> {
         LOOP_SLOTS + self.loops - 1
     }
 
-    fn postfix(&mut self, first: u8) {
-        let Some(atom) = self.last.take() else { return };
+    fn postfix(&mut self, first: u8) -> Result<(), RegexCompileError> {
+        let Some(atom) = self.last.take() else { return Ok(()) };
+        self.check_size(atom.start)?;
         // GNU collapses adjacent operators, with any trailing ? marking
         // the resulting quantifier non-greedy. Intervals stay separate.
         let mut zero = first != b'+';
@@ -359,6 +401,7 @@ impl Parser<'_> {
         } else if !self.run(start, u16::from(!zero), 0, mode) {
             self.repeat(start, zero, greedy, atom.empty);
         }
+        Ok(())
     }
 
     /// `*` tests before its body, `+` after it.
@@ -394,6 +437,7 @@ impl Parser<'_> {
             self.literal(b'{');
             return Ok(());
         };
+        self.check_size(atom.start)?;
         let empty = min == 0 || atom.empty;
         self.arms.empty = atom.before && empty;
         self.last = Some(Atom { empty, ..atom });
@@ -461,4 +505,105 @@ impl Parser<'_> {
 
 fn prefer(greedy: bool, body: u32, exit: u32) -> Inst {
     if greedy { Inst::Split { first: body, second: exit } } else { Inst::Split { first: exit, second: body } }
+}
+
+/// Read one count of an interval and the character after it, as GNU's
+/// `GET_INTERVAL_COUNT` (regex-emacs.c): the pattern ending before that
+/// character is "Unmatched \\{", and a count over `RE_DUP_MAX` is invalid
+/// as soon as its digit is read.  No digits is `None`.
+fn interval_count(pattern: &[u8], p: &mut usize) -> Result<(Option<u16>, u8), RegexCompileError> {
+    let mut count: Option<u16> = None;
+    loop {
+        let &c = pattern
+            .get(*p)
+            .ok_or_else(|| RegexCompileError::new("Unmatched \\{"))?;
+        *p += 1;
+        if !c.is_ascii_digit() {
+            return Ok((count, c));
+        }
+        let next = count
+            .unwrap_or(0)
+            .checked_mul(10)
+            .and_then(|n| n.checked_add(u16::from(c - b'0')))
+            .ok_or_else(|| RegexCompileError::new("Invalid content of \\{\\}"))?;
+        count = Some(next);
+    }
+}
+
+/// Parse the interval after `\{`, leaving `p` past its `\}`.
+/// Returns (min, max) where max=None means unbounded.
+///
+/// GNU's `handle_interval` in regex-emacs.c, with its order of errors: a
+/// missing lower bound is 0 and a missing upper bound after the comma is
+/// unbounded; bounds that descend, or a character other than the closing
+/// backslash, are "Invalid content of \\{\\}"; the pattern ending after
+/// that backslash is "Trailing backslash".
+fn parse_interval(
+    pattern: &[u8],
+    p: &mut usize,
+) -> Result<(u16, Option<u16>), RegexCompileError> {
+    let (lower, after_lower) = interval_count(pattern, p)?;
+    let min = lower.unwrap_or(0);
+    let (max, close) = if after_lower == b',' {
+        interval_count(pattern, p)?
+    } else {
+        (Some(min), after_lower)
+    };
+    if max.is_some_and(|max| max < min) || close != b'\\' {
+        return Err(RegexCompileError::new("Invalid content of \\{\\}"));
+    }
+    match pattern.get(*p) {
+        None => Err(RegexCompileError::new("Trailing backslash")),
+        Some(b'}') => {
+            *p += 1;
+            Ok((min, max))
+        }
+        Some(_) => Err(RegexCompileError::new("Invalid content of \\{\\}")),
+    }
+}
+
+/// GNU `regex-emacs.c:2765` context check for `^`.
+///
+/// `p` points just after the `^` byte in `pattern`.  GNU treats `^` as a
+/// beginning-of-line assertion only at pattern start, after an alternative
+/// (`\|`), or after an opening group (`\(` / `\(?:` / `\(?N:`).  Everywhere
+/// else it is a literal character.
+fn at_begline_loc_p(pattern: &[u8], p: usize) -> bool {
+    if p < 2 {
+        return false;
+    }
+
+    let mut prev = p - 2;
+    match pattern[prev] {
+        b'(' | b'|' => {}
+        b':' => {
+            while prev > 0 && pattern[prev - 1].is_ascii_digit() {
+                prev -= 1;
+            }
+            if !(prev > 1 && pattern[prev - 1] == b'?' && pattern[prev - 2] == b'(') {
+                return false;
+            }
+            prev -= 2;
+        }
+        _ => return false,
+    }
+
+    let slash_end = prev;
+    while prev > 0 && pattern[prev - 1] == b'\\' {
+        prev -= 1;
+    }
+    ((slash_end - prev) & 1) != 0
+}
+
+/// GNU `regex-emacs.c:2801` context check for `$`.
+///
+/// `p` points just after the `$` byte in `pattern`.  `$` is an end-of-line
+/// assertion only at pattern end, before a closing group (`\)`) or before an
+/// alternative (`\|`).
+fn at_endline_loc_p(pattern: &[u8], p: usize) -> bool {
+    p + 1 < pattern.len() && pattern[p] == b'\\' && matches!(pattern[p + 1], b')' | b'|')
+}
+
+fn syntax_spec_code(c: u8) -> u8 {
+    SyntaxClass::from_syntax_spec_byte(c).map_or(0o377, u8::from)
 }

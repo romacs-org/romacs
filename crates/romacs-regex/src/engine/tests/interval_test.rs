@@ -3,8 +3,8 @@
 //! every well-formed one compiles to its bounds.  The messages were recorded
 //! from the pinned GNU with `(string-match RE "")`.
 
-use crate::engine::compile::regex_compile;
-use crate::engine::matcher::re_match;
+use crate::engine::pattern::regex_compile;
+use crate::engine::search::re_match;
 use crate::engine::syntax::DefaultSyntaxLookup;
 
 const UNMATCHED: &str = "Unmatched \\{";
@@ -12,7 +12,6 @@ const INVALID: &str = "Invalid content of \\{\\}";
 const TRAILING: &str = "Trailing backslash";
 
 fn compile_error(pattern: &str) -> String {
-    crate::test_utils::init_test_tracing();
     match regex_compile(pattern, false, false) {
         Ok(_) => panic!("{pattern:?} should not compile"),
         Err(err) => err.message,
@@ -21,7 +20,6 @@ fn compile_error(pattern: &str) -> String {
 
 /// Length of the match of PATTERN at the start of TEXT, if any.
 fn match_len(pattern: &str, text: &str) -> Option<usize> {
-    crate::test_utils::init_test_tracing();
     let compiled = regex_compile(pattern, false, false)
         .unwrap_or_else(|err| panic!("{pattern:?} should compile: {err:?}"));
     re_match(&compiled, text.as_bytes(), 0, text.len(), &DefaultSyntaxLookup, 0).map(|(end, _)| end)

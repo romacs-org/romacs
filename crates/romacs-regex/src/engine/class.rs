@@ -5,7 +5,7 @@
 //! `ISALPHA`-style macros in regex-emacs.c.
 
 use crate::emacs_char;
-use crate::engine::compile::RegexCompileError;
+use crate::engine::parse::RegexCompileError;
 use crate::engine::syntax::SyntaxLookup;
 use crate::engine::translate::CaseTranslation;
 use crate::syntax_class::SyntaxClass;
@@ -197,9 +197,7 @@ fn gnu_alphanumeric_char(code: u32) -> bool {
 /// `execute_charset` for the range-table class bits.  The syntax-table
 /// dependent classes are `word` and `space` (GNU regex-emacs.c:151
 /// `ISSPACE` / `ISWORD` route through `SYNTAX (c)`); everything else is
-/// a fixed predicate.  Shared by the matcher (per-character class test)
-/// and `compile_fastmap` (baking the ASCII members of a leading class
-/// into the fastmap).
+/// a fixed predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PosixClassCaseMode {
     Sensitive,
@@ -235,33 +233,10 @@ pub(crate) fn posix_class_bits_read_syntax(bits: u32) -> bool {
     bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD | CHARSET_CLASS_BIT_PUNCT) != 0
 }
 
-/// Whether the classes BITS of a charset may admit an ASCII character its
-/// bitmap lacks, so that a bitmap miss must still ask
-/// [`posix_class_matches`].  `[:space:]` and `[:word:]` read the syntax
-/// table at match time; under a case translation, `[:lower:]`/`[:upper:]`
-/// accept the other case and the bitmap holds only translated members.
-/// Every other class's ASCII members are exactly the bits
-/// `apply_posix_class` set, so with no translation the bitmap alone decides.
-pub(crate) fn class_bits_widen_ascii_bitmap(bits: u32, folded: bool) -> bool {
-    bits != 0 && (folded || bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD) != 0)
-}
-
-/// Whether a character in one of the classes BITS can be a newline:
-/// every class but those that hold only graphic, blank or non-ASCII
-/// characters, which never do, may.
-pub(crate) fn posix_class_bits_may_match_newline(bits: u32) -> bool {
-    const NEVER: u32 = CHARSET_CLASS_BIT_ALNUM
-        | CHARSET_CLASS_BIT_ALPHA
-        | CHARSET_CLASS_BIT_BLANK
-        | CHARSET_CLASS_BIT_DIGIT
-        | CHARSET_CLASS_BIT_GRAPH
-        | CHARSET_CLASS_BIT_LOWER
-        | CHARSET_CLASS_BIT_PRINT
-        | CHARSET_CLASS_BIT_UPPER
-        | CHARSET_CLASS_BIT_XDIGIT
-        | CHARSET_CLASS_BIT_NONASCII
-        | CHARSET_CLASS_BIT_MULTIBYTE;
-    bits & !NEVER != 0
+/// Whether only the syntax table can say which ASCII characters the
+/// classes BITS hold.
+pub(crate) fn posix_class_bits_read_ascii_syntax(bits: u32) -> bool {
+    bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD) != 0
 }
 
 /// GNU `re_wctype`: the class bit of an ISO C class NAME, for a host that
