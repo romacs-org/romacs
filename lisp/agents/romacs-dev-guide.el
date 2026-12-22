@@ -81,6 +81,7 @@
          (file (romacs-dev-guide--file symbol))
          (alias (and (symbolp (symbol-function symbol)) (symbol-function symbol)))
          (obsolete (get symbol 'byte-obsolete-info))
+         (cost (romacs-call-cost symbol))
          (hint (romacs-call-hint symbol)))
     (string-join
      (delq nil
@@ -89,6 +90,7 @@
                           (if file (format ", %s" file) ""))
                   (and alias (format "  alias of `%s'" alias))
                   (and effect (format "  %s: %s" effect (alist-get effect romacs-dev-guide--effects)))
+                  (and cost (format "  cost: %s" (plist-get cost :guidance)))
                   (and obsolete (format "  obsolete%s%s" (if (nth 2 obsolete) (format " since %s" (nth 2 obsolete)) "")
                                         (let ((new (car obsolete)))
                                           (cond ((stringp new) (concat ": " new)) (new (format ": use `%s'" new)) (t "")))))
@@ -185,6 +187,8 @@ here."
                 (format "  %s, %d: %s" (car class) (alist-get (car class) classes 0) (cdr class)))
               romacs-dev-guide--effects)
       (list (format "  no class declared: %d" unclassed)
+            "Use (romacs-call-watch SYMBOL) to recheck a live binding in this VM."
+            "For direct calls and costs in a draft, (require 'romacs-insight) then (romacs-insight-inspect TEXT NAME)."
             "Ask with words for the functions whose name or docstring has them all."))
      "\n")))
 

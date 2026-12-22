@@ -13,8 +13,8 @@
 ;; change ended at and the KEYs its files': a row whose head is still ID
 ;; counts its reviewed files from them, without asking the backend.
 ;;
-;; A file is read once, then again only when it changed on disk since;
-;; it is written whole to a file beside it, renamed over it.
+;; Views reuse a read until the file changes.  Updates read it afresh
+;; and write it whole to a file beside it, renamed over it.
 
 ;;; Code:
 
@@ -39,16 +39,35 @@ from it draw again.")
   "Marks with nothing marked and no change recorded."
   (list :reviewed (make-hash-table :test #'equal) :changes nil))
 
-(defun vc-change-marks-parse (text)
-  "The marks TEXT, a marks file's contents, holds; empty marks when it
-holds none or is not readable."
-  (let ((data (ignore-errors (car (read-from-string text))))
-        (marks (vc-change-marks-empty)))
-    (when (and (consp data) (plistp data))
-      (dolist (key (plist-get data :reviewed))
-        (when (consp key) (puthash key t (plist-get marks :reviewed))))
-      (plist-put marks :changes (seq-filter #'consp (plist-get data :changes))))
+(defun vc-change-marks--keys-p (keys)
+  (and (proper-list-p keys) (seq-every-p #'consp keys)))
+
+(defun vc-change-marks--change-p (change)
+  (and (consp change) (consp (cdr change))
+       (vc-change-marks--keys-p (cddr change))))
+
+(defun vc-change-marks--decode (text)
+  "Read one complete marks record from TEXT or signal an error."
+  (pcase-let ((`(,data . ,end) (read-from-string text))
+              (marks (vc-change-marks-empty)))
+    (unless (string-match-p "\\`\\(?:[ \t\r\n\f]\\|;[^\n]*\\)*\\'" (substring text end))
+      (error "Unexpected text after reviewed marks"))
+    (unless (and (equal (proper-list-p data) 4)
+                 (plist-member data :reviewed) (plist-member data :changes)
+                 (vc-change-marks--keys-p (plist-get data :reviewed))
+                 (proper-list-p (plist-get data :changes))
+                 (seq-every-p #'vc-change-marks--change-p (plist-get data :changes)))
+      (error "Expected a :reviewed list of keys and a :changes list of records"))
+    (dolist (key (plist-get data :reviewed))
+      (puthash key t (plist-get marks :reviewed)))
+    (plist-put marks :changes (plist-get data :changes))
     marks))
+
+(defun vc-change-marks-parse (text)
+  "Return the marks in TEXT for display, or empty marks if unreadable."
+  (condition-case nil
+      (vc-change-marks--decode text)
+    (error (vc-change-marks-empty))))
 
 (defun vc-change-marks-print (marks)
   "MARKS as a marks file's text."
@@ -62,21 +81,37 @@ holds none or is not readable."
   "When FILE was last written, or nil when there is none."
   (file-attribute-modification-time (file-attributes file)))
 
+(defun vc-change-marks--text (file)
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8-unix))
+      (insert-file-contents file))
+    (buffer-string)))
+
 (defun vc-change-marks-read (file)
   "The marks FILE holds, read anew only when it changed since it was last
 read here; empty marks when it is missing or unreadable."
-  (let ((time (vc-change-marks--time file))
-        (cached (gethash file vc-change-marks--cache)))
-    (if (and cached time (equal (car cached) time))
-        (cdr cached)
-      (let ((marks (if (and time (file-readable-p file))
-                       (vc-change-marks-parse (with-temp-buffer
-                                                (let ((coding-system-for-read 'utf-8-unix))
-                                                  (insert-file-contents file))
-                                                (buffer-string)))
-                     (vc-change-marks-empty))))
-        (puthash file (cons time marks) vc-change-marks--cache)
-        marks))))
+  (condition-case nil
+      (let ((time (vc-change-marks--time file))
+            (cached (gethash file vc-change-marks--cache)))
+        (if (and cached (equal (car cached) time))
+            (cdr cached)
+          (let ((marks (if time (vc-change-marks-parse (vc-change-marks--text file))
+                         (vc-change-marks-empty))))
+            (puthash file (cons time marks) vc-change-marks--cache)
+            marks)))
+    (file-error (vc-change-marks-empty))))
+
+(defun vc-change-marks--publish (file marks)
+  "Publish saved MARKS to views holding FILE's reviewed table."
+  (let ((shared (plist-get (cdr (gethash file vc-change-marks--cache)) :reviewed))
+        (fresh (plist-get marks :reviewed)))
+    (when (and shared (not (eq shared fresh)))
+      (clrhash shared)
+      (maphash (lambda (key value) (puthash key value shared)) fresh)
+      (plist-put marks :reviewed shared)))
+  (puthash file (cons (vc-change-marks--time file) marks) vc-change-marks--cache)
+  (run-hook-with-args 'vc-change-marks-changed-functions file)
+  marks)
 
 (defun vc-change-marks-write (file marks)
   "Write MARKS to FILE whole: to a file beside it first, then renamed over
@@ -88,14 +123,25 @@ it, so a reader never sees half of it."
         (progn (write-region (vc-change-marks-print marks) nil temp nil 'silent)
                (rename-file temp file t))
       (error (ignore-errors (delete-file temp)) (signal (car err) (cdr err)))))
-  (puthash file (cons (vc-change-marks--time file) marks) vc-change-marks--cache)
-  (run-hook-with-args 'vc-change-marks-changed-functions file)
-  marks)
+  (vc-change-marks--publish file marks))
+
+(defun vc-change-marks--for-update (file)
+  "Read FILE independently of any view.  Only a missing file starts empty."
+  (condition-case err
+      (vc-change-marks--decode (vc-change-marks--text file))
+    (file-missing
+     (if (or (file-exists-p file) (file-symlink-p file))
+         (signal (car err) (cdr err))
+       (vc-change-marks-empty)))
+    (file-error (signal (car err) (cdr err)))
+    (error (user-error "Cannot update reviewed marks in %s: %s"
+                       file (error-message-string err)))))
 
 (defun vc-change-marks-update (file function)
   "Call FUNCTION with FILE's marks as they are on disk now, to change them,
-then write them; return them."
-  (let ((marks (vc-change-marks-read file)))
+then write and return them.  Signal before calling FUNCTION if an
+existing file cannot be read in full."
+  (let ((marks (vc-change-marks--for-update file)))
     (funcall function marks)
     (vc-change-marks-write file marks)))
 

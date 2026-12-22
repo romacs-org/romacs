@@ -297,15 +297,51 @@ Dynamic binding disables the lexical walk but leaves the file checks intact."
     (put 'romacs-lint-tests--slow 'romacs-lint-hint nil)
     (fmakunbound 'romacs-lint-tests--slow)))
 
+(ert-deftest romacs-lint-tests-stale-purity ()
+  "A retained pure property must not override a changed function cell."
+  (let ((fn (make-symbol "old-pure"))
+        (index (make-hash-table :test #'eq)))
+    (put fn 'pure t)
+    (dolist (replacement (list (symbol-function 'insert) (lambda () (insert "changed"))))
+      (fset fn replacement)
+      (should-not (romacs-lint--stateless-p fn index)))
+    (fset fn 'atom)
+    (should (romacs-lint--stateless-p fn index))))
+
 (ert-deftest romacs-lint-tests-stateless ()
   "Work that reaches only pure primitives is stateless; a read of the
 machine's state under it is not."
   (skip-unless (fboundp 'romacs--subr-effect))
   (should (eq (romacs--subr-effect (symbol-function 'subr-arity)) 'pure))
   (should (eq (romacs--subr-effect (symbol-function 'romacs--rust-definition)) 'reads))
-  (should (romacs-lint--stateless-p 'outer '((outer inner subr-arity) (inner subr-name outer))))
-  (should-not (romacs-lint--stateless-p 'outer '((outer inner) (inner romacs--rust-definition))))
-  (should-not (romacs-lint--stateless-p 'outer '((outer inner subr-arity) (inner romacs-lint--state)))))
+  (should (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner subr-arity) (inner subr-name outer)))))
+  (should-not (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner) (inner romacs--rust-definition)))))
+  (should-not (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner subr-arity) (inner romacs-lint--state))))))
+
+(ert-deftest romacs-lint-tests-stateless-shared ()
+  "A shared callee needs one check per query, even under recursion."
+  (let ((calls '((root a b) (a c d) (b c d) (c a elt) (d elt)))
+        (count 0))
+    (cl-letf (((symbol-function 'romacs-lint--effect)
+               (lambda (name)
+                 (should (eq name 'elt))
+                 (setq count (1+ count))
+                 'pure)))
+      (should (romacs-lint--stateless-p 'root (romacs-lint--call-index calls)))
+      (should (= count 1)))
+    (should-not (romacs-lint--stateless-p 'root (romacs-lint--call-index (cons '(d romacs-lint--state) calls))))))
+
+(ert-deftest romacs-lint-tests-worker-index ()
+  "Independent candidate loops share the file's index."
+  (let ((build (symbol-function 'romacs-lint--call-index))
+        (count 0))
+    (cl-letf (((symbol-function 'romacs-lint--call-index)
+               (lambda (calls) (setq count (1+ count)) (funcall build calls))))
+      (should (= 2 (length (romacs-lint-tests--lint
+                            romacs-lint-tests--cookie
+                            "(defun walk-a (xs) (while xs (elt xs 0) (setq xs (cdr xs))))"
+                            "(defun walk-b (xs) (while xs (elt xs 0) (setq xs (cdr xs))))"))))
+      (should (= count 1)))))
 
 (ert-deftest romacs-lint-tests-worker-hints ()
   "A worker hint depends on the bodies of later definitions in the file."
@@ -727,6 +763,14 @@ directory makes no file of it own."
                          '("3 warning: in romacs-panel-show: reaches `romacs-agent--secret', internal to lisp/agents/chat/romacs-agent-core.el of subsystem agents"
                            "3 warning: in romacs-panel-show: reaches `lean--internal', internal to lisp/languages/lean/lean-mode.el of subsystem languages"))))
       (delete-directory root t))))
+
+(ert-deftest romacs-lint-documentation-form ()
+  "The computed docstring of a lambda is no call, and its value is read."
+  (cl-flet ((names (form) (let (names)
+                            (romacs-lint--walk form nil nil (make-hash-table :test #'eq)
+                                               (lambda (event) (when (eq (car event) 'call) (push (cadr event) names))))
+                            names)))
+    (should (equal '(demo-doc) (names '(function (lambda () (:documentation (demo-doc)) nil)))))))
 
 (provide 'romacs-lint-tests)
 ;;; romacs-lint-tests.el ends here

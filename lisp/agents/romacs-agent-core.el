@@ -207,12 +207,18 @@ to cap a session's unit explicitly."
 (defvar romacs-agent-event-functions nil
   "Functions called with a session and each event it raises.")
 
+(cl-defstruct (romacs-agent--hold (:type list) (:copier nil)
+                                  (:constructor romacs-agent--hold-make ()))
+  "Observers held while drafts are admitted (`romacs-agent--held').
+SESSIONS whose `changed' waits, OBSERVERS' calls that would have run and
+\(CALLBACK . ANSWER) ANSWERS for each submit answered, each the newest
+first; and the one TIMER set to let it go, `romacs-agent--release'.
+A plain list, so a hold made before this struct is one still."
+  sessions observers answers timer)
+
 (defvar romacs-agent--held nil
-  "While drafts are admitted, and until their answers have gone out,
-\(SESSIONS OBSERVERS ANSWERS RELEASE): the sessions whose `changed'
-waits, the calls of observers that would have run, and (CALLBACK .
-ANSWER) for each submit answered, each the newest first; and the one
-timer set to let it go, `romacs-agent--release', from when the outermost
+  "While drafts are admitted, and until their answers have gone out, the
+hold (`romacs-agent--hold'), its timer set from when the outermost
 admission's answer is kept until that release ends.  No observer runs
 inside an admission: the first admission makes it.")
 
@@ -228,7 +234,7 @@ timer has fired, and it is not set again meanwhile.")
   "Call FUNCTION, an observer's call: now, or, while drafts are admitted
 and answered, once their answers have gone out (`romacs-agent--held')."
   (if romacs-agent--held
-      (push function (nth 1 romacs-agent--held))
+      (push function (romacs-agent--hold-observers romacs-agent--held))
     (funcall function)))
 
 (defun romacs-agent--run-hook (hook &rest args)
@@ -239,7 +245,8 @@ are run below the module, are run directly; the test
 `romacs-agent-submit-admission-every-hook-goes-through-the-runner' names
 them."
   (if romacs-agent--held
-      (push (lambda () (apply #'run-hook-with-args hook args)) (nth 1 romacs-agent--held))
+      (push (lambda () (apply #'run-hook-with-args hook args))
+            (romacs-agent--hold-observers romacs-agent--held))
     (apply #'run-hook-with-args hook args)))
 
 (defun romacs-agent--call-guarded (what function &rest args)

@@ -42,13 +42,24 @@
        ((or "user_message" "task_complete" "token_count") t)
        ("item_completed" (equal (romacs-agent-codex-history--field object "payload" "item" "type") "UserMessage"))))))
 
-(defun romacs-agent-codex-history--rollouts (dir id)
-  "Return all rollout files for thread ID under DIR."
-  (file-expand-wildcards (expand-file-name (format "sessions/*/*/*/rollout-*-%s.jsonl" id) dir)))
+(defun romacs-agent-codex-history--rollouts (dir id &optional day)
+  "Return all rollout files for thread ID under DIR, or those of DAY,
+its folder under `sessions'."
+  (file-expand-wildcards (expand-file-name (format "sessions/%s/rollout-*-%s.jsonl" (or day "*/*/*") id) dir)))
+
+(defun romacs-agent-codex-history--day (id)
+  "The folder of the day thread ID, a version 7 UUID, was made; else nil."
+  (when (string-match "\\`\\([[:xdigit:]]\\{8\\}\\)-\\([[:xdigit:]]\\{4\\}\\)-7" id)
+    (let ((ms (string-to-number (concat (match-string 1 id) (match-string 2 id)) 16)))
+      (format-time-string "%Y/%m/%d" (/ ms 1000.0)))))
 
 (defun romacs-agent-codex-history--find (dir id)
-  "Codex's rollout of thread ID under DIR, whatever day it began, or nil."
-  (car (romacs-agent-codex-history--rollouts dir id)))
+  "Codex's rollout of thread ID under DIR, whatever day it began, or nil.
+Its id tells its day: the others' folders are read only when it is not
+there."
+  (let ((day (romacs-agent-codex-history--day id)))
+    (car (or (and day (romacs-agent-codex-history--rollouts dir id day))
+             (romacs-agent-codex-history--rollouts dir id)))))
 
 (defun romacs-agent-codex-history--prompt (payload)
   "The user's typed text in a Codex event PAYLOAD, or nil."

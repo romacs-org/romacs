@@ -685,12 +685,11 @@ describes a revision number, so warp to that revision."
   "Test successive cons cells of A-LIST against THRESHOLD.
 Return the first cons cell with a car that is not less than THRESHOLD,
 nil if no such cell exists."
- (let ((i 1)
-       (tmp-cons (car a-list)))
-   (while (and tmp-cons (< (car tmp-cons) threshold))
-     (setq tmp-cons (car (nthcdr i a-list)))
-     (setq i (+ i 1)))
-   tmp-cons))				; Return the appropriate value
+  (let ((cell (car a-list)))
+    (while (and cell (< (car cell) threshold))
+      (setq a-list (cdr a-list)
+            cell (car a-list)))
+    cell))
 
 (defun vc-annotate-convert-time (&optional time)
   "Convert optional value TIME to a floating-point number of days.
