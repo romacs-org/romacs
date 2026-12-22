@@ -14,6 +14,7 @@
 (require 'dired)
 
 (defvar desktop-buffer-mode-handlers)
+(defvar romacs-progress-state)
 
 (defmacro warm-restart-destination-tests--with (&rest body)
   "Run BODY with directories of its own, then kill what buffers it made."
