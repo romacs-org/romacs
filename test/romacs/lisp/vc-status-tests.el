@@ -1114,6 +1114,29 @@ that holds the git whose command line has the word `hold' names, until
     (should-not (vc-status-worktrees-busy-p))
     (should-not (plist-get (vc-status-worktrees-summary) :error))))
 
+(ert-deftest vc-status-refresh-from-a-worktree-change-replaces-it ()
+  "When showing a listing refreshes, only the newer listing's rows are asked."
+  (vc-status-tests--with-worktrees
+    (cl-flet ((work (path) (list :worktrees (list (list :path path :branch "b" :head "abc" :ahead 1 :behind 0)))))
+      (dolist (first (list (lambda (callback) (funcall callback (work "/w/old")) nil)
+                           (lambda (_callback) (error "No process"))
+                           (lambda (callback) (funcall callback (work "/w/old")) (error "No process"))))
+        (let ((vc-review-trunk "main") (listings 0) (asked nil) (nested nil))
+          (cl-letf (((symbol-function 'vc-git-review-work)
+                     (lambda (_root _trunk callback)
+                       (if (= (cl-incf listings) 1) (funcall first callback)
+                         (funcall callback (work "/w/new")) nil)))
+                    ((symbol-function 'vc-git-review-dirty)
+                     (lambda (_root path callback) (push (cons path callback) asked) nil)))
+            (vc-status-worktrees-refresh
+             (lambda () (unless nested (setq nested t) (vc-status-worktrees-refresh #'ignore))))
+            (should (= listings 2))
+            (should (equal (mapcar #'car asked) '("/w/new")))
+            (should-not (plist-get (vc-status-worktrees-summary) :error))
+            (funcall (cdar asked) 'modified)
+            (vc-status-tests--settle)
+            (should (equal (hash-table-keys vc-status-worktrees--probes) '("/w/new")))))))))
+
 (ert-deftest vc-status-trunk-set-in-the-buffer-wins ()
   "A trunk local to the status buffer wins over a directory's and the option."
   (vc-status-tests--with-repo
@@ -1131,6 +1154,21 @@ that holds the git whose command line has the word `hold' names, until
         (should (equal (trunk) "dir"))
         (delete-file (expand-file-name ".dir-locals.el" root))
         (should (equal (trunk) "option"))))))
+
+(ert-deftest vc-status-failed-listing-keeps-the-trunk-of-its-rows ()
+  "The rows a failed listing leaves still go with the trunk they were counted against."
+  (vc-status-tests--with-worktrees
+    (should (equal vc-status-worktrees--trunk "main"))
+    (setq-local vc-review-trunk "missing")
+    (vc-status-refresh)
+    (vc-status-tests--settle)
+    (should (plist-get (vc-status-worktrees-summary) :error))
+    (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))
+    (should (equal vc-status-worktrees--trunk "main"))
+    (vc-status-tests--git root "branch" "missing")
+    (vc-status-refresh)
+    (vc-status-tests--settle)
+    (should (equal vc-status-worktrees--trunk "missing"))))
 
 (ert-deftest vc-status-commit-refreshes-worktrees ()
   "A commit on the trunk moves the worktrees' behind counts."

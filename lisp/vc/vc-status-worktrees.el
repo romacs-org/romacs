@@ -41,7 +41,7 @@ Worktrees owned by a live agent are always shown."
 (defvar-local vc-status-worktrees--queue nil "The queue asking the worktrees their state (vc-review-probe.el).")
 (defvar-local vc-status-worktrees--error nil "Why the last listing failed, or nil.")
 (defvar-local vc-status-worktrees--raw nil "The last listing `review-work' gave: a plist.")
-(defvar-local vc-status-worktrees--trunk nil "Resolved trunk branch name.")
+(defvar-local vc-status-worktrees--trunk nil "The trunk the last good listing is against.")
 (defvar-local vc-status-worktrees--main-root nil "Main worktree root directory.")
 (defvar-local vc-status-worktrees--probes nil
   "Hash table of worktree paths to what each last said: a plist of its
@@ -218,37 +218,44 @@ Their last answers stand until then; those of any other worktree go."
         (puthash path entry vc-status-worktrees--probes)))
     (vc-review-probe-add vc-status-worktrees--queue (mapcan #'vc-status-worktrees--probes-of rows))))
 
-(defun vc-status-worktrees--landed (work)
-  "Apply WORK from `review-work'.  A listing that failed leaves the last
-good one, and says why."
-  (setq vc-status-worktrees--loading nil
-        vc-status-worktrees--error (plist-get work :error))
-  (unless vc-status-worktrees--error (setq vc-status-worktrees--raw work))
-  (vc-status-worktrees--recompute)
-  (vc-status-worktrees--notify)
-  (vc-status-worktrees--probe-shown))
+(defun vc-status-worktrees--landed (work &optional trunk)
+  "Apply WORK, `review-work' against TRUNK.  A listing that failed leaves
+the last good one and its trunk, and says why."
+  (let ((gen vc-status-worktrees--gen))
+    (setq vc-status-worktrees--loading nil
+          vc-status-worktrees--error (plist-get work :error))
+    (unless vc-status-worktrees--error
+      (setq vc-status-worktrees--raw work vc-status-worktrees--trunk trunk))
+    (vc-status-worktrees--recompute)
+    (vc-status-worktrees--notify)
+    ;; Either may have refreshed: the probes are the newer listing's then.
+    (when (eql gen vc-status-worktrees--gen) (vc-status-worktrees--probe-shown))))
+
+(defun vc-status-worktrees--while-current (function)
+  "A callback applying FUNCTION in this buffer, unless a newer refresh came."
+  (let ((buffer (current-buffer)) (gen vc-status-worktrees--gen))
+    (lambda (value)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when (eql gen vc-status-worktrees--gen) (funcall function value)))))))
 
 (defun vc-status-worktrees--query (fn args land)
   "Ask backend function FN with ARGS; LAND gets its answer in this buffer,
 unless a newer refresh came.  A query that cannot start is a failed listing."
-  (let* ((buffer (current-buffer))
-         (gen vc-status-worktrees--gen)
-         (answer (lambda (value)
-                   (when (buffer-live-p buffer)
-                     (with-current-buffer buffer
-                       (when (eql gen vc-status-worktrees--gen) (funcall land value)))))))
+  (let ((answer (vc-status-worktrees--while-current land))
+        (failed (vc-status-worktrees--while-current #'vc-status-worktrees--landed)))
     (condition-case failure
         (push (apply #'vc-call-backend (vc-change-backend-name vc-change--change) fn (append args (list answer)))
               vc-status-worktrees--jobs)
-      (error (vc-status-worktrees--landed (list :error (error-message-string failure))))
+      (error (funcall failed (list :error (error-message-string failure))))
       (quit (setq vc-status-worktrees--loading nil)
             (signal 'quit nil)))))
 
 (defun vc-status-worktrees--list (main trunk)
   "List MAIN's worktrees against TRUNK; without one, clear what was listed."
   (if trunk
-      (progn (setq vc-status-worktrees--trunk trunk)
-             (vc-status-worktrees--query 'review-work (list main trunk) #'vc-status-worktrees--landed))
+      (vc-status-worktrees--query 'review-work (list main trunk)
+                                  (lambda (work) (vc-status-worktrees--landed work trunk)))
     (setq vc-status-worktrees--loading nil
           vc-status-worktrees--error nil
           vc-status-worktrees--raw nil
