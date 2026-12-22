@@ -159,9 +159,11 @@ as the layout that draws it lays it out: overlays, images and all."
          ;; It only marks where rows end, and plain text is read in place.
          (buffer-display-table (unless (eq buffer-display-table (romacs-layer-display-table)) buffer-display-table))
          (rows (lambda (end)
-                 (ceiling (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)
-                                                       (point-min) end))
-                          (float line))))
+                 ;; The layout reads on to the end of a line it can see.
+                 (save-restriction
+                   (narrow-to-region (point-min) end)
+                   (ceiling (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))
+                            (float line)))))
          ;; What fills the rows asked for, unless overlays shorten it.
          (enough (+ (point-min) (* 2 limit (1+ columns)))))
     (cond ((and (< enough (point-max)) (>= (funcall rows enough) limit)) limit)

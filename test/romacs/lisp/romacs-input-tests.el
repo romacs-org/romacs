@@ -81,18 +81,21 @@
     (should (eq buffer-display-table (romacs-layer-display-table)))))
 
 (ert-deftest romacs-input-long-draft-is-measured-by-what-shows ()
-  "Counting the rows of a longer draft costs no more."
+  "Counting the rows of a longer draft costs no more, in many lines or in one."
   (skip-unless (romacs-instructions))
-  (let ((cost (lambda (lines)
-                (with-temp-buffer
-                  (romacs-layer-wrap-words)
-                  (overlay-put (make-overlay 1 1) 'before-string "one.png\n")
-                  (dotimes (_ lines) (insert "some words go here\n"))
-                  (romacs-input--text-rows (current-buffer) 60 11)
-                  (let ((from (romacs-instructions)))
+  (dolist (text '("some words go here\n" "some words — go here " "λίγες λέξεις εδώ "))
+    (let ((cost (lambda (count)
+                  (with-temp-buffer
+                    (romacs-layer-wrap-words)
+                    (overlay-put (make-overlay 1 1) 'before-string "one.png\n")
+                    (dotimes (_ count) (insert text))
                     (romacs-input--text-rows (current-buffer) 60 11)
-                    (- (romacs-instructions) from))))))
-    (should (< (funcall cost 40000) (* 3 (funcall cost 400))))))
+                    ;; A key's edit comes before each count.
+                    (insert "é")
+                    (let ((from (romacs-instructions)))
+                      (should (= (romacs-input--text-rows (current-buffer) 60 11) 11))
+                      (- (romacs-instructions) from))))))
+      (should (< (funcall cost 40000) (* 3 (funcall cost 400)))))))
 
 (ert-deftest romacs-input-geometry-honours-overlay-display-and-strings ()
   "A `display' overlay and the lines a chip tray shows before the text count."
