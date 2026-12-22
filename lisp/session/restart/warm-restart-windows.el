@@ -172,7 +172,7 @@ startup, and the layout's sizes were the old frame's.  SAVED is as in
 
 (defun warm-restart--forget-layouts ()
   "The windows are the user's: no layout is put again."
-  (setq warm-restart--layouts nil)
+  (setq warm-restart--layouts nil warm-restart--history-names nil)
   (remove-hook 'window-size-change-functions #'warm-restart--resized)
   (remove-hook 'pre-command-hook #'warm-restart--forget-layouts))
 

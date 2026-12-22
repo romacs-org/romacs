@@ -344,8 +344,9 @@ the report."
     (if (plist-get state :laid-out)
         ;; Laid out before every buffer was back: their windows' histories
         ;; now, and at any layout put again.
-        (progn (setq warm-restart--history-names (warm-restart--names records buffers))
-               (warm-restart--restore-histories warm-restart--history-names))
+        (let ((names (warm-restart--names records buffers)))
+          (warm-restart--restore-histories names)
+          (setq warm-restart--history-names (and warm-restart--layouts names)))
       (setq warm-restart--history-names nil)
       (setq problems (warm-restart--show-windows form records buffers)))
     (setq warm-restart--histories nil)

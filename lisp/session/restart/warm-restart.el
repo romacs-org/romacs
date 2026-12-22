@@ -600,6 +600,8 @@ A pending one's :check is the state of its build's check
          (romacs-restart-command (cons (plist-get side :exe) (plist-get side :flags)))
          (warm-restart--running request)
          (warm-restart-fresh (plist-get request :fresh))
+         ;; Blockers ask the build that starts what it can take over
+         ;; (`romacs-term--restart-blocker').
          (inhibit-interaction t))
     (setq warm-restart-last-result (list :status 'restarting :target (plist-get request :target)))
     (when (plist-get request :before) (funcall (plist-get request :before)))

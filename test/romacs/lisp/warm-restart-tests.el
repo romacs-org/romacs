@@ -432,8 +432,20 @@ file outside it, a symbolic link to TARGET."
             (should (eq (car leaf) 'leaf))
             (warm-restart--put-noted (selected-frame) state saved)
             (should (eq (car (car (window-prev-buffers (frame-first-window)))) back))
-            (should-not warm-restart--histories)))
+            (should-not warm-restart--histories)
+            ;; Nothing asks for them once the windows are the user's.
+            (let ((warm-restart--layouts nil)) (warm-restart--forget-layouts))
+            (should-not warm-restart--history-names)))
       (kill-buffer back))))
+
+(ert-deftest warm-restart-the-names-go-when-a-command-came-before-the-end ()
+  ;; It forgot the layouts, so none is put again after the last buffer.
+  (let ((warm-restart--history-names nil) (warm-restart--histories nil) (warm-restart-activate-functions nil)
+        (state (list :form nil :records nil :buffers (make-hash-table :test #'equal) :laid-out t)))
+    (let ((warm-restart--layouts nil)) (warm-restart--finish state))
+    (should-not warm-restart--history-names)
+    (let ((warm-restart--layouts (list (list (selected-frame))))) (warm-restart--finish state))
+    (should warm-restart--history-names)))
 
 (ert-deftest warm-restart-a-target-through-a-link-restarts-into-its-build ()
   ;; A restart into an installer's `current' link runs the build the link
@@ -454,6 +466,13 @@ file outside it, a symbolic link to TARGET."
             (should (equal binary (expand-file-name "romacs-vm-gui" build)))
             (should (equal root (concat "ROMACS_RUNTIME_ROOT=" build)))))
       (delete-directory dir t))))
+
+(ert-deftest warm-restart-a-requests-blockers-ask-the-build-that-starts ()
+  (let* ((side '(:exe "/new/romacs" :flags ("--loadup"))) (asked nil) (warm-restart-last-result nil)
+         (request (list :check (warm-restart-check--make :identity (list side)) :force t)))
+    (cl-letf (((symbol-function 'romacs-restart) (lambda (&rest _) (setq asked (romacs-restart--command)))))
+      (warm-restart--request-handover request))
+    (should (equal (car asked) '("/new/romacs" "--loadup")))))
 
 (ert-deftest warm-restart-a-request-waits-for-what-its-obstacle-functions-name ()
   ;; Work a restart must not cut short (agent records still being
