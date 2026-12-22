@@ -448,7 +448,7 @@ impl World {
     /// arena and which maps no image yet may map one: under libtest's
     /// threads, which run many tests in one process, the mapping would be
     /// raced, and a process maps one image. A missing or stale world is built
-    /// first by a builder, this executable run with BUILDER_ARGS, which must
+    /// first by a builder, this executable run with `BUILDER_ARGS`, which must
     /// ask for the same world; BUILD gives it the VM and the carry, in build
     /// mode. The builder first deletes the worlds of this executable before
     /// it was rebuilt, and exits once it has built, or failed to; the test
