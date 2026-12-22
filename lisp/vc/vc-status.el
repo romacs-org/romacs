@@ -321,16 +321,14 @@ its rows have come, else what shows."
   (setq vc-status--error error)
   (vc-status--render)
   (vc-status--restore state)
-  (if data (vc-status--settle-restored) (romacs-desktop-view-fail)))
+  (when data (vc-status--settle-restored)))
 
 (defun vc-status-refresh ()
   "Read the status again; the buffer keeps showing the last one until the
 new one comes, folds and point kept."
   (interactive nil vc-status-mode)
-  (unless (if (and (called-interactively-p 'any) (vc-change-release-write))
-              (romacs-desktop-view-supersede) ; What came during the write was let pass.
-            (romacs-desktop-view-refill))
-    (vc-status--read (vc-status--kept))))
+  (when (called-interactively-p 'any) (vc-change-release-write))
+  (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
 
 (defun vc-status--read (state)
   "Read the status for `vc-status-refresh', STATE kept."
@@ -386,7 +384,6 @@ A write under way is never stopped; the read after one is, ending it."
   (vc-change-end-write)
   (vc-status--settled)
   (if vc-status--data (romacs-desktop-view-settle)
-    (romacs-desktop-view-fail)
     (setq vc-status--error "Stopped reading the status"))
   (vc-status--show-header)
   (message "Stopped reading the status"))

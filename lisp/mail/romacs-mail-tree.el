@@ -49,15 +49,10 @@
   "Commands the tree header line names as space permits, in order.")
 
 (defvar-local romacs-mail-tree--thread-id nil "Thread id this tree shows.")
-(defvar-local romacs-mail-tree--filter-generation 0 "Generation guarding `filter' replies.")
 (defvar-local romacs-mail-tree--query nil "The search this tree was opened from, or nil.")
 (defvar-local romacs-mail-tree--snippets nil "Snippets by message id, sent after rows and kept across refetches.")
 (defvar-local romacs-mail-tree--truncated nil "Non-nil when the thread was truncated to its first rows.")
 (defvar-local romacs-mail-tree--viewer nil "The buffer showing an opened message of this thread.")
-(defvar-local romacs-mail-tree--generation 0 "Monotonic generation guarding async `tree' replies.")
-;; A reply to the buffer's last mode is no newer.
-(put 'romacs-mail-tree--generation 'permanent-local t)
-(put 'romacs-mail-tree--filter-generation 'permanent-local t)
 (defvar-local romacs-mail-tree--own-changes 0 "`changed' events pending from tags this tree applied.")
 
 (defvar romacs-mail-tree--filter-history nil "Tree filters read.")
@@ -146,28 +141,49 @@
 ;;; Loading
 
 (defun romacs-mail-tree--thread ()
-  "The thread this tree shows, or a `user-error' while its rows are to come."
+  "The thread this tree shows, or a `user-error' while its rows are to come
+or its number is another connection's."
+  (when romacs-mail-tree--thread-id (romacs-mail-view-connection))
   (or romacs-mail-tree--thread-id (user-error "This thread has not been read yet")))
 
 (defun romacs-mail-tree--fetch (&optional first)
   "Fetch this tree's rows; FIRST places point on the first unread row."
-  (let ((buf (current-buffer))
-        (gen (cl-incf romacs-mail-tree--generation))
-        (thread (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)))
+  (let ((thread (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)))
         (req-query romacs-mail-tree--query))
-    (romacs-mail-request
+    ;; Only mail known by its Message-ID is asked for by a number of before.
+    (unless (romacs-desktop-view-current) (romacs-mail-view-connection))
+    (romacs-mail-view-request
      "tree" (if req-query
                 (romacs-agent-rpc-object "thread" thread
                                          "query" req-query
                                          "utc_offset" (or (car (current-time-zone)) 0))
               (romacs-agent-rpc-object "thread" thread))
-     (lambda (result err)
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (when (= romacs-mail-tree--generation gen)
-             (cond ((romacs-desktop-view-recipe) (romacs-mail-tree--restored thread result err))
-                   (err (romacs-mail--notify (format "Tree failed: %s" (or (gethash "message" err) "error")) 'error))
-                   (t (romacs-mail-tree--take-reply result first req-query))))))))))
+     (lambda (result err) (romacs-mail-tree--take thread result err first req-query)))))
+
+(defun romacs-mail-tree--take (thread result err first query)
+  "Show RESULT, the reply for THREAD, or say ERR; FIRST and QUERY are as in
+`romacs-mail-tree--take-reply'.  A tree that has or had rows shows no
+other mail: the number can be another thread's by now."
+  (let ((of (romacs-desktop-view-current)) (shown romacs-mail-tree--rows)
+        (rows (and (null err) (gethash "rows" result))))
+    (cond
+     ((and err (or shown (null of)))
+      (romacs-mail--notify (format "Tree failed: %s" (or (gethash "message" err) "error")) 'error))
+     ((romacs-mail-desktop-gone-p of shown rows err)
+      (setq romacs-mail-tree--rows nil romacs-mail-tree--by-id nil romacs-mail-tree--source nil
+            romacs-mail-tree--thread-id nil))
+     (t
+      (romacs-mail-view-take-numbers)
+      (setq romacs-mail-tree--thread-id thread)
+      (let ((anew (romacs-mail-desktop-renumbered-p shown rows)))
+        (when anew
+          (setq romacs-mail-tree--source nil romacs-mail-tree--collapsed nil romacs-mail-tree--snippets nil
+                romacs-mail-tree--filter nil romacs-mail-tree--found nil))
+        (if (not (or anew (romacs-desktop-view-recipe))) (romacs-mail-tree--take-reply result first query)
+          (setq romacs-mail-tree--only (plist-get (cdr of) :only))
+          (romacs-mail-tree--take-reply result t query)
+          (romacs-mail-tree--return rows (cdr of))
+          (romacs-desktop-view-settle)))))))
 
 (defun romacs-mail-tree--take-reply (result first query)
   "Show the `tree' RESULT for QUERY; FIRST places point on the first unread row."
@@ -225,17 +241,17 @@
     (dolist (buf (buffer-list))
       (with-current-buffer buf
         (when (and (derived-mode-p 'romacs-mail-tree-mode)
-                   romacs-mail-tree--thread-id
+                   romacs-mail-tree--thread-id (romacs-mail-view-numbered-p)
                    (or (null ids) (memq romacs-mail-tree--thread-id ids)))
           (if (and ids (> romacs-mail-tree--own-changes 0))
               (cl-decf romacs-mail-tree--own-changes)
             (romacs-mail-tree--fetch)))))))
 
 (defun romacs-mail-tree--on-reconnect ()
-  "Refetch every open tree after the daemon reconnects."
+  "Read every open tree that has rows again after the daemon reconnects."
   (dolist (buf (buffer-list))
     (with-current-buffer buf
-      (when (and (derived-mode-p 'romacs-mail-tree-mode) romacs-mail-tree--thread-id)
+      (when (and (derived-mode-p 'romacs-mail-tree-mode) (not (romacs-desktop-view-refill)) romacs-mail-tree--rows)
         (setq romacs-mail-tree--own-changes 0)
         (romacs-mail-tree--fetch)))))
 
@@ -258,7 +274,7 @@ thread, its rows each in its place."
       (dolist (buf (buffer-list))
         (with-current-buffer buf
           (when (and (derived-mode-p 'romacs-mail-tree-mode)
-                     (eql romacs-mail-tree--thread-id thread))
+                     (eql romacs-mail-tree--thread-id thread) (romacs-mail-view-numbered-p))
             (unless romacs-mail-tree--snippets
               (setq romacs-mail-tree--snippets (make-hash-table :test #'eql)))
             (maphash (lambda (id text)
@@ -331,7 +347,7 @@ id, or nil when there is no such message."
           (dolist (win (get-buffer-window-list tree nil t))
             (set-window-point win (point)))
           (romacs-mail-find-mark-row)
-          (romacs-mail-show-message-in buf romacs-mail-tree--thread-id next-id tree
+          (romacs-mail-show-message-in buf (romacs-mail-tree--thread) next-id tree
                                        (romacs-mail-tree--marked-terms)
                                        (romacs-mail-tree--viewer-ops tree))
           next-id)))))
@@ -341,7 +357,7 @@ id, or nil when there is no such message."
   (let ((viewer romacs-mail-tree--viewer))
     (and (buffer-live-p viewer)
          (with-current-buffer viewer
-           (and (eql romacs-mail-show--message-id id) (car romacs-mail-show--messages))))))
+           (and (romacs-mail-view-numbered-p) (eql romacs-mail-show--message-id id) (car romacs-mail-show--messages))))))
 
 (defun romacs-mail-tree--with-message (fn &optional id)
   "Call FN with the full message (as `show' gives it) of message ID, else
@@ -351,6 +367,7 @@ of the row at point."
     (require 'romacs-mail-send)
     (if shown
         (funcall fn shown)
+      (romacs-mail-view-connection)
       (romacs-mail-request
        "show" (romacs-agent-rpc-object "message" id)
        (lambda (result err)
@@ -370,17 +387,18 @@ Falls back to TREE's row at point when ID is nil."
   (let* ((row (if id
                   (or (gethash id romacs-mail-tree--by-id) (user-error "No such message here"))
                 (romacs-mail-tree--row-at-point)))
-         (thread (format "thread:%d" (romacs-mail-tree--thread)))
+         (thread (and (romacs-mail-view-numbered-p) (format "thread:%d" (romacs-mail-tree--thread))))
          (shown (romacs-mail-tree--viewer-message (gethash "id" row))))
     (list :query (format "id:%S" (gethash "message_id" row))
           :tags (romacs-mail-message-tags row)
-          :all (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                   ;; A filter's matches; its dim context rows are not.
-                   (romacs-mail-query-within
-                    thread (cl-loop for shown across romacs-mail-tree--visible
-                                    when (romacs-mail-tree--matching-p shown)
-                                    collect (format "id:%S" (gethash "message_id" shown))))
-                 thread)
+          :all (cond ((null thread) (lambda (_apply) (romacs-mail-tree--thread)))
+                     ((or romacs-mail-tree--filter romacs-mail-tree--only)
+                      ;; A filter's matches; its dim context rows are not.
+                      (romacs-mail-query-within
+                       thread (cl-loop for shown across romacs-mail-tree--visible
+                                       when (romacs-mail-tree--matching-p shown)
+                                       collect (format "id:%S" (gethash "message_id" shown)))))
+                     (thread))
           :with-message (let ((tree (current-buffer)) (id (gethash "id" row)))
                           (lambda (fn) (with-current-buffer tree (romacs-mail-tree--with-message fn id))))
           :stash (list :id (gethash "message_id" row) :from (gethash "from" row)
@@ -471,29 +489,24 @@ Its words go to the daemon, the tree following its answer."
       (let ((words (romacs-mail-tree--text-terms text)))
         (if (and words (romacs-mail-find-capable-p "filter"))
             (romacs-mail-tree--ask-filter words)
-          (cl-incf romacs-mail-tree--filter-generation)
+          (romacs-mail-view-forget "filter")
           (romacs-mail-tree--refilter)
           (romacs-mail-tree--mark-viewer))))))
 
 (defun romacs-mail-tree--ask-filter (words)
   "Ask the daemon which messages hold WORDS; filter by its answer."
-  (let ((tree (current-buffer))
-        (gen (cl-incf romacs-mail-tree--filter-generation)))
-    (romacs-mail-tree--tell-reader t)
-    (force-mode-line-update)
-    (romacs-mail-request
-     "filter" (romacs-agent-rpc-object "thread" romacs-mail-tree--thread-id "words" (vconcat words))
-     (lambda (result err)
-       (when (buffer-live-p tree)
-         (with-current-buffer tree
-           (when (= gen romacs-mail-tree--filter-generation)
-             (let ((found (make-hash-table :test #'eql)))
-               (unless err
-                 (seq-doseq (m (gethash "matches" result))
-                   (puthash (gethash "id" m) m found)))
-               (setq romacs-mail-tree--found found))
-             (romacs-mail-tree--refilter)
-             (romacs-mail-tree--mark-viewer))))))))
+  (romacs-mail-tree--tell-reader t)
+  (force-mode-line-update)
+  (romacs-mail-view-request
+   "filter" (romacs-agent-rpc-object "thread" romacs-mail-tree--thread-id "words" (vconcat words))
+   (lambda (result err)
+     (let ((found (make-hash-table :test #'eql)))
+       (unless err
+         (seq-doseq (m (gethash "matches" result))
+           (puthash (gethash "id" m) m found)))
+       (setq romacs-mail-tree--found found))
+     (romacs-mail-tree--refilter)
+     (romacs-mail-tree--mark-viewer))))
 
 (defvar-local romacs-mail-tree--reader nil
   "The minibuffer reading this tree's filter, told how many messages match.")
@@ -563,7 +576,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
       (message "No filter active")
     (setq romacs-mail-tree--filter nil romacs-mail-tree--found nil romacs-mail-tree--only nil
           romacs-mail-tree--query nil romacs-mail-tree--query-matches nil romacs-mail-tree--query-terms nil)
-    (cl-incf romacs-mail-tree--filter-generation)
+    (romacs-mail-view-forget "filter")
     (if romacs-mail-tree--rows (romacs-mail-tree--refilter) (force-mode-line-update))
     (romacs-mail-tree--mark-viewer)))
 
@@ -728,18 +741,11 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (setq romacs-mail-tree--query (plist-get how :query))
   (romacs-mail-tree--fetch t))
 
-(defun romacs-mail-tree--restored (thread result err)
-  "Show RESULT, THREAD's `tree' reply or its error ERR, in this restored
-tree if it is the thread that was saved."
-  (let ((rows (and (null err) (gethash "rows" result))))
-    (when-let* ((how (romacs-mail-desktop-verified rows err)))
-      (setq romacs-mail-tree--thread-id thread
-            romacs-mail-tree--only (plist-get how :only))
-      (romacs-mail-tree--take-reply result t romacs-mail-tree--query)
-      (when-let* ((id (romacs-mail-desktop-find rows (plist-get how :row))))
-        (romacs-mail-tree--goto id t))
-      (romacs-desktop-view-goto (point))
-      (romacs-mail-tree--set-filter (plist-get how :filter)))))
+(defun romacs-mail-tree--return (rows how)
+  "Go to the one of ROWS HOW was left on, and filter as HOW was."
+  (when-let* ((id (romacs-mail-desktop-find rows (plist-get how :row)))) (romacs-mail-tree--goto id t))
+  (romacs-desktop-view-goto (point))
+  (romacs-mail-tree--set-filter (plist-get how :filter)))
 
 (romacs-desktop-view-define 'romacs-mail-tree-mode
   :save #'romacs-mail-tree--recipe :fill #'romacs-mail-tree--fill :refresh #'romacs-mail-tree-refresh)
@@ -749,7 +755,8 @@ tree if it is the thread that was saved."
   (cl-find-if (lambda (b)
                 (with-current-buffer b
                   (and (derived-mode-p 'romacs-mail-tree-mode)
-                       (eql (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)) thread-id))))
+                       (eql (if (romacs-mail-view-numbered-p) romacs-mail-tree--thread-id (romacs-mail-desktop-thread))
+                            thread-id))))
               (buffer-list)))
 
 ;;;###autoload
@@ -760,8 +767,7 @@ QUERY, the search it was found by, marks the messages it matches."
   (let ((buf (or (romacs-mail-tree--find-buffer thread-id)
                  (get-buffer-create (format "*romacs-mail-tree: %s*" thread-id)))))
     (with-current-buffer buf
-      (when (or (romacs-desktop-view-recipe) (not (derived-mode-p 'romacs-mail-tree-mode)))
-        (romacs-mail-tree-mode))
+      (romacs-mail-desktop-enter 'romacs-mail-tree-mode)
       (setq romacs-mail-tree--thread-id thread-id
             romacs-mail-tree--query (and query (not (member (string-trim query) '("" "*"))) query)
             romacs-mail-tree--query-matches nil
@@ -773,7 +779,7 @@ QUERY, the search it was found by, marks the messages it matches."
       ;; No fold hides what a search found.
       (when romacs-mail-tree--query
         (setq romacs-mail-tree--collapsed nil))
-      (cl-incf romacs-mail-tree--filter-generation))
+      (romacs-mail-view-forget "filter"))
     (pop-to-buffer-same-window buf)
     (with-current-buffer buf
       (romacs-mail-tree--fetch t))

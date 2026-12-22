@@ -166,19 +166,19 @@
       (romacs-desktop-view-tests--show buffer)
       (should (length= romacs-desktop-view-tests--filled 1)))))
 
-(ert-deftest romacs-desktop-view-is-read-once-until-its-data-comes ()
+(ert-deftest romacs-desktop-view-key-reads-it-anew-until-its-data-comes ()
   (romacs-desktop-view-tests--with
     (let ((buffer (romacs-desktop-view-tests--restore record)) (romacs-desktop-view-tests--late t))
       (warm-restart--activate)
+      ;; Unseen, it still waits for its window.
+      (with-current-buffer buffer (call-interactively (key-binding "g")))
+      (should-not romacs-desktop-view-tests--filled)
       (romacs-desktop-view-tests--show buffer)
       (with-current-buffer buffer
-        (call-interactively (key-binding "g"))
-        (should (length= romacs-desktop-view-tests--filled 1))
-        ;; A read that ended with nothing is started again by the key.
-        (romacs-desktop-view-fail)
-        (should (equal (romacs-desktop-view-recipe) '("fruit" . 7)))
+        ;; Whatever became of the read under way, the key starts another.
         (call-interactively (key-binding "g"))
         (should (length= romacs-desktop-view-tests--filled 2))
+        (should (equal (romacs-desktop-view-recipe) '("fruit" . 7)))
         (romacs-desktop-view-tests--answer)
         (should-not (romacs-desktop-view-refill))
         (should-not (romacs-desktop-view-recipe))))))

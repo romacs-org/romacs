@@ -10,12 +10,14 @@
 ;;
 ;;   ((THREAD MESSAGE-ID . REST) . (:row MESSAGE-ID ...))
 ;;
-;; and a reply with neither message is explained, never shown.  Reading a
-;; restored view changes no tag.
+;; and a reply with neither message is explained, never shown: so too in
+;; an open view, which a reconnect can leave with another index's numbers
+;; (`romacs-mail-view-numbered-p').  Reading a restored view changes no tag.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-mail)
 (require 'romacs-desktop-view)
 (require 'romacs-list-rows)
 
@@ -28,21 +30,40 @@
   (when-let* ((name) (message (seq-find (lambda (m) (equal (romacs-mail-desktop-name m) name)) messages)))
     (gethash "id" message)))
 
-(defun romacs-mail-desktop--refusal (recipe messages err)
-  "Why MESSAGES, a reply that came with the error ERR, are not what RECIPE
-was saved from; nil when they are."
+(defun romacs-mail-desktop--same-p (recipe shown messages)
+  "Whether MESSAGES are the mail RECIPE is of, or have one of those SHOWN."
   (pcase-let ((`((,_thread ,name . ,_) . ,how) recipe))
-    (cond (err (format "Mail could not be read: %s" (or (gethash "message" err) "unknown error")))
-          ((not (or (romacs-mail-desktop-find messages name)
-                    (romacs-mail-desktop-find messages (plist-get how :row))))
-           "This mail was not found: it was deleted or moved, or the mail index has numbered it anew."))))
+    (or (romacs-mail-desktop-find messages name)
+        (romacs-mail-desktop-find messages (plist-get how :row))
+        (let ((names (mapcar #'romacs-mail-desktop-name shown)))
+          (seq-some (lambda (message) (member (romacs-mail-desktop-name message) names)) messages)))))
 
-(defun romacs-mail-desktop-verified (messages err)
-  "How this restored view was left, once its reply, MESSAGES or ERR, is the
-mail it was saved from.  Else explain why not and return nil."
-  (if-let* ((why (romacs-mail-desktop--refusal (romacs-desktop-view-recipe) messages err)))
-      (progn (romacs-desktop-view-explain why) nil)
-    (romacs-desktop-view-settle)))
+(defun romacs-mail-desktop-gone-p (recipe shown messages err)
+  "Explain why MESSAGES, a reply that came with the error ERR, are not the
+mail this view, of RECIPE and with SHOWN, is of; nil when they are, or
+RECIPE is nil."
+  (when-let* ((recipe)
+              (why (cond (err (format "Mail could not be read: %s" (or (gethash "message" err) "unknown error")))
+                         ((not (romacs-mail-desktop--same-p recipe shown messages))
+                          "This mail was not found: it was deleted or moved, or the mail index has numbered it anew."))))
+    (romacs-desktop-view-explain why)
+    t))
+
+(defun romacs-mail-desktop-renumbered-p (old new)
+  "Whether one of the messages NEW has the number another one of OLD had."
+  (let ((names (make-hash-table :test #'eql)))
+    (seq-doseq (message old) (puthash (gethash "id" message) (romacs-mail-desktop-name message) names))
+    (seq-some (lambda (message)
+                (when-let* ((name (gethash (gethash "id" message) names)))
+                  (not (equal name (romacs-mail-desktop-name message)))))
+              new)))
+
+(defun romacs-mail-desktop-enter (mode)
+  "Open mail by its number in this buffer, in MODE: anew unless the buffer
+is a view of this connection's already."
+  (unless (and (derived-mode-p mode) (romacs-mail-view-numbered-p) (not (romacs-desktop-view-recipe)))
+    (funcall mode))
+  (romacs-mail-view-take-numbers))
 
 (defun romacs-mail-desktop-thread ()
   "The number of the thread this buffer was restored for and has not yet

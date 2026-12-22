@@ -456,7 +456,6 @@ takes, seven at least, or nil while none came."
   "LINES of FEED, the log's, came: its id column fits the first commit's,
 then pages land.  A log printed before that commit came is drawn again."
   (let ((from (vc-log-graph--feed-count feed)))
-    (romacs-desktop-view-settle)
     (vc-log-graph--feed-add feed lines)
     (unless vc-log-graph--fitted
       (when-let* ((width (vc-log-graph--id-width feed from)))
@@ -464,18 +463,19 @@ then pages land.  A log printed before that commit came is drawn again."
               romacs-list-rows-columns (vc-log-graph--columns width))
         (when (> (or (plist-get romacs-list-rows--ends :rows) 0) 0) (romacs-list-rows-redraw))))
     (vc-log-graph--feed-land feed)
-    (when vc-log-graph--to-end (force-mode-line-update))))
+    (when vc-log-graph--to-end (force-mode-line-update))
+    (romacs-desktop-view-settle)))
 
 (defun vc-log-graph--ended (feed error)
   "FEED, the log's, has all its lines, or failed with ERROR: a log asked
 to go to its end goes."
   (vc-log-graph--feed-end feed error)
-  (if error (romacs-desktop-view-fail) (romacs-desktop-view-settle))
   (when error (message "Log: %s" error))
   (when vc-log-graph--to-end
     (vc-log-graph--stay)
     (romacs-list-rows-show-last))
-  (force-mode-line-update))
+  (force-mode-line-update)
+  (unless error (romacs-desktop-view-settle)))
 
 (defun vc-log-graph--current (buffer feed function)
   "FUNCTION calling FUNCTION with FEED and its arguments in BUFFER, while

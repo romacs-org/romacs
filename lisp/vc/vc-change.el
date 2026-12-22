@@ -650,7 +650,7 @@ it is called (`vc-change--write-calls')."
 (defun vc-change-release-write ()
   "A refresh asked for by hand: end a write that holds this buffer with
 none of its backend calls running, its git over or never started; one
-whose git still runs keeps the buffer.  Return whether it ended one."
+whose git still runs keeps the buffer."
   (when (and (eq vc-change--writing t) (zerop vc-change--write-calls))
     (setq vc-change--writing 'done)))
 
@@ -869,7 +869,6 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
   (when (derived-mode-p 'vc-change-mode)
     (vc-change--read-marks) (vc-change-record-progress))
   (vc-change--render)
-  (if error (romacs-desktop-view-fail) (romacs-desktop-view-settle))
   (pcase-let ((`(,open . ,at) vc-change--keep) (sections (romacs-sections-roots)))
     (when-let* ((reopen (if (and vc-change-unfold-limit (<= (length sections) vc-change-unfold-limit))
                             sections
@@ -879,7 +878,8 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
                               (seq-filter (lambda (s) (gethash (plist-get (romacs-section-data s) :file) want)) sections))))))
       (romacs-sections-expand-all reopen))
     (when-let* ((back (seq-find (lambda (s) (equal (plist-get (romacs-section-data s) :file) at)) sections)))
-      (romacs-desktop-view-goto (romacs-section-start back)))))
+      (romacs-desktop-view-goto (romacs-section-start back))))
+  (unless error (romacs-desktop-view-settle)))
 
 (defun vc-change--list-files ()
   "List the files between this refresh's resolved endpoints."
@@ -998,7 +998,7 @@ and status buffers.
   :save (lambda ()
           (when-let* ((c vc-change--change))
             `((,(vc-change-root c) ,(vc-change-backend-name c) ,(vc-change-base c) ,(vc-change-target c) ,(vc-change-title c))
-              :place ,(vc-change--place) :progress ,vc-change-progress-name)))
+              :place ,(if (romacs-sections-roots) (vc-change--place) vc-change--keep) :progress ,vc-change-progress-name)))
   :fill (pcase-lambda (`(,root ,backend ,base ,target ,title) how)
           (vc-change-check-root root backend)
           (setq default-directory root vc-change--change (vc-change--make :root root :backend-name backend :base base :target target :title title)

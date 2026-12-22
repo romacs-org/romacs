@@ -452,7 +452,8 @@ Binds `e2e-toasts' and `e2e-changed-events'."
               (funcall open)
               (set-buffer (window-buffer))
               (should (romacs-mail-e2e--wait (lambda () (romacs-desktop-view-save nil))))
-              (push `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)) saved)))
+              (push `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)) saved)
+              (kill-buffer)))
           (romacs-mail-e2e--with-daemon other "allowed@example.org"
             (romacs-mail-e2e--indexed 3)
             ;; The number is some other thread's now.

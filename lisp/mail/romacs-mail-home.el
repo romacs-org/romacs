@@ -424,18 +424,15 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
 
 (defun romacs-mail-home--fetch-status ()
   "Request current daemon status asynchronously."
-  (let ((buf (current-buffer)))
-    (romacs-mail-request
-     "status" (romacs-agent-rpc-object)
-     (lambda (result err)
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (cond (err (romacs-mail-home--replace-span
-                       'romacs-mail-home-summary t
-                       (propertize (format "unavailable: %s" (or (gethash "message" err) "unknown error")) 'face 'error)))
-                 ((hash-table-p result)
-                  (setq romacs-mail--status result)
-                  (romacs-mail-home--update-status result)))))))))
+  (romacs-mail-view-request
+   "status" (romacs-agent-rpc-object)
+   (lambda (result err)
+     (cond (err (romacs-mail-home--replace-span
+                 'romacs-mail-home-summary t
+                 (propertize (format "unavailable: %s" (or (gethash "message" err) "unknown error")) 'face 'error)))
+           ((hash-table-p result)
+            (setq romacs-mail--status result)
+            (romacs-mail-home--update-status result))))))
 
 (defun romacs-mail-home--on-status (params)
   "Update the live home buffer in place when a `status' event arrives."
@@ -581,14 +578,14 @@ where it was put."
   (let ((home (current-buffer)) (at (get-text-property (point) 'romacs-mail-search-query)))
     (romacs-mail-home--fetch
      (lambda (err)
-       (when (buffer-live-p home)
+       (when (and (null err) (buffer-live-p home))
          (with-current-buffer home
-           (if err (romacs-desktop-view-fail)
-             (romacs-desktop-view-settle)
-             (when-let* ((row) ((equal at (get-text-property (point) 'romacs-mail-search-query)))
-                         (span (romacs-mail-home--find-span 'romacs-mail-search-query row)))
-               (goto-char (car span))
-               (romacs-mail-home--sync-highlight)))))))))
+           (when-let* (((romacs-desktop-view-recipe)) (row)
+                       ((equal at (get-text-property (point) 'romacs-mail-search-query)))
+                       (span (romacs-mail-home--find-span 'romacs-mail-search-query row)))
+             (goto-char (car span))
+             (romacs-mail-home--sync-highlight))
+           (romacs-desktop-view-settle)))))))
 
 (romacs-desktop-view-define 'romacs-mail-home-mode
   :save #'romacs-mail-home--recipe :fill #'romacs-mail-home--fill :refresh #'romacs-mail-home-refresh)

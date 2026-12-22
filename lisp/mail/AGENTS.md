@@ -32,7 +32,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 ## Contracts
 
 - Never block on the daemon: async RPCs; startup is detached `make-process` + retry.
-- After a restart a tree or message has no thread number until a reply holds its Message-ID (`lisp/mail/romacs-mail-desktop.el`).
+- A view is its mail's Message-IDs: its numbers end with their connection (`romacs-mail-view-numbered-p`), then a reply must hold one of them (`lisp/mail/romacs-mail-desktop.el`).
 - Pass `search`'s `from`, `where`, `args` unchanged to `romacs-rows-sql`: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
   `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account`

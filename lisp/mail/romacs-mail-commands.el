@@ -284,13 +284,15 @@ or nil when TERMS is empty."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
-     (let* ((atts (append (gethash "attachments" msg) nil))
+     (let* ((conn (romacs-mail-view-connection))
+            (atts (append (gethash "attachments" msg) nil))
             (names (mapcar (lambda (att) (gethash "name" att)) atts))
             (name (cond ((null atts) (user-error "No attachment"))
                         ((null (cdr atts)) (car names))
                         (t (completing-read "Save attachment: " names nil t))))
             (att (nth (cl-position name names :test #'equal) atts))
             (dest (read-file-name "Save to: " nil nil nil name)))
+       (romacs-mail-view-connection conn) ; It may have gone as the names were read.
        (romacs-mail-request
         "part" (romacs-agent-rpc-object "message" (gethash "id" msg) "part" (gethash "part" att))
         (lambda (result err)

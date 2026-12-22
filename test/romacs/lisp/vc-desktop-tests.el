@@ -200,13 +200,15 @@ has what it was restored from."
 (defconst vc-desktop-tests--reads '(status change-resolve log-graph)
   "The backend's functions a status, a change and a log are read by.")
 
-(defun vc-desktop-tests--restored (root read)
-  "ROOT's view read by READ, opened, saved and restored, unseen."
+(defun vc-desktop-tests--restored (root read &optional place)
+  "ROOT's view read by READ, opened, saved after PLACE ran in it, and
+restored, unseen."
   (let ((view (pcase read
                 ('status (vc-desktop-tests--status root))
                 ('change-resolve (vc-change-show root "HEAD" :worktree))
                 ('log-graph (vc-log-graph-show root nil)))))
     (vc-desktop-tests--settle view)
+    (when place (with-current-buffer view (funcall place)))
     (vc-desktop-tests--restart view)))
 
 (defun vc-desktop-tests--settle (view)
@@ -223,21 +225,52 @@ has what it was restored from."
      (unwind-protect (progn ,@body) (advice-remove 'vc-call-backend count-one))
      (should (= calls ,count))))
 
-(ert-deftest vc-desktop-refreshing-reads-nothing-more-until-the-answer ()
+(ert-deftest vc-desktop-refreshing-while-it-is-read-reads-anew-and-keeps-its-place ()
   (vc-desktop-tests--with-repo
     (dolist (fn vc-desktop-tests--reads)
-      (let ((view (vc-desktop-tests--restored root fn)))
+      (let ((view (vc-desktop-tests--restored root fn (lambda () (vc-desktop-tests--goto (if (eq fn 'log-graph) "one" "b.txt"))))))
         (vc-desktop-tests--starting 0 (with-current-buffer view (revert-buffer nil t)))
-        (vc-desktop-tests--reading 1 fn
+        (vc-desktop-tests--reading 3 fn
           (vc-desktop-tests--show view)
           (revert-buffer nil t)
           (call-interactively (key-binding "g"))
           (vc-desktop-tests--settle view))
         (should-not (romacs-desktop-view-recipe))
+        (should (string-search (if (eq fn 'log-graph) "one" "b.txt") (vc-desktop-tests--line)))
         (vc-desktop-tests--reading 1 fn
           (revert-buffer nil t)
           (vc-desktop-tests--settle view))
         (kill-buffer view)))))
+
+(ert-deftest vc-desktop-an-answer-that-cannot-be-shown-is-read-by-the-key ()
+  "However taking the answer ends, the view keeps its recipe and its key."
+  (vc-desktop-tests--with-repo
+    (dolist (condition '(error quit))
+      (pcase-dolist (`(,fn . ,step) '((status . vc-status--fingerprint) (change-resolve . vc-change--read-marks)
+                                      (log-graph . vc-log-graph--feed-land)))
+        (let ((view (vc-desktop-tests--restored root fn)) (ended nil))
+          (cl-letf* ((call (symbol-function 'vc-call-backend))
+                     ((symbol-function step) (lambda (&rest _) (signal condition '("Broken"))))
+                     ;; A callback's exit would end the batch from a sentinel.
+                     ((symbol-function 'vc-call-backend)
+                      (lambda (backend called &rest args)
+                        (apply call backend called
+                               (mapcar (lambda (arg)
+                                         (if (not (functionp arg)) arg
+                                           (lambda (&rest result)
+                                             (condition-case err (apply arg result)
+                                               ((error quit) (setq ended (car err)))))))
+                                       args)))))
+            (vc-desktop-tests--show view)
+            (while (not ended) (accept-process-output nil 0.02)))
+          (should (eq ended condition))
+          (should (romacs-desktop-view-recipe))
+          (vc-desktop-tests--reading 1 fn
+            (call-interactively (key-binding "g"))
+            (vc-desktop-tests--settle view))
+          (should-not (romacs-desktop-view-recipe))
+          (should (string-search (if (eq fn 'log-graph) "one" "b.txt") (buffer-string)))
+          (kill-buffer view))))))
 
 (ert-deftest vc-desktop-a-repository-changed-under-the-read-is-read-again ()
   (vc-desktop-tests--with-repo
