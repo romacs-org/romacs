@@ -182,14 +182,15 @@ impl Mapping {
 
 /// Make the LEN bytes from AT, whole pages of a private file mapping, this
 /// process's own memory, as a write to each page would, writing none: the
-/// kernel no longer drops them to read the file again. False when it
-/// cannot (before Linux 5.14, or no memory), which leaves them as they were.
+/// kernel no longer drops them to read the file again. False when it could
+/// not own them all (none before Linux 5.14), their bytes the same.
 #[cfg(target_os = "linux")]
 pub(super) fn own_pages(at: usize, len: usize) -> bool {
     // UNSAFE(madvise on a mapping has no safe wrapper: rustix's is unsafe)
-    // SAFETY: POPULATE_WRITE changes no byte the process can read: the
-    // kernel breaks copy-on-write itself, atomically with other threads'
-    // reads and writes, and refuses a range that is not mapped writable.
+    // SAFETY: the callers' range stays mapped for the call: an adopted
+    // image's for the life of the process. POPULATE_WRITE changes no byte
+    // the process can read: the kernel breaks copy-on-write itself,
+    // atomically with other threads' reads and writes.
     unsafe { rustix::mm::madvise(at as *mut _, len, rustix::mm::Advice::LinuxPopulateWrite) }.is_ok()
 }
 
@@ -373,7 +374,6 @@ mod tests {
         file.write_all_at(&vec![2; 2 * page], 0).unwrap();
         assert_eq!((first(0), first(1)), (1, 2));
         mapping.undo();
-        assert!(!own_pages(at, page), "nothing is mapped there any more");
     }
 
     #[test]

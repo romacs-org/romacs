@@ -306,17 +306,18 @@ pub fn mapped_image() -> Option<ImageFields> {
     Locked::take().heap(&IMAGE_ARENA).map(|heap| heap.image)
 }
 
-/// Copy the adopted image into this process's own memory, returning how
-/// many of its bytes are; for a thread beside the VM's, which goes on
-/// meanwhile. The kernel drops a file's pages first when memory is short,
-/// and reading one again waits behind the disk's other work: seconds on a
-/// busy machine, in the middle of a key or a collection.
+/// Copy the adopted image into this process's own memory, but for the free
+/// runs it gave back, returning how many of its bytes are; for a thread
+/// beside the VM's, which goes on meanwhile. The kernel drops a file's
+/// pages first when memory is short, and reading one again waits behind
+/// the disk's other work: seconds on a busy machine, in the middle of a key
+/// or a collection.
 #[must_use]
 pub fn own_image() -> usize {
     const STEP: usize = 4 << 20;
     let (Some((base, _)), Some(image)) = (IMAGE_ARENA.get(), mapped_image()) else { return 0 };
     let owned = (0..image.len).step_by(STEP).take_while(|at| map::own_pages(base + at, STEP.min(image.len - at))).count();
-    (owned * STEP).min(image.len)
+    (owned * STEP).min(image.len).saturating_sub(super::reclaim::discard_released())
 }
 
 #[test]
