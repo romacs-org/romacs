@@ -69,6 +69,7 @@ impl ArmedQuit {
     }
 
     /// What the search asks, valid while this lives.
+    #[expect(clippy::unused_self, reason = "what it asks is armed only while there is one")]
     pub(crate) fn probe(&self) -> fn() -> bool {
         probe
     }

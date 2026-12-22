@@ -41,7 +41,7 @@ fn a_native_search_quits() {
 #[test]
 fn compiling_a_file_name_pattern_quits() {
     let (mut vm, signal) = busy_vm();
-    let pattern = vm.eval_source_raw(r#"(make-string 300 ?b)"#).unwrap();
+    let pattern = vm.eval_source_raw("(make-string 300 ?b)").unwrap();
     let string = vm.eval_source_raw(r#""abc""#).unwrap();
     assert!(vm.table_free_pattern(pattern).is_some());
     assert!(signal.interrupt());
