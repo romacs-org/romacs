@@ -571,10 +571,10 @@ knows; and an indirect buffer of it, edited."
     (rct--text "rct-notes" "notes typed")
     (let ((old (rct--crash)))
       (rct--forget (get-buffer "rct-notes"))
-      (let ((claim (romacs-checkpoint--claim old)))
+      (let ((claim (romacs-checkpoint--claim (romacs-checkpoint--image old))))
         (should (file-exists-p claim))
         ;; The other session's rename finds it gone.
-        (should-not (romacs-checkpoint--claim old))
+        (should-not (romacs-checkpoint--claim (romacs-checkpoint--image old)))
         ;; While this session lives, its claim is its own.
         (should-not (romacs-checkpoint-stale))))))
 
@@ -723,6 +723,26 @@ knows; and an indirect buffer of it, edited."
       (should (equal (rct--bytes file) "another's\n"))
       (should (equal (rct--names romacs-checkpoint--file) '("gone.txt"))))))
 
+(ert-deftest romacs-checkpoint-tests-a-file-back-after-its-buffer-is-a-change ()
+  ;; Absent at the restore, then made anew with the time and size it had:
+  ;; nobody read that one.  Until then a save writes, unasked.
+  (dolist (back '(nil t))
+    (rct--with
+      (let* ((warm-restart-directory rct-root) (file (rct--file "a.txt" "disk\n"))
+             (buffer (find-file-noselect file)) (time (file-attribute-modification-time (file-attributes file))))
+        (with-current-buffer buffer (goto-char (point-max)) (insert "typed\n"))
+        (rct--hand-over "rct")
+        (rct--forget buffer)
+        (delete-file file)
+        (warm-restart-adopt-pending "rct")
+        (when back
+          (rct--file "a.txt" "DISK\n")
+          (set-file-times file time))
+        (with-current-buffer "a.txt"
+          (should (equal (buffer-string) "disk\ntyped\n"))
+          (should (eq (rct--save-asks-p) back)))
+        (should (equal (rct--bytes file) (if back "DISK\n" "disk\ntyped\n")))))))
+
 (ert-deftest romacs-checkpoint-tests-a-file-replaced-during-a-restart-is-a-change ()
   ;; With the size it had, and its time or any other: 1 is the time of each
   ;; file in a Nix store.  A buffer whose file nobody touched saves unasked.
@@ -849,6 +869,42 @@ kept: (CLAIM . IMAGE)."
         (let ((result (car (condition-case nil (romacs-checkpoint-recover) (quit nil)))))
           (should (and result (not (plist-get result :ok)) (plist-get result :error)))
           (should (equal (list (plist-get result :file)) (rct--claims))))))))
+
+(ert-deftest romacs-checkpoint-tests-a-recovery-cut-short-names-its-claim ()
+  ;; The claim is this process's, which no retry here finds: the result has
+  ;; to say where the text is.
+  (dolist (cut '((rename-file quit) (warm-restart--read quit) (warm-restart--read error "cut")))
+    (rct--with
+      (let ((notes (rct--text "rct-notes" "typed")))
+        (rct--crash)
+        (rct--forget notes)
+        (pcase-let ((`(,function . ,condition) cut)
+                    (cutting (lambda (original &rest arguments)
+                               (when (eq (car cut) 'rename-file) (apply original arguments))
+                               (signal (nth 1 cut) (cddr cut)))))
+          (advice-add function :around cutting)
+          (let ((result (unwind-protect (car (condition-case nil (romacs-checkpoint-recover) (quit nil)))
+                          (advice-remove function cutting))))
+            (should (= (length (rct--claims)) 1))
+            (should (equal (plist-get result :file) (car (rct--claims))))
+            (should-not (plist-get result :ok))
+            (should (equal (plist-get result :error) (error-message-string condition)))
+            (should (string-search (car (rct--claims)) (car (romacs-checkpoint--summary (list result)))))))))))
+
+(ert-deftest romacs-checkpoint-tests-an-error-after-the-claim-loses-nothing ()
+  ;; The rename was made: what comes next finds the text there.
+  (rct--with
+    (let ((notes (rct--text "rct-notes" "typed")))
+      (rct--crash)
+      (rct--forget notes)
+      (cl-letf* ((rename (symbol-function 'rename-file)) (cut nil)
+                 ((symbol-function 'rename-file)
+                  (lambda (&rest arguments)
+                    (apply rename arguments)
+                    (unless cut (setq cut t) (error "Cut")))))
+        (should (plist-get (car (romacs-checkpoint-recover)) :ok)))
+      (should (equal (with-current-buffer "rct-notes" (buffer-string)) "typed"))
+      (should-not (rct--claims)))))
 
 (ert-deftest romacs-checkpoint-tests-one-buffer-in-two-stale-files-comes-back-once ()
   ;; The newer one's text, though the older one differs.
@@ -1148,7 +1204,7 @@ kept: (CLAIM . IMAGE)."
       (rct--forget (get-buffer "rct-notes"))
       (set-file-modes old #o644)
       (should-not (romacs-checkpoint-stale))
-      (should-not (romacs-checkpoint--claim old))
+      (should-not (romacs-checkpoint--claim (romacs-checkpoint--image old)))
       (should (eq (romacs-checkpoint--file-status old) 'untrusted))
       ;; Nor is a symlink to a private one.
       (set-file-modes old #o600)

@@ -150,14 +150,15 @@ An older image has it among the locals, but for a file's."
 
 (defun warm-restart--replaced-p (record)
   "Non-nil when RECORD's local file is not the one its buffer read, though
-its time may be the same (`romacs-checkpoint--unchanged-p').  Its buffer
-then takes the time of no file, so saving asks and no checkpoint takes the
-file on disk for the one read.  An older image's record does not say."
+its time may be the same (`romacs-checkpoint--unchanged-p'), or is
+missing, as another may come to take its place.  Its buffer then takes
+the time of no file, so saving asks and no checkpoint takes the file on
+disk for the one read.  An older image's record does not say."
   (when-let* ((file (plist-get record :file))
               ((plist-member record :disk-meta))
-              ((romacs-checkpoint--local-p file))
-              (state (romacs-checkpoint--disk-state file)))
-    (not (romacs-checkpoint--unchanged-p state record))))
+              ((romacs-checkpoint--local-p file)))
+    (let ((state (romacs-checkpoint--disk-state file)))
+      (not (and state (romacs-checkpoint--unchanged-p state record))))))
 
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer.
