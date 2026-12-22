@@ -658,6 +658,23 @@ def _dispatch(out, rid, op, cancel_ev):
         return _error("Io", str(e))
 
 
+def _cancel(ev):
+    """End the call of cancel event EV, and the command it runs."""
+    ev.set()
+    if getattr(ev, "proc", None):
+        ev.proc.kill()
+
+
+def _end_children():
+    """The client is gone: end what runs for it."""
+    with _in_flight_lock:
+        for ev in _in_flight.values():
+            _cancel(ev)
+    with _procs_lock:
+        for entry in _procs.values():
+            entry["proc"].terminate()
+
+
 def main():
     inp = sys.stdin.buffer
     out = sys.stdout.buffer
@@ -678,9 +695,7 @@ def main():
             with _in_flight_lock:
                 ev = _in_flight.get(cid)
             if ev:
-                ev.set()
-                if getattr(ev, "proc", None):
-                    ev.proc.kill()
+                _cancel(ev)
             # The caller will never know the process a spawn started.
             with _procs_lock:
                 entry = _procs.get(cid)
@@ -713,4 +728,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        _end_children()

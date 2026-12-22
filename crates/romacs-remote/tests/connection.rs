@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -31,13 +31,7 @@ fn native() -> Arc<RemoteConn> {
 }
 
 fn python() -> Arc<RemoteConn> {
-    let mut child = Command::new("python3")
-        .args(["-u", "-c", FALLBACK_PYTHON_AGENT])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("python3");
-    let (stdin, stdout) = (child.stdin.take().expect("stdin"), child.stdout.take().expect("stdout"));
+    let (stdout, stdin, child) = python_streams();
     let link = Link::child(child);
     RemoteConn::from_streams("python".into(), "py3".into(), stdout, stdin, link, TTL, Arc::new(|_| {})).expect("greeting")
 }
@@ -285,18 +279,64 @@ fn a_process_nobody_knows_is_killed(mut reader: impl Read + Send + 'static, mut 
     assert_eq!(exit.recv_timeout(PROMPT), Ok(Some(9)));
 }
 
-#[test]
-fn a_process_nobody_knows_is_killed_on_either_agent() {
+/// The streams of a native agent.
+fn native_streams() -> (UnixStream, UnixStream) {
     let (ours, theirs) = UnixStream::pair().expect("socket pair");
     let reader = theirs.try_clone().expect("clone");
     thread::spawn(move || serve_stream(reader, theirs, 1));
-    a_process_nobody_knows_is_killed(ours.try_clone().expect("clone"), ours);
+    (ours.try_clone().expect("clone"), ours)
+}
+
+/// The streams of a Python agent, and the agent.
+fn python_streams() -> (ChildStdout, ChildStdin, Child) {
     let mut child = Command::new("python3")
         .args(["-u", "-c", FALLBACK_PYTHON_AGENT])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .expect("python3");
-    a_process_nobody_knows_is_killed(child.stdout.take().expect("stdout"), child.stdin.take().expect("stdin"));
+    (child.stdout.take().expect("stdout"), child.stdin.take().expect("stdin"), child)
+}
+
+#[test]
+fn a_process_nobody_knows_is_killed_on_either_agent() {
+    let (reader, writer) = native_streams();
+    a_process_nobody_knows_is_killed(reader, writer);
+    let (reader, writer, mut child) = python_streams();
+    a_process_nobody_knows_is_killed(reader, writer);
+    child.wait().expect("the agent ends with its input");
+}
+
+/// What runs for a client ends once its streams do.
+fn a_lost_client_ends_its_commands(mut reader: impl Read, mut writer: impl Write) {
+    let (_, codec) = read_handshake(&mut reader).expect("greeting");
+    write_handshake(&mut writer, codec).expect("greeting");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let sleep = |file: &str| launch("sh", &["-c", &format!("echo $$ > {file}; exec sleep 60")]);
+    let Launch { program, args, env, pty, separate_stderr, .. } = sleep("spawned");
+    let spawn = Request::ProcSpawn { program, args, cwd: cwd.clone(), env, pty, separate_stderr };
+    let Launch { program, args, env, .. } = sleep("called");
+    let call = Request::Exec { program, args, cwd, env, stdin: None, capture_stdout: true, capture_stderr: true };
+    for (id, op) in [(5, spawn), (6, call)] {
+        write_frame(&mut writer, &Frame::Request { id, op }, codec).expect("request");
+    }
+    writer.flush().expect("flush");
+    let files = ["spawned", "called"].map(|name| dir.path().join(name));
+    for file in &files {
+        soon("the command starts", || fs::read_to_string(file).is_ok_and(|pid| pid.ends_with('\n')));
+    }
+    drop((reader, writer));
+    for file in &files {
+        soon("the command outlives its client", || ended(file));
+    }
+}
+
+#[test]
+fn a_lost_client_ends_its_commands_on_either_agent() {
+    let (reader, writer) = native_streams();
+    a_lost_client_ends_its_commands(reader, writer);
+    let (reader, writer, mut child) = python_streams();
+    a_lost_client_ends_its_commands(reader, writer);
     child.wait().expect("the agent ends with its input");
 }

@@ -105,6 +105,11 @@ where
         }
     }
 
+    // Nobody is left to answer. A thread that is opening a FIFO cannot be
+    // told: it keeps the session until the open returns.
+    for cancelled in lock(&ctx.in_flight).values() {
+        cancelled.store(true, Ordering::Relaxed);
+    }
     ctx.procs.kill_all();
     if let Some(ptys) = &ctx.ptys {
         ptys.detach_session(ctx.session);
