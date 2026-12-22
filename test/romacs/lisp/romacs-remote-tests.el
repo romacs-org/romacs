@@ -143,8 +143,11 @@
 (ert-deftest romacs-remote-test-dired-reverts-a-file-list-past-a-missing-name ()
   "A list of files keeps those left when one is deleted, as a local one does."
   (romacs-remote-test--with-listed-directory dir
-    (with-current-buffer (dired-noselect (list dir "ccc" "aaa" "bbb") "-l")
+    (write-region "x" nil (concat dir "c[1]") nil 'silent)
+    (with-current-buffer (dired-noselect (list dir "ccc" "aaa" "c[1]" "bbb") "-l")
+      (should (equal (romacs-remote-test--dired-names) '("ccc" "aaa" "c[1]" "bbb")))
       (delete-file (concat dir "aaa"))
+      (delete-file (concat dir "c[1]"))
       (revert-buffer)
       (should (equal (romacs-remote-test--dired-names) '("ccc" "bbb"))))
     (should-error (insert-directory (concat dir "gone/") "-l" nil t) :type 'file-error)))
