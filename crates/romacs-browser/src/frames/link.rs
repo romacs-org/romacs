@@ -70,6 +70,10 @@ impl Link {
         self.stream.set_write_timeout(Some(left)).map_err(|error| error.to_string())?;
         match romacs_record::channel::send(&self.stream, bytes, fds) {
             Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(0),
+            // Darwin can report EMSGSIZE when a full stream has no room
+            // even for the rights attached to the first byte of a frame.
+            #[cfg(target_os = "macos")]
+            Err(error) if !fds.is_empty() && error.raw_os_error() == Some(Errno::MSGSIZE.raw_os_error()) => Ok(0),
             result => result.map_err(|error| format!("sending a record: {error}")),
         }
     }

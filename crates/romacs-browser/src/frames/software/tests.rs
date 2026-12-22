@@ -169,16 +169,24 @@ fn crosses(frames: &mut Frames, display: &mut Display, bytes: &[u8]) -> Vec<u8> 
     })
 }
 
-/// Leave space for the map alone, or just too little even for it.
+/// Leave space for the map alone, or fill the socket entirely.
 /// Darwin charges for the descriptor as well as the bytes. Probe a
 /// real map on spare pairs, since a filler need not cost one map.
 fn nearly_full(map_fits: bool) -> (Frames, Display) {
     let pair = || {
         let (helper, theirs) = UnixStream::pair().expect("pair");
-        (Frames::software(helper).expect("frames"), Display::new(theirs))
+        let frames = Frames::software(helper).expect("frames");
+        let mut display = Display::new(theirs);
+        Hello::read(&display.record()).expect("hello");
+        (frames, display)
     };
     let (probe, _display) = pair();
     let holds = fill(&probe, usize::MAX);
+    if !map_fits {
+        let (frames, display) = pair();
+        assert_eq!(fill(&frames, holds), holds);
+        return (frames, display);
+    }
     let region = romacs_record::RegionWriter::create(16).expect("region");
     let mut map = Vec::new();
     let payload = RegionMap { region: 1, size: 16 }.encode();
@@ -188,9 +196,8 @@ fn nearly_full(map_fits: bool) -> (Frames, Display) {
         assert_eq!(fill(&probe, n), n);
         romacs_record::channel::send(&probe.link.stream, &map, &[region.fd()]).ok() == Some(map.len())
     }).expect("room for a map");
-    let count = limit + usize::from(!map_fits);
     let (frames, display) = pair();
-    assert_eq!(fill(&frames, count), count);
+    assert_eq!(fill(&frames, limit), limit);
     (frames, display)
 }
 
@@ -237,6 +244,9 @@ fn a_map_that_did_not_go_is_sent_with_the_next_paint() {
     let red = solid(2, 2, [0, 0, 0xff, 0xff]);
     assert_eq!(frames.present(1, Change::View(pixels(2, 2, &red))), Some(Outcome::Skipped));
     assert!(!mapped(&frames));
+    // The next send follows the display making room, even on a stream
+    // that refuses descriptors immediately when completely full.
+    assert_eq!(display.record().class, 99);
     frames.link.stream.set_nonblocking(false).expect("blocking");
     assert_eq!(crosses(&mut frames, &mut display, &red), red);
     assert_eq!(display.maps, 1);
