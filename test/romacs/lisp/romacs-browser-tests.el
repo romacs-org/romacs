@@ -464,7 +464,7 @@ background."
 
 ;; A child session's exit right after `romacs-browser-shutdown', with
 ;; the real helper: CEF writes its profile until it has exited.
-(ert-deftest romacs-browser-exit-after-shutdown-leaves-no-profile ()
+(ert-deftest romacs-browser-exit-after-shutdown-leaves-no-profile-cef ()
   "A session that shuts its browser down and exits at once leaves no
 temporary profile: its exit waits for the helper the shutdown let go of."
   (romacs-browser-tests--with 'cef
@@ -519,7 +519,7 @@ grandchildren; macOS has no zygote, so they are the helper's children."
                  (format "sleep 1; h=$(pgrep -P %d -x romacs-browser); pkill -9 -P $h -f -- --type=renderer; for z in $(pgrep -P $h -f -- '--type=zygote --enable'); do for c in $(pgrep -P $z); do kill -9 $(pgrep -P $c); done; done"
                          (emacs-pid))))
 
-(ert-deftest romacs-browser-crash-fails-its-calls ()
+(ert-deftest romacs-browser-crash-fails-its-calls-cef ()
   "A call whose page's renderer crashes fails at once, and the page is
 dead: the call awaits a promise that never settles."
   (romacs-browser-tests--with 'cef
