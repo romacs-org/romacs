@@ -58,8 +58,17 @@ pub(super) fn watch_loop(state: &State, inotify_raw: &impl AsRawFd, ctrl_read: &
     }
 }
 
+/// What READ took from the queue. An interrupted one took nothing, and the
+/// next poll finds the records still there.
+fn taken(read: io::Result<Vec<u8>>) -> io::Result<Vec<u8>> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(Vec::new()),
+        read => read,
+    }
+}
+
 fn drain_locked(shared: &mut Shared, state: &State, readable: bool) -> io::Result<()> {
-    let bytes = if readable { crate::host::inotify_read(shared.backend.0.as_fd())? } else { Vec::new() };
+    let bytes = if readable { taken(crate::host::inotify_read(shared.backend.0.as_fd()))? } else { Vec::new() };
     let recs = records(&bytes);
     let now = crate::host::monotonic();
     let mut out = Vec::new();
@@ -165,7 +174,14 @@ mod tests {
     }
 
     #[test]
-    fn a_queue_that_cannot_be_read_stops_its_watches() {
+    fn only_an_interrupted_read_is_tried_again() {
+        let read = |errno| taken(Err(io::Error::from_raw_os_error(errno)));
+        assert_eq!(read(libc::EINTR).unwrap(), Vec::<u8>::new());
+        assert_eq!(read(libc::EINVAL).unwrap_err().raw_os_error(), Some(libc::EINVAL));
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_read_stops_its_watches_and_the_next_add_works() {
         let tmp = tempfile::tempdir().unwrap();
         let mut watch = FileWatch::default();
         let id = subscribe(&mut watch, tmp.path(), None);
@@ -178,5 +194,9 @@ mod tests {
         std::fs::write(tmp.path().join("f"), "x").unwrap();
         expect_event(&mut watch, id, Action::Stopped, tmp.path());
         assert!(watch.is_empty());
+        let again = subscribe(&mut watch, tmp.path(), None);
+        let file = tmp.path().join("g");
+        std::fs::write(&file, "x").unwrap();
+        expect_event(&mut watch, again, Action::Created, &file);
     }
 }

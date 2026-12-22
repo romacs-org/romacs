@@ -21,11 +21,13 @@ pub(in crate::file_watch) fn subscribe(watch: &mut FileWatch, path: &Path, name:
 pub(in crate::file_watch) fn expect_event(watch: &mut FileWatch, id: WatchId, action: Action, path: &Path) {
     let limit = Instant::now() + Duration::from_secs(5);
     loop {
+        // Read before taking: a stop seen here was queued under the same lock.
+        let live = watch.valid(id);
         let deliveries = watch.take_deliveries();
         if deliveries.iter().any(|d| d.id == id && d.action == action && d.file == path.as_os_str().as_bytes()) {
             return;
         }
-        assert!(watch.valid(id) && Instant::now() < limit, "missing {action:?} for {path:?}: {deliveries:?}");
+        assert!(live && Instant::now() < limit, "missing {action:?} for {path:?}: {deliveries:?}");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -74,7 +76,7 @@ fn a_file_that_leaves_keeps_the_others_in_its_directory() {
 }
 
 #[test]
-fn a_failed_reader_stops_every_watch_once_and_add_restarts_it() {
+fn a_failed_reader_stops_every_watch_and_cannot_reach_the_next() {
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let file = two.path().join("f");
     fs::write(&file, "x").unwrap();
@@ -86,7 +88,6 @@ fn a_failed_reader_stops_every_watch_once_and_add_restarts_it() {
     ];
     let state = Arc::clone(&watch.worker.as_ref().unwrap().state);
     state.fail();
-    state.fail();
     assert!(ids.iter().all(|&id| !watch.valid(id)));
     assert!(watch.is_watching(), "main still has to hear of it");
     assert!(watch.add(spec(two.path(), None)).is_err(), "no watch goes to a dead reader");
@@ -95,9 +96,12 @@ fn a_failed_reader_stops_every_watch_once_and_add_restarts_it() {
     stopped.sort_unstable_by_key(|&(id, _)| id);
     assert_eq!(stopped, ids.map(|id| (id, Action::Stopped)));
     assert!(watch.is_empty());
+    assert_eq!(Arc::strong_count(&state), 1, "the old thread has ended");
 
     let again = subscribe(&mut watch, two.path(), Some(b"f"));
     assert!(again > ids[2]);
+    state.fail();
+    assert!(watch.valid(again));
     fs::write(&file, "changed").unwrap();
     expect_event(&mut watch, again, Action::Changed, &file);
 }
