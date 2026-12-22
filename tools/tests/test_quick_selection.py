@@ -112,6 +112,10 @@ class SourceRules(unittest.TestCase):
 
 
 class Inventories(unittest.TestCase):
+    def test_function_checker_runs_both_smell_suites(self):
+        self.assertEqual(impact.python_files(["tools/lib/smells.py"], quick=True),
+                         ["tools/tests/test_smells.py", "tools/tests/test_smells_functions.py"])
+
     def test_each_inventory_runs_for_what_it_reads(self):
         for path, stages in ((SUBR, ['gaps']), ('ledger/defun-gaps/x', ['gaps']), ('AGENTS.md', ['agents']),
                              ('crates/romacs-vm/AGENTS.md', ['agents']), ('etc/romacs-runtime-epoch.d/2026-12-22-x', ['epoch']),
