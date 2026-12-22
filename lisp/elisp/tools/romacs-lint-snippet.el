@@ -17,13 +17,19 @@
 UNKNOWN are the unknown functions around it: were one a macro, FORM might
 be no call.")
 
+(defun romacs-lint-snippet--unfinished-p (form)
+  "Whether FORM is a `defun' without a name or arguments, as one being typed is."
+  (and (eq (car-safe form) 'defun)
+       (not (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
+                 (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form))))))
+
 (defun romacs-lint-snippet--definition (form)
-  "Return (NAME . ARITY) for a plain defun FORM."
+  "Return (NAME . ARITY) for a plain defun FORM; one unfinished may take any."
   (when (eq (car-safe form) 'defun)
-    (unless (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
-                 (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form)))
-      (user-error "Expected (defun NAME (ARGS...) BODY...)"))
-    (cons (cadr form) (romacs-call-arglist-arity (nth 2 form)))))
+    (if (not (romacs-lint-snippet--unfinished-p form))
+        (cons (cadr form) (romacs-call-arglist-arity (nth 2 form)))
+      (let ((name (car-safe (cdr form))))
+        (and name (symbolp name) (cons name 'unknown))))))
 
 (defun romacs-lint-snippet--arity-message (name argc arity local)
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
@@ -69,7 +75,7 @@ be no call.")
                   ((not (romacs-call-takes-p arity argc))))
         (funcall emit "arity" "error" name
                  (romacs-lint-snippet--arity-message name argc arity local)
-                 (unless local argc)))
+                 (list :argc argc :own (and local t))))
       (unless (gethash name targets)
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
@@ -229,7 +235,7 @@ OWN, TARGETS, LIVE and DECLARED are as `romacs-lint-snippet--form' takes them.
 PLACE is a plist of what `romacs-lint-places' adds, from the table PLACES
 and `romacs-lint-snippet--site', or nil."
   (pcase-let ((`(,path ,line ,problem ,forms ,start ,level) file) (items nil))
-    (cl-flet ((emit (rule level name message &optional argc)
+    (cl-flet ((emit (rule level name message &optional counted)
                 (when (and path (equal rule "variable-as-function"))
                   (setq level "warning"
                         message "Variable bound in worker. Check for a separate function in dependencies."))
@@ -237,7 +243,7 @@ and `romacs-lint-snippet--site', or nil."
                                          (`(,beg . ,end) (gethash form places)))
                               (and beg (append (list :beg beg :end end)
                                                (and unknown (list :unknown unknown))
-                                               (and argc (list :argc argc)))))
+                                               counted)))
                             (append (list :rule rule :level level :line line
                                           :symbol (symbol-name name) :message message)
                                     (and path (list :file path))))
@@ -247,10 +253,14 @@ and `romacs-lint-snippet--site', or nil."
         (when start (setcar (car items) (list :beg start :end (1+ start)))))
       (dolist (entry forms)
         (setq line (car entry))
-        (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit))
-      (romacs-lint-reach-check forms (lambda (at rule level name message)
-                                       (setq line at)
-                                       (emit rule level name message))))
+        (if (not (romacs-lint-snippet--unfinished-p (cdr entry)))
+            (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit)
+          (let ((romacs-lint-snippet--site (list (cdr entry))))
+            (emit "malformed" "error" 'defun "Expected (defun NAME (ARGS...) BODY...)."))))
+      (romacs-lint-reach-check (cl-remove-if #'romacs-lint-snippet--unfinished-p forms :key #'cdr)
+                               (lambda (at rule level name message)
+                                 (setq line at)
+                                 (emit rule level name message))))
     (nreverse items)))
 
 (defun romacs-lint-snippet--lines (items text)
@@ -311,8 +321,8 @@ finding about a call has :beg and :end, the positions of the function's
 name in a buffer holding TEXT from 1; one about a form that does not read
 has those of its first character.  :unknown lists the functions around it
 this machine does not know: if one is a macro, the finding may be wrong.
-:argc is the number of arguments an \"arity\" finding holds against this
-machine's definition, not the draft's or a library's."
+:argc is the number of arguments an \"arity\" finding counted, and :own is t
+if the definition is the draft's or a library's, not this machine's."
   (cl-loop for (place . finding) in (cdr (romacs-lint-snippet--check (list (cons path text)) nil nil))
            collect (append finding place)))
 

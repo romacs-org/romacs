@@ -284,7 +284,7 @@ On dark themes mute an inactive dot toward 3.8:1 so the focused one leads."
         (romacs-pane-header-state-pill :background ,(romacs-pane-header--floor accent (list bg) bg dim) :foreground ,bg)
         (romacs-pane-header-error :foreground ,(funcall signal (plist-get colours :error)))
         (romacs-pane-header-warning :foreground ,(funcall signal warning))
-        (romacs-pane-header-info :foreground ,(funcall signal (plist-get colours :success)))
+        (romacs-pane-header-info :foreground ,(funcall signal (plist-get colours :info)))
         (romacs-pane-header-ok :foreground ,(funcall signal (plist-get colours :success)))
         (romacs-pane-header-rule :foreground ,(plist-get colours :rule))
         (romacs-pane-header-strip :background ,(nth 0 strips) :foreground ,(romacs-pane-header--floor fg (list (nth 0 strips)) bg 0.0))

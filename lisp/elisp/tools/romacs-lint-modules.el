@@ -188,7 +188,11 @@ it starts and LEVEL what it amounts to.  The forms after it are read too."
          (code (if invalid "" (cdr source)))
          (safe (romacs-lint-modules--unlabelled code))
          (line 1) (pos nil)
-         (parsed (romacs-lint-read safe reader (lambda (at start) (setq line at pos start)) t))
+         (parsed (romacs-lint-read safe reader
+                                   (lambda (at start said)
+                                     (setq line at pos start)
+                                     (not (romacs-lint-modules--unsupported-p said (not (eq safe code)))))
+                                   t))
          (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed)))
          (unsupported (romacs-lint-modules--unsupported-p problem (not (eq safe code)))))
     (when (and unsupported (null (car source)))

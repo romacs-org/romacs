@@ -69,9 +69,11 @@
 
 (ert-deftest romacs-lint-live-names-the-function ()
   (romacs-lint-live-tests--here
-    (romacs-lint-live-tests--start "(cons 1)\n(car")
+    (romacs-lint-live-tests--start "(cons 1)\n(defun live-own (one &optional two) (list one two))\n(live-own)\n(defun live-bare () 1)\n(live-bare 1)\n(car")
     (romacs-lint-live-tests--answer)
-    (should (equal '("Does not read: the file ends inside it." "cons: Got 1 argument, expected 2.")
+    (should (equal '("Does not read: the file ends inside it." "cons: Got 1 argument, takes (CAR CDR)."
+                     "live-bare: Got 1 argument, takes none."
+                     "live-own: Got 0 arguments, takes (ONE &optional TWO).")
                    (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
 
 (ert-deftest romacs-lint-live-problem-comes-before-signature ()
@@ -132,16 +134,127 @@
     (kill-buffer)
     (romacs-lint-live-tests--answer)))
 
-(ert-deftest romacs-lint-live-says-when-it-stops ()
-  "A worker that fails is reported, not taken for a clean file."
+(ert-deftest romacs-lint-live-goes-on-after-a-failure ()
+  "A worker that fails is reported once, the marks stay, and the next one is asked."
   (romacs-lint-live-tests--here
     (romacs-lint-live-tests--start "(car 1 2)\n")
+    (romacs-lint-live-tests--answer)
     (let (said)
-      (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (apply #'format-message args) said)))
-                ((symbol-function 'isolate-await) (lambda (&rest _) (error "Worker lost"))))
-        (romacs-lint-live-tests--answer))
-      (should (cl-find-if (lambda (text) (string-match-p "Elisp checks stopped.*Worker lost" text)) said))
-      (should (memq 'romacs-lint-live-flymake (flymake-disabled-backends))))))
+      (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (apply #'format-message args) said))))
+        (cl-letf (((symbol-function 'isolate-await) (lambda (&rest _) (error "Worker lost"))))
+          (flymake-start) (romacs-lint-live-tests--answer)
+          (flymake-start) (romacs-lint-live-tests--answer))
+        ;; One that cannot even start, asked for while another reads.
+        (flymake-start) (flymake-start)
+        (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) (error "No worker"))))
+          (romacs-lint-live-tests--answer)))
+      (should (= 1 (cl-count-if (lambda (text) (string-match-p "Could not check .*Worker lost" text)) said)))
+      (should (= 1 (cl-count-if (lambda (text) (string-match-p "No worker" text)) said))))
+    (should-not (flymake-disabled-backends))
+    (should (equal '((:error 1 "car")) (romacs-lint-live-tests--marks)))
+    (goto-char (point-max)) (insert "(cdr 1 2)\n")
+    (flymake-start)
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 1 "car") (:error 2 "cdr")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-checks-past-an-unfinished-definition ()
+  (dolist (unfinished '("(defun)" "(defun live-u)" "(defun live-u bar)" "(defun live-u (a 1) 2)"
+                        "(eval-and-compile (defun live-u))"))
+    (romacs-lint-live-tests--here
+      (romacs-lint-live-tests--start (concat "(car 1 2)\n" unfinished "\n(live-u 1)\n"))
+      (romacs-lint-live-tests--answer)
+      (should (equal '((:error 1 "car") (:error 2 "defun")) (romacs-lint-live-tests--marks))))))
+
+(ert-deftest romacs-lint-live-marks-end-with-the-mode ()
+  "A revert or another mode leaves no mark behind."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n")
+    (romacs-lint-live-tests--answer)
+    (erase-buffer) (insert "(car 1)\n(car 1 2)\n")
+    (emacs-lisp-mode) (flymake-mode 1) (flymake-start)
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 2 "car")) (romacs-lint-live-tests--marks)))
+    (text-mode)
+    (should-not (overlays-in 1 (point-max)))))
+
+(ert-deftest romacs-lint-live-clone-has-its-own-marks ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n")
+    (romacs-lint-live-tests--answer)
+    (let ((clone (make-indirect-buffer (current-buffer) (generate-new-buffer-name "live-clone") t)))
+      (with-current-buffer clone
+        (flymake-start)
+        (romacs-lint-live-tests--answer)
+        (should (equal '((:error 1 "car")) (romacs-lint-live-tests--marks)))
+        (should (= 1 (length (overlays-in 1 (point-max))))))
+      (should (equal '((:error 1 "car")) (romacs-lint-live-tests--marks)))
+      (kill-buffer clone)
+      (should (= 1 (length (overlays-in 1 (point-max))))))))
+
+(ert-deftest romacs-lint-live-marks-the-head-outside-narrowing ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(let ((x 1))\n(defun live-n () 1)\n")
+    (narrow-to-region 14 30)
+    (romacs-lint-live-tests--answer)
+    (widen)
+    (should (equal '((:error 1 "let")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-takes-no-prose-for-code ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start
+     "(car 1 2)\n(defun live-p (x)\n  \"Doc:\n(car x y) is not (cdr).\"\n  (list x)\n\n(defun live-q () (cdr))\n")
+    (romacs-lint-live-tests--answer)
+    (should (equal '((:error 1 "car") (:error 2 "defun") (:error 7 "cdr")) (romacs-lint-live-tests--marks)))))
+
+(ert-deftest romacs-lint-live-undefined-only-where-sure ()
+  "A call is to no function only if nothing here or in a library may define it."
+  (let ((romacs-help-index (make-hash-table :test #'equal)) (loaded t))
+    (puthash "live-in-library" t romacs-help-index)
+    (cl-letf (((symbol-function 'romacs-lint-live--loaded-p) (lambda () loaded)))
+      (dolist (case '(("(live-none 1)" "live-none") ("(mapcar #'live-none nil)" "live-none")
+                      ("(live-in-library 1)") ("(live-maker live-made)\n(live-made 1)" "live-maker")
+                      ("(live-new 1)\n(defun live-new (") ("(live-none 1)\n(defun live-z" "live-none")))
+        (romacs-lint-live-tests--here
+          (romacs-lint-live-tests--start (car case))
+          (romacs-lint-live-tests--answer)
+          (should (equal (cdr case)
+                         (cl-loop for (type _ text) in (romacs-lint-live-tests--marks)
+                                  when (eq type :warning) collect text)))
+          (setq loaded nil)
+          (flymake-start) (romacs-lint-live-tests--answer)
+          (should-not (cl-find :warning (romacs-lint-live-tests--marks) :key #'car))
+          (setq loaded t)))
+      (romacs-lint-live-tests--here
+        (romacs-lint-live-tests--start "(s-none 1)\n")
+        (setq-local read-symbol-shorthands '(("s-" . "live-")))
+        (romacs-lint-live-tests--answer)
+        (should-not (romacs-lint-live-tests--marks))))))
+
+(ert-deftest romacs-lint-live-turns-on-for-files ()
+  "Local variables have their say, and a program's own buffer is left alone."
+  (cl-flet ((on-p (name &optional text)
+              (let ((noninteractive nil) (flymake-start-on-flymake-mode nil) (enable-local-variables :all))
+                (with-current-buffer (generate-new-buffer name)
+                  (unwind-protect
+                      (let ((buffer-file-name "/nowhere/live.el"))
+                        (insert (or text "(car 1)\n"))
+                        (normal-mode)
+                        (prog1 flymake-mode (flymake-mode -1) (set-buffer-modified-p nil)))
+                    (kill-buffer))))))
+    (should (on-p "live.el"))
+    (should-not (on-p " *live*"))
+    (should-not (on-p "live.el" "(car 1)\n;; Local Variables:\n;; romacs-lint-live: nil\n;; End:\n"))
+    (let ((romacs-lint-live nil)) (should-not (on-p "live.el")))))
+
+(ert-deftest romacs-lint-live-sends-no-remote-name ()
+  "A worker is not to look beside a remote file, nor to boot without Lisp."
+  (romacs-lint-live-tests--here
+    (let (sent)
+      (cl-letf (((symbol-function 'isolate-spawn)
+                 (lambda (_ path &rest _) (setq sent (list path isolate-boot)) (lambda () nil))))
+        (let ((buffer-file-name "/ssh:nowhere:/live.el") (isolate-boot 'bare))
+          (romacs-lint-live-tests--start "(car 1)\n")
+          (should (equal (list (buffer-name) 'source) sent)))))))
 
 (ert-deftest romacs-lint-live-judges-by-this-session ()
   "What depends on what is loaded is marked only if it is so here."
@@ -149,7 +262,9 @@
             ((symbol-function 'live-macro) (cons 'macro #'ignore)))
     (cl-flet ((true-p (loaded rule symbol &rest more)
                 (intern symbol)
-                (and (romacs-lint-live--true-p (append (list :rule rule :level "error" :symbol symbol) more) loaded) t)))
+                (and (romacs-lint-live--true-p (append (list :rule rule :level "error" :symbol symbol) more)
+                                                  (and loaded (lambda (name) (not (fboundp (intern-soft name))))))
+                     t)))
       (should-not (true-p nil "undefined" "live-no-such"))
       (should (true-p t "undefined" "live-no-such"))
       (should-not (true-p t "undefined" "live-two"))
@@ -157,11 +272,11 @@
       (should-not (true-p t "arity" "live-two" :argc 2))
       (should (true-p t "arity" "live-two" :argc 1))
       ;; The draft's own definition is what counts.
-      (should (true-p t "arity" "live-two"))
+      (should (true-p t "arity" "live-two" :argc 2 :own t))
       (should-not (true-p t "arity" "car" :argc 2 :unknown '(live-macro)))
       (should-not (true-p t "arity" "car" :argc 2 :unknown '(live-no-such)))
       (should (true-p t "arity" "car" :argc 2 :unknown '(live-two)))
-      (should-not (romacs-lint-live--true-p '(:rule "arity" :level "hint" :symbol "car") t)))))
+      (should-not (romacs-lint-live--true-p '(:rule "arity" :level "hint" :symbol "car") #'always)))))
 
 (ert-deftest romacs-lint-live-moves-ranges ()
   (dolist (case '(("abc def" "abc def" (5 8) (5 8))

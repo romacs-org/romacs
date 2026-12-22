@@ -777,7 +777,7 @@ be used instead.
   (add-hook 'completion-at-point-functions
             #'elisp-completion-at-point nil 'local)
   (add-hook 'flymake-diagnostic-functions #'romacs-lint-live-flymake nil t)
-  (when (and buffer-file-name (not noninteractive)) (romacs-lint-live-setup))
+  (romacs-lint-live-setup)
   (add-hook 'context-menu-functions #'elisp-context-menu 10 t))
 
 ;; Font-locking support.
@@ -2661,10 +2661,17 @@ ARGLIST is either a string, or a list of strings or symbols."
 
 ;;; Flymake support
 
+(defun elisp-flymake-byte-compile (report &rest args)
+  "Check this buffer as `romacs-lint-live-flymake' does, unless it is here too.
+REPORT and ARGS are as for it."
+  (if (memq #'romacs-lint-live-flymake flymake-diagnostic-functions)
+      (funcall report nil)
+    (apply #'romacs-lint-live-flymake report args)))
+(put 'elisp-flymake-byte-compile 'flymake-always-safe t)
+(make-obsolete 'elisp-flymake-byte-compile #'romacs-lint-live-flymake "0.1.0")
+
 (define-obsolete-function-alias 'elisp-flymake-checkdoc
-  #'romacs-lint-live-flymake "0.1.0")
-(define-obsolete-function-alias 'elisp-flymake-byte-compile
-  #'romacs-lint-live-flymake "0.1.0")
+  #'elisp-flymake-byte-compile "0.1.0")
 
 ;; Init files and directory locals of packages set it.
 (defvar elisp-flymake-byte-compile-load-path (list "./") "Unused.")

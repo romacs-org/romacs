@@ -9,7 +9,7 @@
 ;; or a function-quoted name.
 ;;
 ;; Text being typed is rarely whole.  A form that does not read can hide
-;; only itself: reading goes on at the next line that starts with a paren.
+;; only itself: reading goes on after it, at the next line that starts one.
 
 ;;; Code:
 
@@ -19,6 +19,10 @@
   "How many forms may fail to read before a text is given up.
 Each unclosed one is read to the end of the text.")
 
+(defconst romacs-lint-read--resume "^([^][ \t\n()\"';]*\\(?:def\\|require\\|provide\\)[^][ \t\n()\"';]*[ \t\n]"
+  "Where a text goes on after a form that does not end.
+Any other paren at the start of a line may be prose in a docstring.")
+
 (defun romacs-lint-read--next-form ()
   "Move to the next top-level form; nil when there is none."
   (while (progn (skip-chars-forward " \t\n\f\r") (eq (char-after) ?\;)) (forward-line))
@@ -27,26 +31,28 @@ Each unclosed one is read to the end of the text.")
 (defun romacs-lint-read (text &optional reader on-error resume)
   "TEXT's top-level forms as (FORMS . ERROR): each form (LINE . FORM), ERROR
 what the first form that READER, default `read', cannot read is, or nil.
-Call ON-ERROR with that form's line and position.  Reading ends there, or
-with RESUME goes on at the next line that starts with a paren."
+Call ON-ERROR with that form's line, position and ERROR; if it returns
+nil, a later form that does not read counts instead.  Reading ends
+there, or with RESUME goes on at the next line that starts a form, a
+definition if ERROR is that the text ends inside this one."
   (with-temp-buffer
     (insert text)
     (goto-char (point-min))
-    (let ((broken 0) forms problem)
+    (let ((broken 0) forms problem final)
       (while (romacs-lint-read--next-form)
         (let ((start (point)) (line (line-number-at-pos)))
           (condition-case err
               (push (cons line (funcall (or reader #'read) (current-buffer))) forms)
             (error
-             (unless problem
+             (unless final
                (setq problem (format "the form at line %d: %s" line
                                      (if (eq (car err) 'end-of-file) "the file ends inside it"
-                                       (error-message-string err))))
-               (when on-error (funcall on-error line start)))
+                                       (error-message-string err)))
+                     final (or (null on-error) (funcall on-error line start problem))))
              (goto-char (1+ start))
              (if (and resume (< (setq broken (1+ broken)) romacs-lint-read--broken-limit)
-                      (re-search-forward "^(" nil t))
-                 (backward-char)
+                      (re-search-forward (if (eq (car err) 'end-of-file) romacs-lint-read--resume "^(") nil t))
+                 (goto-char (match-beginning 0))
                (goto-char (point-max)))))))
       (cons (nreverse forms) problem))))
 

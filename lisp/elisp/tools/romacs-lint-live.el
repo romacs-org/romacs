@@ -18,6 +18,7 @@
 (require 'cl-lib)
 (require 'flymake)
 (require 'romacs-call)
+(require 'romacs-help-index)
 
 (declare-function isolate-spawn "isolate" (function &rest args))
 (declare-function isolate-on-done "isolate" (future callback))
@@ -27,16 +28,18 @@
 (defcustom romacs-lint-live t
   "Whether to check a file of Emacs Lisp as you edit it."
   :type 'boolean
+  :safe #'booleanp
   :group 'lisp)
 
 (cl-defstruct romacs-lint-live--check
-  "A buffer's check: where to REPORT, the TEXT a worker has, or nil when
-none does, and whether to check AGAIN after it."
-  report text again)
+  "A check of BUFFER: where to REPORT, the TEXT a worker has, or nil when
+none does, whether to check AGAIN after it, and why the last one FAILED."
+  buffer report text again failed)
 
 (defvar-local romacs-lint-live--check nil
   "This buffer's `romacs-lint-live--check', or nil before the first.
-A major mode's `kill-all-local-variables' ends it.")
+A major mode's `kill-all-local-variables' ends it; an indirect clone
+starts with its base's, which is not its own.")
 
 ;;;; What is true here
 
@@ -44,31 +47,78 @@ A major mode's `kill-all-local-variables' ends it.")
   "Whether this session has loaded the file this buffer visits."
   (and buffer-file-name (load-history-filename-element (load-history-regexp buffer-file-name)) t))
 
-(defun romacs-lint-live--true-p (finding loaded)
+(defun romacs-lint-live--mentioned-p (name text)
+  "Whether TEXT has NAME other than as a function used: a macro may define it."
+  (let ((case-fold-search nil))
+    (string-match-p (concat "\\(?:\\`\\|[^#]'\\|[] \t\n`,\"[]\\)" (regexp-quote name)
+                            "\\(?:[] \t\n()'`\"[]\\|\\'\\)")
+                    text)))
+
+(defun romacs-lint-live--undefined (text)
+  "A function telling whether a name used in TEXT is no function's, or nil.
+It is nil unless this session has loaded the file: only then does it know
+what the file uses."
+  (when (romacs-lint-live--loaded-p)
+    (let ((buffer (current-buffer)) (index 'unread))
+      (lambda (name)
+        (and (not (fboundp (intern-soft name)))
+             (not (romacs-lint-live--mentioned-p name text))
+             (progn
+               (when (eq index 'unread)
+                 (setq index (romacs-help-index-then
+                              (lambda ()
+                                (when (buffer-live-p buffer)
+                                  (with-current-buffer buffer (when flymake-mode (flymake-start))))))))
+               (and (not (eq index 'pending))
+                    (not (and index (gethash name index))))))))))
+
+(defun romacs-lint-live--true-p (finding undefined)
   "Whether FINDING, the lint worker's, is to be marked in this session.
-LOADED says that the session has loaded the file, and so what it uses."
-  (let ((name (intern-soft (plist-get finding :symbol)))
-        (argc (plist-get finding :argc)))
+UNDEFINED is as `romacs-lint-live--undefined' returns it."
+  (let* ((symbol (plist-get finding :symbol))
+         (name (intern-soft symbol))
+         (argc (plist-get finding :argc)))
     (and (not (equal (plist-get finding :level) "hint"))
+         ;; The worker read such a name as it is written.
+         (not (cl-some (lambda (shorthand) (string-prefix-p (car shorthand) symbol)) read-symbol-shorthands))
          ;; Inside a macro's call, a list may be no call.
          (cl-every (lambda (head) (and (fboundp head) (not (macrop head)))) (plist-get finding :unknown))
          (pcase (plist-get finding :rule)
-           ("undefined" (and loaded (not (fboundp name))))
+           ("undefined" (and undefined (funcall undefined symbol)))
            ("variable-as-function" (not (fboundp name)))
-           ("arity" (or (null argc)
+           ("arity" (or (plist-get finding :own) (null argc)
                         (let ((arity (and (fboundp name) (romacs-call-arity name))))
                           (or (not (consp arity)) (not (romacs-call-takes-p arity argc))))))
            (_ t)))))
 
-(defun romacs-lint-live--message (finding)
-  "What to say of FINDING where the reader sees no more of it than this."
-  (pcase (plist-get finding :rule)
-    ("read" (concat "Does not read: "
-                    (string-remove-prefix (format "the form at line %d: " (plist-get finding :line))
-                                          (plist-get finding :message))
-                    "."))
-    ("undefined" (format "%s: Not defined." (plist-get finding :symbol)))
-    (_ (format "%s: %s" (plist-get finding :symbol) (plist-get finding :message)))))
+(defun romacs-lint-live--draft-arguments (symbol text)
+  "The arguments TEXT defines SYMBOL, a name, to take, in a list, or nil."
+  (let ((case-fold-search nil))
+    (when (string-match (concat "^[ \t]*(\\(?:cl-\\)?def[^ \t\n]*[ \t\n]+" (regexp-quote symbol) "[ \t\n]+(") text)
+      (ignore-errors (list (car (read-from-string text (1- (match-end 0)))))))))
+
+(defun romacs-lint-live--arguments (finding text)
+  "The arguments the function of FINDING, an \"arity\" one, takes, in a list.
+Nil where neither TEXT nor this session tells."
+  (let ((name (intern-soft (plist-get finding :symbol))))
+    (if (plist-get finding :own)
+        (romacs-lint-live--draft-arguments (plist-get finding :symbol) text)
+      (when-let* (((fboundp name)) (arguments (help-function-arglist name t)) ((listp arguments)))
+        (list arguments)))))
+
+(defun romacs-lint-live--message (finding text)
+  "What to say of FINDING in TEXT where the reader sees no more of it than this."
+  (let ((symbol (plist-get finding :symbol)) (argc (plist-get finding :argc)))
+    (pcase (plist-get finding :rule)
+      ("read" (concat "Does not read: "
+                      (string-remove-prefix (format "the form at line %d: " (plist-get finding :line))
+                                            (plist-get finding :message))
+                      "."))
+      ("undefined" (format "%s: No such function." symbol))
+      ((and "arity" (guard argc) (let `(,arguments) (romacs-lint-live--arguments finding text)))
+       (format "%s: Got %d argument%s, takes %s." symbol argc (if (= argc 1) "" "s")
+               (if arguments (format "%S" (cdr (help--make-usage symbol arguments))) "none")))
+      (_ (format "%s: %s" symbol (plist-get finding :message))))))
 
 ;;;; Where it is now
 
@@ -99,95 +149,118 @@ It gives nil for one that the change from OLD to NEW touches or meets."
 
 ;;;; Checking
 
-(defun romacs-lint-live--head-end (beg)
-  "Where the head of the form at BEG ends: a lone paren is easily missed."
+(defun romacs-lint-live--head (beg)
+  "The range (BEG END) of the first name in the form at BEG, as calls are marked."
   (save-excursion
     (goto-char beg)
     (skip-chars-forward "(")
-    (skip-syntax-forward "w_")
-    (max (point) (1+ beg))))
+    (let ((start (point)))
+      (skip-syntax-forward "w_")
+      (if (< start (point)) (list start (point)) (list beg (1+ beg))))))
 
 (defun romacs-lint-live--text ()
   "The whole text of this buffer."
   (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max))))
 
+(defun romacs-lint-live--problem (finding text move)
+  "The Flymake diagnostic for FINDING in TEXT, or nil without a place.
+MOVE gives where a range of TEXT is now."
+  (when-let* ((beg (plist-get finding :beg))
+              (range (funcall move beg (plist-get finding :end))))
+    (when (equal (plist-get finding :rule) "read")
+      (setq range (romacs-lint-live--head (car range))))
+    (flymake-make-diagnostic (current-buffer) (car range) (cadr range)
+                             (if (equal (plist-get finding :level) "error") :error :warning)
+                             (romacs-lint-live--message finding text))))
+
 (defun romacs-lint-live--problems (findings text)
   "This buffer's Flymake diagnostics for FINDINGS, a worker's on TEXT."
   (let ((move (romacs-lint-live--mover text (romacs-lint-live--text)))
-        (loaded (romacs-lint-live--loaded-p)))
+        (undefined (romacs-lint-live--undefined text)))
     (cl-loop for finding in findings
-             for beg = (plist-get finding :beg)
-             for range = (and beg (romacs-lint-live--true-p finding loaded)
-                              (funcall move beg (plist-get finding :end)))
-             when range
-             collect (flymake-make-diagnostic
-                      (current-buffer) (car range)
-                      (if (equal (plist-get finding :rule) "read")
-                          (romacs-lint-live--head-end (car range))
-                        (cadr range))
-                      (if (equal (plist-get finding :level) "error") :error :warning)
-                      (romacs-lint-live--message finding)))))
+             for problem = (and (romacs-lint-live--true-p finding undefined)
+                                (romacs-lint-live--problem finding text move))
+             when problem collect problem)))
 
 (defun romacs-lint-live--start (check)
   "Have a worker lint this buffer's text for CHECK."
-  (let ((buffer (current-buffer))
-        (text (romacs-lint-live--text))
-        (isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
-    (setf (romacs-lint-live--check-text check) text
-          (romacs-lint-live--check-again check) nil)
-    (isolate-on-done
-     (isolate-spawn 'romacs-lint-places
-                    ;; A worker reads the libraries beside a local file only.
-                    (if (and buffer-file-name (not (file-remote-p buffer-file-name)))
-                        buffer-file-name
-                      (buffer-name))
-                    text :name "lint" :require '(romacs-lint-snippet))
-     (lambda (future)
-       (when (buffer-live-p buffer)
-         (with-current-buffer buffer
-           (when (eq check romacs-lint-live--check)
-             (romacs-lint-live--done check future))))))))
+  (setf (romacs-lint-live--check-again check) nil)
+  (condition-case err
+      (let* ((buffer (current-buffer))
+             (text (romacs-lint-live--text))
+             (isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
+             (future (isolate-spawn 'romacs-lint-places
+                                    ;; A worker reads the libraries beside a local file only.
+                                    (if (and buffer-file-name (not (file-remote-p buffer-file-name)))
+                                        buffer-file-name
+                                      (buffer-name))
+                                    text :name "lint" :require '(romacs-lint-snippet))))
+        (setf (romacs-lint-live--check-text check) text)
+        (isolate-on-done
+         future
+         (lambda (future)
+           (when (buffer-live-p buffer)
+             (with-current-buffer buffer
+               (when (eq check romacs-lint-live--check)
+                 (romacs-lint-live--done check future)))))))
+    (error (romacs-lint-live--failed check err))))
+
+(defun romacs-lint-live--failed (check err)
+  "Say that CHECK ended with ERR, once for each ERR; the marks stay, and
+the next request tries again."
+  (let ((why (error-message-string err)))
+    (setf (romacs-lint-live--check-text check) nil)
+    (unless (equal why (romacs-lint-live--check-failed check))
+      (setf (romacs-lint-live--check-failed check) why)
+      (message "Could not check %s: %s" (buffer-name) why))
+    ;; No mark is in this region, so none goes.
+    (when flymake-mode (funcall (romacs-lint-live--check-report check) nil :region '(0 . 0)))))
 
 (defun romacs-lint-live--done (check future)
   "Report what FUTURE found for CHECK, or that it failed."
-  (let ((text (romacs-lint-live--check-text check))
-        (report (romacs-lint-live--check-report check)))
+  (let ((text (romacs-lint-live--check-text check)))
     (setf (romacs-lint-live--check-text check) nil)
     (when flymake-mode
       (condition-case err
-          (let ((problems (romacs-lint-live--problems (isolate-await future) text)))
-            ;; One run may report twice: the region has each replace the last.
-            (save-restriction
-              (widen)
-              (funcall report problems :region (cons (point-min) (point-max))))
-            (when (romacs-lint-live--check-again check)
-              (romacs-lint-live--start check)))
-        (error
-         (funcall report :panic :explanation (error-message-string err))
-         (message "Elisp checks stopped in %s: %s" (buffer-name) (error-message-string err)))))))
+          (save-restriction
+            (widen)
+            (let ((problems (romacs-lint-live--problems (isolate-await future) text)))
+              ;; One run may report twice: the region has each replace the last.
+              (funcall (romacs-lint-live--check-report check) problems
+                       :region (cons (point-min) (point-max)))
+              (setf (romacs-lint-live--check-failed check) nil)))
+        (error (romacs-lint-live--failed check err)))
+      (when (romacs-lint-live--check-again check)
+        (romacs-lint-live--start check)))))
 
 ;;;###autoload
 (defun romacs-lint-live-flymake (report &rest _)
   "Check this Emacs Lisp buffer in a worker and REPORT its problems.
 A member of `flymake-diagnostic-functions'.  A request that arrives while
-a worker reads an earlier text is answered from that text at once it is
+a worker reads an earlier text is answered from that text once it is
 read, then from the text of then."
-  (let ((check (or romacs-lint-live--check
-                   (setq romacs-lint-live--check (make-romacs-lint-live--check)))))
-    (setf (romacs-lint-live--check-report check) report)
-    (if (romacs-lint-live--check-text check)
-        (setf (romacs-lint-live--check-again check) t)
-      (condition-case err
-          (romacs-lint-live--start check)
-        (error (setf (romacs-lint-live--check-text check) nil)
-               (signal (car err) (cdr err)))))))
+  (unless (and romacs-lint-live--check
+               (eq (current-buffer) (romacs-lint-live--check-buffer romacs-lint-live--check)))
+    (setq romacs-lint-live--check (make-romacs-lint-live--check :buffer (current-buffer))))
+  (setf (romacs-lint-live--check-report romacs-lint-live--check) report)
+  (if (romacs-lint-live--check-text romacs-lint-live--check)
+      (setf (romacs-lint-live--check-again romacs-lint-live--check) t)
+    (romacs-lint-live--start romacs-lint-live--check)))
 (put 'romacs-lint-live-flymake 'flymake-always-safe t)
+
+(defun romacs-lint-live--turn-on ()
+  "Check this buffer as it is edited, if its options say so."
+  (remove-hook 'hack-local-variables-hook #'romacs-lint-live--turn-on t)
+  (when (and romacs-lint-live (not flymake-mode) (not (bound-and-true-p global-flycheck-mode)))
+    (flymake-mode 1)))
 
 ;;;###autoload
 (defun romacs-lint-live-setup ()
-  "Check this buffer as it is edited, if `romacs-lint-live' says so."
-  (when (and romacs-lint-live (not (bound-and-true-p global-flycheck-mode)))
-    (flymake-mode 1)))
+  "Check this buffer as it is edited, once its local variables are known.
+Only a visited file is checked, not text a program reads in a buffer of
+its own."
+  (when (and buffer-file-name (not noninteractive) (not (string-prefix-p " " (buffer-name))))
+    (add-hook 'hack-local-variables-hook #'romacs-lint-live--turn-on nil t)))
 
 (provide 'romacs-lint-live)
 ;;; romacs-lint-live.el ends here
