@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 getrandom.workspace = true
-rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
