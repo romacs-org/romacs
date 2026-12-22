@@ -1034,6 +1034,33 @@ and `fake-toasts'."
                     (car (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
                    "1 message"))))
 
+(ert-deftest romacs-mail-tree-formats-only-the-rows-shown ()
+  "Opened on a message far down, and when some of its snippets come."
+  (let ((rows (vconcat (cl-loop for i from 1 to 600
+                                collect (romacs-mail-tests--tree-row
+                                         i (and (> i 1) 1) (if (= i 1) 0 1) "Ann <a@x>" (if (= i 590) '("inbox" "unread") '("inbox"))
+                                         (format "Row %d" i) "Topic" nil))))
+        (made nil))
+    (with-temp-buffer
+      (romacs-mail-tree-mode)
+      (setq romacs-mail-tree--thread-id 7)
+      (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
+                 ((symbol-function 'romacs-mail-tree--format-row)
+                  (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
+        (save-window-excursion
+          (set-window-buffer nil (current-buffer))
+          (romacs-mail-tree--apply rows t)
+          (should (eql (romacs-mail-tree--id-at-point) 590))
+          (should (< (length made) 200))
+          (setq made nil)
+          (romacs-mail-tree--on-snippets
+           (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "589" "come late" "3" "far away")))
+          (romacs-list-rows--freshen t)
+          (should (equal (sort made #'<) '(3 589)))
+          (should (string-search "come late" (buffer-string)))
+          (romacs-mail-tree--goto 3 t)
+          (should (string-search "far away" (buffer-string))))))))
+
 (ert-deftest romacs-mail-tree-topology-lanes-and-path ()
   "Forks take a lane right of their parent's, whose rail runs down to its
 last reply; a selected row lights the rails and branches up to its root."

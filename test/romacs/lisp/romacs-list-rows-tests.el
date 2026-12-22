@@ -420,6 +420,25 @@ whether the row named was written before that or not."
       (romacs-list-rows-grow)
       (should (equal (romacs-list-rows-tests--ids) '(8))))))
 
+(ert-deftest romacs-list-rows-finds-a-row-past-its-text ()
+  "Its page alone is read, rows above it too; in two windows neither moves
+off its row."
+  (let ((rows (romacs-list-rows-tests--rows 3000)))
+    (romacs-list-rows-tests--with (romacs-rows-sequence rows)
+      (should (>= 2 (romacs-list-rows-tests--reads (should (romacs-list-rows-find 2000 2000)))))
+      (should (= (plist-get (romacs-list-row) :id) 2000))
+      (should (= (window-point) (point)))
+      (should (< (get-text-property (window-start) 'romacs-list-id) 2000))
+      (should (< (plist-get romacs-list-rows--ends :rows) 200))
+      (should-not (romacs-list-rows-find 5000 5000))
+      (romacs-list-rows-find 0 0)
+      (let ((two (split-window-below)))
+        (set-window-point two (romacs-list--find 3))
+        (should (romacs-list-rows-find 900 900))
+        (should (= (get-text-property (window-point two) 'romacs-list-id) 3)))
+      (romacs-list-rows-grow)
+      (romacs-list-rows-tests--same (buffer-string) rows))))
+
 (ert-deftest romacs-list-rows-narrowed-takes-no-row ()
   (let* ((rows (romacs-list-rows-tests--rows 6)) (land nil) (slow nil)
          (source (romacs-rows-source (lambda (_view anchor _n land-it)

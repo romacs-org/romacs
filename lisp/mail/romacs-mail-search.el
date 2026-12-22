@@ -341,7 +341,8 @@ list's filter stay."
             romacs-mail-search--partial (and (integerp total) (> total romacs-mail-search-live-limit)))
       (if (and romacs-mail-search--source (equal shown romacs-mail-search--shown)
                (not (romacs-list-rows-filter-text)))
-          (romacs-rows-changed romacs-mail-search--source)
+          ;; Shown again a moment ago, it may have been drawn from these rows.
+          (unless (romacs-list-rows-current-p) (romacs-rows-changed romacs-mail-search--source))
         (romacs-mail-search--show-source db from where args)
         (setq romacs-mail-search--shown shown))
       (romacs-mail-search--restore-point)
@@ -677,6 +678,7 @@ It persists in the image, as `romacs-option-save' does."
 \\{romacs-mail-search-mode-map}"
   :interactive nil
   (setq-local romacs-list-rows-columns romacs-mail-search--columns
+              romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-search-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-search--target

@@ -29,6 +29,9 @@
 (defvar romacs-complete-count-format)
 (defvar romacs-mail-query-history)
 
+(defconst romacs-mail-find-slice 20
+  "The rows a mail list grows by at once: each is fitted by its pixels.")
+
 (defconst romacs-mail-find-live-delay 0.12
   "Idle seconds after a key before the query typed so far is acted on.")
 

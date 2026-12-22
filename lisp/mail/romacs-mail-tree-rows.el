@@ -184,10 +184,10 @@ and :common, the tags every row has."
     (romacs-mail-tree--find rows index -1 (lambda (row) (< (romacs-mail-tree--depth row) depth)))))
 
 (defun romacs-mail-tree--goto (id &optional quiet)
-  "Move to the row of message ID, growing the list to it; return its start.
+  "Move to the row of message ID, its page shown; return its start.
 Unless QUIET, report when the row is not shown, as under a filter."
-  (let ((pos (or (romacs-list-goto id)
-                 (progn (romacs-list-rows-grow) (romacs-list-goto id)))))
+  (let* ((index (and romacs-mail-tree--index (gethash id romacs-mail-tree--index)))
+         (pos (and index (romacs-list-rows-find id index))))
     (if pos
         (progn
           (when (eq (window-buffer (selected-window)) (current-buffer))
@@ -277,15 +277,17 @@ first unread row, else the first."
 
 ;;; Lazy paging and redisplay
 
-(defun romacs-mail-tree--lazy-source (rows format)
+(defun romacs-mail-tree--lazy-source (rows format index)
   "A source over the vector ROWS, row I made a list row by (FORMAT I) on demand.
-The list rows are kept in `romacs-mail-tree--formatted'."
+INDEX has the place of each by its id.  The list rows are kept in
+`romacs-mail-tree--formatted'."
   (let* ((cache (make-vector (length rows) nil))
          (inner (romacs-rows-sequence cache :id 0)))
     (setq romacs-mail-tree--formatted cache)
     (romacs-rows-source
      (lambda (view anchor n land)
-       (let* ((page (funcall (romacs-rows-source-ask inner) view anchor n land))
+       (let* ((anchor (pcase anchor (`(at ,id . ,key) `(at nil . ,(gethash id index key))) (_ anchor)))
+              (page (funcall (romacs-rows-source-ask inner) view anchor n land))
               (start (plist-get page :start)))
          (dotimes (k (plist-get page :n))
            (let ((i (+ start k)))
@@ -336,7 +338,7 @@ When KEEP-ID is `keep', preserve each window's selected row."
           romacs-mail-tree--width width
           romacs-list-rows-columns (romacs-mail-tree--columns-for (romacs-mail-tree--narrow-p width))
           romacs-mail-tree--format (romacs-mail-tree--formatter visible width romacs-mail-tree--places)
-          romacs-mail-tree--source (romacs-mail-tree--lazy-source visible romacs-mail-tree--format)))
+          romacs-mail-tree--source (romacs-mail-tree--lazy-source visible romacs-mail-tree--format index)))
   (romacs-list-rows-show romacs-mail-tree--source nil (eq keep-id 'keep))
   (when (and keep-id (not (eq keep-id 'keep))) (romacs-mail-tree--goto keep-id t))
   (romacs-mail-find-mark-row)
@@ -354,17 +356,15 @@ When KEEP-ID is `keep', preserve each window's selected row."
 
 (defun romacs-mail-tree--refresh-in-place (&optional ids)
   "Draw the shown rows again from their rows' current state, each in its place.
-With IDS, only the rows of those message ids changed.  A row already
-drawn is formatted again at once, so the list finds it by its id."
+With IDS, only the rows of those message ids changed.  Each is formatted
+again when a page asks for it."
   (let* ((visible romacs-mail-tree--visible) (formatted romacs-mail-tree--formatted)
          (one (lambda (i id)
                 (aset visible i (gethash id romacs-mail-tree--by-id (aref visible i)))
-                (when (aref formatted i) (aset formatted i (funcall romacs-mail-tree--format i))))))
-    (if (and ids romacs-mail-tree--index)
+                (aset formatted i nil))))
+    (if ids
         (dolist (id ids) (when-let* ((i (gethash id romacs-mail-tree--index))) (funcall one i id)))
-      (dotimes (i (length visible))
-        (let ((id (gethash "id" (aref visible i))))
-          (when (or (null ids) (memq id ids)) (funcall one i id))))))
+      (dotimes (i (length visible)) (funcall one i (gethash "id" (aref visible i))))))
   (romacs-rows-changed romacs-mail-tree--source ids))
 
 (provide 'romacs-mail-tree-rows)
