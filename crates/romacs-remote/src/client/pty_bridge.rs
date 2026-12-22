@@ -20,7 +20,7 @@ use romacs_remote_proto::path::{RemotePath, parse_remote_path};
 use rustix::termios::{OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr};
 
 use super::conn::{EventSink, RemoteConn};
-use super::transport::{Serve, connect_serving};
+use super::transport::{Serve, connect};
 
 /// Exit status when the remote cannot hold persistent PTYs and no fallback
 /// command was given.
@@ -59,7 +59,7 @@ fn rpc_text(err: &RpcError) -> String {
 
 /// Connect to the daemon serving `remote`, if it holds persistent PTYs.
 fn connect_persistent(remote: &RemotePath, sink: EventSink) -> Option<Arc<RemoteConn>> {
-    let conn = connect_serving(remote, Serve::Daemon, Duration::from_secs(5), sink).ok()?;
+    let conn = connect(remote, Serve::Daemon, Duration::from_secs(5), sink, &mut || false).ok()?;
     if conn.hello.capabilities & CAP_PERSISTENT_PTY != 0 {
         Some(conn)
     } else {
@@ -106,7 +106,7 @@ fn wait_for_end(conn: &RemoteConn, proc_id: u64, events: &crossbeam_channel::Rec
         match events.recv_timeout(Duration::from_millis(500)) {
             Ok(BridgeEvent::Exited(code, signal)) => return exit_status(code, signal),
             Ok(BridgeEvent::Hangup) => {
-                let _ = conn.call_with_timeout(Request::PtyDetach { proc_id }, Duration::from_secs(1));
+                let _ = conn.ask_within(Request::PtyDetach { proc_id }, Duration::from_secs(1), &mut || false);
                 return 0;
             }
             Ok(BridgeEvent::Detached) => return notice_detached(b"detached by the remote daemon"),
@@ -324,7 +324,7 @@ pub fn close(remote: &str, target: &str) -> Result<(), String> {
     let Some(proc_id) = resolve_target(&infos, target) else {
         return Err(format!("no persistent PTY {target}"));
     };
-    let res = conn.call_with_timeout(Request::PtyClose { proc_id }, Duration::from_secs(10));
+    let res = conn.ask_within(Request::PtyClose { proc_id }, Duration::from_secs(10), &mut || false);
     conn.close();
     match res {
         Ok(_) => Ok(()),

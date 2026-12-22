@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use romacs_remote_proto::msg::{ErrorCode, Event, PROC_WINDOW, Request, Response, RpcError};
 
-use super::conn::{self, RemoteConn};
+use super::conn::{self, Quit, RemoteConn};
 use crate::lock;
 
 /// One message of a process's input, and how many the agent may still have
@@ -215,12 +215,12 @@ fn pipe() -> Result<Pipe, RpcError> {
 
 impl RemoteConn {
     /// Start LAUNCH on this connection, bridged to local pipes.
-    pub fn spawn_process(self: &Arc<Self>, launch: Launch) -> Result<RemoteProcBridge, RpcError> {
-        start(self, launch)
+    pub fn spawn_process(self: &Arc<Self>, launch: Launch, quit: &mut Quit<'_>) -> Result<RemoteProcBridge, RpcError> {
+        start(self, launch, quit)
     }
 }
 
-fn start(conn: &Arc<RemoteConn>, launch: Launch) -> Result<RemoteProcBridge, RpcError> {
+fn start(conn: &Arc<RemoteConn>, launch: Launch, quit: &mut Quit<'_>) -> Result<RemoteProcBridge, RpcError> {
     let Launch { program, args, cwd, env, pty, separate_stderr } = launch;
     let (stdout_read, stdout) = pipe()?;
     let (stdin_read, stdin_write) = pipe()?;
@@ -229,7 +229,7 @@ fn start(conn: &Arc<RemoteConn>, launch: Launch) -> Result<RemoteProcBridge, Rpc
 
     let spawning = conn.live.procs.spawning().ok_or_else(conn::closed)?;
     let (id, remote_pid, tty_name) =
-        match conn.call(Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr })? {
+        match conn.ask(Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr }, quit)? {
             Response::ProcSpawned { proc_id, pid, tty_name } => (proc_id, pid, tty_name),
             other => return Err(RpcError::new(ErrorCode::Io, format!("unexpected spawn reply: {other:?}"))),
         };

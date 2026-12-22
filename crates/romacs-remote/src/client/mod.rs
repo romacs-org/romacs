@@ -22,8 +22,10 @@ use romacs_remote_proto::path::RemotePath;
 
 use self::cache::{CachedDir, CachedFile};
 use self::conn::RemoteConn;
+use self::transport::Serve;
 use crate::lock;
 
+pub use self::conn::Quit;
 pub use self::procs::{Exit, Launch, RemoteProcBridge, RemoteProcess};
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(5);
@@ -83,7 +85,7 @@ impl RemoteManager {
             .is_some_and(|c| c.is_alive())
     }
 
-    pub fn get_or_connect(&self, remote: &RemotePath) -> Result<Arc<RemoteConn>, RpcError> {
+    pub fn get_or_connect(&self, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<Arc<RemoteConn>, RpcError> {
         let key = remote.connection_key();
         {
             let guard = lock(&self.conns);
@@ -98,13 +100,13 @@ impl RemoteManager {
         let sink = Arc::new(move |ev: Event| {
             handle_remote_event(&key_for_sink, ev, &watches);
         });
-        let conn = transport::connect_remote(remote, self.cache_ttl, sink)?;
+        let conn = transport::connect(remote, Serve::Stdio, self.cache_ttl, sink, quit)?;
         lock(&self.conns).insert(key, Arc::clone(&conn));
         Ok(conn)
     }
 
-    pub fn remote_home(&self, remote: &RemotePath) -> Result<String, RpcError> {
-        Ok(self.get_or_connect(remote)?.hello.home.clone())
+    pub fn remote_home(&self, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<String, RpcError> {
+        Ok(self.get_or_connect(remote, quit)?.hello.home.clone())
     }
 
     pub fn disconnect(&self, key: &str) -> bool {
@@ -162,13 +164,13 @@ impl RemoteManager {
         }
     }
 
-    pub fn stat(&self, remote: &RemotePath, follow: bool) -> Result<Option<FileAttr>, RpcError> {
-        let conn = self.get_or_connect(remote)?;
+    pub fn stat(&self, remote: &RemotePath, follow: bool, quit: &mut Quit<'_>) -> Result<Option<FileAttr>, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
         let (cached, asked) = conn.recall(|cache| cache.get_stat(&remote.localname, follow));
         if let Some(cached) = cached {
             return Ok(cached);
         }
-        match conn.call(Request::Stat { path: remote.localname.clone(), follow_links: follow })? {
+        match conn.ask(Request::Stat { path: remote.localname.clone(), follow_links: follow }, quit)? {
             Response::Stat { attr, watched } => {
                 let mut cache = lock(&conn.cache);
                 let watched = cache.promised(watched, asked);
@@ -179,20 +181,20 @@ impl RemoteManager {
         }
     }
 
-    pub fn access(&self, remote: &RemotePath, mode: u8) -> Result<bool, RpcError> {
-        let conn = self.get_or_connect(remote)?;
-        match conn.call(Request::Access { path: remote.localname.clone(), mode })? {
+    pub fn access(&self, remote: &RemotePath, mode: u8, quit: &mut Quit<'_>) -> Result<bool, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
+        match conn.ask(Request::Access { path: remote.localname.clone(), mode }, quit)? {
             Response::Bool(ok) => Ok(ok),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected access reply: {other:?}"))),
         }
     }
 
-    pub fn truename(&self, remote: &RemotePath) -> Result<String, RpcError> {
-        let conn = self.get_or_connect(remote)?;
+    pub fn truename(&self, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<String, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
         if let Some(cached) = lock(&conn.cache).get_truename(&remote.localname) {
             return Ok(cached);
         }
-        match conn.call(Request::Truename { path: remote.localname.clone() })? {
+        match conn.ask(Request::Truename { path: remote.localname.clone() }, quit)? {
             Response::Text(t) => {
                 lock(&conn.cache).put_truename(&remote.localname, t.clone());
                 Ok(t)
@@ -201,13 +203,13 @@ impl RemoteManager {
         }
     }
 
-    pub fn open_probe(&self, remote: &RemotePath, find_vc: bool) -> Result<OpenProbeResult, RpcError> {
-        let conn = self.get_or_connect(remote)?;
+    pub fn open_probe(&self, remote: &RemotePath, find_vc: bool, quit: &mut Quit<'_>) -> Result<OpenProbeResult, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
         let (cached, asked) = conn.recall(|cache| cache.get_probe(&remote.localname));
         if let Some(cached) = cached {
             return Ok(cached);
         }
-        match conn.call(Request::OpenProbe { path: remote.localname.clone(), find_vc })? {
+        match conn.ask(Request::OpenProbe { path: remote.localname.clone(), find_vc }, quit)? {
             Response::OpenProbe { probe, watched } => {
                 let mut cache = lock(&conn.cache);
                 let watched = cache.promised(watched, asked);
@@ -218,15 +220,15 @@ impl RemoteManager {
         }
     }
 
-    pub fn read_dir(&self, remote: &RemotePath, with_attrs: bool) -> Result<CachedDir, RpcError> {
-        let conn = self.get_or_connect(remote)?;
+    pub fn read_dir(&self, remote: &RemotePath, with_attrs: bool, quit: &mut Quit<'_>) -> Result<CachedDir, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
         let (cached, asked) = conn.recall(|cache| cache.get_dir(&remote.localname));
         if let Some(cached) = cached
             && (!with_attrs || cached.entries.iter().all(|e| e.attr.is_some()))
         {
             return Ok(cached);
         }
-        match conn.call(Request::ReadDir { path: remote.localname.clone(), with_attrs, watch: true })? {
+        match conn.ask(Request::ReadDir { path: remote.localname.clone(), with_attrs, watch: true }, quit)? {
             Response::DirListing { entries, uid_names, gid_names, watched } => {
                 let mut cache = lock(&conn.cache);
                 let watched = cache.promised(watched, asked);
@@ -243,8 +245,9 @@ impl RemoteManager {
         remote: &RemotePath,
         offset: u64,
         max_bytes: Option<u64>,
+        quit: &mut Quit<'_>,
     ) -> Result<(Vec<u8>, u64, i64, u32), RpcError> {
-        let conn = self.get_or_connect(remote)?;
+        let conn = self.get_or_connect(remote, quit)?;
         let full_read = offset == 0 && max_bytes.is_none();
         let (known, asked) = conn.recall(|cache| {
             let path = &remote.localname;
@@ -256,12 +259,8 @@ impl RemoteManager {
             None => None,
         };
         let if_hash = stale.as_ref().map(|f| f.sha256.clone());
-        match conn.call(Request::ReadFile {
-            path: remote.localname.clone(),
-            offset,
-            max_bytes,
-            if_hash_differs: if_hash,
-        })? {
+        let path = remote.localname.clone();
+        match conn.ask(Request::ReadFile { path, offset, max_bytes, if_hash_differs: if_hash }, quit)? {
             Response::FileData { data, total_size, mtime_sec, mtime_nsec, sha256, unchanged, watched } => {
                 let bytes = if unchanged {
                     stale.map_or(data, |f| f.data)
@@ -288,18 +287,13 @@ impl RemoteManager {
         append: bool,
         atomic: bool,
         mode: Option<u32>,
+        quit: &mut Quit<'_>,
     ) -> Result<(u64, Option<FileAttr>), RpcError> {
-        let conn = self.get_or_connect(remote)?;
-        let resp = conn.call(Request::WriteFile {
-            path: remote.localname.clone(),
-            data,
-            offset,
-            append,
-            atomic,
-            mode,
-        })?;
+        let conn = self.get_or_connect(remote, quit)?;
+        let path = remote.localname.clone();
+        let resp = conn.ask(Request::WriteFile { path, data, offset, append, atomic, mode }, quit);
         lock(&conn.cache).invalidate_path(&remote.localname);
-        match resp {
+        match resp? {
             Response::WriteOk { written, attr } => {
                 if let Some(ref a) = attr {
                     lock(&conn.cache).put_stat(&remote.localname, false, Some(a.clone()), false);
@@ -310,7 +304,7 @@ impl RemoteManager {
         }
     }
 
-    pub fn exec_sync<F>(
+    pub fn exec_sync(
         &self,
         remote: &RemotePath,
         program: String,
@@ -319,17 +313,14 @@ impl RemoteManager {
         stdin: Option<Vec<u8>>,
         capture_stdout: bool,
         capture_stderr: bool,
-        poll_quit: F,
-    ) -> Result<ExecResult, RpcError>
-    where
-        F: FnMut() -> bool,
-    {
-        let conn = self.get_or_connect(remote)?;
+        quit: &mut Quit<'_>,
+    ) -> Result<ExecResult, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
         let cwd = if remote.localname.is_empty() { conn.hello.home.clone() } else { remote.localname.clone() };
-        match conn.call_quittable(
+        match conn.ask_within(
             Request::Exec { program, args, cwd, env, stdin, capture_stdout, capture_stderr },
             Duration::from_mins(5),
-            poll_quit,
+            quit,
         )? {
             Response::Exec(res) => Ok(res),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected exec reply: {other:?}"))),
@@ -338,12 +329,17 @@ impl RemoteManager {
 
     /// Start LAUNCH on REMOTE's host, in its own directory by default, and
     /// return local pipes to it for `romacs-vm` or `romacs-term`.
-    pub fn spawn_process(&self, remote: &RemotePath, mut launch: Launch) -> Result<RemoteProcBridge, RpcError> {
-        let conn = self.get_or_connect(remote)?;
+    pub fn spawn_process(
+        &self,
+        remote: &RemotePath,
+        mut launch: Launch,
+        quit: &mut Quit<'_>,
+    ) -> Result<RemoteProcBridge, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
         if launch.cwd.is_empty() {
             launch.cwd.clone_from(if remote.localname.is_empty() { &conn.hello.home } else { &remote.localname });
         }
-        conn.spawn_process(launch)
+        conn.spawn_process(launch, quit)
     }
 
     pub fn drain_watch_events(&self) -> Vec<QueuedWatchEvent> {
@@ -351,33 +347,33 @@ impl RemoteManager {
             .collect()
     }
 
-    pub fn statvfs(&self, remote: &RemotePath) -> Result<FsInfo, RpcError> {
-        let conn = self.get_or_connect(remote)?;
-        match conn.call(Request::StatVfs { path: remote.localname.clone() })? {
+    pub fn statvfs(&self, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<FsInfo, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
+        match conn.ask(Request::StatVfs { path: remote.localname.clone() }, quit)? {
             Response::FsInfo(info) => Ok(info),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected statvfs reply: {other:?}"))),
         }
     }
 
-    pub fn project_files(&self, remote: &RemotePath, ignores: Vec<String>, max_entries: u32) -> Result<Vec<String>, RpcError> {
-        let conn = self.get_or_connect(remote)?;
-        match conn.call(Request::ProjectFiles { root: remote.localname.clone(), ignores, max_entries })? {
+    pub fn project_files(&self, remote: &RemotePath, ignores: Vec<String>, max_entries: u32, quit: &mut Quit<'_>) -> Result<Vec<String>, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
+        match conn.ask(Request::ProjectFiles { root: remote.localname.clone(), ignores, max_entries }, quit)? {
             Response::TextList(files) => Ok(files),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected project_files reply: {other:?}"))),
         }
     }
 
-    pub fn grep(&self, remote: &RemotePath, pattern: String, case_insensitive: bool, max_matches: u32) -> Result<Vec<GrepMatch>, RpcError> {
-        let conn = self.get_or_connect(remote)?;
-        match conn.call(Request::Grep { root: remote.localname.clone(), pattern, case_insensitive, max_matches })? {
+    pub fn grep(&self, remote: &RemotePath, pattern: String, case_insensitive: bool, max_matches: u32, quit: &mut Quit<'_>) -> Result<Vec<GrepMatch>, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
+        match conn.ask(Request::Grep { root: remote.localname.clone(), pattern, case_insensitive, max_matches }, quit)? {
             Response::GrepMatches(matches) => Ok(matches),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected grep reply: {other:?}"))),
         }
     }
 
-    pub fn system_processes(&self, remote: &RemotePath) -> Result<Vec<SysProcInfo>, RpcError> {
-        let conn = self.get_or_connect(remote)?;
-        match conn.call(Request::SystemProcesses)? {
+    pub fn system_processes(&self, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<Vec<SysProcInfo>, RpcError> {
+        let conn = self.get_or_connect(remote, quit)?;
+        match conn.ask(Request::SystemProcesses, quit)? {
             Response::SysProcs(procs) => Ok(procs),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected sysprocs reply: {other:?}"))),
         }

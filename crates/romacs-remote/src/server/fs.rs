@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use romacs_remote_proto::frame::MAX_FRAME_LEN;
 use romacs_remote_proto::msg::{
@@ -464,7 +465,15 @@ pub fn resolve_exec_path(extra: &[String]) -> Vec<String> {
     dirs
 }
 
-pub fn project_files(root: &Path, ignores: &[String], max_entries: u32) -> Result<Response, RpcError> {
+/// An error once the caller of a walk gave up on it.
+fn go_on(cancelled: &AtomicBool) -> Result<(), RpcError> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(RpcError::new(ErrorCode::Cancelled, "Remote search cancelled"));
+    }
+    Ok(())
+}
+
+pub fn project_files(root: &Path, ignores: &[String], max_entries: u32, cancelled: &AtomicBool) -> Result<Response, RpcError> {
     let limit = max_entries.max(1) as usize;
     let mut out = Vec::new();
     let mut queue = VecDeque::new();
@@ -472,6 +481,7 @@ pub fn project_files(root: &Path, ignores: &[String], max_entries: u32) -> Resul
     while let Some(dir) = queue.pop_front() {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
+            go_on(cancelled)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git" || name == "target" || name == "node_modules" || ignores.iter().any(|ig| ig == &name) {
                 continue;
@@ -500,6 +510,7 @@ pub fn grep_dir(
     pattern: &str,
     case_insensitive: bool,
     max_matches: u32,
+    cancelled: &AtomicBool,
 ) -> Result<Response, RpcError> {
     let needle = if case_insensitive { pattern.to_lowercase() } else { pattern.to_owned() };
     let limit = max_matches.max(1) as usize;
@@ -509,6 +520,7 @@ pub fn grep_dir(
     while let Some(dir) = queue.pop_front() {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
+            go_on(cancelled)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git" || name == "target" || name == "node_modules" {
                 continue;
@@ -667,5 +679,18 @@ mod tests {
         save(&a, b"new");
         assert_eq!(fs::read(&b).unwrap(), b"new");
         assert_eq!(fs::metadata(&a).unwrap().nlink(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_walk_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f"), "needle").unwrap();
+        let walk = |cancelled| {
+            let flag = AtomicBool::new(cancelled);
+            [project_files(dir.path(), &[], 9, &flag), grep_dir(dir.path(), "needle", false, 9, &flag)]
+                .map(|answer| answer.is_ok())
+        };
+        assert_eq!(walk(false), [true, true]);
+        assert_eq!(walk(true), [false, false]);
     }
 }

@@ -1,8 +1,10 @@
 //! The transport under one connection, and how any thread ends it.
-use std::io;
+use std::io::{self, Read};
 use std::os::fd::{AsFd, OwnedFd};
-use std::process::Child;
-use std::sync::Mutex;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use romacs_remote_proto::msg::{ErrorCode, RpcError};
 
 use crate::lock;
 
@@ -25,6 +27,14 @@ impl Link {
         Ok(Self::Socket(stream.as_fd().try_clone_to_owned()?))
     }
 
+    /// Wait for a local command that closed its output. Killed, it failed.
+    fn succeeded(&self) -> bool {
+        match self {
+            Self::Child(child) => lock(child).wait().is_ok_and(|status| status.success()),
+            Self::Socket(_) => false,
+        }
+    }
+
     /// End the transport: reads and writes blocked on it return. A link
     /// already closed or dead stays so.
     pub fn close(&self) {
@@ -38,5 +48,51 @@ impl Link {
                 let _ = rustix::net::shutdown(socket, rustix::net::Shutdown::Both);
             }
         }
+    }
+}
+
+/// One attempt to connect, made on a thread of its own, which whoever waits
+/// for it can end: it holds the link the attempt now depends on.
+#[derive(Default)]
+pub struct Attempt(Mutex<Stage>);
+
+#[derive(Default)]
+enum Stage {
+    #[default]
+    Idle,
+    Trying(Arc<Link>),
+    Ended,
+}
+
+impl Attempt {
+    /// Go on with LINK, unless the attempt has ended.
+    pub fn try_link(&self, link: Link) -> Result<Arc<Link>, RpcError> {
+        let link = Arc::new(link);
+        let mut stage = lock(&self.0);
+        if matches!(*stage, Stage::Ended) {
+            drop(stage);
+            link.close();
+            return Err(RpcError::new(ErrorCode::Cancelled, "quit"));
+        }
+        *stage = Stage::Trying(Arc::clone(&link));
+        Ok(link)
+    }
+
+    /// End the attempt, and with it whatever it waits for.
+    pub fn end(&self) {
+        let stage = std::mem::replace(&mut *lock(&self.0), Stage::Ended);
+        if let Stage::Trying(link) = stage {
+            link.close();
+        }
+    }
+
+    /// What COMMAND prints, if it succeeds.
+    pub fn output(&self, command: &mut Command) -> Option<Vec<u8>> {
+        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let mut stdout = child.stdout.take()?;
+        let link = self.try_link(Link::child(child)).ok()?;
+        let mut text = Vec::new();
+        stdout.read_to_end(&mut text).ok()?;
+        link.succeeded().then_some(text)
     }
 }

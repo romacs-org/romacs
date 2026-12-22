@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::link::Attempt;
+
 const UNREACHABLE_TTL_SECS: u64 = 600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,15 +86,9 @@ pub struct TailscalePeer {
     pub relay: String,
 }
 
-/// Discover live and offline peers from `tailscale status --json`.
-pub fn discover_tailscale_peers() -> Vec<TailscalePeer> {
-    let Ok(out) = Command::new("tailscale").args(["status", "--json"]).output() else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+/// The live and offline peers in what `tailscale status --json` printed.
+pub fn parse_tailscale_peers(status: &[u8]) -> Vec<TailscalePeer> {
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(status) else {
         return Vec::new();
     };
     let Some(peers) = val.get("Peer").and_then(|v| v.as_object()) else {
@@ -126,10 +122,19 @@ pub fn discover_tailscale_peers() -> Vec<TailscalePeer> {
     list
 }
 
+/// The peers the local Tailscale daemon knows; none when it does not answer.
+pub fn discover_tailscale_peers() -> Vec<TailscalePeer> {
+    Command::new("tailscale")
+        .args(["status", "--json"])
+        .output()
+        .map_or_else(|_| Vec::new(), |out| parse_tailscale_peers(&out.stdout))
+}
+
 /// Resolve a Tailscale peer's IPv4 address by short name or DNS name.
-pub fn resolve_tailscale_ip(host: &str) -> Option<String> {
+pub fn resolve_tailscale_ip(attempt: &Attempt, host: &str) -> Option<String> {
     let needle = host.trim_end_matches('.');
-    discover_tailscale_peers()
+    let status = attempt.output(Command::new("tailscale").args(["status", "--json"]))?;
+    parse_tailscale_peers(&status)
         .into_iter()
         .find(|p| p.name.eq_ignore_ascii_case(needle) || p.dns_name.eq_ignore_ascii_case(needle) || p.ip == needle)
         .map(|p| p.ip)

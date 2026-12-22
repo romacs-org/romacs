@@ -156,7 +156,10 @@ fn write_or_refuse(writer: &mut impl Write, frame: &mut Frame, codec: Codec, com
     }
 }
 
+/// The client gave up on call ID: it takes no answer, and will never know
+/// the process a spawn started.
 fn cancel_request(ctx: &SessionCtx, id: u64) {
+    ctx.procs.kill_started_by(id);
     if let Some(flag) = lock(&ctx.in_flight).get(&id) {
         flag.store(true, Ordering::Relaxed);
     }
@@ -186,19 +189,19 @@ fn dispatch_request(ctx: Arc<SessionCtx>, id: u64, op: Request) {
         lock(&ctx.in_flight).insert(id, Arc::clone(&cancelled));
         let session = Arc::clone(&ctx);
         let started = thread::Builder::new().name(format!("romacs-rpc-{id}")).spawn(move || {
-            let res = handle_request(&ctx, op, &cancelled);
+            let res = handle_request(&ctx, id, op, &cancelled);
             ctx.answer(id, res);
         });
         if let Err(error) = started {
             session.answer(id, Response::Error(RpcError::from_io(&error)));
         }
     } else {
-        let res = handle_request(&ctx, op, &cancelled);
+        let res = handle_request(&ctx, id, op, &cancelled);
         ctx.answer(id, res);
     }
 }
 
-fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Response {
+fn handle_request(ctx: &SessionCtx, id: u64, op: Request, cancelled: &AtomicBool) -> Response {
     let result = match op {
         Request::Hello { .. } => Ok(hello_response(ctx)),
         Request::Ping => Ok(Response::Pong),
@@ -206,7 +209,7 @@ fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Resp
             proc::exec_sync(&program, &args, &cwd, &env, stdin.as_deref(), capture_stdout, capture_stderr, cancelled)
         }
         Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr } => {
-            ctx.procs.spawn_async(&program, &args, &cwd, &env, pty, separate_stderr)
+            ctx.procs.spawn_async(id, &program, &args, &cwd, &env, pty, separate_stderr)
         }
         Request::ProcResize { proc_id, .. } | Request::ProcSignal { proc_id, .. } if is_persistent_id(proc_id) => {
             handle_pty_request(ctx, op)
@@ -227,6 +230,12 @@ fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Resp
         Request::WatchAdd { path, watch_attributes } => handle_watch_add(ctx, &path, watch_attributes),
         Request::WatchRemove { watch_id } => Ok(handle_watch_remove(ctx, watch_id)),
         Request::SystemProcesses => Ok(Response::SysProcs(fs::system_processes(&ctx.ids))),
+        Request::ProjectFiles { root, ignores, max_entries } => {
+            fs::project_files(Path::new(&root), &ignores, max_entries, cancelled)
+        }
+        Request::Grep { root, pattern, case_insensitive, max_matches } => {
+            fs::grep_dir(Path::new(&root), &pattern, case_insensitive, max_matches, cancelled)
+        }
         other => handle_fs_request(ctx, other),
     };
     match result {
@@ -290,12 +299,6 @@ fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError
         }
         Request::StatVfs { path } => fs::statvfs(Path::new(&path)),
         Request::ResolveExecPath { extra_paths } => Ok(Response::TextList(fs::resolve_exec_path(&extra_paths))),
-        Request::ProjectFiles { root, ignores, max_entries } => {
-            fs::project_files(Path::new(&root), &ignores, max_entries)
-        }
-        Request::Grep { root, pattern, case_insensitive, max_matches } => {
-            fs::grep_dir(Path::new(&root), &pattern, case_insensitive, max_matches)
-        }
         other => handle_fs_mutation(other),
     }
 }

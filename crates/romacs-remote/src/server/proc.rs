@@ -20,6 +20,8 @@ use rustix::termios::{Winsize, tcsetwinsize};
 use crate::lock;
 
 struct ManagedProc {
+    /// The call that started it.
+    call: u64,
     pid: i32,
     pidfd: Pidfd,
     pty_master: Option<OwnedFd>,
@@ -85,6 +87,7 @@ impl ProcManager {
 
     pub fn spawn_async(
         &self,
+        call: u64,
         program: &str,
         args: &[String],
         cwd: &str,
@@ -101,7 +104,7 @@ impl ProcManager {
         let tty_name = pty_master.as_ref().and_then(pts_name);
         let window = Arc::new(Window::new());
         let input = spawn_input_writer(proc_id, stdin, pty.is_some(), self.tx.clone());
-        let managed = ManagedProc { pid, pidfd: child.pidfd, pty_master, input, window: Arc::clone(&window) };
+        let managed = ManagedProc { call, pid, pidfd: child.pidfd, pty_master, input, window: Arc::clone(&window) };
         lock(&self.procs).insert(proc_id, managed);
 
         spawn_io_pumps(proc_id, readers, &window, Arc::clone(&self.procs), self.tx.clone());
@@ -144,6 +147,13 @@ impl ProcManager {
             let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), sig);
         }
         Response::Ok
+    }
+
+    /// Kill what CALL started, whose caller gave up before the answer.
+    pub fn kill_started_by(&self, call: u64) {
+        for proc_entry in lock(&self.procs).values().filter(|proc_entry| proc_entry.call == call) {
+            let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), 9);
+        }
     }
 
     /// The session ended: stop every process, and the pumps that would wait

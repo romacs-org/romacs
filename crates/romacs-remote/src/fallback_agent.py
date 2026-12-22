@@ -271,6 +271,8 @@ def _handle_exec(p, cancel_ev):
         stdout=subprocess.PIPE if p["capture_stdout"] else subprocess.DEVNULL,
         stderr=subprocess.PIPE if p["capture_stderr"] else subprocess.DEVNULL,
     )
+    # The main loop kills it on a cancel, which may have come already.
+    cancel_ev.proc = proc
     if stdin_bytes is not None and proc.stdin is not None:
         def _feed():
             try:
@@ -367,7 +369,7 @@ def _queue_input(out, rid, p):
     _send_frame(out, {"Response": {"id": rid, "res": _error("NotFound", "Unknown remote process")}})
 
 
-def _handle_proc_spawn(out, p):
+def _handle_proc_spawn(out, rid, p):
     global _next_proc_id
     env = os.environ.copy()
     for k, v in p["env"]:
@@ -410,7 +412,7 @@ def _handle_proc_spawn(out, p):
     with _procs_lock:
         pid_id = _next_proc_id
         _next_proc_id += 1
-        entry = {"proc": proc, "master": master_fd, "input": queue.Queue(), "window": _Window()}
+        entry = {"proc": proc, "master": master_fd, "input": queue.Queue(), "window": _Window(), "call": rid}
         _procs[pid_id] = entry
     window = entry["window"]
     threading.Thread(target=_write_input, args=(out, entry), daemon=True).start()
@@ -455,10 +457,20 @@ def _handle_proc_spawn(out, p):
     return {"ProcSpawned": {"proc_id": pid_id, "pid": proc.pid, "tty_name": tty_name}}
 
 
-def _handle_project_files(root, ignores, max_entries):
+class _Cancelled(Exception):
+    """The caller of a walk gave up on it."""
+
+
+def _go_on(cancel_ev):
+    if cancel_ev.is_set():
+        raise _Cancelled
+
+
+def _handle_project_files(root, ignores, max_entries, cancel_ev):
     skip = {".git", "target", "node_modules"} | set(ignores)
     out = []
     for dp, dns, fns in os.walk(root):
+        _go_on(cancel_ev)
         dns[:] = [d for d in dns if d not in skip]
         for fn in fns:
             rel = os.path.relpath(os.path.join(dp, fn), root)
@@ -470,12 +482,14 @@ def _handle_project_files(root, ignores, max_entries):
     return {"TextList": out}
 
 
-def _handle_grep(root, pattern, ci, max_matches):
+def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
     needle = pattern.lower() if ci else pattern
     matches = []
     for dp, dns, fns in os.walk(root):
+        _go_on(cancel_ev)
         dns[:] = [d for d in dns if d not in (".git", "target", "node_modules")]
         for fn in fns:
+            _go_on(cancel_ev)
             full = os.path.join(dp, fn)
             try:
                 if os.path.getsize(full) > 4 * 1024 * 1024:
@@ -498,7 +512,7 @@ def _handle_grep(root, pattern, ci, max_matches):
     return {"GrepMatches": matches}
 
 
-def _dispatch(out, op, cancel_ev):
+def _dispatch(out, rid, op, cancel_ev):
     try:
         if op == "Ping":
             return "Pong"
@@ -602,7 +616,7 @@ def _dispatch(out, op, cancel_ev):
         if kind == "Exec":
             return _handle_exec(p, cancel_ev)
         if kind == "ProcSpawn":
-            return _handle_proc_spawn(out, p)
+            return _handle_proc_spawn(out, rid, p)
         if kind == "ProcAck":
             with _procs_lock:
                 entry = _procs.get(p["proc_id"])
@@ -629,10 +643,12 @@ def _dispatch(out, op, cancel_ev):
         if kind == "WatchRemove":
             return "Ok"
         if kind == "ProjectFiles":
-            return _handle_project_files(p["root"], p["ignores"], p["max_entries"])
+            return _handle_project_files(p["root"], p["ignores"], p["max_entries"], cancel_ev)
         if kind == "Grep":
-            return _handle_grep(p["root"], p["pattern"], p["case_insensitive"], p["max_matches"])
+            return _handle_grep(p["root"], p["pattern"], p["case_insensitive"], p["max_matches"], cancel_ev)
         return _error("Unsupported", f"Unknown op {kind}")
+    except _Cancelled:
+        return _error("Cancelled", "Remote search cancelled")
     except OSError as e:
         return _err_from_os(e)
     except Exception as e:
@@ -648,7 +664,7 @@ def main():
     if hdr[:4] != MAGIC:
         return
     # Push unsolicited Hello (id 0) immediately for 0-RTT connect.
-    _send_frame(out, {"Response": {"id": 0, "res": _dispatch(out, {"Hello": {}}, threading.Event())}})
+    _send_frame(out, {"Response": {"id": 0, "res": _dispatch(out, 0, {"Hello": {}}, threading.Event())}})
     while True:
         try:
             frame = _recv_frame(inp)
@@ -660,6 +676,13 @@ def main():
                 ev = _in_flight.get(cid)
             if ev:
                 ev.set()
+                if getattr(ev, "proc", None):
+                    ev.proc.kill()
+            # The caller will never know the process a spawn started.
+            with _procs_lock:
+                started = [entry["proc"] for entry in _procs.values() if entry["call"] == cid]
+            for proc in started:
+                proc.kill()
             continue
         req = frame.get("Request")
         if not req:
@@ -675,13 +698,13 @@ def main():
             with _in_flight_lock:
                 _in_flight[rid] = ev
             def _worker(r=rid, o=op, e=ev):
-                res = _dispatch(out, o, e)
+                res = _dispatch(out, r, o, e)
                 with _in_flight_lock:
                     _in_flight.pop(r, None)
                 _send_frame(out, {"Response": {"id": r, "res": res}})
             threading.Thread(target=_worker, daemon=True).start()
         else:
-            res = _dispatch(out, op, threading.Event())
+            res = _dispatch(out, rid, op, threading.Event())
             _send_frame(out, {"Response": {"id": rid, "res": res}})
 
 

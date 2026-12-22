@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use romacs_remote::client::RemoteManager;
+use romacs_remote::client::{Quit, RemoteManager};
 use romacs_remote::client::tailscale::{discover_ssh_config_hosts, discover_tailscale_peers};
 use romacs_remote_proto::msg::{ErrorCode, FileAttr, FileKind, RpcError};
 use romacs_remote_proto::path::{Hop, Method, RemotePath, expand_remote_file_name, parse_remote_path};
@@ -77,6 +77,26 @@ impl Leaf<'_> {
         let path_v = self.string(path);
         let data = self.list(&[op_v, msg_v, path_v]);
         Fault::Signal(self.intern(cond), data)
+    }
+
+    /// CALL a remote host for WHAT on PATH. A press ends the wait, with
+    /// whatever fault it raised here, and the host is told to drop the work.
+    pub(crate) fn remote_call<T>(
+        &mut self,
+        what: &str,
+        path: &RemotePath,
+        call: impl FnOnce(&RemoteManager, &mut Quit<'_>) -> Result<T, RpcError>,
+    ) -> Result<T, Fault> {
+        let remote = self.vm.remote_manager();
+        let mut fault = None;
+        let answer = call(&remote, &mut || {
+            fault = self.job_look().err();
+            fault.is_some()
+        });
+        match fault {
+            Some(fault) => Err(fault),
+            None => answer.map_err(|e| self.rpc_fault(what, &path.format(), e)),
+        }
     }
 
     pub(crate) fn parse_remote_arg(&mut self, value: Value) -> std::result::Result<RemotePath, Fault> {
@@ -158,11 +178,7 @@ impl Leaf<'_> {
         } else {
             max_bytes.integer_value().and_then(|n| u64::try_from(n).ok())
         };
-        let (bytes, total, msec, mnsec) = self
-            .vm
-            .remote
-            .read_file(&rp, off, max)
-            .map_err(|e| self.rpc_fault("Opening input file", &rp.format(), e))?;
+        let (bytes, total, msec, mnsec) = self.remote_call("Opening input file", &rp, |remote, quit| remote.read_file(&rp, off, max, quit))?;
         let is_utf8 = try_utf8 && std::str::from_utf8(&bytes).is_ok();
         let multibyte = is_utf8 && !bytes.is_ascii();
         let data_v = self.make_string(bytes, multibyte);
@@ -223,10 +239,7 @@ impl Leaf<'_> {
         let Some(rp) = remote else { return Ok(name) };
         let needs_home = name_s.contains('~') || rp.localname.is_empty() || !rp.localname.starts_with('/');
         let home = if needs_home {
-            self.vm
-                .remote
-                .remote_home(&rp)
-                .map_err(|e| self.rpc_fault("Expanding remote file name", &name_s, e))?
+            self.remote_call("Expanding remote file name", &rp, |remote, quit| remote.remote_home(&rp, quit))?
         } else {
             "/".to_owned()
         };
@@ -244,11 +257,7 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_stat(&mut self, filename: Value, follow: bool, id_format: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let attr = self
-            .vm
-            .remote
-            .stat(&rp, follow)
-            .map_err(|e| self.rpc_fault("Getting attributes", &rp.format(), e))?;
+        let attr = self.remote_call("Getting attributes", &rp, |remote, quit| remote.stat(&rp, follow, quit))?;
         let Some(attr) = attr else { return Ok(Value::NIL) };
         let empty = HashMap::new();
         Ok(self.file_attr_to_lisp(&attr, id_format, &empty, &empty))
@@ -256,42 +265,28 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_access(&mut self, filename: Value, mode: i64) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let ok = self
-            .vm
-            .remote
-            .access(&rp, mode as u8)
-            .map_err(|e| self.rpc_fault("Checking file access", &rp.format(), e))?;
+        let ok = self.remote_call("Checking file access", &rp, |remote, quit| remote.access(&rp, mode as u8, quit))?;
         Ok(if ok { Value::TRUE } else { Value::NIL })
     }
 
     pub(crate) fn remote_truename(&mut self, filename: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let local = self
-            .vm
-            .remote
-            .truename(&rp)
-            .map_err(|e| self.rpc_fault("Resolving truename", &rp.format(), e))?;
+        let local = self.remote_call("Resolving truename", &rp, |remote, quit| remote.truename(&rp, quit))?;
         Ok(self.string(&rp.with_localname(local).format()))
     }
 
     pub(crate) fn remote_read_link(&mut self, filename: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let target = self
-            .vm
-            .remote
+        let target = self.remote_call("Reading symlink", &rp, |remote, quit| {
             // HOST(Path::read_link, pure): remote RPC symlink query via RemoteManager
-            .read_link(&rp)
-            .map_err(|e| self.rpc_fault("Reading symlink", &rp.format(), e))?;
+            remote.read_link(&rp, quit)
+        })?;
         Ok(target.map_or(Value::NIL, |t| self.string(&t)))
     }
 
     pub(crate) fn remote_open_probe(&mut self, filename: Value, find_vc: bool) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let probe = self
-            .vm
-            .remote
-            .open_probe(&rp, find_vc)
-            .map_err(|e| self.rpc_fault("Probing remote file", &rp.format(), e))?;
+        let probe = self.remote_call("Probing remote file", &rp, |remote, quit| remote.open_probe(&rp, find_vc, quit))?;
         let empty = HashMap::new();
         let attr_v = probe
             .attr
@@ -315,12 +310,10 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_read_dir(&mut self, filename: Value, with_attrs: bool, id_format: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let listing = self
-            .vm
-            .remote
+        let listing = self.remote_call("Reading directory", &rp, |remote, quit| {
             // HOST(read_dir, pure): remote RPC directory listing via RemoteManager
-            .read_dir(&rp, with_attrs)
-            .map_err(|e| self.rpc_fault("Reading directory", &rp.format(), e))?;
+            remote.read_dir(&rp, with_attrs, quit)
+        })?;
         let uid_map: HashMap<u32, String> = listing.uid_names.into_iter().collect();
         let gid_map: HashMap<u32, String> = listing.gid_names.into_iter().collect();
         let mut items = Vec::with_capacity(listing.entries.len());
@@ -348,11 +341,7 @@ impl Leaf<'_> {
         } else {
             max_bytes.integer_value().and_then(|n| u64::try_from(n).ok())
         };
-        let (bytes, total, msec, mnsec) = self
-            .vm
-            .remote
-            .read_file(&rp, off, max)
-            .map_err(|e| self.rpc_fault("Opening input file", &rp.format(), e))?;
+        let (bytes, total, msec, mnsec) = self.remote_call("Opening input file", &rp, |remote, quit| remote.read_file(&rp, off, max, quit))?;
         let data_v = self.make_string(bytes, false);
         let total_v = self.bigint(total.into());
         let mtime_v = self.time_value(msec, mnsec);
@@ -380,11 +369,7 @@ impl Leaf<'_> {
         } else {
             mode.integer_value().and_then(|n| u32::try_from(n).ok())
         };
-        let (written, attr) = self
-            .vm
-            .remote
-            .write_file(&rp, raw, off, append, atomic, mode_opt)
-            .map_err(|e| self.rpc_fault("Writing file", &rp.format(), e))?;
+        let (written, attr) = self.remote_call("Writing file", &rp, |remote, quit| remote.write_file(&rp, raw, off, append, atomic, mode_opt, quit))?;
         let written_v = self.bigint(written.into());
         let empty = HashMap::new();
         let attr_v = attr.as_ref().map_or(Value::NIL, |a| self.file_attr_to_lisp(a, Value::NIL, &empty, &empty));
@@ -394,51 +379,45 @@ impl Leaf<'_> {
     pub(crate) fn remote_mutate_op(&mut self, op: &str, a: Value, b: Value, flag1: bool, flag2: bool, num: Value) -> Out {
         let rp = self.parse_remote_arg(a)?;
         let res = match op {
-            "mkdir" => self.vm.remote.mkdir(&rp, flag1, num.integer_value().and_then(|n| u32::try_from(n).ok())),
-            "delete" => self.vm.remote.remove(&rp, flag1, flag2),
+            "mkdir" => self.remote_call(op, &rp, |remote, quit| remote.mkdir(&rp, flag1, num.integer_value().and_then(|n| u32::try_from(n).ok()), quit)),
+            "delete" => self.remote_call(op, &rp, |remote, quit| remote.remove(&rp, flag1, flag2, quit)),
             "rename" => {
                 let to = self.parse_remote_arg(b)?;
-                self.vm.remote.rename(&rp, &to, flag1)
+                self.remote_call(op, &rp, |remote, quit| remote.rename(&rp, &to, flag1, quit))
             }
             "copy" => {
                 let to = self.parse_remote_arg(b)?;
-                self.vm.remote.copy(&rp, &to, flag1, flag2)
+                self.remote_call(op, &rp, |remote, quit| remote.copy(&rp, &to, flag1, flag2, quit))
             }
             "symlink" => {
                 let target = self.string_text(b)?;
-                self.vm.remote.symlink(&target, &rp, flag1)
+                self.remote_call(op, &rp, |remote, quit| remote.symlink(&target, &rp, flag1, quit))
             }
             "hard-link" => {
                 let target = self.string_text(b)?;
-                self.vm.remote.hard_link(&target, &rp, flag1)
+                self.remote_call(op, &rp, |remote, quit| remote.hard_link(&target, &rp, flag1, quit))
             }
             "set-modes" => {
                 let m = num.integer_value().and_then(|n| u32::try_from(n).ok()).unwrap_or(0o644);
-                self.vm.remote.set_modes(&rp, m)
+                self.remote_call(op, &rp, |remote, quit| remote.set_modes(&rp, m, quit))
             }
             _ => return Err(Fault::Error(format!("Unknown remote op {op}"))),
         };
-        res.map_err(|e| self.rpc_fault(op, &rp.format(), e))?;
-        Ok(Value::NIL)
+        res.map(|()| Value::NIL)
     }
 
     pub(crate) fn remote_set_times(&mut self, filename: Value, asec: i64, ansec: i64, msec: i64, mnsec: i64) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        self.vm
-            .remote
+        self.remote_call("Setting file times", &rp, |remote, quit| {
             // HOST(escape): remote RPC timestamp update via RemoteManager
-            .set_times(&rp, asec, ansec.max(0) as u32, msec, mnsec.max(0) as u32)
-            .map_err(|e| self.rpc_fault("Setting file times", &rp.format(), e))?;
+            remote.set_times(&rp, asec, ansec.max(0) as u32, msec, mnsec.max(0) as u32, quit)
+        })?;
         Ok(Value::NIL)
     }
 
     pub(crate) fn remote_statvfs(&mut self, filename: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let info = self
-            .vm
-            .remote
-            .statvfs(&rp)
-            .map_err(|e| self.rpc_fault("Getting file-system-info", &rp.format(), e))?;
+        let info = self.remote_call("Getting file-system-info", &rp, |remote, quit| remote.statvfs(&rp, quit))?;
         let total = self.bigint(info.total.into());
         let free = self.bigint(info.free.into());
         let avail = self.bigint(info.avail.into());
@@ -448,11 +427,7 @@ impl Leaf<'_> {
     pub(crate) fn remote_exec_path(&mut self, filename: Value, extra: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
         let extras = self.string_list_arg(extra)?;
-        let dirs = self
-            .vm
-            .remote
-            .resolve_exec_path(&rp, extras)
-            .map_err(|e| self.rpc_fault("Resolving remote exec-path", &rp.format(), e))?;
+        let dirs = self.remote_call("Resolving remote exec-path", &rp, |remote, quit| remote.resolve_exec_path(&rp, extras, quit))?;
         let vals: Vec<_> = dirs.iter().map(|d| self.string(d)).collect();
         Ok(self.list(&vals))
     }
@@ -461,11 +436,7 @@ impl Leaf<'_> {
         let rp = self.parse_remote_arg(dir)?;
         let pat = self.string_text(pattern)?;
         let lim = max_matches.integer_value().and_then(|n| u32::try_from(n).ok()).unwrap_or(5_000);
-        let matches = self
-            .vm
-            .remote
-            .grep(&rp, pat, case_insensitive, lim)
-            .map_err(|e| self.rpc_fault("Remote grep", &rp.format(), e))?;
+        let matches = self.remote_call("Remote grep", &rp, |remote, quit| remote.grep(&rp, pat, case_insensitive, lim, quit))?;
         let mut rows = Vec::with_capacity(matches.len());
         for m in matches {
             let p = self.string(&m.path);
@@ -543,11 +514,7 @@ impl Leaf<'_> {
         } else {
             std::path::PathBuf::from(self.string_text(local_bin)?)
         };
-        let info = self
-            .vm
-            .remote
-            .deploy_native_binary(&rp, Path::new(&bin_path))
-            .map_err(|e| self.rpc_fault("Deploying romacs-remote", &rp.format(), e))?;
+        let info = self.remote_call("Deploying romacs-remote", &rp, |remote, quit| remote.deploy_native_binary(&rp, Path::new(&bin_path), quit))?;
         Ok(self.string(&info))
     }
 
@@ -562,11 +529,7 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_ping(&mut self, filename: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let us = self
-            .vm
-            .remote
-            .ping_us(&rp)
-            .map_err(|e| self.rpc_fault("Pinging remote host", &rp.format(), e))?;
+        let us = self.remote_call("Pinging remote host", &rp, |remote, quit| remote.ping_us(&rp, quit))?;
         Ok(self.bigint(us.into()))
     }
 

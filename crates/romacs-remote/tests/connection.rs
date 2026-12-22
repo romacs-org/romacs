@@ -15,8 +15,8 @@ use romacs_remote::client::conn::RemoteConn;
 use romacs_remote::client::link::Link;
 use romacs_remote::client::{Exit, Launch, RemoteProcess};
 use romacs_remote::server::serve_stream;
-use romacs_remote_proto::frame::MAX_FRAME_LEN;
-use romacs_remote_proto::msg::{PROC_WINDOW, Request, Response, RpcError};
+use romacs_remote_proto::frame::{MAX_FRAME_LEN, read_frame, read_handshake, write_frame, write_handshake};
+use romacs_remote_proto::msg::{ErrorCode, Event, Frame, PROC_WINDOW, Request, Response, RpcError};
 
 const TTL: Duration = Duration::from_secs(5);
 /// Well under the 30 s a call waits for an answer that never comes.
@@ -146,7 +146,7 @@ fn exit_of(process: &RemoteProcess) -> Exit {
 /// A process whose output nobody reads delays no call, and none of its
 /// output is lost once somebody does.
 fn unread_output_delays_nobody(conn: &Arc<RemoteConn>) {
-    let bridge = conn.spawn_process(launch("seq", &["1", "1000000"])).expect("seq");
+    let bridge = conn.spawn_process(launch("seq", &["1", "1000000"]), &mut || false).expect("seq");
     thread::sleep(Duration::from_millis(300));
     let start = Instant::now();
     assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
@@ -160,9 +160,9 @@ fn unread_output_delays_nobody(conn: &Arc<RemoteConn>) {
 
 /// A process that reads no input delays no call, and a signal reaches it.
 fn unread_input_delays_nobody(conn: &Arc<RemoteConn>) {
-    let bridge = conn.spawn_process(launch("sleep", &["100"])).expect("sleep");
+    let bridge = conn.spawn_process(launch("sleep", &["100"]), &mut || false).expect("sleep");
     let mut stdin = fs::File::from(bridge.stdin_write);
-    let writer = thread::spawn(move || while stdin.write_all(&[b'x'; 64 * 1024]).is_ok() {});
+    let writer = thread::spawn(move || while stdin.write_all(&vec![b'x'; 64 * 1024]).is_ok() {});
     thread::sleep(Duration::from_millis(300));
     assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
     assert!(!writer.is_finished(), "the input waits instead of being dropped");
@@ -173,8 +173,8 @@ fn unread_input_delays_nobody(conn: &Arc<RemoteConn>) {
 
 /// More than both windows, there and back.
 fn input_and_output_beyond_their_windows_arrive_whole(conn: &Arc<RemoteConn>) {
-    let sent: Vec<u8> = (0..3 * PROC_WINDOW).map(|i| (i % 251) as u8).collect();
-    let bridge = conn.spawn_process(launch("cat", &[])).expect("cat");
+    let sent: Vec<u8> = (0..=250).cycle().take(3 * PROC_WINDOW).collect();
+    let bridge = conn.spawn_process(launch("cat", &[]), &mut || false).expect("cat");
     let (mut stdin, input) = (fs::File::from(bridge.stdin_write), sent.clone());
     thread::spawn(move || stdin.write_all(&input));
     let mut got = Vec::new();
@@ -204,15 +204,93 @@ fn a_process_of_the_python_agent_holds_up_only_itself() {
 #[test]
 fn a_lost_connection_fails_its_processes_and_spares_later_ones() {
     let (first, second) = (native(), native());
-    let old = first.spawn_process(launch("cat", &[])).expect("cat");
+    let old = first.spawn_process(launch("cat", &[]), &mut || false).expect("cat");
     first.close();
     let mut text = String::new();
     fs::File::from(old.stdout_read).read_to_string(&mut text).expect("end of file");
     assert_eq!(old.process.exit(), Some(Exit::Lost));
-    let new = second.spawn_process(launch("cat", &[])).expect("cat");
+    let new = second.spawn_process(launch("cat", &[]), &mut || false).expect("cat");
     assert!(old.process.signal(9).is_err());
     fs::File::from(new.stdin_write).write_all(b"alive").expect("input");
     fs::File::from(new.stdout_read).read_to_string(&mut text).expect("output");
     assert_eq!(text, "alive");
     assert_eq!(new.process.exit(), Some(Exit::Code(0)));
+}
+
+/// Whether process PID, which wrote its number to FILE, has ended.
+fn ended(file: &Path) -> bool {
+    let pid = fs::read_to_string(file).expect("pid");
+    !Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().expect("kill").success()
+}
+
+fn soon(what: &str, mut holds: impl FnMut() -> bool) {
+    let end = Instant::now() + PROMPT;
+    while !holds() {
+        assert!(Instant::now() < end, "{what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A call its caller quits ends at once, and what it ran ends too.
+fn a_quit_ends_the_command(conn: &RemoteConn) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("pid");
+    let command = Request::Exec {
+        program: "sh".into(),
+        args: vec!["-c".into(), "echo $$ > pid; exec sleep 60".into()],
+        cwd: dir.path().to_string_lossy().into_owned(),
+        env: Vec::new(),
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: true,
+    };
+    let started = || fs::read_to_string(&file).is_ok_and(|pid| pid.ends_with('\n'));
+    let answer = conn.ask(command, &mut || started());
+    assert_eq!(answer.map_err(|e| e.code), Err(ErrorCode::Cancelled));
+    soon("the command outlives its caller", || ended(&file));
+    assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
+}
+
+#[test]
+fn a_quit_ends_the_command_on_either_agent() {
+    a_quit_ends_the_command(&native());
+    a_quit_ends_the_command(&python());
+}
+
+/// The client gave up on a spawn whose answer was already on its way.
+fn a_process_nobody_knows_is_killed(mut reader: impl Read, mut writer: impl Write) {
+    let (_, codec) = read_handshake(&mut reader).expect("greeting");
+    write_handshake(&mut writer, codec).expect("greeting");
+    let Launch { program, args, cwd, env, pty, separate_stderr } = launch("sleep", &["60"]);
+    let spawn = Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr };
+    write_frame(&mut writer, &Frame::Request { id: 5, op: spawn }, codec).expect("spawn");
+    writer.flush().expect("flush");
+    let start = Instant::now();
+    loop {
+        match read_frame(&mut reader, codec).expect("frame") {
+            Frame::Response { id: 5, res: Response::ProcSpawned { .. } } => {
+                write_frame(&mut writer, &Frame::Cancel { id: 5 }, codec).expect("cancel");
+                writer.flush().expect("flush");
+            }
+            Frame::Event(Event::ProcExit { signal, .. }) => break assert_eq!(signal, Some(9)),
+            _ => {}
+        }
+    }
+    assert!(start.elapsed() < PROMPT);
+}
+
+#[test]
+fn a_process_nobody_knows_is_killed_on_either_agent() {
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    let reader = theirs.try_clone().expect("clone");
+    thread::spawn(move || serve_stream(reader, theirs, 1));
+    a_process_nobody_knows_is_killed(ours.try_clone().expect("clone"), ours);
+    let mut child = Command::new("python3")
+        .args(["-u", "-c", FALLBACK_PYTHON_AGENT])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("python3");
+    a_process_nobody_knows_is_killed(child.stdout.take().expect("stdout"), child.stdin.take().expect("stdin"));
+    child.wait().expect("the agent ends with its input");
 }

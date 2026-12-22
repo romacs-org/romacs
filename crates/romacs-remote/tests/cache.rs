@@ -15,7 +15,7 @@ fn remote(path: &Path) -> RemotePath {
 }
 
 fn size(mgr: &RemoteManager, path: &Path) -> Option<u64> {
-    mgr.stat(&remote(path), false).expect("stat").map(|attr| attr.size)
+    mgr.stat(&remote(path), false, &mut || false).expect("stat").map(|attr| attr.size)
 }
 
 /// Wait for a push: a change made here takes a moment to be told.
@@ -89,11 +89,11 @@ fn a_file_behind_a_link_is_not_trusted() {
     fs::create_dir(dir.path().join("links")).expect("mkdir");
     fs::write(&real, "old").expect("write");
     symlink(&real, &link).expect("symlink");
-    let read = || mgr.read_file(&remote(&link), 0, None).expect("read").0;
-    assert_eq!(read(), b"old");
+    let text = || mgr.read_file(&remote(&link), 0, None, &mut || false).expect("read").0;
+    assert_eq!(text(), b"old");
     fs::write(&real, "new!").expect("write");
-    soon("the target's change is seen", || read() == b"new!");
-    let followed = mgr.stat(&remote(&link), true).expect("stat").expect("attributes");
+    soon("the target's change is seen", || text() == b"new!");
+    let followed = mgr.stat(&remote(&link), true, &mut || false).expect("stat").expect("attributes");
     assert_eq!(followed.size, 4);
 }
 
@@ -103,10 +103,10 @@ fn a_directorys_own_attributes_are_not_trusted_from_above() {
     let sub = dir.path().join("sub");
     fs::create_dir(&sub).expect("mkdir");
     let changed = |mgr: &RemoteManager| {
-        let attr = mgr.stat(&remote(&sub), false).expect("stat").expect("attributes");
+        let attr = mgr.stat(&remote(&sub), false, &mut || false).expect("stat").expect("attributes");
         (attr.mtime_sec, attr.mtime_nsec)
     };
-    mgr.read_dir(&remote(dir.path()), true).expect("listing");
+    mgr.read_dir(&remote(dir.path()), true, &mut || false).expect("listing");
     let before = changed(&mgr);
     settle();
     fs::write(sub.join("new"), "").expect("write");
@@ -118,10 +118,10 @@ fn a_watch_of_the_clients_own_leaves_the_cache_its_events() {
     let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
     let file = dir.path().join("f");
     fs::write(&file, "1").expect("write");
-    let mode = |mgr: &RemoteManager| mgr.stat(&remote(&file), false).expect("stat").expect("attributes").mode & 0o777;
+    let mode = |mgr: &RemoteManager| mgr.stat(&remote(&file), false, &mut || false).expect("stat").expect("attributes").mode & 0o777;
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("chmod");
     assert_eq!(mode(&mgr), 0o644);
-    if mgr.watch_add(&remote(dir.path()), false).is_err() {
+    if mgr.watch_add(&remote(dir.path()), false, &mut || false).is_err() {
         return; // No file watcher on this system (`server/watch_none.rs`).
     }
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("chmod");

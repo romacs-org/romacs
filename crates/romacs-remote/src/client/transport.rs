@@ -7,17 +7,18 @@ use std::net::TcpStream;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crossbeam_channel::bounded;
 use romacs_remote_proto::msg::{ErrorCode, RpcError};
 use romacs_remote_proto::path::{Hop, Method, RemotePath};
 
 use crate::FALLBACK_PYTHON_AGENT;
 
-use super::conn::{self, EventSink, RemoteConn};
-use super::link::Link;
+use super::conn::{self, EventSink, Quit, RemoteConn};
+use super::link::{Attempt, Link};
 use super::tailscale::{
     CachedEndpoint, EndpointState, load_endpoint_state, mark_endpoint_unreachable,
     resolve_tailscale_ip, save_cached_endpoint,
@@ -79,100 +80,113 @@ impl<R: Read> Read for PrefixedReader<R> {
     }
 }
 
-/// Open a live multiplexed connection for `remote`.
-pub fn connect_remote(
-    remote: &RemotePath,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
-    connect_serving(remote, Serve::Stdio, cache_ttl, event_sink)
-}
+/// How long connecting may take in all, from the first command to the
+/// agent's greeting.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Open a connection for `remote` that the server named by `serve` answers.
-pub fn connect_serving(
+/// Its commands and reads run on a thread of their own, so that QUIT or the
+/// time limit ends the wait whichever of them hangs.
+pub fn connect(
     remote: &RemotePath,
     serve: Serve,
     cache_ttl: Duration,
-    event_sink: EventSink,
+    sink: EventSink,
+    quit: &mut Quit<'_>,
 ) -> Result<Arc<RemoteConn>, RpcError> {
-    let target = remote
-        .target()
-        .ok_or_else(|| RpcError::new(ErrorCode::InvalidInput, "empty remote hops"))?;
-    let key = remote.connection_key();
-    let script = bootstrap_script(serve);
-    match target.method {
-        Method::Mock if serve == Serve::Daemon => connect_local_daemon(key, cache_ttl, event_sink),
-        Method::Mock => connect_mock(key, cache_ttl, event_sink),
-        Method::Docker => connect_container(key, "docker", &target.host, &script, cache_ttl, event_sink),
-        Method::Podman => connect_container(key, "podman", &target.host, &script, cache_ttl, event_sink),
-        Method::Tailscale => connect_tailscale(key, remote, &script, cache_ttl, event_sink),
-        Method::Ssh | Method::Custom(_) => connect_ssh(key, remote, &script, cache_ttl, event_sink),
+    let attempt = Arc::new(Attempt::default());
+    let dial = Dial { key: remote.connection_key(), cache_ttl, sink, attempt: Arc::clone(&attempt) };
+    let remote = remote.clone();
+    supervise(&attempt, CONNECT_TIMEOUT, quit, move || dial.connect(&remote, serve))
+}
+
+/// Do WORK, which makes ATTEMPT, on a thread of its own, and end the attempt
+/// on QUIT or after LIMIT.
+fn supervise<T: Send + 'static>(
+    attempt: &Attempt,
+    limit: Duration,
+    quit: &mut Quit<'_>,
+    work: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    let (tx, rx) = bounded(1);
+    conn::spawn("romacs-rc-open", move || {
+        let _ = tx.send(work());
+    })?;
+    conn::wait(&rx, limit, quit).inspect_err(|_| attempt.end())?
+}
+
+/// What each way to connect needs to make a connection.
+struct Dial {
+    key: String,
+    cache_ttl: Duration,
+    sink: EventSink,
+    attempt: Arc<Attempt>,
+}
+
+impl Dial {
+    fn connect(&self, remote: &RemotePath, serve: Serve) -> Result<Arc<RemoteConn>, RpcError> {
+        let target = remote
+            .target()
+            .ok_or_else(|| RpcError::new(ErrorCode::InvalidInput, "empty remote hops"))?;
+        let script = bootstrap_script(serve);
+        match target.method {
+            Method::Mock if serve == Serve::Daemon => connect_local_daemon(self),
+            Method::Mock => connect_mock(self),
+            Method::Docker => connect_container(self, "docker", &target.host, &script),
+            Method::Podman => connect_container(self, "podman", &target.host, &script),
+            Method::Tailscale => connect_tailscale(self, remote, &script),
+            Method::Ssh | Method::Custom(_) => connect_ssh(self, remote, &script),
+        }
+    }
+
+    /// Greet the agent READER and WRITER reach over LINK.
+    fn greet<R, W>(&self, kind: String, reader: R, writer: W, link: Arc<Link>) -> Result<Arc<RemoteConn>, RpcError>
+    where
+        R: Read + Send + 'static,
+        W: Write + Send + 'static,
+    {
+        RemoteConn::from_streams(self.key.clone(), kind, reader, writer, link, self.cache_ttl, Arc::clone(&self.sink))
+    }
+
+    /// Greet the agent at the other end of SOCKET, after sending it TOKEN.
+    fn greet_socket(&self, kind: &str, socket: OwnedFd, token: &[u8]) -> Result<Arc<RemoteConn>, RpcError> {
+        let link = Link::socket(&socket).map_err(|e| RpcError::from_io(&e))?;
+        let link = self.attempt.try_link(link)?;
+        let reader = File::from(socket.try_clone().map_err(|e| RpcError::from_io(&e))?);
+        let mut writer = File::from(socket);
+        writer.write_all(token).map_err(|e| RpcError::from_io(&e))?;
+        self.greet(kind.to_owned(), reader, writer, link)
     }
 }
 
 /// This machine's own daemon over its Unix socket, started if absent.
-fn connect_local_daemon(
-    key: String,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_local_daemon(dial: &Dial) -> Result<Arc<RemoteConn>, RpcError> {
     let socket = crate::server::daemon::default_socket_path();
     let stream = crate::server::daemon::connect_or_start(&socket)
         .map_err(|e| RpcError::new(ErrorCode::Io, e))?;
-    connect_socket(key, "local-daemon", stream.into(), cache_ttl, event_sink)
+    dial.greet_socket("local-daemon", stream.into(), &[])
 }
 
 /// In-process loopback transport over a socket pair for offline unit/ERT tests.
-fn connect_mock(
-    key: String,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_mock(dial: &Dial) -> Result<Arc<RemoteConn>, RpcError> {
     let (ours, theirs) = UnixStream::pair().map_err(|e| RpcError::from_io(&e))?;
     let reader = theirs.try_clone().map_err(|e| RpcError::from_io(&e))?;
     conn::spawn("romacs-remote-mock", move || {
         let _ = crate::server::serve_stream(reader, theirs, 1);
     })?;
-    connect_socket(key, "mock-native", ours.into(), cache_ttl, event_sink)
+    dial.greet_socket("mock-native", ours.into(), &[])
 }
 
-/// Greet the agent at the other end of SOCKET.
-fn connect_socket(
-    key: String,
-    transport_kind: &str,
-    socket: OwnedFd,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
-    let link = Link::socket(&socket).map_err(|e| RpcError::from_io(&e))?;
-    let reader = File::from(socket.try_clone().map_err(|e| RpcError::from_io(&e))?);
-    let writer = File::from(socket);
-    RemoteConn::from_streams(key, transport_kind.to_owned(), reader, writer, link, cache_ttl, event_sink)
-}
-
-fn connect_container(
-    key: String,
-    runtime: &str,
-    container: &str,
-    script: &str,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_container(dial: &Dial, runtime: &str, container: &str, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
     let mut cmd = Command::new(runtime);
     cmd.args(["exec", "-i", container, "sh", "-c", script])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    connect_stdio_child(key, format!("{runtime}-exec"), cmd, cache_ttl, event_sink)
+    connect_stdio_child(dial, format!("{runtime}-exec"), cmd)
 }
 
-fn connect_ssh(
-    key: String,
-    remote: &RemotePath,
-    script: &str,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_ssh(dial: &Dial, remote: &RemotePath, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
     // Opportunistic zero-SSH fast path when a direct Tailscale daemon endpoint
     // is already cached for this single-hop user@host.
     if remote.hops.len() == 1
@@ -181,22 +195,16 @@ fn connect_ssh(
         && let ep_key = format_ssh_dest(target)
         && let EndpointState::Reachable(ep) = load_endpoint_state(&ep_key)
     {
-        if let Ok(conn) = connect_tailscale_endpoint(&key, &ep, cache_ttl, Arc::clone(&event_sink)) {
+        if let Ok(conn) = connect_tailscale_endpoint(dial, &ep) {
             return Ok(conn);
         }
         mark_endpoint_unreachable(&ep_key);
     }
     let cmd = build_ssh_command(&remote.hops, script);
-    connect_stdio_child(key, "ssh".to_owned(), cmd, cache_ttl, event_sink)
+    connect_stdio_child(dial, "ssh".to_owned(), cmd)
 }
 
-fn connect_tailscale(
-    key: String,
-    remote: &RemotePath,
-    script: &str,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_tailscale(dial: &Dial, remote: &RemotePath, script: &str) -> Result<Arc<RemoteConn>, RpcError> {
     let Some(target) = remote.target() else {
         return Err(RpcError::new(ErrorCode::InvalidInput, "missing tailscale target"));
     };
@@ -204,7 +212,7 @@ fn connect_tailscale(
     let mut skip_direct = false;
     match load_endpoint_state(&ep_key) {
         EndpointState::Reachable(ep) => {
-            if let Ok(conn) = connect_tailscale_endpoint(&key, &ep, cache_ttl, Arc::clone(&event_sink)) {
+            if let Ok(conn) = connect_tailscale_endpoint(dial, &ep) {
                 return Ok(conn);
             }
             mark_endpoint_unreachable(&ep_key);
@@ -213,11 +221,11 @@ fn connect_tailscale(
         EndpointState::Unreachable => skip_direct = true,
         EndpointState::Missing => {}
     }
-    let ts_ip = if skip_direct { None } else { resolve_tailscale_ip(&target.host) };
+    let ts_ip = if skip_direct { None } else { resolve_tailscale_ip(&dial.attempt, &target.host) };
     if let Some(ref ip) = ts_ip
-        && let Ok(ep) = bootstrap_tailscale_daemon(target, ip)
+        && let Ok(ep) = bootstrap_tailscale_daemon(&dial.attempt, target, ip)
     {
-        if let Ok(conn) = connect_tailscale_endpoint(&key, &ep, cache_ttl, Arc::clone(&event_sink)) {
+        if let Ok(conn) = connect_tailscale_endpoint(dial, &ep) {
             save_cached_endpoint(&ep_key, &ep);
             return Ok(conn);
         }
@@ -231,29 +239,22 @@ fn connect_tailscale(
         last.host = ip;
     }
     let cmd = build_ssh_command(&hops, script);
-    connect_stdio_child(key, "tailscale-ssh".to_owned(), cmd, cache_ttl, event_sink)
+    connect_stdio_child(dial, "tailscale-ssh".to_owned(), cmd)
 }
 
-fn connect_tailscale_endpoint(
-    key: &str,
-    ep: &CachedEndpoint,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_tailscale_endpoint(dial: &Dial, ep: &CachedEndpoint) -> Result<Arc<RemoteConn>, RpcError> {
     let token = hex_decode_32(&ep.token_hex)
         .ok_or_else(|| RpcError::new(ErrorCode::Io, "invalid tailscale token"))?;
     let addr: std::net::SocketAddr = format!("{}:{}", ep.addr, ep.port)
         .parse()
         .map_err(|e: std::net::AddrParseError| RpcError::new(ErrorCode::Io, e.to_string()))?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300))
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300))
         .map_err(|e| RpcError::from_io(&e))?;
     let _ = stream.set_nodelay(true);
-    stream.write_all(&token).map_err(|e| RpcError::from_io(&e))?;
-    stream.flush().map_err(|e| RpcError::from_io(&e))?;
-    connect_socket(key.to_owned(), "tailscale-direct", stream.into(), cache_ttl, event_sink)
+    dial.greet_socket("tailscale-direct", stream.into(), &token)
 }
 
-fn bootstrap_tailscale_daemon(target: &Hop, ts_ip: &str) -> Result<CachedEndpoint, RpcError> {
+fn bootstrap_tailscale_daemon(attempt: &Attempt, target: &Hop, ts_ip: &str) -> Result<CachedEndpoint, RpcError> {
     let bootstrap = format!(
         "BIN=\"\"; \
          if command -v romacs-remote >/dev/null 2>&1; then BIN=\"$(command -v romacs-remote)\"; \
@@ -262,16 +263,10 @@ fn bootstrap_tailscale_daemon(target: &Hop, ts_ip: &str) -> Result<CachedEndpoin
          exec \"$BIN\" serve-tailscale --daemon --bind {ts_ip} --port 0"
     );
     let mut cmd = build_ssh_command(std::slice::from_ref(target), &bootstrap);
-    let out = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| RpcError::from_io(&e))?;
-    if !out.status.success() {
-        return Err(RpcError::new(ErrorCode::Io, "tailscale daemon bootstrap exited non-zero"));
-    }
-    let line = String::from_utf8_lossy(&out.stdout);
+    let out = attempt
+        .output(&mut cmd)
+        .ok_or_else(|| RpcError::new(ErrorCode::Io, "tailscale daemon bootstrap failed"))?;
+    let line = String::from_utf8_lossy(&out);
     let val: serde_json::Value = serde_json::from_str(line.trim())
         .map_err(|e| RpcError::new(ErrorCode::Io, format!("bad tailscale banner: {e}")))?;
     let addr = val.get("addr").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
@@ -283,13 +278,7 @@ fn bootstrap_tailscale_daemon(target: &Hop, ts_ip: &str) -> Result<CachedEndpoin
     Ok(CachedEndpoint { addr, port, token_hex })
 }
 
-fn connect_stdio_child(
-    key: String,
-    transport_kind: String,
-    mut cmd: Command,
-    cache_ttl: Duration,
-    event_sink: EventSink,
-) -> Result<Arc<RemoteConn>, RpcError> {
+fn connect_stdio_child(dial: &Dial, kind: String, mut cmd: Command) -> Result<Arc<RemoteConn>, RpcError> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -303,17 +292,17 @@ fn connect_stdio_child(
         return Err(RpcError::new(ErrorCode::Io, "missing child stdout"));
     };
     let stderr = child.stderr.take();
+    let link = dial.attempt.try_link(Link::child(child))?;
     match sniff_bootstrap(&mut stdout) {
         Ok(BootstrapProbe::Native(prefix)) => {
             let reader = PrefixedReader { prefix, pos: 0, inner: stdout };
-            RemoteConn::from_streams(key, transport_kind, reader, stdin, Link::child(child), cache_ttl, event_sink)
+            dial.greet(kind, reader, stdin, link)
         }
         Ok(BootstrapProbe::Python3) => {
-            let link = Link::child(child);
             send_python_bootstrap(&mut stdin).inspect_err(|_| link.close())?;
-            RemoteConn::from_streams(key, format!("{transport_kind}+py3"), stdout, stdin, link, cache_ttl, event_sink)
+            dial.greet(format!("{kind}+py3"), stdout, stdin, link)
         }
-        Err(err) => Err(bootstrap_failure(child, stderr, &err)),
+        Err(err) => Err(bootstrap_failure(&link, stderr, &err)),
     }
 }
 
@@ -325,13 +314,13 @@ fn send_python_bootstrap(stdin: &mut impl Write) -> Result<(), RpcError> {
     stdin.flush().map_err(|e| RpcError::from_io(&e))
 }
 
-fn bootstrap_failure(mut child: Child, stderr: Option<std::process::ChildStderr>, err: &str) -> RpcError {
+fn bootstrap_failure(link: &Link, stderr: Option<std::process::ChildStderr>, err: &str) -> RpcError {
+    // What it said is in the pipe, which ends once it is dead.
+    link.close();
     let mut err_text = String::new();
     if let Some(se) = stderr {
         let _ = se.take(2048).read_to_string(&mut err_text);
     }
-    let _ = child.kill();
-    let _ = child.wait();
     let detail = err_text.trim();
     let msg = if detail.is_empty() {
         format!("remote bootstrap failed: {err}")
@@ -436,4 +425,27 @@ fn endpoint_token_requires_exactly_64_hex_digits() {
     for suffix in ["f", "fff", "+1", "f+", "é"] {
         assert_eq!(hex_decode_32(&format!("{prefix}{suffix}")), None);
     }
+}
+
+/// Connecting to a host that never answers ends at the limit and on a quit,
+/// and so does the command that was reaching for it.
+#[test]
+fn an_attempt_that_hangs_can_be_ended() {
+    let silent = |limit, quit: &mut Quit<'_>| {
+        let attempt = Arc::new(Attempt::default());
+        let sink: EventSink = Arc::new(|_| {});
+        let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::clone(&attempt) };
+        let (done, ended) = bounded(1);
+        let result = supervise(&attempt, limit, quit, move || {
+            let mut sleep = Command::new("sleep");
+            sleep.arg("60");
+            let result = connect_stdio_child(&dial, "test".into(), sleep);
+            let _ = done.send(());
+            result
+        });
+        ended.recv_timeout(Duration::from_secs(10)).expect("the command ends with the attempt");
+        result.map(drop).map_err(|e| e.code)
+    };
+    assert_eq!(silent(Duration::from_millis(50), &mut || false), Err(ErrorCode::Io));
+    assert_eq!(silent(CONNECT_TIMEOUT, &mut || true), Err(ErrorCode::Cancelled));
 }

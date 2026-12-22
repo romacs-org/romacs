@@ -33,19 +33,9 @@ impl Leaf<'_> {
         let arg_vec = self.string_list_arg(args)?;
         let env_vec = self.env_pairs_arg(env)?;
         let stdin_bytes = if stdin == Value::NIL { None } else { Some(self.string_bytes(stdin)?) };
-        let remote = self.vm.remote_manager();
-        let res = remote
-            .exec_sync(
-                &rp,
-                prog,
-                arg_vec,
-                env_vec,
-                stdin_bytes,
-                capture_stdout,
-                capture_stderr,
-                || self.native_poll().is_err(),
-            )
-            .map_err(|e| self.rpc_fault("Running remote process", &rp.format(), e))?;
+        let res = self.remote_call("Running remote process", &rp, |remote, quit| {
+            remote.exec_sync(&rp, prog, arg_vec, env_vec, stdin_bytes, capture_stdout, capture_stderr, quit)
+        })?;
         let status_v = if let Some(code) = res.exit_code {
             self.bigint(code.into())
         } else if let Some(sig) = res.signal {
@@ -86,11 +76,7 @@ impl Leaf<'_> {
             pty,
             separate_stderr: stderrproc != Value::NIL,
         };
-        let bridge = self
-            .vm
-            .remote
-            .spawn_process(&rp, launch)
-            .map_err(|e| self.rpc_fault("Starting remote process", &rp.format(), e))?;
+        let bridge = self.remote_call("Starting remote process", &rp, |remote, quit| remote.spawn_process(&rp, launch, quit))?;
         self.attach_remote_bridge(proc, bridge, pty.is_some(), stderrproc)
     }
 
@@ -158,11 +144,7 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_watch_add(&mut self, filename: Value, watch_attributes: bool) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let (key, id) = self
-            .vm
-            .remote
-            .watch_add(&rp, watch_attributes)
-            .map_err(|e| self.rpc_fault("Adding remote file watch", &rp.format(), e))?;
+        let (key, id) = self.remote_call("Adding remote file watch", &rp, |remote, quit| remote.watch_add(&rp, watch_attributes, quit))?;
         let key_v = self.string(&key);
         let id_v = self.bigint(id.into());
         Ok(self.cons(key_v, id_v))
@@ -170,7 +152,7 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_watch_rm(&mut self, conn_key: Value, watch_id: i64) -> Out {
         let key = self.string_text(conn_key)?;
-        let _ = self.vm.remote.watch_remove(&key, watch_id.max(0).cast_unsigned());
+        self.vm.remote.watch_remove(&key, watch_id.max(0).cast_unsigned());
         Ok(Value::NIL)
     }
 
@@ -198,11 +180,7 @@ impl Leaf<'_> {
 
     pub(crate) fn remote_system_processes(&mut self, dir: Value) -> Out {
         let rp = self.parse_remote_arg(dir)?;
-        let procs = self
-            .vm
-            .remote
-            .system_processes(&rp)
-            .map_err(|e| self.rpc_fault("Listing remote processes", &rp.format(), e))?;
+        let procs = self.remote_call("Listing remote processes", &rp, |remote, quit| remote.system_processes(&rp, quit))?;
         let mut out = Vec::with_capacity(procs.len());
         for p in procs {
             let pid = self.bigint(p.pid.into());

@@ -32,7 +32,7 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
     let dir_remote = parse_remote_path(&base).expect("parse dir");
 
     // 1. Compound open_probe (stat + truename + access + git root in 1 RPC)
-    let probe = mgr.open_probe(&file_remote, true).expect("open_probe");
+    let probe = mgr.open_probe(&file_remote, true, &mut || false).expect("open_probe");
     assert!(probe.attr.is_some());
     assert!(probe.readable);
     assert!(probe.writable);
@@ -40,26 +40,26 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
     assert!(probe.vc_root.as_deref().is_some());
 
     // 2. ReadDir with attrs + cache population + inotify watch
-    let listing = mgr.read_dir(&dir_remote, true).expect("read_dir");
+    let listing = mgr.read_dir(&dir_remote, true, &mut || false).expect("read_dir");
     assert!(listing.entries.iter().any(|e| e.name == "hello.txt"));
     // macOS's agent has no file watcher (`server/watch_none.rs`).
     assert_eq!(listing.watched, cfg!(target_os = "linux"), "a native Linux agent enables the inotify cache watch");
 
     // Cache hit for stat
-    let stat = mgr.stat(&file_remote, false).expect("cached stat").expect("exists");
+    let stat = mgr.stat(&file_remote, false, &mut || false).expect("cached stat").expect("exists");
     assert_eq!(stat.size, 20);
     let summary = mgr.summaries();
     assert_eq!(summary.len(), 1);
     assert!(summary[0].cache_hits >= 1);
 
     // 3. ReadFile & atomic WriteFile
-    let (bytes, total, _, _) = mgr.read_file(&file_remote, 0, None).expect("read_file");
+    let (bytes, total, _, _) = mgr.read_file(&file_remote, 0, None, &mut || false).expect("read_file");
     assert_eq!(bytes, b"hello romacs remote\n");
     assert_eq!(total, 20);
 
     let out_remote = parse_remote_path(&format!("{base}/written.txt")).expect("parse out");
     let (written, attr) = mgr
-        .write_file(&out_remote, b"atomic content".to_vec(), None, false, true, Some(0o644))
+        .write_file(&out_remote, b"atomic content".to_vec(), None, false, true, Some(0o644), &mut || false)
         .expect("write_file");
     assert_eq!(written, 14);
     assert_eq!(attr.expect("written attr").size, 14);
@@ -67,14 +67,14 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
 
     // 4. Synchronous Exec
     let exec = mgr
-        .exec_sync(&dir_remote, "echo".into(), vec!["fast-rpc".into()], vec![], None, true, true, || false)
+        .exec_sync(&dir_remote, "echo".into(), vec!["fast-rpc".into()], vec![], None, true, true, &mut || false)
         .expect("exec");
     assert_eq!(exec.exit_code, Some(0));
     assert_eq!(exec.stdout, b"fast-rpc\n");
 
     // 5. Multiplexed async process over local pipe bridge
     let bridge = mgr
-        .spawn_process(&dir_remote, launch("cat", &[], None))
+        .spawn_process(&dir_remote, launch("cat", &[], None), &mut || false)
         .expect("spawn cat");
     {
         let mut stdin_f = File::from(bridge.stdin_write);
@@ -87,7 +87,7 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
 
     // 6. Multiplexed PTY process
     let pty_bridge = mgr
-        .spawn_process(&dir_remote, launch("/bin/sh", &["-c", "stty size; echo PTY_OK"], Some((120, 40))))
+        .spawn_process(&dir_remote, launch("/bin/sh", &["-c", "stty size; echo PTY_OK"], Some((120, 40))), &mut || false)
         .expect("spawn pty");
     assert!(pty_bridge.tty_name.is_some());
     drop(pty_bridge.stdin_write);
@@ -97,9 +97,9 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
     assert!(pty_out.contains("PTY_OK"), "expected PTY_OK in {pty_out:?}");
 
     // 7. Native remote project_files & grep
-    let files = mgr.project_files(&dir_remote, vec![], 100).expect("project_files");
+    let files = mgr.project_files(&dir_remote, vec![], 100, &mut || false).expect("project_files");
     assert!(files.iter().any(|f| f == "hello.txt"));
-    let matches = mgr.grep(&dir_remote, "romacs remote".into(), false, 10).expect("grep");
+    let matches = mgr.grep(&dir_remote, "romacs remote".into(), false, 10, &mut || false).expect("grep");
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].line, 1);
 
@@ -111,7 +111,7 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
     fs::write(root.join("hello.txt"), b"externally updated content!\n").expect("external write");
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        let s = mgr.stat(&file_remote, false).expect("stat").expect("exists");
+        let s = mgr.stat(&file_remote, false, &mut || false).expect("stat").expect("exists");
         if s.size == 28 {
             break;
         }

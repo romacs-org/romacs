@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use romacs_remote_proto::frame::{
     Codec, FrameError, read_frame, read_handshake, write_frame_with_hint, write_handshake,
 };
@@ -19,6 +19,11 @@ use super::procs::Procs;
 use crate::lock;
 
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// Whether whoever waits wants to stop waiting.
+pub type Quit<'a> = dyn FnMut() -> bool + 'a;
+
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The calls awaiting a reply, or `None` once the connection is closed: a
 /// call either finds it open and is failed by the close, or finds it closed.
@@ -63,7 +68,7 @@ impl Calls {
 pub(super) struct Live {
     calls: Calls,
     pub(super) procs: Procs,
-    link: Link,
+    link: Arc<Link>,
 }
 
 impl Live {
@@ -95,7 +100,7 @@ impl RemoteConn {
         transport_kind: String,
         reader: R,
         writer: W,
-        link: Link,
+        link: impl Into<Arc<Link>>,
         cache_ttl: Duration,
         event_sink: EventSink,
     ) -> Result<Arc<Self>, RpcError>
@@ -103,6 +108,7 @@ impl RemoteConn {
         R: Read + Send + 'static,
         W: Write + Send + 'static,
     {
+        let link = link.into();
         let mut reader = BufReader::with_capacity(64 * 1024, reader);
         let mut writer = BufWriter::with_capacity(64 * 1024, writer);
         let (codec, hello, rtt_us) = greet(&mut reader, &mut writer).inspect_err(|_| link.close())?;
@@ -187,50 +193,30 @@ impl RemoteConn {
         (get(&cache), cache.pushes())
     }
 
-    /// Issue a synchronous RPC with timeout (default 30s).
+    /// Issue a synchronous RPC with the usual timeout.
     pub fn call(&self, op: Request) -> Result<Response, RpcError> {
-        self.call_with_timeout(op, Duration::from_secs(30))
+        self.ask(op, &mut || false)
     }
 
-    /// Issue an RPC while periodically calling `poll_quit` so Emacs `C-g`
-    /// cancels the in-flight RPC immediately instead of stalling the VM.
-    pub fn call_quittable<F>(&self, op: Request, timeout: Duration, mut poll_quit: F) -> Result<Response, RpcError>
-    where
-        F: FnMut() -> bool,
-    {
-        let (id, resp_rx) = self.request(op)?;
+    /// [`Self::call`], which QUIT can end.
+    pub fn ask(&self, op: Request, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
+        self.ask_within(op, CALL_TIMEOUT, quit)
+    }
+
+    /// Issue OP and wait for its answer until TIMEOUT or QUIT. Then the agent
+    /// is told to drop it, though it may have done some or all of it.
+    pub fn ask_within(&self, op: Request, timeout: Duration, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
+        let (id, answer) = self.request(op)?;
         let start = Instant::now();
-        let step = Duration::from_millis(15);
-        loop {
-            match resp_rx.recv_timeout(step) {
-                Ok(resp) => {
-                    self.last_rtt_us.store(micros(start), Ordering::Relaxed);
-                    return match resp {
-                        Response::Error(err) => Err(err),
-                        ok => Ok(ok),
-                    };
-                }
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                    if poll_quit() {
-                        let _ = self.tx.send(Frame::Cancel { id });
-                        self.live.calls.forget(id);
-                        return Err(RpcError::new(ErrorCode::Cancelled, "quit"));
-                    }
-                    if start.elapsed() >= timeout {
-                        let _ = self.tx.send(Frame::Cancel { id });
-                        self.live.calls.forget(id);
-                        return Err(RpcError::new(ErrorCode::Io, "remote RPC timed out"));
-                    }
-                }
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                    return Err(RpcError::new(ErrorCode::Io, "remote connection lost"));
-                }
-            }
+        let answer = wait(&answer, timeout, quit).inspect_err(|_| {
+            self.live.calls.forget(id);
+            let _ = self.tx.send(Frame::Cancel { id });
+        })?;
+        self.last_rtt_us.store(micros(start), Ordering::Relaxed);
+        match answer {
+            Response::Error(err) => Err(err),
+            answer => Ok(answer),
         }
-    }
-
-    pub fn call_with_timeout(&self, op: Request, timeout: Duration) -> Result<Response, RpcError> {
-        self.call_quittable(op, timeout, || false)
     }
 
     /// Send OP; its answer arrives on the receiver, which the end of the
@@ -258,9 +244,9 @@ impl RemoteConn {
             .map_err(|_| closed())
     }
 
-    pub fn ping_us(&self) -> Result<u64, RpcError> {
+    pub fn ping_us(&self, quit: &mut Quit<'_>) -> Result<u64, RpcError> {
         let t0 = Instant::now();
-        let _ = self.call_with_timeout(Request::Ping, Duration::from_secs(5))?;
+        let _ = self.ask_within(Request::Ping, Duration::from_secs(5), quit)?;
         let us = micros(t0);
         self.last_rtt_us.store(us, Ordering::Relaxed);
         Ok(us)
@@ -280,6 +266,24 @@ impl Drop for RemoteConn {
 
 pub(super) fn closed() -> RpcError {
     RpcError::new(ErrorCode::Io, "remote connection closed")
+}
+
+/// Wait for ANSWER until TIMEOUT, or until QUIT, asked every few
+/// milliseconds, returns true.
+pub(super) fn wait<T>(answer: &Receiver<T>, timeout: Duration, quit: &mut Quit<'_>) -> Result<T, RpcError> {
+    let start = Instant::now();
+    loop {
+        match answer.recv_timeout(Duration::from_millis(15)) {
+            Ok(answer) => return Ok(answer),
+            Err(RecvTimeoutError::Disconnected) => return Err(closed()),
+            Err(RecvTimeoutError::Timeout) if quit() => return Err(RpcError::new(ErrorCode::Cancelled, "quit")),
+            Err(RecvTimeoutError::Timeout) if start.elapsed() >= timeout => {
+                let limit = timeout.as_secs();
+                return Err(RpcError::new(ErrorCode::Io, format!("no answer from the remote host within {limit} s")));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 fn micros(since: Instant) -> u64 {
