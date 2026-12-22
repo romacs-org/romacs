@@ -25,6 +25,10 @@ pub type Quit<'a> = dyn FnMut() -> bool + 'a;
 
 pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// For a command, or for what a file holds: the largest message, 16 MiB,
+/// passes in time at half a megabit per second.
+pub(super) const LONG_CALL: Duration = Duration::from_mins(5);
+
 /// The calls awaiting a reply, or `None` once the connection is closed: a
 /// call either finds it open and is failed by the close, or finds it closed.
 struct Calls(Mutex<Option<HashMap<u64, Sender<Response>>>>);

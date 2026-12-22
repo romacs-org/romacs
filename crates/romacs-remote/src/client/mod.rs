@@ -21,7 +21,7 @@ use romacs_remote_proto::msg::{
 use romacs_remote_proto::path::RemotePath;
 
 use self::cache::{CachedDir, CachedFile};
-use self::conn::RemoteConn;
+use self::conn::{LONG_CALL, RemoteConn};
 use self::transport::Serve;
 use crate::lock;
 
@@ -260,7 +260,7 @@ impl RemoteManager {
         };
         let if_hash = stale.as_ref().map(|f| f.sha256.clone());
         let path = remote.localname.clone();
-        match conn.ask(Request::ReadFile { path, offset, max_bytes, if_hash_differs: if_hash }, quit)? {
+        match conn.ask_within(Request::ReadFile { path, offset, max_bytes, if_hash_differs: if_hash }, LONG_CALL, quit)? {
             Response::FileData { data, total_size, mtime_sec, mtime_nsec, sha256, unchanged, watched } => {
                 let bytes = if unchanged {
                     stale.map_or(data, |f| f.data)
@@ -291,7 +291,7 @@ impl RemoteManager {
     ) -> Result<(u64, Option<FileAttr>), RpcError> {
         let conn = self.get_or_connect(remote, quit)?;
         let path = remote.localname.clone();
-        let resp = conn.ask(Request::WriteFile { path, data, offset, append, atomic, mode }, quit);
+        let resp = conn.ask_within(Request::WriteFile { path, data, offset, append, atomic, mode }, LONG_CALL, quit);
         lock(&conn.cache).invalidate_path(&remote.localname);
         match resp? {
             Response::WriteOk { written, attr } => {
@@ -319,7 +319,7 @@ impl RemoteManager {
         let cwd = if remote.localname.is_empty() { conn.hello.home.clone() } else { remote.localname.clone() };
         match conn.ask_within(
             Request::Exec { program, args, cwd, env, stdin, capture_stdout, capture_stderr },
-            Duration::from_mins(5),
+            LONG_CALL,
             quit,
         )? {
             Response::Exec(res) => Ok(res),
