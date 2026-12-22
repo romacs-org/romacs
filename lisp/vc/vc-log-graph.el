@@ -384,7 +384,7 @@ A filter matches the cells a view shows and every ref's name besides."
                                                     (plist-put (copy-sequence view) :cells (append (plist-get view :cells) '(8)))
                                                   view)
                                            anchor n land))
-                        :id 0 :filters t
+                        :id 0 :filters t :current #'always ; a line that came stays as it is
                         :key (romacs-rows-source-key rows)
                         :cancel (lambda (ticket) (romacs-rows-cancel rows ticket)))))
 

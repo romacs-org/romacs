@@ -199,8 +199,8 @@ still apply.
   Promotion and release each require explicit authorization. Unless the
   promotion is README-only as defined above, run `python3 tools/gate full`
   on frozen `beta` and verify the receipt. Push that `beta` to the canonical
-  remote. Dispatch `pr.yml` on that beta for full checks. Until master has
-  dispatch, push the same commit to GitHub branch ci/full for promotion.
+  remote. Run full GitHub checks on the frozen commit with
+  `git push github CHECKED_REV:refs/heads/ci/full`.
   Wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
   failed or never got a runner is no pass. Always verify both tips, then
   fast-forward master with the expected old tip.
