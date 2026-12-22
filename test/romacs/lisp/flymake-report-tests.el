@@ -53,6 +53,33 @@
     (flymake-report-tests--say '((8 9 :error "c")) :region '(7 . 9))
     (should (equal '("a" "c") (flymake-report-tests--texts)))))
 
+(defun flymake-report-tests--again (diags &rest arguments)
+  "Report DIAGS, records the backend keeps, with ARGUMENTS."
+  (apply flymake-report-tests--report diags arguments))
+
+(ert-deftest flymake-report-the-records-a-backend-keeps ()
+  "Eglot keeps what it made of a server's reply and reports it again."
+  (flymake-report-tests--with "zero one two three"
+    (cl-flet ((make (&rest row) (apply #'flymake-make-diagnostic (current-buffer) row)))
+      (let ((pulled (list (make 6 9 :error "a") (make 10 13 :error "b"))) (pushed (list (make 14 19 :note "c"))))
+        (dotimes (_ 3)
+          (flymake-start)
+          (flymake-report-tests--again pulled :region (cons 1 (point-max)))
+          (flymake-report-tests--again pushed :region '(1 . 1))
+          (should (equal '("a" "b" "c") (flymake-report-tests--texts)))
+          (should (equal '(2 1) (list (length pulled) (length pushed)))))))))
+
+(ert-deftest flymake-report-the-same-keeps-the-marks ()
+  "Made anew, and with other data, as after a change elsewhere."
+  (flymake-report-tests--with "one two three"
+    (flymake-report-tests--say '((1 4 :error "a" 1) (5 8 :warning "b" 1)))
+    (let ((marks (overlays-in 1 14)))
+      (dolist (region (list nil (cons 1 (point-max))))
+        (flymake-start)
+        (apply #'flymake-report-tests--say '((1 4 :error "a" 2) (5 8 :warning "b" 2)) (and region (list :region region)))
+        (should (equal marks (overlays-in 1 14)))
+        (should (equal '(2 2) (mapcar #'flymake-diagnostic-data (flymake-diagnostics))))))))
+
 (ert-deftest flymake-report-of-a-removed-backend-goes ()
   (flymake-report-tests--with "one two three"
     (flymake-report-tests--say '((1 4 :error "a")))
@@ -101,8 +128,36 @@
     (flymake-start)
     (flymake-report-tests--say '((9 14 :error "c") (15 19 :error "d")))
     (should (equal '((2 . "c") (3 . "d")) (flymake-report-tests--annotations)))
+    ;; The same report after two lines became one, and one two.
+    (cl-flet ((again () (flymake-start) (flymake-report-tests--say '((9 14 :error "c") (15 19 :error "d")))))
+      (subst-char-in-region 14 15 ?\n ?\s)
+      (again)
+      (should (equal '(2) (mapcar #'car (flymake-report-tests--annotations))))
+      (subst-char-in-region 14 15 ?\s ?\n)
+      (again)
+      (should (equal '((2 . "c") (3 . "d")) (flymake-report-tests--annotations)))
+      (setq-local flymake-inline-diagnostics nil)
+      (again)
+      (should-not (flymake-report-tests--annotations))
+      (setq-local flymake-inline-diagnostics 'fancy)
+      (again)
+      (should (equal '(2 3) (mapcar #'car (flymake-report-tests--annotations)))))
     (flymake-mode -1)
     (should-not (overlays-in 1 (point-max)))))
+
+(ert-deftest flymake-report-of-another-file-beside-its-line ()
+  (let* ((file (make-temp-file "flymake-report" nil ".h" "int a;\nint b;\n"))
+         (other (find-file-noselect file)) (debug-on-error nil))
+    (unwind-protect
+        (flymake-report-tests--with "one"
+          (with-current-buffer other
+            (let ((flymake-start-on-flymake-mode nil)) (flymake-mode 1))
+            (setq-local flymake-inline-diagnostics 'fancy))
+          (funcall flymake-report-tests--report (list (flymake-make-diagnostic file '(2 . 5) nil :error "b")))
+          (with-current-buffer other
+            (should (string-suffix-p "b" (cdar (flymake-report-tests--annotations))))))
+      (kill-buffer other)
+      (delete-file file))))
 
 ;;;; When it asks
 

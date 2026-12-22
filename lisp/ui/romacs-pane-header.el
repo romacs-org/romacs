@@ -462,6 +462,9 @@ above zero only; nil when nothing is marked."
                                             (propertize (number-to-string count) 'face face))))))
       (and shown (concat "  " (string-join shown "  "))))))
 
+;; The segment lists people saved name Flymake's hook for this.
+(add-hook 'romacs-problems-changed-hook (lambda () (romacs-pane-header--fire 'flymake-mode-hook)))
+
 ;;;; Options
 
 (defun romacs-pane-header--set-segments (option value)
@@ -508,7 +511,7 @@ its middle, or at its end where it starts with `*' or holds a space."
     (search :function romacs-pane-header--search :on (lazy-count-update-hook isearch-mode-end-hook) :priority 90)
     (repeat :var romacs-pane-header-repeat :priority 60)
     global-mode
-    (diagnostics :function romacs-pane-header--diagnostics :on (romacs-problems-changed-hook) :priority 70)
+    (diagnostics :function romacs-pane-header--diagnostics :on (flymake-mode-hook) :priority 70)
     header-line process (vc :priority 40))
   "The focused pane's header segments, in order.
 A symbol names a built-in segment: `tab' (the buffer's icon, name, state
@@ -522,7 +525,7 @@ value, refreshed on HOOKS or variables; (NAME :var V) shows V's.
 
 (defcustom romacs-pane-header-inactive-segments
   '(tab right-align
-    (diagnostics :function romacs-pane-header--diagnostics :on (romacs-problems-changed-hook) :priority 70)
+    (diagnostics :function romacs-pane-header--diagnostics :on (flymake-mode-hook) :priority 70)
     header-line process)
   "The segments every other pane's header shows, as `romacs-pane-header-segments'."
   :type '(repeat sexp) :set #'romacs-pane-header--set-segments)
