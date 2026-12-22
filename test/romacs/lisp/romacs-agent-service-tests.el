@@ -37,7 +37,7 @@ and `wait' waiting until its form holds (5 s at most)."
           (romacs-agent-event-functions nil)
           (romacs-agent-client-rows-functions nil)
           (now (float-time)))
-     (cl-letf (((symbol-function 'romacs-agent-index-unloaded) #'ignore)
+     (cl-letf (((symbol-function 'romacs-agent-index-outline) #'ignore)
                ((symbol-function 'romacs-agent-index-one) #'ignore))
        (cl-flet ((mk (id state &rest fields)
                    (apply #'romacs-agent-service-tests--make id state now fields)))
@@ -55,6 +55,19 @@ and `wait' waiting until its form holds (5 s at most)."
 session ID in /p/, delegated by PARENT, its turns done through DONE."
   (list id nil "claude" nil nil nil "/p/" parent "idle" nil nil nil (or done 0)
         nil nil nil 0 nil nil nil nil 0 nil))
+
+(defun romacs-agent-service-tests--list-all ()
+  "Have the list hold every session's row as it is now: what a reader's
+pages make, then what the next look at those loaded finds."
+  (let ((list romacs-agent-service--list))
+    (romacs-agent-service--begin list)
+    (dolist (id (romacs-agent-service--every-id list)) (romacs-agent-service--row list id))
+    (romacs-agent-service--check-loaded list)
+    (romacs-agent-service--refresh)))
+
+(defun romacs-agent-service-tests--outline (rows)
+  "The outline (`romacs-agent-index-outline') of store ROWS."
+  (mapcar (lambda (row) (list (nth 0 row) (nth 7 row) (nth 6 row) (nth 9 row))) rows))
 
 (defun romacs-agent-service-tests--raw (socket)
   "A raw connection to SOCKET whose lines are kept, in order, under its
@@ -109,7 +122,7 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
           (should (equal seen '((("busy") nil))))
           ;; Gone without an event: the next whole pass says so.
           (remhash "other" romacs-agent--sessions)
-          (romacs-agent-service--refresh t)
+          (romacs-agent-service-tests--list-all)
           (should (wait (eql (romacs-agent-client-revision client) (+ 2 revision))))
           (should-not (gethash "other" (romacs-agent-client-rows client)))
           (should (equal (car seen) '(nil ("other")))))))))
@@ -123,8 +136,7 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
          (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
          (romacs-agent-ui--children-timer 'coalesced)
          (busy (romacs-agent-service-tests--make "busy" 'idle (float-time))))
-    (cl-letf (((symbol-function 'romacs-agent-index-unloaded) #'ignore)
-              ((symbol-function 'romacs-agent-index-one) #'ignore))
+    (cl-letf (((symbol-function 'romacs-agent-index-one) #'ignore))
       (romacs-agent-ui-track-workers busy '(:type task :id "t9" :state started :task "b1" :background t))
       (romacs-agent-ui-track-workers busy '(:type task :id "t8" :state started :task "b2"))
       (setf (romacs-agent-seq busy) 12)
@@ -158,7 +170,7 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
     (romacs-agent-service-tests--make "lead" 'idle 1)
     (romacs-agent-service-tests--make "kid" 'idle 1 :options '(:parent "lead"))
     (let ((romacs-agent-service--list (romacs-agent-service--list-make)))
-      (romacs-agent-service--refresh t)
+      (romacs-agent-service-tests--list-all)
       (let ((revision (romacs-agent-service--list-revision romacs-agent-service--list))
             (build (symbol-function 'romacs-agent-service-row))
             (built nil))
@@ -166,26 +178,26 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
                    (lambda (summary)
                      (push (romacs-agent-summary-id summary) built)
                      (funcall build summary))))
-          (romacs-agent-service--refresh t)
+          (romacs-agent-service-tests--list-all)
           (should-not built)
           (let ((romacs-agent-service--dirty '("kid")))
             (romacs-agent-service--refresh))
           (should-not built)
           (romacs-agent--summary-stale "kid")
-          (romacs-agent-service--refresh t)
+          (romacs-agent-service-tests--list-all)
           (should (equal built '("kid")))
           (setq built nil)
-          (romacs-agent-service--refresh t)
+          (romacs-agent-service-tests--list-all)
           (should-not built)
           (should (= (romacs-agent-service--list-revision romacs-agent-service--list) revision)))))))
 
-(ert-deftest romacs-agent-service-whole-remakes-only-the-changed-summary ()
+(ert-deftest romacs-agent-service-remakes-only-the-changed-summary ()
   (romacs-agent-service-tests--with
     (romacs-agent-service-tests--make "lead" 'idle 1)
     (romacs-agent-service-tests--make "other" 'idle 1)
     (let ((kid (romacs-agent-service-tests--make "kid" 'idle 1 :options '(:parent "lead")))
           (romacs-agent-service--list (romacs-agent-service--list-make)))
-      (romacs-agent-service--refresh t)
+      (romacs-agent-service-tests--list-all)
       (let ((revision (romacs-agent-service--list-revision romacs-agent-service--list))
             (romacs-agent-service--peers
              (list (romacs-agent-rpc-make nil (romacs-agent-service--peer-make :watching t))))
@@ -199,7 +211,7 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
                    (lambda (_ message) (push message sent))))
           (setf (romacs-agent-title kid) "New title")
           (romacs-agent--summary-stale "kid")
-          (romacs-agent-service--refresh t))
+          (romacs-agent-service-tests--list-all))
         (should (equal built '("kid")))
         (should (= (length sent) 1))
         (should (equal (gethash "method" (car sent)) "agents/sessions.changed"))
@@ -211,61 +223,110 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
           (should (equal (gethash "title" (aref rows 0)) "New title"))
           (should (equal (gethash "removed" params) [])))))))
 
-(ert-deftest romacs-agent-service-whole-keeps-newer-rows-and-removals ()
-  ;; The worker has read the old rows.  A second client settles a session
-  ;; and refreshes the other changed ids before the scan returns.
-  (romacs-agent-service-tests--with
-    (let* ((romacs-agent-service--list (romacs-agent-service--list-make))
-           (romacs-agent-service--dirty nil)
-           (rows (romacs-agent-service--list-rows romacs-agent-service--list))
-           (stored (mapcar #'romacs-agent-service-tests--row '("saved" "gone")))
-           (settled (romacs-agent-service-tests--row "saved"))
-           (found (romacs-agent-service-tests--row "found")))
-      (setf (nth 14 settled) romacs-agent--inactive-settlement)
-      (cl-letf (((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored)))
-                ((symbol-function 'romacs-agent-index-unloaded) (lambda () stored)))
-        (romacs-agent-service--refresh t)
-        (should (gethash "gone" rows))
-        (cl-letf (((symbol-function 'romacs-agent-index-unloaded)
-                   (lambda ()
-                     (prog1 (cons found stored)
-                       (setq stored (list found settled (romacs-agent-service-tests--row "added"))
-                             romacs-agent-service--dirty '("gone" "added"))
-                       (romacs-agent-service--row-result "saved" t)))))
-          (romacs-agent-service--refresh t))
-        (should (equal (gethash "key" (gethash "saved" rows)) "settled"))
-        (should-not (gethash "gone" rows))
-        (should (gethash "added" rows))
-        (should (gethash "found" rows))
-        ;; The board uses the kept summary first, then reads by id.
-        (should (eq (romacs-agent-summary-state-key
-                     (or (romacs-agent-summary-kept "saved") (romacs-agent-summary "saved")))
-                    'settled))
-        (should-not (romacs-agent-summary-kept "gone"))))))
-
-(ert-deftest romacs-agent-service-whole-counts-children-of-kept-parents ()
+(ert-deftest romacs-agent-service-counts-children-of-kept-parents ()
   (romacs-agent-service-tests--with
     (romacs-agent-service-tests--make "old" 'idle 1)
     (romacs-agent-service-tests--make "new" 'idle 1)
     (let ((romacs-agent-service--list (romacs-agent-service--list-make)))
-      (romacs-agent-service--refresh t)
+      (romacs-agent-service-tests--list-all)
       (let ((rows (romacs-agent-service--list-rows romacs-agent-service--list))
             (old (romacs-agent-summary "old"))
             (new (romacs-agent-summary "new"))
             (kid (romacs-agent-service-tests--make "kid" 'idle 1 :options '(:parent "old"))))
-        (romacs-agent-service--refresh t)
+        (romacs-agent-service-tests--list-all)
         (should (= (gethash "children" (gethash "old" rows)) 1))
         (setf (romacs-agent-options kid) '(:parent "new"))
         (romacs-agent--summary-stale "kid")
-        (romacs-agent-service--refresh t)
+        (romacs-agent-service-tests--list-all)
         (should (= (gethash "children" (gethash "old" rows)) 0))
         (should (= (gethash "children" (gethash "new" rows)) 1))
         (remhash "kid" romacs-agent--sessions)
-        (romacs-agent-service--refresh t)
+        (romacs-agent-service-tests--list-all)
         (should-not (gethash "kid" rows))
         (should (= (gethash "children" (gethash "new" rows)) 0))
         (should (eq old (romacs-agent-summary "old")))
         (should (eq new (romacs-agent-summary "new")))))))
+
+(defun romacs-agent-service-tests--mirror (rpc between)
+  "The rows, by id, a reader RPC holds once it read the whole list, notices
+applied after it as the protocol says; BETWEEN is called with each page's
+number and rows, once that page is sent."
+  (let ((held (make-hash-table :test #'equal)) (notices nil) (page 0) reply)
+    (cl-flet ((take (rows removed)
+                (seq-doseq (row rows) (puthash (gethash "id" row) (copy-hash-table row) held))
+                (seq-doseq (id removed) (remhash id held))))
+      (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+                 (lambda (_ message) (push (json-parse-string (json-serialize message)) notices))))
+        (setq reply (romacs-agent-service--watch rpc (romacs-agent-rpc-object)))
+        (while reply
+          (take (gethash "rows" reply) (gethash "removed" reply))
+          (funcall between (cl-incf page) (gethash "rows" reply))
+          (let ((more (gethash "more" reply)))
+            (setq reply (and (stringp more) (romacs-agent-service--page rpc (romacs-agent-rpc-object "more" more))))))
+        (romacs-agent-service--refresh))
+      (dolist (notice (nreverse notices))
+        (let ((params (gethash "params" notice)))
+          (take (gethash "rows" params) (gethash "removed" params)))))
+    held))
+
+(ert-deftest romacs-agent-service-makes-a-page-s-rows-alone ()
+  "A reader's page makes the rows it sends, the loaded and newest first, a
+row at a time when its time is up; a second reader's are made already."
+  (romacs-agent-service-tests--with-lock-store
+    (dotimes (i 6) (romacs-agent-service-tests--write-manifest (format "s%d" i)))
+    (puthash "live" (romacs-agent--make :id "live" :harness 'claude :provider "claude" :state 'idle) romacs-agent--sessions)
+    (romacs-agent-service-start socket)
+    (let* ((romacs-agent-service--page-time -1)
+           (build (symbol-function 'romacs-agent-service-row)) (built 0) (order nil)
+           (read (lambda ()
+                   (let ((peer (romacs-agent-service-tests--lock-peer)))
+                     (setq order nil)
+                     (romacs-agent-service-tests--mirror
+                      peer (lambda (page rows)
+                             (should (= (length rows) 1))
+                             (setq order (cons (gethash "id" (aref rows 0)) order))
+                             (when (= page 2) (push built order))))))))
+      (cl-letf (((symbol-function 'romacs-agent-service-row)
+                 (lambda (summary) (cl-incf built) (funcall build summary))))
+        (should (= 7 (hash-table-count (funcall read))))
+        (setq order (nreverse order))
+        (should (equal (car order) "live"))
+        (should (= (nth 2 order) 2))
+        (should (equal (cdddr order)
+                       (cddr (cons nil (mapcar #'car (romacs-agent-index-outline))))))
+        (should (= built 7))
+        (should (= 7 (hash-table-count (funcall read))))
+        (should (= built 7))))))
+
+(ert-deftest romacs-agent-service-a-list-changed-while-paged-ends-right ()
+  "Sessions written, gone, come and moved between a reader's pages, their
+rows sent already or not made yet: it ends with what a later reader gets."
+  (romacs-agent-service-tests--with-lock-store
+    (dolist (id '("p1" "p2" "a" "b" "c" "d"))
+      (romacs-agent-service-tests--write-manifest id (and (= 1 (length id)) "p1")))
+    (romacs-agent-service-start socket)
+    (let* ((romacs-agent-service--page-time -1)
+           (first (romacs-agent-service-tests--lock-peer))
+           (sent nil)
+           (held nil))
+      (setq romacs-agent-service--peers (list first))
+      (setq held (romacs-agent-service-tests--mirror
+                  first
+                  (lambda (page rows)
+                    (push (gethash "id" (aref rows 0)) sent)
+                    (when (= page 2)
+                      (let ((left (seq-remove (lambda (id) (member id sent)) '("a" "b" "c" "d"))))
+                        (delete-directory (expand-file-name (pop left) (romacs-agent--state-root)) t)
+                        (romacs-agent-service-tests--write-manifest (pop left) "p2")
+                        (romacs-agent-service-tests--write-manifest "new" "p2"))
+                      (romacs-agent-service--poll-store romacs-agent-service--generation)
+                      (romacs-agent-service--refresh)))))
+      (let ((later (romacs-agent-service-tests--mirror (romacs-agent-service-tests--lock-peer) #'ignore)))
+        (should (= (hash-table-count held) 6))
+        (should (equal (sort (hash-table-keys held) #'string<) (sort (hash-table-keys later) #'string<)))
+        (maphash (lambda (id row) (should (equal (json-serialize row) (json-serialize (gethash id later))))) held)
+        (should (= 2 (gethash "children" (gethash "p1" held))))
+        (should (= 2 (gethash "children" (gethash "p2" held))))))))
 
 (ert-deftest romacs-agent-service-pages-a-list ()
   ;; A list over the reply's budget comes in pages of whole rows, at least
@@ -274,13 +335,19 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
     (dotimes (i 5) (mk (format "s%d" i) 'idle))
     (let ((romacs-agent-service--unit-budget 1))
       (romacs-agent-service-start socket)
-      (let ((client (romacs-agent-client-connect socket)) (pages 0) (stale nil))
+      (let ((client (romacs-agent-client-connect socket)) (pages 0) (stale nil) (shown nil))
+        (add-hook 'romacs-agent-client-rows-functions
+                  (lambda (client changed _)
+                    (push (list (length changed) (romacs-agent-client-answered-p client) (romacs-agent-client-revision client)) shown)))
         (advice-add 'romacs-agent-client--listed :before (lambda (&rest _) (cl-incf pages)) '((name . rsv-count)))
         (unwind-protect
             (progn
               (should (wait (romacs-agent-client-revision client)))
               (should (= (hash-table-count (romacs-agent-client-rows client)) 5))
-              (should (= pages 5)))
+              (should (= pages 5))
+              ;; The first part shows at once, the rest when it is whole.
+              (should (equal (cdr shown) '((1 t nil))))
+              (should (= (caar shown) 5)))
           (advice-remove 'romacs-agent-client--listed 'rsv-count))
         (romacs-agent-client-request client "agents/page" (romacs-agent-rpc-object "more" "nope")
                                      (lambda (_ error) (setq stale error)))
@@ -339,7 +406,7 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
   ;; one, never more than its budget, and the rest continue it.
   (let* ((romacs-agent-service--unit-budget 1)
          (rpc (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
-         (first (romacs-agent-service--paged rpc (list :revision 3 :reset nil :rows nil :removed '("a" "b" "c"))))
+         (first (romacs-agent-service--paged rpc (list :revision 3 :reset nil :ids nil :removed '("a" "b" "c"))))
          (second (romacs-agent-service--paged
                   rpc (cddr (assoc (gethash "more" first) (romacs-agent-service--peer-tokens (romacs-agent-rpc-data rpc)))))))
     (should (equal (gethash "removed" first) ["a"]))
@@ -352,10 +419,14 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
   ;; must fit the remaining bytes.  A continuation never resets again.
   (let* ((rpc (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
          (row (romacs-agent-rpc-object "id" "a"))
-         (state (list :revision 4 :reset t :rows (list row) :removed '("é")))
+         (romacs-agent-service--list (romacs-agent-service--list-make))
+         (state (list :revision 4 :reset t :ids '("a") :removed '("é")))
          (romacs-agent-service--unit-budget
           (+ (string-bytes (json-serialize row)) (string-bytes (json-serialize "é"))))
-         (whole (romacs-agent-service--paged rpc state)))
+         (whole (progn
+                  (puthash "a" row (romacs-agent-service--list-rows romacs-agent-service--list))
+                  (puthash "a" (cons nil (json-serialize row)) (romacs-agent-service--list-texts romacs-agent-service--list))
+                  (romacs-agent-service--paged rpc state))))
     (should (equal (gethash "removed" whole) ["é"]))
     (should (eq (gethash "more" whole) :null))
     (cl-decf romacs-agent-service--unit-budget)
@@ -441,10 +512,10 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
   ;; board.
   (romacs-agent-service-tests--with
     (let ((stored (list (romacs-agent-service-tests--row "p") (romacs-agent-service-tests--row "c" "p" 4))))
-      (cl-letf (((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) stored))
+      (cl-letf (((symbol-function 'romacs-agent-index-outline) (lambda () (romacs-agent-service-tests--outline stored)))
                 ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored))))
         (romacs-agent-service-start socket)
-        (romacs-agent-service--refresh t))
+        (romacs-agent-service-tests--list-all))
       (should (equal (gethash "key" (gethash "c" (romacs-agent-service--list-rows romacs-agent-service--list)))
                      "completed")))))
 
@@ -454,10 +525,10 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
   (romacs-agent-service-tests--with
     (mk "c-late" 'idle :done-seq 4 :options '(:parent "p-late"))
     (let ((stored nil))
-      (cl-letf (((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) stored))
+      (cl-letf (((symbol-function 'romacs-agent-index-outline) (lambda () (romacs-agent-service-tests--outline stored)))
                 ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored))))
         (romacs-agent-service-start socket)
-        (romacs-agent-service--refresh t)
+        (romacs-agent-service-tests--list-all)
         (should (equal (gethash "key" (gethash "c-late" (romacs-agent-service--list-rows romacs-agent-service--list)))
                        "idle"))
         (push (romacs-agent-service-tests--row "p-late") stored)
@@ -472,10 +543,10 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
   (romacs-agent-service-tests--with
     (mk "c-first" 'idle :done-seq 4 :options '(:parent "p-first"))
     (let ((stored nil))
-      (cl-letf (((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) stored))
+      (cl-letf (((symbol-function 'romacs-agent-index-outline) (lambda () (romacs-agent-service-tests--outline stored)))
                 ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored))))
         (romacs-agent-service-start socket)
-        (romacs-agent-service--refresh t)
+        (romacs-agent-service-tests--list-all)
         (should (equal (gethash "key" (gethash "c-first" (romacs-agent-service--list-rows romacs-agent-service--list)))
                        "idle"))
         (push (romacs-agent-service-tests--row "p-first") stored)
@@ -491,11 +562,11 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
     (mk "p-gone" 'idle)
     (mk "c-gone" 'idle :done-seq 4 :options '(:parent "p-gone"))
     (romacs-agent-service-start socket)
-    (romacs-agent-service--refresh t)
+    (romacs-agent-service-tests--list-all)
     (should (equal (gethash "key" (gethash "c-gone" (romacs-agent-service--list-rows romacs-agent-service--list)))
                    "completed"))
     (remhash "p-gone" romacs-agent--sessions)
-    (romacs-agent-service--refresh t)
+    (romacs-agent-service-tests--list-all)
     (should-not (gethash "p-gone" (romacs-agent-service--list-rows romacs-agent-service--list)))
     (should (equal (gethash "key" (gethash "c-gone" (romacs-agent-service--list-rows romacs-agent-service--list)))
                    "idle"))))
@@ -644,8 +715,8 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
     (romacs-agent-service-start socket)
     (let ((peer (romacs-agent-service-tests--lock-peer)))
       (setq romacs-agent-service--peers (list peer))
-      (cl-letf (((symbol-function 'romacs-agent-index-unloaded)
-                 (lambda (&rest _) (error "Transient disk read error"))))
+      (cl-letf (((symbol-function 'romacs-agent-index-outline)
+                 (lambda () (error "Transient disk read error"))))
         (let ((reply (romacs-agent-service--answer peer 1 "agents/sessions.watch"
                                                    (romacs-agent-rpc-object))))
           (should (gethash "error" reply))
@@ -669,16 +740,17 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
              (due (- (float-time) 61)))
         (setq romacs-agent-service--whole-at due
               romacs-agent-service--dirty '("kept"))
-        (cl-letf (((symbol-function 'romacs-agent-index-unloaded)
-                   (lambda (&rest _) (error "Transient disk read error"))))
-          (should-error (romacs-agent-service--refresh t))
+        (cl-letf (((symbol-function 'romacs-agent-index-one)
+                   (lambda (_) (error "Transient disk read error"))))
+          (should-error (romacs-agent-service--refresh))
           (should (= revision (romacs-agent-service--list-revision list)))
           (should (equal romacs-agent-service--dirty '("kept")))
           (should (= due romacs-agent-service--whole-at)))
         (romacs-agent-service--poll)
         (should (timerp romacs-agent-service--idle-timer))
-        (romacs-agent-service--refresh t)
+        (romacs-agent-service--reconcile)
         (should (> romacs-agent-service--whole-at due))
+        (romacs-agent-service--refresh)
         (should-not romacs-agent-service--dirty)))))
 
 (ert-deftest romacs-agent-service-lock-empty-and-absent-stores ()
@@ -701,8 +773,8 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
           (romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal)))
       (setq romacs-agent-service--peers (list peer))
       (romacs-agent-service--watch peer (romacs-agent-rpc-object))
-      (cl-letf (((symbol-function 'romacs-agent-index-unloaded)
-                 (lambda (&rest _) (ert-fail "Idle pass must read no listing")))
+      (cl-letf (((symbol-function 'romacs-agent-index-outline)
+                 (lambda () (ert-fail "Idle pass must read no listing")))
                 ((symbol-function 'romacs-agent-rpc-send) #'ignore))
         (romacs-agent-service--reconcile)
         (should-not romacs-agent-service--dirty)
@@ -720,8 +792,9 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
           (should (equal (gethash "key" (gethash "child" rows)) "waiting")))))))
 
 (ert-deftest romacs-agent-service-later-readers-check-what-changed ()
-  "The first reader has every session read; one after a gap, those written
-or loaded since; one after the policy changed, every one again."
+  "The first reader has every session read, each once; one after a gap,
+those written or loaded since; one after the policy changed, those loaded,
+the only ones with requests it answers."
   (romacs-agent-service-tests--with-lock-store
     (dotimes (i 5) (romacs-agent-service-tests--write-manifest (format "s%d" i)))
     (romacs-agent-service-tests--write-manifest "lead")
@@ -736,7 +809,8 @@ or loaded since; one after the policy changed, every one again."
                    (mapcar (lambda (id) (gethash id (romacs-agent-service--list-rows romacs-agent-service--list)))
                            '("s1" "s2" "new" "child")))))
       (funcall read)
-      (should (memq nil asked))
+      (should-not (memq nil asked))
+      (should (equal (sort (delete-dups (copy-sequence asked)) #'string<) '("child" "lead" "s0" "s1" "s2" "s3" "s4")))
       (funcall read)
       (should-not asked)
       (romacs-agent-service-tests--write-manifest "new")
@@ -752,7 +826,7 @@ or loaded since; one after the policy changed, every one again."
       (should (equal (sort (delete-dups (copy-sequence asked)) #'string<) '("child" "lead")))
       (setq romacs-agent-approval-policy (if (eq romacs-agent-approval-policy 'allow) 'ask 'allow))
       (funcall read)
-      (should (memq nil asked)))))
+      (should (equal (delete-dups (copy-sequence asked)) '("lead"))))))
 
 (ert-deftest romacs-agent-service-projects-list-refreshes-without-a-watcher ()
   (romacs-agent-service-tests--with
@@ -794,7 +868,7 @@ itself."
         (romacs-agent-rows-since (lambda (_) '(nil . before)))
         (peer #'ignore))
     (cl-letf (((symbol-function 'romacs-agent-service--refresh)
-               (lambda (whole) (should whole) (funcall peer))))
+               (lambda () (funcall peer))))
       (romacs-agent-service--catch-up)
       (should (eq romacs-agent-service--store-place 'before))
       (setq peer (lambda () (setq romacs-agent-service--store-place 'newer)))
@@ -896,7 +970,7 @@ itself."
          (process-environment (cons (concat "XDG_RUNTIME_DIR=" root) process-environment))
          (romacs-agent--sessions (make-hash-table :test #'equal)))
     (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent-index-unloaded) #'ignore))
+        (progn
           (make-directory (romacs-agent--runtime-root) t)
           (set-file-modes (romacs-agent--runtime-root) #o755)
           (should (equal (romacs-agent-service-start) (romacs-agent-service-socket)))
@@ -1360,10 +1434,10 @@ connected the way a machine is, and the one the board shows."
               ;; The rows it serves are its own board's, whatever its board shows.
               (let ((romacs-agent-board-source source)
                     (rows (romacs-agent-service--list-rows romacs-agent-service--list)))
-                (romacs-agent-service--refresh t)
+                (romacs-agent-service-tests--list-all)
                 (should (equal (gethash "key" (gethash id rows))
                                (let ((romacs-agent-board-source romacs-agent-log-local))
-                                 (romacs-agent-service--refresh t)
+                                 (romacs-agent-service-tests--list-all)
                                  (gethash "key" (gethash id rows))))))))
         (romacs-agent-remote-disconnect)
         (kill-buffer local)

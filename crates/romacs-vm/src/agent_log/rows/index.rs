@@ -237,6 +237,9 @@ impl Index {
         self.groups[group as usize].iter().rev().filter_map(|(_, id)| Some((id.as_str(), self.row(id)?)))
     }
 
+    /// Every session, newest first.
+    pub(crate) fn outline(&self) -> impl Iterator<Item = &SessionRow> { self.newest(Group::All).map(|(_, row)| row) }
+
     /// The delegated sessions not done with (`SessionRow::done`).
     fn open(&self) -> Vec<&str> {
         let mut todo: Vec<(&str, bool)> = self.newest(Group::Roots).map(|(id, row)| (id, row.settled())).collect();

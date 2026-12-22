@@ -58,14 +58,13 @@ no longer there.  A remote CWD is CWD, never touched."
   "Each working directory's project (`romacs-agent-service--project-of'),
 made once: `agents/projects.list' asks of every directory sessions ran in.")
 
-(defun romacs-agent-service-catalog-projects (rows)
-  "Build the `agents/projects.list' payload from session ROWS hash-table."
+(defun romacs-agent-service-catalog-projects (worked)
+  "Build the `agents/projects.list' payload from WORKED, a (CWD . LAST-TIME)
+of each session."
   (let ((cwds (make-hash-table :test #'equal)) (latest (make-hash-table :test #'equal)))
-    (maphash (lambda (_ row)
-               (let ((cwd (gethash "cwd" row)) (time (gethash "last_time" row)))
-                 (when (stringp cwd)
-                   (puthash cwd (max (or (gethash cwd cwds) 0) (if (numberp time) time 0)) cwds))))
-             rows)
+    (pcase-dolist (`(,cwd . ,time) worked)
+      (when (stringp cwd)
+        (puthash cwd (max (or (gethash cwd cwds) 0) (if (numberp time) time 0)) cwds)))
     (maphash (lambda (cwd time)
                (let ((project (with-memoization (gethash cwd romacs-agent-service--project-of)
                                 (condition-case nil (romacs-agent-service--project-of cwd)

@@ -271,8 +271,11 @@ from a client, of which none is defined, is ignored."
 
 (defun romacs-agent-service--projects-list (_rpc _params)
   "`agents/projects.list': each project sessions worked in, newest first."
-  (romacs-agent-service--catch-up)
-  (romacs-agent-service-catalog-projects (romacs-agent-service--list-rows romacs-agent-service--list)))
+  (romacs-agent-service-catalog-projects
+   (nconc (cl-loop for session being the hash-values of romacs-agent--sessions
+                   collect (cons (romacs-agent-cwd session) (romacs-agent-last-time session)))
+          (cl-loop for (id _ cwd last) in (romacs-agent-index-outline)
+                   unless (gethash id romacs-agent--sessions) collect (cons cwd last)))))
 
 (defun romacs-agent-service--providers-list (_rpc _params)
   "`agents/providers.list': enabled instances and the models they offer."
@@ -285,7 +288,7 @@ from a client, of which none is defined, is ignored."
          (session (romacs-agent-service--read-session id))
          (seq (romacs-agent-service--last-seq session))
          (cursor (romacs-agent-service--cursor session seq))
-         (row (gethash id (romacs-agent-service--list-rows romacs-agent-service--list)))
+         (row (romacs-agent-service--row romacs-agent-service--list id))
          (requests (romacs-agent-service--requests session))
          (pending (cl-loop for request being the hash-values of requests
                            collect (romacs-agent-service--request-wire request)))

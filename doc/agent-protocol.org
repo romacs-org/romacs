@@ -394,11 +394,14 @@ JSON-RPC errors with numeric codes and =data.kind=:
   - with one, the rows changed after it and the ids removed (tombstones,
     kept for the generation).
   A row changes when its session raises an event, when the store's row
-  is written by another process, and on a whole pass each minute.
+  is written by another process, and on a look at the sessions loaded
+  each minute.
 - *More.*  When the reply is cut, =more= is a token.
   =agents/page {more}= continues any paged reply: the list's at the same
-  revision, from the copy the service keeps for the token's life, a
-  session's, a catalog's.  A client reads notifications meanwhile and
+  revision, a session's, a catalog's.  The list comes with the sessions
+  loaded first, then the newest, and the service makes a page's rows as
+  it is asked for, for some 25 ms: a client may show the first page at
+  once.  A client reads notifications meanwhile and
   applies them once it holds the whole reply.
 - *Notifications.*  =agents/sessions.changed {revision, rows, removed}=.
 - *Row (normative):*

@@ -131,6 +131,7 @@ fn where_the_turn_cannot_park_only_names_and_the_index_answer() {
     text(&mut vm, "(setq loaded nil)");
     vm.set_host_parking(true);
     for form in [ids(&root, "nil"), ids(&root, "'(\"aa\") t"), format!("(romacs--agent-rows-named {root:?} 'title \"T\")"), format!("(romacs--agent-rows-all {root:?} nil nil)"),
+                 format!("(romacs--agent-rows-outline {root:?})"),
                  format!("(romacs--agent-rows-requested {root:?} nil \"r\" nil)")] {
         assert_eq!(text(&mut vm, &form), "t", "{form}");
     }
@@ -151,4 +152,25 @@ fn where_the_turn_cannot_park_only_names_and_the_index_answer() {
     record(&root, "aa000004");
     assert_eq!(text(&mut vm, &ids(&root, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
     assert_eq!(text(&mut vm, &all(&root)), "(\"aa000004\" \"cc000003\" \"bb000002\" \"aa000001\")");
+}
+
+/// The outline has every session, loaded or not, newest first, with what a
+/// list starts from; what two sessions share is one string.
+#[test]
+fn an_outline_has_every_session_newest_first() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().join("outline");
+    for (n, id, more) in [(1, "aa000001", ""), (2, "bb000002", ",\"options\":{\"parent\":\"aa000001\"}"),
+                          (3, "cc000003", ",\"options\":{\"parent\":\"aa000001\"}")] {
+        std::fs::create_dir_all(root.join(id)).unwrap();
+        let path = root.join(id).join("manifest.json");
+        std::fs::write(&path, format!("{{\"id\":\"{id}\",\"cwd\":\"/w\"{more}}}")).unwrap();
+        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + n);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(written).unwrap();
+    }
+    let mut vm = vm();
+    text(&mut vm, &format!("(setq rows (romacs--agent-rows-outline {root:?}))"));
+    assert_eq!(text(&mut vm, "rows"),
+               "((\"cc000003\" \"aa000001\" \"/w\" 1700000003.0) (\"bb000002\" \"aa000001\" \"/w\" 1700000002.0) (\"aa000001\" nil \"/w\" 1700000001.0))");
+    assert_eq!(text(&mut vm, "(eq (nth 1 (nth 0 rows)) (nth 1 (nth 1 rows)))"), "t");
 }
