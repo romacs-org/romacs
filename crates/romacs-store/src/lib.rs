@@ -21,6 +21,7 @@ pub mod apply;
 pub mod buffer;
 mod chunk;
 mod cursor;
+mod cuts;
 pub mod internal;
 mod itree;
 #[cfg(test)]

@@ -10,13 +10,14 @@
 //! owner's (a text has one or two); a tree goes with its last overlay. The
 //! owners are a list each scans: a query costs O(owners + (1 + k) log o)
 //! for the k overlays it finds, and an edit the same for the k it moves
-//! and, for a delete, the empty ones at its start the evaporation search
-//! meets (as GNU's).
+//! and the empty ones where it deletes. Deletions made together (`delete_spans`)
+//! walk each tree once.
 
 #[path = "overlay_ends.rs"]
 mod overlay_ends;
 
 use crate::anchors::AnchorId;
+use crate::cuts::Cut;
 use crate::itree::{Hit, Itree};
 use crate::props::{DisplayKey, FaceKey, InvisibleKey};
 use overlay_ends::EndTree;
@@ -257,23 +258,31 @@ impl Overlays {
         }
     }
 
-    /// A..B deleted; returns `(evaporated, emptied)`: overlays whose store
-    /// `evaporate` flag was set (already removed here) and other zero-sized
-    /// overlays at A (still present, for callers that resolve `evaporate`
-    /// dynamically through categories).
+    /// A..B deleted: `delete_spans` of the one.
     pub fn delete_text_report(&mut self, a: usize, b: usize) -> (Vec<OverlayId>, Vec<OverlayId>) {
+        if a < b { self.delete_cuts(&[Cut::one(a, b)]) } else { (Vec::new(), Vec::new()) }
+    }
+
+    /// SPANS, as `Anchors::delete_spans` takes them, deleted; returns
+    /// `(evaporated, emptied)`: overlays whose store `evaporate` flag was
+    /// set (already removed here) and other zero-sized overlays where a
+    /// span was (still present, for callers that resolve `evaporate`
+    /// dynamically through categories).
+    pub fn delete_spans(&mut self, spans: &[Range<usize>]) -> (Vec<OverlayId>, Vec<OverlayId>) {
+        self.delete_cuts(&Cut::many(spans))
+    }
+
+    fn delete_cuts(&mut self, cuts: &[Cut]) -> (Vec<OverlayId>, Vec<OverlayId>) {
         let (mut gone, mut emptied) = (Vec::new(), Vec::new());
-        if a < b {
-            for (_, tree) in &mut self.trees {
-                let (evap, zero) = tree.by_begin.delete_gap(a, b - a);
-                tree.ends.delete(a, b);
-                for id in evap {
-                    tree.by_begin.remove(id);
-                    tree.ends.remove(id);
-                    gone.push(id);
-                }
-                emptied.extend(zero);
+        for (_, tree) in &mut self.trees {
+            let (evap, zero) = tree.by_begin.delete_cuts(cuts);
+            tree.ends.delete_cuts(cuts);
+            for &id in &evap {
+                tree.by_begin.remove(id);
+                tree.ends.remove(id);
             }
+            gone.extend(evap);
+            emptied.extend(zero);
         }
         if !gone.is_empty() {
             self.trees.retain(|(_, t)| t.by_begin.len() != 0);
