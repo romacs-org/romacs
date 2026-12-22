@@ -28,7 +28,6 @@ mod fs;
 mod inspect;
 mod isolate;
 mod process;
-#[cfg(target_os = "macos")]
 mod proc_table;
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -119,8 +118,10 @@ pub use socket::{
     keeper_reconnect, listen, listen_local, lookup_addresses, resolve,
 };
 
+pub use proc_table::process_ids;
+pub(crate) use proc_table::{Attribute, process_attributes};
 #[cfg(target_os = "macos")]
-pub use proc_table::{ProcessRecord, Task, Usage, process_arguments, process_ids, process_record, process_state};
+pub use proc_table::{process_arguments, process_state};
 
 pub use record::{
     Fact, FactClass, Mode, P_ENV, Pinned, Site, SiteGuard, begin_recipe, class, encoded, end_at_dump_point, enter_build, enter_record, form_site,
