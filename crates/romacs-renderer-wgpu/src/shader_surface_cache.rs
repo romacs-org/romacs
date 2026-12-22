@@ -357,7 +357,9 @@ impl ShaderSurfaceCache {
             texture, view, composite_bind_group, (width, height), (width_px, height_px),
         );
         surface.scale = usable_scale(scale);
-        surface.program = Some(Program::new(device, pipeline, channel0, uniforms, animate, fps));
+        let mut program = Program::new(device, pipeline, channel0, uniforms, animate, fps);
+        self.bind_unchanneled(device, &mut program);
+        surface.program = Some(program);
         self.surfaces.insert(id, surface);
         tracing::info!(
             "shader surface {id} created: {width_px}x{height_px}px animate={animate} channel0={channel0:?}"
