@@ -324,7 +324,8 @@ Expired, the selection waits armed again, as one restored does."
           (progn
             (romacs-agent--commit-switch session)
             (when romacs-agent--resume-function
-              (funcall romacs-agent--resume-function session)
+              ;; Its turn is over: what waits is next, not that turn again.
+              (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
               (setq launched t)))
         (when (and (not launched) (romacs-agent--finish-selection-resume session))
           (romacs-agent--changed session))))))

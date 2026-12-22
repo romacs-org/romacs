@@ -405,7 +405,8 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
   (setf (romacs-agent-driver session) nil
         (romacs-agent-renewing session) nil
         (romacs-agent-driver-state session)
-        (apply #'romacs-agent--driver-anew session :run (plist-get event :seq) (romacs-agent--run-attempt session event))
+        (apply #'romacs-agent--driver-anew session :run (plist-get event :seq)
+               (append (and (plist-get event :for-message) '(:for-message t)) (romacs-agent--run-attempt session event)))
         (romacs-agent-permission-mode session) nil
         (romacs-agent-startup-pending session) nil))
 

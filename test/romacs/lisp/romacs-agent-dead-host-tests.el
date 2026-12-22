@@ -215,6 +215,120 @@ again when an editor started since resumes its harness, which ends it."
        (romacs-agent-dead-host-tests--settle)
        (should (= (romacs-agent-dead-host-tests--told run) 1))))))
 
+(defconst romacs-agent-dead-host-tests--claude
+  "#!/bin/sh
+log=$(dirname \"$0\")/read
+echo \"goes on: ${CLAUDE_CODE_RESUME_INTERRUPTED_TURN:-0}\" >> \"$log\"
+while IFS= read -r line; do
+  printf '%s\\n' \"$line\" >> \"$log\"
+  case $line in
+    *'\"initialize\"'*)
+      id=${line#*'\"request_id\":\"'}
+      printf '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"%s\",\"response\":{}}}\\n' \"${id%%'\"'*}\" ;;
+    *'\"type\":\"user\"'*) echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"native\",\"model\":\"m\"}' ;;
+  esac
+done
+"
+  "A Claude Code that keeps what it reads and ends no turn.")
+
+(defun romacs-agent-dead-host-tests--read (run)
+  "What the harness RUN was resumed with read: how it goes on, then its messages."
+  (let ((file (expand-file-name "read" (file-name-directory (directory-file-name (romacs-agent-dead-host-tests--dir run))))))
+    (when (file-exists-p file)
+      (cl-loop for line in (split-string (with-temp-buffer (insert-file-contents file) (buffer-string)) "\n" t)
+               when (or (string-prefix-p "goes on" line) (string-search "\"type\":\"user\"" line)) collect line))))
+
+(defun romacs-agent-dead-host-tests--resuming (run fn)
+  "Call FN with RUN's session, its harness resumed being a real process."
+  (let* ((romacs-agent-claude-program
+          (expand-file-name "claude" (file-name-directory (directory-file-name (romacs-agent-dead-host-tests--dir run)))))
+         ;; Not one this editor itself was started with.
+         (process-environment (cons "CLAUDE_CODE_RESUME_INTERRUPTED_TURN" process-environment))
+         (session (romacs-agent-dead-host-tests--session run)) (old (process-id (romacs-agent-dead-host-tests--host run))))
+    (with-temp-file romacs-agent-claude-program (insert romacs-agent-dead-host-tests--claude))
+    (set-file-modes romacs-agent-claude-program #o700)
+    ;; A child of the test's own, never a unit of the user's.
+    (cl-letf (((symbol-function 'romacs-agent--launch-unit) #'ignore))
+      (unwind-protect (funcall fn session)
+        (let ((pid (gethash "pid" (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session))))))
+          (unless (eql pid old) (signal-process pid 'SIGTERM)))))))
+
+(ert-deftest romacs-agent-dead-host-resumed-for-a-message-reads-it-first ()
+  "A message to a task whose host died in the middle of a turn resumes it,
+and is the first its harness reads: that turn is not taken up before it.
+The next goes into the turn it began.  The death was seen, or not yet."
+  (dolist (seen '(t nil))
+    (romacs-agent-dead-host-tests--with
+     'claude "exec sleep 600"
+     (lambda (run)
+       (romacs-agent-dead-host-tests--resuming
+        run
+        (lambda (session)
+          (let ((parent (romacs-agent-get (plist-get (romacs-agent-options session) :parent)))
+                (romacs-agent--reattach-delays (and seen romacs-agent--reattach-delays)))
+            (romacs-agent-dead-host-tests--prompt run 'claude)
+            (romacs-agent-dead-host-tests--kill run)
+            (romacs-agent-dead-host-tests--wait
+             "loss" (lambda () (if seen (romacs-agent-dead-host-tests--wakes run) (eq (romacs-agent-state session) 'detached))))
+            (romacs-agent-tools--message-to parent session "one" "auto")
+            (romacs-agent-dead-host-tests--wait "first" (lambda () (cdr (romacs-agent-dead-host-tests--read run))))
+            (pcase-let ((`(,on ,first) (romacs-agent-dead-host-tests--read run)))
+              (should (equal on "goes on: 0"))
+              (should (string-match-p "your process ended in the middle.*one" first)))
+            (should (equal (gethash "delivery" (romacs-agent-tools--message-to parent session "two" "auto")) "steered"))
+            (romacs-agent-dead-host-tests--wait "second" (lambda () (cddr (romacs-agent-dead-host-tests--read run))))
+            (let ((second (nth 2 (romacs-agent-dead-host-tests--read run))))
+              (should (string-search "two" second))
+              (should-not (string-search "your process ended" second)))
+            (should-not (romacs-agent-queue session))
+            (should (eq (romacs-agent-state session) 'running))
+            (romacs-agent-dead-host-tests--settle)
+            (should (= (romacs-agent-dead-host-tests--told run) 1)))))))))
+
+(ert-deftest romacs-agent-dead-host-resumed-for-none-goes-on-with-its-turn ()
+  "Resumed for no message, a harness takes up the turn it was cut in."
+  (romacs-agent-dead-host-tests--with
+   'claude "exec sleep 600"
+   (lambda (run)
+     (romacs-agent-dead-host-tests--resuming
+      run
+      (lambda (session)
+        (romacs-agent-dead-host-tests--prompt run 'claude)
+        (romacs-agent-dead-host-tests--kill run)
+        (romacs-agent-dead-host-tests--wait "wake" (lambda () (romacs-agent-dead-host-tests--wakes run)))
+        (romacs-agent-resume session)
+        (romacs-agent-dead-host-tests--wait "start" (lambda () (romacs-agent--ready-p session)))
+        (should (equal (romacs-agent-dead-host-tests--read run) '("goes on: 1")))
+        (should (romacs-agent-interrupted session)))))))
+
+(ert-deftest romacs-agent-dead-host-every-harness-is-told-its-turn-was-cut ()
+  "Resumed for a message, each harness is told before it that its turn was
+cut.  A launch that failed leaves the next resume to the message waiting;
+for none, or with a /compact ahead, nothing is told."
+  (dolist (harness '(claude codex agy))
+    (let ((session (romacs-agent--make :id (romacs-agent--uuid) :harness harness :provider (symbol-name harness) :state 'idle))
+          (item (romacs-agent-item "waits" :kind 'next)) (compact (romacs-agent-item "/compact" :kind 'next))
+          (romacs-agent-event-functions nil))
+      (romacs-agent--raise session (list :type 'input :text "a turn" :seq 1))
+      (romacs-agent--raise session (list :type 'exit :status "its supervisor died" :seq 2))
+      (cl-letf (((symbol-function 'romacs-agent--check-config-dir) #'ignore)
+                ((symbol-function 'romacs-agent--argv) #'ignore)
+                ((symbol-function 'romacs-agent--launch) #'ignore)
+                ((symbol-function 'romacs-agent--attach) #'ignore))
+        (cl-flet ((resumed (&optional message)
+                    (romacs-agent-resume session message)
+                    (romacs-agent--attempt-over session)
+                    (list (romacs-agent-brief session)
+                          (gethash "forMessage" (json-parse-string (romacs-agent--run-note session))))))
+          (should (equal (resumed t) (list romacs-agent--cut-note t)))
+          (romacs-agent--raise session (list :type 'unstarted :seq 3 :text "never came up"))
+          (romacs-agent--enqueue session item)
+          (should (equal (resumed) (list romacs-agent--cut-note t)))
+          (romacs-agent--dequeue session item)
+          (should (equal (resumed) '(nil :false)))
+          (romacs-agent--enqueue session compact)
+          (should (equal (resumed t) '(nil t))))))))
+
 (ert-deftest romacs-agent-dead-host-whose-socket-went-first ()
   "A dead host's socket, taken away by who found nothing listening before
 its session's connection was seen to end, hides no death."

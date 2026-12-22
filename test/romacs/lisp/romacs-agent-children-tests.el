@@ -295,7 +295,7 @@
   (romacs-agent-children-tests--with
     (let* ((dir (make-temp-file "cancel-" t))
            (writer (child 'running :dir dir))
-           (romacs-agent--resume-function (lambda (_) (ert-fail "Resumed cancelled writer"))))
+           (romacs-agent--resume-function (lambda (&rest _) (ert-fail "Resumed cancelled writer"))))
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
                     ((symbol-function 'romacs-agent-tools--caller) (lambda () "parent"))
