@@ -939,6 +939,114 @@ that holds the git whose command line has the word `hold' names, until
               (should (string-match-p "Worktree.*linked.*Agent Coder"
                                       (buffer-substring-no-properties (point-min) (point-max)))))))))))
 
+;; A refresh asks each worktree for its state again; the last answer shows
+;; until the new one comes, and no longer.
+
+(defmacro vc-status-tests--with-worktrees (&rest body)
+  "BODY in the settled status buffer of `root', beside the clean worktree
+`clean' and the worktree `dirty', which has only an uncommitted change."
+  (declare (indent 0) (debug t))
+  `(vc-status-tests--with-repo
+     (let ((clean (expand-file-name "wt-clean" scratch))
+           (dirty (expand-file-name "wt-dirty" scratch))
+           (vc-review-owner-functions nil))
+       (vc-status-tests--git root "worktree" "add" "-q" "-b" "clean" clean)
+       (vc-status-tests--git root "worktree" "add" "-q" "-b" "dirty" dirty)
+       (vc-status-tests--write dirty "b.txt" "changed\n")
+       (vc-status-tests--open root)
+       ,@body)))
+
+(defun vc-status-tests--worktree-rows ()
+  "The worktree rows this status shows: (BRANCH DIRTY AHEAD BEHIND) each."
+  (mapcar (lambda (section)
+            (let ((row (plist-get (romacs-section-data section) :worktree)))
+              (mapcar (lambda (key) (plist-get row key)) '(:branch :dirty :ahead :behind))))
+          (seq-filter (lambda (section) (plist-get (romacs-section-data section) :worktree))
+                      (when-let* ((top (vc-status-tests--section 'worktrees))) (romacs-section-children top)))))
+
+(defun vc-status-tests--count (function thunk)
+  "How often FUNCTION is called while THUNK runs."
+  (let* ((calls 0) (counter (lambda (&rest _) (cl-incf calls))))
+    (advice-add function :before counter)
+    (unwind-protect (funcall thunk) (advice-remove function counter))
+    calls))
+
+(ert-deftest vc-status-refresh-keeps-worktrees-until-asked-again ()
+  "With no worktree changed, a refresh draws once and fetches an open patch once."
+  (vc-status-tests--with-worktrees
+    (vc-status-tests--write root "a.txt" "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")
+    (vc-status-refresh)
+    (vc-status-tests--settle)
+    (vc-status-tests--expand 'unstaged "a.txt")
+    (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))
+    (let ((patches 0) (probes 0) (renders 0))
+      (setq renders
+            (vc-status-tests--count
+             'vc-status--render
+             (lambda ()
+               (setq patches
+                     (vc-status-tests--count
+                      'vc-git-change-patches
+                      (lambda ()
+                        (setq probes
+                              (vc-status-tests--count
+                               'vc-git-review-dirty
+                               (lambda () (vc-status-refresh) (vc-status-tests--settle))))))))))
+      (should (= probes 2))
+      (should (equal (list renders patches) '(1 1))))
+    (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))
+
+(ert-deftest vc-status-refresh-replaces-worktree-answers ()
+  "What a worktree said last goes once it answers, fails to, or is gone."
+  (vc-status-tests--with-worktrees
+    (cl-flet ((refreshed () (vc-status-refresh) (vc-status-tests--settle) (vc-status-tests--worktree-rows)))
+      (vc-status-tests--write clean "c.txt" "new\n")
+      (vc-status-tests--write dirty "b.txt" "bee\n")
+      (should (equal (refreshed) '(("clean" untracked 0 0))))
+      (vc-status-tests--git clean "add" "c.txt")
+      ;; Git cannot tell, then cannot start: neither leaves the last answer.
+      (dolist (fails (list (lambda (_root _worktree callback) (funcall callback 'unknown) nil)
+                           (lambda (_root _worktree _callback) (error "No process"))))
+        (should (equal (refreshed) '(("clean" modified 0 0))))
+        (cl-letf (((symbol-function 'vc-git-review-dirty) fails))
+          (should (equal (sort (mapcar #'cadr (refreshed)) #'string<) '(unknown unknown)))))
+      (should (equal (refreshed) '(("clean" modified 0 0))))
+      (vc-status-tests--git root "worktree" "remove" "--force" clean)
+      (should (equal (refreshed) '(("dirty" clean 0 0))))
+      (should (equal (hash-table-keys vc-status-worktrees--probes) (list dirty))))))
+
+(ert-deftest vc-status-refresh-replaces-detached-counts ()
+  "A detached worktree's counts go once git cannot count, or it has a branch."
+  (vc-status-tests--with-worktrees
+    (vc-status-tests--git clean "checkout" "-q" "--detach")
+    (vc-status-tests--git clean "commit" "-q" "--allow-empty" "-m" "detached")
+    (cl-flet ((row () (vc-status-refresh) (vc-status-tests--settle)
+                (seq-find (lambda (row) (member (car row) '(nil "back"))) (vc-status-tests--worktree-rows))))
+      (should (equal (row) '(nil clean 1 0)))
+      (vc-status-tests--write clean "c.txt" "new\n")
+      (cl-letf (((symbol-function 'vc-git-review-counts)
+                 (lambda (_root _trunk _rev callback) (funcall callback nil) nil)))
+        (should (equal (row) '(nil untracked nil nil))))
+      (should (equal (row) '(nil untracked 1 0)))
+      (vc-status-tests--git clean "checkout" "-q" "-b" "back" "main")
+      (should (equal (row) '("back" untracked 0 0))))))
+
+(ert-deftest vc-status-commit-refreshes-worktrees ()
+  "A commit on the trunk moves the worktrees' behind counts."
+  (vc-status-tests--with-worktrees
+    (vc-status-tests--write root "a.txt" "ONE\n")
+    (vc-status-tests--git root "add" "a.txt")
+    (vc-status-refresh)
+    (vc-status-tests--settle)
+    (let ((status (current-buffer)))
+      (vc-status-commit)
+      (goto-char (point-min))
+      (insert "Two")
+      (log-edit-done)
+      (vc-status-tests--commit-done status)
+      (set-buffer status)
+      (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 1)))))))
+
 (ert-deftest vc-status-project-vc-dir-opens-status ()
   (require 'project)
   (vc-status-tests--with-repo
