@@ -72,7 +72,7 @@ impl Leaf<'_> {
                 None => Term::from(self.string_text(word)?.as_str()),
             })).collect::<Result<_>>()?;
         let (loaded, busy) = if beside == Value::NIL { (Value::NIL, Value::NIL) } else {
-            self.pair(beside).ok_or(Fault::Wrong("consp", beside))?
+            self.pair(beside).ok_or_else(|| Fault::Wrong("consp", beside))?
         };
         let busy = self.agent_rows_ids_of(busy)?;
         self.agent_ask(root, Query::Window(group, at_most(limit)?, words, busy), loaded, wait)
