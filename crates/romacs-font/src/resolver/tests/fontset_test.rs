@@ -125,14 +125,14 @@ fn an_icon_answer_belongs_to_its_family_and_a_stop_reaches_it() {
     let mut rules = Fontset::new("d");
     rules.add(FontsetTarget::Range(u32::from(icon), u32::from(icon)), Some(registry("iso10646-1", 0)), FontsetMode::Overwrite);
     publish(&mut resolver, rules.clone(), None, &[], 1);
-    let nerd = resolver.resolve_sole(&request(), icon).map(|found| found.font.family.clone()).ok();
+    let nerd = resolver.resolve_sole(FAMILY, &request(), icon).map(|found| found.font.family.clone()).ok();
     let mono = FontRequest::new("Noto Sans Mono", 16.0);
-    let other = resolver.resolve_sole(&mono, icon).map(|found| found.font.family.clone()).ok();
+    let other = resolver.resolve_sole(&mono.family, &request(), icon).map(|found| found.font.family.clone()).ok();
     assert_eq!(nerd.as_deref(), Some(FAMILY));
     assert_eq!(other, resolver.resolve_char(&mono, icon).map(|found| found.font.family).ok());
     rules.add(FontsetTarget::Range(u32::from(icon), u32::from(icon)), None, FontsetMode::Prepend);
     publish(&mut resolver, rules, None, &[], 2);
-    assert!(resolver.resolve_sole(&request(), icon).is_err());
+    assert!(resolver.resolve_sole(FAMILY, &request(), icon).is_err());
 }
 
 #[test]
