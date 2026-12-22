@@ -37,9 +37,7 @@
 //! with the time: what `prune` keeps beside the current world. The two
 //! locks of a world are all a start takes, and it waits for neither
 //! (`locks`). `store.lock`, never deleted, is held alone by `prune` and
-//! `reset` while they unlink, so one runs at a time. Romacs before this
-//! rule holds it shared while it opens and locks a world's files or maps an
-//! image, and shares the store: `prune` holds it for one world at a time.
+//! `reset` while they unlink, so one runs at a time.
 use super::{arena, image};
 use crate::digest::{hex, sha256};
 use crate::{Vm, host};

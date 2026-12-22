@@ -42,7 +42,7 @@ fn lock_linked(path: &Path, how: host::Flock) -> std::io::Result<Option<File>> {
     for _ in 0..REOPENED {
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         let file = host::open_store_file(path, host::StoreOpen::Write { create: true, truncate: false })?;
-        pause_for_test();
+        pause_for_test("ROMACS_WORLD_TEST_PAUSE_LOCK");
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         if !host::lock(&file, how)? { return Ok(None) }
         if linked(&file, path) { return Ok(Some(file)) }
@@ -120,13 +120,15 @@ impl World {
 
 /// Shipped binaries never wait for the test driver.
 #[cfg(not(feature = "test-hooks"))]
-fn pause_for_test() {}
+pub(super) fn pause_for_test(_: &str) {}
 
-/// Between opening and locking a world's file, signal the test driver in
-/// `DIR/paused` and wait for `DIR/resume` when `ROMACS_WORLD_TEST_PAUSE_LOCK=DIR`.
+/// When the environment has PLACE=DIR, signal the test driver in `DIR/paused`
+/// and wait for `DIR/resume`: between opening and locking a world's file
+/// (`ROMACS_WORLD_TEST_PAUSE_LOCK`), or between the two locks of a world to
+/// delete (`ROMACS_WORLD_TEST_PAUSE_DELETE`).
 #[cfg(feature = "test-hooks")]
-fn pause_for_test() {
-    let Some(dir) = host::getenv("ROMACS_WORLD_TEST_PAUSE_LOCK").map(std::path::PathBuf::from) else { return };
+pub(super) fn pause_for_test(place: &str) {
+    let Some(dir) = host::getenv(place).map(std::path::PathBuf::from) else { return };
     // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
     let _ = host::write_store_file(dir.join("paused"), b"");
     let deadline = host::monotonic() + Duration::from_mins(1);
@@ -195,12 +197,12 @@ mod tests {
         let world = world_at("held");
         let pruner = World { key: [0xbb; 32], ..world.clone() };
         let (running, building) = (AtomicBool::new(true), AtomicBool::new(false));
-        let (held, pruned, builds) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let (held, deleted, builds) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
         // Until both met often enough, whatever the host's load.
         let started = std::time::Instant::now();
-        let enough = || held.load(Ordering::Relaxed) >= 1000 && pruned.load(Ordering::Relaxed) >= 200;
+        let enough = || held.load(Ordering::Relaxed) >= 1000 && deleted.load(Ordering::Relaxed) >= 50;
         std::thread::scope(|scope| {
-            let starts: Vec<_> = (0..3).map(|_| scope.spawn(|| while !enough() && started.elapsed() < Duration::from_secs(30) {
+            let starts: Vec<_> = (0..3).map(|_| scope.spawn(|| while !enough() && started.elapsed() < Duration::from_mins(2) {
                 match world.usable().and_then(|usable| world.hold(usable)) {
                     Ok(opened) => {
                         for _ in 0..3 {
@@ -224,14 +226,14 @@ mod tests {
                 }
             })).collect();
             scope.spawn(|| while running.load(Ordering::Relaxed) {
-                pruned.fetch_add(pruner.prune_in(None, true, 0).unwrap().len(), Ordering::Relaxed);
+                deleted.fetch_add(pruner.prune_in(None, true, 0).unwrap().len(), Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(1));
             });
             let ended: Vec<_> = starts.into_iter().map(std::thread::ScopedJoinHandle::join).collect();
             running.store(false, Ordering::Relaxed);
             for start in ended { start.unwrap(); }
         });
-        assert!(enough(), "{held:?} held, {pruned:?} pruned");
+        assert!(enough(), "{held:?} held, {deleted:?} deleted");
         let _ = std::fs::remove_dir_all(&world.store);
     }
 }

@@ -1,4 +1,5 @@
 //! Decide which worlds to keep and remove only files in a checked store.
+use super::locks::pause_for_test;
 use super::names::{identity_entry, world_file};
 use super::recipe::family;
 use super::{Json, World, checked_store, hex, host, identity_name, lock_store, now_seconds, store_path};
@@ -311,7 +312,11 @@ impl World {
             lock => lock?,
         };
         let file = |suffix: &str| self.store.join(format!("{}.{suffix}", world.key));
-        let (Ok(mut lock), Ok(mut mark)) = (Claim::take(file("lock")), Claim::take(file("use"))) else { return Ok(false) };
+        // `use` first and, dropped in reverse, last: a start that finds the
+        // lock taken then sees the world is being deleted, not built.
+        let Ok(mut mark) = Claim::take(file("use")) else { return Ok(false) };
+        pause_for_test("ROMACS_WORLD_TEST_PAUSE_DELETE");
+        let Ok(mut lock) = Claim::take(file("lock")) else { return Ok(false) };
         let used = ["json", "rwi", "use"].iter().filter(|&&suffix| suffix != "use" || !mark.made)
             .filter_map(|suffix| host::symlink_metadata(file(suffix)).ok()).map(|meta| changed(&meta)).max().unwrap_or(0);
         if used != world.used || (world.orphaned && !described.is_some_and(|world| missing(&world.exe))) { return Ok(false) }

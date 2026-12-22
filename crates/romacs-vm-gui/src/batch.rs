@@ -260,7 +260,7 @@ fn configure_store(store: PathBuf, writable: bool, defer_misses: bool, compiling
     let runtime = installation_lisp(&dir, &romacs_vm::host::runtime_root());
     let environment = compile_environment(&store);
     let recipe = recipe(&dir);
-    let worlds = store.join("worlds");
+    let worlds = store.join(super::world::STORE_DIR);
     let made = |name| { use std::os::unix::fs::DirBuilderExt; std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(name)).is_ok() };
     let compiler = if writable && made("home") && made("tmp") {
         vec![exe.into(), "--world-store".into(), worlds.clone().into(), "--compile-lisp".into()]

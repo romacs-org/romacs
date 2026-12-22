@@ -35,7 +35,7 @@ Startup and diagnostics:
   --loadup              run GNU's loadup chain; a live launch boots from its world
   --gnu-lisp            load GNU Lisp alone
   --no-gnu-lisp         start the workspace without GNU Lisp
-  --world-store DIR     keep worlds in DIR (default $XDG_CACHE_HOME/romacs/worlds)
+  --world-store DIR     keep worlds in DIR (default $XDG_CACHE_HOME/romacs/worlds-2)
   --world-build         prepare the live and batch worlds without opening
                         a window, then exit. Before --batch, prepare only
                         the batch world in the selected store.

@@ -1248,7 +1248,7 @@ fn a_launcher_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one()
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.contains(&format!("WORLD-IMAGE {}", restored())), "{text}");
     }
-    assert_eq!(files(&store).iter().filter(|(name, _)| name.starts_with(&key) && name.ends_with(".rwi")).count(), 1);
+    assert_eq!(files(&store).iter().filter(|(name, _)| **name == format!("{key}.rwi")).count(), 1);
     assert!(!store.join(format!("{key}.failed")).exists());
     assert!(store.join("store.lock").exists());
     let _ = std::fs::remove_dir_all(&scratch);

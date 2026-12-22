@@ -3,7 +3,7 @@
 //! or a `reset` may hold for as long as a slow disk takes, and none runs on
 //! a world that is being deleted.
 //!
-//! Linux's, as the world images are (tests/world_image.rs).
+//! Linux's, as the world images are (`tests/world_image.rs`).
 #![cfg(target_os = "linux")]
 use romacs_vm::Vm;
 use romacs_vm::world::arena::Arena;
@@ -20,10 +20,11 @@ static ALLOCATOR: Arena = Arena;
 const ROLE: &str = "ROMACS_WORLD_LOCK_TEST";
 const STORE: &str = "ROMACS_WORLD_LOCK_TEST_STORE";
 const HELD: &str = "no_start_waits_for_the_store_lock";
+const BETWEEN: &str = "a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks";
 const STRESS: &str = "a_launch_beside_prunes_restores_a_whole_world_or_boots_from_source";
 /// How long a start may take before it counts as waiting: a loaded host's
 /// build, not a figure of its speed.
-const PATIENCE: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_mins(1);
 
 /// A world of this test's one family, which VARIANT tells apart.
 fn recipe(variant: &str) -> Vec<String> {
@@ -51,6 +52,7 @@ fn act_in_role() -> bool {
             let restored = World::restore_read_only::<u64>(&store, recipe("a"));
             restored.map_or_else(|reason| json!({"reason": reason}), |(_, _, carry)| json!({"mode": "restored", "carry": carry}))
         }
+        Ok("prune") => json!(World::new(store.clone(), recipe("pruner")).unwrap().prune_family_to_current().unwrap()),
         _ => return false,
     };
     println!("WORLD-LOCK {outcome}");
@@ -144,6 +146,37 @@ fn no_start_waits_for_the_store_lock() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// A prune stopped after it took the first of a world's locks: a launch that
+/// must build the world does not take it for a builder and wait for it.
+#[test]
+fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
+    if act_in_role() { return }
+    let scratch = scratch("between");
+    let (store, pause) = (scratch.join("store"), scratch.join("pause"));
+    std::fs::create_dir_all(&pause).unwrap();
+    let whole = json!({"mode": "restored", "carry": 42, "whole": true});
+    assert_eq!(outcome("the first launch", &mut child(BETWEEN, "launch", &store)), whole);
+    let key = hex(&World::new(store.clone(), recipe("a")).unwrap().key);
+    // An image its manifest does not bind: the next launch builds the world.
+    let image = store.join(format!("{key}.rwi"));
+    std::fs::remove_file(&image).unwrap();
+    std::fs::write(&image, "another").unwrap();
+    let mut pruner = child(BETWEEN, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETE", &pause).stdout(Stdio::null()).spawn().unwrap();
+    let started = Instant::now();
+    while !pause.join("paused").exists() {
+        assert!(started.elapsed() < PATIENCE && pruner.try_wait().unwrap().is_none(), "the prune never took a lock");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let said = outcome("a launch", &mut child(BETWEEN, "launch", &store));
+    let stopped = pruner.try_wait().unwrap().is_none();
+    std::fs::write(pause.join("resume"), "").unwrap();
+    assert!(pruner.wait().unwrap().success());
+    assert!(stopped, "the launch outlasted the prune: {said}");
+    assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
+    assert_eq!(outcome("a later launch", &mut child(BETWEEN, "launch", &store)), whole);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// Launches of one world while another process prunes it, whenever no
 /// launch holds it, and resets the store's failure records.
 #[test]
@@ -153,31 +186,35 @@ fn a_launch_beside_prunes_restores_a_whole_world_or_boots_from_source() {
     let store = scratch.join("store");
     let pruner = World::new(store.clone(), recipe("pruner")).unwrap();
     let running = std::sync::atomic::AtomicBool::new(true);
-    let pruned = std::sync::atomic::AtomicUsize::new(0);
-    let met = || pruned.load(std::sync::atomic::Ordering::Relaxed) >= 3;
+    let deleted = std::sync::atomic::AtomicUsize::new(0);
+    let met = || deleted.load(std::sync::atomic::Ordering::Relaxed) >= 3;
     let said = std::thread::scope(|scope| {
-        let launchers: Vec<_> = (0..4).map(|_| scope.spawn(|| {
-            // More rounds where a busy host let no prune in.
-            (0..60).take_while(|&round| round < 12 || !met()).map(|_| outcome("a launch", &mut child(STRESS, "launch", &store))).collect::<Vec<_>>()
-        })).collect();
-        let prunes = scope.spawn(|| {
+        let work = scope.spawn(|| {
             // Apart by up to 60 ms, so prunes meet launches at every step.
             for round in 0_u64.. {
                 if !running.load(std::sync::atomic::Ordering::Relaxed) { break }
                 romacs_vm::world::store::reset(&store, false).unwrap();
-                pruned.fetch_add(pruner.prune_family_to_current().unwrap().len(), std::sync::atomic::Ordering::Relaxed);
+                deleted.fetch_add(pruner.prune_family_to_current().unwrap().len(), std::sync::atomic::Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(round * 7 % 61));
             }
         });
-        let said: Vec<Value> = launchers.into_iter().flat_map(|launcher| launcher.join().unwrap()).collect();
+        // Four at once, the next four when all have ended, so that a prune
+        // finds the world unheld; more rounds where a busy host let none in.
+        let mut ended = vec![];
+        for round in 0..60 {
+            if (round >= 12 && met()) || ended.iter().any(Result::is_err) { break }
+            let launches = [(); 4].map(|()| scope.spawn(|| outcome("a launch", &mut child(STRESS, "launch", &store))));
+            ended.extend(launches.map(std::thread::ScopedJoinHandle::join));
+        }
+        // The prunes stop before a failed launch is told.
         running.store(false, std::sync::atomic::Ordering::Relaxed);
-        prunes.join().unwrap();
-        said
+        work.join().unwrap();
+        ended.into_iter().map(Result::unwrap).collect::<Vec<Value>>()
     });
     let restored = said.iter().filter(|said| said["mode"] == "restored").count();
-    println!("{restored} of {} launches restored, {pruned:?} worlds pruned", said.len());
+    println!("{restored} of {} launches restored, {deleted:?} worlds pruned", said.len());
     let broken: Vec<_> = said.iter().filter(|said| said["mode"] == "restored" && said["whole"] != true).collect();
     assert!(broken.is_empty(), "{broken:?}");
-    assert!(restored > 0 && met(), "{restored} restored, {pruned:?} pruned: {said:?}");
+    assert!(restored > 0 && met(), "{restored} restored, {deleted:?} pruned: {said:?}");
     let _ = std::fs::remove_dir_all(&scratch);
 }
