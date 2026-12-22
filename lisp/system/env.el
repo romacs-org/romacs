@@ -198,13 +198,15 @@ frame, and if that is also nil, it searches the `initial-environment' list."
   (declare (ftype (function (string &optional frame) (or null string)))
            (side-effect-free t))
   (interactive (list (read-envvar-name "Get environment variable: " t)))
-  (let ((value (getenv-internal (if (multibyte-string-p variable)
-				    (encode-coding-string
-				     variable locale-coding-system)
-				  variable)
-				(and frame
-				     (assq 'environment
-					   (frame-parameters frame))))))
+  (let* (;; What a visit was decoded by is not a lookup's to change.
+         (last-coding-system-used nil)
+         (value (getenv-internal (if (multibyte-string-p variable)
+                                     (encode-coding-string
+                                      variable locale-coding-system)
+                                   variable)
+                                 (and frame
+                                      (assq 'environment
+                                            (frame-parameters frame))))))
     (if (and enable-multibyte-characters value)
 	(setq value (decode-coding-string value locale-coding-system)))
     (when (called-interactively-p 'interactive)

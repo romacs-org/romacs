@@ -12,8 +12,7 @@
 ;; Here `romacs-theme-resolve' reads the slots and `romacs-theme-faces'
 ;; colours the faces in `romacs-theme-face-table'.
 ;;
-;; In a bare workspace those rows become the faces' own specs.  With
-;; Custom, `romacs-theme-define' builds a GNU theme over Modus's table
+;; `romacs-theme-define' builds a GNU theme over Modus's table
 ;; (romacs-theme-modus.el), using either a Modus palette or the whole
 ;; set of roles derived from the theme (romacs-theme-roles.el).  Sizes
 ;; and families follow the user's typography options in every theme.
@@ -553,38 +552,30 @@ roles, on PALETTE (lisp/ui/themes/romacs-theme-roles.el)."
 
 (defun romacs-theme--plain-rows (properties resolved)
   "`romacs-theme-rows''s value for a theme of PROPERTIES on a Modus
-palette, or in a launch without Custom: with :modus, Modus's table with
-Romacs's own faces over it and :floor's floors, else RESOLVED's faces;
-:faces on top of either."
-  (let ((modus (plist-get properties :modus))
-        (mode (plist-get properties :mode))
-        (own (plist-get properties :faces)))
-    (if (null modus)
-        (let ((delta (romacs-theme--delta nil own mode resolved)))
-          (list :palette resolved :faces (romacs-theme--apply-delta (romacs-theme-faces resolved) delta) :delta delta))
-      (require 'romacs-theme-modus)
-      (let* ((settings (romacs-theme--modus-settings modus mode))
-             (baseline (romacs-theme--merge-rows
-                        (car settings) (romacs-theme--faces-from romacs-theme--romacs-face-table resolved)))
-             (floors (when (plist-get properties :floor)
-                       (require 'romacs-theme-roles)
-                       (romacs-theme-roles-floors baseline resolved)))
-             (delta (romacs-theme--delta floors own mode resolved)))
-        (list :palette resolved :faces (romacs-theme--apply-delta baseline delta)
-              :delta delta :floors floors :variables (cdr settings))))))
+palette, :modus: Modus's table with Romacs's own faces, coloured by
+RESOLVED, over it, then :floor's floors, then :faces."
+  (require 'romacs-theme-modus)
+  (let* ((mode (plist-get properties :mode))
+         (settings (romacs-theme--modus-settings (plist-get properties :modus) mode))
+         (baseline (romacs-theme--merge-rows
+                    (car settings) (romacs-theme--faces-from romacs-theme--romacs-face-table resolved)))
+         (floors (when (plist-get properties :floor)
+                   (require 'romacs-theme-roles)
+                   (romacs-theme-roles-floors baseline resolved)))
+         (delta (romacs-theme--delta floors (plist-get properties :faces) mode resolved)))
+    (list :palette resolved :faces (romacs-theme--apply-delta baseline delta)
+          :delta delta :floors floors :variables (cdr settings))))
 
 (defun romacs-theme-define (name doc &rest properties)
   "Define theme NAME, documented by DOC, from PROPERTIES :palette (base
-and pinned slots, `romacs-theme-resolve'), :mode and :family.  Where
-Custom is loaded it is GNU's theme, enabled and disabled as any other,
-and its faces are Modus's table, so every theme maps and sizes faces
-alike: with :modus (`romacs-theme--modus-palette') the table is over that
-palette, Romacs's own faces over it from :palette, then :floor's floors
-and :faces on top; without, the palette makes every role of the table
-itself (lisp/ui/themes/romacs-theme-roles.el), floors apply,
-and :faces and :variables, as `def-romacs-theme' takes them, go on top.
-Elsewhere (a launch without GNU's Lisp) its faces, `romacs-theme-faces',
-are declared as the faces' own specs.  :faces set no font
+and pinned slots, `romacs-theme-resolve'), :mode and :family.  It is
+GNU's theme, enabled and disabled as any other, and its faces are Modus's
+table, so every theme maps and sizes faces alike: with :modus
+\(`romacs-theme--modus-palette') the table is over that palette, Romacs's
+own faces over it from :palette, then :floor's floors and :faces on top;
+without, the palette makes every role of the table itself
+\(lisp/ui/themes/romacs-theme-roles.el), floors apply, and :faces and
+:variables, as `def-romacs-theme' takes them, go on top.  :faces set no font
 \(`romacs-theme-typography-attributes').
 :style is kept as the theme's `romacs-style' property.  Defining it
 changes no face that shows."
@@ -593,21 +584,14 @@ changes no face that shows."
                    (romacs-theme--infer-mode given)))
          (properties (plist-put (copy-sequence properties) :mode mode))
          (palette (if (assq 'mode given) given (cons (list 'mode mode) given)))
-         (custom (fboundp 'custom-theme-set-faces))
-         (rows (if (and custom (not (plist-get properties :modus)))
-                   (romacs-theme--table-rows properties palette)
-                 (romacs-theme--plain-rows (if custom properties (plist-put properties :modus nil))
-                                           (romacs-theme-resolve palette)))))
+         (rows (if (plist-get properties :modus)
+                   (romacs-theme--plain-rows properties (romacs-theme-resolve palette))
+                 (romacs-theme--table-rows properties palette))))
     (put name 'romacs-palette palette)
     (put name 'romacs-palette-resolved (plist-get rows :palette))
     (put name 'romacs-theme-rows rows)
     (put name 'romacs-style (plist-get properties :style))
-    (if custom
-        (romacs-theme--custom-define name doc properties mode rows)
-      (dolist (row (plist-get rows :faces))
-        (eval (list 'defface (car row) (list 'quote (romacs-theme--with-font (car row) (romacs-theme--second row)))
-                    "From the theme.")
-              t)))
+    (romacs-theme--custom-define name doc properties mode rows)
     name))
 
 (defun romacs-theme-rows (theme)
@@ -619,18 +603,6 @@ overrides set (FACE . ATTRIBUTES), :floors the moves, and :variables its
 rows (VARIABLE VALUE).  Custom's settings are made from this value; it
 owes nothing to how a theme is applied."
   (get theme 'romacs-theme-rows))
-
-(defun romacs-theme--own-attributes (face)
-  "The attributes FACE's own spec (`face-defface-spec') gives every display."
-  (let* ((own (assq t (get face 'face-defface-spec))) (rest (cdr own)))
-    (if (and rest (consp (car rest)) (null (cdr rest))) (car rest) rest)))
-
-(defun romacs-theme--with-font (face spec)
-  "SPEC as FACE's own spec where there is no Custom: for `default', after
-the attributes its spec already has, the launch font, which SPEC's
-colours join."
-  (let ((attributes (and (eq face 'default) (romacs-theme--own-attributes face))))
-    (if attributes (list (cons t (append attributes (cdr (car spec))))) spec)))
 
 (defconst romacs-theme--font-attributes '(:family :foundry :height :weight :slant :width)
   "The attributes of the `default' face that name its font.")
@@ -692,17 +664,12 @@ The result is an ordinary theme, a plain `deftheme': `load-theme',
                              (when (and (null found) (get each 'romacs-palette-resolved)) (setq found each)))))))
     (and theme (get theme 'romacs-palette-resolved))))
 
-;; A user option where Custom is loaded (`defcustom''s expansion); the
-;; launch without GNU's Lisp has no Custom and no `system' theme.
-(if (fboundp 'custom-declare-variable)
-    (custom-declare-variable
-     'romacs-theme-system-file nil
-     "A palette file behind the theme `system', or nil.
+(defcustom romacs-theme-system-file nil
+  "A palette file behind the theme `system', or nil.
 The file holds KEY = \"#rrggbb\" lines in the Omarchy colors.toml
 vocabulary (see etc/themes/README.md), for example
 ~/.local/state/omarchy/current/theme/colors.toml."
-     :type '(choice (const nil) file) :group 'faces)
-  (defvar romacs-theme-system-file nil))
+  :type '(choice (const nil) file) :group 'faces)
 
 ;;;; The stock theme
 

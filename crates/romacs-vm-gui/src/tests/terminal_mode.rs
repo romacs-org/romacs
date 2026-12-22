@@ -1,11 +1,8 @@
-#[path = "support/evaluator.rs"]
-mod evaluator;
-use evaluator::on_evaluator;
-use romacs_vm_gui::{command, fonts, startup};
+use crate::evaluator::on_evaluator;
+use crate::{command, fonts, startup};
+use crate::test_world::editor;
 use romacs_vm::{CommandEvent, MOUSE_REPORT_CLICK, MOUSE_SGR, TerminalBatch, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalHost, TerminalInputState, TerminalPublication, TerminalSideband, TerminalStyle, TerminalStyleRun, Vm};
 use std::{cell::RefCell, rc::Rc};
-#[path = "support/home.rs"]
-mod home;
 
 thread_local! {
     /// The foreground of the first cell this thread's terminal shows.
@@ -80,10 +77,11 @@ impl romacs_vm::HostInput for Keyboard {
 }
 fn setup() -> (Vm,Shared) {
     let state = State::shell();
-    let mut vm=Vm::new();
-    vm.set_collection_floor(1); vm.set_frame_geometry(1000,700,20,10).unwrap();
+    let mut vm = editor((1000, 700, 20, 10), "terminal-mode");
+    vm.set_collection_floor(1);
     vm.set_terminal_host(Some(Box::new(Host(state.clone())))).unwrap();
-    startup::initialize_files(&mut vm,&[]).unwrap(); (vm,state)
+    vm.eval_source("(setq romacs-keeper-enabled nil) (require 'romacs-term)").unwrap();
+    (vm, state)
 }
 fn printed(vm:&mut Vm,s:&str)->String {vm.eval_source(s).unwrap().display().unwrap()}
 fn open(vm:&mut Vm) {
@@ -498,14 +496,19 @@ fn a_confirmation_in_the_terminal_takes_its_answer_keys() {
 
 #[test]
 fn terminal_close_protects_running_sessions_and_confirmed_kill_closes() {
-    let (mut vm,_state)=setup(); open(&mut vm);
+    let (mut vm,state)=setup(); open(&mut vm);
     vm.eval_source("(romacs-gui-quit)").unwrap();
     assert_eq!(printed(&mut vm,"(list romacs-gui-quit-requested (car romacs-gui-pending))"),"(nil quit)","RUNNING_TERMINAL_REQUIRES_CLOSE_CONSENT");
     vm.eval_source("(romacs-gui-answer-no)").unwrap();
     assert_eq!(printed(&mut vm,"(romacs--term-running-p romacs-term-session)"),"t");
-    vm.eval_source("(romacs-gui-kill-buffer)").unwrap();
-    assert_eq!(printed(&mut vm,"(car romacs-gui-pending)"),"kill");
-    vm.eval_source("(romacs-gui-answer-yes)").unwrap();
+    vm.eval_source("(setq use-short-answers t) (advice-add 'yes-or-no-p :before (lambda (prompt) (setq terminal-kill-question prompt)))").unwrap();
+    for answer in ['n', 'y'] {
+        let signals = type_keys(&mut vm, &state, keys(&[ch('\x18'), ch('k'), named("return"), ch(answer)]), 1);
+        assert!(signals.iter().all(Option::is_none), "{signals:?}");
+        assert_eq!(printed(&mut vm, "terminal-kill-question"),
+                   serde_json::to_string("Buffer \"*romacs-term*\" has a running process; kill it? ").unwrap());
+        assert_eq!(vm.has_terminals(), answer == 'n');
+    }
     assert!(!vm.has_terminals(),"CONFIRMED_KILL_RETIRES_SESSION");
 }
 
@@ -518,12 +521,12 @@ fn an_away_window_copies_searches_and_shows_the_region() {
     vm.eval_source("(goto-char 1) (search-forward \"$\")").unwrap();
     assert_eq!(printed(&mut vm,"(point)"),"2","SEARCH_MOVES_ONLY_EDITOR_POINT");
     assert!(sent(&state).is_empty(),"COPY_AND_SEARCH_SEND_NO_CHILD_INPUT");
-    vm.eval_source("(set-mark 3) (goto-char 1)").unwrap();
+    vm.eval_source("(transient-mark-mode 1) (set-mark 3) (activate-mark) (goto-char 1)").unwrap();
     let frame = vm.frame_snapshot(1000,700).unwrap();
     let terminal = frame.windows.iter().find(|window| window.snapshot.text.utf8 == "$ ").unwrap();
     let face = terminal.snapshot.text.face_runs.iter().find(|run| run.bytes.contains(&0)).unwrap().face;
     assert_eq!(terminal.snapshot.faces[face.0 as usize].foreground,[200,30,20],"REGION_PRESERVES_TERMINAL_ANSI_FOREGROUND");
-    assert_eq!(terminal.snapshot.faces[face.0 as usize].background,[62,68,81],"SHARED_REGION_OVERRIDES_TERMINAL_BACKGROUND");
+    assert_eq!(terminal.snapshot.faces[face.0 as usize].background,[25,25,25],"SHARED_REGION_OVERRIDES_TERMINAL_BACKGROUND: {}", printed(&mut vm, "(list mark-active transient-mark-mode (face-background 'region) redisplay-highlight-region-function)"));
 }
 
 #[test]
@@ -537,8 +540,8 @@ fn terminal_base_colours_follow_the_ansi_color_faces() {
     };
     FOREGROUND.set(TerminalColor::Ansi(1));
     let (mut vm,_)=setup(); open(&mut vm);
-    assert_eq!(printed(&mut vm,"(internal-get-lisp-face-attribute 'ansi-color-red :foreground nil)"),"\"#ff5f59\"");
-    assert_eq!(foreground(&mut vm),[0xff,0x5f,0x59],"BASE_COLOUR_IS_THE_FACE_S");
+    assert_eq!(printed(&mut vm,"(internal-get-lisp-face-attribute 'ansi-color-red :foreground nil)"),"\"#c97054\"");
+    assert_eq!(foreground(&mut vm),[0xc9,0x70,0x54],"BASE_COLOUR_IS_THE_FACE_S");
     vm.eval_source("(internal-set-lisp-face-attribute 'ansi-color-red :foreground \"#604020\" nil)").unwrap();
     assert_eq!(foreground(&mut vm),[0x60,0x40,0x20],"A_FACE_CHANGE_RECOLOURS_THE_TERMINAL");
 }
@@ -574,7 +577,7 @@ fn terminal_header_is_its_pane_s() {
     vm.set_frame_geometry(1000,700,20,10).unwrap();
     vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
     vm.set_terminal_host(Some(Box::new(Host(state.clone())))).unwrap();
-    home::private_home(&mut vm, "terminal-mode");
+    crate::test_home::private_home(&mut vm, "terminal-mode");
     startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
     open(&mut vm);
     // Every header's text, the frame wide enough that nothing is dropped to fit.
@@ -627,7 +630,7 @@ fn screen_generation_guards_prompted_input_and_mouse_routes_follow_negotiated_mo
     state.borrow_mut().input.mouse_mode = MOUSE_SGR;
     assert_eq!(printed(&mut vm, "(romacs-term--route)"), "passthrough", "SGR_ONLY_MUST_NOT_CONSUME_CLICKS");
     vm.eval_source("(romacs-term--sequence-start)").unwrap();
-    assert_eq!(printed(&mut vm, "(key-binding [down-mouse-1])"), "nil", "SGR_ONLY_MUST_NOT_BIND_MOUSE_MAP");
+    assert_eq!(printed(&mut vm, "(key-binding [down-mouse-1])"), "mouse-drag-region", "SGR_ONLY_KEEPS_THE_EDITOR_S_MOUSE_BINDING");
     vm.eval_source("(romacs-term--sequence-end)").unwrap();
 
     state.borrow_mut().input.mouse_mode = MOUSE_REPORT_CLICK | MOUSE_SGR;
@@ -647,6 +650,10 @@ fn screen_generation_guards_prompted_input_and_mouse_routes_follow_negotiated_mo
     vm.eval_source("(romacs-term-mouse-up (list 'mouse-1 (list (selected-window) 1 '(45 . 42))))").unwrap();
     sent(&state);
     state.borrow_mut().sent_by_session.clear();
+    assert_cross_pane_mouse_routing(&mut vm, &state);
+}
+
+fn assert_cross_pane_mouse_routing(vm: &mut Vm, state: &Shared) {
     // Cross-pane drag: press in terminal A (session 1), release in terminal B (session 2).
     // Release must go to terminal A, never terminal B.
     state.borrow_mut().input.mouse_mode = MOUSE_REPORT_CLICK | MOUSE_SGR;

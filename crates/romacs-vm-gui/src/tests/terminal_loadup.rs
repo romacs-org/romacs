@@ -1,14 +1,10 @@
 //! romacs-term over GNU's Lisp (`--loadup`): the keys a terminal routes
 //! through the command loop, with GNU's minibuffer, keymaps and commands.
-#[path = "support/evaluator.rs"]
-mod evaluator;
-use evaluator::on_evaluator;
+use crate::evaluator::on_evaluator;
 use romacs_display_runtime::backend::wgpu::{ROMACS_CTRL_MASK as C, ROMACS_META_MASK as M};
-use romacs_vm_gui::startup;
+use crate::test_world::{Boot, editor};
 use romacs_vm::{CommandEvent, TerminalBatch, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalHost, TerminalInputState, TerminalPublication, TerminalSideband, Vm};
 use std::{cell::RefCell, rc::Rc, time::{Duration, Instant}};
-#[path = "support/home.rs"]
-mod home;
 
 #[derive(Default)]
 struct State { sent: Vec<Vec<u8>>, alternate: bool, bracketed: bool }
@@ -59,13 +55,8 @@ fn type_keys(vm: &mut Vm, keys: Vec<CommandEvent>, commands: usize) -> Vec<Optio
 fn a_terminal_over_gnu_lisp_routes_keys_and_keeps_the_minibuffer_s() {
     on_evaluator(|| {
         let state = Rc::new(RefCell::new(State::default()));
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+        let mut vm = editor(Boot::LOADUP.frame, "terminal-loadup");
         vm.set_terminal_host(Some(Box::new(Host(state.clone())))).unwrap();
-        home::private_home(&mut vm, "terminal-loadup");
-        let started = startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
-        vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
-        startup::finish_loadup(&mut vm, &started).unwrap();
         // The terminal host here is a stand-in in this process: no keeper.
         vm.eval_source("(setq romacs-keeper-enabled nil)").unwrap();
         vm.eval_source("(romacs-term \"/bin/sh\")").unwrap();
@@ -96,30 +87,7 @@ fn a_terminal_over_gnu_lisp_routes_keys_and_keeps_the_minibuffer_s() {
         vm.eval_source("(remove-hook 'post-command-hook #'identity t)").unwrap();
         assert!(vm.terminal_passthrough_key(&CommandEvent::Character('c' as i64)).unwrap(), "ONLY_OUR_LOCAL_HOOK_LEFT");
         state.borrow_mut().sent.clear();
-        // The GUI's own control keys (VM2-GUI-KEYS) take the fast path and
-        // reach the program as the control characters a terminal has for
-        // them, as the Tab key does; through the command loop too.
-        let key = |c: char, modifiers: u32| romacs_vm_gui::native::translate(romacs_display_runtime::thread_comm::InputEvent::Key {
-            key: romacs_display_runtime::host_types::FrontendKey::Character(c), modifiers, pressed: true, emacs_frame_id: 0 }).unwrap();
-        let keys = vec![key('m', C), key('i', C), key('[', C), key('m', C | M), key(' ', C), key('?', C),
-                        CommandEvent::Named("tab".into())];
-        let bytes = [&b"\r"[..], b"\t", b"\x1b", b"\x1b\r", b"\0", b"\x7f", b"\t"].map(<[u8]>::to_vec);
-        for event in &keys {
-            assert!(vm.terminal_passthrough_key(event).unwrap(), "GUI_KEY_ON_THE_FAST_PATH {event:?}");
-        }
-        assert_eq!(std::mem::take(&mut state.borrow_mut().sent), bytes, "GUI_KEYS_SEND_THEIR_CONTROL_CHARACTERS");
-        let signals = type_keys(&mut vm, keys, 7);
-        assert!(signals.iter().all(Option::is_none), "{signals:?}");
-        assert_eq!(std::mem::take(&mut state.borrow_mut().sent), bytes, "AND_THROUGH_THE_COMMAND_LOOP");
-        // An exception keeps a key with Emacs by either spelling: "TAB" the
-        // Tab key and Ctrl+i, "C-<m>" Ctrl+m alone.
-        vm.eval_source("(let ((romacs-term-keymap-exceptions (append '(\"TAB\" \"C-<m>\") romacs-term-keymap-exceptions)))
-                      (romacs-term-update-keymaps))").unwrap();
-        for (event, sent) in [("tab", false), ("C-i", false), ("C-m", false), ("return", true)] {
-            assert_eq!(vm.terminal_passthrough_key(&CommandEvent::Named(event.into())).unwrap(), sent, "EXCEPTION_BY_EITHER_SPELLING {event}");
-        }
-        vm.eval_source("(romacs-term-update-keymaps)").unwrap();
-        state.borrow_mut().sent.clear();
+        check_gui_control_keys(&mut vm, &state);
         // While a minibuffer reads, even with the terminal's window selected,
         // the keys are the minibuffer's.
         vm.eval_source("(setq romacs--minibuf-level 1)").unwrap();
@@ -140,13 +108,37 @@ fn a_terminal_over_gnu_lisp_routes_keys_and_keeps_the_minibuffer_s() {
 
 
 
+fn check_gui_control_keys(vm: &mut Vm, state: &Rc<RefCell<State>>) {
+    // The GUI's own control keys (VM2-GUI-KEYS) take the fast path and
+    // reach the program as the control characters a terminal has for
+    // them, as the Tab key does; through the command loop too.
+    let key = |c: char, modifiers: u32| crate::native::translate(romacs_display_runtime::thread_comm::InputEvent::Key {
+        key: romacs_display_runtime::host_types::FrontendKey::Character(c), modifiers, pressed: true, emacs_frame_id: 0 }).unwrap();
+    let keys = vec![key('m', C), key('i', C), key('[', C), key('m', C | M), key(' ', C), key('?', C),
+                    CommandEvent::Named("tab".into())];
+    let bytes = [&b"\r"[..], b"\t", b"\x1b", b"\x1b\r", b"\0", b"\x7f", b"\t"].map(<[u8]>::to_vec);
+    for event in &keys {
+        assert!(vm.terminal_passthrough_key(event).unwrap(), "GUI_KEY_ON_THE_FAST_PATH {event:?}");
+    }
+    assert_eq!(std::mem::take(&mut state.borrow_mut().sent), bytes, "GUI_KEYS_SEND_THEIR_CONTROL_CHARACTERS");
+    let signals = type_keys(vm, keys, 7);
+    assert!(signals.iter().all(Option::is_none), "{signals:?}");
+    assert_eq!(std::mem::take(&mut state.borrow_mut().sent), bytes, "AND_THROUGH_THE_COMMAND_LOOP");
+    // An exception keeps a key with Emacs by either spelling: "TAB" the
+    // Tab key and Ctrl+i, "C-<m>" Ctrl+m alone.
+    vm.eval_source("(let ((romacs-term-keymap-exceptions (append '(\"TAB\" \"C-<m>\") romacs-term-keymap-exceptions)))
+                  (romacs-term-update-keymaps))").unwrap();
+    for (event, sent) in [("tab", false), ("C-i", false), ("C-m", false), ("return", true)] {
+        assert_eq!(vm.terminal_passthrough_key(&CommandEvent::Named(event.into())).unwrap(), sent, "EXCEPTION_BY_EITHER_SPELLING {event}");
+    }
+    vm.eval_source("(romacs-term-update-keymaps)").unwrap();
+    state.borrow_mut().sent.clear();
+}
+
 fn real_terminal() -> Vm {
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-    vm.set_terminal_host(Some(Box::new(romacs_vm_gui::terminal::service::Service::new()))).unwrap();
-    let home = home::private_home(&mut vm, "terminal-publication");
-    startup::initialize_files(&mut vm, &[]).unwrap();
-    let directory = serde_json::to_string(&format!("{}/", home.display())).unwrap();
+    let mut vm = editor(Boot::LOADUP.frame, "terminal-publication");
+    vm.set_terminal_host(Some(Box::new(crate::terminal::service::Service::new()))).unwrap();
+    let directory = printed(&mut vm, r#"(file-name-as-directory (getenv "HOME"))"#);
     vm.eval_source(&format!("(setq romacs-keeper-enabled nil default-directory {directory}) (setq terminal (romacs-term \"/bin/sh\"))")).unwrap();
     vm
 }

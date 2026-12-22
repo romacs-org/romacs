@@ -77,6 +77,37 @@ class ElispRunner(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('without completing', result.stderr)
 
+    def run_batch(self, build='exit 0', before=''):
+        """The runner's ordinary batch path over a stand-in host: BUILD for its
+        world builder, and a session that evaluates BEFORE, then the forms."""
+        started = Path(self.temp.name) / 'started.el'
+        started.write_text(before + '\n')
+        host = Path(self.temp.name) / 'batch-host'
+        host.write_text(f'''#!/bin/sh
+case " $* " in *" --world-build "*) {build};; esac
+[ -z "$(cat)" ] || {{ echo "the session was given input" >&2; exit 1; }}
+for forms; do :; done
+cat {started} "$forms" | {self.binary} --source
+''')
+        host.chmod(0o755)
+        env = {**os.environ, 'ROMACS_TEST_STORE': str(Path(self.temp.name) / 'store')}
+        env.pop('ROMACS_WORLD', None)
+        return subprocess.run([str(ROOT / 'tools/test-elisp'), '--binary', str(host), '--test', 'fixture-pass', str(self.fixture)],
+                              capture_output=True, text=True, timeout=10, env=env)
+
+    def test_a_batch_run_needs_a_world_and_a_clean_start(self):
+        result = self.run_batch()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS fixture-pass', result.stdout)
+        for build, status in [('kill -SEGV $$', 2), ('echo builder broke >&2; exit 3', 1)]:
+            result = self.run_batch(build)
+            self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+            self.assertNotIn('PASS', result.stdout)
+        self.assertIn('builder broke', result.stderr)
+        result = self.run_batch(before='(setq romacs--startup-lisp-errors (list "theme boom"))')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('theme boom', result.stderr)
+
     def test_source_edit_is_seen_without_rebuilding_host(self):
         before = hashlib.sha256(self.binary.read_bytes()).digest()
         self.assertEqual(self.run_tests('--test', 'fixture-pass').returncode, 0)

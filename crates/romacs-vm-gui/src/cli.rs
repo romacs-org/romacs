@@ -239,11 +239,6 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
             "--help-all" => { print!("{USAGE}{ADVANCED}"); None }
             "--version" => { println!("Romacs {}", env!("CARGO_PKG_VERSION")); None }
             "--batch" | "-batch" => {
-                if batch.is_none() && !options.worlds.build && actions.is_empty() && batch::own(remaining.as_slice()) {
-                    use_collector_threads();
-                    batch::run_forms(remaining.as_slice())?;
-                    return Ok(Command::Finished(None));
-                }
                 // GNU removes exact duplicates. A different spelling reaches
                 // command-line-1 as an unknown switch, before any action runs.
                 if batch.get_or_insert_with(|| arg.clone()) != &arg { actions.insert(0, arg); }
