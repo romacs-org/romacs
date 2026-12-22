@@ -24,7 +24,7 @@ const USER: &str = ";;; -*- lexical-binding: t -*-
 /// what it prints.
 fn session(root: &Path, name: &str, env: &[(&str, &str)]) -> String {
     let home = root.join(name);
-    for dir in ["config", "cache/romacs/worlds", "tmp"] {
+    for dir in ["config", "cache/romacs/worlds-2", "tmp"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"));
@@ -114,7 +114,7 @@ fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
     for (name, cwd, directory, entry) in [("tilde", "", ".", "\"~/lib\""), ("relative", "", ".", "\"lib\""),
                                           ("relative-elsewhere", "lib", ".", "\"lib\""), ("nil", "", "lib", "nil")] {
         let home = root.join(name);
-        for dir in ["config", "cache/romacs/worlds", "tmp", "lib"] {
+        for dir in ["config", "cache/romacs/worlds-2", "tmp", "lib"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
         std::fs::write(home.join("lib/t-sib-b.el"), ";;; -*- lexical-binding: t -*-\n(defmacro t-sib-val () 42)\n(provide 't-sib-b)\n").unwrap();

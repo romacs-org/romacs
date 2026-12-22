@@ -1751,6 +1751,26 @@ class ReuseRuntime(unittest.TestCase):
                 ceiling = pb.prepare_batch_world(ctx, {'XDG_CACHE_HOME': str(root / 'cache')})
             self.assertEqual(ceiling, 20_000_000)
 
+    def test_prepare_batch_world_takes_the_default_store_the_build_makes(self):
+        """An older build keeps its worlds in `worlds', a newer in `worlds-2'."""
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'romacs-vm-gui'
+            ctx = mock.Mock(engines={'romacs': str(binary)})
+            def prepare(name, status=0):
+                make = f'mkdir -p "$XDG_CACHE_HOME/romacs/{name}" && : > "$XDG_CACHE_HOME/romacs/{name}/a.rwi"' if name else ':'
+                binary.write_text(f'#!/bin/sh\n[ "$*" = "--world-build --batch" ] || exit 9\n{make}\necho said >&2\nexit {status}\n')
+                binary.chmod(0o700)
+                cache = tempfile.mkdtemp(dir=directory)
+                with mock.patch.object(pb.staging, 'boot_instructions', return_value=100), \
+                     mock.patch.object(pb.staging, 'wait_for_world') as wait:
+                    ceiling = pb.prepare_batch_world(ctx, {'XDG_CACHE_HOME': cache, 'PATH': '/usr/bin:/bin'})
+                wait.assert_called_once()
+                return ceiling
+            self.assertEqual([prepare('worlds'), prepare('worlds-2')], [25, 25])
+            for name, status in ((None, 0), ('elsewhere', 0), ('worlds-2', 1)):
+                with self.assertRaisesRegex(SystemExit, 'built no batch world .*said'):
+                    prepare(name, status)
+
 
 if __name__ == '__main__':
     unittest.main()

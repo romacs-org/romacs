@@ -12,7 +12,7 @@
 //! this Lisp tree.
 //!
 //! A live `--loadup` launch uses a world unless `ROMACS_WORLD=off`: in
-//! `--world-store`, or else in `$XDG_CACHE_HOME/romacs/worlds`
+//! `--world-store`, or else in `$XDG_CACHE_HOME/romacs/worlds-2`
 //! (`default_store`). A launch that finds its world missing or stale builds
 //! it first, which costs about what a boot from source does, and boots from
 //! it; later launches restore it. A build that could not capture or failed on the same
@@ -224,12 +224,20 @@ fn recipe_for(dir: &Path) -> Vec<String> {
          format!("lisp {}", dir.display()), startup::lisp_subdirs_recipe(dir)]
 }
 
+/// The directory of a store no one names, the user's and a compiled-Lisp
+/// store's. Its number stands for the protocol of the store's locks
+/// (`romacs_vm::world::store`), not for the manifest's format: a Romacs that
+/// locks otherwise keeps another directory, so its prunes and resets never
+/// meet these launches. A store named explicitly (`--world-store`,
+/// `ROMACS_WORLD_STORE`) for both kinds of Romacs is not protected.
+pub const STORE_DIR: &str = "worlds-2";
+
 /// Where a launch keeps its worlds when no --world-store names a place:
-/// `$XDG_CACHE_HOME/romacs/worlds`, or `~/.cache/romacs/worlds` (the XDG
+/// `$XDG_CACHE_HOME/romacs/worlds-2`, or `~/.cache/romacs/worlds-2` (the XDG
 /// base directory default), from GET. None without an absolute directory
 /// to put it in.
 pub fn default_store(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
-    Some(startup::cache_dir(get)?.join("worlds"))
+    Some(startup::cache_dir(get)?.join(STORE_DIR))
 }
 
 /// This launch with WORLD: the restored VM and its carry, or None to boot
@@ -494,10 +502,10 @@ mod tests {
         let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| {
             pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| std::ffi::OsString::from(v))
         };
-        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "/c"), ("HOME", "/h")])), Some(PathBuf::from("/c/romacs/worlds")));
-        assert_eq!(default_store(env(&[("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds")));
+        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "/c"), ("HOME", "/h")])), Some(PathBuf::from("/c/romacs/worlds-2")));
+        assert_eq!(default_store(env(&[("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds-2")));
         // A relative XDG_CACHE_HOME is invalid and ignored (XDG base directories).
-        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "c"), ("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds")));
+        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "c"), ("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds-2")));
         assert_eq!(default_store(env(&[])), None);
     }
 

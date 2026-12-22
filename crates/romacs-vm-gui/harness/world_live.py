@@ -2,7 +2,7 @@
 """A --loadup session's world by default, in a private headless compositor.
 
 With no world flag, a live --loadup launch keeps its world in
-$XDG_CACHE_HOME/romacs/worlds. The first launch in a fresh HOME finds none,
+$XDG_CACHE_HOME/romacs/worlds-2. The first launch in a fresh HOME finds none,
 says so and paints "Preparing Romacs (first start)…" before it waits,
 builds the world and boots from it. A later launch restores it without
 building, and after its first frame prunes a week-old world planted beside
@@ -177,7 +177,7 @@ def main():
                     env[key] = os.environ[key]
             if 'ROMACS_GATE_FONTCONFIG' in env:
                 env['FONTCONFIG_FILE'] = env['ROMACS_GATE_FONTCONFIG']
-            store = home / 'cache/romacs/worlds'
+            store = home / 'cache/romacs/worlds-2'
 
             def check(name, ok, detail):
                 report['checks'].append({'check': name, 'ok': bool(ok), 'detail': detail})
@@ -237,7 +237,7 @@ def main():
 
                 first = launch('first', {})
                 built = store_state(store)
-                check('a first launch builds its world in XDG_CACHE_HOME/romacs/worlds and boots from it',
+                check('a first launch builds its world in XDG_CACHE_HOME/romacs/worlds-2 and boots from it',
                       (first['world'] or {}).get('mode') == 'restored'
                       and any(n.endswith('.rwi') for n in built) and any(n.endswith('.json') for n in built), first)
                 check('the default store is private', store.exists() and store.stat().st_mode & 0o777 == 0o700,

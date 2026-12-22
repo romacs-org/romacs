@@ -517,7 +517,7 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
     let w = world.clone();
     assert!(bounded("the world's lock", move || w.try_lock()).is_err());
     let w = world.clone();
-    bounded("the use file", move || w.mark_use());
+    assert!(bounded("the use file", move || w.hold_use()).is_err());
     let w = world.clone();
     assert!(bounded("the failure record", move || w.failures()).is_none());
     let w = world.clone();

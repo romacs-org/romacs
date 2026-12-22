@@ -1,4 +1,5 @@
 //! Decide which worlds to keep and remove only files in a checked store.
+use super::locks::pause_for_test;
 use super::names::{identity_entry, world_file};
 use super::recipe::family;
 use super::{Json, World, checked_store, hex, host, identity_name, lock_store, now_seconds, store_path};
@@ -47,8 +48,7 @@ struct Stored {
 
 /// What a world's manifest says of it, a key naming one recipe for good, and
 /// whether its executable was missing. Read before the store is locked, so
-/// under the lock only a world about to go for a missing executable is
-/// looked at again: a slow disk holds a launch back for no other.
+/// a slow disk an executable is on holds no other process back.
 pub(super) struct Described {
     family: String,
     exe: PathBuf,
@@ -122,19 +122,17 @@ pub(super) fn reset_in(store: &Path, everything: bool, home: Option<&Path>) -> s
     let mut removed = 0;
     for entry in host::read_dir(store)? {
         let name = entry?.file_name();
-        let Some(name) = name.to_str() else { continue };
+        let Some((name, (_, suffix))) = name.to_str().and_then(|name| Some((name, world_file(name)?))) else { continue };
         let path = store.join(name);
         let uncaptured = || host::read_store_file(&path).ok()
             .and_then(|text| serde_json::from_str::<Json>(&text).ok())
             .is_some_and(|m| m["uncaptured"].as_array().is_some_and(|r| !r.is_empty()));
-        let busy = |suffix: &str| matches!(suffix, "lock" | "use") && held(&path);
-        match world_file(name) {
-            Some((_, suffix)) if regular(&path) && !busy(suffix) && (everything || suffix == "failed" || (suffix == "json" && uncaptured())) => {
-                // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-                host::remove_file(&path)?;
-                removed += 1;
-            }
-            _ => {}
+        if !regular(&path) || !(everything || suffix == "failed" || (suffix == "json" && uncaptured())) { continue }
+        // Held until it is gone: a start that opened it before finds it deleted.
+        let claim = if matches!(suffix, "lock" | "use") { lock_alone(&path) } else { Ok(None) };
+        if claim.is_ok() {
+            remove_listed(&path)?;
+            removed += 1;
         }
     }
     if everything {
@@ -160,18 +158,28 @@ fn remove_matching(dir: &Path, matches: impl Fn(&str) -> bool) -> std::io::Resul
     for entry in host::read_dir(dir)? {
         let entry = entry?;
         if entry.file_name().to_str().is_some_and(&matches) && regular(&entry.path()) {
-            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            host::remove_file(entry.path())?;
+            remove_listed(&entry.path())?;
             removed += 1;
         }
     }
     Ok(removed)
 }
 
+/// Remove the store's file at PATH, which another process may have removed
+/// since it was listed: a builder its failure record, a prune, which holds
+/// no lock for them, the digest cache's.
+fn remove_listed(path: &Path) -> std::io::Result<()> {
+    // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+    match host::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// The world lock or use file at PATH, locked alone; None when there is
 /// none. An error when a process holds it, or may: it cannot be opened or
 /// locked.
-fn claim(path: &Path) -> std::io::Result<Option<std::fs::File>> {
+fn lock_alone(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
     let file = match host::open_store_file(path, host::StoreOpen::Write { create: false, truncate: false }) {
         Ok(file) => file,
@@ -184,7 +192,43 @@ fn claim(path: &Path) -> std::io::Result<Option<std::fs::File>> {
 
 /// Whether a process holds the world lock or use file at PATH, or may.
 fn held(path: &Path) -> bool {
-    claim(path).is_err()
+    lock_alone(path).is_err()
+}
+
+/// A world's lock or use file held alone while the world is deleted. It is
+/// made where there was none, so a start meets it, and deleted last, still
+/// held, with the world (GONE) or because it was made here.
+struct Claim {
+    path: PathBuf,
+    made: bool,
+    gone: bool,
+    _file: std::fs::File,
+}
+
+impl Claim {
+    /// The file at PATH; an error when a process holds it, or may.
+    fn take(path: PathBuf) -> std::io::Result<Claim> {
+        if let Some(file) = lock_alone(&path)? { return Ok(Claim { path, made: false, gone: false, _file: file }) }
+        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+        let file = host::open_store_file(&path, host::StoreOpen::Write { create: true, truncate: false })?;
+        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+        if !host::lock(&file, host::Flock::TryExclusive)? { return Err(ErrorKind::WouldBlock.into()) }
+        Ok(Claim { path, made: true, gone: false, _file: file })
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if self.made || self.gone {
+            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+            let _ = host::remove_file(&self.path);
+        }
+    }
+}
+
+/// When a file of stat META was last changed, in seconds since the epoch.
+fn changed(meta: &std::fs::Metadata) -> u64 {
+    meta.mtime().max(0).cast_unsigned()
 }
 
 type Files = BTreeMap<String, Vec<(String, std::fs::Metadata)>>;
@@ -227,11 +271,24 @@ impl World {
         self.prune_described(&self.described()?, own_family, most)
     }
 
-    /// `prune_in` once the worlds are DESCRIBED, the store locked.
+    /// `prune_in` once the worlds are DESCRIBED. What to delete is settled
+    /// without the store's lock, and each world looked at again under it.
     pub(super) fn prune_described(&self, described: &BTreeMap<String, Described>, own_family: bool, most: usize) -> std::io::Result<Vec<String>> {
-        // No process is between opening a world's lock or use file and
-        // locking it while this is held: each lock below is as it is.
-        let _store = self.store_lock(host::Flock::Exclusive)?;
+        let files = self.world_files()?;
+        let current = hex(&self.key);
+        let mine = self.family(&current);
+        let worlds: Vec<Stored> = files.iter().map(|(key, group)| self.stored(key, group, described.get(key)))
+            .filter(|world| !own_family || world.orphaned || world.family == mine).collect();
+        let mut deleted = vec![];
+        for world in prune_plan(&worlds, &current, now_seconds(), most) {
+            if self.delete_world(world, &files[&world.key], described.get(&world.key))? { deleted.push(world.key.clone()); }
+        }
+        self.prune_digest_cache(&files, &deleted)?;
+        Ok(deleted)
+    }
+
+    /// Every world's files in the store, by key.
+    fn world_files(&self) -> std::io::Result<Files> {
         let mut files = Files::new();
         for entry in host::read_dir(&self.store)? {
             let entry = entry?;
@@ -242,26 +299,37 @@ impl World {
                 files.entry(key.to_owned()).or_default().push((name, meta));
             }
         }
-        let current = hex(&self.key);
-        let mine = self.family(&current);
-        let worlds: Vec<Stored> = files.iter().map(|(key, group)| self.stored(key, group, described.get(key)))
-            .filter(|world| !own_family || world.orphaned || world.family == mine).collect();
-        let mut deleted = vec![];
-        for world in prune_plan(&worlds, &current, now_seconds(), most) {
-            let key = &world.key;
-            // Taken now, these say no builder or restored process came since.
-            let claimed = ["lock", "use"].map(|suffix| claim(&self.store.join(format!("{key}.{suffix}"))));
-            if claimed.iter().any(Result::is_err) { continue }
-            // Its executable was linked again since it was looked for.
-            if world.orphaned && !described.get(key).is_some_and(|world| missing(&world.exe)) { continue }
-            for (name, _) in &files[key] {
-                // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-                host::remove_file(self.store.join(name))?;
-            }
-            deleted.push(key.clone());
+        Ok(files)
+    }
+
+    /// Delete WORLD, of FILES, unless it was used or published since they
+    /// were listed, or its executable, DESCRIBED, is there again. Whether it
+    /// did: a world in use stays, and so does each one while another process
+    /// holds the store's lock, which leaves it to the next prune.
+    fn delete_world(&self, world: &Stored, files: &[(String, std::fs::Metadata)], described: Option<&Described>) -> std::io::Result<bool> {
+        let _store = match lock_store(&self.store, host::Flock::TryExclusive) {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(false),
+            lock => lock?,
+        };
+        let file = |suffix: &str| self.store.join(format!("{}.{suffix}", world.key));
+        // `use` first and, dropped in reverse, last: a start that finds the
+        // lock taken then sees the world is being deleted, not built.
+        let Ok(mut mark) = Claim::take(file("use")) else { return Ok(false) };
+        pause_for_test("ROMACS_WORLD_TEST_PAUSE_DELETE");
+        let Ok(mut lock) = Claim::take(file("lock")) else { return Ok(false) };
+        pause_for_test("ROMACS_WORLD_TEST_PAUSE_DELETING");
+        let used = ["json", "rwi", "use"].iter().filter(|&&suffix| suffix != "use" || !mark.made)
+            .filter_map(|suffix| host::symlink_metadata(file(suffix)).ok()).map(|meta| changed(&meta)).max().unwrap_or(0);
+        if used != world.used || (world.orphaned && !described.is_some_and(|world| missing(&world.exe))) { return Ok(false) }
+        // The manifest first: what a deletion cut short leaves is no world.
+        let suffix = |name: &str| world_file(name).map_or(String::new(), |(_, suffix)| suffix.to_owned());
+        let mut names: Vec<&String> = files.iter().map(|(name, _)| name).filter(|name| !matches!(suffix(name).as_str(), "lock" | "use")).collect();
+        names.sort_by_key(|name| suffix(name) != "json");
+        for name in names {
+            remove_listed(&self.store.join(name))?;
         }
-        self.prune_digest_cache(&files, &deleted)?;
-        Ok(deleted)
+        (lock.gone, mark.gone) = (true, true);
+        Ok(true)
     }
 
     /// What each manifest in the store says of its world, by key.
@@ -290,14 +358,16 @@ impl World {
                 Some((_, "use")) => {}
                 _ => continue,
             }
-            used = used.max(meta.mtime().max(0).cast_unsigned());
+            used = used.max(changed(meta));
         }
         Stored {
             key: key.to_owned(),
             family: described.map_or_else(|| self.family(key), |world| world.family.clone()),
             used,
             bytes,
-            busy: held(&self.store.join(format!("{key}.lock"))) || held(&self.store.join(format!("{key}.use"))),
+            // This process's own is kept whoever holds it, and not probed:
+            // it is the one another launch is most likely to lock now.
+            busy: key != hex(&self.key) && ["lock", "use"].iter().any(|suffix| held(&self.store.join(format!("{key}.{suffix}")))),
             uncaptured: manifest && !image,
             orphaned: described.is_some_and(|world| world.missing) && now_seconds().saturating_sub(used) >= ORPHAN_UNUSED,
         }
@@ -315,10 +385,9 @@ impl World {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let old = host::symlink_metadata(entry.path())
-                    .is_ok_and(|m| m.file_type().is_file() && now_seconds().saturating_sub(m.mtime().max(0).cast_unsigned()) > UNUSED);
+                    .is_ok_and(|m| m.file_type().is_file() && now_seconds().saturating_sub(changed(&m)) > UNUSED);
                 if old && identity_entry(&name) && !referenced.contains(&name) {
-                    // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-                    host::remove_file(entry.path())?;
+                    remove_listed(&entry.path())?;
                 }
             }
         }
