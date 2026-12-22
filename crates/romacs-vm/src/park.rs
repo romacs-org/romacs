@@ -275,6 +275,7 @@ impl Vm {
         }
         self.mutator.turn_window = self.selection_now();
         self.mutator.window_configs = 0;
+        self.owner_turns.held = std::time::Duration::ZERO;
         Ok(())
     }
 
