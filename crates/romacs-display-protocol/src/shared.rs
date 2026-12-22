@@ -5,8 +5,9 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 /// A `T` whose clones share it. Reading borrows it. Writing copies it
-/// first when another clone still holds it.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// first when another clone still holds it. It serializes as its `T`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct Shared<T>(Arc<T>);
 
 impl<T> Shared<T> {
