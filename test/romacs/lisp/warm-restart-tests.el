@@ -516,7 +516,10 @@ nil when it refused first.  ANSWER, when given, answers its questions
           (should (equal (process-name second) name))
           (should (= 2 (cl-count-if (lambda (prompt) (string-search name prompt)) prompts))))
       (dolist (process (list first second))
-        (when (and process (process-live-p process)) (delete-process process))))))
+        (when (and process (process-live-p process)) (delete-process process)))
+      ;; A pipe process makes a buffer of its name, which every image of
+      ;; this process would carry from here on.
+      (when (get-buffer name) (kill-buffer name)))))
 
 (ert-deftest warm-restart-plans-again-after-a-question-that-waited ()
   (let ((name "warm-restart-test-asked")
@@ -528,6 +531,7 @@ nil when it refused first.  ANSWER, when given, answers its questions
                      (lambda (prompt) (when (string-search name prompt) (get-buffer-create buffer-name)) t))))
           (should (member buffer-name (mapcar (lambda (e) (plist-get e :name)) (plist-get plan :buffers)))))
       (when (and process (process-live-p process)) (delete-process process))
+      (when (get-buffer name) (kill-buffer name))
       (when (get-buffer buffer-name) (kill-buffer buffer-name)))))
 
 ;; An owner restart (11-18) named 24 dropped buffers "unsaved text not

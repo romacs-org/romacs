@@ -33,6 +33,7 @@
 
 (ert-deftest warm-restart-overlap-keeps-pending-unsaved-text ()
   (let* ((warm-restart-directory (make-temp-file "wr-overlap-" t))
+         (warm-restart--operation nil)
          (image (expand-file-name "original.image" warm-restart-directory))
          (names '("wr-first" "wr-second"))
          (warm-restart-fresh 'unsaved)
@@ -68,6 +69,7 @@
 
 (ert-deftest warm-restart-overlap-request-waits-from-scheduling-through-failure ()
   (let* ((warm-restart-directory (make-temp-file "wr-overlap-" t))
+         (warm-restart--operation nil)
          (image (expand-file-name "bad.image" warm-restart-directory))
          (warm-restart-request-interval 3600)
          (warm-restart--request nil) (warm-restart-last-result nil)
@@ -99,6 +101,7 @@
 
 (ert-deftest warm-restart-overlap-immediate-restore-and-handover-exclude-each-other ()
   (let* ((warm-restart-directory (make-temp-file "wr-overlap-" t))
+         (warm-restart--operation nil)
          (warm-restart-fresh 'unsaved)
          (warm-restart-last-report nil)
          (image (warm-restart-write))
