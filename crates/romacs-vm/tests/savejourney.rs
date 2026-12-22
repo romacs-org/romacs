@@ -265,6 +265,12 @@ fn filename_case_measures_a_real_casefold_directory() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "(nil nil nil nil nil nil)", "GNU_ASSUMES_NIL");
     let mut vm = Vm::new();
     assert_eq!(eval(&mut vm, &source), "(t t t nil nil nil)", "CASEFOLD_MEASURED");
+    // The same names, each directory now the other: no answer is kept.
+    let aside = mount.join("aside");
+    for (from, to) in [(&fold, &aside), (&plain, &fold), (&aside, &plain)] {
+        std::fs::rename(from, to).unwrap();
+    }
+    assert_eq!(eval(&mut vm, &source), "(nil nil nil t t nil)", "CASEFOLD_REPLACED_DIRECTORY");
 }
 /// macOS asks the filesystem (pathconf `_PC_CASE_SENSITIVE`): what
 /// `file-name-case-insensitive-p` answers of a directory, a file in it and

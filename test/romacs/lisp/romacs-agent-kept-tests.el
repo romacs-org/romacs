@@ -134,6 +134,9 @@
         (clrhash romacs-agent--sessions)
         (romacs-agent-kept-tests--stepping
           (romacs-agent-restore-soon)
+          (romacs-agent-restore-soon)
+          (should (equal (mapcar #'car romacs-agent-kept-tests--due) '(romacs-agent--restore-choose)))
+          (let ((choose (pop romacs-agent-kept-tests--due))) (apply (car choose) (cdr choose)))
           (should romacs-agent--restore-pending)
           (should-not (gethash romacs-agent-kept-tests--id romacs-agent--sessions))
           (romacs-agent-kept-tests--step-all))
@@ -253,6 +256,57 @@
           (should (equal (sort (hash-table-keys romacs-agent--sessions) #'string<) '("chat" "marked")))
           (should-not (gethash "idle" romacs-agent--summaries)))
       (kill-buffer buffer))))
+
+(ert-deftest romacs-agent-kept-unload-idle-leaves-one-given-work-while-it-waits ()
+  (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--summaries (make-hash-table :test #'equal))
+         (romacs-agent--children (make-hash-table :test #'equal))
+         (sessions (mapcar (lambda (id)
+                             (puthash id (romacs-agent--make :id id :dir (concat "/r/" id) :state 'idle)
+                                      romacs-agent--sessions))
+                           '("idle" "busy" "again"))))
+    (cl-letf (((symbol-function 'romacs-agent--to-load)
+               (lambda (_dirs)
+                 (setf (romacs-agent-state (nth 1 sessions)) 'running)
+                 (puthash "again" (romacs-agent--make :id "again" :dir "/r/again" :state 'idle) romacs-agent--sessions)
+                 nil)))
+      (should (= (romacs-agent-unload-idle) 1))
+      (should (equal (sort (hash-table-keys romacs-agent--sessions) #'string<) '("again" "busy"))))))
+
+(ert-deftest romacs-agent-kept-one-restore-ends-for-two-that-waited ()
+  (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--restored nil) (romacs-agent--restoring nil) (romacs-agent--restore-pending nil) (tails 0)
+         (tail (lambda () (cl-incf tails) (setq romacs-agent--restored romacs-agent--sessions))))
+    (cl-letf (((symbol-function 'romacs-agent--restore-tail) tail)
+              ((symbol-function 'romacs-agent--load-new) (lambda (&rest _) (funcall tail) nil))
+              ((symbol-function 'romacs-agent--start-choice) (lambda () '(nil . t))))
+      ;; Another view's restore ended while this one's scan waited.
+      (romacs-agent-restore)
+      (should (= tails 1))
+      ;; And a start's retry after it.
+      (setq romacs-agent--restoring t)
+      (romacs-agent--restore-choose nil)
+      (should (= tails 1))
+      (should-not romacs-agent--restoring)
+      ;; One asked for later attaches again what has come loose.
+      (setq romacs-agent--restoring t)
+      (romacs-agent--restore-choose romacs-agent--restored)
+      (should (= tails 2))
+      (should-not romacs-agent--restoring))))
+
+(ert-deftest romacs-agent-kept-a-start-that-could-not-choose-tries-again ()
+  ;; Quit, or in a turn that cannot wait for the scan: nothing is taken as
+  ;; restored or looked at, and the restore is due again.
+  (dolist (condition '((quit) (romacs-agent-store-unread "root" "why")))
+    (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+          (romacs-agent--restoring t) (romacs-agent--restored nil) (romacs-agent--restore-pending nil)
+          (romacs-agent--restore-retry nil) (romacs-agent--rows-seen '(old . place)) (later 0))
+      (cl-letf (((symbol-function 'romacs-agent--start-choice)
+                 (lambda () (signal (car condition) (cdr condition))))
+                ((symbol-function 'romacs-agent--restore-later) (lambda () (cl-incf later))))
+        (romacs-agent--restore-choose nil)
+        (should (equal (list later romacs-agent--restoring romacs-agent--restored romacs-agent--rows-seen)
+                       '(1 nil nil nil)))))))
 
 (provide 'romacs-agent-kept-tests)
 ;;; romacs-agent-kept-tests.el ends here

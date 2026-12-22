@@ -658,6 +658,23 @@ impl Leaf<'_> {
             && !self.vm.isolate_has_parent() && crate::host::mode() == crate::host::Mode::Off
     }
 
+    /// Whether NAME's file calls go to a worker while the turn parks.  A
+    /// turn refused that makes them in place, which counts as a block.
+    pub(crate) fn parks_file_io(&mut self, name: &'static str) -> bool {
+        let parks = self.can_park_file_io();
+        if !parks && self.vm.host_parks() {
+            let refused = self.vm.turn_blocks_at();
+            self.count_in_place(name, refused);
+        }
+        parks
+    }
+
+    /// The running turn makes NAME's file calls in place, for WHY, where it
+    /// could have parked: a block, as a wait's is (`romacs-turn-blocks`).
+    pub(crate) fn count_in_place(&mut self, name: &'static str, why: Option<&'static str>) {
+        self.vm.owner_turns.count_block(self.vm.turn_claims.running(), name, why);
+    }
+
     /// Directory scans and temporary names use separate pools. Even a
     /// blocked volume on every scan thread must leave a local create free.
     pub(crate) fn directory_job(&mut self, work: impl FnOnce(Stop<'_>) -> Answer + Send + 'static,

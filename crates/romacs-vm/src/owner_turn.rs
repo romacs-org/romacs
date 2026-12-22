@@ -5,7 +5,9 @@ use romacs_core::{ClaimKey, TurnId};
 use crate::{HashMap, Value, Vm, binding_exchange::ParkedBindings, command_loop::{CommandVariables, Store, stream::CommandKeys}, known::Known, loader::LoadActive,
     macro_record::MacroActive, mutator::{Mutator, MutatorRest}, quit::WaitRecord, threaded::Suspended};
 
-type Blocks = BTreeMap<&'static str, u64>;
+/// Counts by what waited and why it could not park (`Vm::turn_blocks_at`),
+/// none where no rule of the turn's refused it.
+type Blocks = BTreeMap<(&'static str, Option<&'static str>), u64>;
 
 /// A readiness change wakes all turns that were waiting for it. Each
 /// waiter owns the same descriptor until resumed. None drains it, so
@@ -72,7 +74,7 @@ pub(super) struct Turns {
     /// The user's selection the running resumed turn's replaced
     /// (`turn_selection.rs`).
     pub(super) swapped: Option<crate::turn_selection::Swapped>,
-    /// Waits a host turn blocked on in place, by site (`Turns::blocks`).
+    /// Waits a host turn blocked on in place, by site and reason (`Turns::blocks`).
     blocks: Blocks,
     /// The same, by the turn that blocked, until it takes them
     /// (`Turns::take_blocks`) or ends.
@@ -153,18 +155,19 @@ impl Turns {
         self.all().any(|turn| turn.process_poll().and_then(ProcessPoll::reserved) == Some(fd))
     }
 
-    /// A host turn blocked in place at SITE instead of parking.
-    pub(super) fn count_block(&mut self, turn: Option<TurnId>, site: &'static str) {
+    /// A host turn blocked in place at SITE instead of parking, for WHY.
+    pub(super) fn count_block(&mut self, turn: Option<TurnId>, site: &'static str, why: Option<&'static str>) {
         if !self.host_parks { return; }
+        let site = (site, why);
         *self.blocks.entry(site).or_default() += 1;
         if let Some(id) = turn {
             *self.by_turn.entry(id).or_default().entry(site).or_default() += 1;
         }
     }
 
-    /// The fallback blocks so far, by site.
-    pub(super) fn blocks(&self) -> Vec<(&'static str, u64)> {
-        self.blocks.iter().map(|(&site, &n)| (site, n)).collect()
+    /// The fallback blocks so far, by site and reason.
+    pub(super) fn blocks(&self) -> Blocks {
+        self.blocks.clone()
     }
 
     /// A turn takes its own counts once. Discard any left at its end.

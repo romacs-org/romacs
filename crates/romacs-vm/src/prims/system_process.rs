@@ -33,7 +33,7 @@ fn process_ids(cx: &mut Leaf<'_>) -> Result<Vec<i64>, Fault> {
             return Err(cx.file_errno_data("Opening directory", &error, data));
         }
     };
-    Ok(entries.filter_map(Result::ok).map(|e| e.file_name())
+    Ok(entries.at_least(usize::MAX, crate::quit::NativeStop::never()).filter_map(Result::ok).map(|e| e.file_name())
         .filter_map(|name| name.to_str().filter(|n| n.bytes().any(|c| c.is_ascii_digit())).map(leading_number))
         .collect())
 }

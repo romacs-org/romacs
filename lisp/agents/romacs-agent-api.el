@@ -36,9 +36,11 @@
 
 (defun romacs-agent-api--prefixed (prefix)
   "The ids of the sessions, loaded or recorded, that begin with PREFIX."
-  (delete-dups (append (cl-remove-if-not (lambda (id) (string-prefix-p prefix id))
-                                         (hash-table-keys romacs-agent--sessions))
-                       (romacs-agent-index-prefixed-ids prefix))))
+  (let ((recorded (romacs-agent-index-prefixed-ids prefix)))
+    ;; The loaded read after the recorded, whose scan may wait.
+    (delete-dups (append (cl-remove-if-not (lambda (id) (string-prefix-p prefix id))
+                                           (hash-table-keys romacs-agent--sessions))
+                         recorded))))
 
 (defun romacs-agent-api--matching (value of-session of-row)
   "The ids of the sessions, loaded or recorded, with VALUE: OF-SESSION

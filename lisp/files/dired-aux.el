@@ -2859,8 +2859,7 @@ Optional arg HOW-TO determines how to treat the target.
 		     ;; below will return t on a case-insensitive
 		     ;; filesystem, and Emacs will try to move
 		     ;; foo -> foo/foo, which fails.
-		     (if (and (file-name-case-insensitive-p (car fn-list))
-			      (eq op-symbol 'move)
+		     (if (and (eq op-symbol 'move)
 			      dired-one-file
 			      (string= (downcase
 				        (expand-file-name (car fn-list)))
@@ -2868,7 +2867,8 @@ Optional arg HOW-TO determines how to treat the target.
 				        (expand-file-name target)))
 			      (not (string=
 				    (file-name-nondirectory (car fn-list))
-				    (file-name-nondirectory target))))
+				    (file-name-nondirectory target)))
+			      (file-name-case-insensitive-p (car fn-list)))
 		         nil
 		       (file-directory-p target)))
 		    ((eq how-to t) nil)

@@ -717,7 +717,28 @@ session ID in /p/, delegated by PARENT, its turns done through DONE."
           (should (gethash "new" rows))
           (should (equal (gethash "key" (gethash "child" rows)) "waiting")))))))
 
-
+(ert-deftest romacs-agent-service-idle-check-outlives-its-service ()
+  ;; The scan waits.  A service stopped or started again meanwhile is left
+  ;; alone; one that could not scan is due again.
+  (romacs-agent-service-tests--with-lock-store
+    (romacs-agent-service-start socket)
+    (cl-flet ((check (during)
+                (setq romacs-agent-service--dirty nil romacs-agent-service--whole-at 5)
+                (cl-letf (((symbol-function 'romacs-agent-index-ids)
+                           (lambda ()
+                             (should (> romacs-agent-service--whole-at 5))
+                             (funcall during)
+                             (let ((ids (make-hash-table :test #'equal))) (puthash "found" t ids) ids))))
+                  (romacs-agent-service--reconcile-ids))))
+      (check #'ignore)
+      (should (equal romacs-agent-service--dirty '("found")))
+      (check (lambda () (signal 'romacs-agent-store-unread '("root" "why"))))
+      (should-not romacs-agent-service--dirty)
+      (should (= romacs-agent-service--whole-at 5))
+      (check (lambda () (setq romacs-agent-service--list (romacs-agent-service--list-make))))
+      (should-not romacs-agent-service--dirty)
+      (check #'romacs-agent-service-stop)
+      (should-not romacs-agent-service--dirty))))
 
 (ert-deftest romacs-agent-service-projects-list-refreshes-without-a-watcher ()
   (romacs-agent-service-tests--with

@@ -19,7 +19,7 @@ const PEER: &str = r#"(sleep-for 0.02)
 const PARKED_STATE: &str = "(list (minibuffer-depth) (window-live-p (active-minibuffer-window))
     (with-current-buffer (window-buffer (active-minibuffer-window))
       (buffer-substring-no-properties (point-min) (point-max)))
-    t-dynamic (assq 'minibuffer (romacs-turn-blocks)) t-slept t-after)";
+    t-dynamic (assoc '(process . prompt) (romacs-turn-blocks)) t-slept t-after)";
 
 /// Turn 1 waits with `PEER`. In t-B, F11 reads "Keep: " with `t-dynamic`
 /// bound to `inside`, F10 reads "Again: ", and HOOK naps SECONDS once,
@@ -82,7 +82,7 @@ fn sleeping_prompt_parks_and_resumes(hook: &str, contents: &str) {
     assert_eq!(step_of(end), Err(None), "the prompt reads on to its answer");
     send.send(()).unwrap();
     rescue.join().unwrap();
-    assert_eq!(text(&mut vm, "(list t-after t-other (minibuffer-depth) t-dynamic (assq 'minibuffer (romacs-turn-blocks)))"),
+    assert_eq!(text(&mut vm, "(list t-after t-other (minibuffer-depth) t-dynamic (assoc '(process . prompt) (romacs-turn-blocks)))"),
         format!(r#"((1 t "{contents}" inside) ("q" inside "t-B") 0 outer nil)"#),
         "resumed in its minibuffer, selected, under its binding");
     assert_eq!(vm.parked_prompt(), None);
@@ -100,8 +100,28 @@ fn a_sleep_in_a_prompt_s_post_command_hook_parks_with_its_input() {
     sleeping_prompt_parks_and_resumes("post-command-hook", "q");
 }
 
+/// A prompt that parked and resumed leaves its command in the window it
+/// began in: a wait after the prompt parks too, with that window selected.
+#[test]
+fn a_wait_after_a_prompt_that_parked_parks() {
+    let (mut vm, keys, _) = prompt_host("minibuffer-setup-hook", "0.02", "");
+    text(&mut vm, r#"(progn (setq t-window (selected-window))
+        (global-set-key [f11] (lambda () (interactive)
+          (setq t-other (read-string "Keep: "))
+          (sleep-for 0.3)
+          (setq t-other (list t-other (eq (selected-window) t-window))))))"#);
+    keys.press(CommandEvent::Named("f11".into()));
+    for key in typed("q\r") { keys.press(key); }
+    let step = vm.run_command_turn(TurnId(2)).unwrap();
+    let step = polled_until(&mut vm, 2, step, |vm| text(vm, "t-other") == r#""q""#);
+    assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "the wait after the prompt parks: {step:?}");
+    assert_eq!(text(&mut vm, "(list (minibuffer-depth) (eq (selected-window) t-window) (assoc '(process . selected-window) (romacs-turn-blocks)))"), "(0 t nil)");
+    assert_eq!(step_of(polled_until(&mut vm, 2, step, |_| false)), Err(None));
+    assert_eq!(text(&mut vm, "t-other"), r#"("q" t)"#);
+}
+
 /// Depth two stays in place: the nested read naps in its setup and the
-/// turn ends without parking, counted at `minibuffer`.
+/// turn ends without parking, counted as a `prompt`'s.
 #[test]
 fn a_wait_inside_a_nested_minibuffer_blocks_in_place() {
     let (mut vm, keys, _) = host_in_a("nil");
@@ -113,8 +133,8 @@ fn a_wait_inside_a_nested_minibuffer_blocks_in_place() {
     let mut events = vec![CommandEvent::Named("f11".into())];
     events.extend(typed("a\rb\r"));
     assert!(events_turn(&mut vm, &keys, 1, events), "the prompt's turn ends without parking");
-    assert_eq!(text(&mut vm, "(list t-inner t-other (minibuffer-depth) (assq 'minibuffer (romacs-turn-blocks)))"),
-        r#"("a" "b" 0 (minibuffer . 1))"#);
+    assert_eq!(text(&mut vm, "(list t-inner t-other (minibuffer-depth) (assoc '(process . prompt) (romacs-turn-blocks)))"),
+        r#"("a" "b" 0 ((process . prompt) . 1))"#);
 }
 
 /// A window excursion stays in place: its restore must not outlive a park.
