@@ -55,18 +55,18 @@ no longer there.  A remote CWD is CWD, never touched."
                 (t top)))))))
 
 (defvar romacs-agent-service--project-of (make-hash-table :test #'equal)
-  "Each working directory's (LAST-TIME . PROJECT), kept by
-`romacs-agent-service--project-kept': `agents/projects.list' asks of every
-directory sessions ran in.")
+  "Each working directory's project (`romacs-agent-service--project-of'),
+or `gone', kept by `romacs-agent-service--project-kept':
+`agents/projects.list' asks of every directory sessions ran in.")
 
-(defun romacs-agent-service--project-kept (cwd time)
-  "CWD's project (`romacs-agent-service--project-of'), found once; one gone
-is looked for again once a session worked in it after TIME, its last."
+(defun romacs-agent-service--project-kept (cwd)
+  "CWD's project (`romacs-agent-service--project-of'), found once; for one
+gone, just whether it is back is asked again."
   (let ((kept (gethash cwd romacs-agent-service--project-of)))
-    (unless (and kept (or (cdr kept) (= (car kept) time)))
-      (setq kept (cons time (condition-case nil (romacs-agent-service--project-of cwd) (error cwd))))
+    (when (or (null kept) (and (eq kept 'gone) (file-directory-p cwd)))
+      (setq kept (or (condition-case nil (romacs-agent-service--project-of cwd) (error cwd)) 'gone))
       (puthash cwd kept romacs-agent-service--project-of))
-    (cdr kept)))
+    (unless (eq kept 'gone) kept)))
 
 (defun romacs-agent-service-catalog-projects (worked)
   "Build the `agents/projects.list' payload from WORKED, (CWD . LAST-TIME)
@@ -76,7 +76,7 @@ of the sessions, a directory's latest or each one's."
       (when (stringp cwd)
         (puthash cwd (max (or (gethash cwd cwds) 0) (if (numberp time) time 0)) cwds)))
     (maphash (lambda (cwd time)
-               (when-let* ((project (romacs-agent-service--project-kept cwd time)))
+               (when-let* ((project (romacs-agent-service--project-kept cwd)))
                  (puthash project (max (or (gethash project latest) 0) time) latest)))
              cwds)
     (romacs-agent-rpc-object

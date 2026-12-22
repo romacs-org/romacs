@@ -129,6 +129,15 @@ counted where the rows are kept."
   (if-let* ((row (gethash id (romacs-agent-service--list-rows list)))) (romacs-agent-service--parent row)
     (when-let* ((unmade (romacs-agent-service--list-unmade list))) (gethash id unmade))))
 
+(defun romacs-agent-service--summary-below (list id)
+  "Session ID's summary, made after the rows above it in LIST: a parent's
+later change is then seen against the one its key was made from."
+  (let* ((summary (romacs-agent-summary id)) (parent (and summary (romacs-agent-summary-parent summary))))
+    (if (not (and (stringp parent) (romacs-agent-service--unmade-p list parent)))
+        summary
+      (romacs-agent-service--row list parent)
+      (romacs-agent-summary id))))
+
 (defun romacs-agent-service--rows-of (list ids)
   "Check IDS for updates to LIST, as (ID . SUMMARY), nil for a session gone.
 Check each one's parent, whose key follows its workers, and, for one that
@@ -144,7 +153,7 @@ none whose row is not made, as that is made from them as they are then."
         (let ((id (pop todo)))
           (unless (gethash id seen)
             (puthash id t seen)
-            (let* ((summary (romacs-agent-summary id))
+            (let* ((summary (romacs-agent-service--summary-below list id))
                    (parent (and summary (romacs-agent-summary-parent summary)))
                    (was (gethash id rows)) (old (romacs-agent-service--under list id)))
               (when (if summary (not (eq summary (car-safe (gethash id texts))))
@@ -277,8 +286,8 @@ One gone or moved since it was known is a change: told, not made here."
 
 (defun romacs-agent-service--row (list id)
   "Session ID's row in LIST, made now when it is not yet; nil when unknown.
-Its key follows its parent's, so the rows above it are made first: a
-parent's later change is then seen against the one its key was made from."
+Its key follows its parent's, so the rows above it are made first
+\(`romacs-agent-service--summary-below')."
   (let ((above nil) (at id))
     (while (and at (romacs-agent-service--unmade-p list at) (not (member at above)))
       (push at above)

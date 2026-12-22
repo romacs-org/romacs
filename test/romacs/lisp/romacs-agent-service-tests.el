@@ -352,6 +352,28 @@ child's key is told changed."
         (should (equal first "k"))
         (dolist (id '("p" "k")) (should (equal (gethash "key" (gethash id held)) "settled")))))))
 
+(ert-deftest romacs-agent-service-a-key-follows-a-parent-settled-after-a-refresh ()
+  "A child's row made by a refresh, its parent's not yet, then the parent
+settled and its row asked for: the child's key follows."
+  (romacs-agent-service-tests--with-lock-store
+    (romacs-agent-service-tests--write-manifest "p")
+    (romacs-agent-service-tests--write-manifest "k" "p")
+    (romacs-agent-service-start socket)
+    (let ((list romacs-agent-service--list))
+      (setq romacs-agent-service--peers (list (romacs-agent-service-tests--lock-peer)))
+      (romacs-agent-service--begin list)
+      (setf (romacs-agent-service--peer-watching (romacs-agent-rpc-data (car romacs-agent-service--peers))) t)
+      (cl-letf (((symbol-function 'romacs-agent-rpc-send) #'ignore))
+        (romacs-agent-service--poll-store romacs-agent-service--generation)
+        (setq romacs-agent-service--dirty (list "k"))
+        (romacs-agent-service--refresh)
+        (romacs-agent-service-tests--write-manifest "p" nil -1)
+        (romacs-agent-service--row list "p")
+        (romacs-agent-service--poll-store romacs-agent-service--generation)
+        (romacs-agent-service--refresh))
+      (dolist (id '("p" "k"))
+        (should (equal (gethash "key" (gethash id (romacs-agent-service--list-rows list))) "settled"))))))
+
 (ert-deftest romacs-agent-service-a-row-made-before-any-reader-is-made-again ()
   "A command answers with its session's row while nobody reads the list:
 the first reader's is made anew, with its children counted."
@@ -916,11 +938,9 @@ itself."
                          (expand-file-name "plain" root)))
           (should-not (romacs-agent-service--project-of (expand-file-name "gone" root)))
           (let ((romacs-agent-service--project-of (make-hash-table :test #'equal)) (gone (expand-file-name "gone" root)))
-            (should-not (romacs-agent-service--project-kept gone 1.0))
+            (dotimes (_ 2) (should-not (romacs-agent-service--project-kept gone)))
             (make-directory gone)
-            ;; Looked for again once a session worked there.
-            (should-not (romacs-agent-service--project-kept gone 1.0))
-            (should (equal (romacs-agent-service--project-kept gone 2.0) gone)))
+            (should (equal (romacs-agent-service--project-kept gone) gone)))
           (should (equal (romacs-agent-service--project-of "/ssh:far:/srv/x") "/ssh:far:/srv/x")))
       (delete-directory root t))))
 
