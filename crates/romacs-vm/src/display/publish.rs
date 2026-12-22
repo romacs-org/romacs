@@ -1,5 +1,6 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
+use super::display_trigger::OwnBand;
 use super::{Bands, Graph, ShownText, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use romacs_face::BoundedDatum;
@@ -34,7 +35,7 @@ impl super::DisplayState {
 
 /// The buffer-local variables a window's text, faces, start or mode line
 /// read, besides its buffer's text and the window itself.
-pub(super) const DISPLAY_VARIABLES: [&str; 47] = [
+pub(super) const DISPLAY_VARIABLES: [&str; 48] = [
     "mode-line-format", "header-line-format", "truncate-lines", "word-wrap", "tab-width",
     // HOST(delayed-variable): the window record's display variables, read through variable_value,
     // which checks the fence
@@ -55,6 +56,8 @@ pub(super) const DISPLAY_VARIABLES: [&str; 47] = [
     "standard-display-table", "glyphless-char-display", "char-width-table",
     "bidi-display-reordering", "bidi-paragraph-direction", "bidi-paragraph-start-re",
     "bidi-paragraph-separate-re", "redisplay--inhibit-bidi", "bidi-inhibit-bpa", "line-prefix", "wrap-prefix",
+    // Which face a header line shows in, in a window not selected.
+    "mode-line-in-non-selected-windows",
 ];
 
 /// NAME's index in `DISPLAY_VARIABLES`.
@@ -239,6 +242,8 @@ pub(super) struct Shown {
     /// The image cache's removals (`ImageCache::removals`) when it showed
     /// an image or its placeholder: a flushed image is decoded again.
     pub(super) images: Option<u64>,
+    /// What its bands were expanded under (`Vm::band_stamp`).
+    pub(super) band: (u64, u64),
     /// The last `window-start` reported to `window-scroll-functions` (or painted).
     pub(super) reported_start: i64,
 }
@@ -331,7 +336,8 @@ impl Vm {
         let (read, strings, images) = self.reads_of(&key, &snapshot);
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
-        self.display_state.shown.insert(id, Shown { view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        let band = self.band_stamp(key.buffer);
+        self.display_state.shown.insert(id, Shown { band, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
     }
@@ -624,9 +630,16 @@ impl Vm {
         }
         let Some(bands) = self.fresh_bands(root, slot, width, height, &key)? else { return Ok(None) };
         bands.apply(&mut snapshot);
+        let band = self.band_stamp(key.buffer);
         let Some(shown) = self.display_state.shown.get_mut(&id) else { return Ok(None) };
-        shown.point = point;
+        (shown.point, shown.band) = (point, band);
         Ok(Some(snapshot))
+    }
+    /// What a plain header line in a window of BUFFER rests on beside its
+    /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
+    /// in-place writes to strings.
+    pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
+        (self.mode_line_stamp(buffer), self.display_state.string_writes)
     }
     /// The new cursor offset when point can move on the published rows.
     fn reused_point(&mut self, window: Value, key: &ShownKey, snapshot: &WindowSnapshot, point: i64) -> Result<Option<usize>> {
@@ -664,7 +677,7 @@ impl Vm {
     fn fresh_bands(&mut self, root: usize, slot: usize, width: u32, height: u32, key: &ShownKey) -> Result<Option<FreshBands>> {
         let id = self.window(self.var(root))?.id;
         let Some(old) = self.display_state.previous.get(&id) else { return Ok(None) };
-        let bands = if old.mode_line.is_none() && old.header_line.is_none() && !self.window_wants_band(self.var(root))? {
+        let bands = if old.mode_line.is_none() && old.header_line.is_none() && self.window_band(self.var(root))? == OwnBand::None {
             Bands::default()
         } else {
             // Band Lisp can collect, invalidate the publication or change what the window shows.
