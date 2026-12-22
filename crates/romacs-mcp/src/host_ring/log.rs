@@ -83,7 +83,7 @@ impl RingStore {
 
     pub(super) fn snapshot_boundary(&self) -> (u64, Option<String>) {
         let Some(front) = self.turns.front() else {
-            return (self.verified_log_offset, None);
+            return (self.unannounced_start().unwrap_or(self.verified_log_offset), None);
         };
         let offset = self
             .turns
@@ -95,6 +95,17 @@ impl RingStore {
             .min()
             .unwrap_or(self.verified_log_offset);
         (offset, front.start_uuid.clone())
+    }
+
+    /// Where a running turn the log has begun, but the harness has not
+    /// announced here yet, starts: its records are still to come.
+    fn unannounced_start(&self) -> Option<u64> {
+        let running = |id: &str| !self.seen_uuids.contains_key(&format!("codex:done:{id}"));
+        self.seen_uuids
+            .iter()
+            .filter(|(id, _)| id.strip_prefix("codex:start:").is_some_and(running))
+            .map(|(_, &offset)| offset)
+            .min()
     }
 
     /// Scan before pruning so a turn is never dropped on a partial line.
@@ -113,11 +124,20 @@ impl RingStore {
                     front.archive_selections(&mut self.native_selections);
                 }
             }
+            let ended = front.end_uuid.as_deref().and_then(|id| self.seen_uuids.get(id).copied());
             self.last_finished = self.turns.pop_front();
+            if self.turns.is_empty() {
+                // The scan may have read the start of a turn not begun here yet.
+                self.seen_uuids.retain(|_, offset| ended.is_some_and(|end| *offset > end));
+            }
         }
-        if self.turns.is_empty() {
-            self.seen_uuids.clear();
-        }
+    }
+
+    /// Codex logs a turn's start before it announces the turn, and goes on
+    /// to the next one unasked: its ids count while no turn is held. Claude
+    /// logs a prompt only after its turn began here.
+    fn tracks_log_ids(&self) -> bool {
+        !self.turns.is_empty() || self.status.harness == "codex"
     }
 
     fn sync_log_evidence(&mut self) {
@@ -139,7 +159,7 @@ impl RingStore {
             return;
         }
         let Some(last) = buf.iter().rposition(|&b| b == b'\n') else { return };
-        if !self.turns.is_empty() {
+        if self.tracks_log_ids() {
             let mut offset = self.verified_log_offset;
             for line in buf[..last].split(|&b| b == b'\n') {
                 if let Some(uuid) = log_line_uuid(line) {

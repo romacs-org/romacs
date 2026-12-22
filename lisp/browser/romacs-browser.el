@@ -79,6 +79,7 @@ gives it), `load-finished', `load-failed', `crashed', `dead' or `closed'
 TEXT), TEXT saying why no browser could start and what to do), or one of
 `romacs-browser-event-handlers' types.  They run between commands, with
 the buffer that owns PAGE current when it has one.")
+(put 'romacs-browser-page-functions 'romacs-lint-hot "on every page event")
 
 ;; A session that opened pages with no browser buffer has not loaded these.
 (autoload 'romacs-browser-dialogs-handle "romacs-browser-dialogs")
@@ -193,6 +194,7 @@ when the page no longer waits on it."
   "VALUE as JSON text, a multibyte string as the helper and pages take it."
   (decode-coding-string (json-serialize value) 'utf-8))
 
+(put 'romacs-browser-call 'romacs-lint-cost '(wait . "waits for the browser's answer"))
 (defun romacs-browser-call (page method &optional params timeout)
   "Call the DevTools METHOD on PAGE with PARAMS and return its result.
 PARAMS is a plist with keyword keys, or nil; the result is one too.

@@ -956,9 +956,16 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (romacs-agent-test-write-row child)
           (remhash id romacs-agent--sessions)))
       (let* ((romacs-agent-log--chats (make-hash-table :test #'equal))
-             (chat (romacs-agent-log-chat lead)))
+             (scans 0)
+             (scan (symbol-function 'romacs--agent-rows-all))
+             (chat (cl-letf (((symbol-function 'romacs--agent-rows-all)
+                              (lambda (&rest args) (setq scans (1+ scans)) (apply scan args))))
+                     (romacs-agent-log-chat lead))))
         (unwind-protect
             (with-current-buffer chat
+              ;; Shown without reading every recorded session for them.
+              (should (zerop scans))
+              (romacs-agent-board-tests--flush-worker-rows)
               (should (equal (romacs-agent-board-tests--thread-states (romacs-agent-menu--thread-rows))
                              '(("stored-0" idle) ("stored-1" idle) ("stored-2" idle) ("stored-3" idle))))
               (should-not (romacs-agent-menu--workers))
