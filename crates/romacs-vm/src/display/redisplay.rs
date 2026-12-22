@@ -75,14 +75,18 @@ impl Vm {
             let point = self.window_point_value(window)?.integer_value();
             let id = self.window(window)?.id;
             let hooked = self.display_state.hooked.as_ref();
-            match hooked.unwrap_or(&self.display_state.shown).get(&id) {
+            let told = match hooked {
+                Some(hooked) => hooked.get(&id).map(|(key, point)| (key, *point)),
+                None => self.display_state.shown.get(&id).map(|shown| (&shown.key, shown.point)),
+            };
+            match told {
                 // A collection may have moved what a saved key names.
-                Some(shown) if hooked.is_some() && shown.key.collections != key.collections => all = true,
-                Some(shown) if !shown.key.same_size(&key) => all = true,
-                Some(shown) if shown.key.same_display(&key) => {
+                Some((old, _)) if hooked.is_some() && old.collections != key.collections => all = true,
+                Some((old, _)) if !old.same_size(&key) => all = true,
+                Some((old, old_point)) if old.same_display(&key) => {
                     // Selection flags the window it left and the one it reached.
-                    if shown.key.selected_id != key.selected_id && [shown.key.selected_id, key.selected_id].contains(&id) { picked.push(window); }
-                    else if point != Some(shown.point) { moved.push(window); }
+                    if old.selected_id != key.selected_id && [old.selected_id, key.selected_id].contains(&id) { picked.push(window); }
+                    else if point != Some(old_point) { moved.push(window); }
                 }
                 Some(_) => buffers.push(key.buffer),
                 // A mini-window or child frame's window keeps no record.
@@ -619,7 +623,7 @@ impl Vm {
         }
         let state = &mut self.display_state;
         state.parses.frame = Some(DeferredFrame { repaint: ids, running });
-        state.hooked.get_or_insert_with(|| state.shown.clone());
+        state.hooked.get_or_insert_with(|| state.shown.iter().map(|(&id, shown)| (id, (shown.key.clone(), shown.point))).collect());
         Ok(())
     }
     /// `redisplay` ran the hooks: they have been told what changed so far.

@@ -112,10 +112,11 @@ pub(super) struct DisplayState {
     conversion: Option<publish::Conversion>,
     #[snapshot(fresh)]
     walks: BTreeMap<u64, shown_rows::Walk>,
-    /// `shown` when a frame last skipped the hooks (`Vm::defer_parse`), until
-    /// the hooks run: they are told what changed since they last ran.
+    /// Each window's key and point in `shown` when a frame last skipped the
+    /// hooks (`Vm::defer_parse`), until the hooks run: they are told what
+    /// changed since they last ran.
     #[snapshot(fresh)]
-    hooked: Option<BTreeMap<u64, Shown>>,
+    hooked: Option<BTreeMap<u64, (ShownKey, i64)>>,
     /// The host ran the hooks in `Vm::run_redisplay_turn`. The next frame
     /// snapshot consumes this flag and skips a second run.
     #[snapshot(fresh)]

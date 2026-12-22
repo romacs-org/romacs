@@ -214,7 +214,7 @@ impl ShownKey {
     }
 }
 
-#[derive(Clone, romacs_snapshot::Snapshot)]
+#[derive(romacs_snapshot::Snapshot)]
 pub(super) struct Shown {
     pub(super) view_generation: u64,
     pub(super) text_revision: Option<u64>,
