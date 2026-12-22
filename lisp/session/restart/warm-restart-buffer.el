@@ -385,7 +385,7 @@ when it fails, a buffer the attempt made is replaced by the rescue."
                       ('indirect (warm-restart--restore-indirect record buffers))
                       ('handler (warm-restart--restore-handler record buffers)))))
         (when buffer
-          (with-current-buffer buffer (setq warm-restart-buffer-id (cons (plist-get record :id) buffer))))
+          (with-current-buffer buffer (warm-restart--take-id (plist-get record :id))))
         buffer)
     (error (let ((made (warm-restart--made-buffer record)))
              (when (and made (not (eq made existing))) (warm-restart--discard made)))

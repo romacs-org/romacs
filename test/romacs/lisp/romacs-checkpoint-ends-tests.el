@@ -20,7 +20,8 @@
 
 (defvar romacs-server-name)
 (defvar rce-pid nil "The pid of the session whose turn it is.")
-(defvar rce-end nil "The (STEP . HOW) the session ends at, HOW `killed' or `confirmed', or nil.")
+(defvar rce-end nil "The (STEP HOW LEFT) the session ends at, HOW `killed' or `confirmed',
+once STEP went by LEFT times more; or nil.")
 (defvar rce-reached nil "The steps sessions ended at.")
 (defvar rce-let-go nil "The texts here when the user confirmed the session's end: theirs to lose.")
 (defvar rce-uncertain nil "Non-nil while nothing written is sure to outlive a power cut.")
@@ -31,13 +32,13 @@
 (defun rce--at (step)
   "End the session when STEP is where it ends."
   (when (eq step (car rce-end))
-    (pcase-let ((`(,_ . ,how) rce-end))
-      (setq rce-end nil)
-      (cl-pushnew step rce-reached)
-      (when (eq how 'confirmed)
-        (setq rce-let-go (seq-filter (lambda (text) (> (rce--copies text) 0)) (append rce-texts rce-older-texts)))
-        (let ((romacs-checkpoint--exit-confirmed t)) (romacs-checkpoint--at-exit)))
-      (throw 'rce-ended 'ended))))
+    (pcase-let ((`(,_ ,how ,left) rce-end))
+      (setq rce-end (and (> left 0) (list step how (1- left))))
+      (unless rce-end
+        (when (eq how 'confirmed)
+          (setq rce-let-go (seq-filter (lambda (text) (> (rce--copies text) 0)) (append rce-texts rce-older-texts)))
+          (let ((romacs-checkpoint--exit-confirmed t)) (romacs-checkpoint--at-exit)))
+        (throw 'rce-ended 'ended)))))
 
 (defmacro rce--stepping (steps &rest body)
   "Run BODY with an end possible at STEPS, each (STEP WHERE FUNCTION WHEN),
@@ -119,8 +120,9 @@ and an older whole one, of the text it had then; its buffers are gone."
              (directory-files-recursively rct-root "\\.image\\'") "\n"))
 
 (defun rce--run (kind newest step)
-  "What is wrong after a session of KIND ends at STEP, with NEWEST what is
-the matter with the newest image; nil when nothing is."
+  "What is wrong after a session of KIND ends at STEP, or (STEP . N), the
+time after N of it, with NEWEST what is the matter with the newest image;
+nil when nothing is."
   (rct--with
     (let ((warm-restart-directory rct-root) (romacs-server-name "daily") (inhibit-message t) (warning-minimum-log-level :emergency)
           (settle (symbol-function 'romacs--session-image-settle)) (rce-let-go nil))
@@ -133,13 +135,14 @@ the matter with the newest image; nil when nothing is."
                    (let ((landed (apply settle args))) (if (and landed rce-uncertain) (cons (car landed) "I/O error") landed)))))
         (rce--write-two kind newest)
         (rce--session 99999002
-          (let ((rce-uncertain (eq newest 'uncertain)) (rce-end (cons step (if (eq kind 'quit) 'confirmed 'killed))))
-            (catch 'rce-ended
+          (let ((rce-uncertain (eq newest 'uncertain)) (rce-end (list (or (car-safe step) step) (if (eq kind 'quit) 'confirmed 'killed) (or (cdr-safe step) 0))))
+            (when (eq 'ended (catch 'rce-ended
              (rce--stepping ((claimed after romacs-checkpoint--claim) (restoring after warm-restart--restore-one)
                             (captured before romacs--session-image-write) (writing after romacs--session-image-write)
                             (landed after romacs-checkpoint--collect romacs-checkpoint--writing) (removing before warm-restart--discard-image)
                             (removed after warm-restart--discard-image))
-              (rce--start)))
+              (rce--start))))
+              (cl-pushnew step rce-reached :test #'equal))
             ;; Ended before the disk took its image, or that did not last.
             (when (or rce-uncertain (memq step '(captured writing)))
               (funcall settle (romacs--session-image-remove (romacs-checkpoint--own-file)) 5))))
@@ -158,12 +161,14 @@ the matter with the newest image; nil when nothing is."
   (let ((steps '(claimed restoring captured writing landed removing removed)) (failed nil))
     (dolist (kind '(restart crash quit))
       (dolist (newest '(good corrupt uncertain))
-        (let ((rce-reached nil))
-          (dolist (step (cons 'never steps)) (setq failed (append (rce--run kind newest step) failed)))
+        (let ((rce-reached nil) (again '((removing . 1) (removed . 1)))) ; of the older image
+          (dolist (step (cons 'never (append again steps))) (setq failed (append (rce--run kind newest step) failed)))
           (should (seq-set-equal-p rce-reached
                                    (cond ((eq newest 'uncertain) (seq-difference steps '(removing removed))) ; lets go of none
                                          ;; A restart that fails leaves the rest to a later start.
                                          ((and (eq newest 'corrupt) (eq kind 'restart)) '(claimed))
+                                         ;; Two images to let go of in one session.
+                                         ((and (eq newest 'good) (not (eq kind 'restart))) (append again steps))
                                          (t steps)))))))
     (should-not failed)))
 

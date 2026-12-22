@@ -53,17 +53,79 @@
 ;;;; Proof
 
 (ert-deftest romacs-checkpoint-proof-two-texts-of-one-buffer-both-come-back ()
+  ;; Under one name, or renamed between the images: two buffers of one id.
+  (dolist (renamed '(nil t))
+    (rcp--with #'rcp--restore-view
+      (let ((buffer (rct--text "rcp-one" "DRAFT1")))
+        (rcp--image "checkpoint" 99999998 60)
+        (with-current-buffer buffer
+          (when renamed (rename-buffer "rcp-new"))
+          (erase-buffer)
+          (insert "DRAFT2"))
+        (rcp--image "checkpoint" 99999997 10)
+        (rcp--lose)
+        (romacs-checkpoint-recover)
+        (dolist (text '("DRAFT1" "DRAFT2"))
+          (should (= 1 (rcp--copies text)))
+          (should (= 1 (rcp--left text))))
+        (should-not (romacs-checkpoint-stale))
+        ;; The image they went to is one the next session can read.
+        (should (= 2 (length (rct--records romacs-checkpoint--file))))))))
+
+(ert-deftest romacs-checkpoint-proof-an-image-no-reader-takes-is-not-written ()
   (rcp--with #'rcp--restore-view
-    (let ((buffer (rct--text "rcp-one" "DRAFT1")))
-      (rcp--image "checkpoint" 99999998 60)
-      (with-current-buffer buffer (erase-buffer) (insert "DRAFT2"))
-      (rcp--image "checkpoint" 99999997 10)
-      (rcp--lose)
+    (let ((id (with-current-buffer (rct--text "rcp-one" "DRAFT1") (warm-restart--buffer-id))))
+      (romacs-checkpoint-now)
+      (with-current-buffer (rct--text "rcp-two" "DRAFT2") (setq warm-restart-buffer-id (cons id (current-buffer))))
+      (should-error (romacs-checkpoint-now))
+      (should (equal (rct--names romacs-checkpoint--file) '("rcp-one"))))))
+
+(defun rcp--cut-short (n)
+  "Recover, the session ending as it lets go of the image N."
+  (let ((discard (symbol-function 'warm-restart--discard-image)) (gone 0))
+    (catch 'ended
+      (cl-letf (((symbol-function 'warm-restart--discard-image)
+                 (lambda (file) (if (= (cl-incf gone) n) (throw 'ended t) (funcall discard file)))))
+        (romacs-checkpoint-recover)))))
+
+(defun rcp--next-session ()
+  "End this session where it stands: its images another's, its buffers lost."
+  (cl-loop for name in (rct--directory-files) for pid from 99999990
+           for file = (expand-file-name name romacs-checkpoint-directory)
+           do (rename-file file (expand-file-name (format "claiming-%d-1-%s" pid (romacs-checkpoint--original-name name))
+                                                  romacs-checkpoint-directory)))
+  (rct--disown)
+  (rcp--lose))
+
+(ert-deftest romacs-checkpoint-proof-a-recovery-cut-short-brings-nothing-back-twice ()
+  ;; The text came back beside its buffer, another by now, and is in this
+  ;; session's image under that one's name and id.
+  (dolist (make (list #'rct--text #'rct--view))
+    (rcp--with #'rcp--restore-view
+      (let ((id "99999998-1-1"))
+        (pcase-dolist (`(,text ,name ,age) '(("DRAFT1" "claiming-99999998-1-a.image" 60) ("DRAFT2" "claiming-99999997-1-b.image" 10)))
+          (with-current-buffer (funcall make "rcp-one" text) (setq warm-restart-buffer-id (cons id (current-buffer))))
+          (let ((file (expand-file-name name (romacs-checkpoint--private-directory))))
+            (warm-restart-write nil file)
+            (set-file-times file (time-subtract nil age)))
+          (rcp--lose)))
+      (rcp--cut-short 2)
+      (rcp--next-session)
       (romacs-checkpoint-recover)
       (dolist (text '("DRAFT1" "DRAFT2"))
-        (should (= 1 (rcp--copies text)))
-        (should (= 1 (rcp--left text))))
+        (should (= 1 (rcp--copies text))))
       (should-not (romacs-checkpoint-stale)))))
+
+(ert-deftest romacs-checkpoint-proof-the-same-text-for-another-file-is-another ()
+  (rcp--with #'rcp--restore-view
+    (dolist (image '(("one.txt" 99999998 60) ("two.txt" 99999997 10)))
+      (with-current-buffer (find-file-noselect (rct--file (car image) "disk\n")) (insert "DRAFT"))
+      (apply #'rcp--image "checkpoint" (cdr image))
+      (rcp--lose))
+    (romacs-checkpoint-recover)
+    (dolist (name '("one.txt" "two.txt"))
+      (with-current-buffer (get-file-buffer (expand-file-name name rct-root))
+        (should (string-search "DRAFT" (buffer-string)))))))
 
 (ert-deftest romacs-checkpoint-proof-one-text-in-two-images-comes-back-once ()
   (rcp--with #'rcp--restore-view
@@ -103,6 +165,65 @@
         ;; Its undo, in this session's own image, still has the text.
         (should (eq (and (rct--claims) t) (eq how 'killed)))))))
 
+(ert-deftest romacs-checkpoint-proof-a-flag-is-no-proof ()
+  ;; Whatever became of its flags since, text no file and no checkpoint of
+  ;; this session's holds keeps the image it came in; saved text does not.
+  (dolist (made '(text file))
+    (dolist (how '(read-only unmodified saved))
+      (unless (equal (list made how) '(text saved))
+        (rcp--with #'rcp--restore-view
+          (let ((buffer (if (eq made 'text) (rct--text "rcp-one" "DRAFT") (find-file-noselect (rct--file "rcp-one" "disk\n"))))
+                (finish (symbol-function 'warm-restart--finish)) image)
+            (when (eq made 'file) (with-current-buffer buffer (insert "DRAFT")))
+            (setq image (warm-restart-write))
+            (rcp--lose)
+            (cl-letf (((symbol-function 'warm-restart--finish)
+                       (lambda (state)
+                         (prog1 (funcall finish state)
+                           (with-current-buffer "rcp-one"
+                             (pcase how
+                               ('read-only (setq buffer-read-only t))
+                               ('unmodified (set-buffer-modified-p nil))
+                               ('saved (save-buffer))))))))
+              (warm-restart-restore-image image))
+            (if (eq how 'saved)
+                (should-not (rct--directory-files))
+              (should (= 1 (rcp--left "DRAFT"))))))))))
+
+(ert-deftest romacs-checkpoint-proof-a-view-of-a-file-is-its-packages ()
+  ;; What it holds is not its file's text, and in no checkpoint either.
+  (dolist (older '(nil t))
+    (rcp--with (lambda (file name data)
+                 (with-current-buffer (rct--view name (plist-get data :field)) (setq buffer-file-name file) (current-buffer)))
+      (let ((file (rct--file "rcp-one" "disk\n")) (record (symbol-function 'warm-restart--record)) image)
+        (with-current-buffer (rct--view "rcp-one" "DRAFT") (setq buffer-file-name file))
+        (cl-letf (((symbol-function 'warm-restart--record)
+                   (lambda (&rest args) (let ((made (apply record args))) (if older (rcp--older made) made)))))
+          (setq image (warm-restart-write)))
+        (should (= 1 (rcp--left "DRAFT")))
+        (rcp--lose)
+        (warm-restart-restore-image image)
+        (should (= 1 (rcp--copies "DRAFT")))
+        (should-not (rct--directory-files))))))
+
+(ert-deftest romacs-checkpoint-proof-an-indirect-buffer-of-a-base-left-out-is-carried ()
+  ;; A base nobody typed in, or can, is in no checkpoint.
+  (dolist (read-only '(t nil))
+    (rcp--with #'rcp--restore-view
+      (let ((base (rct--text "rcp-base" "")))
+        (with-current-buffer base (setq buffer-read-only read-only))
+        (with-current-buffer (make-indirect-buffer base "rcp-indirect" t)
+          (setq buffer-read-only nil)
+          (insert "DRAFT"))
+        (romacs-checkpoint-now)
+        (should (= 1 (rcp--left "DRAFT")))
+        (should (= 1 (length (rct--records romacs-checkpoint--file))))
+        (rcp--image "checkpoint" 99999998 60)
+        (kill-buffer "rcp-indirect")
+        (rcp--lose)
+        (romacs-checkpoint-recover)
+        (should (= 1 (rcp--copies "DRAFT")))))))
+
 (defun rcp--older (record)
   "RECORD as an older build wrote it: it does not say what is unsaved."
   (cl-loop for (key value) on record by #'cddr unless (eq key :unsaved) append (list key value)))
@@ -127,7 +248,9 @@
           (dotimes (_ 3)
             (rcp--lose)
             (setq romacs-checkpoint--owner-pid nil romacs-checkpoint--file nil warm-restart-last-report nil)
-            (romacs-checkpoint--startup-check)
+            (let ((timer-list nil))
+              (should-not (romacs-checkpoint-restart-under-way-p))
+              (romacs-checkpoint--startup-check))
             (should (= 0 (rcp--copies "DRAFT"))))))
       (should (= 1 (length said)))
       (should (equal (rct--directory-files) (list (file-name-nondirectory file))))
@@ -135,6 +258,19 @@
       (should (equal (plist-get (romacs-checkpoint-status) :kept) (list file)))
       (should (= 1 (romacs-checkpoint-discard)))
       (should-not (rct--directory-files)))))
+
+(ert-deftest romacs-checkpoint-proof-an-image-set-apart-replaces-none ()
+  (rcp--with (lambda (_file name _data) (rct--view name nil))
+    (dolist (text '("DRAFT1" "DRAFT2"))
+      (rct--view "rcp-one" text)
+      (let ((image (cl-letf* ((record (symbol-function 'warm-restart--record))
+                              ((symbol-function 'warm-restart--record) (lambda (&rest args) (rcp--older (apply record args)))))
+                     (warm-restart-write nil (expand-file-name "same.image" rct-root)))))
+        (rcp--lose)
+        (warm-restart-restore-image image)
+        (rcp--lose)))
+    (dolist (text '("DRAFT1" "DRAFT2")) (should (= 1 (rcp--left text))))
+    (should (= 2 (length (romacs-checkpoint--kept))))))
 
 (ert-deftest romacs-checkpoint-proof-an-image-set-apart-can-be-recovered ()
   (rcp--with (lambda (_file name _data) (rct--view name nil))
@@ -267,6 +403,17 @@ restart's image when IN and else not.")
       (with-current-buffer saved
         (should (string-search "LATEWORD" (buffer-string)))
         (should (string-search (buffer-string) bytes))))))
+
+(ert-deftest romacs-checkpoint-proof-a-restart-given-up-leaves-no-image ()
+  (rcp--with #'rcp--restore-view
+    (rct--text "rcp-one" "DRAFT")
+    (let ((settle (symbol-function 'romacs--session-image-settle)) (ticket nil))
+      (cl-letf (((symbol-function 'romacs--session-image-settle)
+                 (lambda (id &optional _seconds) (setq ticket id) (signal 'quit nil))))
+        (should-not (condition-case nil (warm-restart-write) ((error quit) nil))))
+      (ignore-errors (funcall settle ticket 5))
+      (romacs-checkpoint--settled (romacs--session-image-remove (expand-file-name "none" rct-root)))
+      (should (= 0 (rcp--left "DRAFT"))))))
 
 (ert-deftest romacs-checkpoint-proof-a-buffer-blocked-since-refuses-the-restart ()
   (rcp--with #'rcp--restore-view

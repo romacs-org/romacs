@@ -475,6 +475,7 @@ checkpoints discard temporary copies even when a write fails."
                (named (warm-restart--name-companions records))
                (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
           (when (or (null true-p) (funcall true-p))
+          (when-let* ((why (warm-restart--invalid form (make-vector (car blobs) nil)))) (error "Image not written: %s" why))
             (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs))))))
       (mapc #'kill-buffer (car warm-restart--staging)))))
 

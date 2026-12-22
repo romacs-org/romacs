@@ -14,6 +14,7 @@
 (defvar warm-restart-buffer-id)
 (declare-function warm-restart--handler-data "warm-restart-capture" ())
 (declare-function warm-restart--unsaved-data "warm-restart-capture" ())
+(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 
 (defun warm-restart--put-text (text unibyte)
   "Replace the current buffer's text with TEXT, recording no change."
@@ -70,10 +71,11 @@ its package's data is unsaved."
 
 (defun warm-restart--text-of (record)
   "What tells the text RECORD carries from any other's, or nil when it
-carries none: (ID . TEXT), TEXT the text's hash, or what a view's package
-gave."
+carries none: (ID . TEXT), TEXT the text's hash, or what an older image's
+view's package gave."
   (when-let* ((text (cond ((warm-restart--unproven-p record) (plist-get record :misc))
-                          ((eq (plist-get record :strategy) 'handler) (plist-get record :unsaved))
+                          ((eq (plist-get record :strategy) 'handler)
+                           (and (plist-get record :unsaved) (with-temp-buffer (insert (plist-get record :unsaved)) (buffer-hash))))
                           ((plist-get record :blob) (plist-get record :hash)))))
     (cons (plist-get record :id) text)))
 
@@ -91,24 +93,27 @@ gave."
         (t (equal (buffer-hash) (plist-get record :hash)))))
 
 (defun warm-restart--holders ()
-  "Each id's live buffers: those that have it, or were proved to hold a text
-of it (`warm-restart--held'), in a table for `warm-restart--holder'."
+  "Each id's live buffers, those that have it, and each text's and its id's,
+those proved to hold it (`warm-restart--held'), for `warm-restart--holder'."
   (let ((holders (make-hash-table :test #'equal)))
     (dolist (buffer (buffer-list) holders)
-      (dolist (id (delete-dups (cons (car (buffer-local-value 'warm-restart-buffer-id buffer))
-                                     (mapcar #'car (buffer-local-value 'warm-restart--held buffer)))))
-        (when id (push buffer (gethash id holders)))))))
+      (dolist (key (delete-dups (cons (car (buffer-local-value 'warm-restart-buffer-id buffer))
+                                      (cl-loop for (id . text) in (buffer-local-value 'warm-restart--held buffer)
+                                               collect id collect text))))
+        (when key (push buffer (gethash key holders)))))))
 
 (defun warm-restart--holder (record holders)
   "The one of HOLDERS (`warm-restart--holders') with the text RECORD carries:
-it was proved to hold it when it came back, or has RECORD's id and that
-text now."
+it was proved to hold it when it came back, or has that text now, and
+RECORD's id, or the text of another image unsaved and for no other file."
   (when-let* ((text (warm-restart--text-of record)))
     (cl-find-if (lambda (buffer)
                   (with-current-buffer buffer
                     (or (member text warm-restart--held)
-                        (and (equal warm-restart-buffer-id (cons (car text) buffer)) (warm-restart--holds-p record)))))
-                (gethash (car text) holders))))
+                        (and (or (equal warm-restart-buffer-id (cons (car text) buffer))
+                                 (and (warm-restart-unsaved-p) (member buffer-file-name (list nil (plist-get record :file)))))
+                             (warm-restart--holds-p record)))))
+                (append (gethash (car text) holders) (gethash (cdr text) holders)))))
 
 (defun warm-restart--preserve-edits (text properties function)
   "Protect TEXT during FUNCTION, or the live base text of an indirect view.

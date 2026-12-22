@@ -278,14 +278,13 @@ buffer is kept out (`romacs-checkpoint--kept-out') or blocked."
 `warm-restart-plan' lays an entry out; (lost . NOTE), an unsaved buffer
 it leaves out; or nil, as when BUFFER's base carries its text."
   (when (with-current-buffer buffer (warm-restart-unsaved-p))
-    (let ((why (romacs-checkpoint--excluded buffer))
-          (class (with-current-buffer buffer (warm-restart--classify))))
+    (let* ((why (romacs-checkpoint--excluded buffer)) (class (with-current-buffer buffer (warm-restart--classify)))
+           (indirect (eq (car class) 'indirect)))
       (cond (why (cons 'lost (list :buffer (buffer-name buffer) :reason why :unsaved t)))
-            ((memq (car class) '(file text))
-             (cons 'entry (list :name (buffer-name buffer) :strategy (car class) :reason (cdr class)
+            ((and indirect (with-current-buffer (buffer-base-buffer buffer) (warm-restart-unsaved-p))) nil)
+            ((memq (car class) '(file text indirect))
+             (cons 'entry (list :name (buffer-name buffer) :strategy (if indirect 'text (car class)) :reason (cdr class)
                                 :modified t :unsaved t :buffer buffer)))
-            ;; Its base buffer carries its text.
-            ((eq (car class) 'indirect) nil)
             (class (cons 'lost (list :buffer (buffer-name buffer) :reason (cdr class) :unsaved t)))))))
 
 (defun romacs-checkpoint--scan ()
