@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import lisp_layout  # noqa: E402
 COMPLETE = 'ROMACS-TEST-COMPLETE'
+# Where `tools/test-ert' keeps its batch worlds: the editor's runs restore them too.
+STORE = Path(os.environ.get('ROMACS_TEST_STORE') or
+             Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/test-ert').expanduser().resolve() / 'worlds'
 
 
 DELIMITERS = set(' \t\n\r\f()[]\'`,";')
@@ -100,6 +103,18 @@ def selection(files, texts, core, named):
     return files, None
 
 
+def editor_run(binary, forms, env, timeout):
+    """The command that runs the file FORMS in a full batch session, whose world,
+    in STORE, is built first when this host has none there: a run's own HOME
+    would boot from source every time."""
+    env['ROMACS_RUNTIME_ROOT'] = str(ROOT)
+    env['ROMACS_WORLD_STORE'] = str(STORE)
+    STORE.mkdir(parents=True, exist_ok=True)
+    subprocess.run([str(binary), '--world-build', '--batch'], env=env, cwd=env['HOME'],
+                   capture_output=True, timeout=timeout)
+    return [str(binary), '-Q', '--batch', '-l', 'romacs-editing', '-l', str(forms)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('files', nargs='*', type=Path)
@@ -137,7 +152,6 @@ def main():
     # a file that registers none is an error that names it.
     source += ''.join(f'(let ((before romacs-test--registry)) (load {quote(path)} nil t) (when (eq before romacs-test--registry) (error "%s registered no romacs-test; ERT files run with tools/test-ert" {quote(path)})))\n' for path in files)
     source += f'(let ((summary (romacs-test-run {selector}))) (when (or (> (plist-get summary :failed) 0) (> (plist-get summary :errors) 0)) (error "Selected Elisp tests failed")))\n(princ "{COMPLETE}\\n")\n'
-    command = [str(binary), '--source'] if args.core else [str(binary), '--batch', str(ROOT / 'lisp')]
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix='romacs-elisp-', dir=os.environ.get('TMPDIR')) as temp:
         env = os.environ.copy()
@@ -151,6 +165,12 @@ def main():
             directory.mkdir()
             env[key] = str(directory)
         try:
+            if args.core:
+                command = [str(binary), '--source']
+            else:
+                forms = Path(temp) / 'forms.el'
+                forms.write_text(';;; -*- lexical-binding: t -*-\n' + source)
+                command = editor_run(binary, forms, env, args.timeout)
             # In the private HOME, so a test's `default-directory' is never the source tree.
             result = subprocess.run(command, input=source, text=True, env=env, cwd=temp, capture_output=True,
                                     timeout=args.timeout)
@@ -166,7 +186,7 @@ def main():
         print(f'Elisp host killed by signal {-result.returncode}: no verdict', file=sys.stderr)
         return 2
     if result.returncode:
-        return result.returncode
+        return 1
     if result.stdout.splitlines().count(COMPLETE) != 1:
         print('Elisp host exited without completing the selected tests', file=sys.stderr)
         return 1
