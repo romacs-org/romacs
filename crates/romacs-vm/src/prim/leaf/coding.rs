@@ -111,6 +111,14 @@ impl Pass {
         if !self.stopped { self.stopped = self.stop.due(); }
         !self.stopped
     }
+
+    /// Whether a scan at index AT goes on: asked once AT reaches NEXT,
+    /// [`CHUNK`] past the last ask.
+    pub(super) fn goes_on(&mut self, at: usize, next: &mut usize) -> bool {
+        if at < *next { return !self.stopped; }
+        *next = at + CHUNK;
+        self.check()
+    }
 }
 
 const UNSUPPORTED_CODING: &str = "Romacs VM string conversion for the ";
@@ -434,9 +442,9 @@ impl Leaf<'_> {
         match codec {
             Codec::Utf16 => self.coding_encode_utf16(attrs, bom, &tokens, mode, &mut bytes, pass)?,
             Codec::Charset => self.coding_encode_charset(attrs, &tokens, &mut bytes, pass)?,
-            Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, mode == 2)?,
-            Codec::Mule => bytes = self.coding_encode_emacs_mule(attrs, &tokens)?,
-            Codec::ShiftJis | Codec::Big5 => bytes = self.coding_encode_double(attrs, &tokens, codec == Codec::ShiftJis)?,
+            Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, mode == 2, pass)?,
+            Codec::Mule => bytes = self.coding_encode_emacs_mule(attrs, &tokens, pass)?,
+            Codec::ShiftJis | Codec::Big5 => bytes = self.coding_encode_double(attrs, &tokens, codec == Codec::ShiftJis, pass)?,
             Codec::Utf8 | Codec::Raw => {
                 if codec == Codec::Utf8 && bom != Value::NIL { bytes.extend_from_slice(&[239, 187, 191]); }
                 for chunk in tokens.chunks(CHUNK) {
@@ -467,8 +475,8 @@ impl Leaf<'_> {
         if pass.stopped { return Ok(Conversion::Stopped); }
         let (tokens, runs) = match codec {
             Codec::Charset => self.coding_decode_charset(attrs, &tokens, pass)?,
-            Codec::Iso2022 => self.coding_decode_iso_2022(attrs, &tokens)?,
-            Codec::Mule => self.coding_decode_emacs_mule(&tokens)?,
+            Codec::Iso2022 => self.coding_decode_iso_2022(attrs, &tokens, pass)?,
+            Codec::Mule => self.coding_decode_emacs_mule(&tokens, pass)?,
             Codec::ShiftJis | Codec::Big5 => self.coding_decode_double(attrs, &tokens, codec == Codec::ShiftJis, pass)?,
             _ => (tokens, Vec::new()),
         };
