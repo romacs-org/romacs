@@ -31,7 +31,6 @@ pub(crate) struct AgentLogs {
     // CELL(Plain)
     scans: crate::worker_jobs::JobTickets<Scanned>,
     /// The session store as this VM last read it.
-    // CELL(Plain)
     pub(crate) store: rows::index::Store,
     /// Per-VM bounded incremental index cache for session `romacs.jsonl` files.
     romacs_indices: RomacsIndexCache,

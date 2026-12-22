@@ -63,7 +63,6 @@ pub(crate) struct Store {
     pub(super) feed: Option<Feed>,
     /// Changes were missed: nothing is answered until it is looked at again.
     pub(super) lost: bool,
-    // CELL(Plain)
     reading: Option<Reading>,
     /// When the last look began, and the clock at the first.
     pub(super) looked: Option<std::time::Instant>,
