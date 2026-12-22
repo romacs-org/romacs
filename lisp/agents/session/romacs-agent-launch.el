@@ -381,7 +381,9 @@ harnesses, its journal otherwise, numbered on from its last seq
          (process-environment (romacs-agent--harness-environment)))
     (zerop
      (apply #'call-process "systemd-run" nil nil nil
-            (append (list "--user" "--quiet" "--collect" (concat "--unit=" unit)
+            ;; The kernel kills a tool that runs out of memory: its call
+            ;; fails, and the harness and its supervisor go on.
+            (append (list "--user" "--quiet" "--collect" "--property=OOMPolicy=continue" (concat "--unit=" unit)
                           "--slice=romacs-agents.slice"
                           (concat "--working-directory=" (expand-file-name default-directory)))
                     (mapcar (lambda (p) (concat "--property=" p)) romacs-agent-unit-properties)

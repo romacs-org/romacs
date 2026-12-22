@@ -29,6 +29,7 @@
 (autoload 'romacs-agent-load-session "romacs-agent-fold")
 
 (declare-function romacs-agent-skills-invalidate "romacs-agent-skills" (session))
+(declare-function romacs-agent-tools--woken "romacs-agent-ends" (session))
 
 ;;; Upper-layer dispatch seams
 
@@ -229,8 +230,9 @@ connection, is answered on catching up."
       (when (eq (romacs-agent-title-auto session) t)
         (romacs-agent--title-from session (plist-get event :text))))))
 
-(defun romacs-agent--apply-completed-turn (session completed)
-  "Apply COMPLETED to SESSION and keep its outcome for its parent."
+(defun romacs-agent--apply-completed-turn (session completed &optional told)
+  "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
+when its parent has it already."
   (let ((seq (plist-get completed :seq)))
     (romacs-agent--set-asks session nil)
     (romacs-agent--set-questions session nil)
@@ -245,7 +247,16 @@ connection, is answered on catching up."
           (romacs-agent-interrupted session) nil
           (romacs-agent-context-window session) (plist-get completed :context-window)
           (romacs-agent-cost session) (plist-get completed :cost))
-    (romacs-agent--note-end session)))
+    (romacs-agent--note-end session told)))
+
+(defun romacs-agent--cut-end-told-p (session event)
+  "Whether EVENT is a resumed harness ending the turn SESSION's last run was
+cut in, that run's end told already: known here, or, by an editor before
+this one, given to its parent."
+  (and (plist-get event :interrupted) (romacs-agent-interrupted session)
+       (> (max (romacs-agent-done-seq session)
+               (if (romacs-agent--live-p session) (romacs-agent-tools--woken session) 0))
+          (or (romacs-agent-input-seq session) 0))))
 
 (defun romacs-agent--complete-turn (session event)
   "Finish SESSION's turn from EVENT, then schedule any waiting work."
@@ -257,7 +268,9 @@ connection, is answered on catching up."
                        :context-window (romacs-agent-context-window session)
                        :cost (romacs-agent-cost session) :limited (romacs-agent-limited session)
                        :attempt-provider (romacs-agent--attempt-provider session))))
-    (romacs-agent--apply-completed-turn session (romacs-agent--completed-turn before event room))
+    (romacs-agent--apply-completed-turn
+     session (romacs-agent--completed-turn before event room)
+     (romacs-agent--cut-end-told-p session event))
     ;; Seen live only: a replay's, a copy's or a worker's fold says nothing now.
     (when (romacs-agent--live-p session)
       (romacs-agent--sign-in-seen session event)))
@@ -619,16 +632,16 @@ caught up with counts as seen, not news."
           (romacs-agent-settled-seq session) settled)
     (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
 
-(defun romacs-agent--note-end (session)
+(defun romacs-agent--note-end (session &optional told)
   "Keep SESSION's turn end for its parent, when it has one.
 Exclude Romacs's maintenance turns, but report work after a handoff or a
 usage limit.
 Each end is (SEQ RESULT FAILED ANSWERS), ANSWERS the id of the message
-the turn began with."
+the turn began with.  One TOLD already says nothing: it wakes nobody."
   (when (and (plist-get (romacs-agent-options session) :parent)
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
-    (push (list (romacs-agent-done-seq session) (romacs-agent-reply session) (romacs-agent-failed session)
-                (romacs-agent-answering session))
+    (push (list (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
+                (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session))
           (romacs-agent-ends session))))
 
 ;;; Journal record folding and replay

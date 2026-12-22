@@ -326,12 +326,15 @@ session record, not in it: records made by an earlier definition of it
 (defun romacs-agent--reattach-later (session)
   "Attach SESSION again a moment from now, when its supervisor still
 listens and it has looked fewer times than `romacs-agent--reattach-delays'
-says: one that has ended its journal, or been cancelled, is left as it is."
+says: one that has ended its journal, or been cancelled, is left as it is.
+Once at least in the middle of a turn, its socket there or not: who found
+nothing listening took a dead one's away."
   (let* ((tries (gethash session romacs-agent--reattaching 0))
          (delay (nth tries romacs-agent--reattach-delays)))
     (when (and delay (not (romacs-agent--per-turn-p session)) (not (romacs-agent-cancelled session))
                (not (eq (romacs-agent-state session) 'ended)) (not (romacs-agent-stopped session))
-               (file-exists-p (romacs-agent-host-socket session)))
+               (or (file-exists-p (romacs-agent-host-socket session))
+                   (and (zerop tries) (romacs-agent--cut-turn session))))
       (puthash session (1+ tries) romacs-agent--reattaching)
       (run-at-time delay nil #'romacs-agent--reattach session))))
 
@@ -355,6 +358,42 @@ state, which may be most of its history."
   (if (and (not steal) (process-live-p (romacs-agent-connection session)))
       (romacs-agent-connection session)
     (romacs-agent--connect session tries steal)))
+
+(defun romacs-agent--cut-turn (session)
+  "Where the turn SESSION's last supervisor left under way began, its
+seq, or nil: as it last said (`status.json'), else by its records.  An
+end the session has already, its harness's exit too, is that turn's."
+  (let* ((status (romacs-agent--read-status session))
+         (turn (if status (gethash "turnSeq" status) (romacs-agent-input-seq session)))
+         (done (and status (gethash "doneSeq" status))))
+    (and (integerp turn)
+         (> turn (max (romacs-agent-done-seq session) (if (integerp done) done 0)))
+         (not (and status (member (gethash "state" status) '("exited" "unstarted"))))
+         turn)))
+
+(defun romacs-agent--end-dead-run (session)
+  "End SESSION's run when its supervisor died in the middle of a turn
+\(`romacs-agent--host-dead-p'), as the harness's exit it could not record
+would (`romacs-agent--apply-exit-event'); non-nil when it did.  One that
+died with no turn under way ends nothing, nor does one stopped here or
+giving way to the next."
+  (when-let* (((not (or (process-live-p (romacs-agent-connection session)) (romacs-agent-cancelled session)
+                        (romacs-agent-stopped session) (eq (romacs-agent-state session) 'starting)
+                        (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting)
+                        (gethash session romacs-agent--relaunching)
+                        (gethash (romacs-agent-id session) romacs-agent--launched))))
+              (turn (romacs-agent--cut-turn session))
+              ((romacs-agent--host-dead-p session))
+              ;; Owed before its socket goes, which a restart looks for.
+              ((progn (when (plist-get (romacs-agent-options session) :parent)
+                        (romacs-agent-mark (romacs-agent-id session) 'owed t))
+                      (not (romacs-agent--supervisor-listens-p session)))))
+    (romacs-agent--apply-status session (romacs-agent--read-status session))
+    (setf (romacs-agent-input-seq session) (max turn (or (romacs-agent-input-seq session) 0)))
+    (romacs-agent--raise session (list :type 'exit :seq (1+ (romacs-agent-seq session)) :time (float-time)
+                                       :status "its supervisor died"))
+    (romacs-agent--changed session)
+    t))
 
 (defun romacs-agent--connect-failed (session tries steal)
   "Handle a failed socket connection to SESSION's supervisor."
@@ -381,6 +420,7 @@ state, which may be most of its history."
                                             :text "its supervisor never started"))
          (romacs-agent--no-supervisor session)
          nil)
+        ((romacs-agent--end-dead-run session) (romacs-agent--no-supervisor session) nil)
         (t (setf (romacs-agent-state session) 'detached)
            (romacs-agent--raise session (list :type 'status :text "supervisor not reachable"))
            ;; No socket at all: no supervisor of it runs, and its notes
@@ -431,6 +471,8 @@ SESSION waits for its supervisor, only an exit after a `run' note past
 what it had seen as it launched counts: an earlier run's exit is no end
 of the one launched.
 What the replay folded is kept, so the next start reads on from there."
+  ;; Begun by this editor, it has read none: on from what it was sent.
+  (unless (romacs-agent-journal-start session) (romacs-agent--read-on-from-seen session))
   (when (romacs-agent-journal-start session)
     (let* ((launching (gethash (romacs-agent-id session) romacs-agent--launched))
            ;; Its run's records follow the seq seen as it launched, however
