@@ -164,7 +164,6 @@ the matter with the newest image; nil when nothing is."
           wrong)))))
 
 (ert-deftest romacs-checkpoint-ends-no-step-loses-a-text ()
-  :expected-result :failed
   (let ((steps '(claimed restoring captured writing landed removing removed)) (failed nil))
     (dolist (kind '(restart crash clean quit))
       (dolist (newest '(good corrupt uncertain))

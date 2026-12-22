@@ -52,7 +52,6 @@
 ;;;; Proof
 
 (ert-deftest romacs-checkpoint-proof-two-texts-of-one-buffer-both-come-back ()
-  :expected-result :failed
   (dolist (kind '(view text))
     (rcp--with #'rcp--restore-view
       (let* ((change (lambda (text)
@@ -82,7 +81,6 @@
       (should-not (romacs-checkpoint-stale)))))
 
 (ert-deftest romacs-checkpoint-proof-a-view-that-comes-back-otherwise-is-no-holder ()
-  :expected-result :failed
   ;; Its package lost the field, put another text there, or shortened it.
   (dolist (back '(nil "other" "DRA" "DRAFT and more"))
     (rcp--with (lambda (_file name _data) (rct--view name back))
@@ -111,7 +109,6 @@
         (should (eq (and (rct--claims) t) (eq how 'killed)))))))
 
 (ert-deftest romacs-checkpoint-proof-an-image-on-its-way-holds-nothing ()
-  :expected-result :failed
   ;; The session's image has the text, and one without it is being written.
   (rcp--with #'rcp--restore-view
     (let ((image nil) (buffer (rct--text "rcp-one" "DRAFT")) (settle (symbol-function 'romacs--session-image-settle)))
@@ -128,7 +125,6 @@
       (should (= 1 (cl-count-if (lambda (file) (string-prefix-p "claiming-" file)) (rct--directory-files)))))))
 
 (ert-deftest romacs-checkpoint-proof-a-removal-that-may-not-last-is-said ()
-  :expected-result :failed
   (rcp--with #'rcp--restore-view
     (rct--text "rcp-one" "DRAFT")
     (romacs-checkpoint-now)
@@ -146,7 +142,6 @@
   (cl-loop for (key value) on record by #'cddr unless (eq key :unsaved) append (list key value)))
 
 (ert-deftest romacs-checkpoint-proof-an-image-nobody-can-prove-is-named-once ()
-  :expected-result :failed
   (rcp--with (lambda (_file name _data) (rct--view name nil))
     (rct--view "rcp-one" "DRAFT")
     (let ((image (cl-letf* ((record (symbol-function 'warm-restart--record))
@@ -176,7 +171,6 @@
       (should-not (rct--directory-files)))))
 
 (ert-deftest romacs-checkpoint-proof-an-image-set-apart-can-be-recovered ()
-  :expected-result :failed
   (rcp--with (lambda (_file name _data) (rct--view name nil))
     (rct--view "rcp-one" "DRAFT")
     (let ((image (cl-letf* ((record (symbol-function 'warm-restart--record))

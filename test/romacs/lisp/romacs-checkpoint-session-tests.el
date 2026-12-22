@@ -200,10 +200,10 @@
       (let ((records (plist-get (car (romacs-checkpoint-recover)) :records)))
         (should (equal (rcs--string (cl-some (lambda (r) (plist-get r :into)) records)) "typed in a view"))))))
 
-(ert-deftest romacs-checkpoint-session-two-copies-of-one-text-come-back-once ()
+(ert-deftest romacs-checkpoint-session-two-copies-of-one-text-come-back-in-each-session ()
   ;; A session that ended between writing its own image and letting go of
   ;; the one it restored left both, and two sessions start together: each
-  ;; claims one.
+  ;; claims one, and has its text.  Shown twice, never lost.
   (rct--with
     (let ((warm-restart-directory rct-root) older newer)
       (rct--text "rct-notes" "a note")
@@ -217,11 +217,10 @@
                                ((symbol-function 'romacs-checkpoint--file-status)
                                 (lambda (file) (if (equal file newer) 'live (funcall status file)))))
                       (car (romacs-checkpoint-recover (list older))))))
-        (should-not (get-buffer "rct-notes"))
-        ;; It is no reason to let go of this one: that session's image may
-        ;; not last.
-        (should-not (plist-get result :ok))
-        (should (file-exists-p (plist-get result :file)))))))
+        (should (equal (rcs--string "rct-notes") "a note"))
+        (should (plist-get result :ok))
+        ;; The other session's is its own to let go of.
+        (should (equal (rct--claims) (list newer)))))))
 
 ;; Read whole or not at all, and only a live session has a text there.
 (ert-deftest romacs-checkpoint-session-a-newer-image-that-says-nothing ()

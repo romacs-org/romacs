@@ -830,8 +830,8 @@ kept: (CLAIM . IMAGE)."
       (should (equal (with-current-buffer "rct-notes" (buffer-string)) "typed"))
       (should-not (rct--claims)))))
 
-(ert-deftest romacs-checkpoint-tests-one-buffer-in-two-stale-files-comes-back-once ()
-  ;; The newer one's text, though the older one differs.
+(ert-deftest romacs-checkpoint-tests-one-buffer-in-two-stale-files-comes-back-with-both-texts ()
+  ;; The newer one's in its place, and what only the older one has beside it.
   (rct--with
     (let ((notes (rct--text "rct-notes" "first")) older)
       (setq older (concat (rct--crash) ".older.image"))
@@ -843,9 +843,9 @@ kept: (CLAIM . IMAGE)."
       (should (= (length (romacs-checkpoint-stale)) 2))
       (let ((results (romacs-checkpoint-recover)))
         (should (equal (mapcar (lambda (r) (plist-get (car (plist-get r :records)) :action)) results)
-                       '(restore-text here))))
+                       '(restore-text beside))))
       (should (equal (with-current-buffer "rct-notes" (buffer-string)) "first, then more"))
-      (should-not (get-buffer "rct-notes (recovered)"))
+      (should (equal (with-current-buffer "rct-notes (recovered)" (buffer-string)) "first"))
       (should-not (romacs-checkpoint-stale)))))
 
 (ert-deftest romacs-checkpoint-tests-recovery-names-the-unsaved-buffers-it-never-held ()

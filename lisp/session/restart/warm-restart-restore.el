@@ -390,7 +390,9 @@ nothing: the restart's own messages come first.  The host calls this
     (setq warm-restart--steps nil warm-restart--step-end nil)
     (unless (warm-restart--keep-p report)
       (when-let* ((problem (warm-restart--settle image state)))
-        (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
+        (setq report (thread-first report
+                                   (plist-put :file (plist-get problem :image))
+                                   (plist-put :problems (cons problem (plist-get report :problems)))))))
     (setq warm-restart-last-report report)
     (warm-restart--announce report)
     report))

@@ -22,9 +22,13 @@
 ;; Text nobody handed over is checked against the disk.  A file changed
 ;; since comes back beside it, as "NAME (recovered)" visiting no file, and
 ;; is never written.  A text comes back once, from the newest image holding
-;; it.  An image is let go of by one rule (`romacs-checkpoint--let-go'): this
-;; session's own image, landed and lasting, holds each unsaved text of it, or
-;; the text's file does.  Any other stays, and a warning names it.
+;; it; two texts of one buffer both do.  An image is let go of by one rule
+;; (`romacs-checkpoint--let-go'): each unsaved text of it was proved to be in
+;; a buffer as it came back, and this session's own image, landed and
+;; lasting, holds that buffer, or the text's file has it.  Any other stays,
+;; claimed, for the next start, and a warning names it.  One whose text can
+;; never be proved here, an older build's, is set apart instead: named once,
+;; taken by no start, and gone when its user recovers or discards it.
 
 ;;; Code:
 
@@ -40,8 +44,6 @@
 (declare-function warm-restart--restore-one "warm-restart-buffer" (record blobs buffers))
 (declare-function warm-restart--rescued-text "warm-restart-buffer" (record blobs condition))
 (declare-function warm-restart--take-id "warm-restart-image" (id))
-(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
-(declare-function warm-restart--unsaved-data "warm-restart-capture" ())
 (declare-function timer--function "timer" (timer))
 (defvar warm-restart-last-report)
 (defvar warm-restart-unattended)
@@ -59,12 +61,6 @@ from it; warm-restart.el sets it.")
 
 (defvar romacs-checkpoint--checked nil
   "The pid of the session that looked for stale checkpoints at its start.")
-
-(defvar romacs-checkpoint--recovered nil
-  "During a recovery, a hash table of what need not come back from an older
-image: the id of each buffer it brought back, with the buffer, and each
-`romacs-checkpoint--same-text' of a newer image, with t, as has each file
-read for these.")
 
 (defvar romacs-checkpoint-last-report nil
   "The results of the last recovery, one plist per checkpoint.")
@@ -106,8 +102,9 @@ size and inode its `:disk-meta' recorded."
             :claiming (equal (match-string 1 name) "claiming")))))
 
 (defun romacs-checkpoint--original-name (name)
-  "NAME, a checkpoint's file name, without the claims made on it."
-  (replace-regexp-in-string "\\`\\(claiming-[0-9]+-[^-]+-\\)+" "" name))
+  "NAME, a checkpoint's file name, without the claims made on it, or its mark
+as kept (`romacs-checkpoint--keep')."
+  (replace-regexp-in-string "\\`\\(?:kept-\\|claiming-[0-9]+-[^-]+-\\)+" "" name))
 
 (defun romacs-checkpoint--parse-header (bytes)
   "Where the form of the session image whose first BYTES, a unibyte string,
@@ -196,6 +193,12 @@ warning, when their directory is no private one of this user's."
             :lessp #'time-less-p :reverse t)))))
 
 ;;;; Recovering
+
+(defun romacs-checkpoint--kept ()
+  "The images set apart until their user says so (`romacs-checkpoint--keep')."
+  (let ((directory (romacs-checkpoint--directory)))
+    (and (file-directory-p directory) (romacs-checkpoint--trusted-dir-p directory)
+         (directory-files directory t "\\`kept-.*\\.image\\'"))))
 
 (defun romacs-checkpoint--claim-name (file)
   "A free name for this process's claim of FILE, in the checkpoint directory.
@@ -340,6 +343,7 @@ Register it in BUFFERS for verification and return the result of ACTION."
         (setq-local header-line-format (romacs-checkpoint--beside-header action record))
         (setq-local buffer-offer-save t)
         (warm-restart--take-id (plist-get record :id))
+        (warm-restart--hold record)
         (set-buffer-modified-p t)
         (goto-char (max (point-min) (min (or (plist-get record :point) 1) (point-max))))
         (puthash (plist-get record :id) (current-buffer) buffers)
@@ -355,57 +359,15 @@ when no buffer holds its text."
             (and problems (list :problems (mapcar (lambda (p) (plist-get p :reason)) problems)))
             (and (not (buffer-live-p buffer)) (list :lost t)))))
 
-(defun romacs-checkpoint--same-text (record)
-  "What tells RECORD's unsaved text from another record's: its buffer's id
-and the text's hash, or the text a view's package gave."
-  (list (plist-get record :id) (or (plist-get record :unsaved) (plist-get record :hash))))
-
-(defun romacs-checkpoint--newer-p (file other)
-  "Whether image FILE was written after image OTHER: every session puts two
-images in the same order, so of two copies of a text just one is let go."
-  (let ((time (lambda (file) (file-attribute-modification-time (file-attributes file))))
-        (name (lambda (file) (romacs-checkpoint--original-name (file-name-nondirectory file)))))
-    (or (time-less-p (funcall time other) (funcall time file))
-        (and (time-equal-p (funcall time other) (funcall time file))
-             (string< (funcall name other) (funcall name file))))))
-
-(defun romacs-checkpoint--note-newer (claim seen)
-  "Note in SEEN the unsaved text of whole images newer than CLAIM that
-another session has, each read once.  One that ended between writing its own
-image and letting go of the one it restored left both, and another
-starting session took the newer: its text comes back there."
-  (dolist (file (directory-files (file-name-directory claim) t "\\.image\\'"))
-    (when (and (eq (romacs-checkpoint--file-status file) 'live) (not (gethash file seen))
-               (romacs-checkpoint--newer-p file claim))
-      (puthash file t seen)
-      (dolist (record (ignore-errors (plist-get (car (warm-restart--read file)) :buffers)))
-        (when (romacs-checkpoint--unsaved-record-p record) (puthash (romacs-checkpoint--same-text record) t seen))))))
-
-(defun romacs-checkpoint--here (record)
-  "The buffer here RECORD's text is in already, or nil: one this recovery
-brought back from a newer image, or its own with the text RECORD holds."
-  (let ((id (plist-get record :id)))
-    (or (and romacs-checkpoint--recovered (gethash id romacs-checkpoint--recovered))
-        (and (plist-get record :hash)
-             (cl-find-if (lambda (buffer)
-                           (and (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer))
-                                (equal (buffer-hash buffer) (plist-get record :hash))))
-                         (buffer-list))))))
-
 (defun romacs-checkpoint--recover-record (record blobs buffers)
-  "Recover RECORD with BLOBS into BUFFERS; its result plist.
-`here' when its text need not come back, and `elsewhere' when another
-session has a newer image holding it."
-  (let* ((seen romacs-checkpoint--recovered) (here (romacs-checkpoint--here record))
-         (action (cond (here 'here)
-                       ((and seen (gethash (romacs-checkpoint--same-text record) seen)) 'elsewhere)
-                       (t (romacs-checkpoint--record-action record)))))
+  "Recover RECORD with BLOBS into BUFFERS; its result plist, `here' when a
+buffer has its text already (`warm-restart--holder')."
+  (let* ((here (warm-restart--holder record)) (action (if here 'here (romacs-checkpoint--record-action record))))
     (when here (puthash (plist-get record :id) here buffers))
-    (prog1 (pcase action
-             ((or 'here 'elsewhere 'already-saved) (list :buffer (plist-get record :name) :action action))
-             ((or 'beside 'conflict-beside 'data-beside) (romacs-checkpoint--beside record blobs buffers action))
-             (_ (romacs-checkpoint--restore record blobs buffers action)))
-      (when-let* ((buffer (and seen (gethash (plist-get record :id) buffers)))) (puthash (plist-get record :id) buffer seen)))))
+    (pcase action
+      ((or 'here 'already-saved) (list :buffer (plist-get record :name) :action action))
+      ((or 'beside 'conflict-beside 'data-beside) (romacs-checkpoint--beside record blobs buffers action))
+      (_ (romacs-checkpoint--restore record blobs buffers action)))))
 
 (defun romacs-checkpoint--unsaved-records (form)
   "FORM's records of unsaved text in restoring order, each to come back modified."
@@ -421,18 +383,14 @@ NAMES the unsaved buffers it never held."
   (pcase-let* ((claim (romacs-checkpoint--image-file image))
                (`(,form . ,blobs) (warm-restart--read claim))
                (buffers (make-hash-table :test #'equal))
-               (records (progn (when romacs-checkpoint--recovered
-                                 (romacs-checkpoint--note-newer claim romacs-checkpoint--recovered))
-                               (romacs-checkpoint--unsaved-records form)))
+               (records (romacs-checkpoint--unsaved-records form))
                (results (mapcar (lambda (record) (romacs-checkpoint--recover-record record blobs buffers)) records))
                (brought (cl-loop for record in records for result in results
                                  unless (eq (plist-get result :action) 'here) collect record))
-               (problem (or (car (warm-restart--verify brought buffers))
-                            (cl-loop for r in results for reason = (car (plist-get r :problems))
-                                     when reason return (list :buffer (plist-get r :buffer) :reason reason))))
-               (why (if problem (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason))
+               (why (if-let* ((problem (car (warm-restart--verify brought buffers t))))
+                        (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason))
                       (romacs-checkpoint--let-go image records buffers))))
-    (list :file claim :records results :ok (not why) :error why
+    (list :file (or (romacs-checkpoint--image-file image) claim) :records results :ok (not why) :error why
           :left-out (cl-loop for e in (plist-get form :lost) when (plist-get e :unsaved)
                              collect (plist-get e :buffer)))))
 
@@ -450,7 +408,7 @@ end nobody confirmed and deleting it at one the user did."
   "Non-nil when this session's image on the disk holds what is unsaved in
 each of BUFFERS as it is now (`romacs-checkpoint--mark'), and will."
   (let ((file (plist-get romacs-checkpoint--written :file)) (warm-restart-unattended t))
-    (and file (not (plist-get romacs-checkpoint--written :uncertain)) (file-exists-p file)
+    (and file (not romacs-checkpoint--writing) (not (plist-get romacs-checkpoint--written :uncertain)) (file-exists-p file)
          (cl-every (lambda (buffer)
                      (let ((mark (romacs-checkpoint--seen-mark (romacs-checkpoint--look buffer))))
                        (and mark (member (car mark) (plist-get romacs-checkpoint--written :ids))
@@ -476,32 +434,37 @@ copy, is never renamed or deleted."
   (member (file-name-directory (expand-file-name file))
           (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
 
-(defun romacs-checkpoint--holder (record buffers)
-  "The live buffer BUFFERS has for RECORD, whose unsaved text it has, or had
-before the user went on with it; nil when a view came back without."
-  (let ((buffer (gethash (plist-get record :id) buffers)))
-    (and (buffer-live-p buffer)
-         (or (not (stringp (plist-get record :unsaved)))
-             (with-current-buffer buffer (or (warm-restart-unsaved-p) (warm-restart--unsaved-data))))
-         buffer)))
+(defun romacs-checkpoint--keep (image)
+  "Set IMAGE apart, which holds what nobody can prove is here, under a name
+no start looks for (`romacs-checkpoint--kept'); why it stays."
+  (when-let* ((file (romacs-checkpoint--image-file image)) ((romacs-checkpoint--ours-p file)))
+    (let ((kept (expand-file-name (concat "kept-" (romacs-checkpoint--original-name (file-name-nondirectory file)))
+                                  (romacs-checkpoint--directory))))
+      (setf (romacs-checkpoint--image-claim image) kept (romacs-checkpoint--image-claimed image) t)
+      (rename-file file kept t)))
+  "an older build wrote it, and what a view of it held unsaved cannot be told; M-x romacs-checkpoint-discard deletes it")
 
 (defun romacs-checkpoint--let-go (image records buffers)
   "Delete IMAGE, another session's, whose RECORDS are here in BUFFERS, a
 table by id; nil, or why it stays.  Nothing else deletes one but the user
 \(`romacs-checkpoint-discard'), and only this is reason to: each unsaved
-text of RECORDS is in a buffer that this session's own image holds as it
-is now (`romacs-checkpoint--hold'), or is proved saved in its file."
+text of RECORDS was proved to be in a buffer still here
+\(`warm-restart--holder') that this session's own image holds as it is now
+\(`romacs-checkpoint--hold'), or is proved saved in its file."
   (condition-case err
-      (let ((unsaved (seq-filter #'romacs-checkpoint--unsaved-record-p records)) (held nil))
-        (dolist (record unsaved)
-          (if-let* ((buffer (romacs-checkpoint--holder record buffers)))
+      (let ((held nil) (unproven nil))
+        (dolist (record (seq-filter #'romacs-checkpoint--unsaved-record-p records))
+          (if-let* ((buffer (warm-restart--holder record buffers)))
               (push buffer held)
-            (unless (romacs-checkpoint--saved-p record)
-              (error "%s: its text is not in this session" (plist-get record :name)))))
+            (cond ((romacs-checkpoint--saved-p record))
+                  ((warm-restart--unproven-p record) (setq unproven t))
+                  (t (error "%s: its text is not in this session" (plist-get record :name))))))
         (unless (romacs-checkpoint--hold held) (error "This session's own image does not hold its unsaved text"))
-        (when-let* ((file (romacs-checkpoint--image-file image)) ((romacs-checkpoint--ours-p file)))
-          (unless (romacs-checkpoint--remove file) (error "The disk has not removed it yet")))
-        nil)
+        (if unproven
+            (romacs-checkpoint--keep image)
+          (when-let* ((file (romacs-checkpoint--image-file image)) ((romacs-checkpoint--ours-p file)))
+            (unless (romacs-checkpoint--remove file) (error "The disk has not removed it yet")))
+          nil))
     ;; Cut short once it was gone, it had been let go.
     ((error quit) (and (romacs-checkpoint--image-file image) (error-message-string err)))))
 
@@ -543,14 +506,16 @@ failure."
 ;;;###autoload
 (defun romacs-checkpoint-recover (&optional files)
   "Recover the unsaved text of every gone session, or of FILES, stale
-checkpoints (`romacs-checkpoint-stale'), newest first.
+checkpoints (`romacs-checkpoint-stale'), newest first, and that of the
+images set apart (`romacs-checkpoint--kept').
 Each buffer comes back modified; a file changed on disk since comes back
 beside it.  A checkpoint is deleted once this session's own checkpoint
 holds what it recovered, and kept when any of it failed.  Return the
 results, also in `romacs-checkpoint-last-report'."
   (interactive)
-  (let* ((romacs-checkpoint--recovered (make-hash-table :test #'equal))
-         (results (delq nil (mapcar #'romacs-checkpoint--recover-file (or files (romacs-checkpoint-stale))))))
+  (require 'warm-restart)
+  (let ((results (delq nil (mapcar #'romacs-checkpoint--recover-file
+                                   (or files (append (romacs-checkpoint-stale) (romacs-checkpoint--kept)))))))
     (setq romacs-checkpoint-last-report results)
     (when (called-interactively-p 'any)
       (if results (message "%s" (car (romacs-checkpoint--summary results))) (message "No stale checkpoint")))
@@ -558,10 +523,11 @@ results, also in `romacs-checkpoint-last-report'."
 
 ;;;###autoload
 (defun romacs-checkpoint-discard ()
-  "Delete every stale checkpoint, asking first when called interactively.
+  "Delete every stale checkpoint, and every image set apart
+\(`romacs-checkpoint--kept'), asking first when called interactively.
 Return how many were deleted."
   (interactive)
-  (let ((stale (romacs-checkpoint-stale)))
+  (let ((stale (append (romacs-checkpoint-stale) (romacs-checkpoint--kept))))
     (if (and stale (or (not (called-interactively-p 'any))
                        (yes-or-no-p (format "Delete %d stale checkpoint%s and the text in them? "
                                             (length stale) (if (cdr stale) "s" "")))))
@@ -571,16 +537,16 @@ Return how many were deleted."
 
 ;;;###autoload
 (defun romacs-checkpoint-status ()
-  "This session's checkpointing: (:mode FLAG :file FILE :stale COUNT), and
-said in the echo area when called interactively."
+  "This session's checkpointing: (:mode FLAG :file FILE :stale COUNT :kept
+FILES), and said in the echo area when called interactively."
   (interactive)
   (romacs-checkpoint--own)
   (romacs-checkpoint--collect)
   (let ((status (list :mode romacs-checkpoint-mode :file (plist-get romacs-checkpoint--written :file)
-                      :stale (length (romacs-checkpoint-stale)))))
+                      :stale (length (romacs-checkpoint-stale)) :kept (romacs-checkpoint--kept))))
     (when (called-interactively-p 'any)
-      (message "Checkpoints %s; this session's: %s; stale: %d" (if romacs-checkpoint-mode "on" "off")
-               (or (plist-get status :file) "none") (plist-get status :stale)))
+      (message "Checkpoints %s; this session's: %s; stale: %d; set apart: %d" (if romacs-checkpoint-mode "on" "off")
+               (or (plist-get status :file) "none") (plist-get status :stale) (length (plist-get status :kept))))
     status))
 
 (defun romacs-checkpoint--describe (result)
@@ -600,9 +566,9 @@ said in the echo area when called interactively."
     (with-current-buffer (get-buffer-create "*Romacs Checkpoint*")
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (format "Checkpoints: %s\nThis session's: %s\nStale: %d\n\n"
+        (insert (format "Checkpoints: %s\nThis session's: %s\nStale: %d\nSet apart (M-x romacs-checkpoint-discard deletes them): %s\n\n"
                         (if (plist-get status :mode) "on" "off") (or (plist-get status :file) "none")
-                        (plist-get status :stale)))
+                        (plist-get status :stale) (or (string-join (plist-get status :kept) ", ") "none")))
         (insert (if romacs-checkpoint-last-report
                     (mapconcat #'romacs-checkpoint--describe romacs-checkpoint-last-report "")
                   "No recovery in this session.\n")))
