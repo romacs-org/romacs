@@ -104,7 +104,9 @@ impl Listing {
     fn matching<S: Scan>(mut self, scan: &mut S) -> Result<Listing, Failed<S::Error>> {
         #[cfg(test)]
         wait_tests::hold(&self.path, &|| scan.stopped());
-        let entries = crate::host::read_dir(&self.path).map_err(Failed::Open)?;
+        // The scan ends one match past COUNT, so no sooner than at as many
+        // names, two of them the dots.
+        let entries = crate::host::read_dir(&self.path).map_err(Failed::Open)?.at_least(self.limit.saturating_sub(1));
         let dots = [OsString::from("."), OsString::from("..")].into_iter().map(Ok);
         for (seen, raw) in dots.chain(entries.map(|entry| entry.map(|e| e.file_name()))).enumerate() {
             scan.poll(seen)?;
@@ -226,8 +228,9 @@ impl Completion {
 }
 
 /// GNU enumerates the two dot entries first. Rust omits them.
-pub(super) fn completion_entries(path: &Path) -> io::Result<impl Iterator<Item = io::Result<Completion>> + use<>> {
-    let entries = crate::host::read_dir(path)?.typed();
+/// The caller takes at least SURE of the rest.
+pub(super) fn completion_entries(path: &Path, sure: usize) -> io::Result<impl Iterator<Item = io::Result<Completion>> + use<>> {
+    let entries = crate::host::read_dir(path)?.at_least(sure).typed();
     let dots = [".", ".."].map(|name| Ok(Completion { raw: name.as_bytes().to_vec(), directory: Some(true) }));
     Ok(dots.into_iter().chain(entries.map(|entry| {
         let entry = entry?;
@@ -245,7 +248,7 @@ pub(super) fn complete_directory(cx: &mut Leaf<'_>, path: PathBuf, prefix: Vec<u
         #[cfg(test)]
         wait_tests::hold(&path, stop);
         if stop() { return Answer::failed(); }
-        let entries = match completion_entries(&path) {
+        let entries = match completion_entries(&path, usize::MAX) {
             Ok(entries) => entries,
             Err(error) => return Answer(Err(Failed::Open(error))),
         };
@@ -434,6 +437,30 @@ pub(super) mod wait_tests {
         std::fs::write(tmp.path().join("release"), "").unwrap();
         resumed(&mut vm, TurnId(1), step);
         assert_eq!(text(&mut vm, check), expected);
+    }
+
+    /// Listings made in place, on a disk that may stall at any entry.
+    #[test]
+    fn a_listing_in_place_reads_no_further_than_its_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..100 { std::fs::write(dir.path().join(format!("f{n}")), "").unwrap(); }
+        let mut vm = vm();
+        for (form, expected) in [
+            // `directory-empty-p': to the first match past COUNT.
+            (r#"(directory-files DIR nil "[^.]" t 1)"#, 2),
+            // The dot entries, which no disk is asked for, count too.
+            ("(directory-files DIR nil nil t 1)", 0),
+            ("(directory-files DIR nil nil t 80)", 79),
+            ("(directory-files DIR)", 100),
+            (r#"(file-name-completion "f" DIR)"#, 100),
+            (r#"(file-name-all-completions "f" DIR)"#, 100),
+            // An invalid regexp ends it at the first name that needs one.
+            (r#"(let ((completion-regexp-list '("\\("))) (condition-case nil (file-name-completion "f" DIR) (invalid-regexp nil)))"#, 1),
+        ] {
+            let source = form.replace("DIR", &format!("{:?}", dir.path().to_str().unwrap()));
+            let read = crate::host::entries_read(|| { text(&mut vm, &source); });
+            assert_eq!(read, expected, "{form}");
+        }
     }
 
     #[test]
