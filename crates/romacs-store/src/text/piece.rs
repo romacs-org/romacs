@@ -95,7 +95,7 @@ impl Piece {
         let enc = Encoding::Internal { utf8: true };
         Self {
             data: PieceData::Inline { buf, len, enc },
-            summary: enc.summary(bytes.len(), chars, newlines, 0, crate::chunk::non_printable(bytes), crate::chunk::unproved(bytes)),
+            summary: enc.summary(bytes.len(), chars, newlines, 0, crate::chunk::non_printable(bytes)),
             multibyte: true,
         }
     }
@@ -109,7 +109,7 @@ impl Piece {
         let enc = Encoding::raw(multibyte, high);
         Self {
             data: PieceData::Inline { buf, len, enc },
-            summary: enc.summary(bytes.len(), bytes.len(), newlines, high, crate::chunk::non_printable(bytes), crate::chunk::unproved(bytes)),
+            summary: enc.summary(bytes.len(), bytes.len(), newlines, high, crate::chunk::non_printable(bytes)),
             multibyte,
         }
     }

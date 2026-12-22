@@ -40,14 +40,14 @@ fn join_next(tree: &mut Tree<Chunk>, at: usize) {
 /// Grow the chunk holding AT by NEXT's bytes in one path update.
 fn grow(tree: &mut Tree<Chunk>, at: usize, next: &Chunk) -> bool {
     let summary = next.summary();
-    tree.grow_at(at, |chunk, _| join(chunk, next), |s, retired| s.grow(&summary, retired))
+    tree.grow_at(at, &summary, |chunk, _| join(chunk, next))
 }
 
 /// CHUNKS in order, each joined onto the one before where they fit.
 pub(super) fn join_runs(chunks: impl IntoIterator<Item = Chunk>) -> Vec<Chunk> {
     let mut out: Vec<Chunk> = Vec::new();
     for chunk in chunks {
-        if !out.last_mut().is_some_and(|last| joins(last, &chunk) && join(last, &chunk).is_some()) {
+        if !out.last_mut().is_some_and(|last| joins(last, &chunk) && join(last, &chunk)) {
             out.push(chunk);
         }
     }
@@ -61,10 +61,9 @@ fn joins(a: &Chunk, b: &Chunk) -> bool {
         && a.can_grow(b.raw_len(), b.enc, b.is_ascii())
 }
 
-/// Grow A by B's bytes, returning the low-run charge retired; None
-/// leaves A as it was.
-fn join(a: &mut Chunk, b: &Chunk) -> Option<u32> {
-    a.try_insert(a.gnu_len(), b.unindexed_bytes()?, b.enc, &b.summary())
+/// Grow A by B's bytes; false leaves A as it was.
+fn join(a: &mut Chunk, b: &Chunk) -> bool {
+    b.unindexed_bytes().is_some_and(|bytes| a.try_insert(a.gnu_len(), bytes, b.enc, &b.summary()))
 }
 
 #[cfg(test)]
