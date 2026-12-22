@@ -330,7 +330,7 @@ Never loads `romacs-mail' when it is not already loaded."
   "Return (QUERY . DEFAULT-SHOWN) for `mail_tag' ARGUMENTS and FOLDERS."
   (let ((threads (delete-dups (append (romacs-agent-mail--names arguments "thread")
                                       (romacs-agent-mail--names arguments "threads"))))
-        (message (romacs-agent-mail--message-name arguments))
+        (message (romacs-agent-mail--one-name arguments "message" "message_id"))
         (has-filter (cl-some (lambda (k) (romacs-mcp-arg arguments k)) romacs-agent-mail--filter-fields)))
     (when (cdr (delq nil (list threads message has-filter)))
       (user-error "Give threads, a message or a query with filters, not more than one of them: nothing was changed"))
@@ -401,14 +401,10 @@ Never loads `romacs-mail' when it is not already loaded."
 
 (defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err)
   "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG."
-  (romacs-agent-mail--refuse-blank arguments '("thread" "message" "message_id"))
-  (let ((message (romacs-agent-mail--message-name arguments))
-        (thread (car (romacs-agent-mail--names arguments "thread"))))
-    (unless (or message thread)
-      (user-error "Specify message or thread to reply to or forward"))
+  (let ((target (or (romacs-agent-mail--target arguments)
+                    (user-error "Specify message or thread to reply to or forward"))))
     (romacs-agent-mail--rpc
-     "show" (if message (romacs-agent-rpc-object "message" message)
-              (romacs-agent-rpc-object "thread" thread))
+     "show" (apply #'romacs-agent-rpc-object target)
      (lambda (res)
        (let* ((msgs (and (hash-table-p res) (gethash "messages" res)))
               (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs (1- (length msgs))))))

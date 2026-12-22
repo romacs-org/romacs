@@ -82,9 +82,19 @@ which may be other mail by now: search again" field)
              for name = (replace-regexp-in-string "\\`<\\(.*\\)>\\'" "\\1" (string-trim item))
              unless (string-empty-p name) collect name)))
 
-(defun romacs-agent-mail--message-name (arguments)
-  "The mail ARGUMENTS give in `message' or `message_id', or nil."
-  (car (or (romacs-agent-mail--names arguments "message") (romacs-agent-mail--names arguments "message_id"))))
+(defun romacs-agent-mail--one-name (arguments &rest fields)
+  "The one mail ARGUMENTS name in FIELDS, or nil when they give none of them."
+  (romacs-agent-mail--refuse-blank arguments fields)
+  (let ((names (delete-dups (cl-mapcan (lambda (field) (romacs-agent-mail--names arguments field)) fields))))
+    (when (cdr names)
+      (user-error "%s name different mail: give one; nothing was changed"
+                  (string-join (cl-remove-if-not (lambda (field) (romacs-mcp-arg arguments field)) fields) " and ")))
+    (car names)))
+
+(defun romacs-agent-mail--target (arguments)
+  "The (\"message\" NAME) or (\"thread\" NAME) that ARGUMENTS give, or nil."
+  (when-let* ((name (romacs-agent-mail--one-name arguments "thread" "message" "message_id")))
+    (list (if (romacs-agent-mail--names arguments "thread") "thread" "message") name)))
 
 (defun romacs-agent-mail--quote-value (value)
   "Quote VALUE for a notmuch prefixed term when it contains special characters."

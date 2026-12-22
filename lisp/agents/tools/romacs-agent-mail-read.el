@@ -33,17 +33,14 @@
 
 (defun romacs-agent-mail--resolve-read-target (arguments)
   "Return (:thread NAME :message NAME) from ARGUMENTS or the visible mail buffer."
-  (let ((thread (car (romacs-agent-mail--names arguments "thread")))
-        (message (romacs-agent-mail--message-name arguments)))
-    (unless (or thread message)
-      (let* ((ctx (romacs-agent-mail--live-context))
-             (active (and ctx (gethash "active" ctx))))
-        (when (hash-table-p active)
-          (setq thread (car (romacs-agent-mail--names active "thread")))
-          (unless thread (setq message (romacs-agent-mail--message-name active))))))
-    (unless (or thread message)
-      (user-error "Specify thread or message (or open a mail view first)"))
-    (list :thread thread :message message)))
+  (pcase (or (romacs-agent-mail--target arguments)
+             (when-let* ((ctx (romacs-agent-mail--live-context)) (active (gethash "active" ctx)))
+               (cl-loop for field in '("thread" "message")
+                        for name = (romacs-agent-mail--one-name active field)
+                        when name return (list field name))))
+    (`("thread" ,name) (list :thread name))
+    (`("message" ,name) (list :message name))
+    (_ (user-error "Specify thread or message (or open a mail view first)"))))
 
 (defun romacs-agent-mail--show-read-ui (thread message query)
   "Open THREAD or MESSAGE in a mail view beside the user, not marking it read."
@@ -288,7 +285,7 @@ ROWS, and call ON-READY."
 (defun romacs-agent-mail--attachment (arguments)
   "Extract an attachment from a message, optionally copying and returning text."
   (require 'romacs-mail)
-  (let ((message (or (romacs-agent-mail--message-name arguments)
+  (let ((message (or (romacs-agent-mail--one-name arguments "message" "message_id")
                      (user-error "Specify message, as mail_search or mail_read gave it")))
         (part (romacs-mcp-arg arguments "part"))
         (name (romacs-mcp-arg arguments "name"))

@@ -293,6 +293,27 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
     (romacs-agent-mail-tests--ok "mail_tag" "action" "flag" "query" "subject:plans")
     (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "flagged")))))
 
+(ert-deftest romacs-agent-mail-a-target-is-one-that-was-given ()
+  "Two, or one with nothing in it, are refused by name.  The view that is open
+is read only when there is none."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (index romacs-mail-identity-tests--theirs)
+    (romacs-mail-identity-tests--open "subject:private")
+    (dolist (tool '(("mail_read") ("mail_read" "mode" "tree") ("mail_send" "mode" "reply" "body" "Hi" "dry_run" t)
+                    ("mail_draft" "mode" "reply" "show" :false) ("mail_attachment") ("mail_tag" "action" "delete")))
+      (dolist (target '(("message" "start@example.org" "message_id" "reply@example.org")
+                        ("thread" "start@example.org" "message" "reply@example.org")
+                        ("message" "") ("message_id" "<>") ("message" "start@example.org" "message_id" " ")))
+        (unless (and (equal (car tool) "mail_attachment") (equal (car target) "thread"))
+          (ert-info ((format "%S %S" tool target))
+            (let ((why (apply #'romacs-agent-mail-tests--error (car tool) (append (cdr tool) target))))
+              (should (string-match-p (if (member (nth 3 target) '(nil " ")) "nothing in it" "\\(message\\|thread\\).* one") why)))))))
+    (should-not (romacs-mail-identity-tests--tagged "deleted"))
+    (should (equal "Private" (gethash "subject" (aref (gethash "messages" (romacs-agent-mail-tests--ok "mail_read")) 0))))
+    (should (equal "Plans" (gethash "subject" (aref (gethash "messages" (romacs-agent-mail-tests--ok
+                                                                         "mail_read" "message" "start@example.org" "message_id" "<start@example.org>"))
+                                                    0))))))
+
 (ert-deftest romacs-agent-mail-a-tree-has-the-snippets-of-its-own-thread ()
   "Not those another request reads."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
