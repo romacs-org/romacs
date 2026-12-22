@@ -1221,7 +1221,7 @@ asked again until it answers."
                          (romacs-agent-log--on-event session (list :type 'ring-reattach :host-seq (+ 5 (romacs-agent-seq session))))
                          (with-current-buffer shown
                            (should-error (romacs-agent-log--ring-earlier session) :type 'user-error))
-                         (romacs-agent-ring-tests--wait (lambda () (>= asked romacs-agent-log-fill--asks)) 5 "asked again")
+                         (romacs-agent-ring-tests--wait (lambda () (>= asked 3)) 10 "asked again")
                          (should (funcall says shown "reply-ordinal"))))
          (puthash id blank romacs-agent-log--chats)
          (funcall mute (lambda ()
@@ -1231,9 +1231,7 @@ asked again until it answers."
                           (lambda () (buffer-local-value 'romacs-agent-log--asks blank)) 5 "request")
                          (should (funcall says blank "never sent"))
                          (should-not (funcall says blank "reply-ordinal"))))
-         (with-current-buffer blank
-           (when-let* ((wait romacs-agent-log--awaited) ((not (romacs-agent-log-fill-wait-asked wait))))
-             (should-error (romacs-agent-log-earlier) :type 'user-error)))
+         ;; Nothing more comes of the session: its host is asked all the same.
          (romacs-agent-ring-tests--wait (lambda () (funcall says blank "reply-ordinal")) 10 "answered")
          (should (= 1 (romacs-agent-ring-tests--count "never sent" (romacs-agent-ring-tests--chat-text blank))))
          (should (= 1 (length (buffer-local-value 'romacs-agent-log--asks blank))))
