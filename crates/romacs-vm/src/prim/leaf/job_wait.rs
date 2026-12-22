@@ -44,7 +44,7 @@ impl Leaf<'_> {
         let mut held = Duration::ZERO;
         while held < share && !self.vm.host_key_pending() {
             // A failed poll is the park's to report.
-            let polled = crate::subprocess::poll_retrying(&[(fd, libc::POLLIN)], Some(KEY_LOOK.min(share - held)), || false);
+            let polled = crate::subprocess::poll_retrying(&[(fd, libc::POLLIN)], Some(KEY_LOOK.min(share.saturating_sub(held))), || false);
             held = crate::host::monotonic().saturating_duration_since(began);
             if polled.is_err() || polled.is_ok_and(|revents| revents[0] != 0) { break; }
         }

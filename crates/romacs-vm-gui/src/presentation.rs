@@ -67,6 +67,16 @@ pub fn is_window_close(event: &InputEvent) -> bool {
     }
 }
 
+/// How long a pass takes input that keeps coming: keys faster than their
+/// commands would leave no frame painted and no timer run until they stop.
+const PASS: Duration = Duration::from_millis(50);
+
+/// Whether a pass ELAPSED long leaves the rest of QUEUE to the next. Not a
+/// C-g: a waiting command it quits could end before it was read.
+pub fn pass_spent(elapsed: Duration, queue: &std::collections::VecDeque<InputEvent>) -> bool {
+    elapsed >= PASS && !queue.is_empty() && !queue.iter().any(crate::quit::is_quit_char)
+}
+
 /// Remove the preempting event at POS from QUEUE, discarding only keyboard
 /// events queued ahead of it so non-key host state transitions (resizes,
 /// focus changes, pointer releases, surface events) and events after POS
@@ -625,6 +635,17 @@ mod tests {
         assert!(live.stall_warning(stall).is_none());
         live.completed(3);
         assert!(live.in_flight().is_none());
+    }
+
+    #[test]
+    fn a_long_pass_leaves_keys_but_never_a_quit_to_the_next() {
+        let mut queue = std::collections::VecDeque::from([native_key('b')]);
+        assert!(!pass_spent(PASS / 2, &queue));
+        assert!(pass_spent(PASS, &queue));
+        queue.push_back(crate::quit::quit_key(1));
+        assert!(!pass_spent(PASS, &queue));
+        queue.clear();
+        assert!(!pass_spent(PASS, &queue));
     }
 
     #[test]

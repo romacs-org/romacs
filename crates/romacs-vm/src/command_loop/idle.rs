@@ -463,12 +463,12 @@ fn hand_off_prompt(vm: &mut Vm) -> bool {
 
 /// Whether a wait reads the input there is before it runs a timer, as GNU's
 /// `kbd_buffer_get_event`: a timer run here cannot park, so its slow file
-/// call would hold the key up. The host runs it as a turn of its own soon
-/// after, which a nested read's timers have no host loop for. For one round:
-/// what waits may turn out to be no input. A read with a time limit could
-/// end without its timers.
+/// call would hold the key up. Only a command's keys: the host loop gives
+/// the timer a turn after that command, and no other read ends for it. For
+/// one round, and one more after a special event: what waits may be no input.
 fn key_before_timers(vm: &mut Vm) -> bool {
-    vm.host_parks() && vm.may_park() && input_waits(vm)
+    vm.host_parks() && vm.may_park() && vm.minibuffer_level() == 0
+        && var(vm, Known::RomacsReadingCommandKeys) != Value::NIL && input_waits(vm)
 }
 
 /// The rounds of `host_char`, `inhibit-quit` bound to t.
@@ -478,7 +478,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
     let mut save_at = auto_save.map(|seconds| start + duration(seconds));
     // The timers' run count when the host last redisplayed for this wait.
     let mut shown: Option<i64> = None;
-    let (mut collect_ok, mut key_first) = (true, seconds.is_none() && m.leaf((), |vm, ()| key_before_timers(vm)));
+    let (mut collect_ok, mut fresh) = (true, true);
     loop {
         if seconds.is_none() && m.leaf((), |vm, ()| hand_off_prompt(vm)) { return Ok(()); }
         // Each round, as wait_reading_process_output's: completed background
@@ -486,7 +486,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
         // the workers' messages, then one timer_check pass, which runs each
         // ripe timer at most once.
         let output = dispatch(m, gc.by_ref(), own, true, timers)?;
-        if timers && !std::mem::take(&mut key_first) { timers_pass(m, gc.by_ref(), own)?; }
+        if timers && !(std::mem::take(&mut fresh) && m.leaf((), |vm, ()| key_before_timers(vm))) { timers_pass(m, gc.by_ref(), own)?; }
         if let Some(at) = save_at
             && crate::host::monotonic() >= at
             && !m.leaf((), |vm, ()| input_waits(vm)) {
@@ -535,7 +535,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
         // once and is never input; the read goes on, and redisplays first
         // what the binding changed. It quits as the read's caller does, as
         // GNU runs it outside the wait.
-        if dispatch_host_special(m, gc.by_ref(), own)? { shown = None; }
+        if dispatch_host_special(m, gc.by_ref(), own)? { (shown, fresh) = (None, true); }
         if m.leaf(own, |vm, own| vm.rooted(own, EVENT) != Value::NIL) { return Ok(()); }
     }
 }

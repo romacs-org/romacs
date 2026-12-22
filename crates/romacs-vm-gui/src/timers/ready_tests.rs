@@ -139,36 +139,43 @@ fn continuous_filter_and_keyboard_input_still_give_a_timer_a_turn() {
     }).unwrap().join().unwrap();
 }
 
-/// A waiting x, which the host has once it answered BEFORE reads with nothing.
-struct Waiting { before: usize, key: bool }
+/// Input that waits: the host answers its events in turn.
+struct Waiting(std::collections::VecDeque<romacs_vm::HostEvent>);
 impl romacs_vm::HostInput for Waiting {
-    fn input_pending(&mut self) -> bool { self.key }
+    fn input_pending(&mut self) -> bool { !self.0.is_empty() }
     fn redisplay(&mut self, _: romacs_vm::HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
     fn next_event(&mut self, _: Option<Duration>) -> Result<romacs_vm::HostEvent, String> {
-        if let Some(left) = self.before.checked_sub(1) {
-            self.before = left;
-            return Ok(romacs_vm::HostEvent::Timeout);
-        }
-        assert!(std::mem::take(&mut self.key), "one key");
-        Ok(romacs_vm::HostEvent::Key(romacs_vm::CommandEvent::Character(120)))
+        self.0.pop_front().ok_or_else(|| "no input waits".into())
     }
 }
 
+/// What the keys EVENTS and a ripe timer did, last first: x's command is BODY.
+fn order(events: Vec<romacs_vm::HostEvent>, body: &str) -> String {
+    let (mut vm, _) = due_collection("timers-waiting-key", &format!(
+        "(defun tick () (run-with-timer 0 nil (lambda () (push 'timer seen))))
+         (global-set-key \"x\" (lambda () (interactive) {body} (push 'key seen)))
+         {}", if body.is_empty() { "(tick)" } else { "" }));
+    vm.set_host_parking(true);
+    let mut waits = romacs_vm_gui::turn_waits::TurnWaits::default();
+    vm.set_host_input(Some(Box::new(Waiting(events.into()))));
+    vm.run_command_turn(waits.next_id()).unwrap();
+    timer_turns(&mut vm, &mut waits).unwrap();
+    vm.set_host_input(None);
+    vm.eval_source("seen").unwrap().display().unwrap()
+}
+
 /// A timer the key's own command ran could not park: a slow file call in it
-/// held the key up. Input that stays unread holds no timer up either.
+/// held the key up. An event that is no input keeps the key first, input
+/// that yields nothing holds no timer up, and neither does a read of a
+/// command's own, which no host loop serves while keys keep coming.
 #[test]
-fn a_waiting_key_is_read_before_a_ripe_timer_runs() {
+fn a_commands_waiting_key_is_read_before_a_ripe_timer_runs() {
+    use romacs_vm::HostEvent::{Focus, Key, Timeout};
     std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
-        for (before, order) in [(0, "(timer key)"), (1, "(key timer)")] {
-            let (mut vm, _) = due_collection("timers-waiting-key",
-                "(global-set-key \"x\" (lambda () (interactive) (push 'key seen))) (run-with-timer 0 nil (lambda () (push 'timer seen)))");
-            vm.set_host_parking(true);
-            let mut waits = romacs_vm_gui::turn_waits::TurnWaits::default();
-            vm.set_host_input(Some(Box::new(Waiting { before, key: true })));
-            vm.run_command_turn(waits.next_id()).unwrap();
-            timer_turns(&mut vm, &mut waits).unwrap();
-            vm.set_host_input(None);
-            assert_eq!(vm.eval_source("seen").unwrap().display().unwrap(), order);
-        }
+        let x = || Key(romacs_vm::CommandEvent::Character(120));
+        assert_eq!(order(vec![x()], ""), "(timer key)");
+        assert_eq!(order(vec![Focus(true), x()], ""), "(timer key)");
+        assert_eq!(order(vec![Timeout, x()], ""), "(key timer)");
+        assert_eq!(order(vec![x(), x()], "(tick) (read-event)"), "(key timer)");
     }).unwrap().join().unwrap();
 }
