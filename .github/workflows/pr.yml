@@ -67,6 +67,37 @@ jobs:
       - run: cargo test --locked -p romacs-browser --lib
 
       - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
+      - name: Test file watches and ACLs from Lisp
+        run: |
+          target/debug/romacs-vm-gui -Q --batch -l ert \
+            -l test/romacs/lisp/file-notify-native-tests.el \
+            -l test/romacs/lisp/file-acl-native-tests.el -f ert-run-tests-batch-and-exit
+      # A worker's interrupted parse loads the C grammar Romacs ships.
+      - name: Build the pinned C grammar for the VM tests
+        run: |
+          manifest=$(cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu |
+            jq -er '.packages[] | select(.name == "tree-sitter-c") | .manifest_path')
+          src="$(dirname "$manifest")/src"
+          cc -shared -fPIC -I "$src" "$src/parser.c" -o target/debug/deps/libtree-sitter-c.so
+      # The macOS job runs these files too. Here they reach Linux's own code:
+      # inotify, forked zygotes, image files and sealed memfds, X11 selections.
+      - name: Test file watches, process attributes, the clipboard, isolates and live images
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/shared-tests.log"
+          {
+            # One filter a run, so that none can match nothing unseen.
+            for tests in file_watch:: isolate:: system_process:: world::save::; do
+              cargo test --locked -p romacs-vm --lib -- "$tests"
+            done
+            cargo test --locked -p romacs-vm --test clipboard --test inotify
+            cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
+              --test live_image -- --test-threads=1
+            # The live tests take the clipboard of a private display.
+            xvfb-run -a bash -c 'ROMACS_CLIPBOARD_LIVE_TEST=1 ROMACS_TEST_X11_DISPLAY=$DISPLAY \
+              cargo test --locked -p romacs-display-runtime --lib -- clipboard:: --test-threads=1 --nocapture'
+          } 2>&1 | tee "$log"
+          if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
 
   macos:
     env:
