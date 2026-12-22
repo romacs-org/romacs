@@ -686,6 +686,24 @@ fn cancelling_a_finished_future_does_not_hit_the_next_job() {
     assert_eq!(out, "((quick) slow-done)");
 }
 
+/// What had arrived is taken whole before a cancel decides, however many
+/// frames of the worker's lie ahead of the job's result.
+#[test]
+fn cancelling_a_finished_future_behind_many_frames_keeps_its_result() {
+    let mut vm = vm();
+    let dir = tempfile::tempdir().unwrap();
+    let after = dir.path().join("after");
+    // The third job runs once the second's result is sent.
+    eval(&mut vm, &format!(r#"(let ((iso (isolate-create)))
+        (isolate-await (isolate-spawn 'list :isolate iso))
+        (isolate-spawn '(lambda () (dotimes (_ 100) (isolate-send-text 'parent "x"))) :isolate iso)
+        (setq finished (isolate-spawn 'list 'result :isolate iso))
+        (isolate-spawn 'write-region "" nil {after:?} :isolate iso) t)"#));
+    assert!(settles(|| after.exists()), "the jobs never ran");
+    assert_eq!(eval(&mut vm, "(progn (isolate-future-cancel finished) (list (isolate-future-done-p finished) (isolate-await finished 5)))"), "(t (result))");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
 #[test]
 fn a_cancelled_queued_job_never_runs() {
     // Sol r1 S4: the worker classifies the cancel that arrived with the job

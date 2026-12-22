@@ -34,8 +34,29 @@ pub(crate) enum Datum {
     List(Vec<Datum>),
 }
 
-/// The bytes a call's arguments point to, kept until it returns.
-pub(crate) type Kept = Vec<Box<[u8]>>;
+/// The strings a value points to, which its addresses need alive.
+type Kept = Vec<Box<[u8]>>;
+
+/// A C value in its layout, with the strings it points to: its addresses
+/// are good for as long as it lives.
+pub(crate) struct Encoded {
+    bytes: Vec<u8>,
+    kept: Kept,
+}
+
+impl Encoded {
+    /// DATUM as a value of TYPE.
+    pub(crate) fn new(ty: &Type, datum: &Datum) -> Result<Self, String> {
+        let mut kept = Kept::new();
+        encode(ty, datum, &mut kept).map(|bytes| Self { bytes, kept })
+    }
+
+    /// The value's bytes, to outlive it: refused when they point to a string
+    /// of its own.
+    pub(crate) fn lasting(self) -> Result<Vec<u8>, String> {
+        if self.kept.is_empty() { Ok(self.bytes) } else { Err("A string lives only for a call: write its address as :pointer".into()) }
+    }
+}
 
 const POINTER: usize = size_of::<usize>();
 
@@ -106,7 +127,7 @@ pub(crate) fn layout(fields: &[Type]) -> (Vec<usize>, usize) {
 
 /// DATUM as a value of TYPE, in its layout; what it points to is added to
 /// KEPT.
-pub(crate) fn encode(ty: &Type, datum: &Datum, kept: &mut Kept) -> Result<Vec<u8>, String> {
+fn encode(ty: &Type, datum: &Datum, kept: &mut Kept) -> Result<Vec<u8>, String> {
     let misfit = || format!("{datum:?} is not a C value of type {ty:?}");
     match (ty, datum) {
         (Type::Integer { bytes, .. }, Datum::Nil) => Ok(vec![0; *bytes]),
@@ -218,6 +239,15 @@ mod tests {
         assert!(encode(&byte, &Datum::Integer(256), &mut vec![]).is_err());
         assert_eq!(encode(&byte, &Datum::Integer(255), &mut vec![]).unwrap(), [255]);
         assert_eq!(encode(&byte, &Datum::Integer(-1), &mut vec![]).unwrap(), [255]);
+    }
+
+    #[test]
+    fn only_a_value_without_strings_of_its_own_outlives_itself() {
+        let ty = Type::Struct(vec![int(), Type::Struct(vec![Type::Text, Type::Bytes])]);
+        let lasting = |text, bytes| Encoded::new(&ty, &Datum::List(vec![Datum::Nil, Datum::List(vec![text, bytes])])).unwrap().lasting();
+        assert!(lasting(Datum::Nil, Datum::Integer(4096)).is_ok(), "an address of the caller's");
+        assert!(lasting(Datum::Bytes(b"abc".to_vec()), Datum::Nil).is_err());
+        assert!(lasting(Datum::Nil, Datum::Bytes(vec![])).is_err(), "even an empty one");
     }
 
     #[test]

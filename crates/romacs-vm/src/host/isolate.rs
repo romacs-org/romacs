@@ -161,6 +161,16 @@ fn sendmsg_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_
     }
 }
 
+/// The bytes of the packets SOCKET holds unread, or more: Darwin counts
+/// their address and control records too.
+///
+/// # Errors
+/// Propagates the kernel's error for a SOCKET that is none.
+// HOST(pure): reads a socket's queue length, consuming nothing
+pub fn queued_bytes(socket: BorrowedFd<'_>) -> io::Result<usize> {
+    usize::try_from(rustix::io::ioctl_fionread(socket).map_err(os)?).map_err(io::Error::other)
+}
+
 /// One packet from SOCKET, with up to CAPACITY inline bytes and descriptors passed
 /// beside it (close-on-exec); None once the peer has closed. A packet the
 /// buffer cannot hold whole is an error, never a prefix.
