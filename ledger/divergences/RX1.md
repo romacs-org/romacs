@@ -56,8 +56,14 @@ answers do differ, for what the host tells it:
 - `[[:word:]]` always holds the ASCII letters and digits. GNU asks the
   current buffer's syntax table: where `b` is punctuation and case is not
   folded, `[[:word:]]+` stops before the `b` of "aab" there and not here.
+- In a unibyte buffer the bytes above 127 also have other word boundaries,
+  and other case pairs when case is folded.
 - `[[:word:]]` and `[[:space:]]` read `syntax-table` text properties when
   `parse-sexp-lookup-properties` is set. GNU's classes never do.
+
+One answer differs because GNU's is wrong. GNU gives nothing back from a loop
+over `\W` or `\S_` that `\_<` follows (`mutually_exclusive_one`), so
+`(string-match "\\S_*\\_<foo" "  foo")` is nil there and 0 here.
 
 **Observable?** By code that expects the overflow error, or that relies on
 `condition-case` around a search to notice a hard pattern.
