@@ -149,11 +149,13 @@ impl romacs_vm::HostInput for Waiting {
     }
 }
 
-/// What the keys EVENTS and a ripe timer did, last first: x's command is BODY.
+/// What the keys EVENTS and a ripe timer did, last first: x's command is BODY,
+/// and y's translation to x reads a key of its own.
 fn order(events: Vec<romacs_vm::HostEvent>, body: &str) -> String {
     let (mut vm, _) = due_collection("timers-waiting-key", &format!(
         "(defun tick () (run-with-timer 0 nil (lambda () (push 'timer seen))))
          (global-set-key \"x\" (lambda () (interactive) {body} (push 'key seen)))
+         (define-key key-translation-map \"y\" (lambda (_) (tick) (read-event) (push 'read seen) [?x]))
          {}", if body.is_empty() { "(tick)" } else { "" }));
     vm.set_host_parking(true);
     let mut waits = romacs_vm_gui::turn_waits::TurnWaits::default();
@@ -166,8 +168,8 @@ fn order(events: Vec<romacs_vm::HostEvent>, body: &str) -> String {
 
 /// A timer the key's own command ran could not park: a slow file call in it
 /// held the key up. An event that is no input keeps the key first, input
-/// that yields nothing holds no timer up, and neither does a read of a
-/// command's own, which no host loop serves while keys keep coming.
+/// that yields nothing holds no timer up, and neither does a command's own
+/// read or recursive edit, which no host loop serves while keys keep coming.
 #[test]
 fn a_commands_waiting_key_is_read_before_a_ripe_timer_runs() {
     use romacs_vm::HostEvent::{Focus, Key, Timeout};
@@ -177,5 +179,8 @@ fn a_commands_waiting_key_is_read_before_a_ripe_timer_runs() {
         assert_eq!(order(vec![Focus(true), x()], ""), "(timer key)");
         assert_eq!(order(vec![Timeout, x()], ""), "(key timer)");
         assert_eq!(order(vec![x(), x()], "(tick) (read-event)"), "(key timer)");
+        assert_eq!(order(vec![x(), x()], "(if (= (recursion-depth) 0) (progn (tick) (recursive-edit))
+            (push 'inner seen) (exit-recursive-edit))"), "(key inner timer)");
+        assert_eq!(order(vec![Key(romacs_vm::CommandEvent::Character(121)), x()], "(ignore)"), "(key read timer)");
     }).unwrap().join().unwrap();
 }

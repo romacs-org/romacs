@@ -348,6 +348,24 @@ mod peer_prefix {
         fresh_prompt_reads(&mut vm, &keys, 5);
     }
 
+    /// The prompt's depth is every turn's, yet a peer's waiting key is read
+    /// before a ripe timer, which gets its turn after the peer's command.
+    #[test]
+    fn a_peers_waiting_key_beside_a_blocked_prompt_precedes_a_ripe_timer() {
+        let mut s = blocked_prompt();
+        text(&mut s.vm, r#"(progn (setq t-order nil) (run-with-timer 0 nil (lambda () (push 'timer t-order)))
+            (with-current-buffer "t-C" (define-key (current-local-map) "x" (lambda () (interactive) (push 'key t-order)))))"#);
+        s.keys.press(CommandEvent::Character(i64::from(b'x')));
+        let armed = rescue(&s.keys, b'x');
+        let end = s.vm.run_command_turn(TurnId(3)).unwrap();
+        disarm(armed);
+        assert_eq!(step_of(end), Err(None), "the peer's command ends");
+        assert_eq!(text(&mut s.vm, "(list t-order (minibuffer-depth))"), "((key) 1)");
+        while s.vm.run_timer_turn(TurnId(4)).unwrap().is_some() {}
+        assert_eq!(text(&mut s.vm, "t-order"), "(timer key)");
+        prompt_reads_on(s, "nil");
+    }
+
     /// The suffix completes the peer's sequence once, in t-far, each hook
     /// once. The host resumes it as `take_prefix` does, the key queued.
     #[test]

@@ -467,8 +467,17 @@ fn hand_off_prompt(vm: &mut Vm) -> bool {
 /// the timer a turn after that command, and no other read ends for it. For
 /// one round, and one more after a special event: what waits may be no input.
 fn key_before_timers(vm: &mut Vm) -> bool {
-    vm.host_parks() && vm.may_park() && vm.minibuffer_level() == 0
-        && var(vm, Known::RomacsReadingCommandKeys) != Value::NIL && input_waits(vm)
+    vm.host_parks() && vm.may_park() && host_loop_reads(vm) && input_waits(vm)
+}
+
+/// Whether the keys read are those of a command the host loop runs: not in
+/// a recursive edit or a prompt, nor for a callback's own read meanwhile.
+/// A peer's prompt counts in the depth.
+fn host_loop_reads(vm: &mut Vm) -> bool {
+    use super::stream::Prompt::{Peer, Prefix};
+    vm.reads.outermost() && var(vm, Known::RomacsReadingCommandKeys) != Value::NIL
+        && var(vm, Known::RomacsCommandLoopLevel).integer_value() == Some(0)
+        && (vm.minibuffer_level() == 0 || matches!(vm.reads.prompt, Peer | Prefix))
 }
 
 /// The rounds of `host_char`, `inhibit-quit` bound to t.
