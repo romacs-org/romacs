@@ -69,6 +69,17 @@ fn is_bootstrap_blank(page: u64, url: &str) -> bool {
         == Some(true)
 }
 
+/// Whether URL is a `mailto:` link, which no page loads (CEF would show an
+/// error page in place of PAGE's): the session hears of it when the user
+/// followed it (GESTURE), and of none a page goes to by itself.
+fn keep_mailto(page: u64, url: &str, gesture: bool) -> bool {
+    let mailto = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"));
+    if mailto && gesture {
+        state::with(|helper| helper.push(&Push::Mailto { page, url: url.to_owned() }));
+    }
+    mailto
+}
+
 fn is_main(frame: Option<&mut Frame>) -> bool { frame.is_some_and(|frame| frame.is_main() != 0) }
 
 fn text(value: Option<&CefString>) -> String { value.map(ToString::to_string).unwrap_or_default() }
@@ -257,11 +268,15 @@ wrap_request_handler! {
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
-            _user_gesture: ::std::os::raw::c_int,
+            user_gesture: ::std::os::raw::c_int,
             _is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            if is_main(frame) && let Some(request) = request {
-                let url = CefString::from(&request.url()).to_string();
+            let Some(request) = request else { return 0 };
+            let url = CefString::from(&request.url()).to_string();
+            if keep_mailto(self.page, &url, user_gesture != 0) {
+                return 1;
+            }
+            if is_main(frame) {
                 if is_bootstrap_blank(self.page, &url) {
                     return 0;
                 }
@@ -329,13 +344,17 @@ wrap_life_span_handler! {
         /// a window: one would land on a display the helper must not use.
         fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, popup_id: ::std::os::raw::c_int,
                            target_url: Option<&CefString>, _target_frame_name: Option<&CefString>,
-                           target_disposition: WindowOpenDisposition, _user_gesture: ::std::os::raw::c_int,
+                           target_disposition: WindowOpenDisposition, user_gesture: ::std::os::raw::c_int,
                            _popup_features: Option<&PopupFeatures>, window_info: Option<&mut WindowInfo>,
                            client: Option<&mut Option<Client>>, settings: Option<&mut BrowserSettings>,
                            _extra_info: Option<&mut Option<DictionaryValue>>,
                            _no_javascript_access: Option<&mut ::std::os::raw::c_int>) -> ::std::os::raw::c_int {
+            let url = text(target_url);
+            if keep_mailto(self.page, &url, user_gesture != 0) {
+                return 1;
+            }
             crate::popups::before(crate::popups::Asked {
-                opener: self.page, popup_id, url: text(target_url), disposition: target_disposition,
+                opener: self.page, popup_id, url, disposition: target_disposition,
                 window: window_info, client, settings,
             })
         }

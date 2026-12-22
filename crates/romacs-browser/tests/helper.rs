@@ -15,6 +15,8 @@ mod formats;
 mod framed;
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/mailto.rs"]
+mod mailto;
 #[path = "support/processes.rs"]
 mod processes;
 #[path = "support/runtime.rs"]
