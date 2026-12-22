@@ -557,3 +557,16 @@ fn words_are_looked_for_in_the_mail_that_is_there() {
     settle(&mut other, 2);
     assert_eq!((matches("goneword"), matches("newword")), (0, 1));
 }
+
+/// The name of a part is a stranger's, and no longer than a file's can be.
+#[test]
+fn an_attachment_with_a_long_name_opens() {
+    let mut mail = Mailbox::new();
+    let name = format!("{}.pdf", "long".repeat(100));
+    let head = format!("{}MIME-Version: 1.0\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n", id_line("invoice@x"));
+    mail.put("1", &head, "Invoice", "pay");
+    let mut client = mail.start(1);
+    let part = client.call("part", &json!({"message": "invoice@x", "part": 1})).expect("part");
+    let path = PathBuf::from(part["path"].as_str().expect("path"));
+    assert!(path.is_file() && path.extension().is_some_and(|ext| ext == "pdf"), "{path:?}");
+}

@@ -196,6 +196,13 @@ fn stop_ends_the_daemon_at_its_socket() {
     home.connect();
     assert!(home.command(&["stop"]).output().expect("stop").status.success());
     within("it ends", || (!home.runs(daemon)).then_some(()));
+    // Also one whose socket is not where this command's would be.
+    let daemon = home.serve();
+    home.connect();
+    let socket = home.at("romacs/services/mail.sock");
+    let stopped = home.command(&["stop", "--socket", &socket.to_string_lossy()]).env("XDG_RUNTIME_DIR", home.at("none")).output().expect("stop");
+    assert!(stopped.status.success(), "{stopped:?}");
+    within("it ends", || (!home.runs(daemon)).then_some(()));
 }
 
 /// What an earlier daemon took out of a mail is still open somewhere, and

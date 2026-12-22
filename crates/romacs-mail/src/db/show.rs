@@ -279,6 +279,10 @@ fn message_bytes(conn: &Connection, msg_id: i64, digest: Option<&str>) -> Result
     found.ok_or_else(|| MailError::NotFound("the file this message was read from is gone: read it again".into()))
 }
 
+/// Bytes kept of an attachment's name, its extension among them: a file's can
+/// have 255, and a temporary one has a few of its own.
+const NAME_BYTES: usize = 200;
+
 fn sanitize_filename(name: &str) -> String {
     let base = Path::new(name)
         .file_name()
@@ -296,6 +300,9 @@ fn sanitize_filename(name: &str) -> String {
         .collect();
     if clean.is_empty() || clean == "." || clean == ".." {
         "attachment".into()
+    } else if clean.len() > NAME_BYTES {
+        let end = clean.rfind('.').filter(|dot| clean.len() - dot <= NAME_BYTES / 2).unwrap_or(clean.len());
+        format!("{}{}", &clean[..NAME_BYTES - (clean.len() - end)], &clean[end..])
     } else {
         clean
     }

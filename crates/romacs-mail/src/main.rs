@@ -48,7 +48,7 @@ fn run(args: &[String]) -> Result<(), MailError> {
         "send" => cmd_send(rest),
         "status" => cmd_status(rest),
         "sync" => cmd_sync(rest),
-        "stop" => stop_daemon(&default_socket_path()),
+        "stop" => stop_daemon(&split_socket_flag(rest)?.0),
         "-h" | "--help" | "help" => {
             println!("{}", usage());
             Ok(())
@@ -61,7 +61,7 @@ fn run(args: &[String]) -> Result<(), MailError> {
 }
 
 fn usage() -> &'static str {
-    "usage: romacs-mail <serve|index|import-notmuch|train|search|count|show|part|tag|send|status|sync|stop> [args]\n       romacs-mail sync [--dry-run] [ACCOUNT]"
+    "usage: romacs-mail <serve|index|import-notmuch|train|search|count|show|part|tag|send|status|sync|stop> [args]\n       romacs-mail sync [--dry-run] [ACCOUNT]\n       romacs-mail stop [--socket PATH]"
 }
 
 fn cmd_serve(args: &[String]) -> Result<(), MailError> {

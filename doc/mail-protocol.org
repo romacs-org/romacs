@@ -15,8 +15,8 @@ service, NDJSON).
   =<index>.lock= until its process ends, and a =serve= that finds the lock
   taken and no socket waits for it.
 - A daemon retires when a =client= request comes from an editor with
-  another program (below), or by =romacs-mail stop=.  It stops sync, closes
-  its socket, reads nothing more, answers all it has read, a =send= too,
+  another program (below), or by =romacs-mail stop [--socket PATH]=.  It
+  stops sync, closes its socket, reads nothing more, answers all it has read, a =send= too,
   and exits; the editors' reconnect starts theirs.  A request it had not
   read fails there as disconnected, and was not acted on.
 - A daemon of before =client= cannot retire.  Lisp asks it for nothing;
