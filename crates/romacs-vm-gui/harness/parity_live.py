@@ -532,6 +532,12 @@ def private_tree(engine, base, tools, prefix=None):
            'WGPU_BACKEND': 'gl'}
     if os.environ.get('ROMACS_GATE_FONTCONFIG'):
         env['FONTCONFIG_FILE'] = os.environ['ROMACS_GATE_FONTCONFIG']
+    if Path(base).resolve() != Path(tempfile.gettempdir()).resolve():
+        # A world holds nothing of its builder's HOME and is half a gigabyte: the run's trees share one.
+        store = Path(base) / 'world-store/worlds'
+        store.parent.mkdir(mode=0o700, exist_ok=True)
+        store.mkdir(mode=0o700, exist_ok=True)
+        env['ROMACS_WORLD_STORE'] = str(store)
     return root, home, env
 
 
