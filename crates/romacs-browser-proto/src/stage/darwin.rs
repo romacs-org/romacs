@@ -103,8 +103,11 @@ pub(super) fn framework_at(dir: &Path) -> Option<PathBuf> {
     is_framework(&release).then_some(release)
 }
 
+/// Whether DIR holds what every start needs: the library, its ICU data and
+/// the sandbox each subprocess loads. `cef_framework` in tools/install.sh
+/// asks the same.
 fn is_framework(dir: &Path) -> bool {
-    dir.join(FRAMEWORK_BINARY).is_file() && dir.join("Resources").join("icudtl.dat").is_file()
+    [FRAMEWORK_BINARY, "Resources/icudtl.dat", SANDBOX_DYLIB].iter().all(|file| dir.join(file).is_file())
 }
 
 pub(super) fn staged_macos_dir(stage_dir: &Path) -> PathBuf {

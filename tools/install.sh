@@ -548,7 +548,8 @@ check_tools() {
 cef_framework() {
     local candidate
     for candidate in "$1" "$1/$framework" "$1/Release/$framework"; do
-        if [ -f "$candidate/Chromium Embedded Framework" ] && [ -f "$candidate/Resources/icudtl.dat" ]; then
+        if [ -f "$candidate/Chromium Embedded Framework" ] && [ -f "$candidate/Resources/icudtl.dat" ] &&
+            [ -f "$candidate/Libraries/libcef_sandbox.dylib" ]; then
             printf '%s\n' "$candidate"
             return 0
         fi
