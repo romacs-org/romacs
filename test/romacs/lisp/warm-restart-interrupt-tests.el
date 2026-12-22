@@ -88,5 +88,31 @@
             (should (eq there (file-exists-p mark)))))
       (delete-directory dir t))))
 
+(ert-deftest warm-restart-interrupt-a-retry-at-once-starts-one-successor ()
+  ;; The successor taken back still waits for this session's end, and looks
+  ;; for its own image or plan then: never the retry's, made in the same second.
+  (dolist (server '("wri" nil))
+    (warm-restart-interrupt-tests--with server
+      (let ((waiting nil))
+        (cl-letf (((symbol-function (if server 'romacs-restart--supervise 'romacs-restart--start))
+                   (lambda (first second &rest _)
+                     (push (if server first second) waiting)
+                     (unless (cdr waiting) (warm-restart-interrupt-tests--quit)))))
+          (when (> (mod (float-time) 1) 0.5) (sleep-for 0.51))
+          (should-error (catch 'ended (romacs-restart t)) :type 'user-error)
+          (catch 'ended (romacs-restart t)))
+        (should ended)
+        (should (equal (mapcar #'file-exists-p waiting) '(t nil)))))))
+
+(ert-deftest warm-restart-interrupt-an-image-s-name-says-its-attempt ()
+  ;; By time, one written by an older build in the same second first, and
+  ;; ending in a digit, by which a restart's record is told from its plan.
+  (let* ((names (cl-loop repeat 20 collect (file-name-nondirectory (warm-restart--image-name))))
+         (older (concat (substring (car names) 0 15) (format "-%d.image" (emacs-pid)))))
+    (should (equal (cons older names) (sort (delete-dups (cons older (copy-sequence names))) #'string<)))
+    (dolist (name names)
+      (should (string-match-p "\\`[0-9]\\{8\\}T[0-9]+-[0-9]+\\.image\\'" name))
+      (should (equal (romacs-checkpoint--original-name (concat "claiming-7-99-" name)) name)))))
+
 (provide 'warm-restart-interrupt-tests)
 ;;; warm-restart-interrupt-tests.el ends here

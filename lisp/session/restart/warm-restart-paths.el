@@ -43,8 +43,11 @@ image records each buffer's own directory, so none is bound."
       dir)))
 
 (defun warm-restart--image-name ()
-  "A new image's file name."
-  (expand-file-name (format "%s-%d.image" (format-time-string "%Y%m%dT%H%M%S") (emacs-pid))
+  "A new image's file name, which names one attempt at a restart alone, to
+the microsecond: a successor taken back looks for its own image or plan
+until this session ends, and must not find the next attempt's.  Names sort
+by time and end in a digit, as `romacs-restart-record' has them."
+  (expand-file-name (format "%s-%d.image" (format-time-string "%Y%m%dT%H%M%S%6N") (emacs-pid))
                     (warm-restart--directory)))
 
 (defun warm-restart--pending-path (server &optional directory)
