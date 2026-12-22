@@ -50,6 +50,7 @@
 (declare-function warm-restart--take-id "warm-restart-image" (id))
 (declare-function warm-restart--handler "warm-restart-capture" ())
 (declare-function warm-restart-unsaved-p "warm-restart-capture" ())
+(declare-function warm-restart--tick "warm-restart-capture" ())
 (declare-function timer--function "timer" (timer))
 (defvar warm-restart-last-report)
 (defvar romacs-server-name)
@@ -436,8 +437,7 @@ no image on its way to replace it."
                    (with-current-buffer buffer
                      (let ((id (warm-restart--buffer-id)))
                        (and (member id romacs-checkpoint--last-ids)
-                            (eql (cadr (assoc id romacs-checkpoint--last-signature))
-                                 (buffer-chars-modified-tick))))))
+                            (eql (cadr (assoc id romacs-checkpoint--last-signature)) (warm-restart--tick))))))
                  buffers)))
 
 (defun romacs-checkpoint--hold (buffers)

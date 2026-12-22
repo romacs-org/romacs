@@ -46,9 +46,15 @@ rebuild, such as `hard' newlines the user typed."
 
 ;;;; Classifying buffers
 
+(defvar warm-restart--asked nil
+  "What packages said, while `warm-restart--look' looks without asking them:
+a table by buffer of (BLOCKER . UNSAVED).")
+
 (defun warm-restart--blocker ()
   "Why the current buffer cannot be handed over now, or nil."
-  (run-hook-with-args-until-success 'warm-restart-blocker-functions))
+  (if warm-restart--asked
+      (car (gethash (current-buffer) warm-restart--asked))
+    (run-hook-with-args-until-success 'warm-restart-blocker-functions)))
 
 (defun warm-restart-unsaved-p ()
   "Non-nil when the current buffer holds unsaved text someone typed: a
@@ -226,6 +232,11 @@ recorded: the new session's init and mode hooks decide it."
   (save-restriction
     (widen)
     (text-property-not-all (point-min) (point-max) 'romacs-secret nil)))
+
+(defun warm-restart--tick ()
+  "A number the current buffer has no more once its text changed, or once
+text of it was marked a secret."
+  (if (warm-restart--buffer-secret-p) (buffer-modified-tick) (buffer-chars-modified-tick)))
 
 (defun warm-restart--add-blob (buffer blobs)
   "Add BUFFER to BLOBS, the cell (COUNT . BUFFERS), and return its index."
@@ -425,9 +436,35 @@ and the renames of the windows that showed those buffers, as (RECORDS
                   records)
           renames)))
 
-(defun warm-restart--write-records (file entries capture assemble)
+(defun warm-restart--ask ()
+  "What the packages of every buffer say of it (`warm-restart--asked'): why
+it is blocked, then what each view has unsaved, which is only read."
+  (let ((asked (make-hash-table :test #'eq)))
+    (dolist (buffer (buffer-list))
+      (when (buffer-live-p buffer)
+        (puthash buffer (list (with-current-buffer buffer (warm-restart--blocker))) asked)))
+    (dolist (buffer (buffer-list) asked)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when (warm-restart--handler)
+            (setcdr (or (gethash buffer asked) (puthash buffer (list nil) asked))
+                    (ignore-errors (warm-restart--unsaved-data)))))))))
+
+(defun warm-restart--look (planner)
+  "The plan PLANNER makes now, and what an image of it has to be true to, as
+\(PLAN . SEEN): each buffer's entry, what its view has unsaved, and its
+text's tick.  Packages are asked first, and none has a say after."
+  (let* ((warm-restart--asked (warm-restart--ask)) (plan (funcall planner)))
+    (cons plan (cl-loop for entry in (plist-get plan :buffers) for buffer = (plist-get entry :buffer)
+                        collect (list entry (cdr (gethash buffer warm-restart--asked))
+                                      (and (memq (plist-get entry :strategy) '(file text)) (buffer-live-p buffer)
+                                           (with-current-buffer buffer (warm-restart--tick))))))))
+
+(defun warm-restart--write-records (file entries capture assemble &optional true-p)
   "Have ENTRIES written to FILE: (FORM . TICKET), the image form and what
-`romacs--session-image-settle' tells its end by.
+`romacs--session-image-settle' tells its end by.  TRUE-P, called once no
+package has a say any more, tells whether FORM is true still: nothing is
+written when it is not, and the value is nil.
 CAPTURE takes a plan entry and the blob list.  ASSEMBLE takes the
 resulting records and window renames.  Both session images and idle
 checkpoints discard temporary copies even when a write fails."
@@ -437,7 +474,8 @@ checkpoints discard temporary copies even when a write fails."
         (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
                (named (warm-restart--name-companions records))
                (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
-          (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs)))))
+          (when (or (null true-p) (funcall true-p))
+            (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs))))))
       (mapc #'kill-buffer (car warm-restart--staging)))))
 
 (provide 'warm-restart-capture)

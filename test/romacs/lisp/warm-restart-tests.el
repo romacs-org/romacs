@@ -472,12 +472,12 @@ file outside it, a symbolic link to TARGET."
 ;; What the handover hooks do while they wait (timers and process output
 ;; run) is in the plan the image is written from.
 (defun warm-restart-test--restart-with-hook (hook &optional answer)
-  "`romacs-restart' with HOOK on the handover hooks: the plan it writes, or
-nil when it refused first.  ANSWER, when given, answers its questions
-(called with each prompt) and the restart is not forced."
+  "`romacs-restart' with HOOK on the handover hooks: the plan its image is
+made from, or nil when it refused first.  ANSWER, when given, answers its
+questions (called with each prompt) and the restart is not forced."
   (let ((warm-restart-before-handover-functions (list hook)) (written nil))
     (cl-letf (((symbol-function 'warm-restart-write)
-               (lambda (plan &rest _) (setq written plan) (throw 'warm-restart-test-written nil)))
+               (lambda (&rest _) (setq written (warm-restart-plan)) (throw 'warm-restart-test-written nil)))
               ((symbol-function 'yes-or-no-p) (or answer (symbol-function 'yes-or-no-p))))
       (catch 'warm-restart-test-written (romacs-restart (not answer))))
     written))

@@ -61,11 +61,11 @@ carried anyway.")
 
 (defvar-local warm-restart-unsaved-data-function nil
   "A function returning the text typed in this buffer and saved nowhere else.
-It returns nil or a blank string when there is none, and stars its secrets
-before it strips their properties (`warm-restart-redacted').  For a buffer
-its package carries as data (`desktop-save-buffer'), which no
-`buffer-modified-p' speaks for: a crash of the session restoring it gives
-this text back.")
+It returns nil or a blank string when there is none, never waits (a
+restart's last look calls it), and stars its secrets before it strips
+their properties (`warm-restart-redacted').  For a buffer its package
+carries as data (`desktop-save-buffer'), which no `buffer-modified-p'
+speaks for: a crash of the session restoring it gives this text back.")
 
 (defvar-local warm-restart-buffer-id nil
   "This buffer's identity in session images, made at its first image:

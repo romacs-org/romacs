@@ -37,11 +37,12 @@
 (require 'warm-restart-paths)
 
 (declare-function warm-restart-unsaved-p "warm-restart-capture" ())
+(declare-function warm-restart--tick "warm-restart-capture" ())
 (declare-function warm-restart--blocker "warm-restart-capture" ())
 (declare-function warm-restart--classify "warm-restart-capture" ())
 (declare-function warm-restart--buffer-id "warm-restart-image" ())
 (declare-function warm-restart--record-or-companion "warm-restart-capture" (entry blobs))
-(declare-function warm-restart--write-records "warm-restart-capture" (file entries capture assemble))
+(declare-function warm-restart--write-records "warm-restart-capture" (file entries capture assemble &optional true-p))
 (declare-function romacs--session-image-settle "session_image.rs" (ticket &optional seconds))
 (declare-function romacs--session-image-remove "session_image.rs" (file))
 (defvar warm-restart-exclude-reason)
@@ -304,7 +305,7 @@ warm-restart.el loads only when a buffer may hold unsaved text."
   (romacs-checkpoint--signature
    (mapcar (lambda (entry)
              (with-current-buffer (plist-get entry :buffer)
-               (list (warm-restart--buffer-id) (buffer-chars-modified-tick)
+               (list (warm-restart--buffer-id) (warm-restart--tick)
                      buffer-file-name (buffer-name))))
            entries)))
 

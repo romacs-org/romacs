@@ -4,7 +4,8 @@
 
 ;;; Commentary:
 ;; A session lets go of an image only when each unsaved text in it is
-;; proved to be in a buffer of its own that its own image holds.
+;; proved to be in a buffer of its own that its own image holds, and an
+;; image holds what is true when it is written, whatever ran meanwhile.
 
 ;;; Code:
 
@@ -148,6 +149,136 @@
       (should (= 1 (rcp--copies "DRAFT")))
       (should-not (plist-get (romacs-checkpoint-status) :kept))
       (should (string-search "DRAFT" (rct--bytes romacs-checkpoint--file))))))
+
+;;;; What is written is true
+
+(defconst rcp-late
+  '((edit "LATEWORD" t) (draft "LATEWORD" t) (new "LATEWORD" t)
+    (secret-draft "DRAFTTEXT") (secret-text "TYPEDTEXT") (secret-insert "LATEWORD") (left-out "TYPEDTEXT") (form "TYPEDTEXT" t)
+    (decrypted "TYPEDTEXT"))
+  "What a package does while an image is made: (CASE TEXT IN), TEXT in a
+restart's image when IN and else not.")
+
+(defun rcp--late (case saved typed view)
+  "Do CASE of `rcp-late' to the buffers SAVED, TYPED and VIEW."
+  (pcase case
+    ('edit (with-current-buffer saved (insert "LATEWORD")))
+    ('draft (with-current-buffer view (setq rct-typed "LATEWORD")))
+    ('new (rct--text "rcp-new" "LATEWORD"))
+    ('secret-draft (with-current-buffer view (setq rct-typed (propertize "DRAFTTEXT" 'romacs-secret t))))
+    ('secret-text (with-current-buffer typed
+                    (with-silent-modifications (put-text-property (point-min) (point-max) 'romacs-secret t))))
+    ('secret-insert (with-current-buffer typed (insert (propertize "LATEWORD" 'romacs-secret t))))
+    ('left-out (with-current-buffer typed (setq warm-restart-left-out "left out since")))
+    ('form (with-current-buffer typed (add-hook 'before-change-functions 'widget-before-change nil t)))
+    ('decrypted (with-current-buffer typed (setq-local epa-file--decrypted t)))))
+
+(defvar epa-file--decrypted)
+
+(defun rcp--session ()
+  "A saved file's buffer, a typed one, and a view with a draft."
+  (list (find-file-noselect (rct--file "saved.txt" "disk\n")) (rct--text "rcp-typed" "TYPEDTEXT")
+        (rct--view "rcp-view" "DRAFTTEXT")))
+
+(ert-deftest romacs-checkpoint-proof-an-image-is-true-whatever-ran-meanwhile ()
+  (let (wrong)
+    (pcase-dolist (`(,case ,text ,in) rcp-late)
+      (dolist (from '(part view))
+        (rcp--with #'rcp--restore-view
+          (pcase-let* ((`(,saved ,typed ,view) (rcp--session)) (ran nil)
+                       (caller (rct--view "rcp-caller" nil))
+                       (late (lambda (&rest _)
+                               (unless ran (setq ran t) (rcp--late case saved typed view))
+                               nil)))
+            (cl-letf (((symbol-function 'widget-before-change) #'ignore))
+              (bury-buffer caller)
+              (if (eq from 'view) (with-current-buffer caller (setq-local desktop-save-buffer late))
+                (add-hook 'warm-restart-image-part-functions late))
+              (let ((file (unwind-protect (warm-restart-write) (remove-hook 'warm-restart-image-part-functions late))))
+                (unless (and ran (eq (and in t) (and (string-search text (rct--bytes file)) t)))
+                  (push (list case from) wrong))))))))
+    (should-not wrong)))
+
+;; The session is looked at again before the write, and that asks packages
+;; too: one that waits only then still lets another turn in.
+(ert-deftest romacs-checkpoint-proof-what-comes-in-during-the-second-look-counts ()
+  (let (wrong)
+    (pcase-dolist (`(,case ,text ,in) rcp-late)
+      (rcp--with #'rcp--restore-view
+        (pcase-let* ((`(,saved ,typed ,view) (rcp--session)) (asked 0)
+                     (late (lambda ()
+                             (when (= (cl-incf asked) 2)
+                               (run-at-time 0 nil #'rcp--late case saved typed view)
+                               (sleep-for 0.02))
+                             nil)))
+          (cl-letf (((symbol-function 'widget-before-change) #'ignore))
+            ;; Asked after every buffer there is.
+            (with-current-buffer (rct--view "rcp-asked" nil)
+              (add-hook 'warm-restart-blocker-functions late nil t)
+              (bury-buffer))
+            (let ((bytes (rct--bytes (warm-restart-write))))
+              (unless (and (> asked 1) (eq (and in t) (and (string-search text bytes) t)))
+                (push case wrong)))))))
+    (should-not wrong)))
+
+(ert-deftest romacs-checkpoint-proof-text-kept-out-since-goes-at-the-next-round ()
+  ;; Not at the next change: the last image holds it.
+  (dolist (case '(secret-text left-out form decrypted))
+    (rcp--with #'rcp--restore-view
+      (pcase-let ((`(,saved ,typed ,view) (rcp--session)) (text (nth 1 (assq case rcp-late))))
+        (cl-letf (((symbol-function 'widget-before-change) #'ignore))
+          (romacs-checkpoint-now)
+          (should (= 1 (rcp--left text)))
+          (rcp--late case saved typed view)
+          (romacs-checkpoint-now t)
+          (while (not (romacs-checkpoint--collect)) (sleep-for 0.005))
+          (should (= 0 (rcp--left text))))))))
+
+(ert-deftest romacs-checkpoint-proof-a-buffer-that-never-stands-still ()
+  (rcp--with #'rcp--restore-view
+    (pcase-let ((`(,_ ,_ ,view) (rcp--session)) (said nil))
+      (with-current-buffer view
+        (setq-local warm-restart-unsaved-data-function (lambda () (setq rct-typed (concat rct-typed "x")))))
+      ;; An idle round waits for the next one and says nothing.
+      (cl-letf (((symbol-function 'message) (lambda (format &rest _) (push format said))))
+        (romacs-checkpoint--step t))
+      (should-not said)
+      (should-not (rct--directory-files))
+      ;; A restart says which it was.
+      (should (string-search "rcp-view" (error-message-string (should-error (warm-restart-write))))))))
+
+(ert-deftest romacs-checkpoint-proof-an-edit-let-in-while-a-restart-writes-is-carried ()
+  ;; A package waits as the image is made, and another turn (an agent's
+  ;; tool call) edits a buffer meanwhile.
+  (rcp--with #'rcp--restore-view
+    (pcase-let* ((`(,saved . ,_) (rcp--session)) (bytes nil) (waited nil)
+                 (wait (lambda ()
+                         (unless waited
+                           (setq waited t)
+                           (run-at-time 0 nil (lambda () (with-current-buffer saved (goto-char (point-max)) (insert "LATEWORD"))))
+                           (sleep-for 0.02))
+                         nil)))
+      (add-hook 'warm-restart-image-part-functions wait)
+      (unwind-protect
+          (cl-letf (((symbol-function 'warm-restart--check-first) #'ignore)
+                    ((symbol-function 'romacs-restart--spawn) (lambda (file) (setq bytes (rct--bytes file)) (error "Stop here"))))
+            (should-error (warm-restart--handover t)))
+        (remove-hook 'warm-restart-image-part-functions wait))
+      (with-current-buffer saved
+        (should (string-search "LATEWORD" (buffer-string)))
+        (should (string-search (buffer-string) bytes))))))
+
+(ert-deftest romacs-checkpoint-proof-a-buffer-blocked-since-refuses-the-restart ()
+  (rcp--with #'rcp--restore-view
+    (pcase-let* ((`(,_ ,typed ,_) (rcp--session))
+                 (block (lambda () (with-current-buffer typed (setq-local warm-restart-blocker-functions (list (lambda () "a secret is open")))) nil)))
+      (add-hook 'warm-restart-image-part-functions block)
+      (unwind-protect
+          (cl-letf (((symbol-function 'warm-restart--check-first) #'ignore)
+                    ((symbol-function 'romacs-restart--spawn) (lambda (_) (ert-fail "It went on"))))
+            (should-error (warm-restart--handover t) :type 'warm-restart-blocked))
+        (remove-hook 'warm-restart-image-part-functions block))
+      (should (= 0 (rcp--left "TYPEDTEXT"))))))
 
 (provide 'romacs-checkpoint-proof-tests)
 ;;; romacs-checkpoint-proof-tests.el ends here

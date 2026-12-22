@@ -157,25 +157,41 @@ file on disk its buffer read, as a checkpoint's does."
         (with-current-buffer (plist-get entry :buffer) (romacs-checkpoint--disk-meta record))
       record)))
 
+(defun warm-restart--refuse-blocked (plan)
+  "Signal `warm-restart-blocked' when a buffer of PLAN is."
+  (when-let* ((blocked (warm-restart--entries plan 'blocked)))
+    (signal 'warm-restart-blocked
+            (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked))))
+
+(defun warm-restart--write-true (file planner)
+  "Write FILE of the plan PLANNER makes; its ticket.
+Packages are asked for their data meanwhile, and one that waits lets other
+turns run.  So the image is made first and the session looked at again
+\(`warm-restart--look'); when that differs it is all made anew, at most
+four times.  Signal an error then, naming the buffers that kept changing."
+  (pcase-let ((`(,plan . ,seen) (warm-restart--look planner)) (moved nil))
+    (or (cl-loop repeat 4 do (warm-restart--refuse-blocked plan)
+                 thereis (cdr (warm-restart--write-records
+                               file (cl-remove 'dropped (plist-get plan :buffers) :key (lambda (e) (plist-get e :strategy)))
+                               #'warm-restart--session-record
+                               (lambda (records renames) (warm-restart--session-form plan records renames))
+                               (lambda ()
+                                 (pcase-let ((`(,again . ,now) (warm-restart--look planner)))
+                                   (setq moved (cl-set-exclusive-or seen now :test #'equal) plan again seen now)
+                                   (null moved))))))
+        (error "What an image would hold keeps changing: %s"
+               (string-join (delete-dups (mapcar (lambda (e) (plist-get (car e) :name)) moved)) ", ")))))
+
 ;;;###autoload
 (defun warm-restart-write (&optional plan file)
-  "Write a session image of PLAN (default: `warm-restart-plan') to FILE.
-Return FILE once it is on the disk.  Signal `warm-restart-blocked' during
-restore or when a buffer is blocked."
+  "Write a session image to FILE: of every buffer, or of PLAN's (a
+`warm-restart-plan').  Return FILE once it is on the disk.  Signal
+`warm-restart-blocked' during restore or when a buffer is blocked."
   (when (eq warm-restart--operation 'restore)
     (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
-  (let* ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan))))
-         (blocked (warm-restart--entries plan 'blocked))
-         (file (or file (warm-restart--image-name))))
-    (when blocked
-      (signal 'warm-restart-blocked
-              (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked)))
+  (let ((file (or file (warm-restart--image-name))))
     (unless (romacs-checkpoint--landed
-             (cdr (warm-restart--write-records
-                   file (cl-remove-if (lambda (e) (memq (plist-get e :strategy) '(blocked dropped))) (plist-get plan :buffers))
-                   #'warm-restart--session-record
-                   (lambda (records renames) (warm-restart--session-form plan records renames))))
-             t)
+             (warm-restart--write-true file (lambda () (warm-restart--fresh-plan (or plan (warm-restart-plan))))) t)
       ;; Late, it would be a restart's nobody made.
       (romacs--session-image-remove file)
       (error "The disk does not take the session image: %s" file))
@@ -367,7 +383,7 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
 
 (defun warm-restart--handover (force)
   "Hand this session to the supervisor, skipping process questions if FORCE."
-  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))) plan)
+  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))))
     (warm-restart--check-first force asked)
     ;; What the successor reads is on disk before it starts, and before
     ;; its supervisor's deadline runs.
@@ -377,10 +393,10 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
     ;; needs no question, so what they made is carried, refused or asked
     ;; about.
     (while (let ((before asked))
-             (setq plan (warm-restart-plan) asked (warm-restart--confirm plan force asked))
+             (setq asked (warm-restart--confirm (warm-restart-plan) force asked))
              (not (eq asked before))))
     (let* ((server (bound-and-true-p romacs-server-name))
-           (written (warm-restart-write plan))
+           (written (warm-restart-write))
            (image (if server written (warm-restart--claim-own written))))
       ;; Before anything closes the endpoint: whoever starts this server
       ;; next restores the image, the successor or a server a launcher
