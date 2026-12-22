@@ -182,7 +182,8 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
     (propertize name 'face (romacs-agent-board--project-face row) 'help-echo (plist-get row :cwd))))
 
 (defun romacs-agent-board--subtitle (row parts)
-  "ROW's second line: its project unless shown alone, then PARTS, nil ones left out."
+  "ROW's second line: its project, then PARTS, nil ones left out.
+A project shown alone is left out too."
   (string-join (delq nil (cons (unless (plist-get row :alone) (romacs-agent-board-project row)) parts))
                (propertize " · " 'face 'romacs-agent-board-meta)))
 
