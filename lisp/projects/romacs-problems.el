@@ -330,9 +330,9 @@ They replace all it found before.  KEEP says what stays: all if t, and if
 a function those it is non-nil for, given a problem and its mark or nil.
 A problem said before stays the same one unless something in it is new.
 Return the buffers whose marks changed."
-  (let* ((store (romacs-problems--here))
-         ;; First: to find a remote file's buffer may let another report in.
+  (let* (;; First: to find a remote file's buffer may let another report in.
          (groups (romacs-problems--by-buffer problems source))
+         (store (romacs-problems--here))
          (found (romacs-problems--store-found store))
          (before (gethash source found))
          (stays-p (lambda (item)
