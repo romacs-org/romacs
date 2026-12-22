@@ -159,6 +159,9 @@ wrap_load_handler! {
                 state.can_go_back = can_go_back != 0;
                 state.can_go_forward = can_go_forward != 0;
             });
+            if is_loading == 0 {
+                state::with(|helper| helper.loading_stopped(self.page));
+            }
         }
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
