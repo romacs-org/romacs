@@ -143,6 +143,12 @@ impl Vm {
             && self.live_window_with_id(began).is_some()
     }
 
+    /// The id of the top-level frame AT is on, while its frame lives.
+    pub(crate) fn root_of_selection(&self, at: Selection) -> Option<u64> {
+        let frame = self.frame_of_id(at.frame).ok()?;
+        self.frame(self.top_frame(frame)).ok().map(|root| root.id)
+    }
+
     /// The running turn, which began at HOME, parks (PARKS) or ends: select
     /// the window the user is to be in (`Swapped::user_goes`), or its
     /// frame's selected window if that went.
