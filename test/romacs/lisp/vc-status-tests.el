@@ -1114,6 +1114,24 @@ that holds the git whose command line has the word `hold' names, until
     (should-not (vc-status-worktrees-busy-p))
     (should-not (plist-get (vc-status-worktrees-summary) :error))))
 
+(ert-deftest vc-status-trunk-set-in-the-buffer-wins ()
+  "A trunk local to the status buffer wins over a directory's and the option."
+  (vc-status-tests--with-repo
+    (let ((vc-review-trunk "option"))
+      (dolist (branch '("dev" "dir" "option")) (vc-status-tests--git root "branch" branch))
+      ;; Its mode's directory-local variables.
+      (vc-status-tests--write root ".dir-locals.el" "((vc-status-mode . ((vc-review-trunk . \"dev\"))))\n")
+      (vc-status-tests--open root)
+      (should (equal vc-status-worktrees--trunk "dev"))
+      (vc-status-tests--write root ".dir-locals.el" "((nil . ((vc-review-trunk . \"dir\"))))\n")
+      (cl-flet ((trunk () (vc-status-refresh) (vc-status-tests--settle) vc-status-worktrees--trunk))
+        (setq-local vc-review-trunk "main")
+        (should (equal (trunk) "main"))
+        (kill-local-variable 'vc-review-trunk)
+        (should (equal (trunk) "dir"))
+        (delete-file (expand-file-name ".dir-locals.el" root))
+        (should (equal (trunk) "option"))))))
+
 (ert-deftest vc-status-commit-refreshes-worktrees ()
   "A commit on the trunk moves the worktrees' behind counts."
   (vc-status-tests--with-worktrees

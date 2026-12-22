@@ -267,7 +267,9 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
       (let* ((main (or (ignore-error vc-not-supported
                          (vc-call-backend backend 'review-main-root root))
                        root))
-             (trunk (vc-review-named-trunk root main)))
+             ;; One set in this buffer wins over the directories' and the option.
+             (trunk (or (and (local-variable-p 'vc-review-trunk) vc-review-trunk)
+                        (vc-review-named-trunk root main))))
         (setq vc-status-worktrees--main-root (file-name-as-directory (expand-file-name main))
               vc-status-worktrees--loading t)
         (if trunk
