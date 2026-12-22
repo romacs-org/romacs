@@ -65,6 +65,8 @@ mod save;
 mod sys;
 pub use sys::images_possible;
 mod write;
+#[cfg(test)]
+pub(crate) use save::pass_when_free;
 pub(crate) use save::{Routing, close_save, open_save, saves_possible};
 pub use save::{write_live, write_save};
 use blocks::{allocate_with, class_size};

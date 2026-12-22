@@ -140,6 +140,9 @@ pub(crate) const fn saves_possible() -> bool {
     super::sys::LIVE_SAVES
 }
 
+/// Why `open_save` refuses a pass that may be tried again later.
+const HELD: &str = "another pass holds the save arena, or its pages are still being dropped";
+
 /// Open the save arena for a pass: mapped once, at the first, a memory file
 /// shared at a random address in BUILD, as large as an arena reserves, and
 /// kept mapped for the session; empty at every pass. Why not, when another
@@ -150,7 +153,7 @@ pub(crate) fn open_save() -> Result<(), String> {
     let emptied = {
         let mut hold = hold();
         let Hold::Free { emptied } = *hold else {
-            return Err("another pass holds the save arena, or its pages are still being dropped".into());
+            return Err(HELD.into());
         };
         *hold = Hold::Held;
         emptied
@@ -369,9 +372,22 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
     Ok(std::fs::File::from(out))
 }
 
+/// PASS's end, tried again while another test's pass holds the save arena,
+/// which a process has one of, as a saver tries again later.
+#[cfg(test)]
+pub(crate) fn pass_when_free<T>(mut pass: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    loop {
+        match pass() {
+            Err(why) if why == HELD && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(1)),
+            ended => return ended,
+        }
+    }
+}
+
 #[test]
 fn a_live_image_is_published_in_a_fresh_memory_file_of_its_length() {
-    open_save().unwrap();
+    pass_when_free(open_save).unwrap();
     let mut fields: ImageFields = bytemuck::Zeroable::zeroed();
     fields.key = [5; 32];
     // UNSAFE(write_live's root is a promise to a reader)
