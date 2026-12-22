@@ -295,7 +295,7 @@ It keeps the program's resume command (OSC 7577) to offer, never to run."
 A terminal's own directory may be a remote host's: the program is not."
   (let ((program (with-current-buffer (window-buffer (selected-window))
                    (car (car (romacs-restart--command))))))
-    (warm-restart--locally (romacs-term--program-versions program))))
+    (warm-restart-locally (romacs-term--program-versions program))))
 
 (defun romacs-term--program-versions (program)
   "The helper version range PROGRAM reads, kept until it is another file."

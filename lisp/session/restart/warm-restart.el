@@ -247,7 +247,7 @@ stays, and the report's :file names it, when any may not have arrived."
 
 (defun warm-restart--restore-now (file)
   "Apply FILE synchronously and return its restore report."
-  (warm-restart--locally
+  (warm-restart-locally
     (let* ((start (float-time)) (image (romacs-checkpoint--image file))
            (state (condition-case err
                       (pcase-let ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image))))
@@ -295,7 +295,7 @@ stays, and the report's :file names it, when any may not have arrived."
 (defun romacs-restart-record (&optional id)
   "The record of restart ID, the newest when nil, as a hash table; nil when
 there is none."
-  (warm-restart--locally
+  (warm-restart-locally
     (let* ((dir (romacs-restart--directory))
            (file (if id (expand-file-name (concat id ".json") dir)
                    (and (file-directory-p dir)
@@ -308,7 +308,7 @@ there is none."
 to the agent session that asked for it.  One that went well is only in
 *Messages*, as the restore has said it already.  The supervisor calls
 this in the session that serves once it has judged it."
-  (let* ((record (warm-restart--locally (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))
+  (let* ((record (warm-restart-locally (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))
          (text (romacs-restart--summary record))
          (requester (gethash "requester" (gethash "plan" record))))
     (let ((inhibit-message (or inhibit-message (equal (gethash "verdict" record) "verified"))))
@@ -317,7 +317,7 @@ this in the session that serves once it has judged it."
       (when-let* ((session (romacs-agent-load-session requester)))
         (romacs-agent-tools--deliver session (format "%s\nRecord: %s" text file)
                                      (lambda ()
-                                       (warm-restart--locally
+                                       (warm-restart-locally
                                          (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session))))
                                        (romacs-agent-mark (romacs-agent-id session) 'wake nil)))))
     text))
@@ -350,7 +350,7 @@ and descriptors held by the keeper.  Unless FORCE, ask about processes
 that would query on exit.  A blocked buffer or an ongoing restore always
 prevents restart.  See `romacs-restart-command' for running a newer build."
   (interactive)
-  (warm-restart--locally
+  (warm-restart-locally
     (warm-restart--begin 'restart)
     (unwind-protect
         (let ((romacs-restart--checked
@@ -527,7 +527,7 @@ A pending one's :check is the state of its build's check
 
 (defun warm-restart--request-check (request)
   "Restart for REQUEST when it is time, or say what it waits for."
-  (warm-restart--locally
+  (warm-restart-locally
     (when (eq request warm-restart--request)
       (condition-case err
           (let ((check (warm-restart--request-target-check request)))
@@ -653,7 +653,7 @@ called with the error when the restart fails (the session goes on), and
 without it the echo area says so.  FRESH, `buffers' or `unsaved',
 makes it a reset (`warm-restart-fresh').  A new request replaces a
 pending one.  Return `warm-restart-last-result'."
-  (warm-restart--locally
+  (warm-restart-locally
     (when target (warm-restart--target target))
     (warm-restart-cancel)
     ;; Every key the checks set is present: `setf' of a missing one would

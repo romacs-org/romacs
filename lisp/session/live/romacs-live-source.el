@@ -44,7 +44,7 @@ Local to this session.  No entry here is staged or replayed.")
   "This session's build as a plist with `:commit', `:tree', `:root', `:epoch'
 and `:executable' (`romacs-live--executable').  The commit is nil when the
 runtime root has no build.json."
-  (warm-restart--locally
+  (warm-restart-locally
     (let* ((root (romacs-live--runtime-root))
            (record (romacs-build-record root)))
       (list :commit (plist-get record :commit) :tree (plist-get record :tree) :root root
@@ -54,7 +54,7 @@ runtime root has no build.json."
 (defun romacs-live--executable ()
   "The file this session's program is, as its number and time, or nil when
 it cannot be told, as on Linux once it was replaced."
-  (warm-restart--locally
+  (warm-restart-locally
     (when-let* ((file (file-attributes (file-truename (romacs-build-running-program)))))
       (list (file-attribute-file-identifier file) (file-attribute-modification-time file)))))
 

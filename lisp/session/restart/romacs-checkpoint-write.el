@@ -308,7 +308,7 @@ file's would): asked without calling one."
 
 (defun romacs-checkpoint--visited-attributes (file)
   "Return local FILE's attributes, following links as the visit did."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((attributes (file-attributes file)))
       (if (stringp (file-attribute-type attributes))
           (let ((file-name-handler-alist nil))
@@ -360,7 +360,7 @@ buffers it holds."
 
 (defun romacs-checkpoint--clear ()
   "Delete this session's checkpoint, if it has one."
-  (warm-restart--locally
+  (warm-restart-locally
     (romacs-checkpoint--own)
     (when romacs-checkpoint--file
       (ignore-error file-missing (delete-file romacs-checkpoint--file))
@@ -376,7 +376,7 @@ otherwise.  Return (:status written, cleared or skipped :file FILE
 :buffers COUNT :ids IDS), IDS those of the buffers the checkpoint on
 disk holds."
   (interactive)
-  (warm-restart--locally
+  (warm-restart-locally
     (romacs-checkpoint--own)
     (let* ((scan (romacs-checkpoint--scan))
            (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))

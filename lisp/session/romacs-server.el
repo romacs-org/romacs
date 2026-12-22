@@ -485,7 +485,7 @@ launcher started this server while it was under way."
   (if (not (warm-restart--pending-image name))
       ;; The record of an image already claimed: left, it would tell
       ;; agents' relays that a restart is still coming.
-      (warm-restart--locally (ignore-errors (delete-file (warm-restart--pending-path name))))
+      (warm-restart-locally (ignore-errors (delete-file (warm-restart--pending-path name))))
     ;; Not a crash's session: no crash checkpoint is recovered over it.
     (setq romacs-checkpoint--inhibit-recovery t)
     (run-at-time 0 nil (lambda () (require 'warm-restart) (warm-restart-adopt-pending name)))))

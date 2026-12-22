@@ -98,7 +98,7 @@ What FORM does not carry stays as it is here."
 
 (defun warm-restart--restore-registers (form buffers)
   "Restore FORM's registers, positions in BUFFERS."
-  (warm-restart--locally
+  (warm-restart-locally
     (pcase-dolist (`(,char . ,value) (plist-get form :registers))
       (set-register char (pcase value
                            (`(warm-restart-position ,id ,pos) (warm-restart--marker (gethash id buffers) pos))
@@ -250,7 +250,7 @@ until the layout, which the launch screen waits for, then every buffer's."
   (let ((start (float-time)) (image (romacs-checkpoint--image file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (warm-restart--locally (warm-restart--read (warm-restart--claim image))))
+        (pcase-let* ((`(,form . ,blobs) (warm-restart-locally (warm-restart--read (warm-restart--claim image))))
                      (records (warm-restart--prepare form))
                      (`(,shown . ,unseen) (warm-restart--split form records)))
           (romacs-startup-progress 'restore "Restoring windows"
@@ -303,7 +303,7 @@ it to be shown; with none left, finish the restore."
 say how far the restore begun at START is, after DONE of OF, and call
 NEXT with the count done and the problems.  The launch screen may still
 stand when one no window shows is back: its words stay."
-  (warm-restart--locally
+  (warm-restart-locally
     (let* ((begun (float-time))
            (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
       (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
@@ -434,7 +434,7 @@ nothing: the restart's own messages come first.  The host calls this
 
 (defun warm-restart--report (image start state)
   "Finish STATE's restore of IMAGE begun at START; return the report."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((report (append (list :file (or (romacs-checkpoint--image-file image) (romacs-checkpoint--image-source image)))
                           (if (plist-get state :error) state
                             (condition-case err (warm-restart--finish state)

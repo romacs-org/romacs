@@ -91,7 +91,7 @@ BUILDABLE is non-nil when a world is what may be missing."
 (defun warm-restart-check--ended (check process)
   "Take CHECK to its next state once PROCESS, its command, ended.
 In whatever buffer is current then."
-  (warm-restart--locally (warm-restart-check--step check process)))
+  (warm-restart-locally (warm-restart-check--step check process)))
 
 (defun warm-restart-check--step (check process)
   "`warm-restart-check--ended' of CHECK and PROCESS, from a local directory."

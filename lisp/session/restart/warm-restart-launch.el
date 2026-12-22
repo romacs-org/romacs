@@ -40,7 +40,7 @@ from its environment."
   (let ((given (or romacs-restart-command
                    (and-let* ((env (getenv "ROMACS_RESTART_COMMAND"))) (split-string-and-unquote env)))))
     (if given
-        (cons (cons (warm-restart--locally (expand-file-name (car given))) (cdr given)) t)
+        (cons (cons (warm-restart-locally (expand-file-name (car given))) (cdr given)) t)
       (cons (cons (expand-file-name invocation-name invocation-directory)
                   romacs--restart-flags)
             nil))))
@@ -152,7 +152,7 @@ deadline rolls the restart back."
 
 (defun romacs-restart--directory ()
   "Where restarts' plans, records and kept images go."
-  (warm-restart--locally
+  (warm-restart-locally
     (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))
 
 (defun romacs-restart--plan-files (image)
@@ -263,7 +263,7 @@ to now, so the session stays on that build when the link moves, and its
 runtime root is spelled as a launcher that resolves the link spells it,
 whose worlds it then boots from.  This session's own executable keeps
 this session's runtime (ROMACS_RUNTIME_ROOT, ROMACS_LISP_DIR)."
-  (warm-restart--locally (warm-restart--local-target target)))
+  (warm-restart-locally (warm-restart--local-target target)))
 
 (defun warm-restart--local-target (target)
   "`warm-restart--target' of TARGET, from a local directory."

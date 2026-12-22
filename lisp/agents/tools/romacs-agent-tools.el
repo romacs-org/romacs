@@ -305,13 +305,13 @@ wake file says `verdict' is told by the restart's supervisor instead
   (let ((text nil))
     (dolist (session (romacs-agent-sessions))
       (let ((file (romacs-agent-tools--restart-wake-file session)))
-        (when (warm-restart--locally
+        (when (warm-restart-locally
                 (and (file-exists-p file)
                      (not (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "verdict"))))
-          (romacs-agent-tools--deliver session (or text (setq text (warm-restart--locally (romacs-agent-tools--build-text))))
-                                       (lambda () (warm-restart--locally (ignore-errors (delete-file file)))
+          (romacs-agent-tools--deliver session (or text (setq text (warm-restart-locally (romacs-agent-tools--build-text))))
+                                       (lambda () (warm-restart-locally (ignore-errors (delete-file file)))
                                          (romacs-agent-mark (romacs-agent-id session) 'wake nil))
-                                       (lambda () (warm-restart--locally (file-exists-p file)))))))))
+                                       (lambda () (warm-restart-locally (file-exists-p file)))))))))
 
 (add-hook 'romacs-agent-restored-hook #'romacs-agent-tools--restart-wakes)
 ;; A session that asked to be told of a restart is loaded as a restore

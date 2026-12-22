@@ -121,7 +121,7 @@ relative to its `load-path' directory); return its file."
 
 (defun romacs-live--touch-ledger ()
   "Mark the store directories the ledger names used now."
-  (warm-restart--locally
+  (warm-restart-locally
     (dolist (entry (plist-get romacs-live-ledger :entries))
       (when-let* ((dir (plist-get entry :dir)) ((file-directory-p dir)))
         (ignore-errors (set-file-times dir))))))
@@ -165,7 +165,7 @@ read, whose blobs are then unknown."
 session image names, none the ledger names, none used in the last DAYS
 \(default `romacs-live-store-keep-days', at least one).  Nothing goes
 when a session image cannot be read.  The deleted directories."
-  (warm-restart--locally (romacs-live--prune (max 1 (or days romacs-live-store-keep-days)))))
+  (warm-restart-locally (romacs-live--prune (max 1 (or days romacs-live-store-keep-days)))))
 
 (defun romacs-live--prune (days)
   "Prune the store of what was last used over DAYS ago (`romacs-live-prune-store')."
@@ -569,7 +569,7 @@ survey, or signals' text as (:error TEXT), in whatever buffer is current
 then: from a local directory."
   (let ((source (plist-get request :source))
         (answer (lambda (thunk)
-                  (warm-restart--locally
+                  (warm-restart-locally
                     (funcall callback (condition-case err (funcall thunk)
                                         (error (list :error (error-message-string err)))))))))
     (cond
@@ -620,7 +620,7 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
                   (funcall callback report))))
     (condition-case err
         (romacs-live--survey-then
-         (warm-restart--locally (romacs-live--request source))
+         (warm-restart-locally (romacs-live--request source))
          (lambda (survey)
            (condition-case err
                (if (plist-get survey :error)
@@ -631,7 +631,7 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
                        (funcall finish (romacs-live--plan-report plan))
                      (romacs-live--defaults-then
                       plan (lambda (plan)
-                             (warm-restart--locally
+                             (warm-restart-locally
                                (funcall finish (condition-case err
                                                    (append (romacs-live-apply plan (plist-get options :unbind-gone))
                                                            (list :dropped (plist-get plan :dropped)))
@@ -656,7 +656,7 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
   "The source TEXT names: an existing directory is a worktree, an existing
 file a file, anything else a branch or commit of REPOSITORY: this
 machine's, whatever directory is current."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((file (expand-file-name text)))
       (cond ((and (file-directory-p file) (romacs-live--tree-p file))
              (list :kind 'worktree :directory file))
@@ -672,7 +672,7 @@ machine's, whatever directory is current."
 its runtime (`warm-restart--target'): never another build, one a restart
 command names or one beside the runtime."
   (let ((watch (bound-and-true-p romacs-server-build-watch)))
-    (if (and (stringp watch) (warm-restart--locally (file-exists-p watch)))
+    (if (and (stringp watch) (warm-restart-locally (file-exists-p watch)))
         watch
       (expand-file-name invocation-name invocation-directory))))
 
@@ -758,7 +758,7 @@ The report is in the *romacs-live* buffer (`romacs-live-ledger')."
   (romacs-mcp-check-instance arguments)
   (let* ((files (gethash "files" arguments)) (text (gethash "source" arguments)) (repo (gethash "repository" arguments))
          (source (cond ((and files (> (length files) 0))
-                        (list :kind 'files :files (warm-restart--locally
+                        (list :kind 'files :files (warm-restart-locally
                                                      (mapcar (lambda (f) (expand-file-name f repo)) (append files nil)))))
                        (text (romacs-live-source text repo))
                        (t (user-error "Give source or files"))))

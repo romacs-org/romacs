@@ -14,7 +14,7 @@
 
 ;; A file name operation, on an absolute local name too, goes to the host
 ;; of a remote `default-directory'.
-(defmacro warm-restart--locally (&rest body)
+(defmacro warm-restart-locally (&rest body)
   "Run BODY where a local file name names a local file.
 From a buffer whose directory is remote that is a temporary buffer: the
 image records each buffer's own directory, so none is bound."
@@ -29,14 +29,14 @@ image records each buffer's own directory, so none is bound."
 
 (defun warm-restart--base-directory ()
   "Return the image directory without creating it or loading warm restart."
-  (warm-restart--locally
+  (warm-restart-locally
     (file-name-as-directory
      (expand-file-name (or (bound-and-true-p warm-restart-directory)
                            (expand-file-name "romacs/warm-restart/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))))))
 
 (defun warm-restart--directory ()
   "The image directory, made private when new."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((dir (warm-restart--base-directory)))
       (unless (file-directory-p dir)
         (with-file-modes #o700 (make-directory dir t)))
@@ -60,7 +60,7 @@ restart of it is under way."
 (defun warm-restart--pending-image (server)
   "The image SERVER's pending record names, or nil: once that image is
 claimed, its text is its claim's, which crash recovery finds."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((record (warm-restart--pending-path server)))
       (when (file-readable-p record)
         (let ((image (with-temp-buffer (insert-file-contents record) (buffer-string))))

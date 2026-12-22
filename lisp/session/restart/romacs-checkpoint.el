@@ -195,7 +195,7 @@ checkpoint's host."
   "The stale checkpoints, newest first: those whose process is gone,
 claims of a recovery that did not finish included.  None, with a
 warning, when their directory is no private one of this user's."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((directory (romacs-checkpoint--directory)))
       (cond
        ((not (file-directory-p directory)) nil)
@@ -497,7 +497,7 @@ holds what it recovered, and kept when any of it failed.  Return the
 results, also in `romacs-checkpoint-last-report'."
   (interactive)
   (let* ((romacs-checkpoint--recovered (make-hash-table :test #'equal))
-         (results (warm-restart--locally
+         (results (warm-restart-locally
                     (delq nil (mapcar #'romacs-checkpoint--recover-file (romacs-checkpoint-stale))))))
     (setq romacs-checkpoint-last-report results)
     (when (called-interactively-p 'any)
@@ -513,7 +513,7 @@ Return how many were deleted."
     (if (and stale (or (not (called-interactively-p 'any))
                        (yes-or-no-p (format "Delete %d stale checkpoint%s and the text in them? "
                                             (length stale) (if (cdr stale) "s" "")))))
-        (progn (warm-restart--locally (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale))
+        (progn (warm-restart-locally (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale))
                (length stale))
       0)))
 

@@ -250,7 +250,7 @@ recorded: the new session's init and mode hooks decide it."
 checked.  A remote file counts as there: asking its host could hold the
 restart, and let others edit the session while it is captured."
   (when-let* ((file buffer-file-name) ((not (file-remote-p file))))
-    (warm-restart--locally
+    (warm-restart-locally
       (condition-case nil (not (file-exists-p file)) (error t)))))
 
 (defun warm-restart--text-record (strategy blobs)
