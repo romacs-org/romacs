@@ -51,12 +51,12 @@ impl Scan<'_, '_> {
     }
 
     fn syntax_backward(&mut self, start: usize, lead: &SyntaxLead) -> Option<End> {
-        let (text, syntax) = (self.subject.text, self.subject.syntax);
+        let (text, reader) = (self.subject.text, self.subject.reader());
         let mut memo = LeadMemo::new();
         if start == text.len() && let Some(end) = self.candidate(start) { return Some(end); }
         let mut hi = (start + 1).min(text.len());
         while self.last < hi {
-            hi = self.last + text[self.last..hi].iter().rposition(|&b| lead.admits(b, &mut memo, syntax))?;
+            hi = self.last + text[self.last..hi].iter().rposition(|&b| lead.admits(b, &mut memo, &reader))?;
             if !self.inside_char(hi) && let Some(end) = self.candidate(hi) { return Some(end); }
         }
         None

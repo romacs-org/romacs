@@ -37,7 +37,7 @@ impl RegexCompileError {
         Self::new("Regular expression too big")
     }
 
-    fn quit() -> Self {
+    pub(super) fn quit() -> Self {
         Self { quit: true, ..Self::new("Quit") }
     }
 
@@ -77,6 +77,7 @@ struct Group {
     outer: Arms,
     number: Option<usize>,
     start: usize,
+    made: Made,
 }
 
 /// What a postfix operator repeats, and whether the arm could be empty
@@ -88,6 +89,15 @@ struct Atom {
     before: bool,
     /// Only the last character of the literal at `start`.
     character: bool,
+    made: Made,
+}
+
+/// The loops and classes there were before an atom: a zero interval takes
+/// back those it made. Its groups still count.
+#[derive(Clone, Copy)]
+struct Made {
+    loops: u32,
+    classes: usize,
 }
 
 struct Parser<'a> {
@@ -175,6 +185,16 @@ impl Parser<'_> {
         self.draft.insts.len()
     }
 
+    fn made(&self) -> Made {
+        Made { loops: self.loops, classes: self.draft.classes.len() }
+    }
+
+    fn remove(&mut self, atom: Atom) {
+        self.draft.insts.truncate(atom.start);
+        self.draft.classes.truncate(atom.made.classes);
+        self.loops = atom.made.loops;
+    }
+
     fn take(&mut self, message: &str) -> Result<u8, RegexCompileError> {
         let &byte = self.bytes.get(self.pos).ok_or_else(|| RegexCompileError::new(message))?;
         self.pos += 1;
@@ -182,7 +202,9 @@ impl Parser<'_> {
     }
 
     fn atom(&mut self, inst: Inst, empty: bool) {
-        self.last = Some(Atom { start: self.here(), empty, before: self.arms.empty, character: false });
+        let mut made = self.made();
+        if let Inst::One(own) = inst { made.classes = own as usize; }
+        self.last = Some(Atom { start: self.here(), empty, before: self.arms.empty, character: false, made });
         self.arms.empty &= empty;
         self.draft.insts.push(inst);
     }
@@ -313,14 +335,14 @@ impl Parser<'_> {
 
     fn open_group(&mut self) -> Result<(), RegexCompileError> {
         let number = self.group_number()?;
-        let start = self.here();
+        let (start, made) = (self.here(), self.made());
         if let Some(n) = number {
             self.draft.groups = self.draft.groups.max(n);
             self.save(n, 0);
         }
         let arms = Arms::at(self.here());
         let outer = std::mem::replace(&mut self.arms, arms);
-        self.open.push(Group { outer, number, start });
+        self.open.push(Group { outer, number, start, made });
         self.last = None;
         Ok(())
     }
@@ -332,7 +354,7 @@ impl Parser<'_> {
         if let Some(n) = group.number { self.save(n, 1); }
         let empty = self.arms.any_empty;
         self.arms = group.outer;
-        self.last = Some(Atom { start: group.start, empty, before: self.arms.empty, character: false });
+        self.last = Some(Atom { start: group.start, empty, before: self.arms.empty, character: false, made: group.made });
         self.arms.empty &= empty;
         Ok(())
     }
@@ -500,7 +522,7 @@ impl Parser<'_> {
         self.last = Some(Atom { empty, ..atom });
         let start = atom.start;
         match (min, max) {
-            (_, Some(0)) => self.draft.insts.truncate(start),
+            (_, Some(0)) => self.remove(atom),
             (1, Some(1)) => {}
             (0, Some(1)) => {
                 let end = distance(start, self.here() + 1);
@@ -560,7 +582,7 @@ impl Parser<'_> {
         if joins && let Some(Inst::Lit { at: start, len: before }) = self.draft.insts.last_mut() && *start + *before == at {
             *before += u32::from(len);
             let start = self.here() - 1;
-            self.last = Some(Atom { start, empty: false, before: self.arms.empty, character: true });
+            self.last = Some(Atom { start, empty: false, before: self.arms.empty, character: true, made: self.made() });
             self.arms.empty = false;
         } else {
             self.atom(Inst::Lit { at, len: u32::from(len) }, false);

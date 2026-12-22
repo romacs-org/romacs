@@ -63,10 +63,24 @@ fn long_scans_stop_at_a_quit() {
     }
 }
 
+/// So does a loop that only succeeds, whatever instruction ends its body.
+#[test]
+fn a_loop_that_only_succeeds_stops_at_a_quit() {
+    let text = format!("{}z", "é".repeat(1 << 19));
+    for source in [r"\(?:[^zλ]é\)+z", r"\(?:[^zλ]é\)+?z", r"\(?:[^zλ]é\)*z", r"\(?:[^zλ]é\)\{2,\}z", r"\(?:\(?:é\|x\)é?\)+z", r"\([^z]é\|\)+z"] {
+        for posix in [false, true] {
+            let pattern = regex_compile(source, posix, false).unwrap();
+            let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false);
+            let quit = quits_after(50);
+            assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source} posix={posix}");
+        }
+    }
+}
+
 /// The compiler looks as it reads, and as it folds a wide range.
 #[test]
 fn a_long_compilation_stops_at_a_quit() {
-    for (source, left) in [(r"\(?:ab\)\{2\}".repeat(3000), 100), ("[é-\u{10ffff}]".to_owned(), 20)] {
+    for (source, left) in [(r"\(?:ab\)\{2\}".repeat(3000), 100), ("[é-\u{10ffff}]".to_owned(), 20), (format!("[{}]", "É".repeat(80_000)), 1000)] {
         let text = crate::EmacsStr::multibyte(source.as_bytes());
         let compiled = crate::regex_compile_lisp_with_translation(&text, false, Some(CaseTranslation::standard()), quits_after(left));
         assert!(compiled.is_err_and(|error| error.is_quit()), "{} bytes", source.len());

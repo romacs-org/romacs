@@ -87,3 +87,19 @@ fn backreference_cannot_read_beyond_the_physical_input() {
     let pattern = regex_compile(r"\(a\)\1", false, false).expect("backreference");
     assert!(re_match(&pattern, b"a", 0, usize::MAX, &DefaultSyntaxLookup, 0).is_none());
 }
+
+/// However its members come, a set keeps them in order and apart, so that
+/// a test of one character is short and the compiler's work is linear.
+#[test]
+fn a_set_keeps_its_ranges_merged() {
+    let ranges = |source: &str, fold| {
+        let pattern = regex_compile(source, false, fold).expect("compiles");
+        pattern.program.classes[0].ranges().to_vec()
+    };
+    assert_eq!(ranges(&format!("[{}]", "É".repeat(80_000)), true), [(0xc9, 0xc9), (0xe9, 0xe9)]);
+    assert_eq!(ranges("[λé-ëηê-íθ]", false), [(0xe9, 0xed), (0x3b7, 0x3b8), (0x3bb, 0x3bb)]);
+    // Every other character, the last first, past the first merge.
+    let apart: Vec<_> = (0..4000u32).map(|n| 0x4e00 + 2 * n).collect();
+    let source: String = apart.iter().rev().filter_map(|&c| char::from_u32(c)).collect();
+    assert_eq!(ranges(&format!("[{source}]"), false), apart.iter().map(|&c| (c, c)).collect::<Vec<_>>());
+}

@@ -9,7 +9,8 @@ use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile};
 use crate::engine::run::Recording;
 use crate::engine::syntax::DefaultSyntaxLookup;
 use crate::test_utils::{Rng, re_match, re_search, recording};
-use plain::{Boundary, Plain, Set, Tree};
+use crate::syntax_class::SyntaxClass;
+use plain::{Boundary, Changed, Plain, Set, Tree};
 
 const WAYS: [Recording; 3] = [Recording::WHEN_BUSY, Recording::ALWAYS, Recording::TINY];
 
@@ -22,7 +23,10 @@ const FEW: &[char] = &['a', 'a', 'a', 'b', 'b', 'x', 'c'];
 const SETS: &[Set] = &[
     Set::NotNewline, Set::NotNewline, Set::AnyOf("ab"), Set::NoneOf("b"), Set::AnyOf("aé"), Set::Word, Set::NotWord,
     Set::Space, Set::NotSpace, Set::Alpha,
+    Set::Class { class: SyntaxClass::Whitespace, negate: false }, Set::Class { class: SyntaxClass::Whitespace, negate: true },
+    Set::Class { class: SyntaxClass::Word, negate: false }, Set::Class { class: SyntaxClass::Word, negate: true },
 ];
+const SYNTAXES: &[SyntaxClass] = &[SyntaxClass::Word, SyntaxClass::Whitespace, SyntaxClass::Whitespace, SyntaxClass::Symbol, SyntaxClass::Punctuation];
 const BOUNDARIES: &[Boundary] = &[
     Boundary::Line, Boundary::LineEnd, Boundary::Text, Boundary::TextEnd, Boundary::Point, Boundary::Word,
     Boundary::NotWord, Boundary::WordStart, Boundary::WordEnd, Boundary::SymbolStart, Boundary::SymbolEnd,
@@ -124,6 +128,14 @@ impl Maker<'_> {
         self.looped(body)
     }
 
+    fn classes(&mut self) -> Tree {
+        Tree::Seq((0..=self.rng.below(2)).map(|_| {
+            let set = Tree::Set(self.one(&SETS[5..]));
+            let one = if self.odds(3) { Tree::Either(vec![set, self.atom()]) } else { set };
+            if self.odds(3) { self.looped(one) } else { one }
+        }).collect())
+    }
+
     /// Of these, one that a text of few letters often all but matches.
     fn nested_pattern(&mut self) -> Tree {
         let mut all = Vec::new();
@@ -138,6 +150,17 @@ impl Maker<'_> {
         });
         Tree::Seq(all)
     }
+}
+
+/// What the patterns of a survey are made of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Mixed,
+    /// Loops in loops.
+    Nested,
+    /// A few sets that ask the syntax table, mostly folded: what a search
+    /// for the first of them passes over.
+    Classes,
 }
 
 /// A search forward from `start` to `stop`, one backward to `back`, and a
@@ -169,7 +192,7 @@ fn expected(plain: &Plain<'_>, place: Place) -> Result<[Answer; 3], ()> {
 
 fn found(pattern: &CompiledPattern, text: &str, plain: &Plain<'_>, place: Place) -> [Answer; 3] {
     let [start, stop, back, point] = [place.start, place.stop, place.back, place.point].map(|at| plain.byte(at));
-    let (bytes, syntax) = (text.as_bytes(), &DefaultSyntaxLookup);
+    let (bytes, syntax) = (text.as_bytes(), plain.table);
     [
         re_search(pattern, bytes, start, (stop - start).cast_signed(), syntax, point),
         re_search(pattern, bytes, start, -(start - back).cast_signed(), syntax, point),
@@ -192,7 +215,7 @@ fn compare_to_point(pattern: &CompiledPattern, text: &str, plain: &Plain<'_>, ta
     let point = plain.byte(plain.point);
     let Some(limit) = pattern.backward_point_limit(point, 0, point) else { return Ok(()) };
     let wanted = Plain { stop: plain.point, ..*plain }.find((0..=plain.point).rev())?;
-    let found = re_search(pattern, text.as_bytes(), point, -(point - limit).cast_signed(), &DefaultSyntaxLookup, point);
+    let found = re_search(pattern, text.as_bytes(), point, -(point - limit).cast_signed(), plain.table, point);
     assert_eq!(found, wanted, "{:?} (fold {}) back from {point} to {limit} in {text:?}", plain.tree.source(), plain.fold);
     tally.cut += 1;
     Ok(())
@@ -207,7 +230,7 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     for how in WAYS {
         assert_eq!(
             recording(how, || found(pattern, &text, plain, place)), expected,
-            "{:?} (fold {}, posix {}) {how:?} on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix,
+            "{:?} (fold {}, posix {}, {:?}) {how:?} on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix, plain.table,
         );
     }
     tally.compared += 1;
@@ -215,23 +238,33 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     if compare_to_point(pattern, &text, plain, tally).is_err() { tally.too_long += 1; }
 }
 
-/// PATTERNS random patterns, all of loops in loops when NESTED, over eight
-/// texts each.
-fn compare_random(seed: u64, patterns: usize, nested: bool) -> Tally {
+/// Half the time the standard table, else one with a few of LETTERS changed.
+fn table(rng: &mut Rng, letters: &[char]) -> Changed {
+    let count = if rng.below(2) == 0 { 0 } else { 1 + rng.below(3) };
+    Changed((0..count).map(|_| (letters[rng.below(letters.len())], SYNTAXES[rng.below(SYNTAXES.len())])).collect())
+}
+
+/// PATTERNS random patterns of SHAPE over eight texts each.
+fn compare_random(seed: u64, patterns: usize, shape: Shape) -> Tally {
     let mut rng = Rng(seed);
     let mut tally = Tally::default();
     for case in 0..patterns {
-        let letters = if case % 4 == 0 { MANY } else { FEW };
-        let (loop_kinds, empty) = if nested && case % 2 == 0 { (COUNTED, 2) } else { (LOOPS, 8) };
+        let letters = if case % 4 == 0 || shape == Shape::Classes { MANY } else { FEW };
+        let (loop_kinds, empty) = if shape == Shape::Nested && case % 2 == 0 { (COUNTED, 2) } else { (LOOPS, 8) };
         let mut maker = Maker { rng: &mut rng, letters, loop_kinds, empty, groups: 0, closed: Vec::new(), loops: 0 };
-        let tree = if nested { maker.nested_pattern() } else { maker.sequence(2) };
+        let tree = match shape {
+            Shape::Mixed => maker.sequence(2),
+            Shape::Nested => maker.nested_pattern(),
+            Shape::Classes => maker.classes(),
+        };
         let (groups, loops) = (maker.groups, maker.loops);
-        let (fold, posix) = (rng.below(3) == 0, rng.below(6) == 0);
+        let (fold, posix) = ((rng.below(3) == 0) != (shape == Shape::Classes), rng.below(6) == 0);
         let pattern = regex_compile(&tree.source(), posix, fold).unwrap_or_else(|_| panic!("{:?} compiles", tree.source()));
         for _ in 0..8 {
             let text: Vec<char> = (0..rng.below(13)).map(|_| letters[rng.below(letters.len())]).collect();
             let place = place(&mut rng, text.len());
-            let plain = Plain { tree: &tree, groups, loops, fold, posix, text: &text, stop: text.len(), point: place.point };
+            let table = table(&mut rng, letters);
+            let plain = Plain { tree: &tree, groups, loops, fold, posix, table: &table, text: &text, stop: text.len(), point: place.point };
             compare(&pattern, &plain, place, &mut tally);
         }
     }
@@ -240,14 +273,20 @@ fn compare_random(seed: u64, patterns: usize, nested: bool) -> Tally {
 
 #[test]
 fn random_patterns_answer_as_the_plain_matcher() {
-    let tally = compare_random(0x2026_1222, 12_000, false);
+    let tally = compare_random(0x2026_1222, 12_000, Shape::Mixed);
     assert!(tally.compared > 90_000 && tally.matched > 25_000, "{tally:?}");
 }
 
 #[test]
 fn loops_in_loops_answer_as_the_plain_matcher() {
-    let tally = compare_random(0x2026_1223, 24_000, true);
+    let tally = compare_random(0x2026_1223, 24_000, Shape::Nested);
     assert!(tally.compared > 170_000 && tally.matched > 25_000 && tally.cut > 100, "{tally:?}");
+}
+
+#[test]
+fn sets_that_ask_the_syntax_table_answer_as_the_plain_matcher() {
+    let tally = compare_random(0x2026_1224, 6000, Shape::Classes);
+    assert!(tally.compared > 45_000 && tally.matched > 20_000, "{tally:?}");
 }
 
 /// More of the above: `SEED=N cargo test ... -- --ignored many_random_trees`.
@@ -255,7 +294,7 @@ fn loops_in_loops_answer_as_the_plain_matcher() {
 #[ignore = "a survey"]
 fn many_random_trees() {
     let seed = std::env::var("SEED").ok().and_then(|seed| seed.parse().ok()).unwrap_or(1);
-    for nested in [true, false] { println!("{:?}", compare_random(seed, 40_000, nested)); }
+    for shape in [Shape::Nested, Shape::Mixed, Shape::Classes] { println!("{:?}", compare_random(seed, 40_000, shape)); }
 }
 
 /// An empty iteration in one round of a counted loop ends the inner loop in

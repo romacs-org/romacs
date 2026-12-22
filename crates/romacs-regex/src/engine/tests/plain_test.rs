@@ -4,6 +4,8 @@
 //! nothing is compiled, fused, filtered or remembered.
 
 use crate::engine::pattern::{MatchRegisters, register_position};
+use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::syntax_class::SyntaxClass;
 use std::cell::Cell;
 
 /// Steps one start may take before its case is left out.
@@ -24,6 +26,30 @@ pub(super) enum Set {
     Space,
     NotSpace,
     Alpha,
+    /// `[[:word:]]` or `[[:space:]]`, or all but it.
+    Class { class: SyntaxClass, negate: bool },
+}
+
+/// The standard syntax table but for some characters.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Changed(pub(super) Vec<(char, SyntaxClass)>);
+
+impl Changed {
+    fn of(&self, c: char) -> Option<SyntaxClass> {
+        self.0.iter().find(|(changed, _)| *changed == c).map(|&(_, class)| class)
+    }
+}
+
+impl SyntaxLookup for Changed {
+    fn char_syntax(&self, c: char) -> SyntaxClass {
+        self.of(c).unwrap_or_else(|| DefaultSyntaxLookup.char_syntax(c))
+    }
+    fn char_has_category(&self, c: char, category: u8) -> bool {
+        DefaultSyntaxLookup.char_has_category(c, category)
+    }
+    fn position_dependent(&self) -> bool {
+        false
+    }
 }
 
 /// A pattern. A `Loop`'s `id` numbers it among the pattern's loops.
@@ -64,6 +90,9 @@ impl Tree {
                 Set::Space => r"\s-".to_owned(),
                 Set::NotSpace => r"\S-".to_owned(),
                 Set::Alpha => "[[:alpha:]]".to_owned(),
+                Set::Class { class, negate } => {
+                    format!("[{}[:{}:]]", if *negate { "^" } else { "" }, if *class == SyntaxClass::Word { "word" } else { "space" })
+                }
             },
             Self::At(boundary) => match boundary {
                 Boundary::Line => r"\(?:^\)",
@@ -128,18 +157,11 @@ pub(super) struct Plain<'a> {
     pub(super) loops: usize,
     pub(super) fold: bool,
     pub(super) posix: bool,
+    pub(super) table: &'a Changed,
     pub(super) text: &'a [char],
     /// Where a match must end by; what is past it can still be seen.
     pub(super) stop: usize,
     pub(super) point: usize,
-}
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
-fn is_symbol(c: char) -> bool {
-    is_word(c) || c == '_' || c == '-'
 }
 
 impl Plain<'_> {
@@ -149,24 +171,52 @@ impl Plain<'_> {
         a == b || folds && a.to_lowercase().eq(b.to_lowercase())
     }
 
+    fn syntax(&self, c: char) -> SyntaxClass {
+        self.table.of(c).unwrap_or(match c {
+            '_' | '-' => SyntaxClass::Symbol,
+            _ if c.is_alphanumeric() => SyntaxClass::Word,
+            _ if c.is_whitespace() => SyntaxClass::Whitespace,
+            _ => SyntaxClass::Punctuation,
+        })
+    }
+
+    fn is_word(&self, c: char) -> bool {
+        self.syntax(c) == SyntaxClass::Word
+    }
+
+    fn is_symbol(&self, c: char) -> bool {
+        matches!(self.syntax(c), SyntaxClass::Word | SyntaxClass::Symbol)
+    }
+
+    /// Whether C is in a bracket class. One ASCII character in it brings
+    /// those of its other case; past ASCII the folded character decides.
+    fn in_class(&self, class: SyntaxClass, c: char) -> bool {
+        let holds = |c: char| self.syntax(c) == class || class == SyntaxClass::Word && c.is_ascii_alphanumeric();
+        if c.is_ascii() { return (0..0x80u8).map(char::from).any(|other| self.same(other, c) && holds(other)); }
+        let folds = self.fold && c != '\u{212a}';
+        holds(if folds { c.to_lowercase().next().unwrap_or(c) } else { c })
+    }
+
     fn has(&self, set: Set, c: char) -> bool {
         let among = |chars: &str| chars.chars().any(|of| self.same(of, c));
         match set {
             Set::NotNewline => c != '\n',
             Set::AnyOf(chars) => among(chars),
             Set::NoneOf(chars) => !among(chars),
-            Set::Word => is_word(c),
-            Set::NotWord => !is_word(c),
-            Set::Space => c.is_whitespace(),
-            Set::NotSpace => !c.is_whitespace(),
+            Set::Word => self.is_word(c),
+            Set::NotWord => !self.is_word(c),
+            Set::Space => self.syntax(c) == SyntaxClass::Whitespace,
+            Set::NotSpace => self.syntax(c) != SyntaxClass::Whitespace,
             Set::Alpha => c.is_alphabetic(),
+            Set::Class { class, negate } => self.in_class(class, c) != negate,
         }
     }
 
     fn holds(&self, boundary: Boundary, at: usize) -> bool {
         let before = at.checked_sub(1).map(|at| self.text[at]);
         let after = self.text.get(at).copied();
-        let is = |kind: fn(char) -> bool, c: Option<char>| c.is_some_and(kind);
+        let is = |kind: fn(&Self, char) -> bool, c: Option<char>| c.is_some_and(|c| kind(self, c));
+        let (is_word, is_symbol) = (Self::is_word, Self::is_symbol);
         // The start of a word or symbol is a character of the match's range.
         let first = after.filter(|_| at < self.stop);
         let edge = before.is_none() || after.is_none();

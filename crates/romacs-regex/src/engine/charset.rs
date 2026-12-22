@@ -20,14 +20,22 @@ pub(crate) fn parse_charset<'a>(
 ) -> Result<(bool, Charset<'a>), RegexCompileError> {
     let negate = pattern.get(*pos) == Some(&b'^');
     *pos += usize::from(negate);
-    let mut set = Charset { bitmap: [0; 32], ranges: Vec::new(), classes: 0, multibyte, translate, quit };
+    let mut set = Charset { bitmap: [0; 32], ranges: Vec::new(), room: ROOM, classes: 0, multibyte, translate, quit };
     set.parse(pattern, pos)?;
     Ok((negate, set))
 }
 
+/// Members read between looks for a quit.
+const POLL: usize = 64;
+/// Ranges kept as they come before they are first merged.
+const ROOM: usize = 1024;
+
 pub(crate) struct Charset<'a> {
     pub(crate) bitmap: [u8; 32],
+    /// In order and apart once parsed.
     pub(crate) ranges: Vec<(u32, u32)>,
+    /// How many there may be before the next merge.
+    room: usize,
     pub(crate) classes: u32,
     multibyte: bool,
     translate: Option<&'a CaseTranslation>,
@@ -38,18 +46,27 @@ impl Charset<'_> {
     fn parse(&mut self, pattern: &[u8], pos: &mut usize) -> Result<(), RegexCompileError> {
         let start = *pos;
         let mut pending = None;
+        let mut members = 0;
+        // Whether a `:]` may lie ahead: one look to the end finds none for all.
+        let mut named = true;
         while *pos < pattern.len() {
-            if let Some((class, len)) = parse_posix_char_class(&pattern[*pos..])? {
-                self.flush(pending.take());
-                self.add_class(class);
-                *pos += len;
-                continue;
+            members += 1;
+            if members % POLL == 0 && (self.quit)() { return Err(RegexCompileError::quit()); }
+            if named && pattern[*pos..].starts_with(b"[:") {
+                if let Some((class, len)) = parse_posix_char_class(&pattern[*pos..])? {
+                    self.flush(pending.take());
+                    self.add_class(class);
+                    *pos += len;
+                    continue;
+                }
+                named = false;
             }
             // Backslash is ordinary inside a bracket expression. A closing
             // bracket is literal only as the first member (after any ^).
             if pattern[*pos] == b']' && *pos != start {
                 *pos += 1;
                 self.flush(pending);
+                self.merge();
                 return Ok(());
             }
             let ch = self.read(pattern, pos);
@@ -135,7 +152,7 @@ impl Charset<'_> {
     // GNU SETUP_MULTIBYTE_RANGE includes the original range and its
     // case-canonical image. A byte translation belongs in the bitmap.
     fn add_multibyte_range(&mut self, lo: u32, hi: u32) {
-        self.ranges.push((lo, hi));
+        self.push(lo, hi);
         let Some(table) = self.translate else { return };
         for code in lo..=hi {
             // The compiler asks again, and stops.
@@ -145,9 +162,27 @@ impl Charset<'_> {
                 self.set(byte);
             }
             if !(lo..=hi).contains(&translated) {
-                push_or_merge_multibyte_range(&mut self.ranges, translated);
+                self.push(translated, translated);
             }
         }
+    }
+
+    /// Merging only when they have doubled keeps this linear, but for a sort.
+    fn push(&mut self, lo: u32, hi: u32) {
+        self.ranges.push((lo, hi));
+        if self.ranges.len() > self.room {
+            self.merge();
+            self.room = 2 * self.ranges.len() + ROOM;
+        }
+    }
+
+    fn merge(&mut self) {
+        self.ranges.sort_unstable();
+        self.ranges.dedup_by(|next, last| {
+            let joins = next.0 <= last.1.saturating_add(1);
+            if joins { last.1 = last.1.max(next.1); }
+            joins
+        });
     }
 
     // GNU sets both raw and translated bitmap bits, for ASCII only.
@@ -179,24 +214,10 @@ impl Charset<'_> {
                 .chain(b'a'..=b'f')
                 .for_each(add),
             Class::Ascii | Class::Unibyte => (0..=0x7F).for_each(add),
-            Class::NonAscii | Class::Multibyte => self.ranges.push((0x80, emacs_char::MAX_CHAR)),
+            Class::NonAscii | Class::Multibyte => self.push(0x80, emacs_char::MAX_CHAR),
             // A buffer may classify newline as comment-end. Never bake
             // standard whitespace into a table-dependent class.
             Class::Space => {}
         }
     }
-}
-
-fn push_or_merge_multibyte_range(ranges: &mut Vec<(u32, u32)>, code: u32) {
-    for (lo, hi) in ranges.iter_mut().rev() {
-        if code >= lo.saturating_sub(1) && code <= hi.saturating_add(1) {
-            if code < *lo {
-                *lo = code;
-            } else if code > *hi {
-                *hi = code;
-            }
-            return;
-        }
-    }
-    ranges.push((code, code));
 }

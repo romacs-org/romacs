@@ -6,6 +6,7 @@
 
 use crate::emacs_char;
 use crate::engine::class::regex_unibyte_to_char;
+use crate::engine::one_char::Reader;
 use crate::engine::pattern::CompiledPattern;
 use crate::engine::syntax::SyntaxLookup;
 use crate::syntax_class::SyntaxClass;
@@ -43,7 +44,16 @@ impl Assertion {
     }
 }
 
-impl Subject<'_> {
+impl<'a> Subject<'a> {
+    pub(crate) fn reader(&self) -> Reader<'a> {
+        Reader {
+            translate: self.pattern.translation(),
+            syntax: self.syntax,
+            multibyte: self.pattern.target_multibyte(),
+            kin: self.pattern.program.kin.as_ref(),
+        }
+    }
+
     /// GNU's `wordbeg` and `symbeg` use the ordinary `PREFETCH`, so they
     /// fail at the match limit. The boundaries and ends look past it.
     #[inline]

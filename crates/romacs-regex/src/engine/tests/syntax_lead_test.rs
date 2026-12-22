@@ -4,7 +4,7 @@
 
 use crate::engine::pattern::{MatchRegisters, regex_compile};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
-use crate::test_utils::{attempts, every_start, re_search};
+use crate::test_utils::{attempts, every_start, find_within, re_match, re_search};
 use crate::syntax_class::SyntaxClass;
 
 fn lead_of(pattern: &str, fold: bool) -> Option<(Vec<u8>, u16)> {
@@ -131,4 +131,35 @@ fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
         }
     }
     assert!(scanned > 150, "the generator must produce syntax-led patterns: {scanned}");
+}
+
+/// With case folded, a bracket class holds a letter if either case has the
+/// syntax, and `\s-` only what has it: GNU's answers. The filter by syntax
+/// passes over none of them.
+#[test]
+fn a_folded_class_holds_both_cases_of_a_letter() {
+    struct One(char);
+    impl SyntaxLookup for One {
+        fn char_syntax(&self, c: char) -> SyntaxClass {
+            if c == self.0 { SyntaxClass::Whitespace } else { crate::standard_syntax_class_for_char(c) }
+        }
+        fn char_has_category(&self, c: char, cat: u8) -> bool {
+            default_char_has_category(c, cat)
+        }
+        fn position_dependent(&self) -> bool {
+            false
+        }
+    }
+    for (changed, text, own) in [('a', "A", false), ('a', "a", true), ('A', "a", false), ('A', "A", true)] {
+        for (source, matches) in [("[[:space:]]", true), ("[^[:space:]]", false), (r"\s-", own), (r"\S-", !own), (r"\s-\|[[:space:]]", true)] {
+            let pattern = regex_compile(source, false, true).expect("compiles");
+            let syntax = One(changed);
+            let found = [
+                re_search(&pattern, text.as_bytes(), 0, 1, &syntax, 0).is_some(),
+                find_within(&pattern, text.as_bytes(), 1, -1, (1, false), &syntax, 0).expect("an answer").is_some(),
+                re_match(&pattern, text.as_bytes(), 0, 1, &syntax, 0).is_some(),
+            ];
+            assert_eq!(found, [matches; 3], "{source} on {text}, {changed} is whitespace");
+        }
+    }
 }

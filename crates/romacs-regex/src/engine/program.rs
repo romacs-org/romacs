@@ -1,7 +1,7 @@
 //! The compiled program: a flat instruction list, its character classes,
 //! what each instruction can start with, and the states a search records.
 
-use super::one_char::{Class, Fold, first_word, literal_first};
+use super::one_char::{Class, Fold, Kin, first_word, literal_first};
 use super::search::starts::{ByteScan, StartAnchor};
 use super::subject::Assertion;
 use super::syntax_lead::SyntaxLead;
@@ -104,6 +104,7 @@ pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) pool: Vec<u8>,
     pub(crate) classes: Vec<Class>,
+    pub(crate) kin: Option<Kin>,
     pub(crate) first: Vec<First>,
     /// Arrivals at each instruction, for those more than one path reaches.
     pub(crate) nodes: Vec<Node>,
@@ -326,6 +327,7 @@ impl Program {
             first,
             insts: draft.insts,
             pool: draft.pool,
+            kin: Kin::of(&draft.classes, fold),
             classes: draft.classes,
             posix: draft.posix,
             groups: draft.groups,

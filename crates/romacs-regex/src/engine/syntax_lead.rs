@@ -8,8 +8,8 @@
 //! ([`SyntaxLookup::plain_syntax_until`]), so there a search passes the
 //! characters no path can start with.
 
+use super::one_char::{Reader, members};
 use super::program::{First, Inst, Program};
-use super::syntax::SyntaxLookup;
 
 /// What a match can start with: one of `bytes`, an ASCII character whose
 /// syntax class is in `classes` (bit `1 << class`), or any other character.
@@ -56,12 +56,13 @@ impl SyntaxLead {
     }
 
     /// Whether a match can start with BYTE, where the table alone gives its
-    /// class.
+    /// class. A bracket class may test the characters that fold with it.
     #[inline]
-    pub(crate) fn admits(&self, byte: u8, memo: &mut LeadMemo, syntax: &dyn SyntaxLookup) -> bool {
+    pub(crate) fn admits(&self, byte: u8, memo: &mut LeadMemo, reader: &Reader<'_>) -> bool {
         byte >= 0x80
             || *memo.0[usize::from(byte)].get_or_insert_with(|| {
-                self.bytes >> byte & 1 != 0 || self.classes >> (syntax.char_syntax(char::from(byte)) as u16) & 1 != 0
+                let leads = |c| self.classes >> (reader.syntax.char_syntax(char::from(c)) as u16) & 1 != 0;
+                self.bytes >> byte & 1 != 0 || reader.kin(byte).is_none_or(|kin| members(kin).any(leads))
             })
     }
 }

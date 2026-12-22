@@ -55,6 +55,11 @@ const BACKREF_WORK_PER_BYTE: u64 = 64;
 
 const UNSET: usize = usize::MAX;
 
+/// The work of setting or copying SLOTS slots.
+fn slot_work(slots: usize) -> i64 {
+    (slots / 8).cast_signed() as i64
+}
+
 /// A choice left to try. `lo` tells a plain branch from the end of a
 /// state's visit and from a one-character loop at `pc`, whose exits down to
 /// `lo` (greedy) or on from `d` (lazy) are left.
@@ -189,6 +194,7 @@ impl Matcher {
     pub(crate) fn enter(&mut self, program: &Program, start: usize, span: usize) {
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
+        self.fuel -= slot_work(program.slots);
         self.dirty = false;
         self.span = span;
         self.bytes += span as u64;
@@ -275,11 +281,7 @@ impl Matcher {
             return Ok(None);
         }
         self.reset();
-        let reader = Reader {
-            translate: subject.pattern.translation(),
-            syntax: subject.syntax,
-            multibyte: subject.pattern.target_multibyte(),
-        };
+        let reader = subject.reader();
         let exact = reader.translate.is_none() && subject.pattern.multibyte() == reader.multibyte;
         let mut machine = Machine { matcher: self, program, subject, reader, more, exact };
         let mut end = if machine.matcher.memo.is_some() { machine.run::<true>(0, pos) } else { machine.run::<false>(0, pos) };
@@ -303,6 +305,7 @@ impl Matcher {
         self.best = None;
         if self.dirty {
             self.slots.fill(UNSET);
+            self.fuel -= slot_work(self.slots.len());
             self.dirty = false;
         }
     }
@@ -362,6 +365,8 @@ impl Machine<'_> {
         }
         loop {
             self.matcher.fuel -= 1;
+            // Here every path passes, so none escapes it.
+            if self.matcher.fuel < 0 { flow!(self.refuel(pc, d)); }
             let mut go = !RECORD || flow!(self.arrive(pc, d));
             if go {
                 match program.insts[pc] {
@@ -402,10 +407,7 @@ impl Machine<'_> {
                             pc = first;
                         }
                     }
-                    Inst::Jump(to) => {
-                        pc = to as usize;
-                        if self.matcher.fuel < 0 { flow!(self.refuel(pc, d)); }
-                    }
+                    Inst::Jump(to) => pc = to as usize,
                     Inst::Save(slot) | Inst::Open(slot) => {
                         flow!(self.set(slot, d));
                         pc += 1;
@@ -445,7 +447,7 @@ impl Machine<'_> {
                         if self.more && d >= stop { return self.wants_more(); }
                         if !program.posix || d >= stop { return End::Found(d); }
                         if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
-                            self.matcher.fuel -= (program.slots / 8).cast_signed() as i64;
+                            self.matcher.fuel -= slot_work(program.slots);
                             self.matcher.best = Some((d, self.matcher.slots.clone()));
                         }
                         go = false;
@@ -455,7 +457,6 @@ impl Machine<'_> {
             }
             if !go {
                 if self.more && d >= stop { return self.wants_more(); }
-                if self.matcher.fuel < 0 { flow!(self.refuel(program.insts.len() - 1, d)); }
                 (pc, d) = flow!(self.retry::<RECORD>());
             }
         }

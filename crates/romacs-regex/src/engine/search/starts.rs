@@ -118,14 +118,14 @@ impl Scan<'_, '_> {
     fn syntax(&mut self, mut pos: usize, lead: &SyntaxLead) -> Option<End> {
         let subject = self.subject;
         let text = subject.text;
-        let mut memo = LeadMemo::new();
+        let (mut memo, reader) = (LeadMemo::new(), subject.reader());
         let mut plain_until = 0;
         while pos <= self.last {
             if pos < text.len() {
                 if pos >= plain_until { plain_until = subject.syntax.plain_syntax_until(pos); }
                 if pos < plain_until {
                     let hi = plain_until.min(text.len()).min(self.last + 1);
-                    let Some(index) = text[pos..hi].iter().position(|&b| lead.admits(b, &mut memo, subject.syntax)) else {
+                    let Some(index) = text[pos..hi].iter().position(|&b| lead.admits(b, &mut memo, &reader)) else {
                         pos = hi;
                         continue;
                     };

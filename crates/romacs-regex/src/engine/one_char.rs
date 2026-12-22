@@ -17,6 +17,7 @@ pub(crate) enum Kind {
     /// The case-folded character.
     Char(u32),
     Any,
+    /// The ranges are in order and apart.
     Set { negate: bool, bitmap: [u8; 32], ranges: Vec<(u32, u32)>, classes: u32 },
     Syntax { class: u8, negate: bool },
     Category { category: u8, negate: bool },
@@ -25,6 +26,15 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    /// Whether a bracket class in it asks for an ASCII character's syntax.
+    fn has_ascii_syntax_class(&self) -> bool {
+        match self {
+            Self::Set { classes, .. } => posix_class_bits_read_ascii_syntax(*classes),
+            Self::Union(of) => of.iter().any(|class| class.kind.has_ascii_syntax_class()),
+            _ => false,
+        }
+    }
+
     pub(crate) fn reads_lookup(&self) -> bool {
         match self {
             Self::Syntax { .. } | Self::Category { .. } => true,
@@ -50,6 +60,40 @@ pub(crate) struct Reader<'a> {
     pub(crate) translate: Option<&'a CaseTranslation>,
     pub(crate) syntax: &'a dyn SyntaxLookup,
     pub(crate) multibyte: bool,
+    pub(crate) kin: Option<&'a Kin>,
+}
+
+/// For each ASCII character, those a bracket class tests for a character
+/// that folds to it: itself and every one that folds to it. GNU's compiler
+/// sets a class's members in the bitmap, each with its folded character,
+/// and its matcher looks there for the folded one.
+#[derive(Clone)]
+pub(crate) struct Kin(Box<[u128; 128]>);
+
+impl Kin {
+    /// `None` where only the character itself is tested.
+    pub(crate) fn of(classes: &[Class], fold: Option<&Fold<'_>>) -> Option<Self> {
+        let fold = fold.filter(|_| classes.iter().any(|class| class.kind.has_ascii_syntax_class()))?;
+        Some(Self(Box::new(std::array::from_fn(|c| fold.from[c] | 1 << c))))
+    }
+}
+
+impl Reader<'_> {
+    /// The ASCII characters whose syntax can decide for CODE, itself ASCII.
+    /// `None` if a character past ASCII decides.
+    pub(crate) fn kin(&self, code: u8) -> Option<u128> {
+        let Some(Kin(kin)) = self.kin else { return Some(1 << code) };
+        kin.get(re_tr(self.translate, u32::from(code)) as usize).map(|kin| kin | 1 << code)
+    }
+}
+
+/// The members of SET.
+pub(crate) fn members(mut set: u128) -> impl Iterator<Item = u8> {
+    std::iter::from_fn(move || {
+        let lowest = u8::try_from(set.trailing_zeros()).ok().filter(|&c| c < 0x80)?;
+        set &= set - 1;
+        Some(lowest)
+    })
 }
 
 /// Which ASCII characters fold to each ASCII character, and which fold out
@@ -159,6 +203,11 @@ impl Class {
         if let Kind::Char(c) = self.kind { Some(c) } else { None }
     }
 
+    #[cfg(test)]
+    pub(crate) fn ranges(&self) -> &[(u32, u32)] {
+        if let Kind::Set { ranges, .. } = &self.kind { ranges } else { &[] }
+    }
+
     /// The ASCII characters it can match as a set, and as syntax classes
     /// (bit `1 << class`). `None` when it is neither.
     pub(crate) fn lead(&self) -> Option<(u128, u16)> {
@@ -230,27 +279,28 @@ impl Fold<'_> {
     /// both cases, and a character folding out of ASCII is in the ranges.
     fn set_extras(&self, kind: &Kind, classes: u32) -> u128 {
         if classes == 0 && self.wide == 0 { return 0; }
-        let reader = Reader { translate: Some(self.table), syntax: &DefaultSyntaxLookup, multibyte: true };
+        let reader = Reader { translate: Some(self.table), syntax: &DefaultSyntaxLookup, multibyte: true, kin: None };
         (0..0x80u32).filter(|&c| in_set(kind, &reader, c, 0)).fold(0, |set, c| set | 1 << c)
     }
 }
 
-/// GNU `execute_charset`. Classes test the folded character, except in ASCII,
-/// where a search skips to the syntax its text has (`Class::lead`).
+/// GNU `execute_charset`: the bitmap and the ranges hold folded characters,
+/// and a class tests the folded character, or its [`Kin`] in ASCII.
 fn in_set(kind: &Kind, reader: &Reader<'_>, code: u32, d: usize) -> bool {
     let Kind::Set { bitmap, ranges, classes, .. } = kind else { return false };
     let raw = !reader.multibyte && emacs_char::char_byte8_p(code);
     let folded = if raw { code } else { re_tr(reader.translate, code) };
-    let in_classes = || {
-        let tested = if code < 0x80 { code } else { folded };
-        let mode = PosixClassCaseMode::from_translation(reader.translate);
-        *classes != 0 && posix_class_matches((tested, code), *classes, Some(d), reader.syntax, mode)
-    };
+    let mode = PosixClassCaseMode::from_translation(reader.translate);
+    let holds = |tested, classes| posix_class_matches((tested, code), classes, Some(d), reader.syntax, mode);
     if let Some(b) = regex_char_to_unibyte(folded) {
-        return bitmap[usize::from(b / 8)] >> (b % 8) & 1 != 0 || (b.is_ascii() && in_classes());
+        // The bitmap shows every other class.
+        let by_syntax = classes & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD);
+        return bitmap[usize::from(b / 8)] >> (b % 8) & 1 != 0 || (b.is_ascii() && by_syntax != 0
+            && members(reader.kin.map_or(1 << b, |kin| kin.0[usize::from(b)])).any(|c| holds(u32::from(c), by_syntax)));
     }
     let wide = if reader.multibyte { folded } else { code };
-    ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&wide)) || in_classes()
+    let after = ranges.partition_point(|&(_, hi)| hi < wide);
+    ranges.get(after).is_some_and(|&(lo, _)| lo <= wide) || (*classes != 0 && holds(wide, *classes))
 }
 
 /// Whether text character CODE matches the folded pattern character WANTED.
@@ -272,6 +322,7 @@ pub(crate) fn char_equal(reader: &Reader<'_>, code: u32, wanted: u32) -> bool {
 mod tests {
     use super::*;
     use crate::engine::pattern::regex_compile;
+    use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 
     /// A table unlike the standard one: `a` is whitespace, space punctuation,
     /// `_` and `-` word constituents.
@@ -312,16 +363,13 @@ mod tests {
                 let pattern = regex_compile(&source, false, fold).expect("compiles");
                 for class in &pattern.program.classes {
                     for syntax in [&DefaultSyntaxLookup as &dyn SyntaxLookup, &Odd] {
-                        let reader = Reader { translate: pattern.translation(), syntax, multibyte: true };
+                        let reader = Reader { translate: pattern.translation(), syntax, multibyte: true, kin: pattern.program.kin.as_ref() };
                         for byte in 0..0x80u8 {
                             let accepts = class.accepts(&reader, u32::from(byte), 0);
                             assert_eq!(class.step(&reader, &[byte], 0) == 1, accepts, "{source:?} fold={fold} {byte:#x}");
                             assert!(!accepts || class.first().has(byte), "{source:?} fold={fold} {byte:#x}");
-                            let class_bit = syntax.char_syntax(char::from(byte)) as u16;
-                            assert!(
-                                !accepts || class.lead().is_none_or(|(ascii, classes)| ascii >> byte & 1 != 0 || classes >> class_bit & 1 != 0),
-                                "{source:?} fold={fold} {byte:#x}"
-                            );
+                            let admits = |(bytes, classes)| SyntaxLead { bytes, classes }.admits(byte, &mut LeadMemo::new(), &reader);
+                            assert!(!accepts || class.lead().is_none_or(admits), "{source:?} fold={fold} {byte:#x}");
                         }
                     }
                 }

@@ -6,7 +6,8 @@
 Both run the same Lisp over the same cases: `string-match`, its POSIX form,
 `looking-at`, and searches of a buffer both ways, each answer with its whole
 match data or its error. `trees` nests groups and loops. `tokens` strings the
-syntax together at random, so much of it is invalid.
+syntax together at random, so much of it is invalid. Half the cases change the
+syntax of a few characters first, with and without case folding.
 
 A case GNU does not answer, because it overflows or takes over `--timeout`
 seconds, is counted as unresolved, never as agreement. Each difference is
@@ -31,23 +32,27 @@ LISP = r"""
       (n (string-to-number (getenv "FIRST"))))
   (message "ready")
   (dolist (case (nthcdr n cases))
-    (let ((re (nth 0 case)) (s (nth 1 case)) (at (nth 2 case)) (case-fold-search (eq (nth 3 case) t)))
+    (let ((re (nth 0 case)) (s (nth 1 case)) (at (nth 2 case)) (case-fold-search (eq (nth 3 case) t))
+          (table (copy-syntax-table (standard-syntax-table))))
+      (dolist (change (nth 4 case)) (modify-syntax-entry (aref (nth 0 change) 0) (nth 1 change) table))
       (message "%d\t%S" n
-        (list (answer (string-match re s)) (answer (posix-string-match re s))
-          (with-temp-buffer
-            (insert s)
+        (with-temp-buffer
+          (set-syntax-table table)
+          (insert s)
+          (append (list (answer (string-match re s)) (answer (posix-string-match re s)))
             (mapcar (lambda (search) (goto-char (1+ at)) (answer (funcall search)))
               (list (lambda () (looking-at re)) (lambda () (re-search-forward re nil t))
                     (lambda () (re-search-backward re nil t)) (lambda () (posix-search-backward re nil t))))))))
     (setq n (1+ n))))
 """
 
-ATOMS = ["a", "a", "b", ".", "[ab]", "[^b]", r"\w", r"\W", r"\s-", r"\S-", r"\S_", "é", "k", "É", "_"]
+ATOMS = ["a", "a", "b", ".", "[ab]", "[^b]", r"\w", r"\W", r"\s-", r"\S-", r"\S_", "é", "k", "É", "_",
+         "[[:space:]]", "[^[:space:]]", "[[:word:]]", "[^[:word:]]"]
 BOUNDARIES = [r"\b", r"\B", r"\<", r"\>", r"\_<", r"\_>", "^", "$", r"\`", r"\'", r"\="]
 LOOPS = ["*", "+", "+", "?", "*?", "+?", "??", r"\{2,\}", r"\{0,2\}", r"\{1,3\}", r"\{2\}", r"*\{2\}"]
 TOKENS = [
     "a", "a", "b", "é", ".", "*", "+", "?", "^", "$", "[", "]", "[^", "-", "a-b", "b-a", ",", "1", ":", "[:alpha:]",
-    "[:space:]", "[:foo:]", "[:", ":]", "\\", r"\(", r"\)", r"\(", r"\)", r"\(?:", r"\(?2:", r"\(?0:", r"\(?", r"\|",
+    "[:space:]", "[:word:]", "[[:space:]]", "[^[:space:]]", "[[:word:]]", "[:foo:]", "[:", ":]", "\\", r"\(", r"\)", r"\(", r"\)", r"\(?:", r"\(?2:", r"\(?0:", r"\(?", r"\|",
     r"\{", r"\}", r"\{2\}", r"\{1,2\}", r"\{,2\}", r"\{2,1\}", r"\{2", r"\{65536\}", r"\1", r"\2", r"\w", r"\s-",
     r"\s", r"\sz", r"\S_", r"\cl", r"\C", r"\_", r"\_<", r"\_>", r"\b", r"\B", r"\<", r"\`", r"\'", r"\=", r"\z", " ",
 ]
@@ -77,13 +82,23 @@ def pattern(rng, kind):
     return source + rng.choice(["", "", "a", "b", "c", "c", r"\'", r"\="])
 
 
+def changes(rng, source, letters):
+    """A few characters' new syntax. `[:word:]` holds every ASCII letter and
+    digit in Romacs whatever their syntax (RX1), so there they keep it."""
+    if rng.random() < 0.5:
+        return []
+    free = [c for c in letters if not ("[:word:]" in source and c.isascii() and c.isalnum())]
+    return [[rng.choice(free), rng.choice("w  _.")] for _ in range(rng.randint(1, 3))] if free else []
+
+
 def make_cases(seed, count, kind):
     rng = random.Random(f"{seed} {kind}")
     cases = []
     for _ in range(count):
         letters = rng.choice(["aabxc", "aAbéÉkKc \n_-,1"])
         subject = "".join(rng.choice(letters) for _ in range(rng.randint(0, 12)))
-        cases.append([pattern(rng, kind), subject, rng.randint(0, len(subject)), rng.random() < 0.3])
+        source = pattern(rng, kind)
+        cases.append([source, subject, rng.randint(0, len(subject)), rng.random() < 0.4, changes(rng, source, letters)])
     return cases
 
 
@@ -120,15 +135,23 @@ def answers(binary, cases, home, timeout):
 ROOT = {}
 
 
-def family(case, gnu):
-    """What of RX1 explains that GNU answers CASE otherwise."""
+GREEDY = "GNU's loop before \\_< gives nothing back"
+
+
+def family(gnu):
+    """Why GNU has no answer to compare with."""
     if gnu is None:
         return "unresolved: GNU timed out"
     if "Stack overflow" in gnu:
         return "unresolved: GNU overflowed"
-    if re.search(r"\\W|\\S_|\\S-", case[0]) and r"\_<" in case[0]:
-        return "GNU's loop before \\_< gives nothing back"
     return None
+
+
+def given_back(binary, cases, home, timeout):
+    """GNU's answers to CASES when its compiler cannot tell that the
+    characters of a loop and `\\_<` after it exclude each other: that has a
+    second arm, which begins with such characters and never matches."""
+    return answers(binary, [[case[0].replace(r"\_<", r"\(?:\_<\|[, a]\`\)"), *case[1:]] for case in cases], home, timeout)
 
 
 def main():
@@ -146,12 +169,16 @@ def main():
     cases = make_cases(args.seed, args.cases, args.kind)
     with tempfile.TemporaryDirectory() as home:
         gnu, romacs = (answers(binary, cases, Path(home), args.timeout) for binary in (args.gnu, args.romacs))
+        apart = [i for i, case in enumerate(cases)
+                 if gnu[i] != romacs[i] and family(gnu[i]) is None and r"\_<" in case[0]]
+        again = given_back(args.gnu, [cases[i] for i in apart], Path(home), args.timeout) if apart else []
+    greedy = {i for i, answer in zip(apart, again) if answer == romacs[i] is not None}
     tally = {}
-    for case, expected, actual in zip(cases, gnu, romacs):
+    for i, (case, expected, actual) in enumerate(zip(cases, gnu, romacs)):
         if expected == actual is not None and "Stack overflow" not in expected:
             kind = "same, invalid" if "invalid-regexp" in expected else "same"
         else:
-            kind = family(case, expected) or "UNEXPLAINED"
+            kind = family(expected) or (GREEDY if i in greedy else "UNEXPLAINED")
             if not kind.startswith("unresolved"):
                 print(json.dumps(dict(family=kind, case=case, gnu=expected, romacs=actual), ensure_ascii=False))
         tally[kind] = tally.get(kind, 0) + 1
