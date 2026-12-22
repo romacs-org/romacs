@@ -385,7 +385,8 @@ mail sets it.
 
 - =status= ={"accounts":[{"name","state":"idle"|"syncing"|"failed","error","last"}],"index":{"messages","threads","indexing":{"done","total"}|null}}=,
   sent when any of it changes, at most every 250 ms.
-- =changed= ={"threads":[N...]}=: threads whose rows changed.
+- =changed= ={"threads":[N...]}=: threads whose rows changed; none named
+  means any may have, their ids too.
 - =arrived= ={"account","folder","count","threads":[N...]}=: new mail, for
   the toast.
 - =error= ={"op":S,"message":S}=: what failed in the background, as

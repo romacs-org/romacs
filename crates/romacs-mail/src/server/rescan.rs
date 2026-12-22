@@ -50,7 +50,7 @@ pub(super) fn run_index_pass(
     }
     let unchanged = res
         .as_ref()
-        .is_ok_and(|s| s.files_scanned == 0 && s.files_removed == 0 && s.changed_threads.is_empty());
+        .is_ok_and(|s| !s.rebuilt && s.files_scanned == 0 && s.files_removed == 0 && s.changed_threads.is_empty());
     if unchanged && quiet && !emitted_progress.load(Ordering::Relaxed) {
         return;
     }
@@ -78,7 +78,10 @@ fn publish_index_outcome(
     if stats.messages_added > 0 {
         shared.find.refresh_book(&shared.paths.index_path);
     }
-    if !stats.changed_threads.is_empty() || stats.messages_added > 0 {
+    if stats.rebuilt {
+        // No thread named: views read all of theirs again.
+        shared.emit_changed(&[]);
+    } else if !stats.changed_threads.is_empty() || stats.messages_added > 0 {
         shared.emit_changed(&stats.changed_threads);
     }
     if msgs > 0

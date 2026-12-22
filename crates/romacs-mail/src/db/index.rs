@@ -24,6 +24,10 @@ use std::time::UNIX_EPOCH;
 const PARSE_CHUNK_SIZE: usize = 1024;
 const COMMIT_BATCH_SIZE: usize = 4096;
 
+/// The `config` key that stands while messages are in the index without
+/// their threads: from before the first bulk batch to the last commit.
+const BULK_UNFINISHED: &str = "bulk_index_unfinished";
+
 /// Summary returned by an index or rescan pass.
 #[derive(Debug, Clone, Default)]
 pub struct IndexStats {
@@ -35,6 +39,8 @@ pub struct IndexStats {
     pub files_removed: u64,
     /// Thread ids affected (populated for incremental rescans).
     pub changed_threads: Vec<i64>,
+    /// Every thread was made anew, whatever `changed_threads` names.
+    pub rebuilt: bool,
 }
 
 struct ParsedFile {
@@ -55,16 +61,41 @@ pub fn index_maildir<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: F,
 ) -> Result<IndexStats, MailError> {
+    let recovered = is_bulk_unfinished(conn)?;
+    if recovered {
+        finish_bulk(conn)?;
+    }
     let root = expand_tilde(&config.root);
-    if !root.is_dir() {
-        return Ok(IndexStats::default());
-    }
     let has_msgs: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM messages)", [], |r| r.get(0))?;
-    if has_msgs {
-        incremental_rescan(conn, &root, config, &on_progress)
+    let mut stats = if !root.is_dir() {
+        IndexStats::default()
+    } else if has_msgs {
+        incremental_rescan(conn, &root, config, &on_progress)?
     } else {
-        bulk_initial_index(conn, &root, config, &on_progress)
-    }
+        bulk_initial_index(conn, &root, config, &on_progress)?
+    };
+    stats.rebuilt |= recovered;
+    Ok(stats)
+}
+
+fn is_bulk_unfinished(conn: &Connection) -> Result<bool, MailError> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM config WHERE key = ?1)", [BULK_UNFINISHED], |r| r.get(0))?)
+}
+
+fn begin_bulk(conn: &Connection) -> Result<(), MailError> {
+    conn.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?1, '')", [BULK_UNFINISHED])?;
+    drop_secondary_indexes(conn)
+}
+
+/// Thread the messages the bulk batches committed, all of them or some.
+fn finish_bulk(conn: &mut Connection) -> Result<(), MailError> {
+    conn.execute_batch(SECONDARY_INDEXES)?;
+    let tx = conn.transaction()?;
+    drop_stored_authors(&tx)?;
+    rebuild_all_threads_in(&tx)?;
+    tx.execute("DELETE FROM config WHERE key = ?1", [BULK_UNFINISHED])?;
+    tx.commit()?;
+    Ok(())
 }
 
 fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
@@ -81,7 +112,7 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
         .into_par_iter()
         .filter_map(|sub| try_list_maildir_files(&sub.dir_path, &ignores).ok().map(|f| (sub, f)))
         .collect();
-    let ok_subdirs: Vec<MaildirSubdir> = listed.iter().map(|(s, _)| s.clone()).collect();
+    let mut ok_subdirs: Vec<MaildirSubdir> = listed.iter().map(|(s, _)| s.clone()).collect();
     let file_jobs: Vec<(String, PathBuf)> = listed
         .into_iter()
         .flat_map(|(sub, paths)| paths.into_iter().map(move |p| (sub.folder.clone(), p)))
@@ -92,35 +123,33 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
 
     let total = u64::try_from(file_jobs.len()).unwrap_or(0);
     on_progress(0, total);
-    drop_secondary_indexes(conn)?;
+    begin_bulk(conn)?;
 
     let (tx_chan, rx_chan) = bounded::<Vec<ParsedFile>>(8);
-    let stats = std::thread::scope(|scope| -> Result<IndexStats, MailError> {
+    let (mut stats, unread) = std::thread::scope(|scope| -> Result<_, MailError> {
         let producer = scope.spawn(|| {
+            let mut unread = FxHashSet::default();
             for chunk in file_jobs.chunks(PARSE_CHUNK_SIZE) {
-                let parsed: Vec<ParsedFile> = chunk
-                    .par_iter()
-                    .filter_map(|(folder, path)| parse_one_file(folder, path))
-                    .collect();
+                let (parsed, failed) = parse_files(chunk);
+                unread.extend(failed);
                 if tx_chan.send(parsed).is_err() {
                     break;
                 }
             }
             drop(tx_chan);
+            unread
         });
         let result = write_bulk_batches(conn, rx_chan, &tagger, total, on_progress);
-        producer
+        let unread = producer
             .join()
             .map_err(|_| MailError::Internal("indexer producer thread panicked".into()))?;
-        result
+        Ok((result?, unread))
     })?;
 
+    ok_subdirs.retain(|dir| !unread.contains(&dir.dir_path));
     save_dir_mtimes(conn, &ok_subdirs)?;
-    conn.execute_batch(SECONDARY_INDEXES)?;
-    let tx = conn.transaction()?;
-    drop_stored_authors(&tx)?;
-    rebuild_all_threads_in(&tx)?;
-    tx.commit()?;
+    finish_bulk(conn)?;
+    stats.rebuilt = true;
     on_progress(total, total);
     Ok(stats)
 }
@@ -179,7 +208,7 @@ fn flush_bulk_batch(
         *next_msg_id += 1;
         seen_mids.insert(mid.clone(), (db_id, is_archive));
         stats.messages_added += 1;
-        insert_new_message_rows(&tx, db_id, &mid, &item, tagger)?;
+        insert_message_with_tags(&tx, db_id, &mid, &item, &tagger.tags(&item))?;
     }
     tx.commit()?;
     Ok(())
@@ -192,17 +221,6 @@ fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -> Result<()
     )?;
     stmt.execute(params![item.path, msg_id, item.folder, item.mtime, item.size])?;
     Ok(())
-}
-
-fn insert_new_message_rows(
-    tx: &Connection,
-    db_id: i64,
-    mid: &str,
-    item: &ParsedFile,
-    tagger: &Tagger,
-) -> Result<(), MailError> {
-    let tags = tagger.tags(item);
-    insert_message_with_tags(tx, db_id, mid, item, &tags)
 }
 
 fn insert_message_with_tags(
@@ -323,19 +341,7 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     let tagger = Tagger::new(config, indexer_tags);
     let total = u64::try_from(diff.new_files.len()).unwrap_or(0);
     on_progress(0, total);
-    let parsed_or_err: Vec<Result<ParsedFile, PathBuf>> = diff
-        .new_files
-        .par_iter()
-        .map(|(folder, path)| parse_one_file(folder, path).ok_or_else(|| path.clone()))
-        .collect();
-    let mut parsed = Vec::with_capacity(parsed_or_err.len());
-    let mut parse_failed = FxHashSet::default();
-    for item in parsed_or_err {
-        match item {
-            Ok(p) => parsed.push(p),
-            Err(path) => parse_failed.extend(path.parent().map(Path::to_path_buf)),
-        }
-    }
+    let (parsed, parse_failed) = parse_files(&diff.new_files);
     if !parse_failed.is_empty() {
         defer_stale_removals(&mut diff.removed_paths, &mut diff.failed_dirs, &parse_failed);
     }
@@ -720,6 +726,24 @@ pub fn update_message_excluded_mask(tx: &Connection, msg_id: i64) -> Result<(), 
         params![mask, msg_id],
     )?;
     Ok(())
+}
+
+/// Parse `(folder, path)` files in parallel: those that could be read, and
+/// the directories of those that could not.
+fn parse_files(files: &[(String, PathBuf)]) -> (Vec<ParsedFile>, FxHashSet<PathBuf>) {
+    let read: Vec<Result<ParsedFile, &Path>> = files
+        .par_iter()
+        .map(|(folder, path)| parse_one_file(folder, path).ok_or(path.as_path()))
+        .collect();
+    let mut parsed = Vec::with_capacity(read.len());
+    let mut failed = FxHashSet::default();
+    for item in read {
+        match item {
+            Ok(file) => parsed.push(file),
+            Err(path) => failed.extend(path.parent().map(Path::to_path_buf)),
+        }
+    }
+    (parsed, failed)
 }
 
 fn parse_one_file(folder: &str, path: &Path) -> Option<ParsedFile> {
