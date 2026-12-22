@@ -74,17 +74,18 @@ pub fn list_ids(root: &Path, query: &IdQuery, stop: Stop<'_>) -> io::Result<List
     Ok(Listed { ids, names: Names { at, names } })
 }
 
-/// What listing ROOT now would keep for QUERY, from KNOWN, an earlier
-/// listing's names; None once a session was made or removed since, when a
-/// prefix they match once could now match two.
+/// What QUERY keeps of ROOT's sessions now, sorted. KNOWN, an earlier
+/// listing's names, is read again only if a session was made or removed
+/// since: the names alone, then a stat for each one that matches.
 ///
 /// # Errors
-/// Returns an I/O error if `root` exists but cannot be opened.
-pub fn recall_ids(root: &Path, known: &Names, query: &IdQuery) -> io::Result<Option<Vec<String>>> {
-    let Some(fd) = open_root(root)? else { return Ok(Some(Vec::new())) };
-    if known.at.is_none() || statx_mtime(&fd, ".") != known.at { return Ok(None); }
+/// Returns an I/O error if `root` exists but cannot be opened or listed.
+pub fn recall_ids(root: &Path, known: &mut Names, query: &IdQuery) -> io::Result<Vec<String>> {
+    let Some(fd) = open_root(root)? else { return Ok(Vec::new()) };
+    let at = statx_mtime(&fd, ".");
+    if at.is_none() || at != known.at { *known = Names { at, names: dir_names(root)? }; }
     let mut rel = String::with_capacity(64);
     let mut ids: Vec<String> = known.names.iter().filter(|id| query.keeps(&fd, id, &mut rel)).cloned().collect();
     ids.sort();
-    Ok(Some(ids))
+    Ok(ids)
 }
