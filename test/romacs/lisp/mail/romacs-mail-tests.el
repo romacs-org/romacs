@@ -182,6 +182,21 @@
         (should-error (romacs-mail-forward msg) :type 'user-error)
         (should (equal buffers (buffer-list)))))))
 
+(ert-deftest romacs-mail-an-answer-that-fails-holds-up-no-other ()
+  (let* ((conn (romacs-mail--conn-make))
+         (process (make-pipe-process :name "romacs-mail-test" :noquery t))
+         (debug-on-error nil)
+         said got)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mail--notify) (lambda (text &rest _) (push text said))))
+          (process-put process 'romacs-mail-conn conn)
+          (puthash 1 (lambda (&rest _) (user-error "No file")) (romacs-mail--conn-pending conn))
+          (puthash 2 (lambda (result _err) (setq got result)) (romacs-mail--conn-pending conn))
+          (romacs-mail--filter process '("{\"id\":1,\"result\":1}" "{\"id\":2,\"result\":2}"))
+          (should (equal got 2))
+          (should (equal said '("No file"))))
+      (delete-process process))))
+
 (ert-deftest romacs-mail-defaults-bind-cx-m-and-agent ()
   (let ((was romacs-defaults-mode)
         (orig-key (lookup-key ctl-x-map "m")))
