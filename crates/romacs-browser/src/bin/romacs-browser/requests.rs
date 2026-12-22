@@ -15,6 +15,7 @@ use romacs_browser_proto::{Go, Push, Request, Viewport};
 
 use crate::adblock_cef;
 use crate::client;
+use crate::watch;
 use romacs_browser::hold::Offer;
 use crate::state::{self, Page};
 
@@ -24,10 +25,6 @@ const HOLD_MS: i64 = 500;
 
 /// How long the helper waits for its pages to close once asked to end.
 const END_GRACE_MS: i64 = 5000;
-
-/// The most paints a second a framed page makes: a display's rate, and
-/// what the frame socket is measured at.
-const FRAME_RATE: i32 = 120;
 
 /// Fallback bound before launching a bootstrapped page if its `DevTools`
 /// registration acks never arrive.
@@ -122,6 +119,7 @@ fn perform(request: Request) {
             }
         }
         Request::Resize { page, viewport } => resize(page, viewport),
+        Request::Watched { page, watched } => watch::set(page, watched),
         Request::Focus { page, focused } => {
             if let Some(host) = host(page) {
                 host.set_focus(i32::from(focused));
@@ -320,6 +318,7 @@ fn finish_open(
         host.close_browser(1);
         return;
     }
+    watch::settle(page, &host);
     init_page_scripts(page, url, initial_host, bootstrap, &host);
 }
 
@@ -348,8 +347,7 @@ pub fn init_page_scripts(page: u64, url: &str, initial_host: &str, bootstrap: bo
     }
 }
 
-/// A page’s window and settings. A visible page paints
-/// at most [`FRAME_RATE`] a second.
+/// A page’s window and settings, at the rate of a page not watched yet.
 fn windowless(painting: state::Painting) -> (WindowInfo, BrowserSettings) {
     let (mut window, mut settings) = (WindowInfo::default(), BrowserSettings::default());
     make_windowless(&mut window, &mut settings, painting);
@@ -360,8 +358,8 @@ fn windowless(painting: state::Painting) -> (WindowInfo, BrowserSettings) {
 pub fn make_windowless(window: &mut WindowInfo, settings: &mut BrowserSettings, painting: state::Painting) {
     *window = window.clone().set_as_windowless(Default::default());
     window.shared_texture_enabled = i32::from(painting == state::Painting::Accelerated);
-    if painting != state::Painting::Headless {
-        settings.windowless_frame_rate = FRAME_RATE;
+    if let Some(rate) = watch::rate(painting, false) {
+        settings.windowless_frame_rate = rate;
     }
 }
 

@@ -35,10 +35,11 @@ const AR24: u32 = u32::from_le_bytes(*b"AR24");
 const AB24: u32 = u32::from_le_bytes(*b"AB24");
 
 #[cfg(target_os = "linux")]
-/// Send PAGE's paint INFO, if the helper has a frame socket.
+/// Send PAGE's paint INFO, if the helper has a frame socket and a surface
+/// shows PAGE.
 pub fn send(page: u64, info: &AcceleratedPaintInfo) {
     let Some((paint, fds)) = describe(page, info) else { return };
-    let outcome = state::with(|helper| helper.frames.as_mut().map(|frames| frames.paint(paint, &fds))).flatten();
+    let outcome = state::with(|helper| helper.frames_for(page).map(|frames| frames.paint(paint, &fds))).flatten();
     closed(outcome);
 }
 
@@ -50,7 +51,7 @@ pub fn send_popup(page: u64, info: &AcceleratedPaintInfo) {
     let outcome = state::with(|helper| {
         let rect = helper.pages.get(&page)?.popup?;
         let popup = frame::PopupPaint { x: rect.x, y: rect.y, paint };
-        helper.frames.as_mut().map(|frames| frames.popup(popup, &fds))
+        helper.frames_for(page).map(|frames| frames.popup(popup, &fds))
     });
     closed(outcome.flatten());
 }
@@ -77,7 +78,7 @@ pub fn send_software(page: u64, view: bool, buffer: *const u8, width: c_int, hei
             let rect = helper.pages.get(&page)?.popup?;
             Change::Popup { origin: (rect.x, rect.y), pixels }
         };
-        helper.frames.as_mut()?.present(page, change)
+        helper.frames_for(page)?.present(page, change)
     });
     closed(outcome.flatten());
 }

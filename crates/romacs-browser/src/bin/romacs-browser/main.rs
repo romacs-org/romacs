@@ -29,6 +29,7 @@ mod prompts;
 mod render;
 mod requests;
 mod state;
+mod watch;
 
 use std::ffi::{CString, OsString, c_char};
 use std::os::unix::ffi::OsStringExt;

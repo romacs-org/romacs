@@ -73,6 +73,8 @@ pub struct Page {
     /// The page's popup widget (an open `<select>` list), while it shows:
     /// where in the view, in device pixels.
     pub popup: Option<romacs_browser::view::DeviceRect>,
+    /// A surface shows the page's paints (`watch.rs`).
+    pub watched: bool,
     /// A page a page opened, from CEF's word that it will be made until
     /// it was: nothing of it is pushed before the session hears of it.
     pub opening: Option<crate::popups::Opening>,
@@ -89,7 +91,7 @@ impl Page {
             requested: vec![(load, (!url.is_empty()).then(|| url.to_owned()))], latest: load, started: 0, error_end: None,
             started_url: None, failed: None, hold: Hold::new(hidden), buttons: 0, host, blocked_count,
             cosmetics: PageCosmetics::default(), bootstrap_blank: false, bootstrap_url: None, bootstrap_pending: 0,
-            closing: false, prompts: Vec::new(), popup: None, opening: None,
+            closing: false, prompts: Vec::new(), popup: None, watched: false, opening: None,
         }
     }
 
@@ -161,7 +163,7 @@ pub fn with<R>(f: impl FnOnce(&mut Helper) -> R) -> Option<R> {
 }
 
 /// Only the accelerated sink accepts a borrowed GPU texture. Both
-/// visible modes request the display frame rate from CEF.
+/// visible modes ask CEF for a frame rate (`watch.rs`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Painting {
     Headless,

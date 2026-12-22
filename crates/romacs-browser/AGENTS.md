@@ -14,9 +14,8 @@ Chromium runs it again as each subprocess.
 ## Contracts
 - `romacs-browser --control-fd N --profile DIR` and `--headless` or
   `--frames-fd M`; the rest is CEF's. Exits: `romacs_browser_proto::exit`.
-  Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:`
-  (missing `Display` or `SoftwareDisplay`), `display-failed:`,
-  or `frames-closed:`.
+  Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:` (no
+  `Display` or `SoftwareDisplay`), `display-failed:` or `frames-closed:`.
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
 - A page's pending state is pushed before each of its events, changed
@@ -26,9 +25,10 @@ Chromium runs it again as each subprocess.
   that serial. An error page ends as its failed load, or nothing once a
   newer request came; a replaced request's abort ends nothing. With none
   waiting, the state before the end says loading ended.
-- A framed page paints at most 120 a second, a popup widget at its last
-  `OnPopupSize` origin; each waits 50 ms at most for its ack, else is dropped.
-  Software paints compose popups here and reuse surface-frames v1 regions only after ack.
+- A framed page a surface shows (`Request::Watched`, `watch.rs`) paints at most
+  120 a second; any other 10, none sent, each still letting held input go. A
+  popup widget paints at its last `OnPopupSize` origin. A paint is dropped when
+  unacked for 50 ms. Software paints hold popups and reuse regions once acked.
 
 ## Tests
 - `cargo test --offline -p romacs-browser`: units, the staged helper (`crates/romacs-browser/tests/helper.rs`);

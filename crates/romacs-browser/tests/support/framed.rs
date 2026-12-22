@@ -7,18 +7,19 @@ use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use romacs_browser_proto::stage::Runtime;
-use romacs_browser_proto::{FRAME_CLASS, Push, Request, exit, frame};
+use romacs_browser_proto::{Button, FRAME_CLASS, Mouse, Push, Request, exit, frame};
 use romacs_infra::display::DisplaySession;
 use romacs_record::{Decoder, Hello};
 
 use super::formats;
+use super::processes::cpu;
 use super::runtime::cef;
-use super::session::{BOUND, Launch, Session, evaluate_call, fixture, scratch, shut, spawn_with, staged, viewport, wait};
+use super::session::{BOUND, Launch, Session, evaluate_call, fixture, scratch, shut, spawn_with, staged, value_of, viewport, wait};
 use super::POPUP;
 
 /// The test's side of a frame socket: it plays the display runtime, keeps
@@ -28,12 +29,14 @@ struct Display {
     /// Descriptors that came beside the paints.
     fds: Arc<Mutex<usize>>,
     ack: Arc<AtomicBool>,
+    /// Paints of popup widgets, never acked.
+    popups: Arc<AtomicUsize>,
 }
 
 impl Display {
     fn play(stream: UnixStream) -> Self {
-        let display = Self { paints: Arc::default(), fds: Arc::default(), ack: Arc::new(AtomicBool::new(true)) };
-        let (paints, fds, ack) = (display.paints.clone(), display.fds.clone(), display.ack.clone());
+        let display = Self { paints: Arc::default(), fds: Arc::default(), ack: Arc::new(AtomicBool::new(true)), popups: Arc::default() };
+        let (paints, fds, ack, popups) = (display.paints.clone(), display.fds.clone(), display.ack.clone(), display.popups.clone());
         let mut bytes = Vec::new();
         Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::frame_class()] }.record().encode_into(&mut bytes);
         (&stream).write_all(&bytes).expect("the display's hello");
@@ -47,10 +50,14 @@ impl Display {
                 }
                 *fds.lock().expect("fds") += arrived.len();
                 while let Some(record) = decoder.pop().expect("well-formed frames") {
-                    if record.class != FRAME_CLASS || record.kind != frame::PAINT {
-                        continue;
-                    }
-                    let paint = frame::Paint::decode(&record.payload).expect("a paint");
+                    let paint = match (record.class, record.kind) {
+                        (FRAME_CLASS, frame::PAINT) => frame::Paint::decode(&record.payload).expect("a paint"),
+                        (FRAME_CLASS, frame::POPUP_PAINT) => {
+                            popups.fetch_add(1, Ordering::SeqCst);
+                            continue;
+                        }
+                        _ => continue,
+                    };
                     if ack.load(Ordering::SeqCst) {
                         let mut bytes = Vec::new();
                         romacs_record::record::encode(paint.seq, FRAME_CLASS, frame::ACK, &frame::ack(paint.page, paint.seq), &mut bytes);
@@ -133,6 +140,22 @@ fn framed(dir: &Path, runtime: &Runtime, (node, formats): &(u64, Vec<(u32, u64)>
     (child, session, display)
 }
 
+/// Open page 1 at URL, shown, and WATCHED when a surface shows it, as the
+/// session tells it right after the open.
+fn open(session: &mut Session, url: String, watched: bool) {
+    session.send(&Request::Open { page: 1, url, viewport: viewport(), hidden: false, load: 1 });
+    if watched {
+        session.send(&Request::Watched { page: 1, watched });
+    }
+}
+
+/// Click page 1 at (X, Y).
+fn click(session: &mut Session, (x, y): (i32, i32)) {
+    for action in [Mouse::Down { button: Button::Left, clicks: 1 }, Mouse::Up { button: Button::Left, clicks: 1 }] {
+        session.send(&Request::Mouse { page: 1, action, x, y, mods: 0 });
+    }
+}
+
 /// The count after `dropped=` in the helper's last words.
 fn dropped(stderr: &str) -> u64 {
     stderr.lines().find_map(|line| line.strip_prefix("frames: ")).and_then(|line| line.split_once("dropped=")).and_then(|(_, n)| n.trim().parse().ok())
@@ -145,7 +168,7 @@ fn a_framed_page_paints_at_its_rate_only_while_it_changes_and_shows() {
     let dir = scratch("framed");
     let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, None);
     let moving = animation(&dir);
-    session.send(&Request::Open { page: 1, url: moving.clone(), viewport: viewport(), hidden: false, load: 1 });
+    open(&mut session, moving.clone(), true);
     session.wait_for_load(1, 1);
     display.after(0);
     let rate = f64::from(display.over(Duration::from_secs(5))) / 5.0;
@@ -192,7 +215,7 @@ fn a_framed_page_paints_beside_an_x_display() {
         Err(error) => return drop(writeln!(std::io::stderr(), "skipped: no private Xvfb: {error}")),
     };
     let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, Some(&x));
-    session.send(&Request::Open { page: 1, url: animation(&dir), viewport: viewport(), hidden: false, load: 1 });
+    open(&mut session, animation(&dir), true);
     display.after(0);
     let rate = f64::from(display.over(Duration::from_secs(2))) / 2.0;
     let on = x.env().iter().find(|(name, _)| name == "DISPLAY").map_or("?", |(_, value)| value.as_str());
@@ -219,14 +242,15 @@ fn a_framed_helper_needs_its_display_first() {
 }
 
 /// A popup starts hidden, so its first paints may come before the session
-/// binds a surface for it: shown, even a still one paints again.
+/// binds a surface for it: watched, then shown, as the session does it,
+/// even a still one paints again.
 #[test]
 fn a_framed_popup_paints_once_shown() {
     let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
     let dir = scratch("framed-popup");
     let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
     let still = fixture(&dir, "still.html", "Still");
-    session.send(&Request::Open { page: 1, url: still.clone(), viewport: viewport(), hidden: false, load: 1 });
+    open(&mut session, still.clone(), true);
     session.wait_for_load(1, 1);
     evaluate_call(&mut session, 11, &format!("open({}, 'p', 'width=300,height=200') !== null", serde_json::json!(still)));
     session.until("the popup", |push| matches!(push, Push::PopupOpened { page: POPUP, .. }));
@@ -234,6 +258,7 @@ fn a_framed_popup_paints_once_shown() {
     std::thread::sleep(Duration::from_millis(500));
     let popup_paints = || display.paints.lock().expect("paints").iter().filter(|(_, paint)| paint.page == POPUP).count();
     let before = popup_paints();
+    session.send(&Request::Watched { page: POPUP, watched: true });
     session.send(&Request::Hidden { page: POPUP, hidden: false });
     let deadline = Instant::now() + BOUND;
     while popup_paints() <= before {
@@ -241,5 +266,131 @@ fn a_framed_popup_paints_once_shown() {
         std::thread::sleep(Duration::from_millis(10));
     }
     display.check(&gpu.1);
+    shut(child, session);
+}
+
+/// An animated page with a text field at (20, 200), counting its own
+/// frames in `drawn`.
+fn counting(dir: &Path) -> String {
+    let path = dir.join("counting.html");
+    let html = "<!doctype html><title>Counting</title><style>body{margin:0;background:white}\
+                #anim{position:absolute;left:20px;top:20px;width:80px;height:80px;background:#004080;\
+                animation:slide 1s linear infinite alternate}@keyframes slide{to{transform:translateX(400px)}}\
+                input{position:absolute;left:20px;top:200px;width:200px;height:30px}</style><div id=anim></div><input>\
+                <script>let drawn = 0; const count = () => { drawn++; requestAnimationFrame(count); }; count();</script>";
+    std::fs::write(&path, html).expect("fixture");
+    format!("file://{}", path.display())
+}
+
+/// Page 1's own frames, the paints that reached DISPLAY and the CPU
+/// seconds the helper GROUP's GPU process and all its processes took, each
+/// a second, over about 5 s; printed as WHAT. The first two come back.
+fn cost(what: &str, session: &mut Session, display: &Display, group: u32) -> (f64, f64) {
+    let mut sample = |request| {
+        evaluate_call(session, request, "drawn");
+        let frames = value_of(session, request).as_f64().expect("a count");
+        (Instant::now(), frames, display.count(), cpu(group))
+    };
+    let before = sample(100);
+    std::thread::sleep(Duration::from_secs(5));
+    let after = sample(101);
+    let seconds = (after.0 - before.0).as_secs_f64();
+    let frames = (after.1 - before.1) / seconds;
+    let paints = f64::from(u32::try_from(after.2 - before.2).expect("a count")) / seconds;
+    println!("{what}: {frames:.1} page frames/s, {paints:.1} paints sent/s, CPU {:.3} s/s in the GPU process, {:.3} s/s in the helper",
+             (after.3.0 - before.3.0) / seconds, (after.3.1 - before.3.1) / seconds);
+    (frames, paints)
+}
+
+/// Click page 1's text field and press a key, until it says so: how long
+/// that took. Again every 2 s: `hold.rs` gives input up to a document that
+/// has not painted within its bound, and Chromium drops it.
+fn typed(session: &mut Session) -> Duration {
+    let start = Instant::now();
+    session.send(&Request::Focus { page: 1, focused: true });
+    while start.elapsed() < BOUND {
+        let sent = Instant::now();
+        click(session, (60, 215));
+        session.send(&Request::Key { page: 1, key: 0x41, mods: 0, text: "a".into(), commands: vec![] });
+        while sent.elapsed() < Duration::from_secs(2) {
+            if session.evaluate(50, "document.querySelector('input').value").is_some_and(|value| value != "") {
+                return start.elapsed();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    panic!("the page never took a click and a key");
+}
+
+/// A page no surface shows runs slowly and sends no paint, yet takes input
+/// and gives a picture; one a surface shows paints at the full rate, and
+/// is slow and silent again once none does.
+#[test]
+fn an_unwatched_page_sends_no_paint_but_answers() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-unwatched");
+    let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
+    open(&mut session, counting(&dir), false);
+    session.wait_for_load(1, 1);
+    println!("unwatched: a click and a key took {:?}, the first paints included", typed(&mut session));
+    session.send(&Request::Navigate { page: 1, url: format!("{}?again", counting(&dir)), load: 2 });
+    session.wait_for_load(1, 2);
+    println!("unwatched: a click and a key at a load's end took {:?}", typed(&mut session));
+    session.send(&Request::Call { page: 1, request: 51, method: "Page.captureScreenshot".into(), params: r#"{"format":"png"}"#.into() });
+    let shot = session.until("the picture", |push| matches!(push, Push::Reply { request: 51, .. }));
+    assert!(matches!(&shot, Push::Reply { ok: true, result, .. } if result.contains("\"data\":\"iVBOR")), "{shot:?}");
+
+    let (frames, _) = cost("unwatched", &mut session, &display, child.id());
+    assert_eq!(display.count(), 0, "an unwatched page's paints were sent");
+    assert!((1.0..=15.0).contains(&frames), "an unwatched page ran at {frames:.1} frames a second");
+
+    session.send(&Request::Watched { page: 1, watched: true });
+    display.after(0);
+    let (frames, paints) = cost("watched", &mut session, &display, child.id());
+    assert!(frames >= 30.0 && paints >= 30.0, "a watched page ran at {frames:.1} frames and {paints:.1} paints a second");
+    display.check(&gpu.1);
+
+    session.send(&Request::Watched { page: 1, watched: false });
+    std::thread::sleep(Duration::from_millis(500));
+    let before = display.count();
+    let (frames, _) = cost("unwatched again", &mut session, &display, child.id());
+    assert_eq!(display.count(), before, "a page no longer watched still sent paints");
+    assert!((1.0..=15.0).contains(&frames), "a page no longer watched ran at {frames:.1} frames a second");
+    shut(child, session);
+}
+
+/// A still page has nothing new to paint, and its popup widget neither:
+/// each paints again once a surface shows the page, and the page once more
+/// for another surface.
+#[test]
+fn a_still_page_and_its_popup_widget_paint_once_watched() {
+    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
+    let dir = scratch("framed-still-watched");
+    let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
+    let path = dir.join("select.html");
+    std::fs::write(&path, "<!doctype html><title>Select</title><style>select{position:absolute;left:20px;top:20px;width:200px}</style>\
+                           <select><option>One<option>Two<option>Three</select>").expect("fixture");
+    open(&mut session, format!("file://{}", path.display()), false);
+    session.wait_for_load(1, 1);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(display.count(), 0, "an unwatched page's paints were sent");
+    session.send(&Request::Watched { page: 1, watched: true });
+    display.after(0);
+    session.send(&Request::Watched { page: 1, watched: false });
+    click(&mut session, (100, 30));
+    std::thread::sleep(Duration::from_secs(1));
+    let (before, popups) = (display.count(), display.popups.load(Ordering::SeqCst));
+    assert_eq!(popups, 0, "an unwatched page's popup widget was sent");
+    session.send(&Request::Watched { page: 1, watched: true });
+    display.after(before);
+    let deadline = Instant::now() + BOUND;
+    while display.popups.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the open popup widget never painted");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let before = display.count();
+    session.send(&Request::Watched { page: 1, watched: true });
+    display.after(before);
     shut(child, session);
 }
