@@ -477,25 +477,6 @@ impl Vm {
         self.display_state.busy_badge_colors.push((frame, colors));
         Ok(colors)
     }
-    /// Commit scalar display mutations only after the frozen frame has painted.
-    pub fn display_apply_journal(&mut self) -> bool {
-        let mut changed = false;
-        self.referrers();
-        let (windows, objects) = (self.referrers.as_ref().map_or(&[][..], |r| &r.windows), &mut self.objects);
-        for &i in windows {
-            if let Object::Window(w) = objects.entry_mut(i)
-                && let Some(next) = w.pending_vscroll.take()
-                && next != w.vscroll_px
-            {
-                w.vscroll_px = next;
-                changed = true;
-            }
-        }
-        if changed {
-            self.display_state.version += 1;
-        }
-        changed
-    }
     /// Record a display diagnostic the host reports after the paint.
     pub(crate) fn display_diagnostic(&mut self, text: String) {
         self.display_state.diagnostics.get_mut().push(text);

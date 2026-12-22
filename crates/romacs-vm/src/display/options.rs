@@ -97,29 +97,13 @@ impl Vm {
         let line = f64::from(self.window_state.line.max(1));
         let next = px::extent64(if pixels { amount } else { line * amount });
         let window = self.decode_window(self.mutator.stack[start], crate::window::WindowReq::Live)?;
-        let building_band = self.display_state.building_band;
-        let (deferred, changed) = {
+        if self.display_state.building_band {
             let w = self.window_mut(window)?;
-            if building_band {
-                let mut deferred = false;
-                if next != w.vscroll_px || w.pending_vscroll.is_some() {
-                    deferred = w.pending_vscroll.is_none();
-                    w.pending_vscroll = Some(next);
-                }
-                (deferred, false)
-            } else {
-                let changed = w.vscroll_px != next;
-                w.vscroll_px = next;
-                (false, changed)
+            if (next != w.vscroll_px || w.pending_vscroll.is_some()) && w.pending_vscroll.replace(next).is_none() {
+                self.display_diagnostic(":eval: deferred set-window-vscroll until after paint (D-ML1)".into());
             }
-        };
-        if deferred {
-            self.display_state.diagnostics.get_mut().push(
-                ":eval: deferred set-window-vscroll until after paint (D-ML1)".into(),
-            );
-        }
-        if changed {
-            self.display_state.version += 1;
+        } else {
+            self.set_window_vscroll_px(window, next)?;
         }
         self.window_vscroll_of(next, pixels)
     }
