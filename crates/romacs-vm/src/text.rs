@@ -186,7 +186,7 @@ impl TextBody {
         }
     }
     fn empty() -> Self {
-        Self::from_store(StoreBuf::new(&Piece::default(), true))
+        Self::from_store(StoreBuf::unlogged(&Piece::default(), true))
     }
     pub(crate) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         self.treesit.visit_values(visit);
@@ -298,7 +298,7 @@ impl Text {
     }
     /// A new multibyte text from a store PIECE.
     pub(crate) fn from_piece(piece: &Piece) -> Self {
-        Self::of(TextBody::from_store(StoreBuffer::new(piece, true)))
+        Self::of(TextBody::from_store(StoreBuffer::unlogged(piece, true)))
     }
     /// An empty text, a new buffer's.
     pub(crate) fn empty() -> Self {

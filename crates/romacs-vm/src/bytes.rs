@@ -338,7 +338,7 @@ impl ByteBuffer {
         } else {
             self.store.markers().between(0, len).into_iter().map(|(id, _, bias)| (id, bias)).collect()
         };
-        self.store = StoreBuf::new(&Piece::octets(&[]), false);
+        self.store = StoreBuf::unlogged(&Piece::octets(&[]), false);
         for (id, bias) in markers {
             crate::text::apply_store_marker(&mut self.store, id, Some((0, bias)))?;
         }
@@ -377,7 +377,7 @@ impl ByteBuffer {
         let len = bytes.len();
         ByteBuffer {
             state,
-            store: StoreBuf::new(&Piece::octets(bytes), false),
+            store: StoreBuf::unlogged(&Piece::octets(bytes), false),
             syntax_table: Value::NIL,
             category_table: Value::NIL,
             case_tables: [Value::NIL; 4],

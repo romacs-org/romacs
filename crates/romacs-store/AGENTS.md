@@ -16,9 +16,9 @@ data, edited by serializable ops and transactions.
 - Positions are byte offsets into GNU's internal form, below 4 GiB: a longer
   edit is `Error::TooLong`. `Text` converts to characters and lines, O(log n).
 - `Buffer::apply` takes one `Op`, bumps the version, logs it and returns a
-  `Delta` (old range, new length, removed text with its runs, changed
-  property segments) for the VM's undo and indexes;
-  `since(V)` reads the log: `LOG_KEEP` ops at least, trimmed 64 at a time.
+  `Delta` (old range, new length, removed text and runs, changed property
+  segments) for the VM's undo and indexes; `since(V)` reads the log: at least
+  `LOG_KEEP` ops, trimmed 64 at a time, none in an `unlogged` text (the VM's).
 - A `Txn` edits a clone of the head and commits if nothing landed since its
   base, else `CommitError::Conflict`; callers serialize by the buffer's lock.
 - A `TextId` names a text, which indirect buffers share. Each buffer's
