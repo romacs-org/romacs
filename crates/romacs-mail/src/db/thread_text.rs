@@ -29,8 +29,8 @@ pub struct MessageText {
 pub struct ThreadText {
     /// The thread.
     pub thread: i64,
-    /// Its message ids as [`message_ids`] gives them: what a cached copy is checked against.
-    pub ids: Vec<i64>,
+    /// Its mails as [`mails`] gives them: what a cached copy is checked against.
+    pub mails: Vec<String>,
     messages: Vec<MessageText>,
 }
 
@@ -47,12 +47,12 @@ pub struct FilterMatch {
     pub hit: Option<Hit>,
 }
 
-/// The ids of `thread`'s messages, sorted.
+/// The names of `thread`'s mails, in index order.
 ///
 /// # Errors
 /// Returns `MailError::Db`.
-pub fn message_ids(conn: &Connection, thread: i64) -> Result<Vec<i64>, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT id FROM messages WHERE thread_id = ?1 ORDER BY id")?;
+pub fn mails(conn: &Connection, thread: i64) -> Result<Vec<String>, MailError> {
+    let mut stmt = conn.prepare_cached("SELECT name FROM messages WHERE thread_id = ?1 ORDER BY id")?;
     Ok(stmt.query_map([thread], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -74,7 +74,7 @@ pub fn load(conn: &Connection, thread: i64) -> Result<ThreadText, MailError> {
         let folded = fold(&format!("{from}\n{subject}\n{own}"));
         MessageText { id: *id, mail: mail.clone(), own, folded }
     });
-    Ok(ThreadText { thread, ids: rows.into_iter().map(|r| r.0).collect(), messages })
+    Ok(ThreadText { thread, mails: rows.into_iter().map(|r| r.1).collect(), messages })
 }
 
 /// The messages of `text` that hold every one of `words`, each anywhere
@@ -104,7 +104,7 @@ mod tests {
                 folded: fold(&format!("{from}\nSubject\n{body}")),
             })
             .collect();
-        ThreadText { thread: 1, ids: Vec::new(), messages }
+        ThreadText { thread: 1, mails: Vec::new(), messages }
     }
 
     #[test]

@@ -535,3 +535,25 @@ fn a_file_that_cannot_be_read_is_not_looked_for() {
     }
     assert_eq!(client.call("count", &json!({"query": "id:new@x"})).expect("count")["count"], 0);
 }
+
+/// A mail that comes as another goes has its number, in the same thread.
+#[test]
+fn words_are_looked_for_in_the_mail_that_is_there() {
+    let mut mail = Mailbox::new();
+    let reply = |id: &str| format!("{}In-Reply-To: <invoice@x>\r\n", id_line(id));
+    mail.put("1", &id_line("invoice@x"), "Invoice", "pay");
+    let mut client = mail.start(1);
+    mail.put("2", &reply("last@x"), "Last", "goneword");
+    client.call("sync", &json!({})).expect("sync");
+    settle(&mut client, 2);
+    let mut matches = |word: &str| client.call("filter", &json!({"thread": "invoice@x", "words": [word]})).expect("filter")["matches"].as_array().expect("matches").len();
+    assert_eq!((matches("goneword"), matches("newword")), (1, 0));
+    std::fs::remove_file(mail.file("2")).expect("remove");
+    let mut other = MailClient::connect(&mail.dir.path().join("mail.sock")).expect("connect");
+    other.call("sync", &json!({})).expect("sync");
+    settle(&mut other, 1);
+    mail.put("3", &reply("new@x"), "New", "newword");
+    other.call("sync", &json!({})).expect("sync");
+    settle(&mut other, 2);
+    assert_eq!((matches("goneword"), matches("newword")), (0, 1));
+}

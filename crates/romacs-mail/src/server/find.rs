@@ -71,9 +71,9 @@ impl FindState {
 
     /// `thread`'s words, read now unless kept and its messages unchanged.
     pub(super) fn thread_words(&self, conn: &Connection, thread: i64) -> Result<Arc<ThreadText>, MailError> {
-        let ids = thread_text::message_ids(conn, thread)?;
+        let mails = thread_text::mails(conn, thread)?;
         let kept = self.texts.lock().ok().and_then(|texts| {
-            texts.iter().find(|t| t.thread == thread && t.ids == ids).cloned()
+            texts.iter().find(|t| t.thread == thread && t.mails == mails).cloned()
         });
         if let Some(text) = kept {
             return Ok(text);
