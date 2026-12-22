@@ -57,6 +57,12 @@ impl PoolMemory {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The sampler's thread, measuring MEMORY.
+    fn start(memory: Weak<Self>) -> std::io::Result<()> {
+        // HOST(pure): starts a thread of this process, no outside resource (rule 5)
+        std::thread::Builder::new().name("romacs-pool-memory".into()).stack_size(64 * 1024).spawn(move || Self::sample(&memory)).map(drop)
+    }
+
     /// Measure every half second until the owning VM is gone.
     fn sample(memory: &Weak<Self>) {
         // HOST(thread): the pool's memory sampler thread, which holds no Vm
@@ -83,20 +89,27 @@ impl Isolates {
         Ok(Reading::measure(workers.values().filter_map(live_pid)))
     }
 
-    /// The pool's latest sample. Only the first call measures here.
+    /// The pool's latest sample. Only the call that starts the sampler
+    /// measures here.
     pub(crate) fn pool_memory(&mut self) -> Reading {
+        self.pool_memory_from(PoolMemory::start)
+    }
+
+    /// `pool_memory`, its sampler started by START. While none can be had the
+    /// live workers read as unread: a figure kept would go stale, and one
+    /// taken at every call would hold the evaluator.
+    fn pool_memory_from(&mut self, start: impl FnOnce(Weak<PoolMemory>) -> std::io::Result<()>) -> Reading {
         let pids: Vec<_> = self.workers.values().filter_map(live_pid).collect();
         if let Some(memory) = &self.pool_memory {
             let mut state = memory.state();
             state.pids = pids;
             return state.reading;
         }
-        let reading = Reading::measure(pids.iter().copied());
-        let memory = Arc::new(PoolMemory { state: Mutex::new(Sample { pids, reading }) });
-        let sampler = Arc::downgrade(&memory);
-        // Without the thread the figure stays as first measured.
-        // HOST(pure): starts a thread of this process, no outside resource (rule 5)
-        let _ = std::thread::Builder::new().name("romacs-pool-memory".into()).stack_size(64 * 1024).spawn(move || PoolMemory::sample(&sampler));
+        let unread = Reading::of(pids.iter().copied(), |_| None);
+        let memory = Arc::new(PoolMemory { state: Mutex::new(Sample { pids, reading: unread }) });
+        if start(Arc::downgrade(&memory)).is_err() { return unread; }
+        let reading = Reading::measure(memory.state().pids.iter().copied());
+        memory.state().reading = reading;
         self.pool_memory = Some(memory);
         reading
     }
@@ -104,7 +117,7 @@ impl Isolates {
 
 #[cfg(test)]
 mod tests {
-    use super::Reading;
+    use super::{Isolates, Reading};
 
     fn read(pid: i32) -> Option<u64> {
         match pid {
@@ -131,6 +144,26 @@ mod tests {
     #[test]
     fn workers_none_of_which_read_are_unavailable() {
         assert_eq!(reading(&[3, 4]), Reading { kilobytes: None, unread: 2 });
+    }
+
+    /// The figure neither stays as first measured nor is measured here
+    /// while no sampler starts; the first that starts serves from then on.
+    #[test]
+    fn without_a_sampler_live_workers_read_as_unread() {
+        let mut pool = Isolates::default();
+        let refused = |_| Err(std::io::ErrorKind::WouldBlock.into());
+        let work = |pool: &mut Isolates| {
+            let (ours, _) = crate::host::socketpair().unwrap();
+            pool.add_worker(ours, crate::host::pid().cast_signed(), None, None);
+        };
+        assert_eq!(pool.pool_memory_from(refused), Reading { kilobytes: Some(0), unread: 0 });
+        work(&mut pool);
+        assert_eq!(pool.pool_memory_from(refused), Reading { kilobytes: None, unread: 1 });
+        work(&mut pool);
+        assert_eq!(pool.pool_memory_from(refused), Reading { kilobytes: None, unread: 2 });
+        let read = pool.pool_memory_from(|_| Ok(()));
+        assert!(read.kilobytes > Some(0) && read.unread == 0, "{read:?}");
+        assert_eq!(pool.pool_memory_from(|_| panic!("a second sampler")), read);
     }
 
     #[test]
