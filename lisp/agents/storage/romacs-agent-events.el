@@ -25,6 +25,8 @@
 (require 'romacs-agent-journal-file)
 (require 'romacs-agent-store)
 
+(declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
+
 (defun romacs-agent-events--db ()
   "The store, opened to read, when it holds imported records; else nil.
 Whether it does is asked once for each version of its files
@@ -255,6 +257,42 @@ to replay: a line's JSON hash table, a record too long to read its
                            (and (hash-table-p rec) rec)))
                         (`(large ,seg ,off ,bytes) (list :type 'large :bytes bytes :at (cons seg off)))))
                     items)))
+
+(defconst romacs-agent-events--journal-fill-pages 16
+  "Maximum consecutive `journal.jsonl' pages read to reach a prompt record.")
+
+(defun romacs-agent-events--journal-prompt-p (items)
+  "Whether journal page ITEMS contain a prompt record."
+  (cl-some (lambda (item)
+             (and (eq (car-safe item) 'line)
+                  (let ((text (nth 3 item)))
+                    (and (or (string-search "\"romacsRequest\"" text)
+                             (string-search "\"session/prompt\"" text)
+                             (string-search "\"turn/start\"" text)
+                             (string-search "\"user\"" text))
+                         (let* ((record (ignore-errors (json-parse-string text)))
+                                (inp (and (hash-table-p record) (gethash "in" record))))
+                           (or (and (hash-table-p record) (romacs-agent--record-request record))
+                               (and (hash-table-p inp)
+                                    (or (member (gethash "method" inp) '("session/prompt" "turn/start"))
+                                        (and (equal (gethash "type" inp) "user")
+                                             (gethash "message" inp))))))))))
+           items))
+
+(defun romacs-agent-events-journal-read-page (session handle budget)
+  "Read from SESSION's `journal.jsonl' HANDLE with BUDGET up to a prompt.
+Return `(:items ITEMS :more MORE :sqlite-end END)'."
+  (let ((items nil) (sqlite-end nil) (more t) (pages 0) (found nil))
+    (while (and more (not found) (< pages romacs-agent-events--journal-fill-pages))
+      (let* ((page (apply #'romacs--harness-log-fill handle 'up budget))
+             (journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
+             (page-items (if journal (cdr journal) (plist-get page :items))))
+        (setq sqlite-end (car journal)
+              more (and (plist-get page :hole) (not sqlite-end))
+              found (romacs-agent-events--journal-prompt-p page-items)
+              items (append page-items items)
+              pages (1+ pages))))
+    (list :items items :more more :sqlite-end sqlite-end)))
 
 (defun romacs-agent-events-journal-turn-p (items)
   "Whether journal page ITEMS hold a prompt: an imported session's first

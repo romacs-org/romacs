@@ -339,11 +339,10 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--journal-earlier (session handle)
   "Draw one earlier Rust-paged `journal.jsonl' page above the current chat."
-  (let* ((page (apply #'romacs--harness-log-fill handle 'up romacs-agent-log--journal-budget))
-         (journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
-         (sqlite-end (car journal))
-         (more (and (plist-get page :hole) (not sqlite-end)))
-         (items (if journal (cdr journal) (plist-get page :items))))
+  (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
+         (sqlite-end (plist-get page :sqlite-end))
+         (more (plist-get page :more))
+         (items (plist-get page :items)))
     (unless more (romacs-agent-log--close-handle))
     (let* ((imported (and (not more) (not sqlite-end) (romacs-agent-imported session)))
            (read (and imported (romacs-agent-log--read-imported session imported)))

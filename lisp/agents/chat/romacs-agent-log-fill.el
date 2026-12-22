@@ -383,14 +383,13 @@ imported session's holds no turn past SQLite's records
               (handle (condition-case nil (romacs--harness-log-open (list journal) 'journal) (error nil))))
     (let ((keep nil))
       (unwind-protect
-          (let* ((page (apply #'romacs--harness-log-fill handle 'up romacs-agent-log--journal-budget))
-                 (journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
-                 (sqlite-end (car journal))
-                 (more (and (plist-get page :hole) (not sqlite-end)))
-                 (items (if journal (cdr journal) (plist-get page :items))))
+          (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
+                 (sqlite-end (plist-get page :sqlite-end))
+                 (more (plist-get page :more))
+                 (items (plist-get page :items)))
             ;; An imported session's journal with no turn past SQLite's:
             ;; SQLite's last turns are read, then its journal past them.
-            (unless (and (car journal) (not (romacs-agent-events-journal-turn-p items)))
+            (unless (and sqlite-end (not (romacs-agent-events-journal-turn-p items)))
               (cond
                (more
                 (setq keep t)
