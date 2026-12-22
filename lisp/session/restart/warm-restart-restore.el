@@ -22,11 +22,17 @@
 (declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))
 
+(declare-function romacs-usage-log-event "romacs-usage-log" (event))
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
 
 (defvar warm-restart--operation nil
   "The session handover in progress, `restore' or `restart', across turns.")
+
+(defvar warm-restart-windows-awaited nil
+  "Non-nil from a start's `--restore' until its windows are laid out or the
+restore ends.  The host (romacs-vm-gui prompt/discard.rs) keeps the launch
+screen meanwhile, up to ten seconds, and drops what is typed.")
 
 (defun warm-restart--obstacle ()
   "Return the reason another handover must wait, or nil."
@@ -57,6 +63,10 @@ restore from the command loop runs."
       (push (append entry (list :wait (- start warm-restart--step-end) :seconds (- now start)))
             warm-restart--steps)
       (setq warm-restart--step-end now))))
+
+(defun warm-restart--log-event (event)
+  "Put EVENT of a restore from the command loop on the usage log's record."
+  (when (fboundp 'romacs-usage-log-event) (romacs-usage-log-event event)))
 
 (defun warm-restart--restore-parts (form then)
   "Hand each part of FORM to its reader, one after another, and call THEN
@@ -149,12 +159,14 @@ windows and all but its registers were already (`warm-restart--lay-out')."
 (defun warm-restart--lay-out (form records buffers)
   "Show FORM's windows with the buffers of RECORDS restored so far in
 BUFFERS, first in the buffer list, and its kill ring; its registers wait
-for every buffer.  The problems."
+for every buffer.  A terminal or a view shown takes up its work now, not
+after the buffers no window shows.  The problems."
   (let ((warm-restart--problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
     (warm-restart--show-windows form records buffers)
-    warm-restart--problems))
+    (setq warm-restart-windows-awaited nil)
+    (append (warm-restart--activate) warm-restart--problems)))
 
 ;;;; Claiming the image
 
@@ -253,8 +265,9 @@ UNSEEN (`warm-restart--step-unseen') for the restore of IMAGE begun at
 START."
   (condition-case err
       (if (null pending)
-          (warm-restart--step-unseen image start form blobs records unseen done buffers
-                                     (nconc (warm-restart--lay-out form records buffers) problems))
+          (let ((problems (nconc (warm-restart--lay-out form records buffers) problems)))
+            (warm-restart--log-event "laid-out")
+            (warm-restart--step-unseen image start form blobs records unseen done buffers problems))
         (warm-restart--restored-one start blobs records (car pending) done buffers problems nil
                                     (lambda (done problems)
                                       (run-at-time 0 nil #'warm-restart--step image start form blobs records
@@ -282,13 +295,11 @@ it to be shown; with none left, finish the restore."
 non-nil, say how far the restore begun at START is, and call NEXT with
 the count done and the problems."
   (let* ((begun (float-time))
-         (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems))
-         (message-log-max nil))
+         (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
     (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
     (romacs-startup-progress 'restore (format "Restoring buffers %d/%d" (1+ done) (length records))
                              (list :status 'running :done (1+ done) :of (length records)
                                    :name (plist-get record :name) :seconds (- (float-time) start)))
-    (message "Restoring session: %d/%d" (1+ done) (length records))
     (funcall next (1+ done) problems)))
 
 (defun warm-restart--stopped (image start records done err)
@@ -305,8 +316,9 @@ the count done and the problems."
                                  (list :status (if (plist-get report :error) 'failed 'done)
                                        :done (warm-restart--accounted report) :of (plist-get report :records)
                                        :error (plist-get report :error) :seconds (plist-get report :seconds)))
+        (warm-restart--log-event (if (plist-get report :error) "restore-failed" "restored"))
         report)
-    (setq warm-restart--operation nil)))
+    (setq warm-restart--operation nil warm-restart-windows-awaited nil)))
 
 ;;;; Activation and reporting
 
@@ -378,6 +390,12 @@ Either way it names each buffer whose unsaved text the image left out."
                (if (> lost 0) (format "; %d not carried" lost) "")
                (if (> problems 0) (format "; %d problems" problems) "")
                (if (> (+ lost problems) 0) " (M-x warm-restart-report)" "")))))
+
+(defun warm-restart-typed-dropped (n)
+  "Say, once the user pauses, that N keys typed during the restart did
+nothing: the restart's own messages come first.  The host calls this
+\(romacs-vm-gui prompt/discard.rs)."
+  (run-with-idle-timer 1 nil #'message "Ignored %d key%s typed during the restart" n (if (= n 1) "" "s")))
 
 (defun warm-restart--report (image start state)
   "Finish STATE's restore of IMAGE begun at START; return the report."

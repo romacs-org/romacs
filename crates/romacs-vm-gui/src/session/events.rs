@@ -106,6 +106,7 @@ impl CommandLoop<'_> {
         // Limit this pass to input already here, including keys taken by reads.
         romacs_vm_gui::watchdog::input_taken();
         prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
+        if vm.parked_prompt().is_none() { host.borrow_mut().asks(None); }
         let mut unread_budget = presentation::UNREAD_PER_PASS;
         loop {
             if vm.parked_prompt().is_some() {

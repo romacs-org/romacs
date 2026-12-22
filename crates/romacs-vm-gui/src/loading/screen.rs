@@ -29,7 +29,7 @@ pub(super) struct Shown<'a> {
     pub(super) label: &'a str,
     /// How full the bar is, 0 to 1.
     pub(super) filled: f64,
-    /// A line each, under the bar.
+    /// The failed ones, a line each under the bar.
     pub(super) steps: &'a [Step],
     /// Why startup failed, under the steps.
     pub(super) error: Option<&'a str>,
@@ -49,22 +49,6 @@ pub(super) fn wrapped(text: &str, width: usize, rows: usize) -> Vec<String> {
         last.push('…');
     }
     kept
-}
-
-/// Counted steps use whole counters. Round half up without losing a step
-/// when the counters are too large for the mantissa of a float.
-fn counted_cells(done: u64, total: u64, width: u32) -> usize {
-    if total == 0 { return width as usize; }
-    let numerator = u128::from(done.min(total)) * u128::from(width);
-    let total = u128::from(total);
-    usize::try_from((numerator + total / 2) / total).unwrap_or(width as usize)
-}
-
-fn step_line(step: &Step, short: u32) -> String {
-    if step.failed { return format!("✗ {}", step.label); }
-    let Some((done, of)) = step.count else { return step.label.clone() };
-    let lit = counted_cells(done, of, short);
-    format!("{}  {}{}  {done}/{of}", step.label, "━".repeat(lit), "─".repeat(short as usize - lit))
 }
 
 /// Text and its face runs, indexed in the same UTF-8 bytes.
@@ -139,12 +123,12 @@ impl Screen {
         self.text.extend(std::iter::repeat_n('─', bar as usize - full));
         self.highlight(rest, dim);
         for step in steps {
-            let line = step_line(step, (bar / 3).max(4));
+            let line = format!("✗ {}", step.label);
             self.text.push('\n');
             self.centre(line.chars().count());
             let start = self.text.len();
             self.text.push_str(&line);
-            if step.failed { self.highlight(start, rgb(FAILED_COLOUR)); }
+            self.highlight(start, rgb(FAILED_COLOUR));
         }
     }
 
@@ -202,13 +186,4 @@ pub(super) fn snapshot(face: &Face, (width, height): (u32, u32), cell: (u32, u32
     screen.progress(label, filled, &steps);
     screen.error(&error);
     (screen.frame(width, height), logo)
-}
-
-#[test]
-fn counted_steps_cover_halfway_and_large_totals() {
-    assert_eq!(counted_cells(0, 0, 16), 16);
-    assert_eq!(counted_cells(1, 8, 4), 1);
-    assert_eq!(counted_cells(7, 5, 16), 16);
-    assert_eq!(counted_cells(u64::MAX / 2, u64::MAX, 1), 0);
-    assert_eq!(counted_cells(u64::MAX / 2 + 1, u64::MAX, 1), 1);
 }

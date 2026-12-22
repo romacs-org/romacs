@@ -7,6 +7,7 @@
 (require 'romacs-progress-view)
 
 (defvar romacs-progress-state)
+(defvar warm-restart-windows-awaited)
 
 (ert-deftest romacs-progress-view-line-shows-a-step-as-it-goes ()
   "A running step: its words, its bar so far and its counts; a done one is
@@ -44,33 +45,76 @@ counts stay whole."
         (should (<= (string-width line) width))
         (should (string-match-p "…  x" line))))))
 
-(ert-deftest romacs-progress-view-follows-the-progress-state ()
-  "A running step the launch screen shows moves to the card once the
-first frame is up; past the screen a running step shows the card, a
-failure is said once, and steps all done show no card that was not up."
-  (let ((cards 0) (messages nil) (romacs-progress-view--handoff nil) (romacs-progress-view--told nil)
-        (romacs-progress-state '((agents :label "Agent sessions 1/2" :status running :done 1 :of 2)
-                                 (init :label "Loading your init: org"))))
-    (cl-letf (((symbol-function 'romacs-progress-view--card) (lambda () (cl-incf cards)))
-              ((symbol-function 'get-buffer-window) #'ignore)
+(ert-deftest romacs-progress-view-shows-a-slow-step-only ()
+  "The card comes up for a step still running after the delay, whether the
+launch screen showed it first or not, and then follows it; a step done
+by then shows none.  A failure shows at once and is said once."
+  (let* ((cards 0) (shown nil) (messages nil) (timers nil)
+         (romacs-progress-view--slow-timer nil) (romacs-progress-view--told nil)
+         (report (lambda (state &optional on-screen)
+                   (setq romacs-progress-state (list (cons 'restore (cons :label (cons "Restoring" state)))))
+                   (romacs-progress-view-update on-screen)))
+         (elapse (lambda () (let ((due timers)) (setq timers nil) (dolist (timer due) (funcall (nth 2 timer))))))
+         (romacs-progress-state nil))
+    (cl-letf (((symbol-function 'romacs-progress-view--card) (lambda () (setq shown t) (cl-incf cards)))
+              ((symbol-function 'get-buffer-window) (lambda (&rest _) shown))
               ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'run-at-time) (lambda (&rest args) (push args timers) args))
+              ((symbol-function 'cancel-timer) (lambda (timer) (setq timers (delq timer timers))))
               ((symbol-function 'message) (lambda (&rest args) (push (apply #'format args) messages)))
               (noninteractive nil))
-      (romacs-progress-view-update t)
+      ;; Quick: no card, and none left to come up for the next step.
+      (funcall report '(:status running :done 1 :of 3) t)
+      (funcall report '(:status running :done 2 :of 3))
+      (should (equal (mapcar #'car timers) (list romacs-progress-view-delay)))
+      (funcall report '(:status done :done 3 :of 3))
+      (should-not timers)
       (should (= cards 0))
-      (should romacs-progress-view--handoff)
-      (romacs-progress-view--handoff)
+      ;; Slow: the card, then each report and the end in it.
+      (funcall report '(:status running :done 1 :of 3))
+      (should (= cards 0))
+      (funcall elapse)
       (should (= cards 1))
-      (romacs-progress-view-update)
+      (funcall report '(:status running :done 2 :of 3))
+      (funcall report '(:status done :done 3 :of 3))
+      (should (= cards 3))
+      (should-not messages)
+      (setq cards 0 shown nil)
+      (funcall report '(:status failed :error "a damaged record"))
+      (funcall report '(:status failed :error "a damaged record"))
       (should (= cards 2))
-      (setq romacs-progress-state '((restore :label "Session restore failed" :status failed :error "a damaged record")))
-      (romacs-progress-view-update)
-      (romacs-progress-view-update)
       (should (= (length messages) 1))
-      (should (string-match-p "a damaged record" (car messages)))
-      (setq romacs-progress-state '((restore :label "Session restored" :status done :done 3 :of 3)) cards 0)
+      (should (string-match-p "a damaged record" (car messages))))))
+
+;; The card came up under the launch screen and flashed over the layout.
+(ert-deftest romacs-progress-view-waits-from-a-restarts-layout-on ()
+  "While the launch screen waits for a restart's windows no delay runs;
+what is still to come once it goes shows after the delay, a failure at once."
+  (let* ((cards 0) (timers nil) (romacs-progress-view--slow-timer nil) (romacs-progress-view--told nil)
+         (romacs-progress-state nil) (warm-restart-windows-awaited t)
+         (report (lambda (state &optional on-screen)
+                   (setq romacs-progress-state (list (cons 'restore (cons :label (cons "Restoring" state)))))
+                   (romacs-progress-view-update on-screen))))
+    (cl-letf (((symbol-function 'romacs-progress-view--card) (lambda () (cl-incf cards)))
+              ((symbol-function 'get-buffer-window) #'ignore)
+              ((symbol-function 'display-graphic-p) #'always)
+              ((symbol-function 'run-at-time) (lambda (&rest args) (push args timers) args))
+              ((symbol-function 'cancel-timer) (lambda (timer) (setq timers (delq timer timers))))
+              ((symbol-function 'message) #'ignore)
+              (noninteractive nil))
+      (funcall report '(:status running :done 0 :of 3) t)
+      (should-not timers)
+      ;; The screen gave way with nothing new reported.
       (romacs-progress-view-update)
-      (should (= cards 0)))))
+      (should (equal (mapcar #'car timers) (list romacs-progress-view-delay)))
+      ;; Laid out, the last buffers come back within the delay.
+      (setq warm-restart-windows-awaited nil)
+      (funcall report '(:status running :done 2 :of 3))
+      (funcall report '(:status done :done 3 :of 3))
+      (should-not timers)
+      (should (= cards 0))
+      (funcall report '(:status failed :error "a damaged record"))
+      (should (= cards 1)))))
 
 (ert-deftest romacs-progress-view-shows-only-steps-with-a-state ()
   (let ((romacs-progress-state '((agents :label "Agent sessions 1/2" :status running :done 1 :of 2)

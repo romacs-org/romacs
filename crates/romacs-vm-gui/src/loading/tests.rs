@@ -60,14 +60,14 @@ fn an_event_the_last_launch_lacked_holds_the_bar_and_it_never_fills() {
 #[test]
 fn repeated_stages_count_and_a_profile_round_trips() {
     let mut taken = Report::new(Profile::default());
-    taken.step("init", "Loading your init: org", None, false);
-    taken.step("init", "", None, false);
-    taken.step("restore", "Restoring buffers 1/4", Some((1, 4)), false);
-    taken.step("restore", "Restoring buffers 2/4", Some((2, 4)), false);
+    taken.step("init", "Loading your init: org", false);
+    taken.step("init", "", false);
+    taken.step("restore", "Restoring buffers 1/4", false);
+    taken.step("restore", "Restoring buffers 2/4", false);
+    assert_eq!(taken.label, "Restoring buffers 2/4", "a step that counts has the one line");
     taken.phase("user-init");
     assert_eq!(taken.seen.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["init", "init#2", "restore", "restore#2", "user-init"]);
-    assert_eq!(taken.steps, [Step { stage: "restore".into(), label: "Restoring buffers 2/4".into(), count: Some((2, 4)), failed: false }]);
-    assert_eq!(taken.label, "Finishing startup");
+    assert_eq!((taken.steps.len(), taken.label.as_str()), (0, "Finishing startup"));
     let dir = std::env::temp_dir().join(format!("romacs-loading-{}", std::process::id()));
     let path = dir.join("launch-profile.json");
     let written = profile(&[("world-open", 0.25), ("first-frame", 1.5)]);
@@ -78,8 +78,8 @@ fn repeated_stages_count_and_a_profile_round_trips() {
 
 fn loading_steps() -> [Step; 2] {
     [
-        Step { stage: "agents".into(), label: "Agents".into(), count: Some((3, 12)), failed: false },
-        Step { stage: "restore".into(), label: "Restoring buffers".into(), count: None, failed: true },
+        Step { stage: "agents".into(), label: "Agents".into() },
+        Step { stage: "restore".into(), label: "Restoring buffers".into() },
     ]
 }
 
@@ -91,11 +91,8 @@ fn the_screen_says_what_startup_does_over_its_bar() {
     let text = &frame.windows[0].snapshot.text.utf8;
     assert!(text.contains("Loading your init: org"));
     let width = BAR as usize;
-    let short = (width / 3).max(4);
-    let agents_lit = short / 4;
-    assert_eq!(text.matches('━').count(), width / 2 + agents_lit);
-    assert_eq!(text.matches('─').count(), width - width / 2 + short - agents_lit);
-    assert!(text.contains("Agents") && text.contains("3/12") && text.contains("✗ Restoring buffers"));
+    assert_eq!((text.matches('━').count(), text.matches('─').count()), (width / 2, width - width / 2), "one bar");
+    assert!(text.contains("✗ Agents") && text.contains("✗ Restoring buffers"));
     let cell = romacs_layout::LayoutEngine::new().unwrap().frame_metrics(&face).unwrap();
     let long = format!("{}\n{}", "e".repeat(600), "f".repeat(20));
     for (width, height) in [(1280, 900), (800, 600), (1600, 1000), (640, 1400)] {
@@ -138,7 +135,7 @@ fn a_failed_startup_says_where_and_why_and_its_bar_stops() {
     report.fail("lisp/session/romacs-loadup-bootstrap.el: No such file or directory", None);
     let failed = report.now();
     assert_eq!(failed.label, FAILED);
-    assert_eq!(failed.steps, [Step { stage: FAILED_STAGE.into(), label: "Starting Lisp".into(), count: None, failed: true }]);
+    assert_eq!(failed.steps, [Step { stage: FAILED_STAGE.into(), label: "Starting Lisp".into() }]);
     assert_eq!(failed.error.as_deref(), Some("lisp/session/romacs-loadup-bootstrap.el: No such file or directory"));
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(report.now(), failed, "nothing moves once startup failed");
@@ -169,9 +166,9 @@ fn a_failure_after_a_noted_lisp_error_shows_that_error_first() {
 fn a_short_window_shows_a_failure_s_words_before_the_logo() {
     let face = face();
     let cell = romacs_layout::LayoutEngine::new().unwrap().frame_metrics(&face).unwrap();
-    let steps = [Step { stage: "agents".into(), label: "Agents".into(), count: Some((3, 12)), failed: false },
-                 Step { stage: "init".into(), label: "Loading your init".into(), count: None, failed: true },
-                 Step { stage: FAILED_STAGE.into(), label: "Starting Lisp".into(), count: None, failed: true }];
+    let steps = [Step { stage: "agents".into(), label: "Agents".into() },
+                 Step { stage: "init".into(), label: "Loading your init".into() },
+                 Step { stage: FAILED_STAGE.into(), label: "Starting Lisp".into() }];
     let error = format!("{}\nNo such file or directory", "x".repeat(300));
     for lines in [4, 5, 8, 10] {
         let height = lines * cell.0;

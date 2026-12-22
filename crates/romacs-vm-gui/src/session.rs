@@ -143,8 +143,9 @@ impl<'a> Session<'a> {
         if let Some(ready) = early_window.take() {
             host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
         }
-        // The session's first paint takes the window from the launch screen.
-        host.borrow_mut().end_loading();
+        // The session's first paint takes the window from the launch screen,
+        // which a restart keeps until its layout is (prompt/discard.rs).
+        if !host.borrow().screen_waits() { host.borrow_mut().end_loading(); }
         let paints = self.paints();
         if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
         let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);

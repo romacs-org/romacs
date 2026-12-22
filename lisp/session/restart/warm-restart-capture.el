@@ -269,7 +269,8 @@ is not portable."
                                :base (with-current-buffer (buffer-base-buffer) (warm-restart--buffer-id)))))
       ('handler
        (let ((misc (cond ((functionp desktop-save-buffer)
-                          (let ((desktop-dirname (warm-restart--directory)))
+                          ;; A remote directory comes back unread (`dired--unread-buffer').
+                          (let ((desktop-dirname (warm-restart--directory)) (desktop-files-not-to-save nil))
                             (warm-restart--strip (funcall desktop-save-buffer desktop-dirname) t)))
                          ((warm-restart--gnosis-view-descriptor)))))
          (if (warm-restart--portable-p misc)

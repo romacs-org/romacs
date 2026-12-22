@@ -475,7 +475,9 @@ fn filtered<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, at: usize, place: (usize, usi
         let prompt = super::arg(vm, place, 0);
         let seconds = super::arg(vm, place, 2);
         let seconds = seconds.integer_value().map(|n| if n <= 0 { 0.0 } else { i32::try_from(n).map_or(1e9, f64::from) }).or_else(|| Leaf::new(vm).float_value(seconds).ok());
-        vm.reads.act(at).asks_for_input = prompt != Value::NIL || seconds.is_none();
+        let asks = prompt != Value::NIL || seconds.is_none();
+        vm.reads.act(at).asks_for_input = asks;
+        vm.reads.asked += u64::from(asks);
         Ok(((prompt != Value::NIL).then(|| vm.root_frame(&[prompt])), seconds, super::arg(vm, place, 1) != Value::NIL))
     })?;
     // The prompt owns the keyboard. A timed read (including sit-for)

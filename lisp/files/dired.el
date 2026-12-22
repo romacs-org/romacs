@@ -5639,16 +5639,34 @@ Ask means pop up a menu for the user to select one of copy, move or link."
   ;; a directory name followed by list of files.
   (let* ((dired-dir (car misc-data))
          (dir (if (consp dired-dir) (car dired-dir) dired-dir)))
-    (if (file-directory-p (file-name-directory dir))
-        (with-demoted-errors "Desktop: Problem restoring directory: %S"
-          (dired dired-dir)
+    (cond
+     ((file-remote-p dir) (dired--unread-buffer dired-dir (cdr misc-data)))
+     ((file-directory-p (file-name-directory dir))
+      (with-demoted-errors "Desktop: Problem restoring directory: %S"
+        (with-current-buffer (dired-noselect dired-dir)
           ;; The following elements of `misc-data' are the keys
           ;; from `dired-subdir-alist'.
           (mapc #'dired-maybe-insert-subdir (cdr misc-data))
-          (current-buffer))
-      (message "Desktop: Directory %s no longer exists." dir)
-      (when desktop-missing-file-warning (sit-for 1))
-      nil)))
+          (current-buffer))))
+     (t (message "Desktop: Directory %s no longer exists." dir)
+        (when desktop-missing-file-warning (sit-for 1))
+        nil))))
+
+(defun dired--unread-buffer (dir-or-list subdirs)
+  "A Dired buffer of the remote DIR-OR-LIST that asks its host nothing.
+It says so, and reverting it lists the directory and its SUBDIRS."
+  (let ((dirname (if (consp dir-or-list) (car dir-or-list) dir-or-list)))
+    (with-current-buffer (create-file-buffer dirname)
+      (setq default-directory (file-name-directory dirname))
+      (dired-mode dir-or-list)
+      (let ((inhibit-read-only t))
+        (insert "  " dirname ":\n  "
+                (substitute-command-keys "Not read yet: \\[revert-buffer] asks the host") "\n"))
+      (goto-char (point-min))
+      (setq dired-subdir-alist (mapcar (lambda (dir) (cons dir (point-min-marker)))
+                                       (reverse (cons default-directory subdirs))))
+      (set-buffer-modified-p nil)
+      (current-buffer))))
 
 (add-to-list 'desktop-buffer-mode-handlers
 	     '(dired-mode . dired-restore-desktop-buffer))

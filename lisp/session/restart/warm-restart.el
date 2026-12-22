@@ -235,6 +235,7 @@ stays, and the report's :file names it, when any may not have arrived."
         (if startup
             (progn
               (run-at-time 0 nil #'warm-restart--restore-later file)
+              (setq warm-restart-windows-awaited t)
               (setq scheduled t)
               nil)
           (warm-restart--restore-now file))
@@ -298,12 +299,14 @@ there is none."
 
 (defun romacs-restart-verdict (file)
   "Say how the restart whose record is FILE ended: in the echo area, and
-to the agent session that asked for it.  The supervisor calls this in the
-session that serves once it has judged it."
+to the agent session that asked for it.  One that went well is only in
+*Messages*, as the restore has said it already.  The supervisor calls
+this in the session that serves once it has judged it."
   (let* ((record (with-temp-buffer (insert-file-contents file) (json-parse-buffer)))
          (text (romacs-restart--summary record))
          (requester (gethash "requester" (gethash "plan" record))))
-    (message "%s" text)
+    (let ((inhibit-message (or inhibit-message (equal (gethash "verdict" record) "verified"))))
+      (message "%s" text))
     (when (and (stringp requester) (require 'romacs-agent nil t) (fboundp 'romacs-agent-tools--deliver))
       (when-let* ((session (romacs-agent-load-session requester)))
         (romacs-agent-tools--deliver session (format "%s\nRecord: %s" text file)

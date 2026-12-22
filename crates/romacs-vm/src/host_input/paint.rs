@@ -63,6 +63,14 @@ pub(super) fn paint(vm: &mut Vm, started: std::time::Instant, frame: Result<roma
 }
 
 impl Vm {
+    /// Which prompt the read in progress asks with, a later one's greater:
+    /// a minibuffer's stays through the keys it reads.
+    pub(super) fn prompt_number(&self) -> Option<u64> {
+        let minibuffers = self.known_slot_peek(crate::known::Known::RomacsMinibuffersMade)
+            .and_then(|slot| self.var(slot).integer_value()).unwrap_or(0);
+        self.reads.asks_for_input().then(|| self.reads.asked + minibuffers.unsigned_abs())
+    }
+
     /// Freeze new or stale peers before the selected frame, leaving the
     /// selected frame's metrics and input wishes in effect for the read.
     pub(crate) fn show_peers(&mut self) -> Result<()> {
