@@ -96,6 +96,24 @@
   (should (= (length romacs-ui-hue-faces) 8))
   (should (cl-every #'facep romacs-ui-hue-faces)))
 
+(ert-deftest romacs-ui-hue-assign-shares-only-when-hues-run-out ()
+  (let* ((keys (number-sequence 1 8))
+         (assigned (romacs-ui-hue-assign keys))
+         (faces (hash-table-values assigned)))
+    (should (= (length (delete-dups (copy-sequence faces))) 8))
+    ;; One remembered but not shown keeps its hue from a new one.
+    (let ((faces (romacs-ui-hue-assign '(1))))
+      (dolist (key (number-sequence 2 8)) (romacs-ui-hue-assign (list key) faces))
+      (should (= (length (delete-dups (hash-table-values faces))) 8)))
+    ;; A lone key takes the hue its hash gives it everywhere.
+    (should (eq (gethash "ada" (romacs-ui-hue-assign '("ada"))) (romacs-ui-hue-face "ada")))
+    ;; Twice the keys: each hue twice, and none of the first moved.
+    (let ((before (copy-hash-table assigned)))
+      (romacs-ui-hue-assign (number-sequence 1 16) assigned)
+      (dolist (key keys) (should (eq (gethash key assigned) (gethash key before))))
+      (cl-loop for face across romacs-ui-hue-faces
+               do (should (= (cl-count face (hash-table-values assigned)) 2))))))
+
 ;;;; Structure
 
 (ert-deftest romacs-ui-kv-block-aligns-and-drops-empty-rows ()

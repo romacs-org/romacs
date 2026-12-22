@@ -236,6 +236,17 @@ A parent:ID term matches threads directly delegated by session ID."
                     (read-from-minibuffer "Filter: " (string-join before " "))))
         (quit (filter (string-join before " ")))))))
 
+(defun romacs-agent-board-narrow-project ()
+  "Show only the threads of this item's project, or all of them again."
+  (interactive nil romacs-agent-board-mode)
+  (let ((id (plist-get (romacs-list-row) :id)))
+    (setq romacs-agent-board--project
+          (unless romacs-agent-board--project
+            (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))
+    (romacs-agent-board--redraw)
+    (romacs-list-goto id)
+    (romacs-list-highlight)))
+
 (defun romacs-agent-board-toggle-settled ()
   "Switch between the active todo inbox and the Settled view."
   (interactive nil romacs-agent-board-mode)
@@ -259,7 +270,8 @@ A parent:ID term matches threads directly delegated by session ID."
 
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, resetting its window; list transcripts when Settled."
-  (setq romacs-agent-board--window-size nil)
+  (setq romacs-agent-board--window-size nil
+        romacs-agent-board--order nil)
   (when romacs-agent-board--settled (romacs-agent-history-list))
   (romacs-agent-board--redraw t)
   (romacs-agent-board--catch-up))
@@ -315,9 +327,11 @@ A parent:ID term matches threads directly delegated by session ID."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            (list (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
+            (list (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
+                  (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
+                  (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
                   (when (and finished (> finished 0))
                     (cons 'romacs-agent-board-settle-finished (format "settle %d" finished)))
                   '(romacs-agent-board-toggle-settled . "settled")
@@ -338,7 +352,7 @@ A parent:ID term matches threads directly delegated by session ID."
          (width (or romacs-list-drawn-width 55))
          (undo (and romacs-agent-board--settled-undo t))
          (key (list (romacs-key-hint-generation) romacs-agent-board--settled
-                    romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
+                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
             (cons key (romacs-agent-board--footer-string width row romacs-agent-board--finished-count))))
@@ -355,6 +369,7 @@ A parent:ID term matches threads directly delegated by session ID."
   "r" #'romacs-agent-board-resume "h" #'romacs-agent-board-history
   "s" #'romacs-agent-board-settle "S" #'romacs-agent-board-settle-finished
   "u" #'romacs-agent-board-undo-settle "/" #'romacs-agent-board-filter
+  "." #'romacs-agent-board-narrow-project
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
@@ -370,7 +385,8 @@ A parent:ID term matches threads directly delegated by session ID."
   romacs-agent-board-interrupt "Interrupt" romacs-agent-board-stop "Stop"
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
-  :group "Board" romacs-agent-board-filter "Filter" romacs-agent-board-toggle-settled "Show active or settled")
+  :group "Board" romacs-agent-board-filter "Filter"
+  romacs-agent-board-narrow-project "This project, or all" romacs-agent-board-toggle-settled "Show active or settled")
 (define-derived-mode romacs-agent-board-mode romacs-list-mode "Agents"
   "The agent board: every unsettled thread across projects, urgent first.
 \\{romacs-agent-board-mode-map}"
@@ -380,7 +396,7 @@ A parent:ID term matches threads directly delegated by session ID."
               hl-line-face 'romacs-agent-board-row
               mode-line-format '((:eval (romacs-agent-board--footer)))
               romacs-list-multiline t
-              romacs-list-selection-bar (propertize "▎" 'face 'romacs-agent-board-bar)
+              romacs-list-selection-bar (romacs-ui-rail 'romacs-agent-board-bar)
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-rule-face 'romacs-agent-rule
@@ -389,10 +405,13 @@ A parent:ID term matches threads directly delegated by session ID."
               romacs-list-banner t
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
+  (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-board--know-stop nil t))
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--know-stop nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-board--order-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--order-stop nil t))
 
 (defun romacs-agent-board--buffer ()
   "Return the board buffer, creating and initializing it if needed."
@@ -422,7 +441,8 @@ those recorded by others that want it."
                    '(display-buffer-same-window)))
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
-      (setq romacs-agent-board--window-size nil)
+      (setq romacs-agent-board--window-size nil
+            romacs-agent-board--order nil)
       (when romacs-agent-board--settled (romacs-agent-history-list))
       (romacs-agent-board--render buffer nil t)
       (romacs-agent-board--catch-up))

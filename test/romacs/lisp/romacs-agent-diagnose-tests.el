@@ -106,7 +106,8 @@ code caught leaves no frames behind."
   (skip-unless (executable-find "sleep"))
   (pcase-let ((`(,_ ,failed ,data)
                (romacs-agent-diagnose-tests--eval
-                (format "(call-process %S nil nil nil \"0.3\")" (executable-find "sleep")) 20)))
+                ;; Time to start it on a busy machine, within the budget.
+                (format "(call-process %S nil nil nil \"2\")" (executable-find "sleep")) 500)))
     (should failed)
     (should (equal (plist-get data :error) "romacs-agent-deadline"))
     (should (string-match-p "synchronous wait in `\\(?:romacs--\\)?call-process" (plist-get data :likelyCause)))))

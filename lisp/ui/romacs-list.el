@@ -471,7 +471,10 @@ single-line lists keep emoji slack."
         (let ((bol (pos-bol)) (eol (pos-eol)))
           (when (< bol eol)
             (let ((ov (make-overlay bol (1+ bol) nil t nil)))
-              (overlay-put ov 'display romacs-list-selection-bar)
+              ;; A bar the GPU draws is a display spec its text carries.
+              (overlay-put ov 'display (or (get-text-property 0 'display romacs-list-selection-bar)
+                                           romacs-list-selection-bar))
+              (overlay-put ov 'face (get-text-property 0 'face romacs-list-selection-bar))
               (overlay-put ov 'priority 10)
               (push ov romacs-list--bar-ovs))))
         (forward-line 1)))))

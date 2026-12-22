@@ -20,6 +20,8 @@ for, `known' the looks for new sessions, `drawn' row draws."
   `(save-window-excursion
      (with-temp-buffer
        (let* ((romacs-agent-board--name (buffer-name))
+              ;; Drawn at once: romacs-agent-board-order-tests.el paces bursts.
+              (romacs-agent-board--draw-seconds 0)
               (romacs-agent-board-source romacs-agent-log-local)
               (romacs-agent-board-window-limit 64)
               (romacs-agent--sessions (make-hash-table :test #'equal))

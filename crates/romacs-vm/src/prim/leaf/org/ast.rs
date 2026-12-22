@@ -8,7 +8,7 @@ use super::syms::{
     OrgSyms, SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED,
     SLOT_END, SLOT_PARENT, SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN,
     SLOT_ROBUST_END, SLOT_SECONDARY, SLOT_TRUE_LEVEL, STD_LEN, SliceView, first_non_blank_in,
-    sub_slice, zeroth_section_has_property_drawer,
+    sub_slice,
 };
 use super::window::{
     bounded_section_window, has_comma_escape, read_section_window_and_first_nb, strip_line_prefix,
@@ -70,10 +70,10 @@ impl Leaf<'_> {
         [syms.ast_nil; STD_LEN]
     }
 
-    /// Materialize the buffer's `org-data` root node over `range`, returning
-    /// `Ok(None)` when the zeroth section starts with a `:PROPERTIES:` drawer
-    /// (requiring GNU's global property resolver).
-    #[expect(clippy::too_many_arguments, reason = "Internal org-data builder threads buffer, text, mapper, symbols, config, range, and children")]
+    /// Materialize the buffer's childless `org-data` root node.  It covers all
+    /// of `text`, as GNU's `org-element-org-data-parser` widens to read it.  A
+    /// leading `:PROPERTIES:` drawer's properties resolve on demand, through
+    /// `SLOT_DEFERRED`, as any other zeroth section's do.
     pub(super) fn org_build_org_data_node(
         &mut self,
         buffer: Value,
@@ -81,19 +81,14 @@ impl Leaf<'_> {
         mapper: &mut ByteCharMapper<'_>,
         syms: &OrgSyms,
         cfg: &OrgPrimConfig,
-        range: Range<usize>,
-        children: Value,
-    ) -> R<Option<Value>> {
+    ) -> R<Value> {
         let stop = self.vm.native_stop();
-        if zeroth_section_has_property_drawer(text, Some(&stop))? {
-            return Ok(None);
-        }
-        let peek_end = align_byte_ceil(text, range.start.saturating_add(4096).min(range.end));
-        let peek = read_byte_slice(text, range.start..peek_end, Some(&stop))?;
-        let (cb_byte, pre_blank) = first_non_blank_in(&peek, range.start, range.end);
-        let beg_c = Value::integer(mapper.char_of_byte(range.start)).map_err(Fault::Error)?;
-        let end_c = Value::integer(mapper.char_of_byte(range.end)).map_err(Fault::Error)?;
-        let cb_c = Value::integer(mapper.char_of_byte(cb_byte.unwrap_or(range.end))).map_err(Fault::Error)?;
+        let len = text.len_bytes();
+        let peek = read_byte_slice(text, 0..align_byte_ceil(text, len.min(4096)), Some(&stop))?;
+        let (cb_byte, pre_blank) = first_non_blank_in(&peek, 0, len);
+        let beg_c = Value::integer(mapper.char_of_byte(0)).map_err(Fault::Error)?;
+        let end_c = Value::integer(mapper.char_of_byte(len)).map_err(Fault::Error)?;
+        let cb_c = Value::integer(mapper.char_of_byte(cb_byte.unwrap_or(len))).map_err(Fault::Error)?;
         let mut p = Self::org_empty_parray(syms);
         p[SLOT_BEGIN] = beg_c;
         p[SLOT_POST_AFFILIATED] = beg_c;
@@ -107,9 +102,9 @@ impl Leaf<'_> {
         let pre_v = Value::integer(i64::try_from(pre_blank).unwrap_or(0)).map_err(Fault::Error)?;
         let file_sym = self.intern("buffer-file-name");
         let path_val = self.variable_value(file_sym)?.unwrap_or(Value::NIL);
-        Ok(Some(self.org_make_node(
-            syms, syms.org_data, p, &[(syms.k_pre_blank, pre_v), (syms.k_path, path_val)], children,
-        )))
+        Ok(self.org_make_node(
+            syms, syms.org_data, p, &[(syms.k_pre_blank, pre_v), (syms.k_path, path_val)], Value::NIL,
+        ))
     }
 
     /// Materialize a GNU Org `headline` node matching `org-element-headline-parser`.
@@ -244,12 +239,17 @@ impl Leaf<'_> {
         if !elem.affiliated.is_empty() {
             return Ok(None);
         }
-        let p = elem_parray(mapper, syms, elem, parent)?;
+        let mut p = elem_parray(mapper, syms, elem, parent)?;
         let node = match &elem.kind {
             ElementKind::Section => self.org_make_node(syms, syms.section, p, &[], children),
             ElementKind::Paragraph => self.org_make_node(syms, syms.paragraph, p, &[], children),
             ElementKind::HorizontalRule => self.org_make_node(syms, syms.horizontal_rule, p, &[], Value::NIL),
-            ElementKind::PropertyDrawer { .. } => self.org_make_node(syms, syms.property_drawer, p, &[], children),
+            ElementKind::PropertyDrawer { properties } => {
+                if properties.is_empty() {
+                    (p[SLOT_CONTENTS_BEGIN], p[SLOT_CONTENTS_END]) = (Value::NIL, Value::NIL);
+                }
+                self.org_make_node(syms, syms.property_drawer, p, &[], children)
+            }
             ElementKind::NodeProperty { key, value } => {
                 let k = self.make_string(view.sub(key).to_vec(), true);
                 let v = self.make_string(view.sub(value).to_vec(), true);
@@ -473,9 +473,7 @@ impl Leaf<'_> {
         cfg: &OrgPrimConfig,
         ancestors: &[AncestorHeading],
     ) -> R<Option<(Value, Value)>> {
-        let Some(mut parent) = self.org_build_org_data_node(buffer, text, mapper, syms, cfg, 0..doc_len, Value::NIL)? else {
-            return Ok(None);
-        };
+        let mut parent = self.org_build_org_data_node(buffer, text, mapper, syms, cfg)?;
         let mut own_hl = Value::NIL;
         for (idx, a) in ancestors.iter().enumerate() {
             let Some(node) = self.org_materialize_ancestor(buffer, text, doc_len, mapper, syms, cfg, a, parent)? else {
