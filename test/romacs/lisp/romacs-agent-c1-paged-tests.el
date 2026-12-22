@@ -474,6 +474,56 @@ all of its turns."
             (should (= 60 (romacs-agent-turns session)))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-c1-journal-trailing-notices-still-show-last-turn ()
+  "Unsolicited non-rendered notifications past the journal page budget do
+not leave an opening chat or an Earlier step blank."
+  (let* ((root (make-temp-file "romacs-c1-notices-" t))
+         (dir (expand-file-name "01999999-9999-4999-8999-000000000009" root))
+         (journal (expand-file-name "journal.jsonl" dir))
+         (romacs-agent-log--chats (make-hash-table :test #'equal))
+         (chat nil))
+    (unwind-protect
+        (progn
+          (make-directory dir t)
+          (let ((seq 0))
+            (with-temp-file journal
+              (dolist (turn '(("first prompt" "first reply" 1) ("second prompt" "second reply" 2)))
+                (pcase-let ((`(,prompt ,reply ,req) turn))
+                  (let ((id (format "session/prompt:%d" req)))
+                    (dolist (record (list (list "in" (romacs-mcp--object
+                                                      "id" id "method" "session/prompt" "romacsRequest" req
+                                                      "params" (romacs-mcp--object
+                                                                "prompt" (vector (romacs-mcp--object "type" "text" "text" prompt)))))
+                                          (list "out" (romacs-mcp--object
+                                                       "method" "session/update"
+                                                       "params" (romacs-mcp--object
+                                                                 "update" (romacs-mcp--object
+                                                                           "sessionUpdate" "agent_message_chunk"
+                                                                           "content" (romacs-mcp--object "type" "text" "text" reply)))))
+                                          (list "out" (romacs-mcp--object "id" id "result" (romacs-mcp--object "stopReason" "end_turn")))))
+                      (insert (json-serialize (romacs-mcp--object (car record) (cadr record) "seq" (cl-incf seq) "t" 1.0)) "\n")))
+                  (dotimes (i 18)
+                    (insert (json-serialize
+                             (romacs-mcp--object "seq" (cl-incf seq) "t" 1.0
+                                                 "out" (romacs-mcp--object "jsonrpc" "2.0" "method" "notice"
+                                                                           "params" (romacs-mcp--object "n" (+ (* req 100) i)))))
+                            "\n"))))))
+          (let ((session (romacs-agent--make :id "c1-notices" :harness 'agy :provider "agy"
+                                             :dir dir :cwd root :state 'ended)))
+            (setq chat (romacs-agent-log-show session))
+            (let ((txt (romacs-agent-c1-tests--chat-text chat)))
+              (should (string-search "second prompt" txt))
+              (should (string-search "second reply" txt))
+              (should-not (string-search "first reply" txt)))
+            (with-current-buffer chat
+              (should (eq romacs-agent-log--from 'transcript))
+              (romacs-agent-log-earlier))
+            (let ((txt (romacs-agent-c1-tests--chat-text chat)))
+              (should (string-search "first prompt" txt))
+              (should (string-search "first reply" txt)))))
+      (when (buffer-live-p chat) (kill-buffer chat))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-c1-host-status-turns-apply ()
   "A host's `status.json' turn count raises a session's, never lowers it."
   (let ((session (romacs-agent--make :id "c1-status" :harness 'codex :turns 1)))
