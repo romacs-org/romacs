@@ -100,7 +100,7 @@ fn a_still_software_page_goes_quiet_with_its_popup_widget_open() {
     session.send(&Request::SoftwareDisplay);
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     let path = dir.join("select.html");
-    std::fs::write(&path, "<!doctype html><title>Select</title><style>select{position:absolute;left:20px;top:20px;width:200px}</style>\
+    std::fs::write(&path, "<!doctype html><title>Select</title><style>body{background:white}select{position:absolute;left:20px;top:20px;width:200px}</style>\
                            <select><option>One<option>Two<option>Three</select>").expect("fixture");
     session.send(&Request::Open { page: 1, url: format!("file://{}", path.display()), viewport: viewport(), hidden: false, load: 1 });
     session.send(&Request::Watched { page: 1, watched: true });
