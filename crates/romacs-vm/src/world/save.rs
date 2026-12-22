@@ -752,8 +752,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("live-1.1.rwi");
         let fill = |mut file: &std::fs::File| file.write_all(b"private");
-        let full = put_image(&path, |file| fill(file).and(Err(std::io::ErrorKind::StorageFull.into())));
-        assert_eq!(full.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        let result = put_image(&path, |file| fill(file).and(Err(std::io::ErrorKind::StorageFull.into())));
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "a write that failed");
         // A directory in the image's place refuses the rename.
         std::fs::create_dir(&path).unwrap();
