@@ -43,13 +43,28 @@ pub struct IndexStats {
     pub rebuilt: bool,
 }
 
-struct ParsedFile {
+/// A message file as it was read, once, for all the index asks of it.
+pub struct ParsedFile {
     path: String,
     folder: String,
     mtime: i64,
     size: i64,
     flag_tags: Vec<&'static str>,
     parsed: ParsedForIndex,
+}
+
+impl ParsedFile {
+    /// Where the file is.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        Path::new(&self.path)
+    }
+
+    /// The file was renamed to `path`, whose flags it now has.
+    pub fn renamed(&mut self, path: &Path) {
+        self.path = path.to_string_lossy().into_owned();
+        self.flag_tags = tags_from_maildir_flags(path);
+    }
 }
 
 /// Index or incrementally rescan `config.root` into `conn`, calling `on_progress`.
@@ -193,7 +208,7 @@ fn flush_bulk_batch(
     let tx = conn.transaction()?;
     for item in batch.drain(..) {
         stats.files_scanned += 1;
-        let mid = effective_message_id(&item);
+        let mid = item.parsed.message_id.clone();
         let is_archive = is_archive_export_folder(&item.folder);
         if let Some((existing_id, archive_only)) = seen_mids.get_mut(&mid) {
             let msg_id = *existing_id;
@@ -386,51 +401,36 @@ impl Tagger {
     }
 }
 
-/// Index exactly these `(folder, path)` files (sync's downloads), skipping
-/// paths the index already has; new messages are tagged by `rule`.
+/// Index exactly these files (sync's downloads), skipping paths the index
+/// already has; new messages are tagged by `rule`.
 ///
 /// # Errors
 /// Returns `MailError::Db` on failure.
 pub fn index_files(
     conn: &mut Connection,
     config: &MailConfig,
-    files: &[(String, PathBuf)],
+    mut files: Vec<ParsedFile>,
     rule: TagRule,
 ) -> Result<IndexStats, MailError> {
+    files.retain(|file| {
+        conn.query_row("SELECT 1 FROM files WHERE path = ?1", [&file.path], |_| Ok(())).is_err()
+    });
     let tagger = Tagger::new(config, rule);
-    let mut fresh = Vec::with_capacity(files.len());
-    for (folder, path) in files {
-        let key = path.to_string_lossy();
-        let known: bool = conn
-            .query_row("SELECT 1 FROM files WHERE path = ?1", [key.as_ref()], |_| Ok(()))
-            .is_ok();
-        if !known {
-            fresh.push((folder, path));
-        }
-    }
-    let parsed: Vec<ParsedFile> = fresh
-        .par_iter()
-        .filter_map(|(folder, path)| parse_one_file(folder, path))
-        .collect();
     let mut stats = IndexStats::default();
-    stats.changed_threads = apply_incremental_changes(conn, parsed, &[], &tagger, true, &mut stats)?;
+    stats.changed_threads = apply_incremental_changes(conn, files, &[], &tagger, true, &mut stats)?;
     Ok(stats)
 }
 
-/// The indexed `(message, thread)` a message file belongs to, by its
-/// Message-ID, if the index has it already.
+/// The indexed `(message, thread)` a file belongs to, by its Message-ID, if
+/// the index has it already.
 ///
 /// # Errors
 /// Returns `MailError::Db` on failure.
-pub fn indexed_message_of(conn: &Connection, path: &Path) -> Result<Option<(i64, i64)>, MailError> {
-    let Some(item) = parse_one_file("", path) else {
-        return Ok(None);
-    };
-    let mid = effective_message_id(&item);
+pub fn indexed_message_of(conn: &Connection, file: &ParsedFile) -> Result<Option<(i64, i64)>, MailError> {
     Ok(conn
         .query_row(
             "SELECT id, thread_id FROM messages WHERE message_id = ?1",
-            [&mid],
+            [&file.parsed.message_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
@@ -555,7 +555,7 @@ fn insert_incremental_file(
     from_sync: bool,
     stats: &mut IndexStats,
 ) -> Result<Vec<i64>, MailError> {
-    let mid = effective_message_id(item);
+    let mid = item.parsed.message_id.clone();
     let existing: Option<(i64, i64)> = tx
         .query_row(
             "SELECT id, thread_id FROM messages WHERE message_id = ?1",
@@ -632,7 +632,7 @@ pub fn index_sent_file(
 }
 
 fn insert_sent_file_tx(tx: &Connection, item: &mut ParsedFile) -> Result<Vec<i64>, MailError> {
-    let mid = effective_message_id(item);
+    let mid = item.parsed.message_id.clone();
     let existing: Option<(i64, i64)> = tx
         .query_row(
             "SELECT id, thread_id FROM messages WHERE message_id = ?1",
@@ -730,7 +730,7 @@ pub fn update_message_excluded_mask(tx: &Connection, msg_id: i64) -> Result<(), 
 
 /// Parse `(folder, path)` files in parallel: those that could be read, and
 /// the directories of those that could not.
-fn parse_files(files: &[(String, PathBuf)]) -> (Vec<ParsedFile>, FxHashSet<PathBuf>) {
+pub fn parse_files(files: &[(String, PathBuf)]) -> (Vec<ParsedFile>, FxHashSet<PathBuf>) {
     let read: Vec<Result<ParsedFile, &Path>> = files
         .par_iter()
         .map(|(folder, path)| parse_one_file(folder, path).ok_or(path.as_path()))
@@ -769,10 +769,6 @@ fn parse_one_file(folder: &str, path: &Path) -> Option<ParsedFile> {
         flag_tags,
         parsed,
     })
-}
-
-fn effective_message_id(item: &ParsedFile) -> String {
-    item.parsed.message_id.clone()
 }
 
 fn collect_own_addresses(config: &MailConfig) -> FxHashSet<String> {
