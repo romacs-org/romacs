@@ -16,7 +16,7 @@ mod network;
 mod select;
 mod spawn;
 
-pub(crate) use network::Target;
+pub(crate) use network::{Resolved, Target};
 pub(crate) use select::Select;
 pub(crate) use spawn::{CallOutput, CallSpec};
 

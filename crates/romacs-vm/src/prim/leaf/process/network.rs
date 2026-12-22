@@ -1,7 +1,11 @@
 //! Stream socket creation and the Lisp forms returned by process select.
 use super::{Channel, Fault, Leaf, Out, Slot, Value, sp};
+use super::super::job_wait::Parked;
 use crate::host;
+use crate::prim::{Next, Step};
+use crate::quit::{Quit, WaitRecord};
 use crate::subprocess::Address;
+use crate::worker_jobs::{JobTickets, Pool, Stop};
 use std::io;
 // HOST(use-host): Only the address values returned by the host's resolvers.
 use std::net::{IpAddr, SocketAddr};
@@ -15,12 +19,13 @@ pub(crate) enum Target {
     Local(Vec<u8>),
 }
 
-/// The connected (or attempted) peer and the remaining addresses in
-/// reverse order, for `Channel::connect_poll` to pop on retry.
+/// A listening or connected socket, or one still connecting to its peer.
 struct Socket {
     fd: OwnedFd,
     remote: Option<Address>,
-    rest: Vec<SocketAddr>,
+    /// The peer's other addresses in reverse order, for
+    /// `Channel::connect_poll` to pop on retry; None once connected.
+    connecting: Option<Vec<SocketAddr>>,
 }
 
 enum OpenError {
@@ -30,36 +35,45 @@ enum OpenError {
     Failed(io::Error),
 }
 
-impl Target {
-    fn open(self, server: bool, nowait: bool) -> Result<Socket, OpenError> {
+/// What the C library's resolver found, on a worker while the turn that
+/// asked parks: DNS can take as long as its servers' timeouts.
+pub(crate) enum Resolved {
+    /// `make-network-process`'s addresses, none when it found no such name.
+    Peers(Vec<SocketAddr>),
+    /// `network-lookup-address-info`'s NAME and its addresses, or why not.
+    Hosts(String, Result<Vec<IpAddr>, String>),
+    Failed,
+}
+
+impl Parked for Resolved {
+    const SITE: &'static str = "resolve";
+    const WAITING: &'static str = "Resolving host name";
+    const HOLDS: bool = true;
+    fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> {
+        &mut vm.subprocesses.resolving
+    }
+    fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         match self {
-            Self::Local(path) => local_socket(path, server, nowait),
-            Self::Inet { host, port, family } => {
-                let mut addrs = host::resolve(&host, port).map_err(|_| OpenError::Unresolved)?;
-                if let Some(v6) = family { addrs.retain(|a| a.is_ipv6() == v6); }
-                addrs.reverse();
-                let mut last = OpenError::Unresolved;
-                while let Some(addr) = addrs.pop() {
-                    let result = if server {
-                        host::listen(addr).map(|l| (OwnedFd::from(l), None))
-                    } else if nowait {
-                        host::connect_nonblocking(addr).map(|fd| (fd, Some(Address::Inet(addr))))
-                    } else {
-                        host::connect(addr).and_then(|s| {
-                            let peer = sp::socket_address(s.as_fd(), false)?
-                                .ok_or_else(|| io::Error::from_raw_os_error(libc::ENOTCONN))?;
-                            Ok((OwnedFd::from(s), Some(peer)))
-                        })
-                    };
-                    match result {
-                        Ok((fd, remote)) => return Ok(Socket { fd, remote, rest: addrs }),
-                        Err(error) => last = OpenError::Failed(error),
-                    }
-                }
-                Err(last)
-            }
+            Self::Peers(peers) => cx.network_open(args, |server, _| inet_socket(peers, server)),
+            Self::Hosts(name, found) => Ok(cx.hosts_found(&name, found)),
+            Self::Failed => Err(Fault::Error(format!("{}: the resolver failed", Self::WAITING))),
         }
     }
+}
+
+/// Listen on, or start to connect to, the first of ADDRS that takes it.
+fn inet_socket(mut addrs: Vec<SocketAddr>, server: bool) -> Result<Socket, OpenError> {
+    addrs.reverse();
+    let mut last = OpenError::Unresolved;
+    while let Some(addr) = addrs.pop() {
+        let opened = if server { host::listen(addr).map(OwnedFd::from) } else { host::connect_nonblocking(addr) };
+        match opened {
+            Ok(fd) if server => return Ok(Socket { fd, remote: None, connecting: None }),
+            Ok(fd) => return Ok(Socket { fd, remote: Some(Address::Inet(addr)), connecting: Some(addrs) }),
+            Err(error) => last = OpenError::Failed(error),
+        }
+    }
+    Err(last)
 }
 
 fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, OpenError> {
@@ -70,55 +84,157 @@ fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, Ope
         return Err(OpenError::Name(format!("Service name too long: {} ({} bytes, maximum {LOCAL_SOCKET_PATH_MAX})",
                                            file.display(), path.len())));
     }
-    let (fd, remote) = if server {
+    if server {
         let listener = host::listen_local(file).map_err(OpenError::Bind)?;
-        (OwnedFd::from(listener), None)
-    } else {
-        let fd = if nowait { host::connect_local_nonblocking(file) } else { host::connect_local(file).map(OwnedFd::from) };
-        (fd.map_err(OpenError::Failed)?, Some(Address::Local(path)))
-    };
-    Ok(Socket { fd, remote, rest: Vec::new() })
+        return Ok(Socket { fd: listener.into(), remote: None, connecting: None });
+    }
+    let fd = if nowait { host::connect_local_nonblocking(file) } else { host::connect_local(file).map(OwnedFd::from) };
+    Ok(Socket { fd: fd.map_err(OpenError::Failed)?, remote: Some(Address::Local(path)), connecting: nowait.then(Vec::new) })
+}
+
+const DELETED: &str = "Process deleted while connecting";
+
+/// The wait for PROC's connection woke, SAVED its process and contact.
+fn connect_polled(cx: &mut Leaf<'_>, woke: Value, saved: &[Value]) -> Next {
+    crate::park::woke_events(cx, woke)
+        .map_err(|errno| cx.file_errno("Failed select", &io::Error::from_raw_os_error(errno)))?;
+    cx.connect_wait(saved[0], saved[1])
 }
 
 impl Leaf<'_> {
-    /// The network half of make-network-process for a stream socket:
-    /// listen (SERVER) or connect to TARGET. Returns (LOCAL REMOTE PORT),
-    /// the addresses as `process-contact` holds them and the port a server
-    /// got, or (failed . ERROR) for a :nowait connection that failed at
-    /// once, ERROR the file error's data (GNU's status); signals GNU's
-    /// file-error with CONTACT.
-    pub(crate) fn process_network(&mut self, proc: Value, server: bool, nowait: bool, target: Target, contact: Value) -> Out {
-        let Socket { fd, remote, rest } = match target.open(server, nowait) {
+    /// The network half of make-network-process for a stream socket: listen
+    /// on or connect to TARGET. ARGS are PROC, SERVER, NOWAIT and CONTACT.
+    /// Returns (LOCAL REMOTE PORT), the addresses as `process-contact`
+    /// holds them and the port a server got, or (failed . ERROR) for a
+    /// :nowait connection that failed at once, ERROR the file error's data
+    /// (GNU's status); signals GNU's file-error with CONTACT. The turn
+    /// parks while a name resolves and, without NOWAIT, while it connects.
+    pub(crate) fn process_network(&mut self, target: Target, args: [Value; 4]) -> Next {
+        match target {
+            Target::Local(path) => self.network_open(&args, |server, nowait| local_socket(path, server, nowait)),
+            Target::Inet { host, port, family } => {
+                let numeric = host.parse::<IpAddr>().is_ok();
+                self.resolve(host, numeric, &args, move |host| {
+                    let mut peers = host::resolve(host, port).unwrap_or_default();
+                    if let Some(v6) = family { peers.retain(|a| a.is_ipv6() == v6); }
+                    Resolved::Peers(peers)
+                })
+            }
+        }
+    }
+
+    /// `network-lookup-address-info` of NAME, numeric only with NUMERIC.
+    pub(crate) fn lookup_hosts(&mut self, name: String, family: i32, numeric: bool) -> Next {
+        self.resolve(name, numeric, &[], move |name| Resolved::Hosts(name.to_owned(), host::lookup_addresses(name, family, numeric)))
+    }
+
+    /// LOOKUP's answer for NAME finished with ARGS. It runs in place where
+    /// it asks no server (NUMERIC), where a build's recorder has to see it,
+    /// and in an isolate worker, which must hold no thread.
+    fn resolve(&mut self, name: String, numeric: bool, args: &[Value],
+               lookup: impl FnOnce(&str) -> Resolved + Send + 'static) -> Next {
+        // A lookup given up holds its thread until the resolver returns.
+        static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
+        if numeric || self.vm.isolate_has_parent() || host::mode() != host::Mode::Off {
+            return lookup(&name).finish(self, args);
+        }
+        let work = move |stop: Stop<'_>| {
+            #[cfg(test)]
+            tests::hold(&name, stop);
+            #[cfg(not(test))]
+            let _ = stop;
+            lookup(&name)
+        };
+        self.file_job(POOL.get_or_init(|| Pool::new("resolver", 4)).as_ref(), work, || Resolved::Failed, args)
+    }
+
+    fn hosts_found(&mut self, name: &str, found: Result<Vec<IpAddr>, String>) -> Step {
+        match found {
+            Ok(addresses) => {
+                let items: Vec<Value> = addresses.into_iter().map(|a| self.ip_address(a, 0)).collect();
+                Step::Done(self.list(&items))
+            }
+            Err(reason) => {
+                let format = self.string("%s");
+                let report = self.string(&format!("{name}/0 {reason}"));
+                Step::Call { f: self.intern("message"), args: vec![format, report], then: crate::prim::prims::RETURN_NIL, saved: vec![] }
+            }
+        }
+    }
+
+    /// `process_network` with its socket from OPEN, called with SERVER and
+    /// NOWAIT.
+    fn network_open(&mut self, args: &[Value], open: impl FnOnce(bool, bool) -> Result<Socket, OpenError>) -> Next {
+        let &[proc, server, nowait, contact] = args else { unreachable!("process_network's arguments") };
+        let (server, nowait) = (server != Value::NIL, nowait != Value::NIL);
+        // A turn that ran while the name resolved can have deleted it.
+        if self.process(proc)?.get(Slot::Status) != self.intern("run") { return Err(Fault::Error(DELETED.into())); }
+        let Socket { fd, remote, connecting } = match open(server, nowait) {
             Ok(socket) => socket,
-            Err(OpenError::Name(message)) => return Err(Fault::Error(message)),
-            Err(OpenError::Bind(e)) => return Err(self.file_errno("Cannot bind server socket", &e)),
-            Err(OpenError::Unresolved) => {
-                let message = self.string(if server { "make server process failed" } else { "make client process failed" });
-                let text = self.string("Name or service not known");
-                let tail = self.cons(text, contact);
-                let data = self.cons(message, tail);
-                return Err(Fault::Signal(self.intern("file-error"), data));
-            }
-            Err(OpenError::Failed(e)) if server => return Err(self.file_errno_data("make server process failed", &e, contact)),
-            Err(OpenError::Failed(e)) => {
-                let fault = self.file_errno_data("make client process failed", &e, contact);
-                if nowait && let Fault::Signal(condition, data) = fault {
-                    let failed = self.intern("failed");
-                    let error = self.cons(condition, data);
-                    return Ok(self.cons(failed, error));
-                }
-                return Err(fault);
-            }
+            Err(error) => return self.network_failed(error, server, nowait, contact).map(Step::Done),
         };
         let (mut channel, local) = Channel::socket(fd).map_err(|e| self.file_errno("Setting socket", &e))?;
         let filter = self.process(proc)?.get(Slot::Filter);
+        let waits = connecting.is_some() && !nowait;
         channel.reading = server || (filter != Value::TRUE && !nowait);
-        channel.connecting = nowait.then_some(rest);
+        channel.connecting = connecting;
         self.attach_channel(proc, channel);
+        if waits { return self.connect_wait(proc, contact); }
         let port = match local { Some(Address::Inet(addr)) => Value::expect_fixnum(addr.port()), _ => Value::NIL };
         let local = self.address_lisp(local);
         let remote = self.address_lisp(remote);
-        Ok(self.list(&[local, remote, port]))
+        Ok(Step::Done(self.list(&[local, remote, port])))
+    }
+
+    fn network_failed(&mut self, error: OpenError, server: bool, nowait: bool, contact: Value) -> Out {
+        let failed = if server { "make server process failed" } else { "make client process failed" };
+        match error {
+            OpenError::Name(message) => Err(Fault::Error(message)),
+            OpenError::Bind(e) => Err(self.file_errno("Cannot bind server socket", &e)),
+            OpenError::Unresolved => {
+                let message = self.string(failed);
+                let text = self.string("Name or service not known");
+                let tail = self.cons(text, contact);
+                let data = self.cons(message, tail);
+                Err(Fault::Signal(self.intern("file-error"), data))
+            }
+            OpenError::Failed(e) => match self.file_errno_data(failed, &e, contact) {
+                Fault::Signal(condition, data) if nowait => {
+                    let failed = self.intern("failed");
+                    let error = self.cons(condition, data);
+                    Ok(self.cons(failed, error))
+                }
+                fault => Err(fault),
+            },
+        }
+    }
+
+    /// Park until PROC's connection ends, retrying at its other addresses:
+    /// `process_network`'s answer, or its error with CONTACT. The parked
+    /// turn reserves the channel, so no peer's wait takes the connection's
+    /// end; a quit leaves PROC to its caller, which removes it.
+    fn connect_wait(&mut self, proc: Value, contact: Value) -> Next {
+        loop {
+            if let Some(quit) = self.vm.worker_quit() { return Err(quit); }
+            let active = self.job_look()?;
+            let Some(fd) = self.process_read_fd(proc) else {
+                return Err(Fault::Error(DELETED.into()));
+            };
+            let fds = vec![(fd, libc::POLLOUT)];
+            let ended = sp::poll_now(&fds).map_err(|e| self.file_errno("Failed select", &e))?;
+            if ended == [0] {
+                let quit = if active { Quit::Due } else { Quit::Never };
+                let wait = WaitRecord::child(fds, None, quit, active).at("connect").selecting(Some(fd), true);
+                return Ok(Step::Park { wait: Box::new(wait), then: connect_polled, saved: self.step_vec(&[proc, contact]) });
+            }
+            let Some((errno, remote, local)) = self.channel_mut(proc).and_then(Channel::connect_poll) else { continue };
+            if errno != 0 {
+                return Err(self.file_errno_data("make client process failed", &io::Error::from_raw_os_error(errno), contact));
+            }
+            let local = self.address_lisp(local);
+            let remote = self.address_lisp(remote);
+            return Ok(Step::Done(self.list(&[local, remote, Value::NIL])));
+        }
     }
 
     /// `conv_sockaddr_to_lisp`: [A B C D PORT] or [X1 ... X8 PORT].
@@ -196,5 +312,123 @@ impl Leaf<'_> {
         let filter = self.process(proc)?.get(Slot::Filter);
         self.set_process_reading(proc, filter != Value::TRUE);
         Ok(proc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stop, sp};
+    use romacs_core::{Step, TurnId, Wait, Woke};
+    use std::time::{Duration, Instant};
+
+    const BOUND: Duration = Duration::from_secs(10);
+
+    /// A test's slow resolver: a NAME that is a path is looked up once that
+    /// file exists.
+    pub(super) fn hold(name: &str, stop: Stop<'_>) {
+        let end = Instant::now() + BOUND;
+        while name.starts_with('/') && !std::path::Path::new(name).exists() && !stop() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn vm() -> crate::Vm {
+        let mut vm = crate::Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.share_quit_signal(std::sync::Arc::new(crate::QuitSignal::new()));
+        vm.enter_busy();
+        vm
+    }
+
+    fn text(vm: &mut crate::Vm, form: &str) -> String {
+        vm.eval_source(form).and_then(crate::Local::display).unwrap()
+    }
+
+    /// FORM's value or error, left in `r` by turn 1, which parks.
+    fn parked(vm: &mut crate::Vm, form: &str) -> Step {
+        let step = vm.run_turn(TurnId(1), &format!("(setq r (condition-case e {form} ((error quit) e)))")).unwrap();
+        assert!(matches!(step, Step::Waiting(Wait::Poll { .. })), "the wait blocked the VM: {step:?}");
+        assert_eq!(vm.run_turn(TurnId(2), "(setq peer (accept-process-output nil 0))").unwrap(), Step::Done, "a peer ran");
+        step
+    }
+
+    fn resumed(vm: &mut crate::Vm, mut step: Step) {
+        while let Step::Waiting(Wait::Poll { fds, .. }) = &step {
+            let woke = sp::poll(fds, Some(BOUND)).unwrap();
+            assert!(woke.iter().any(|&event| event != 0), "nothing woke the wait");
+            text(vm, "(garbage-collect)");
+            step = vm.resume_turn(TurnId(1), Woke::Polled(woke)).unwrap();
+        }
+        assert_eq!(step, Step::Done);
+    }
+
+    #[test]
+    fn a_slow_name_parks_its_turn_and_keeps_gnu_s_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let name = dir.path().join("name");
+        let host = name.to_str().unwrap();
+        let mut vm = vm();
+        let form = format!("(make-network-process :name \"c\" :host {host:?} :service 9)");
+        let step = parked(&mut vm, &form);
+        assert_eq!(text(&mut vm, "(length (process-list))"), "1");
+        std::fs::write(&name, "").unwrap();
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (process-list))"),
+                   format!("((file-error \"make client process failed\" \"Name or service not known\" :name \"c\" :host {host:?} :service 9) nil)"));
+        assert!(vm.subprocesses.resolving.is_empty(), "no residual ticket");
+    }
+
+    #[test]
+    fn a_slow_name_quits_and_a_process_deleted_meanwhile_does_not_connect() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let name = dir.path().join("name");
+        let host = name.to_str().unwrap();
+        let mut vm = vm();
+        parked(&mut vm, &format!("(network-lookup-address-info {host:?})"));
+        assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "r"), "(quit)");
+        let step = parked(&mut vm, &format!("(make-network-process :name \"c\" :host {host:?} :service 9)"));
+        text(&mut vm, "(delete-process \"c\")");
+        std::fs::write(&name, "").unwrap();
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (process-list))"), r#"((error "Process deleted while connecting") nil)"#);
+        assert!(vm.subprocesses.resolving.is_empty() && vm.subprocesses.is_empty());
+    }
+
+    /// A listener whose accept queue is full, so a connect to it stays in
+    /// progress until one of the queued connections is accepted.
+    #[cfg(target_os = "linux")]
+    fn saturated() -> (std::net::TcpListener, Vec<std::os::fd::OwnedFd>, u16) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        rustix::net::listen(&listener, 0).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut queued = Vec::new();
+        loop {
+            use std::os::fd::AsRawFd;
+            let fd = crate::host::connect_nonblocking(addr).unwrap();
+            let ready = sp::poll(&[(fd.as_raw_fd(), libc::POLLOUT)], Some(Duration::from_millis(300))).unwrap();
+            queued.push(fd);
+            if ready == [0] { return (listener, queued, addr.port()); }
+            assert!(queued.len() < 64, "the accept queue never filled");
+        }
+    }
+
+    // Linux's: macOS's accept queue never fills, so the connect never waits.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_slow_connect_parks_its_turn_until_the_peer_answers_or_a_quit() {
+        let (listener, mut queued, port) = saturated();
+        let mut vm = vm();
+        let form = format!("(process-contact (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port} :noquery t) :remote)");
+        parked(&mut vm, &form);
+        assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "(list r (process-list))"), "((quit) nil)");
+        let step = parked(&mut vm, &form);
+        // The unanswered one and the queue leave room for the client's retry.
+        queued.clear();
+        listener.set_nonblocking(true).unwrap();
+        while listener.accept().is_ok() {}
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (process-status \"c\"))"), format!("([127 0 0 1 {port}] open)"));
     }
 }

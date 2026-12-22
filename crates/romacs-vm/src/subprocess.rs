@@ -140,6 +140,9 @@ pub(crate) struct Table {
     /// `call-process` children waited for across parks, by wait id.
     waits: BTreeMap<u64, ChildWait>,
     next_wait: u64,
+    /// The names resolved for the turns that wait on them.
+    // CELL(Plain)
+    pub resolving: crate::worker_jobs::JobTickets<crate::prim::Resolved>,
 }
 
 /// A `call-process` child between its wait's parks: its descriptors and

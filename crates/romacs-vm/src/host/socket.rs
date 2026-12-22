@@ -1,6 +1,6 @@
 //! Name resolution, TCP and Unix sockets, and the keeper connection.
 use std::io;
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
@@ -43,16 +43,6 @@ pub fn lookup_addresses(name: &str, family: i32, numeric: bool) -> Result<Vec<st
 pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     gate(|| format!("listen {addr}"))?;
     TcpListener::bind(addr)
-}
-
-/// Open a blocking TCP connection to ADDR.
-///
-/// # Errors
-/// A world build returns `EPERM`. Otherwise propagates TCP connection errors.
-// HOST(acquisition): a socket: a listener or a connection
-pub fn connect(addr: SocketAddr) -> io::Result<TcpStream> {
-    gate(|| format!("connect {addr}"))?;
-    TcpStream::connect(addr)
 }
 
 // sockaddr_un's sun_path holds the name and its NUL: 107 bytes of name on

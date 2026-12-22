@@ -702,9 +702,9 @@ impl Leaf<'_> {
         self.file_job(POOL.get_or_init(|| Pool::new("agent-draft", 1)).as_ref(), work, Kept::failed, &[])
     }
 
-    fn file_job<T: super::job_wait::Parked>(&mut self, pool: Option<&Pool>,
-                                            work: impl FnOnce(Stop<'_>) -> T + Send + 'static,
-                                            failed: fn() -> T, args: &[Value]) -> crate::prim::Next {
+    pub(super) fn file_job<T: super::job_wait::Parked>(&mut self, pool: Option<&Pool>,
+                                                       work: impl FnOnce(Stop<'_>) -> T + Send + 'static,
+                                                       failed: fn() -> T, args: &[Value]) -> crate::prim::Next {
         let pool = pool.ok_or_else(|| Fault::Error(format!("{}: worker unavailable", T::WAITING)))?;
         let ticket = pool.start(work, failed).map_err(|error| Fault::Error(format!("{}: {error}", T::WAITING)))?;
         if T::HOLDS { self.job_hold(ticket.fd()); }

@@ -218,7 +218,7 @@ pub(super) use fileio::{PreparedWrite, STALL_LIMIT, WriteCursor, io_text};
 pub(crate) use fileio::{metadata_modtime, visited_modtime_matches};
 pub(crate) use insert_rows::PrintedRows;
 pub(crate) use kind::Kind;
-pub(crate) use process::{CallOutput, CallSpec, Select, Target};
+pub(crate) use process::{CallOutput, CallSpec, Resolved, Select, Target};
 pub(crate) use records::Source;
 pub(crate) use string_compare::Span;
 pub(crate) use strings::ConcatPart;
