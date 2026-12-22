@@ -55,7 +55,27 @@ fn queries_are_metered() {
 fn a_listing_is_metered() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["a", "b"] { std::fs::write(dir.path().join(name), "").unwrap(); }
-    let calls = metered(|| assert_eq!(super::read_dir(dir.path()).unwrap().count(), 2));
+    let calls = metered(|| assert_eq!(super::listing::read_dir(dir.path()).unwrap().count(), 2));
+    assert_eq!(calls, [("opendir", "pure", 1), ("readdir", "pure", 2)], "both entries at once, then the end");
+}
+
+/// A long listing is timed by the batch and loses no entry; the types its
+/// caller asks for all come with them, timed no further.
+#[test]
+fn a_typed_listing_is_metered_by_the_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut expected: Vec<_> = (0..super::listing::READ_AHEAD + 9).map(|n| (format!("f{n}"), false)).collect();
+    for (name, _) in &expected { std::fs::write(dir.path().join(name), "").unwrap(); }
+    std::fs::create_dir(dir.path().join("dir")).unwrap();
+    expected.push(("dir".into(), true));
+    let mut seen = Vec::new();
+    let calls = metered(|| for entry in super::listing::read_dir(dir.path()).unwrap().typed() {
+        let entry = entry.unwrap();
+        seen.push((entry.file_name().into_string().unwrap(), entry.file_type().unwrap().is_dir()));
+    });
+    seen.sort();
+    expected.sort();
+    assert_eq!(seen, expected);
     assert_eq!(calls, [("opendir", "pure", 1), ("readdir", "pure", 3)]);
 }
 

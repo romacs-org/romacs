@@ -11,6 +11,9 @@ mod fifo_write;
 mod prompt_waits;
 #[path = "parked_turns/temporary_window.rs"]
 mod temporary_window;
+#[cfg(target_os = "linux")]
+#[path = "parked_turns/in_place.rs"]
+mod in_place;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[path = "support/own_test.rs"]

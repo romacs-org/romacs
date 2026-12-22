@@ -77,7 +77,7 @@ fn attributes_expanded(cx: &mut Leaf<'_>, expanded: Value, saved: &[Value]) -> N
     // A Dired listing's account tables answer only its exact 'string call.
     let tables = if cx.symbol_key(id_format) == Some("string") { cx.file_attribute_name_tables(saved[1]) } else { None };
     let resolve_now = named && tables.is_none();
-    if cx.can_park_file_io() {
+    if cx.parks_file_io("file-attributes") {
         return super::directory::file_attributes(cx, path, resolve_now, tables);
     }
     attributes_read(cx, read_attributes(&path, resolve_now, &|| false), tables)
@@ -128,7 +128,7 @@ pub(super) fn attributes_read(cx: &mut Leaf<'_>, entry: Option<Attributes>, tabl
         if row.user.is_none() || row.group.is_none() {
             let users = if row.user.is_none() { users } else { Value::NIL };
             let groups = if row.group.is_none() { groups } else { Value::NIL };
-            if cx.can_park_file_io() {
+            if cx.parks_file_io("account-names") {
                 return super::directory::lookup_names(cx, row, [users, groups]);
             }
             row.lookup_names(&|| false);

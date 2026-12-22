@@ -18,16 +18,16 @@ and, where the command did not quit, the command waited for it: a run whose
 stall reached nothing is an error, not a pass.
 
   attribution   every stall of the evaluator thread that the disk caused is
-                put down to file calls by the stall record's `blocked_by',
-                nine tenths of the stall or more.
+                put down by the stall record's `blocked_by' to the call that
+                waited (WAITS_IN), nine tenths of the stall or more.
 
 EXPECTED_FAILURES names each verdict known to fail, and why.  Such a case
 still runs and is reported `known-failure'; the harness fails if it passes,
 so whoever fixes one deletes its entry here, and if any other case fails.
 
-Needs /dev/fuse and fusermount3.  With neither it stops with status 2:
-incomplete, not passed.  About two minutes; runs of one --scenario each may
-go side by side.
+Needs /dev/fuse and fusermount3.  Without them, or refused the mount, it
+stops with status 2: incomplete, not passed.  About two minutes; runs of one
+--scenario each may go side by side.
 
 usage: slow_disk_live.py --binary BIN --output DIR [--scenario NAME]...
 """
@@ -66,6 +66,10 @@ SCENARIOS = {
 # What starts a scenario's command, when F5 alone does not: its keys, and
 # the text on screen before the last of them.
 STARTS = {'menu': (K('F8'), 'Run the call', ['a']), 'after-prompt': (K('F5'), 'Slow: ', K('Return'))}
+# The call each waits in where it waits on the evaluator, as `blocked_by' names it.
+WAITS_IN = {'find-file': 'entry-type', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
+            'insert-file-contents': 'open', 'load': 'probe',
+            **dict.fromkeys(('directory-files', 'menu', 'after-prompt'), 'opendir')}
 VERDICTS = ('other-buffer', 'quit', 'attribution')
 ON_EVALUATOR = 'the call waits on the evaluator thread'
 EXPECTED_FAILURES = {
@@ -80,9 +84,13 @@ INIT = ''';; -*- lexical-binding: t -*-
 (defvar slow-disk-run nil "How the last run went: (OUTCOME START END).")
 (defun slow-disk-command ()
   (interactive)
-  (let ((start (float-time)) (outcome 'quit))
+  (let ((start (float-time)) (outcome 'escaped))
     (setq slow-disk-run nil)
-    (unwind-protect (progn (eval slow-disk-form t) (setq outcome 'finished))
+    (unwind-protect
+        (condition-case err
+            (progn (eval slow-disk-form t) (setq outcome 'finished))
+          (quit (setq outcome 'quit) (signal 'quit (cdr err)))
+          (error (setq outcome 'error) (signal (car err) (cdr err))))
       (setq slow-disk-run (list outcome start (float-time))))))
 (defun slow-disk-to-a () (interactive) (switch-to-buffer "slow-a"))
 (defun slow-disk-to-b () (interactive) (switch-to-buffer "slow-b"))
@@ -190,9 +198,13 @@ class Session:
         return str(outcome), end - start, end
 
 
-def held(request, outcome, seconds):
-    """Whether the run stalled: its call for the whole window, its command too."""
-    return request.get('seconds', 0) >= STALL * .9 and (outcome == 'quit' or seconds >= STALL * .9)
+def unfit(request, outcome, seconds):
+    """Why the run shows nothing: its command neither finished nor quit, or
+    the stall held its call or its command for less than the window."""
+    if outcome not in ('finished', 'quit'):
+        return f'the command ended by {outcome}'
+    held = request.get('seconds', 0) >= STALL * .9 and (outcome == 'quit' or seconds >= STALL * .9)
+    return None if held else 'the stall did not hold the command'
 
 
 def other_buffer(session, name):
@@ -208,7 +220,7 @@ def other_buffer(session, name):
     result = {'key_to_frame_ms': seen and round((seen - typed) * 1000), 'returned_to_a': returned is not None,
               'before_disk_back': bool(seen and seen < back), 'command': outcome, 'command_s': round(seconds, 2)}
     result['pass'] = bool(seen and returned and seen - typed < LIMIT and seen < back)
-    return request, held(request, outcome, seconds), result
+    return request, unfit(request, outcome, seconds), result
 
 
 def quit_run(session, name):
@@ -219,11 +231,11 @@ def quit_run(session, name):
     outcome, seconds, end = session.finish()
     result = {'quit_ms': round((end - pressed) * 1000), 'command': outcome, 'command_s': round(seconds, 2)}
     result['pass'] = outcome == 'quit' and end - pressed < LIMIT
-    return request, held(request, outcome, seconds), result
+    return request, unfit(request, outcome, seconds), result
 
 
-def attribution(session, arrived):
-    """What the stall records put down to calls: the evaluator's stalls that
+def attribution(session, name, arrived):
+    """What the stall records put down to NAME's call: the evaluator's stalls that
     ended after the call ARRIVED at the disk, long enough to be the disk's.
     An earlier stall's record can come later than it (startup's does)."""
     time.sleep(.8)  # a record waits half a second for the key it kept waiting
@@ -232,7 +244,12 @@ def attribution(session, arrived):
     rows = [{'ms': s['ms'], 'cpu_ms': s.get('cpu_ms'), 'blocked_ms': s.get('blocked_ms'),
              'top': sorted(s.get('blocked_by', []), key=lambda call: -call[3])[:3],
              'state': sorted({f"{i.get('state')}/{i.get('wchan')}" for i in s.get('sample_info', []) if i.get('state')})} for s in disk]
-    return {'stalls': rows, 'pass': all(r['blocked_ms'] >= ATTRIBUTED * r['ms'] for r in rows)}
+    return {'stalls': rows, 'pass': all(named_ms(s, WAITS_IN[name]) >= ATTRIBUTED * s['ms'] for s in disk)}
+
+
+def named_ms(stall, api):
+    """The milliseconds of STALL its record puts down to API."""
+    return sum(ms for called, _, _, ms in stall.get('blocked_by', []) if called == api)
 
 
 def scenario(session, name):
@@ -240,12 +257,12 @@ def scenario(session, name):
     results = {}
     attributed = {'stalls': [], 'pass': True}
     for verdict, run in (('other-buffer', other_buffer), ('quit', quit_run)):
-        request, stalled, result = run(session, name)
-        seen = attribution(session, request['arrived'])
+        request, error, result = run(session, name)
+        seen = attribution(session, name, request['arrived'])
         attributed = {'stalls': attributed['stalls'] + seen['stalls'], 'pass': attributed['pass'] and seen['pass']}
         results[verdict] = {**result, 'in_place': session.blocked(), 'waited': f"{request['op']} on {request['name']}", 'disk_held_s': request.get('seconds')}
-        if not stalled:
-            results[verdict]['error'] = 'the stall did not hold the command'
+        if error:
+            results[verdict]['error'] = error
         elif verdict == 'other-buffer' and not result['pass'] and not seen['stalls']:
             results[verdict]['error'] = 'frozen, yet no stall record'
     results['attribution'] = attributed
@@ -284,7 +301,11 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     root, home, env = private_tree('romacs', Path(args.work), args.tools)
     report = {'binary': args.binary, 'root': str(root), 'stall_s': STALL, 'limit_s': LIMIT, 'scenarios': {}}
-    disk = slow_disk.SlowDisk(root / 'slow', files())
+    try:
+        disk = slow_disk.SlowDisk(root / 'slow', files())
+    except slow_disk.Unavailable as refused:
+        print(f'SLOW-DISK-LIVE INCOMPLETE: {refused}')
+        return 2
     engine = None
     try:
         init = INIT.replace('{probe}', lisp_string(str(parity_live.PROBE)))
