@@ -279,7 +279,6 @@ impl Vm {
     pub(super) fn splice_mini_window(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<Option<Vec<mini_window::Segment>>> {
         let spliced = self.splice_overlay_strings(window, buffer, &shown.text.utf8)?;
         if !spliced.has_strings() { return Ok(None); }
-        self.note_string();
         let TextSlice { utf8, face_runs, raw, extends } = &shown.text;
         let mut strings = Vec::with_capacity(spliced.string_faces.len());
         let ft = self.face_table(&shown.table);

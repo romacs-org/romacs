@@ -261,7 +261,7 @@ impl Vm {
         if is_buffer {
             self.display_state.version += 1;
         } else {
-            self.display_state.string_writes += 1;
+            self.display_state.string_written(plan.object);
         }
         Ok(())
     }

@@ -16,20 +16,36 @@ type ReadCopies = Vec<(Value, BoundedDatum)>;
 pub(super) struct Conversion {
     window: u64,
     values: Option<Vec<Value>>,
-    /// The values are unrooted. Never follow them past a collection.
-    collections: u64,
+    /// The collections when it first noted a list or a string: the values
+    /// are unrooted. Never follow them past another.
+    collections: Option<u64>,
     strings: bool,
+}
+
+/// The strings windows show, by their bits, since the collection count
+/// they were noted at: what a write in place asks whether a window shows
+/// (`DisplayState::string_written`). A collection makes every window's key
+/// stale (`ShownKey::collections`), so what was noted before it goes.
+#[derive(Default, romacs_snapshot::Snapshot)]
+pub(super) struct ShownStrings {
+    collections: u64,
+    bits: crate::HashSet<u64>,
 }
 
 impl Conversion {
     fn new(window: u64) -> Self {
-        Self { window, values: Some(vec![]), collections: 0, strings: false }
+        Self { window, values: Some(vec![]), collections: None, strings: false }
     }
 }
 
 impl super::DisplayState {
     pub(super) fn converting(&self, window: u64) -> bool {
         self.conversion.as_ref().is_some_and(|c| c.window == window)
+    }
+    /// STRING was written in place: windows showing strings are converted
+    /// again if one may show it.
+    pub(crate) fn string_written(&mut self, string: Value) {
+        if self.shown_strings.bits.contains(&string.0) { self.string_writes += 1; }
     }
 }
 
@@ -236,8 +252,8 @@ pub(super) struct Shown {
     /// The lists and vectors its conversion read, as data
     /// (`read_as_published`); none where one could not be copied.
     pub(super) read: Option<Vec<(Value, BoundedDatum)>>,
-    /// The in-place writes to strings (`DisplayState::string_writes`) when
-    /// it showed one, before, after or in place of text.
+    /// The in-place writes to shown strings (`DisplayState::string_writes`)
+    /// when it showed one, before, after or in place of text.
     pub(super) strings: Option<u64>,
     /// The image cache's removals (`ImageCache::removals`) when it showed
     /// an image or its placeholder: a flushed image is decoded again.
@@ -333,6 +349,7 @@ impl Vm {
         let snapshot = self.publish_window(Arc::new(snapshot));
         let point = self.window_point_value(window)?.as_integer()?;
         let key = self.shown_key(window, width, height)?;
+        self.show_string(key.header);
         let (read, strings, images) = self.reads_of(&key, &snapshot);
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
@@ -538,7 +555,7 @@ impl Vm {
         if self.display_state.conversion.is_none() { return; }
         let mutable = self.cons_pair(value).is_ok() || matches!(self.object_if(value), Some(Object::Vector(_)));
         if mutable && let Some(conversion) = &mut self.display_state.conversion && let Some(values) = &mut conversion.values {
-            if values.is_empty() { conversion.collections = self.gc.stats.collections; }
+            conversion.collections.get_or_insert(self.gc.stats.collections);
             values.push(value);
         }
     }
@@ -547,11 +564,23 @@ impl Vm {
     pub(crate) fn note_unknown(&mut self) {
         if let Some(conversion) = &mut self.display_state.conversion { conversion.values = None; }
     }
-    /// Note that a window's conversion showed a string: the window is reused
-    /// only until some string is written in place. A window that shows none
-    /// is reused whatever other code writes.
-    pub(crate) fn note_string(&mut self) {
-        if let Some(conversion) = &mut self.display_state.conversion { conversion.strings = true; }
+    /// Note that a window's conversion showed STRING: the window is reused
+    /// only until a string some window shows is written in place, whatever
+    /// other strings other code writes.
+    pub(crate) fn note_string(&mut self, string: Value) {
+        let Some(conversion) = &mut self.display_state.conversion else { return };
+        conversion.collections.get_or_insert(self.gc.stats.collections);
+        conversion.strings = true;
+        self.show_string(string);
+    }
+    /// STRING is one a window shows (`ShownStrings`).
+    fn show_string(&mut self, string: Value) {
+        let (now, shown) = (self.gc.stats.collections, &mut self.display_state.shown_strings);
+        if shown.collections != now {
+            shown.bits.clear();
+            shown.collections = now;
+        }
+        shown.bits.insert(string.0);
     }
     /// VALUE, a list or a vector of glyphs, as data: none where it is too
     /// large or holds what no copy compares.
@@ -570,14 +599,14 @@ impl Vm {
     fn read_copies(&mut self, key: &ShownKey) -> Option<Vec<(Value, BoundedDatum)>> {
         let conversion = self.display_state.conversion.as_mut()?;
         let mut values = conversion.values.take()?;
-        if !values.is_empty() && conversion.collections != key.collections { return None; }
+        if conversion.collections.is_some_and(|noted| noted != key.collections) { return None; }
         values.sort_unstable_by_key(|value| value.0);
         values.dedup();
         let lists = ROW_LISTS.iter().map(|&index| key.variables[index]).filter(|&value| self.cons_pair(value).is_ok());
         values.into_iter().chain(lists).map(|value| Some((value, self.read_copy(value)?))).collect()
     }
     /// What the conversion that published SNAPSHOT under KEY read that changes
-    /// in place: copies of its lists (`read_copies`), and the string writes and
+    /// in place: copies of its lists (`read_copies`), and the shown strings' writes and
     /// image removals so far where it showed a string or an image.
     fn reads_of(&mut self, key: &ShownKey, snapshot: &WindowSnapshot) -> (Option<ReadCopies>, Option<u64>, Option<u64>) {
         let strings = self.display_state.conversion.as_ref().filter(|r| r.strings).map(|_| self.display_state.string_writes);
@@ -637,7 +666,7 @@ impl Vm {
     }
     /// What a plain header line in a window of BUFFER rests on beside its
     /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
-    /// in-place writes to strings.
+    /// in-place writes to shown strings.
     pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
         (self.mode_line_stamp(buffer), self.display_state.string_writes)
     }
@@ -718,13 +747,14 @@ mod tests {
         vm.display_state.conversion = Some(Conversion::new(u64::MAX));
         let list = vm.alloc_cons(Value::TRUE, Value::NIL);
         vm.note_read(list);
-        vm.note_string();
+        let string = vm.eval_source_raw("(copy-sequence \"shown\")").unwrap();
+        vm.note_string(string);
         vm.frame_snapshot(400, 200).unwrap();
         let outer = vm.display_state.conversion.as_ref().unwrap();
         assert_eq!(outer.window, u64::MAX);
         assert!(outer.strings);
         assert_eq!(outer.values.as_ref().unwrap().len(), 1);
-        let before = outer.collections;
+        let before = outer.collections.unwrap();
         vm.eval_source_raw("(garbage-collect)").unwrap();
         let window = vm.selected_window_value().unwrap();
         let key = vm.shown_key(window, 400, 200).unwrap();

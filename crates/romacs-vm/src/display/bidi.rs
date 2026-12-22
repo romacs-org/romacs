@@ -18,7 +18,7 @@ impl Vm {
         let value = self.variable_value(slot).map_err(Fault::Error)?;
         if let Some(view) = self.str_view(value) {
             let owned = OwnedStr::copy(view);
-            self.note_string();
+            self.note_string(value);
             Ok(owned)
         } else {
             Ok(pattern(default))

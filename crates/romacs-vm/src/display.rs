@@ -171,9 +171,12 @@ pub(super) struct DisplayState {
     diagnostics: std::cell::RefCell<Vec<String>>,
     /// Every evaluator entry a mode-line expansion made (`Vm::mode_line_evals`).
     pub(super) mode_line_evals: u64,
-    /// The in-place writes to strings' characters and properties: every
-    /// `aset`, fill and clear of one, and every property change.
-    pub(crate) string_writes: u64,
+    /// The strings windows show, for `string_written`.
+    #[snapshot(fresh)]
+    shown_strings: publish::ShownStrings,
+    /// The in-place writes to those strings' characters and properties:
+    /// every `aset`, fill and clear of one, and every property change.
+    string_writes: u64,
     /// The redisplay trigger's lists, kept empty between checks so a
     /// check allocates nothing (`Vm::display_stale`).
     #[snapshot(fresh)]

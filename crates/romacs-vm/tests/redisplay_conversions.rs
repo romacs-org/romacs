@@ -845,6 +845,27 @@ fn a_string_no_row_shows_written_in_place_converts_no_window() {
     assert_eq!(s.count("windows-rebuilt"), rebuilt);
     assert!(s.count("windows-reused") >= reused + 4);
 }
+/// So it is where the window shows other strings, until one of those is
+/// written.
+#[test]
+fn only_a_shown_string_written_in_place_converts_a_window_showing_strings() {
+    let mut s = session();
+    s.eval("(setq-default mode-line-format \"band\")");
+    tricky(&mut s, false);
+    s.eval(r#"(progn (setq unshown (copy-sequence "elsewhere") shown (copy-sequence "shown"))
+                (overlay-put (make-overlay 3 3) 'before-string shown))"#);
+    for _ in 0..2 { s.eval("(forward-char 1)"); s.paint(); }
+    let mut rebuilds = |form: &str| {
+        let before = s.count("windows-rebuilt");
+        for _ in 0..4 {
+            s.eval(&format!("(progn {form} (forward-char 1))"));
+            s.paint();
+        }
+        s.count("windows-rebuilt") - before
+    };
+    assert_eq!(rebuilds("(aset unshown 0 ?X) (put-text-property 0 3 'face 'bold unshown) (fillarray unshown ?Y)"), 0);
+    assert_eq!(rebuilds("(aset shown 0 ?X)"), 4);
+}
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {
     compare_string_changes(&["(setcar (cddr spec) 12)", "(setcdr (cdr spec) (list 9))"]);

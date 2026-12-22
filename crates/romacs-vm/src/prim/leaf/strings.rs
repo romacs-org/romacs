@@ -263,7 +263,7 @@ impl Leaf<'_> {
 
     pub fn clear_string(&mut self, value: Value) -> std::result::Result<Value, Fault> {
         if Vm::image_value(value) { return Err(self.read_only(value)); }
-        self.vm.display_state.string_writes += 1;
+        self.vm.display_state.string_written(value);
         let bytes = self.string_ref(value).ok_or_else(|| Fault::Wrong("stringp", value))?.bytes.len();
         // The old text is wiped where it lies, not only replaced.
         let i = self.writable_object(value)?;
@@ -279,7 +279,7 @@ impl Leaf<'_> {
 
     pub fn fill_string(&mut self, value: Value, code: u32) -> std::result::Result<Value, Fault> {
         if Vm::image_value(value) { return Err(self.read_only(value)); }
-        self.vm.display_state.string_writes += 1;
+        self.vm.display_state.string_written(value);
         let view = self.string_ref(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
         let mut encoded = [0; 5];
         let width = if view.multibyte {
