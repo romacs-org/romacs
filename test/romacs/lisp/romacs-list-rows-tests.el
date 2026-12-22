@@ -439,6 +439,23 @@ off its row."
       (romacs-list-rows-grow)
       (romacs-list-rows-tests--same (buffer-string) rows))))
 
+(ert-deftest romacs-list-rows-finds-a-row-past-the-limit-in-two-windows ()
+  "Where growing ends short of it, its page is shown."
+  (let ((romacs-list-rows-limit 100))
+    (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 3000))
+      (set-window-buffer (split-window-below) (current-buffer))
+      (should (romacs-list-rows-find 900 900))
+      (should (= (plist-get (romacs-list-row) :id) 900)))))
+
+(ert-deftest romacs-list-rows-finds-no-row-a-narrowing-leaves-out ()
+  (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 3000))
+    (narrow-to-region (point-min) (pos-bol 4))
+    (let ((shown (buffer-string)))
+      (should-not (romacs-list-rows-find 5 5))
+      (should-not (romacs-list-rows-find 900 900))
+      (should (buffer-narrowed-p))
+      (should (equal (buffer-string) shown)))))
+
 (ert-deftest romacs-list-rows-narrowed-takes-no-row ()
   (let* ((rows (romacs-list-rows-tests--rows 6)) (land nil) (slow nil)
          (source (romacs-rows-source (lambda (_view anchor _n land-it)
