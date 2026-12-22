@@ -2,7 +2,7 @@
 //! lays each refreshed frame out whole and compares (`Store::check`).
 use super::{Color, Face, FaceHandle, FaceRun, LayoutEngine, Rng, TextSlice, WindowSnapshot, barred, face, frame, snapshot};
 use romacs_display_protocol::FrameGlyphBuffer;
-use romacs_layout_input::FrameSnapshot;
+use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, WindowEnd};
 use std::rc::Rc;
 
 const CURSOR: Option<(u64, Color)> = Some((1, Color::WHITE));
@@ -131,6 +131,83 @@ fn points_moving_in_some_windows_lay_out_as_whole() {
                 super::with_header(&mut input, text, vec![face("Liberation Sans", 16.0)], romacs_layout_input::BandMarks::default());
             }
             paint(&mut engine, &input, seed * 100 + step);
+        }
+    }
+}
+
+/// Child frame ID over a root, showing WINDOW inside its padding.
+fn layer(id: u64, window: WindowSnapshot) -> ChildFrameSnapshot {
+    let FrameSnapshot { width, height, mut windows, .. } = frame(vec![window]);
+    for placed in &mut windows { (placed.x, placed.y) = (placed.x + 10, placed.y + 10); }
+    ChildFrameSnapshot { id, x: 0, y: 0, width: width + 20, height: height + 20, border: 10, border_color: [0; 3], background: [20; 3],
+        background_alpha: 1.0, windows, selection: None, radius: 8, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None }
+}
+
+fn children(engine: &mut LayoutEngine, root: &FrameSnapshot, presentation: u64, selected: u64) -> (Vec<FrameGlyphBuffer>, Vec<WindowEnd>) {
+    engine.layout_children(root, presentation, Some((selected, Color::WHITE))).unwrap()
+}
+
+/// The root's blink, a child frame moved over it and its new colours walk
+/// no line of the child; a moved point lays none out.
+#[test]
+fn a_child_frame_is_laid_out_again_only_when_its_glyphs_change() {
+    let mut engine = crate::test_fonts::engine();
+    engine.store.check = false;
+    let mut root = frame(vec![multilingual()]);
+    root.children = [(7, 2), (8, 3)].map(|(id, window)| layer(id, WindowSnapshot { id: window, ..multilingual() })).into();
+    let (first, _) = children(&mut engine, &root, 1, 2);
+    let laid = engine.counts().0;
+    std::sync::Arc::make_mut(&mut root.windows[0].snapshot).cursor_off = true;
+    (root.children[0].x, root.children[0].background, root.children[0].selection) = (30, [40; 3], Some(0));
+    let (again, _) = children(&mut engine, &root, 2, 2);
+    assert_eq!(engine.counts().0, laid, "a child whose glyphs stayed was walked");
+    assert!(shares_fonts(&first[0], &again[0]) && shares_fonts(&first[1], &again[1]));
+    assert_eq!((again[0].frame_placement.outer_in_parent().x(), again[0].background), (30.0, crate::color([40; 3])));
+    std::sync::Arc::make_mut(&mut root.children[0].windows[0].snapshot).point_byte = 2;
+    children(&mut engine, &root, 3, 2);
+    let moved = engine.counts().0;
+    assert!(moved.lines_served > laid.lines_served, "the cursor is placed again");
+    assert_eq!((moved.lines_laid, moved.rows_wrapped), (laid.lines_laid, laid.rows_wrapped), "from the lines kept");
+}
+
+/// Change something of CHILD: its place, its dressing, its windows' size,
+/// text, point or cursor.
+fn change(rng: &mut Rng, child: &mut ChildFrameSnapshot) {
+    let bounds: Vec<usize> = child.windows[0].snapshot.text.utf8.char_indices().map(|(at, _)| at).collect();
+    match rng.below(8) {
+        0 => (child.x, child.y) = (child.x + 7, child.y - 3),
+        1 => child.radius = 8 - child.radius,
+        2 => (child.background, child.background_alpha) = ([child.background[0] ^ 9; 3], 1.5 - child.background_alpha),
+        3 => child.selection = child.selection.map_or(Some(0), |_| None),
+        4 => child.cursor_color = child.cursor_color.map_or(Some([1, 2, 3]), |_| None),
+        5 => (child.width, child.height) = (child.width + 5, child.height + 5),
+        6 => *child = layer(child.id, snapshot(rng, child.windows[0].snapshot.id)),
+        _ => {
+            let window = std::sync::Arc::make_mut(&mut child.windows[0].snapshot);
+            window.cursor_off = rng.chance(30);
+            if !bounds.is_empty() { window.point_byte = *rng.pick(&bounds); }
+        }
+    }
+}
+
+/// Child frames changed, selected, removed, shown again and restacked paint
+/// and end as an engine that kept none of them lays them out.
+#[test]
+fn retained_child_frames_equal_fresh_ones() {
+    let mut engine = crate::test_fonts::engine();
+    for seed in 1..40u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut root = frame(vec![snapshot(&mut rng, 1)]);
+        let mut hidden: Vec<ChildFrameSnapshot> = (2..=4).map(|id| layer(id + 10, snapshot(&mut rng, id))).collect();
+        for step in 0..12 {
+            for child in &mut root.children { if rng.chance(50) { change(&mut rng, child); } }
+            if rng.chance(40) && !root.children.is_empty() { hidden.push(root.children.remove(0)); }
+            if rng.chance(60) && !hidden.is_empty() { root.children.push(hidden.remove(0)); }
+            let (presentation, selected) = (seed * 100 + step, 1 + rng.next() % 4);
+            let kept = children(&mut engine, &root, presentation, selected);
+            assert_eq!(engine.children.len(), root.children.len(), "only the children shown are kept");
+            engine.children.clear();
+            assert!(kept == children(&mut engine, &root, presentation, selected), "seed {seed}, step {step}");
         }
     }
 }

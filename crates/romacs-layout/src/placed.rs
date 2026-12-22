@@ -1,7 +1,7 @@
-//! What one frame lays out (`Shape`): the root frame's windows or a child
-//! frame's, borrowed from the snapshot, never copied into one of their own.
+//! A frame's placed windows: which are refused, whose cursors are off, and
+//! where the busy logo may stand over them.
 use romacs_display_protocol::{FrameGlyphBuffer, px, Rect};
-use romacs_layout_input::{ChildFrameSnapshot, FrameChrome, FrameSnapshot, PlacedWindowSnapshot, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FrameSnapshot, PlacedWindowSnapshot, WindowEnd, WindowSnapshot};
 
 /// No cursor in one of WINDOWS whose cursor `internal-show-cursor`
 /// turned off, which is a blink, or whose buffer has none, which is not.
@@ -14,27 +14,13 @@ pub(crate) fn hide_cursors_off(frame: &mut FrameGlyphBuffer, windows: &[PlacedWi
     frame.window_cursors.retain(|c| !blinked.contains(&c.window_id.get()));
 }
 
-/// What one frame lays out: ROOT's fonts, and WINDOWS in a frame SIZE
-/// wide and tall, under CHROME: the root frame's own, or a child frame's
-/// windows under none.
-#[derive(Clone, Copy)]
-pub(crate) struct Shape<'s> {
-    pub(crate) root: &'s FrameSnapshot,
-    pub(crate) windows: &'s [PlacedWindowSnapshot],
-    pub(crate) size: (u32, u32),
-    pub(crate) chrome: Option<&'s FrameChrome>,
-}
-
-impl<'s> Shape<'s> {
-    pub(crate) fn root(root: &'s FrameSnapshot) -> Self { Shape { root, windows: &root.windows, size: (root.width, root.height), chrome: Some(&root.chrome) } }
-    pub(crate) fn child(root: &'s FrameSnapshot, child: &'s ChildFrameSnapshot) -> Self { Shape { root, windows: &child.windows, size: (child.width, child.height), chrome: None } }
-    pub(crate) fn minibuffer(&self) -> u64 { self.chrome.map_or(0, |chrome| chrome.minibuffer) }
-}
-
-pub(crate) fn place_busy_logo(frame: &mut FrameGlyphBuffer, shape: Shape<'_>, ends: &[WindowEnd]) {
+/// Where in FRAME the busy logo may stand: the text area of the last of
+/// SNAPSHOT's windows, laid out as ENDS, and each buffer's, but the
+/// minibuffer's.
+pub(crate) fn place_busy_logo(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot, ends: &[WindowEnd]) {
     let mut corner = (0, 0);
-    for (placed, end) in shape.windows.iter().zip(ends) {
-        if placed.snapshot.id == shape.minibuffer() { continue; }
+    for (placed, end) in snapshot.windows.iter().zip(ends) {
+        if placed.snapshot.id == snapshot.chrome.minibuffer { continue; }
         let area = Rect::new(px::of(placed.x), end.origin_y, px::of(placed.snapshot.width), end.body_height);
         let edge = (placed.y + placed.snapshot.height, placed.x + placed.snapshot.width);
         if edge >= corner {

@@ -1,21 +1,23 @@
-//! Paint a root frame or one of its child layers. The engine retains the
-//! root's window glyphs through blinks, point moves and bar-only updates.
+//! Paint a root frame or one of its child layers. The engine retains each
+//! one's window glyphs through blinks, point moves and bar-only updates.
 use super::{LayoutEngine, Store, color, differ, face_at, ink, new_frame, px, window, window_cursor};
 use crate::bars::paint_bars;
 use crate::catalog::stamp;
-use crate::shape::{Shape, hide_cursors_off, place_busy_logo, placed_windows};
+use crate::placed::{hide_cursors_off, place_busy_logo, placed_windows};
 use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
 use romacs_display_protocol::{
     Color, DisplayFrameId, FaceId, FrameFaceMap, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
     PresentedFramePlacement, Rect,
 };
-use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, OneColumn, WindowEnd};
+use romacs_layout_input::{ChildFrameSnapshot, FrameChrome, FrameSnapshot, OneColumn, WindowEnd};
 use std::rc::Rc;
 
 /// A frame laid out with every cursor, as if none were turned off.
 pub(super) struct Laid {
     snapshot: Rc<FrameSnapshot>,
     cursor: Option<(u64, Color)>,
+    /// The room round its windows their ink reaches into (`paint_frame`).
+    padding: u32,
     pub(super) frame: FrameGlyphBuffer,
     /// Where in FRAME its windows end and its bars begin.
     bars: Bars,
@@ -65,50 +67,26 @@ impl LayoutEngine {
     /// window or bar cannot be laid out with the available fonts.
     pub fn layout_frame(&mut self, snapshot: &Rc<FrameSnapshot>, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
         self.store.adopt_catalog();
-        // Another frame or font catalog invalidates the retained layout.
-        if self.last.as_ref().is_some_and(|last| last.frame.font_catalog_generation != self.store.catalog || last.snapshot.id != snapshot.id) {
-            self.last = None;
-        }
-        let last = match &mut self.last {
-            Some(last) if last.cursor == cursor && last.snapshot.lays_out_like(snapshot) => last,
-            Some(last) if last.cursor == cursor && last.can_reuse_windows(snapshot) => {
-                // Refresh edits the retained frame in place. On failure it
-                // no longer represents the snapshot that would reuse it.
-                if let Err(error) = last.refresh(snapshot, &mut self.store) {
-                    self.last = None;
-                    return Err(error);
-                }
-                last
-            }
-            slot => {
-                let (mut frame, bars, ends) = paint_frame(Shape::root(snapshot), presentation, cursor, 0, &mut self.store)?;
-                frame.layout_identity = next_layout_identity();
-                slot.insert(Laid { snapshot: Rc::clone(snapshot), cursor, frame, bars, ends })
-            }
-        };
-        romacs_layout_input::cancel::check()?;
-        let mut frame = last.frame.clone();
-        stamp(&mut frame, snapshot.id, presentation, self.store.catalog)?;
-        frame.background_alpha = snapshot.background_alpha;
-        frame.busy_logo_foreground = snapshot.chrome.focus.map(color);
-        frame.busy_plate = snapshot.chrome.busy_plate.map(|(ink, radius)| (color(ink), radius));
-        hide_cursors_off(&mut frame, &snapshot.windows);
-        Ok((frame, last.ends.clone()))
+        layout_retained(&mut self.last, snapshot, 0, presentation, cursor, &mut self.store)
     }
 
     /// SNAPSHOT's child frames laid out at PRESENTATION, each its own frame
     /// placed over the root frame, lowest first, and their windows' ends.
-    /// The root frame's layout never depends on them.
+    /// The root frame's layout never depends on them. Each is retained as
+    /// the root is, while it is shown.
     ///
     /// # Errors
     /// Returns an error if a child has an invalid placement, presentation
     /// or stacking index, or if laying out its windows fails.
     pub fn layout_children(&mut self, snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(Vec<FrameGlyphBuffer>, Vec<WindowEnd>), String> {
+        let mut kept = std::mem::take(&mut self.children);
         let mut frames = Vec::with_capacity(snapshot.children.len());
         let mut ends = Vec::new();
         for (z, child) in snapshot.children.iter().enumerate() {
             let z = i32::try_from(z).map_err(|_| "too many child frames")?;
-            let (frame, child_ends) = layout_child(snapshot, child, presentation, z, cursor, &mut self.store)?;
+            let mut last = kept.iter().position(|laid| laid.snapshot.id == child.id).map(|at| kept.swap_remove(at));
+            let (frame, child_ends) = layout_child(&mut last, snapshot, child, presentation, z, cursor, &mut self.store)?;
+            self.children.extend(last);
             frames.push(frame);
             ends.extend(child_ends);
         }
@@ -141,7 +119,7 @@ impl Laid {
             self.frame.layout_identity = next_layout_identity();
         }
         if store.check {
-            let (mut whole, _, ends) = paint_frame(Shape::root(next), self.frame.presentation_id.get(), self.cursor, 0, store)?;
+            let (mut whole, _, ends) = paint_frame(next, self.frame.presentation_id.get(), self.cursor, self.padding, store)?;
             whole.layout_identity = self.frame.layout_identity;
             if whole != self.frame {
                 store.mismatch(&format!("a frame of moved cursors paints otherwise than a whole one: {}", differ(&whole, &self.frame)));
@@ -174,6 +152,41 @@ impl Laid {
     }
 }
 
+/// SNAPSHOT laid out at PRESENTATION, from the layout LAST keeps of it
+/// where that still holds, its windows' ink reaching into the PADDING
+/// round them.
+fn layout_retained(last: &mut Option<Laid>, snapshot: &Rc<FrameSnapshot>, padding: u32, presentation: u64, cursor: Option<(u64, Color)>, store: &mut Store) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
+    // Another frame, font catalog or padding invalidates the retained layout.
+    if last.as_ref().is_some_and(|laid| laid.frame.font_catalog_generation != store.catalog || laid.snapshot.id != snapshot.id || laid.padding != padding) {
+        *last = None;
+    }
+    let laid = match &mut *last {
+        Some(laid) if laid.cursor == cursor && laid.snapshot.lays_out_like(snapshot) => laid,
+        Some(laid) if laid.cursor == cursor && laid.can_reuse_windows(snapshot) => {
+            // Refresh edits the retained frame in place. On failure it
+            // no longer represents the snapshot that would reuse it.
+            if let Err(error) = laid.refresh(snapshot, store) {
+                *last = None;
+                return Err(error);
+            }
+            laid
+        }
+        slot => {
+            let (mut frame, bars, ends) = paint_frame(snapshot, presentation, cursor, padding, store)?;
+            frame.layout_identity = next_layout_identity();
+            slot.insert(Laid { snapshot: Rc::clone(snapshot), cursor, padding, frame, bars, ends })
+        }
+    };
+    romacs_layout_input::cancel::check()?;
+    let mut frame = laid.frame.clone();
+    stamp(&mut frame, snapshot.id, presentation, store.catalog)?;
+    frame.background_alpha = snapshot.background_alpha;
+    frame.busy_logo_foreground = snapshot.chrome.focus.map(color);
+    frame.busy_plate = snapshot.chrome.busy_plate.map(|(ink, radius)| (color(ink), radius));
+    hide_cursors_off(&mut frame, &snapshot.windows);
+    Ok((frame, laid.ends.clone()))
+}
+
 /// A fresh `FrameGlyphBuffer::layout_identity`: every new layout gets
 /// one, and a frame reused from the last layout keeps it.
 fn next_layout_identity() -> u64 {
@@ -181,25 +194,25 @@ fn next_layout_identity() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// SHAPE laid out with every cursor its windows own, on or off, its
+/// SNAPSHOT laid out with every cursor its windows own, on or off, its
 /// windows' ink reaching into the PADDING round them no window owns.
-fn paint_frame(shape: Shape<'_>, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<(FrameGlyphBuffer, Bars, Vec<WindowEnd>), String> {
-    let (snapshot, windows, busy_caption) = (shape.root, shape.windows, shape.chrome.and_then(|chrome| chrome.busy_caption));
+fn paint_frame(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<(FrameGlyphBuffer, Bars, Vec<WindowEnd>), String> {
+    let (windows, size, chrome) = (&snapshot.windows, (snapshot.width, snapshot.height), &snapshot.chrome);
     store.frame_rules(snapshot);
     let first = windows.first().ok_or("empty frame")?;
-    let mut frame = new_frame(snapshot.id, shape.size.0, shape.size.1, presentation, store.catalog)?;
+    let mut frame = new_frame(snapshot.id, size.0, size.1, presentation, store.catalog)?;
     frame.background = color(first.snapshot.faces.first().ok_or("missing face")?.background);
-    frame.busy_caption = busy_caption.map(|ink| (color(ink), FaceId::of_default()));
+    frame.busy_caption = chrome.busy_caption.map(|ink| (color(ink), FaceId::of_default()));
     let mut ends = Vec::with_capacity(windows.len());
-    let paddings = ink::paddings(windows, shape.size.0, padding);
+    let paddings = ink::paddings(windows, size.0, padding);
     let mut next_face = 0u32;
     store.pass(|store| {
-        for (placed, &padding) in placed_windows(windows, shape.size).zip(&paddings) {
+        for (placed, &padding) in placed_windows(windows, size).zip(&paddings) {
             let placed = placed?;
             let cursor = window_cursor(placed, cursor);
-            let echo_face = (placed.snapshot.id == shape.minibuffer()).then_some(next_face);
+            let echo_face = (placed.snapshot.id == chrome.minibuffer).then_some(next_face);
             ends.push(store.window(&placed.snapshot, Some((&mut frame, &mut next_face)), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, &OneColumn)?);
-            if let (Some(ink), Some(face)) = (busy_caption, echo_face.map(FaceId::new))
+            if let (Some(ink), Some(face)) = (chrome.busy_caption, echo_face.map(FaceId::new))
                 && frame.faces.contains_key(&face)
             {
                 frame.busy_caption = Some((color(ink), face));
@@ -208,9 +221,8 @@ fn paint_frame(shape: Shape<'_>, presentation: u64, cursor: Option<(u64, Color)>
         Ok(())
     })?;
     let bars = Bars::of(&frame, next_face);
-    // A child frame has no bars, nor panes.
-    if shape.chrome.is_some() { paint_bars(&mut frame, snapshot, store, next_face)?; }
-    place_busy_logo(&mut frame, shape, &ends);
+    paint_bars(&mut frame, snapshot, store, next_face)?;
+    place_busy_logo(&mut frame, snapshot, &ends);
     Ok((frame, bars, ends))
 }
 
@@ -238,25 +250,44 @@ pub(super) fn panes(snapshot: &FrameSnapshot) -> Vec<romacs_display_protocol::Pa
     }).collect()
 }
 
+/// CHILD of ROOT as a frame to lay out: its own windows, shared, under
+/// ROOT's fonts, with no bars, panes or children.
+fn child_snapshot(root: &FrameSnapshot, child: &ChildFrameSnapshot) -> FrameSnapshot {
+    FrameSnapshot {
+        font_selection: root.font_selection,
+        font_alternatives: root.font_alternatives.clone(),
+        fontsets: std::sync::Arc::clone(&root.fontsets),
+        id: child.id,
+        width: child.width,
+        height: child.height,
+        windows: child.windows.clone(),
+        background_alpha: child.background_alpha,
+        children: vec![],
+        tab_bar: None,
+        chrome: FrameChrome::default(),
+        pane_headers: None,
+        no_font: root.no_font.clone(),
+    }
+}
+
 /// CHILD of SNAPSHOT as a frame of its own: its windows inside its border,
 /// on its background, placed over the root frame at stacking Z. A child
 /// window has the cursor only when it is the selected window.
-fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentation: u64, z: i32, cursor: Option<(u64, Color)>, store: &mut Store) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
+fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentation: u64, z: i32, cursor: Option<(u64, Color)>, store: &mut Store) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
     if child.id == 0 || child.id == snapshot.id || child.windows.is_empty() { return Err("invalid child frame".into()); }
     let cursor = cursor.filter(|(id, _)| child.windows.iter().any(|w| w.snapshot.id == *id))
         .map(|(id, root)| (id, child.cursor_color.map_or(root, color)));
     let padding = if child.radius > 0 { child.border } else { 0 };
-    let (mut frame, _, ends) = paint_frame(Shape::child(snapshot, child), presentation, cursor, padding, store)?;
+    let (mut frame, ends) = layout_retained(last, &Rc::new(child_snapshot(snapshot, child)), padding, presentation, cursor, store)?;
+    frame.layout_identity = 0;
     frame.pointer_passthrough = child.pointer_passthrough;
     frame.background = color(child.background);
-    frame.background_alpha = child.background_alpha;
     frame.border_width = px::of(child.border);
     frame.border_color = color(child.border_color);
     frame.frame_placement = PresentedFramePlacement::new(
         DisplayFrameId::new(child.id), frame.presentation_id, Some(DisplayFrameId::new(snapshot.id)),
         ParentFrameRect::new(px::signed(i64::from(child.x)), px::signed(i64::from(child.y)), frame.width, frame.height).map_err(|e| e.to_string())?, z,
     );
-    hide_cursors_off(&mut frame, &child.windows);
     frame.layer = layer_look(child, &ends, &snapshot.chrome.style);
     // A rounded layer is light, not chrome: its border is padding, unpainted,
     // and a hairline parts its stacked windows (a picker's input from its list).
