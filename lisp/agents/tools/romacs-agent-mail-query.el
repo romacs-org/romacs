@@ -57,17 +57,34 @@ Accepts a single string or an array of strings; nil when absent."
                unless (string-empty-p trimmed) collect trimmed))
      (t (user-error "%s must be a string or an array of strings" name)))))
 
-(defun romacs-agent-mail--int-list (arguments name)
-  "Return ARGUMENTS field NAME as a list of integers, or nil when absent."
-  (let ((value (romacs-mcp-arg arguments name)))
-    (cond
-     ((null value) nil)
-     ((integerp value) (list value))
-     ((vectorp value)
-      (cl-loop for item across value
-               unless (integerp item) do (user-error "%s items must be integers" name)
-               collect item))
-     (t (user-error "%s must be an integer or an array of integers" name)))))
+(defconst romacs-agent-mail--name-fields '("thread" "threads" "message" "message_id")
+  "The arguments that name mail.")
+
+(defun romacs-agent-mail--refuse-blank (arguments fields)
+  "Signal a `user-error' when ARGUMENTS give one of FIELDS with nothing in it.
+Passed over, it would have a command change more than was asked for."
+  (dolist (field fields)
+    (let* ((value (romacs-mcp-arg arguments field))
+           (items (if (vectorp value) (append value nil) (list value)))
+           (blank (if (member field romacs-agent-mail--name-fields) "\\`[<>[:blank:]\n\r]*\\'" "\\`[[:blank:]\n\r]*\\'")))
+      (when (or (null items)
+                (cl-some (lambda (item) (and (stringp item) (string-match-p blank item))) items))
+        (user-error "%s was given with nothing in it: say what it is, or leave it out; nothing was changed" field)))))
+
+(defun romacs-agent-mail--names (arguments field)
+  "The mails ARGUMENTS give in FIELD, one or an array, as a list.
+A number is refused: by now it can be another mail's."
+  (let ((value (romacs-mcp-arg arguments field)))
+    (cl-loop for item in (if (vectorp value) (append value nil) (ensure-list value))
+             unless (stringp item)
+             do (user-error "%s takes the string that mail_search or mail_read gave, not a number, \
+which may be other mail by now: search again" field)
+             for name = (replace-regexp-in-string "\\`<\\(.*\\)>\\'" "\\1" (string-trim item))
+             unless (string-empty-p name) collect name)))
+
+(defun romacs-agent-mail--message-name (arguments)
+  "The mail ARGUMENTS give in `message' or `message_id', or nil."
+  (car (or (romacs-agent-mail--names arguments "message") (romacs-agent-mail--names arguments "message_id"))))
 
 (defun romacs-agent-mail--quote-value (value)
   "Quote VALUE for a notmuch prefixed term when it contains special characters."
@@ -134,6 +151,10 @@ A `*' in it is the daemon's to refuse, as it reads the query."
       (user-error "Name the mail to change: every filter given is blank")))
   (romacs-agent-mail--build-query arguments folders))
 
+(defconst romacs-agent-mail--any-excluded
+  "(tag:spam or not tag:spam) and (tag:deleted or not tag:deleted) and (tag:muted or not tag:muted)"
+  "A term that matches all mail, and by naming them has a search show these too.")
+
 (defun romacs-agent-mail--build-query (arguments &optional folders)
   "Compose a notmuch query string from structured filter fields in ARGUMENTS.
 FOLDERS is the list of known daemon folders used to expand `account'."
@@ -157,8 +178,7 @@ FOLDERS is the list of known daemon folders used to expand `account'."
     (setq clauses (romacs-agent-mail--append-flag-term
                    clauses (romacs-agent-mail--bool-arg arguments "flagged") "flagged"))
     (when (eq (romacs-agent-mail--bool-arg arguments "include_excluded") t)
-      (dolist (tag '("spam" "deleted" "muted"))
-        (push (format "(tag:%s or not tag:%s)" tag tag) clauses)))
+      (push romacs-agent-mail--any-excluded clauses))
     (cond ((null clauses) "*")
           ((and (null (cdr clauses)) raw) raw)
           (t (string-join (nreverse clauses) " and ")))))
@@ -176,26 +196,12 @@ FOLDERS is the list of known daemon folders used to expand `account'."
       (user-error "Specify action, add, or remove tags"))
     (cons add remove)))
 
-(defun romacs-agent-mail--strip-angle-brackets (mid)
-  "Return RFC Message-ID MID with surrounding angle brackets removed."
-  (string-trim (or mid "") "[ \t\n<]+" "[ \t\n>]+"))
-
-(defun romacs-agent-mail--db-message-id (db msg-db-id)
-  "Look up RFC Message-ID for numeric DB row MSG-DB-ID in SQLite DB, or nil."
-  (when (and db (integerp msg-db-id))
-    (caar (sqlite-select db "SELECT message_id FROM messages WHERE id = ?" (list msg-db-id)))))
-
-(defun romacs-agent-mail--db-row-id (db message-id)
-  "Look up numeric DB row id for RFC MESSAGE-ID in SQLite DB, or nil."
-  (when (and db (stringp message-id))
-    (let ((clean (romacs-agent-mail--strip-angle-brackets message-id)))
-      (caar (sqlite-select db "SELECT id FROM messages WHERE message_id = ?" (list clean))))))
-
 (defun romacs-agent-mail--read-search-page (db result offset limit &optional has-attachment)
   "Read `(ROWS . TOTAL)' from SQLite DB for daemon `search' RESULT.
 Applies OFFSET, LIMIT, and optional HAS-ATTACHMENT (`t' or `:false')."
   (unless db (user-error "Mail SQLite index is not available"))
   (let* ((from (gethash "from" result))
+         (name (gethash "mail" result))
          (raw-where (gethash "where" result))
          (base-where (and (stringp raw-where) (not (string-empty-p raw-where)) raw-where))
          (raw-args (gethash "args" result))
@@ -208,8 +214,8 @@ Applies OFFSET, LIMIT, and optional HAS-ATTACHMENT (`t' or `:false')."
          (where-sql (if where (concat " WHERE " where) ""))
          (rows (sqlite-select
                 db
-                (format "SELECT id, newest, subject, authors, total, unread, tags, attach \
-FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" from where-sql)
+                (format "SELECT id, newest, subject, authors, total, unread, tags, attach, %s \
+FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
                 (append args (list limit offset))))
          (daemon-total (and (null attach-cond) (gethash "total" result)))
          (total (if (integerp daemon-total)
@@ -226,11 +232,10 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" from where-sql)
 
 (defun romacs-agent-mail--format-thread (raw &optional hit)
   "Format SQLite thread row RAW and optional HIT hash table as a JSON object."
-  (let* ((id (nth 0 raw))
-         (newest (nth 1 raw))
+  (let* ((newest (nth 1 raw))
          (tags (vconcat (split-string (or (nth 6 raw) "") " " t)))
          (obj (romacs-mcp--object
-               "thread" id
+               "thread" (nth 8 raw)
                "date" newest
                "date_iso" (romacs-agent-mail--iso-date newest)
                "subject" (or (nth 2 raw) "")
@@ -242,7 +247,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" from where-sql)
     (when (hash-table-p hit)
       (puthash "hit"
                (romacs-mcp--object
-                "message" (or (gethash "message" hit) :null)
+                "message" (or (gethash "mail" hit) :null)
                 "author" (or (gethash "author" hit) :null)
                 "snippet" (or (gethash "snippet" hit) :null))
                obj))
@@ -250,12 +255,11 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" from where-sql)
 
 (defun romacs-agent-mail--format-tree-row (row &optional match-map)
   "Format daemon `tree' ROW hash table for MCP output, noting MATCH-MAP hits."
-  (let* ((id (gethash "id" row))
+  (let* ((name (gethash "mail" row))
          (date (gethash "date" row))
          (obj (romacs-mcp--object
-               "message" id
-               "message_id" (or (gethash "message_id" row) :null)
-               "parent" (or (gethash "parent" row) :null)
+               "message" name
+               "parent" (gethash "parent" row)
                "depth" (or (gethash "depth" row) 0)
                "name" (or (gethash "name" row) "")
                "from" (or (gethash "from" row) "")
@@ -266,7 +270,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" from where-sql)
                "subject_changed" (if (eq (gethash "subject_changed" row) t) t :false)
                "snippet" (or (gethash "snippet" row) ""))))
     (when (hash-table-p match-map)
-      (let ((m (gethash id match-map)))
+      (let ((m (gethash name match-map)))
         (puthash "matched" (if m t :false) obj)
         (when (and (hash-table-p m) (stringp (gethash "snippet" m)))
           (puthash "match_snippet" (gethash "snippet" m) obj))))
@@ -303,8 +307,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" from where-sql)
          (sig-status (plist-get data :sig-status))
          (sig-info (plist-get data :sig-info))
          (obj (romacs-mcp--object
-               "message" (gethash "id" msg)
-               "message_id" (or (gethash "message_id" msg) :null)
+               "message" (gethash "mail" msg)
                "date" date
                "date_iso" (romacs-agent-mail--iso-date date)
                "from" (or (gethash "from" msg) "")

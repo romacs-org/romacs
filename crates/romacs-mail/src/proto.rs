@@ -8,6 +8,7 @@ use std::io::BufRead;
 /// Capabilities advertised in the daemon's `hello` handshake.
 pub const CAPABILITIES: &[&str] = &[
     "hello",
+    "client",
     "search",
     "count",
     "show",

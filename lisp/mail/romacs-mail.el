@@ -232,15 +232,39 @@ an error icon), prefix TEXT with that icon in ICON-FACE."
     (when (fboundp 'romacs-layer-notify)
       (romacs-layer-notify shown kind))))
 
-;;; Shared tagging helper
+;;; Names of mail, and tagging by them
 
-(defun romacs-mail-tag-thread (thread-id add remove)
-  "Apply ADD and REMOVE tag lists to THREAD-ID via the daemon."
-  (romacs-mail-tag-query (format "thread:%d" thread-id) add remove))
+(defun romacs-mail-name (mail)
+  "The name of MAIL, a `show' message or `tree' row, which no other mail has.
+The numbers beside it are the index's own, and another mail's tomorrow."
+  (gethash "mail" mail))
 
-(defun romacs-mail-tag-message (message-id add remove)
-  "Apply ADD and REMOVE tag lists to the message whose Message-ID is MESSAGE-ID."
-  (romacs-mail-tag-query (format "id:\"%s\"" message-id) add remove))
+(defun romacs-mail-name-rows (result)
+  "Have the messages of RESULT, a `tree' reply, go by their names throughout."
+  (let ((names (make-hash-table :test #'eql)))
+    (seq-doseq (row (gethash "rows" result)) (puthash (gethash "id" row) (romacs-mail-name row) names))
+    (seq-doseq (row (gethash "rows" result))
+      (puthash "id" (romacs-mail-name row) row)
+      (puthash "parent" (gethash (gethash "parent" row) names :null) row))
+    (when (vectorp (gethash "matches" result))
+      (puthash "matches" (vconcat (delq nil (mapcar (lambda (id) (gethash id names)) (gethash "matches" result)))) result))))
+
+(defun romacs-mail-message-id (name)
+  "The Message-ID in NAME, a mail's name: what other programs know it by."
+  (replace-regexp-in-string "~[0-9a-f]\\{20\\}\\'" "" name))
+
+(defun romacs-mail-term (field name)
+  "The query term FIELD, `id' or `thread', of exactly the mail NAME.
+Strangers write Message-IDs: only so do names go into a query."
+  (format "%s:\"<%s>\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" name t)))
+
+(defun romacs-mail-tag-thread (name add remove)
+  "Apply ADD and REMOVE tag lists to the thread the mail NAME is in now."
+  (romacs-mail-tag-query (romacs-mail-term 'thread name) add remove))
+
+(defun romacs-mail-tag-message (name add remove)
+  "Apply ADD and REMOVE tag lists to the mail NAME."
+  (romacs-mail-tag-query (romacs-mail-term 'id name) add remove))
 
 (defun romacs-mail-tag-query (query add remove &optional shown)
   "Apply ADD and REMOVE tag lists to the messages QUERY matches.
@@ -277,8 +301,10 @@ thread's snippets by message id, read after its `tree' reply.")
   "Most recent `status' event params received from the daemon.")
 
 (cl-defstruct (romacs-mail--conn (:constructor romacs-mail--conn-make) (:copier nil))
-  "State of the single connection to the `romacs-mail' daemon."
-  rpc ready hello index-path db
+  "State of the single connection to the `romacs-mail' daemon.
+REFUSED is the error every request gets of a daemon too old to be asked.
+RETIRING is t for one that ends: what is queued goes to the next."
+  rpc ready refused retiring hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
   queued retry-timer (retry-left 0) spawned)
@@ -291,6 +317,15 @@ thread's snippets by message id, read after its `tree' reply.")
 
 (defvar romacs-mail--was-connected nil
   "Non-nil once a connection completed `hello' before a drop.")
+
+(defconst romacs-mail--outdated
+  "The mail daemon that runs is older than this Romacs and could act on the wrong mail: \
+the command romacs-mail-restart-daemon replaces it"
+  "Why nothing is asked of a daemon without the `client' request.")
+
+(defvar romacs-mail--replaced nil
+  "Non-nil once a daemon of another program retired for this session.
+Only one does: two editors with different programs would take turns.")
 
 (defconst romacs-mail--retry-interval 0.05
   "Seconds between async socket reconnect attempts after starting the daemon.")
@@ -386,7 +421,7 @@ thread's snippets by message id, read after its `tree' reply.")
       (romacs-agent-rpc-close rpc))
     (romacs-mail--fail-callbacks
      (append pending queued)
-     (romacs-mail--error "disconnected" "Mail daemon disconnected"))))
+     (romacs-mail--error "disconnected" "Mail daemon left before it answered: it may have done this"))))
 
 (defun romacs-mail-disconnect ()
   "Close the daemon connection explicitly without scheduling auto-reconnect."
@@ -454,7 +489,9 @@ thread's snippets by message id, read after its `tree' reply.")
             (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
      (t
       (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
-        (setq romacs-mail--conn nil)
+        (setq romacs-mail--conn nil
+              ;; One that retires can take longer to send its last message.
+              romacs-mail--was-connected (or romacs-mail--was-connected romacs-mail--replaced))
         (romacs-mail--notify "Mail daemon did not answer" 'error)
         (romacs-mail--fail-callbacks
          queued (romacs-mail--error "unavailable" "Mail daemon did not answer"))
@@ -492,24 +529,51 @@ thread's snippets by message id, read after its `tree' reply.")
   "Send async RPC METHOD with PARAMS; call CALLBACK with (RESULT ERROR).
 Connects and queues the request if the handshake has not finished yet."
   (let ((conn (romacs-mail-connect)))
-    (if (romacs-mail-connected-p)
-        (romacs-mail--dispatch-request conn method params callback)
-      (push (list method params callback) (romacs-mail--conn-queued conn))
-      nil)))
+    (cond
+     ((romacs-mail-connected-p) (romacs-mail--dispatch-request conn method params callback))
+     ((romacs-mail--conn-refused conn)
+      (when callback (funcall callback nil (romacs-mail--conn-refused conn)))
+      nil)
+     (t (push (list method params callback) (romacs-mail--conn-queued conn))
+        nil))))
 
-;;; Views of the index: what they ask, and whose numbers they have
+;;;###autoload
+(defun romacs-mail-restart-daemon ()
+  "Have the mail daemon that runs replaced by this Romacs's.
+It answers what it was asked first.  One too old for that is ended at once,
+so this asks before: a message it is sending could be cut short."
+  (interactive)
+  (when (or (romacs-mail-connected-p)
+            (y-or-n-p "A message the mail daemon is sending now could be lost or arrive twice.  End it? "))
+    (make-process
+     :name "romacs-mail-stop" :command (list (romacs-mail--program) "stop")
+     :buffer (generate-new-buffer " *romacs-mail-stop*")
+     :connection-type 'pipe :noquery t
+     :sentinel (lambda (process _event)
+                 (unless (process-live-p process)
+                   (let* ((output (process-buffer process))
+                          (said (if (buffer-live-p output)
+                                    (with-current-buffer output (string-trim (buffer-string)))
+                                  "")))
+                     (when (buffer-live-p output) (kill-buffer output))
+                     (unless (zerop (process-exit-status process))
+                       (romacs-mail--notify (format "The mail daemon was not ended: %s" (car (split-string said "\n")))
+                                            'error)))
+                   (romacs-mail-connect))))))
+
+;;; What views ask
 
 (defvar-local romacs-mail-view--asked nil
   "The newest request of each method whose reply this view takes, an alist.
-A change of mode forgets them.")
-
-(defvar-local romacs-mail-view--conn nil
-  "The connection that gave this view the numbers it has for threads and
-messages.  Another's index can have given them to other mail.")
+It is there until answered, and a change of mode forgets it.")
 
 (defun romacs-mail-view-forget (method)
   "Take no reply to what this view last asked by METHOD."
   (setf (alist-get method romacs-mail-view--asked nil t #'equal) nil))
+
+(defun romacs-mail-view-asked-p (method)
+  "Whether this view waits for the answer to what it last asked by METHOD."
+  (and (assoc method romacs-mail-view--asked) t))
 
 (defun romacs-mail-view-request (method params callback)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
@@ -521,29 +585,40 @@ A reply to a request before the last, or to a mode before this, is dropped."
      (lambda (result err)
        (when (and (buffer-live-p view)
                   (eq request (alist-get method (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
-         (with-current-buffer view (funcall callback result err)))))))
-
-(defun romacs-mail-view-take-numbers ()
-  "Note that this view has its numbers from the connection there is now."
-  (setq romacs-mail-view--conn (romacs-mail-connect)))
-
-(defun romacs-mail-view-numbered-p ()
-  "Whether the numbers this view has are those of the connection there is now."
-  (and romacs-mail-view--conn (eq romacs-mail-view--conn romacs-mail--conn)))
-
-(defun romacs-mail-view-connection (&optional conn)
-  "The connection there is now, or a `user-error' when this view's numbers,
-or those CONN gave, are another's."
-  (if (eq (or conn romacs-mail-view--conn 'none) romacs-mail--conn) romacs-mail--conn
-    (user-error "The mail daemon was away since this was read; it has to be read again first")))
+         (with-current-buffer view
+           (romacs-mail-view-forget method)
+           (funcall callback result err)))))))
 
 (defun romacs-mail--handle-hello (conn msg)
-  "Process daemon welcome MSG on CONN, send `configure', and flush queued calls."
-  (let ((index (gethash "index" msg))
-        (reconnected romacs-mail--was-connected))
+  "Process daemon welcome MSG on CONN: say this client gives no numbers.
+A daemon that cannot take that is asked for nothing."
+  (let ((index (gethash "index" msg)))
     (setf (romacs-mail--conn-hello conn) msg
-          (romacs-mail--conn-index-path conn) (and (stringp index) index)
-          (romacs-mail--conn-ready conn) t)
+          (romacs-mail--conn-index-path conn) (and (stringp index) index)))
+  (if (seq-contains-p (gethash "capabilities" msg) "client" #'equal)
+      (romacs-mail--dispatch-request
+       conn "client"
+       (unless romacs-mail--replaced
+         (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
+       (lambda (result err)
+         (cond (err (romacs-mail--refuse conn))
+               ((eq t (gethash "retiring" result))
+                (setq romacs-mail--replaced t)
+                (setf (romacs-mail--conn-retiring conn) t))
+               (t (romacs-mail--ready conn)))))
+    (romacs-mail--refuse conn)))
+
+(defun romacs-mail--refuse (conn)
+  "Answer every request on CONN, whose daemon is too old, with why."
+  (let ((err (romacs-mail--error "outdated" romacs-mail--outdated)))
+    (setf (romacs-mail--conn-refused conn) err)
+    (setq romacs-mail--was-connected t) ; Views read once it is replaced.
+    (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err)))
+
+(defun romacs-mail--ready (conn)
+  "Send `configure' and the queued calls on CONN, which takes them now."
+  (let ((reconnected romacs-mail--was-connected))
+    (setf (romacs-mail--conn-ready conn) t)
     (setq romacs-mail--was-connected t
           romacs-mail--reconnect-delay 0.25)
     (romacs-mail--dispatch-request conn "configure" (romacs-mail--configure-params) nil)
@@ -591,11 +666,18 @@ or those CONN gave, are another's."
       (romacs-mail--handle-event method (or (gethash "params" msg) (romacs-agent-rpc-object)))))))
 
 (defun romacs-mail--drop (conn)
-  "Handle an unexpected drop on CONN: keep open SQLite handles and reconnect."
+  "Handle an unexpected drop on CONN: keep open SQLite handles and reconnect.
+What waited for a daemon that retires is asked of the next one."
   (when (eq conn romacs-mail--conn)
-    (setq romacs-mail--conn nil)
-    (romacs-mail--teardown conn nil)
-    (romacs-mail--schedule-reconnect)))
+    (let* ((retiring (romacs-mail--conn-retiring conn))
+           (waiting (and retiring (romacs-mail--take-queued conn))))
+      (setq romacs-mail--conn nil)
+      (romacs-mail--teardown conn nil)
+      (if (not retiring)
+          (romacs-mail--schedule-reconnect)
+        (let ((next (romacs-mail-connect)))
+          (setf (romacs-mail--conn-queued next)
+                (append (romacs-mail--conn-queued next) (nreverse waiting))))))))
 
 (defun romacs-mail--filter (process chunk)
   "Process filter for the `romacs-mail' socket PROCESS receiving CHUNK."

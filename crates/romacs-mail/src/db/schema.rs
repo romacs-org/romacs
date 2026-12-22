@@ -116,6 +116,7 @@ pub const SECONDARY_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_id, date ASC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_messages_date ON messages (date DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_files_message ON files (message_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_name ON messages (name);
 CREATE INDEX IF NOT EXISTS idx_files_folder ON files (folder, message_id);
 CREATE INDEX IF NOT EXISTS idx_tags_tag_msg ON tags (tag, message_id);
 CREATE INDEX IF NOT EXISTS idx_message_refs_msg ON message_refs (message_id);
@@ -136,9 +137,11 @@ pub fn open_writer(path: &Path) -> Result<Connection, MailError> {
     let mut conn = Connection::open(path)?;
     configure_connection(&conn, true)?;
     conn.execute_batch(BASE_SCHEMA)?;
+    crate::db::split::add_columns(&conn)?;
     conn.execute_batch(SECONDARY_INDEXES)?;
     conn.execute_batch(crate::sync::store::SYNC_SCHEMA)?;
     conn.execute_batch(crate::spam::SPAM_SCHEMA)?;
+    crate::db::split::name_mails(&mut conn)?;
     crate::db::migrate::upgrade(&mut conn)?;
     Ok(conn)
 }

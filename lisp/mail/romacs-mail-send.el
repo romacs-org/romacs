@@ -39,7 +39,7 @@
   "Composition kind: `compose', `reply', `reply-all', or `forward'.")
 
 (defvar-local message-romacs-mail-replied-id nil
-  "Message-ID to tag as replied after successful delivery.
+  "Name of the mail to tag as replied after successful delivery.
 The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
 
 (defvar-local romacs-mail-send--sep-overlay nil
@@ -525,7 +525,7 @@ When ALL is non-nil, compose a wide reply."
             (let ((inhibit-message t)) (message-yank-original))
             (romacs-mail-send--pad-reply-body)
             (romacs-mail-send--setup-buffer (if all 'reply-all 'reply))
-            (let ((mid (gethash "message_id" msg)))
+            (let ((mid (romacs-mail-name msg)))
               (when (and (stringp mid) (not (string-empty-p mid)))
                 (setq-local message-romacs-mail-replied-id mid)))
             (set-buffer-modified-p nil)))
@@ -637,7 +637,7 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
 
 (defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id)
   "Send spooled file SPOOL from FROM via daemon, reopening DRAFT-TEXT on failure.
-When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
+When REPLIED-ID is a nonempty name of a mail, tag it `replied' once sent."
   (romacs-mail--notify "Sending...")
   (romacs-mail-request
    "send" (romacs-agent-rpc-object "path" spool "from" from)

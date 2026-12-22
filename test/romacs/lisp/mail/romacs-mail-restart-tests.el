@@ -95,7 +95,7 @@
      (ert-with-temp-file original
        :text "Message-ID: <original@example.invalid>\nFrom: reader@example.invalid\nSubject: Example\n\n"
        (romacs-mail-reply
-        (romacs-agent-rpc-object "message_id" "original@example.invalid" "path" original
+        (romacs-agent-rpc-object "mail" "original@example.invalid" "path" original
                                 "body" "Original text"))))
    (lambda ()
      (let ((context (romacs-mail-send-context)))

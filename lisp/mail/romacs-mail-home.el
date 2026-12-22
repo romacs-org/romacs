@@ -43,6 +43,9 @@
 (defvar-local romacs-mail-home--generation 0
   "Monotonic generation token guarding async replies for this buffer.")
 
+(defvar-local romacs-mail-home--filling nil
+  "The newest fill of this restored view, whose tags alone settle it.")
+
 (defvar-local romacs-mail-home--working-ids nil
   "List of `romacs-working' ids owned by this home buffer.")
 
@@ -449,7 +452,8 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
 (defun romacs-mail-home--on-reconnect ()
   "Refresh the live home buffer after the daemon reconnects."
   (when-let* ((buf (romacs-mail-home--live)))
-    (with-current-buffer buf (romacs-mail-home-refresh))))
+    (with-current-buffer buf
+      (unless (romacs-mail-view-asked-p "status") (romacs-mail-home-refresh)))))
 
 (add-hook 'romacs-mail-status-functions #'romacs-mail-home--on-status)
 (add-hook 'romacs-mail-changed-functions #'romacs-mail-home--on-changed)
@@ -575,10 +579,11 @@ Then call DONE, if given, with the error or nil."
 A tag's row comes with the tags: point goes there then, if it is still
 where it was put."
   (romacs-mail-home--build row)
-  (let ((home (current-buffer)) (at (get-text-property (point) 'romacs-mail-search-query)))
+  (let* ((home (current-buffer)) (at (get-text-property (point) 'romacs-mail-search-query))
+         (fill (setq romacs-mail-home--filling (list at))))
     (romacs-mail-home--fetch
      (lambda (err)
-       (when (and (null err) (buffer-live-p home))
+       (when (and (null err) (buffer-live-p home) (eq fill (buffer-local-value 'romacs-mail-home--filling home)))
          (with-current-buffer home
            (when-let* (((romacs-desktop-view-recipe)) (row)
                        ((equal at (get-text-property (point) 'romacs-mail-search-query)))

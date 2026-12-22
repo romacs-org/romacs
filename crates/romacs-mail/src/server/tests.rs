@@ -79,7 +79,7 @@ fn rpc_tree_rows_precede_private_snippets_and_failed_requests_have_one_reply() {
     assert_eq!(rows["result"]["rows"][0]["id"], 1);
     assert_eq!(rows["result"]["matches"], json!([1]));
     assert_eq!(rows["result"]["terms"], json!(["blue"]));
-    let event = json!({"thread":1,"snippets":{"1":"A blue bird."}});
+    let event = json!({"thread":1,"snippets":{(rows["result"]["rows"][0]["mail"].as_str().expect("mail")):"A blue bird."}});
     assert_eq!(line(&mut socket), format_event_line("snippets", &event));
 
     let invalid = MailError::Invalid("missing integer parameter 'thread'".into());

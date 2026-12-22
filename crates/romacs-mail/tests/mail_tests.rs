@@ -246,6 +246,9 @@ fn query_parser_dates_and_compiler() {
     assert!(parse_query("(tag:inbox").is_err());
     assert!(parse_query("thread:abc").is_err());
     assert!(parse_query("\"unclosed").is_err());
+    for blank in ["\"\"", "\" \"", "tag:x or \"\"", "from:\" \"", "subject:\"\u{a0}\""] {
+        assert!(parse_query(blank).is_err(), "in every mail: {blank}");
+    }
 
     // Direct fast paths
     assert!(matches!(compile_search("*", now, 0).unwrap(), CompiledSearch::Direct(r) if r.from == "threads"));
@@ -335,13 +338,13 @@ fn index_threading_show_spill_and_parts() {
     assert_eq!(p2[0].total, 2);
     assert_eq!(p2[0].unread, 1);
 
-    let big_msgs = show_thread(&conn, p1[0].id, &scratch_tmp).unwrap();
+    let big_msgs = show_thread(&conn, p1[0].id).unwrap().into_reply(&scratch_tmp).unwrap();
     assert_eq!(big_msgs.len(), 1);
     assert!(big_msgs[0].body.is_none());
     let body_file = big_msgs[0].body_file.as_ref().expect("body_file");
     assert_eq!(std::fs::read_to_string(body_file).unwrap().len(), big_body.len());
     let att_part = big_msgs[0].attachments[0].part;
-    let extracted_path = extract_message_part(&conn, big_msgs[0].id, att_part, &scratch_tmp).unwrap();
+    let extracted_path = extract_message_part(&conn, big_msgs[0].id, None, att_part, &scratch_tmp).unwrap();
     assert_eq!(std::fs::read(extracted_path).unwrap(), vec![1, 2, 3, 4]);
 }
 
@@ -440,7 +443,7 @@ fn tag_renames_notmuch_import_and_incremental_rescan() {
     let inc = index_maildir(&mut conn, &cfg, |_, _| {}).unwrap();
     assert_eq!(inc.messages_added, 1);
     assert_eq!(inc.changed_threads.len(), 1);
-    let msgs_in_thread = show_thread(&conn, inc.changed_threads[0], &tmp.path().join("tmp")).unwrap();
+    let msgs_in_thread = show_thread(&conn, inc.changed_threads[0]).unwrap().into_reply(&tmp.path().join("tmp")).unwrap();
     assert_eq!(msgs_in_thread.len(), 2);
 }
 
@@ -516,7 +519,7 @@ fn incremental_rescan_rename_preserves_message_id_and_user_tags() {
         .expect("id after rename");
     assert_eq!(after_id, orig_id, "message id must be preserved across rename");
 
-    let msgs = show_thread(&conn, orig_thread, &scratch_tmp).expect("show");
+    let msgs = show_thread(&conn, orig_thread).unwrap().into_reply(&scratch_tmp).expect("show");
     assert_eq!(msgs.len(), 1);
     assert!(msgs[0].tags.contains(&"custom-tag".to_owned()));
     assert!(msgs[0].tags.contains(&"project-x".to_owned()));
@@ -1072,7 +1075,7 @@ fn sent_copy_writes_atomic_cur_s_and_indexes_sent_only() {
     assert_eq!(execute_count(&conn, Some(&fast), "tag:inbox", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 0);
     assert_eq!(execute_count(&conn, Some(&fast), "tag:unread", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 0);
 
-    let msgs = show_thread(&conn, changed[0], &scratch_tmp).expect("show");
+    let msgs = show_thread(&conn, changed[0]).unwrap().into_reply(&scratch_tmp).expect("show");
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].tags, vec!["sent".to_owned()]);
 }

@@ -1,6 +1,7 @@
 //! Index upgrades keyed on `PRAGMA user_version`, run when the writer opens.
 
 use crate::db::authors::{drop_stored_authors, sender_addresses};
+use crate::db::name::message_id;
 use crate::db::threads::rebuild_all_threads_in;
 use crate::mime::{msgid, parse_thread_ids};
 use crate::model::MailError;
@@ -100,9 +101,9 @@ struct SharedDangling {
 fn shared_dangling(conn: &Connection) -> Result<SharedDangling, MailError> {
     let mut known = FxHashSet::default();
     {
-        let mut stmt = conn.prepare("SELECT message_id FROM messages")?;
+        let mut stmt = conn.prepare("SELECT name FROM messages")?;
         for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
-            known.insert(row?);
+            known.extend(message_id(&row?).map(str::to_owned));
         }
     }
     let mut by_token: rustc_hash::FxHashMap<String, Vec<i64>> = rustc_hash::FxHashMap::default();

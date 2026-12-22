@@ -4,10 +4,11 @@ use crate::mime::normalize_address;
 use crate::db::authors::{drop_authors, drop_stored_authors};
 use crate::db::files::{
     content_message_id, load_dir_mtimes, load_files_in_dir, only_in_archive_export_folders,
-    save_dir_mtimes,
+    modified, save_dir_mtimes,
 };
+use crate::db::name::{message_id, name};
 use crate::db::schema::{SECONDARY_INDEXES, expand_tilde};
-use crate::db::threads::{rebuild_all_threads_in, refresh_one_thread, resolve_incremental_thread};
+use crate::db::threads::{rebuild_all_threads_in, refresh_one_thread, regroup_threads, resolve_incremental_thread};
 use crate::maildir::{
     IgnoreSet, MaildirSubdir, defer_stale_removals, discover_maildir_dirs, indexer_tags,
     is_archive_export_folder, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
@@ -19,7 +20,6 @@ use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 const PARSE_CHUNK_SIZE: usize = 1024;
 const COMMIT_BATCH_SIZE: usize = 4096;
@@ -37,7 +37,9 @@ pub struct IndexStats {
     pub changed_threads: Vec<i64>,
 }
 
-struct ParsedFile {
+pub(super) struct ParsedFile {
+    /// The name of the mail it is.
+    pub(super) name: String,
     path: String,
     folder: String,
     mtime: i64,
@@ -136,19 +138,19 @@ where
     F: Fn(u64, u64),
 {
     let mut stats = IndexStats::default();
-    let mut seen_mids: FxHashMap<String, (i64, bool)> = FxHashMap::default();
+    let mut seen: FxHashMap<String, (i64, bool)> = FxHashMap::default();
     let mut next_msg_id = 1i64;
     let mut pending: Vec<ParsedFile> = Vec::with_capacity(COMMIT_BATCH_SIZE);
 
     for batch in rx {
         pending.extend(batch);
         if pending.len() >= COMMIT_BATCH_SIZE {
-            flush_bulk_batch(conn, &mut pending, &mut seen_mids, &mut next_msg_id, tagger, &mut stats)?;
+            flush_bulk_batch(conn, &mut pending, &mut seen, &mut next_msg_id, tagger, &mut stats)?;
             on_progress(stats.files_scanned, total);
         }
     }
     if !pending.is_empty() {
-        flush_bulk_batch(conn, &mut pending, &mut seen_mids, &mut next_msg_id, tagger, &mut stats)?;
+        flush_bulk_batch(conn, &mut pending, &mut seen, &mut next_msg_id, tagger, &mut stats)?;
     }
     Ok(stats)
 }
@@ -156,7 +158,7 @@ where
 fn flush_bulk_batch(
     conn: &mut Connection,
     batch: &mut Vec<ParsedFile>,
-    seen_mids: &mut FxHashMap<String, (i64, bool)>,
+    seen: &mut FxHashMap<String, (i64, bool)>,
     next_msg_id: &mut i64,
     tagger: &Tagger,
     stats: &mut IndexStats,
@@ -164,9 +166,8 @@ fn flush_bulk_batch(
     let tx = conn.transaction()?;
     for item in batch.drain(..) {
         stats.files_scanned += 1;
-        let mid = effective_message_id(&item);
         let is_archive = is_archive_export_folder(&item.folder);
-        if let Some((existing_id, archive_only)) = seen_mids.get_mut(&mid) {
+        if let Some((existing_id, archive_only)) = seen.get_mut(&item.name) {
             let msg_id = *existing_id;
             insert_file_row(&tx, &item, msg_id)?;
             if *archive_only && !is_archive {
@@ -177,9 +178,9 @@ fn flush_bulk_batch(
         }
         let db_id = *next_msg_id;
         *next_msg_id += 1;
-        seen_mids.insert(mid.clone(), (db_id, is_archive));
+        seen.insert(item.name.clone(), (db_id, is_archive));
         stats.messages_added += 1;
-        insert_new_message_rows(&tx, db_id, &mid, &item, tagger)?;
+        insert_message_with_tags(&tx, db_id, &item, &tagger.tags(&item))?;
     }
     tx.commit()?;
     Ok(())
@@ -187,28 +188,16 @@ fn flush_bulk_batch(
 
 fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -> Result<(), MailError> {
     let mut stmt = tx.prepare_cached(
-        "INSERT OR REPLACE INTO files (path, message_id, folder, mtime, size)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT OR REPLACE INTO files (path, message_id, folder, mtime, size, sorted)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1)",
     )?;
     stmt.execute(params![item.path, msg_id, item.folder, item.mtime, item.size])?;
     Ok(())
 }
 
-fn insert_new_message_rows(
+pub(super) fn insert_message_with_tags(
     tx: &Connection,
     db_id: i64,
-    mid: &str,
-    item: &ParsedFile,
-    tagger: &Tagger,
-) -> Result<(), MailError> {
-    let tags = tagger.tags(item);
-    insert_message_with_tags(tx, db_id, mid, item, &tags)
-}
-
-fn insert_message_with_tags(
-    tx: &Connection,
-    db_id: i64,
-    mid: &str,
     item: &ParsedFile,
     tags: &[&str],
 ) -> Result<(), MailError> {
@@ -219,12 +208,12 @@ fn insert_message_with_tags(
     let mut ins_msg = tx.prepare_cached(
         "INSERT INTO messages
          (id, message_id, thread_id, date, from_addr, from_name, to_addr, cc_addr,
-          subject, in_reply_to, references_ids, has_attach, encrypted, signed, size, excluded_mask)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+          subject, in_reply_to, references_ids, has_attach, encrypted, signed, size, excluded_mask, name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?;
     ins_msg.execute(params![
         db_id,
-        mid,
+        key_of_before(tx, &item.name)?,
         db_id,
         date,
         item.parsed.from_addr,
@@ -238,7 +227,8 @@ fn insert_message_with_tags(
         i64::from(item.parsed.encrypted),
         i64::from(item.parsed.signed),
         item.size,
-        excl_mask
+        excl_mask,
+        item.name
     ])?;
     insert_file_row(tx, item, db_id)?;
     insert_fts_row(tx, db_id, &item.parsed)?;
@@ -411,8 +401,8 @@ pub fn index_files(
     Ok(stats)
 }
 
-/// The indexed `(message, thread)` a message file belongs to, by its
-/// Message-ID, if the index has it already.
+/// The indexed `(message, thread)` a message file belongs to, if the index has
+/// its mail already.
 ///
 /// # Errors
 /// Returns `MailError::Db` on failure.
@@ -420,14 +410,7 @@ pub fn indexed_message_of(conn: &Connection, path: &Path) -> Result<Option<(i64,
     let Some(item) = parse_one_file("", path) else {
         return Ok(None);
     };
-    let mid = effective_message_id(&item);
-    Ok(conn
-        .query_row(
-            "SELECT id, thread_id FROM messages WHERE message_id = ?1",
-            [&mid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
+    mail_named(conn, &item.name)
 }
 
 struct DirDiff {
@@ -490,12 +473,12 @@ fn apply_incremental_changes(
         let tids = insert_incremental_file(&tx, &mut item, tagger, from_sync, stats)?;
         affected_threads.extend(tids);
     }
+    let mut regroup = Vec::new();
     for path in removed_paths {
-        if let Some(tid) = remove_file_entry(&tx, path)? {
-            affected_threads.insert(tid);
-        }
+        affected_threads.extend(remove_file_entry(&tx, path, &mut regroup)?);
         stats.files_removed += 1;
     }
+    affected_threads.extend(regroup_threads(&tx, regroup)?);
 
     let mut changed: Vec<i64> = affected_threads.into_iter().collect();
     changed.sort_unstable();
@@ -506,7 +489,9 @@ fn apply_incremental_changes(
     Ok(changed)
 }
 
-fn remove_file_entry(tx: &Connection, path: &str) -> Result<Option<i64>, MailError> {
+/// Forget the file at `path`.  Returns the thread of its message; one to group
+/// again, its message being gone, is added to `regroup`.
+fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Result<Option<i64>, MailError> {
     let msg_id: Option<i64> = tx
         .query_row("SELECT message_id FROM files WHERE path = ?1", [path], |r| r.get(0))
         .ok();
@@ -520,13 +505,20 @@ fn remove_file_entry(tx: &Connection, path: &str) -> Result<Option<i64>, MailErr
     let remaining: i64 =
         tx.query_row("SELECT COUNT(*) FROM files WHERE message_id = ?1", [msg_id], |r| r.get(0))?;
     if remaining == 0 {
-        tx.execute("DELETE FROM message_refs WHERE message_id = ?1", [msg_id])?;
-        tx.execute("DELETE FROM tags WHERE message_id = ?1", [msg_id])?;
-        tx.execute("DELETE FROM spam_trained WHERE message_id = ?1", [msg_id])?;
-        tx.execute("DELETE FROM fts WHERE rowid = ?1", [msg_id])?;
-        tx.execute("DELETE FROM messages WHERE id = ?1", [msg_id])?;
+        forget_message(tx, msg_id)?;
+        regroup.extend(thread_id);
     }
     Ok(thread_id)
+}
+
+/// Remove message `id` and all that is known of it.
+pub(super) fn forget_message(tx: &Connection, id: i64) -> Result<(), MailError> {
+    for (table, column) in
+        [("message_refs", "message_id"), ("tags", "message_id"), ("spam_trained", "message_id"), ("fts", "rowid"), ("messages", "id")]
+    {
+        tx.prepare_cached(&format!("DELETE FROM {table} WHERE {column} = ?1"))?.execute([id])?;
+    }
+    Ok(())
 }
 
 fn add_tags_and_flags(
@@ -549,15 +541,7 @@ fn insert_incremental_file(
     from_sync: bool,
     stats: &mut IndexStats,
 ) -> Result<Vec<i64>, MailError> {
-    let mid = effective_message_id(item);
-    let existing: Option<(i64, i64)> = tx
-        .query_row(
-            "SELECT id, thread_id FROM messages WHERE message_id = ?1",
-            [&mid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .ok();
-    if let Some((msg_id, thread_id)) = existing {
+    if let Some((msg_id, thread_id)) = mail_named(tx, &item.name)? {
         let was_archive_only = only_in_archive_export_folders(tx, msg_id)?;
         let is_export = !from_sync && is_archive_export_folder(&item.folder);
         insert_file_row(tx, item, msg_id)?;
@@ -582,7 +566,7 @@ fn insert_incremental_file(
     let next_id: i64 =
         tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
     let tags = arrival_tags(tx, item, tagger)?;
-    insert_message_with_tags(tx, next_id, &mid, item, &tags)?;
+    insert_message_with_tags(tx, next_id, item, &tags)?;
     if tags.contains(&"sent") {
         crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
     }
@@ -591,7 +575,7 @@ fn insert_incremental_file(
     let (winner, mut merged) = resolve_incremental_thread(
         tx,
         next_id,
-        &mid,
+        message_id(&item.name).unwrap_or_default(),
         &item.parsed.in_reply_to,
         &item.parsed.references,
     )?;
@@ -626,15 +610,7 @@ pub fn index_sent_file(
 }
 
 fn insert_sent_file_tx(tx: &Connection, item: &mut ParsedFile) -> Result<Vec<i64>, MailError> {
-    let mid = effective_message_id(item);
-    let existing: Option<(i64, i64)> = tx
-        .query_row(
-            "SELECT id, thread_id FROM messages WHERE message_id = ?1",
-            [&mid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .ok();
-    if let Some((msg_id, thread_id)) = existing {
+    if let Some((msg_id, thread_id)) = mail_named(tx, &item.name)? {
         insert_file_row(tx, item, msg_id)?;
         tx.execute(
             "INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, 'sent')",
@@ -650,12 +626,12 @@ fn insert_sent_file_tx(tx: &Connection, item: &mut ParsedFile) -> Result<Vec<i64
     drop_authors(tx, &mut item.parsed)?;
     let next_id: i64 =
         tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
-    insert_message_with_tags(tx, next_id, &mid, item, &["sent"])?;
+    insert_message_with_tags(tx, next_id, item, &["sent"])?;
     crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
     let (winner, mut merged) = resolve_incremental_thread(
         tx,
         next_id,
-        &mid,
+        message_id(&item.name).unwrap_or_default(),
         &item.parsed.in_reply_to,
         &item.parsed.references,
     )?;
@@ -682,7 +658,7 @@ fn arrival_tags(
     Ok(tags)
 }
 
-fn sync_maildir_flag_tags(
+pub(super) fn sync_maildir_flag_tags(
     tx: &Connection,
     msg_id: i64,
     flag_tags: &[&'static str],
@@ -722,22 +698,15 @@ pub fn update_message_excluded_mask(tx: &Connection, msg_id: i64) -> Result<(), 
     Ok(())
 }
 
-fn parse_one_file(folder: &str, path: &Path) -> Option<ParsedFile> {
-    let meta = std::fs::metadata(path).ok()?;
+pub(super) fn parse_one_file(folder: &str, path: &Path) -> Option<ParsedFile> {
     let bytes = std::fs::read(path).ok()?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .and_then(|d| i64::try_from(d.as_secs()).ok())
-        .unwrap_or(0);
+    let mtime = modified(&path.to_string_lossy());
     let size = i64::try_from(bytes.len()).unwrap_or(0);
     let flag_tags = tags_from_maildir_flags(path);
-    let mut parsed = parse_for_index(&bytes);
-    if parsed.message_id.is_empty() {
-        parsed.message_id = content_message_id(&bytes);
-    }
+    let parsed = parse_for_index(&bytes);
+    let id = if parsed.message_id.is_empty() { content_message_id(&bytes) } else { parsed.message_id.clone() };
     Some(ParsedFile {
+        name: name(&id, &parsed.from_addr, parsed.date),
         path: path.to_string_lossy().into_owned(),
         folder: folder.to_owned(),
         mtime,
@@ -747,8 +716,19 @@ fn parse_one_file(folder: &str, path: &Path) -> Option<ParsedFile> {
     })
 }
 
-fn effective_message_id(item: &ParsedFile) -> String {
-    item.parsed.message_id.clone()
+/// The message, and its thread, that is the mail `name`.
+pub(super) fn mail_named(conn: &Connection, name: &str) -> Result<Option<(i64, i64)>, MailError> {
+    let mut stmt = conn.prepare_cached("SELECT id, thread_id FROM messages WHERE name = ?1")?;
+    Ok(stmt.query_row([name], |r| r.try_into()).optional()?)
+}
+
+/// What `messages.message_id` holds of the mail `name`.  Builds from before
+/// names have no other key and want each once, so only one mail has its plain
+/// Message-ID there; no Message-ID starts with a space.  Nothing else reads it.
+fn key_of_before(conn: &Connection, name: &str) -> Result<String, MailError> {
+    let id = message_id(name).unwrap_or(name);
+    let taken = conn.prepare_cached("SELECT 1 FROM messages WHERE message_id = ?1")?.exists([id])?;
+    Ok(if taken { format!(" {name}") } else { id.to_owned() })
 }
 
 fn collect_own_addresses(config: &MailConfig) -> FxHashSet<String> {

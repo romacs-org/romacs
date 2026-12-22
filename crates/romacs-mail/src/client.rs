@@ -88,6 +88,35 @@ impl MailClient {
     }
 }
 
+/// End the daemon at `socket_path` once it has answered what it was asked.
+/// One that cannot be asked to, of before `client`, is ended at once: a
+/// message it is sending then may be sent or not.
+///
+/// # Errors
+/// Returns `MailError` when none answers there, or it cannot be ended.
+pub fn stop_daemon(socket_path: &Path) -> Result<(), MailError> {
+    let mut client = MailClient::connect(socket_path)?;
+    if client.hello.capabilities.iter().any(|name| name == "client") {
+        client.call("client", &json!({ "retire": true })).map(drop)
+    } else {
+        end_process(&client.writer)
+    }
+}
+
+/// End the process that listens at the other end of `stream`: no other
+/// daemon, found by its name, is meant.
+#[cfg(target_os = "linux")]
+fn end_process(stream: &UnixStream) -> Result<(), MailError> {
+    let peer = rustix::net::sockopt::socket_peercred(stream).map_err(std::io::Error::from)?;
+    rustix::process::kill_process(peer.pid, rustix::process::Signal::TERM).map_err(std::io::Error::from)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn end_process(_: &UnixStream) -> Result<(), MailError> {
+    Err(MailError::Unsupported("this system does not tell which process the mail daemon is: end `romacs-mail serve`".into()))
+}
+
 fn decode_rpc_error(err: &Value) -> MailError {
     let message = err
         .get("message")

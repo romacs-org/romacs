@@ -19,9 +19,9 @@
 (require 'romacs-agent-mail-ops)
 
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
-(declare-function romacs-mail-index-db "romacs-mail" ())
-(declare-function romacs-mail-find-view-buffer "romacs-mail-bridge" (thread-id &optional message-id))
-(declare-function romacs-mail-open-thread-buffer "romacs-mail-bridge" (thread-id &optional query keep-unread))
+(declare-function romacs-mail-name-rows "romacs-mail" (result))
+(declare-function romacs-mail-find-view-buffer "romacs-mail-bridge" (thread &optional message))
+(declare-function romacs-mail-open-thread-buffer "romacs-mail-bridge" (thread &optional query keep-unread))
 
 (defvar romacs-mail-snippets-functions)
 
@@ -32,31 +32,25 @@
   "Maximum seconds `mail_read' tree mode waits for the daemon's `snippets' event.")
 
 (defun romacs-agent-mail--resolve-read-target (arguments)
-  "Return (:thread TID :message MID) from ARGUMENTS or the visible mail buffer."
-  (let* ((tid (romacs-mcp-arg arguments "thread"))
-         (mid (romacs-mcp-arg arguments "message"))
-         (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id")))
-    (when (and (null mid) rfc-id)
-      (setq mid (or (romacs-agent-mail--db-row-id (romacs-mail-index-db) rfc-id)
-                    (user-error "No indexed message with Message-ID %s" rfc-id))))
-    (when (and (null tid) (null mid))
+  "Return (:thread NAME :message NAME) from ARGUMENTS or the visible mail buffer."
+  (let ((thread (car (romacs-agent-mail--names arguments "thread")))
+        (message (romacs-agent-mail--message-name arguments)))
+    (unless (or thread message)
       (let* ((ctx (romacs-agent-mail--live-context))
              (active (and ctx (gethash "active" ctx))))
         (when (hash-table-p active)
-          (let ((ct (gethash "thread" active))
-                (cm (gethash "message" active)))
-            (when (integerp ct) (setq tid ct))
-            (when (and (null tid) (integerp cm)) (setq mid cm))))))
-    (unless (or (integerp tid) (integerp mid))
-      (user-error "Specify thread, message, or message_id (or open a mail view first)"))
-    (list :thread tid :message mid)))
+          (setq thread (car (romacs-agent-mail--names active "thread")))
+          (unless thread (setq message (romacs-agent-mail--message-name active))))))
+    (unless (or thread message)
+      (user-error "Specify thread or message (or open a mail view first)"))
+    (list :thread thread :message message)))
 
-(defun romacs-agent-mail--show-read-ui (tid mid query)
-  "Open TID or MID in a Romacs mail view beside the user without marking read."
+(defun romacs-agent-mail--show-read-ui (thread message query)
+  "Open THREAD or MESSAGE in a mail view beside the user, not marking it read."
   (require 'romacs-mail-bridge)
-  (when (integerp tid)
-    (let ((buf (or (romacs-mail-find-view-buffer tid mid)
-                   (romacs-mail-open-thread-buffer tid query t))))
+  (when thread
+    (let ((buf (or (romacs-mail-find-view-buffer thread message)
+                   (romacs-mail-open-thread-buffer thread query t))))
       (when (buffer-live-p buf)
         (romacs-display-buffer-beside buf)))))
 
@@ -65,11 +59,17 @@
   (let ((tags (gethash "tags" row)))
     (and (vectorp tags) (seq-contains-p tags "unread" #'equal))))
 
-(defun romacs-agent-mail--slice-messages (msgs unread-only match-ids offset limit)
-  "Filter MSGS by UNREAD-ONLY and MATCH-IDS, then return `(SLICE . TOTAL)'."
+(defun romacs-agent-mail--by-name (matches)
+  "A hash table of a daemon `filter' reply's MATCHES by their mails."
+  (let ((map (make-hash-table :test #'equal)))
+    (seq-doseq (match (or matches [])) (puthash (gethash "mail" match) match map))
+    map))
+
+(defun romacs-agent-mail--slice-messages (msgs unread-only matches offset limit)
+  "Filter MSGS by UNREAD-ONLY and the table MATCHES, then return `(SLICE . TOTAL)'."
   (let* ((filtered
           (cl-loop for m in msgs
-                   when (and (or (null match-ids) (gethash (gethash "id" m) match-ids))
+                   when (and (or (null matches) (gethash (gethash "mail" m) matches))
                              (or (not unread-only) (romacs-agent-mail--row-unread-p m)))
                    collect m))
          (total (length filtered))
@@ -90,17 +90,14 @@
 (defun romacs-agent-mail--apply-snippets (rows snippets)
   "Populate empty `snippet' fields in ROWS from daemon SNIPPETS hash table."
   (when (hash-table-p snippets)
-    (let ((by-id (make-hash-table :test #'eql)))
-      (dolist (row rows) (puthash (gethash "id" row) row by-id))
-      (maphash (lambda (id text)
-                 (when-let* ((row (gethash (if (stringp id) (string-to-number id) id) by-id)))
-                   (when (stringp text) (puthash "snippet" text row))))
-               snippets))))
+    (dolist (row rows)
+      (when-let* ((text (gethash (gethash "mail" row) snippets)))
+        (puthash "snippet" text row)))))
 
 (defun romacs-agent-mail--tree-reply (tid rows res match-map only-matches unread-only offset limit)
   "Format a `mail_read' tree response for TID from ROWS, RES, and MATCH-MAP."
   (let* ((kept (cl-loop for r in rows
-                        when (and (or (not only-matches) (gethash (gethash "id" r) match-map))
+                        when (and (or (not only-matches) (gethash (gethash "mail" r) match-map))
                                   (or (not unread-only) (romacs-agent-mail--row-unread-p r)))
                         collect r))
          (total (length kept))
@@ -111,9 +108,9 @@
      "truncated" (if (eq (gethash "truncated" res) t) t :false)
      "rows" (vconcat (mapcar (lambda (r) (romacs-agent-mail--format-tree-row r match-map)) slice)))))
 
-(defun romacs-agent-mail--await-snippets (tid rows on-ready)
-  "Wait briefly for daemon `snippets' event for TID, merge into ROWS,
-and call ON-READY."
+(defun romacs-agent-mail--await-snippets (thread rows on-ready)
+  "Wait briefly for the daemon's `snippets' event of THREAD, merge into its
+ROWS, and call ON-READY."
   (if (or (null rows)
           (cl-some (lambda (r) (let ((s (gethash "snippet" r))) (and (stringp s) (not (string-empty-p s)))))
                    rows))
@@ -126,7 +123,7 @@ and call ON-READY."
                     (remove-hook 'romacs-mail-snippets-functions hook-fn)
                     (funcall on-ready))))
         (setq hook-fn (lambda (params)
-                        (when (and (hash-table-p params) (eql (gethash "thread" params) tid))
+                        (when (and (hash-table-p params) (eql (gethash "thread" params) thread))
                           (romacs-agent-mail--apply-snippets rows (gethash "snippets" params))
                           (finish))))
         (add-hook 'romacs-mail-snippets-functions hook-fn)
@@ -146,23 +143,23 @@ and call ON-READY."
     (romacs-agent-mail--rpc
      "tree" params
      (lambda (res)
+       (romacs-mail-name-rows res)
        (let ((rows (append (or (gethash "rows" res) []) nil))
              (qmatches (gethash "matches" res)))
          (romacs-agent-mail--await-snippets
-          tid rows
+          (gethash "thread" res) rows
           (lambda ()
             (if words
                 (romacs-agent-mail--rpc
                  "filter" (romacs-agent-rpc-object "thread" tid "words" (vconcat words))
                  (lambda (fres)
-                   (let ((map (make-hash-table :test #'eql)))
-                     (seq-doseq (m (or (gethash "matches" fres) [])) (puthash (gethash "id" m) m map))
-                     (funcall resolve (romacs-agent-mail--tree-reply
-                                       tid rows res map t unread-only offset limit))))
+                   (funcall resolve (romacs-agent-mail--tree-reply
+                                     tid rows res (romacs-agent-mail--by-name (gethash "matches" fres))
+                                     t unread-only offset limit)))
                  reject)
               (let ((map (when (vectorp qmatches)
-                           (let ((tbl (make-hash-table :test #'eql)))
-                             (seq-doseq (id qmatches) (puthash id t tbl))
+                           (let ((tbl (make-hash-table :test #'equal)))
+                             (seq-doseq (name qmatches) (puthash name t tbl))
                              tbl))))
                 (funcall resolve (romacs-agent-mail--tree-reply
                                   tid rows res map nil unread-only offset limit))))))))
@@ -170,7 +167,7 @@ and call ON-READY."
 
 (defun romacs-agent-mail--read-messages (tid mid opts resolve reject)
   "Handle `mail_read' in `messages' mode for TID or MID with OPTS plist."
-  (let ((params (if (integerp mid)
+  (let ((params (if mid
                     (romacs-agent-rpc-object "message" mid)
                   (romacs-agent-rpc-object "thread" tid)))
         (words (plist-get opts :words)))
@@ -178,12 +175,12 @@ and call ON-READY."
      "show" params
      (lambda (res)
        (let ((msgs (append (or (gethash "messages" res) []) nil)))
-         (cl-flet ((answer (match-ids)
+         (cl-flet ((answer (matches)
                      (pcase-let* ((offset (plist-get opts :offset))
                                   (limit (plist-get opts :limit))
                                   (`(,slice . ,total)
                                    (romacs-agent-mail--slice-messages
-                                    msgs (plist-get opts :unread-only) match-ids offset limit))
+                                    msgs (plist-get opts :unread-only) matches offset limit))
                                   (cap (max 1 (or (plist-get opts :max-body)
                                                     (if (= (length slice) 1) 32000 8000)))))
                        (funcall resolve
@@ -194,13 +191,11 @@ and call ON-READY."
                                                    (+ offset (length slice)) :null)
                                  "messages" (romacs-agent-mail--format-message-slice
                                              slice cap (plist-get opts :decrypt)))))))
-           (if (and words (integerp tid))
+           (if (and words tid)
                (romacs-agent-mail--rpc
                 "filter" (romacs-agent-rpc-object "thread" tid "words" (vconcat words))
                 (lambda (fres)
-                  (let ((ids (make-hash-table :test #'eql)))
-                    (seq-doseq (m (or (gethash "matches" fres) [])) (puthash (gethash "id" m) t ids))
-                    (answer ids)))
+                  (answer (romacs-agent-mail--by-name (gethash "matches" fres))))
                 reject)
              (answer nil)))))
      reject)))
@@ -227,9 +222,9 @@ and call ON-READY."
               (mid (plist-get target :message)))
          (when show (romacs-agent-mail--show-read-ui tid mid (romacs-mcp-arg arguments "query")))
          (if (equal mode "tree")
-             (if (integerp tid)
+             (if tid
                  (romacs-agent-mail--read-tree tid arguments opts resolve reject)
-               (funcall reject "tree mode requires a thread id"))
+               (funcall reject "tree mode requires a thread"))
            (romacs-agent-mail--read-messages tid mid opts resolve reject)))))))
 
 ;;;; mail_attachment
@@ -269,7 +264,7 @@ and call ON-READY."
            (trunc (> (length full) max-chars)))
       (cons (if trunc (substring full 0 max-chars) full) trunc))))
 
-(defun romacs-agent-mail--attachment-result (msg-id att path save-to inc-text max-chars)
+(defun romacs-agent-mail--attachment-result (message att path save-to inc-text max-chars)
   "Build `mail_attachment' JSON reply for ATT at PATH, copying to SAVE-TO if set."
   (let* ((att-part (gethash "part" att))
          (att-name (or (gethash "name" att) (format "part-%s" att-part)))
@@ -281,7 +276,7 @@ and call ON-READY."
                     (copy-file path target t)
                     target)))
          (obj (romacs-mcp--object
-               "message" msg-id "part" att-part "name" att-name "type" ctype
+               "message" message "part" att-part "name" att-name "type" ctype
                "size" (or (gethash "size" att) :null)
                "path" (or saved path) "temp_path" path)))
     (when (or (eq inc-text t) (and (null inc-text) (romacs-agent-mail--text-mime-p ctype)))
@@ -293,8 +288,8 @@ and call ON-READY."
 (defun romacs-agent-mail--attachment (arguments)
   "Extract an attachment from a message, optionally copying and returning text."
   (require 'romacs-mail)
-  (let ((mid (romacs-mcp-arg arguments "message"))
-        (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id"))
+  (let ((message (or (romacs-agent-mail--message-name arguments)
+                     (user-error "Specify message, as mail_search or mail_read gave it")))
         (part (romacs-mcp-arg arguments "part"))
         (name (romacs-mcp-arg arguments "name"))
         (save-to (romacs-agent-mail--nonempty-arg arguments "save_to"))
@@ -303,24 +298,22 @@ and call ON-READY."
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
      (lambda (resolve reject)
-       (let ((msg-id (or mid (and rfc-id (romacs-agent-mail--db-row-id (romacs-mail-index-db) rfc-id)))))
-         (unless (integerp msg-id)
-           (user-error "Specify message (integer id) or an indexed message_id"))
-         (romacs-agent-mail--rpc
-          "show" (romacs-agent-rpc-object "message" msg-id)
-          (lambda (res)
-            (let* ((msgs (gethash "messages" res))
-                   (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs 0)))
-                   (att (romacs-agent-mail--pick-attachment (and msg (gethash "attachments" msg)) part name)))
-              (romacs-agent-mail--rpc
-               "part" (romacs-agent-rpc-object "message" msg-id "part" (gethash "part" att))
-               (lambda (pres)
-                 (let ((path (or (gethash "path" pres) (error "Daemon returned no part path"))))
-                   (funcall resolve
-                            (romacs-agent-mail--attachment-result
-                             msg-id att path save-to inc-text max-chars))))
-               reject)))
-          reject))))))
+       (romacs-agent-mail--rpc
+        "show" (romacs-agent-rpc-object "message" message)
+        (lambda (res)
+          (let* ((msgs (gethash "messages" res))
+                 (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs 0)))
+                 (att (romacs-agent-mail--pick-attachment (and msg (gethash "attachments" msg)) part name)))
+            (romacs-agent-mail--rpc
+             "part" (romacs-agent-rpc-object "message" message "part" (gethash "part" att)
+                                             "digest" (gethash "digest" msg))
+             (lambda (pres)
+               (let ((path (or (gethash "path" pres) (error "Daemon returned no part path"))))
+                 (funcall resolve
+                          (romacs-agent-mail--attachment-result
+                           message att path save-to inc-text max-chars))))
+             reject)))
+        reject)))))
 
 (provide 'romacs-agent-mail-read)
 ;;; romacs-agent-mail-read.el ends here

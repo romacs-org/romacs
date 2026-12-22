@@ -25,9 +25,10 @@ A plist:
 :query         the messages a tag change applies to (a row's thread, a message)
 :tags          their tags now
 :all           the messages `*' tags: every one the view shows, as a
-               query the default exclusions (spam, deleted, muted)
-               apply to, or a function calling its argument with that
+               query, or a function calling its argument with that
                query, or with nil when the view shows none
+:search        non-nil when `:all' is a search, which leaves out spam,
+               deleted and muted mail that it does not name
 :with-message  a function calling its argument with the message, as `show'
                gives it (now, or once the daemon sent it)
 :stash         a plist of what `c' copies: :id :from :to :subject :path
@@ -114,9 +115,9 @@ Return (ADD . REMOVE)."
 
 ;;; Tagging
 
-(defun romacs-mail--tag-target (add remove)
-  "Apply ADD and REMOVE to what is at point."
-  (romacs-mail-tag-query (plist-get (romacs-mail--target) :query) add remove))
+(defun romacs-mail--tag-target (add remove &optional target)
+  "Apply ADD and REMOVE to TARGET, what was at point as tags were read, else is."
+  (romacs-mail-tag-query (plist-get (or target (romacs-mail--target)) :query) add remove))
 
 (defun romacs-mail--toggle-tag (tag)
   "Add TAG to what is at point, or remove it when there."
@@ -124,28 +125,39 @@ Return (ADD . REMOVE)."
       (romacs-mail--tag-target nil (list tag))
     (romacs-mail--tag-target (list tag) nil)))
 
-(defun romacs-mail-add-tag (tags)
-  "Add TAGS, read with completion over every tag, to what is at point."
-  (interactive (list (romacs-mail-read-tags "Add tags: " (romacs-mail-known-tags))))
+(defun romacs-mail-add-tag (tags &optional target)
+  "Add TAGS, read with completion over every tag, to TARGET, what is at point."
+  (interactive (let ((target (romacs-mail--target)))
+                 (list (romacs-mail-read-tags "Add tags: " (romacs-mail-known-tags)) target)))
   (unless tags (user-error "No tag given"))
-  (romacs-mail--tag-target tags nil))
+  (romacs-mail--tag-target tags nil target))
 
-(defun romacs-mail-remove-tag (tags)
-  "Remove TAGS, read with completion over its own, from what is at point."
-  (interactive (list (romacs-mail-read-tags "Remove tags: " (plist-get (romacs-mail--target) :tags))))
+(defun romacs-mail-remove-tag (tags &optional target)
+  "Remove TAGS, read with completion over its own, from TARGET, what is at point."
+  (interactive (let ((target (romacs-mail--target)))
+                 (list (romacs-mail-read-tags "Remove tags: " (plist-get target :tags)) target)))
   (unless tags (user-error "No tag given"))
-  (romacs-mail--tag-target nil tags))
+  (romacs-mail--tag-target nil tags target))
 
-(defun romacs-mail-tag-all (changes)
-  "Apply CHANGES, (ADD . REMOVE), to every message the view shows."
-  (interactive (list (romacs-mail-read-tag-changes "Tag all shown (+add -remove): ")))
+(defun romacs-mail-tag-all (changes &optional target)
+  "Apply CHANGES, (ADD . REMOVE), to every message the view shows.
+TARGET is what it showed as they were read."
+  (interactive (let ((target (romacs-mail--target)))
+                 (list (romacs-mail-read-tag-changes "Tag all shown (+add -remove): ") target)))
   (unless (or (car changes) (cdr changes)) (user-error "No tag change given"))
-  (let ((all (plist-get (romacs-mail--target) :all))
-        (apply (lambda (query)
-                 (if query
-                     (romacs-mail-tag-query query (car changes) (cdr changes) t)
-                   (message "Nothing shown to tag")))))
+  (let* ((target (or target (romacs-mail--target)))
+         (all (plist-get target :all))
+         (search (plist-get target :search))
+         (apply (lambda (query)
+                  (if query
+                      (romacs-mail-tag-query query (car changes) (cdr changes) search)
+                    (message "Nothing shown to tag")))))
     (if (functionp all) (funcall all apply) (funcall apply all))))
+
+(defun romacs-mail-not-whole (_apply)
+  "Refuse to tag all a view shows: its drawing was interrupted, or it shows
+only some of what it is of."
+  (user-error "Not all of this shows yet: read it again first"))
 
 (defun romacs-mail-query-within (query terms)
   "QUERY narrowed to the messages any of TERMS (query strings) matches,
@@ -267,54 +279,67 @@ headers a view has are not all of them."
   (if (romacs-mail--file-p msg)
       (funcall fn msg)
     (romacs-mail-request
-     "show" (romacs-agent-rpc-object "message" (gethash "id" msg))
+     "show" (romacs-agent-rpc-object "message" (romacs-mail-name msg))
      (lambda (result err)
        (let ((now (and (not err) (seq-first (gethash "messages" result)))))
-         (if (and now (equal (gethash "message_id" now) (gethash "message_id" msg))
-                  (romacs-mail--file-p now))
+         (if (and now (romacs-mail--file-p now))
              (funcall fn now)
            (romacs-mail--notify "The message's file is not there: look again" 'error)))))))
 
-(defun romacs-mail--with-message (fn)
-  "Call FN with the message at point, as `show' gives it."
-  (funcall (or (plist-get (romacs-mail--target) :with-message)
+(defun romacs-mail--with-message (fn &optional target)
+  "Call FN with the message of TARGET, else at point, as `show' gives it."
+  (funcall (or (plist-get (or target (romacs-mail--target)) :with-message)
                (user-error "No message here"))
            fn))
+
+(defun romacs-mail--message-file (msg)
+  "The file MSG, as `show' gave it, was read from."
+  (let ((path (gethash "path" msg)))
+    (if (and (stringp path) (file-regular-p path)) path
+      (user-error "The file of this message cannot be read"))))
 
 (defun romacs-mail-view-raw ()
   "Show the message's file as it is, read-only."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
-     (let ((buf (find-file-noselect (gethash "path" msg) nil t)))
+     (let ((buf (find-file-noselect (romacs-mail--message-file msg) nil t)))
        (with-current-buffer buf (view-mode 1))
        (pop-to-buffer buf)))))
 
-(defun romacs-mail-pipe-message (command)
-  "Pipe the message's file to shell COMMAND."
-  (interactive (list (read-shell-command "Pipe message to: ")))
+(defun romacs-mail-pipe-message (command &optional target)
+  "Pipe the file of TARGET, the message at point, to shell COMMAND."
+  (interactive (let ((target (romacs-mail--target)))
+                 (list (read-shell-command "Pipe message to: ") target)))
   (romacs-mail--with-message
    (lambda (msg)
      (with-temp-buffer
-       (insert-file-contents-literally (gethash "path" msg))
-       (shell-command-on-region (point-min) (point-max) command "*romacs-mail-pipe*")))))
+       (insert-file-contents-literally (romacs-mail--message-file msg))
+       (shell-command-on-region (point-min) (point-max) command "*romacs-mail-pipe*")))
+   target))
+
+(defun romacs-mail-request-part (msg part callback)
+  "Ask for PART of the file of MSG that was shown.
+CALLBACK is as in `romacs-mail-request'."
+  (romacs-mail-request
+   "part" (romacs-agent-rpc-object "message" (romacs-mail-name msg) "part" part
+                                   "digest" (gethash "digest" msg :null))
+   callback))
 
 (defun romacs-mail-save-attachment ()
   "Save one of the message's attachments, chosen by name, to a file."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
-     (let* ((conn (romacs-mail-view-connection))
-            (atts (append (gethash "attachments" msg) nil))
+     (let* ((atts (append (gethash "attachments" msg) nil))
             (names (mapcar (lambda (att) (gethash "name" att)) atts))
             (name (cond ((null atts) (user-error "No attachment"))
                         ((null (cdr atts)) (car names))
                         (t (completing-read "Save attachment: " names nil t))))
             (att (nth (cl-position name names :test #'equal) atts))
             (dest (read-file-name "Save to: " nil nil nil name)))
-       (romacs-mail-view-connection conn) ; It may have gone as the names were read.
-       (romacs-mail-request
-        "part" (romacs-agent-rpc-object "message" (gethash "id" msg) "part" (gethash "part" att))
+       (romacs-mail-request-part
+        msg (gethash "part" att)
         (lambda (result err)
           (if-let* ((path (and (not err) (hash-table-p result) (gethash "path" result))))
               (progn (copy-file path (if (file-directory-p dest) (expand-file-name name dest) dest) 1)

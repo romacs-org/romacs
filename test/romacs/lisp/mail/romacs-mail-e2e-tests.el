@@ -181,7 +181,7 @@ Binds `e2e-toasts' and `e2e-changed-events'."
                     (should (string-match-p "Alpha Thread" (aref (plist-get (nth 1 rows) :cells) 4))))
 
                   ;; 3. Show Alpha Thread (2 messages, oldest first).
-                  (let ((alpha-id (plist-get (nth 1 (romacs-list-shown-rows)) :id)))
+                  (let ((alpha-id "e2e-root-1@example.org"))
                     (let ((romacs-mail-thread-view 'flat))
                       (romacs-mail-show alpha-id))
                     (let ((show-buf (get-buffer (format "*romacs-mail-thread: %s*" alpha-id))))
@@ -422,7 +422,7 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                              (and romacs-mail-search--source
                                   (= (length (romacs-list-shown-rows)) 1))))
                          5.0))
-                (let* ((tid (with-current-buffer search-buf (plist-get (romacs-list-row) :id)))
+                (let* ((tid "e2e-html@example.org")
                        (romacs-mail-thread-view 'flat)
                        (romacs-mail-html-display 'on-demand)
                        (romacs-mail-html-allow-scripts nil)
@@ -518,7 +518,8 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
           (romacs-mail-e2e--with-daemon root "allowed@example.org"
             (romacs-mail-e2e--indexed 3)
             (setq thread (romacs-mail-e2e--thread "from:alice"))
-            (dolist (open (list (lambda () (romacs-mail-tree thread)) (lambda () (romacs-mail-show-flat thread t))))
+            (dolist (open (list (lambda () (romacs-mail-tree "e2e-root-1@example.org"))
+                                (lambda () (romacs-mail-show-flat "e2e-root-1@example.org" t))))
               (funcall open)
               (set-buffer (window-buffer))
               (should (romacs-mail-e2e--wait (lambda () (romacs-desktop-view-save nil))))
@@ -557,12 +558,12 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
            (mapconcat (lambda (h) (concat h "\r\n")) headers)
            "Subject: " subject "\r\nDate: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\nText.\r\n")))
 
-(defun romacs-mail-e2e--opened-reply (thread)
-  "The reply's own buffer, opened from THREAD's tree, with its message."
-  (set-buffer (romacs-mail-tree thread))
+(defun romacs-mail-e2e--opened-reply ()
+  "The reply's own buffer, opened from its thread's tree, with its message."
+  (set-buffer (romacs-mail-tree "start@example.org"))
   (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
-  (romacs-mail-tree--goto (gethash "id" (seq-find (lambda (r) (equal (gethash "message_id" r) "reply@example.org"))
-                                                  romacs-mail-tree--rows)))
+  (romacs-mail-tree--goto (seq-find (lambda (name) (equal "reply@example.org" (romacs-mail-message-id name)))
+                                    (hash-table-keys romacs-mail-tree--by-id)))
   (romacs-mail-tree-show-message)
   (set-buffer (window-buffer))
   (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
@@ -580,32 +581,35 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
      queries))
 
 (ert-deftest romacs-mail-e2e-restored-message-acts-on-the-thread-it-is-in-now ()
-  "A new index has the message under its old number and in another thread."
+  "In a new index the thread's old number is another thread's.  All it
+shows is the message."
   (let ((root (make-temp-file "rmail-e2e-root-" t)) (other (make-temp-file "rmail-e2e-other-" t))
-        (saved nil) (was nil) (number nil))
+        (saved nil) (was nil))
     (unwind-protect
         (save-window-excursion
           (romacs-mail-e2e--message root "1.1" "start" "Plans")
           (romacs-mail-e2e--message root "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
           (romacs-mail-e2e--message other "1.1" "else" "Private")
-          (romacs-mail-e2e--message other "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
           (romacs-mail-e2e--with-daemon root "allowed@example.org"
             (romacs-mail-e2e--indexed 2)
             (setq was (romacs-mail-e2e--thread "subject:plans"))
-            (with-current-buffer (romacs-mail-e2e--opened-reply was)
-              (setq number romacs-mail-show--message-id
-                    saved `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)))
+            (with-current-buffer (romacs-mail-e2e--opened-reply)
+              (setq saved `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)))
               (kill-buffer)))
           (romacs-mail-e2e--with-daemon other "allowed@example.org"
+            (romacs-mail-e2e--indexed 1)
+            (romacs-mail-e2e--message other "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
+            (romacs-mail-request "configure" (romacs-mail--configure-params))
             (romacs-mail-e2e--indexed 2)
-            (let* ((now (romacs-mail-e2e--thread "subject:plans")) (query (format "thread:%d" now)))
+            (let* ((now (romacs-mail-e2e--thread "subject:plans")) (name nil) (query nil))
               (should-not (eql now was))
               (should (eql was (romacs-mail-e2e--thread "subject:private")))
               (with-current-buffer (romacs-mail-e2e--restored saved)
                 (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
-                (should (eql (gethash "id" (car romacs-mail-show--messages)) number))
+                (setq name (gethash "mail" (elt romacs-mail-show--messages 0)) query (romacs-mail-term 'thread name))
+                (should (equal "reply@example.org" (romacs-mail-message-id name)))
+                (should (equal (romacs-mail-e2e--tagged (romacs-mail-tag-all '(("x")))) (list (romacs-mail-term 'id name))))
                 (dolist (command (list #'romacs-mail-show-archive-thread
-                                       (lambda () (romacs-mail-tag-all '(("x"))))
                                        (lambda () (cl-letf (((symbol-function 'romacs-mail-show-quit) #'ignore))
                                                     (romacs-mail-show-archive-thread-then-exit)))))
                   (should (equal (romacs-mail-e2e--tagged (funcall command)) (list query))))
@@ -613,9 +617,9 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                 (romacs-mail-show-toggle-view))
               (with-current-buffer (window-buffer)
                 (should (derived-mode-p 'romacs-mail-tree-mode))
-                (should (eql romacs-mail-tree--thread-id now))
                 (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
-                (should (equal (mapcar (lambda (r) (gethash "message_id" r)) romacs-mail-tree--rows)
+                (should (eql romacs-mail-tree--number now))
+                (should (equal (mapcar (lambda (r) (romacs-mail-message-id (gethash "mail" r))) romacs-mail-tree--rows)
                                '("reply@example.org")))))))
       (delete-directory root t)
       (delete-directory other t))))

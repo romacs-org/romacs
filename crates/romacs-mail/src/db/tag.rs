@@ -3,6 +3,7 @@
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::db::index::update_message_excluded_mask;
+use crate::db::name::refuse_several;
 use crate::db::search::{params_to_values, parse_for};
 use crate::db::threads::refresh_one_thread;
 use crate::maildir::{FlagRenames, is_archive_export_folder, plan_flag_rename};
@@ -100,6 +101,7 @@ pub fn apply_tags_with_index(
     edit: &TagEdit<'_>,
 ) -> Result<TagResult, MailError> {
     let expr = parse_for(conn, edit.query, edit.clock)?;
+    refuse_several(conn, &expr)?;
     let targets = if let Some(fi) = fast {
         let matched = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
         matched

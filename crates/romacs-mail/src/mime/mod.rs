@@ -48,9 +48,26 @@ pub struct ParsedForIndex {
     pub auth_fail: u8,
 }
 
+/// The headers a view shows of a message, decoded.
+#[derive(Debug, Clone, Default)]
+pub struct Envelope {
+    /// Unix timestamp in seconds, if `Date` parsed.
+    pub date: Option<i64>,
+    /// `From`.
+    pub from: String,
+    /// `To`.
+    pub to: String,
+    /// `Cc`.
+    pub cc: String,
+    /// `Subject`.
+    pub subject: String,
+}
+
 /// Full parsed content for `show` and `part`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ParsedForShow {
+    /// Its headers.
+    pub envelope: Envelope,
     /// Decoded body text (`multipart/alternative` prefers plain; `multipart/mixed` keeps HTML + plain parts).
     pub body: String,
     /// True if encrypted.
@@ -100,15 +117,8 @@ pub fn parse_for_index(raw: &[u8]) -> ParsedForIndex {
     };
     let message_id = msg.message_id().map(str::trim).unwrap_or_default().to_owned();
     let (in_reply_to, references) = thread_ids(&msg);
-    let date = msg.date().map(DateTime::to_timestamp);
-    let from_addr = format_address(msg.from());
     let from_name = extract_display_name(msg.from());
-    let to_addr = format_address(msg.to());
-    let cc_addr = format_address(msg.cc());
-    let subject = repair_if_split_utf8(
-        msg.subject().unwrap_or_default(),
-        msg.header_raw(HeaderName::Subject),
-    );
+    let envelope = envelope(&msg);
     let body_full = extract_body_text(&msg);
     let (encrypted, signed) = detect_crypto(&msg, &body_full);
     let has_attach = real_attachments(&msg).next().is_some();
@@ -119,12 +129,12 @@ pub fn parse_for_index(raw: &[u8]) -> ParsedForIndex {
         message_id,
         in_reply_to,
         references,
-        date,
-        from_addr,
+        date: envelope.date,
+        from_addr: envelope.from,
         from_name,
-        to_addr,
-        cc_addr,
-        subject,
+        to_addr: envelope.to,
+        cc_addr: envelope.cc,
+        subject: envelope.subject,
         body_text,
         has_attach,
         encrypted,
@@ -133,17 +143,27 @@ pub fn parse_for_index(raw: &[u8]) -> ParsedForIndex {
     }
 }
 
+/// The [`Envelope`] of the message whose headers `head` starts with.
+#[must_use]
+pub fn envelope_in(head: &[u8]) -> Envelope {
+    MessageParser::default().parse_headers(head).map(|msg| envelope(&msg)).unwrap_or_default()
+}
+
+fn envelope(msg: &Message<'_>) -> Envelope {
+    Envelope {
+        date: msg.date().map(DateTime::to_timestamp),
+        from: format_address(msg.from()),
+        to: format_address(msg.to()),
+        cc: format_address(msg.cc()),
+        subject: repair_if_split_utf8(msg.subject().unwrap_or_default(), msg.header_raw(HeaderName::Subject)),
+    }
+}
+
 /// Parse an RFC 5322 message for `show`.
 #[must_use]
 pub fn parse_for_show(raw: &[u8]) -> ParsedForShow {
     let Some(msg) = MessageParser::default().parse(raw) else {
-        return ParsedForShow {
-            body: String::new(),
-            encrypted: false,
-            signed: false,
-            has_html: false,
-            attachments: Vec::new(),
-        };
+        return ParsedForShow::default();
     };
     let body = extract_body_text(&msg);
     let (encrypted, signed) = detect_crypto(&msg, &body);
@@ -157,6 +177,7 @@ pub fn parse_for_show(raw: &[u8]) -> ParsedForShow {
         })
         .collect();
     ParsedForShow {
+        envelope: envelope(&msg),
         body,
         encrypted,
         signed,

@@ -9,8 +9,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   Modes with `romacs-mail-keep-index-open` can still page rows after disconnect.
 - `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, tag chips and
   theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar.
-  `romacs-mail-author-palette` separates senders whose addresses hash to the same
-  hue in a thread. The tree binds it even when formatting outside its buffer.
+  `romacs-mail-author-palette` separates senders of one hue in a thread.
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
   pipe, save, `s`, jump, sync), tag-count cache; views set the buffer-local
   `romacs-mail-target-function`.
@@ -31,8 +30,9 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 ## Contracts
 
-- Never block on the daemon: async RPCs; startup is detached `make-process` + retry.
-- A view is its mail's Message-IDs: its numbers end with their connection (`romacs-mail-view-numbered-p`), then a reply must hold one of them (`lisp/mail/romacs-mail-desktop.el`).
+- Never block on the daemon: async RPCs; startup is detached `make-process` + retry. One from another install retires (`client`).
+- Mail is named as `doc/mail-protocol.org` says, in queries through `romacs-mail-term` alone; the index's numbers only match events and list rows.
+  A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one.
 - Pass `search`'s `from`, `where`, `args` unchanged to `romacs-rows-sql`: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
   `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account`
@@ -45,7 +45,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
-`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el` (`ROMACS_MAIL_PROGRAM`).
+`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el` and `...-identity-tests.el` (`ROMACS_MAIL_PROGRAM`).
 
 ## Traps
 

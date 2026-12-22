@@ -3,7 +3,7 @@
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
-use crate::query::compiler::{CompiledSearch, SqlParam, compile_search};
+use crate::query::compiler::{CompiledSearch, SqlParam, compile_search, first_message_of};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::{Connection, types::Value};
@@ -109,6 +109,7 @@ pub fn execute_search(
         (None, CompiledSearch::Direct(_)) => None,
     };
     Ok(SearchReply {
+        mail: first_message_of("search_result_rows"),
         from: "search_result_rows".into(),
         where_clause: "_search_id = ?".into(),
         args: vec![serde_json::Value::from(search_id)],
@@ -246,11 +247,11 @@ pub fn read_thread_page(
         format!(" WHERE ({})", reply.where_clause)
     };
     let sql = format!(
-        "SELECT id, newest, subject, authors, total, unread, tags, attach
+        "SELECT id, newest, subject, authors, total, unread, tags, attach, {}
          FROM {}{where_part}
          ORDER BY newest DESC, id ASC
          LIMIT {limit}",
-        reply.from
+        reply.mail, reply.from
     );
     let vals = json_args_to_values(&reply.args);
     let mut rows = Vec::with_capacity(limit);
@@ -276,10 +277,10 @@ pub fn read_thread_page_after(
     };
     let mut rows = Vec::with_capacity(limit);
     let arm1 = format!(
-        "SELECT id, newest, subject, authors, total, unread, tags, attach
+        "SELECT id, newest, subject, authors, total, unread, tags, attach, {}
          FROM {} WHERE ({base_where}) AND (newest = ?) AND (id > ?)
          ORDER BY newest DESC, id ASC LIMIT {limit}",
-        reply.from
+        reply.mail, reply.from
     );
     let mut vals1 = json_args_to_values(&reply.args);
     vals1.push(Value::Integer(last_newest));
@@ -289,10 +290,10 @@ pub fn read_thread_page_after(
     if rows.len() < limit {
         let rem = limit - rows.len();
         let arm2 = format!(
-            "SELECT id, newest, subject, authors, total, unread, tags, attach
+            "SELECT id, newest, subject, authors, total, unread, tags, attach, {}
              FROM {} WHERE ({base_where}) AND (newest < ?)
              ORDER BY newest DESC, id ASC LIMIT {rem}",
-            reply.from
+            reply.mail, reply.from
         );
         let mut vals2 = json_args_to_values(&reply.args);
         vals2.push(Value::Integer(last_newest));
@@ -318,6 +319,7 @@ fn collect_rows(
             unread: row.get(5)?,
             tags: row.get(6)?,
             attach: row.get(7)?,
+            mail: row.get(8)?,
         })
     })?;
     for r in iter {

@@ -20,7 +20,8 @@
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
 (declare-function romacs-mail-request "romacs-mail" (method params &optional callback))
 (declare-function romacs-mail-index-db "romacs-mail" ())
-(declare-function romacs-mail-tag-message "romacs-mail" (message-id add remove))
+(declare-function romacs-mail-tag-message "romacs-mail" (name add remove))
+(declare-function romacs-mail-term "romacs-mail" (field name))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
@@ -321,30 +322,31 @@ Never loads `romacs-mail' when it is not already loaded."
 
 ;;;; mail_tag
 
+(defconst romacs-agent-mail--filter-fields
+  '("query" "from" "to" "subject" "text" "tags" "exclude_tags" "folder" "account" "date" "unread" "flagged")
+  "The arguments that choose mail by what it is.")
+
 (defun romacs-agent-mail--tag-target (arguments folders)
-  "Return `(QUERY . DEFAULT-SHOWN)' for `mail_tag' ARGUMENTS and FOLDERS."
-  (let* ((tids (append (romacs-agent-mail--int-list arguments "thread")
-                       (romacs-agent-mail--int-list arguments "threads")))
-         (mid (romacs-mcp-arg arguments "message"))
-         (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id"))
-         (has-filter (cl-some (lambda (k) (not (null (romacs-mcp-arg arguments k))))
-                              '("query" "from" "to" "subject" "text" "tags" "exclude_tags"
-                                "folder" "account" "date" "unread" "flagged"))))
+  "Return (QUERY . DEFAULT-SHOWN) for `mail_tag' ARGUMENTS and FOLDERS."
+  (let ((threads (delete-dups (append (romacs-agent-mail--names arguments "thread")
+                                      (romacs-agent-mail--names arguments "threads"))))
+        (message (romacs-agent-mail--message-name arguments))
+        (has-filter (cl-some (lambda (k) (romacs-mcp-arg arguments k)) romacs-agent-mail--filter-fields)))
+    (when (cdr (delq nil (list threads message has-filter)))
+      (user-error "Give threads, a message or a query with filters, not more than one of them: nothing was changed"))
     (cond
-     (tids (cons (mapconcat (lambda (id) (format "thread:%d" id)) (delete-dups tids) " or ") nil))
-     ((integerp mid)
-      (let ((resolved (or (romacs-agent-mail--db-message-id (romacs-mail-index-db) mid)
-                          (user-error "No indexed message with id %d" mid))))
-        (cons (romacs-agent-mail--prefixed "id" resolved) nil)))
-     (rfc-id (cons (romacs-agent-mail--prefixed "id" (romacs-agent-mail--strip-angle-brackets rfc-id)) nil))
+     (threads (cons (mapconcat (lambda (name) (romacs-mail-term 'thread name)) threads " or ") nil))
+     (message (cons (romacs-mail-term 'id message) nil))
      (has-filter (cons (romacs-agent-mail--change-query arguments folders) t))
-     (t (user-error "Specify target: thread, threads, message, message_id, query, or filter fields")))))
+     (t (user-error "Specify target: thread, threads, message, query, or filter fields")))))
 
 (defun romacs-agent-mail--tag-dry-run (query shown add remove resolve reject)
   "Preview threads matching QUERY for `mail_tag' dry-run without mutating tags."
   (let* ((slot (romacs-agent-mail--acquire-slot))
          (params (apply #'romacs-agent-rpc-object
-                        "change" query "utc_offset" (romacs-agent-mail--utc-offset)
+                        ;; What `tag' would change, hidden mail too unless SHOWN.
+                        "change" (if shown query (format "(%s) and %s" query romacs-agent-mail--any-excluded))
+                        "utc_offset" (romacs-agent-mail--utc-offset)
                         "limit" 10
                         (and (integerp slot) (list "replace" slot)))))
     (romacs-agent-mail--rpc
@@ -366,6 +368,7 @@ Never loads `romacs-mail' when it is not already loaded."
 (defun romacs-agent-mail--tag (arguments)
   "Apply tag actions or add/remove lists to matching mail, with optional dry-run."
   (require 'romacs-mail)
+  (romacs-agent-mail--refuse-blank arguments (append romacs-agent-mail--name-fields romacs-agent-mail--filter-fields))
   (pcase-let* ((`(,add . ,remove) (romacs-agent-mail--action-tags arguments))
                (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
                (shown-arg (romacs-agent-mail--bool-arg arguments "shown"))
@@ -398,17 +401,14 @@ Never loads `romacs-mail' when it is not already loaded."
 
 (defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err)
   "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG."
-  (let* ((mid (romacs-mcp-arg arguments "message"))
-         (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id"))
-         (tid (romacs-mcp-arg arguments "thread")))
-    (when (and (null mid) rfc-id)
-      (setq mid (or (romacs-agent-mail--db-row-id (romacs-mail-index-db) rfc-id)
-                    (user-error "No indexed message with Message-ID %s" rfc-id))))
-    (unless (or (integerp mid) (integerp tid))
-      (user-error "Specify message, message_id, or thread to reply to or forward"))
+  (romacs-agent-mail--refuse-blank arguments '("thread" "message" "message_id"))
+  (let ((message (romacs-agent-mail--message-name arguments))
+        (thread (car (romacs-agent-mail--names arguments "thread"))))
+    (unless (or message thread)
+      (user-error "Specify message or thread to reply to or forward"))
     (romacs-agent-mail--rpc
-     "show" (if (integerp mid) (romacs-agent-rpc-object "message" mid)
-              (romacs-agent-rpc-object "thread" tid))
+     "show" (if message (romacs-agent-rpc-object "message" message)
+              (romacs-agent-rpc-object "thread" thread))
      (lambda (res)
        (let* ((msgs (and (hash-table-p res) (gethash "messages" res)))
               (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs (1- (length msgs))))))
@@ -489,6 +489,7 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
 (defun romacs-agent-mail--send (arguments)
   "Send a draft buffer or compose/reply/forward and send through `romacs-mail'."
   (require 'romacs-mail)
+  (romacs-agent-mail--refuse-blank arguments '("draft"))
   (let* ((draft-name (romacs-agent-mail--nonempty-arg arguments "draft"))
          (mode (or (romacs-mcp-arg arguments "mode") "compose"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t)))
@@ -521,6 +522,7 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
 (defun romacs-agent-mail--sync (arguments)
   "Trigger background IMAP sync or inspect a dry-run sync plan."
   (require 'romacs-mail)
+  (romacs-agent-mail--refuse-blank arguments '("account"))
   (let* ((account (romacs-agent-mail--nonempty-arg arguments "account"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
          (syncable (romacs-agent-mail--syncable-accounts))

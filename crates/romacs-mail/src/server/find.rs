@@ -3,7 +3,7 @@
 //! (people for `from:`/`to:`), and a `tree`'s query matches.  What they
 //! keep between requests: the last threads' words and the address book.
 
-use super::{Client, SharedState, TREE_PAYLOAD, clock, limit, req_i64, req_str};
+use super::{Client, SharedState, TREE_PAYLOAD, clock, identity, limit, req_str};
 use crate::db::addresses::Book;
 use crate::db::hits::{thread_hits, thread_matches};
 use crate::db::schema::open_reader;
@@ -71,7 +71,7 @@ impl FindState {
 
     /// `thread`'s words, read now unless kept and its messages unchanged.
     pub(super) fn thread_words(&self, conn: &Connection, thread: i64) -> Result<Arc<ThreadText>, MailError> {
-        let ids = thread_text::thread_ids(conn, thread)?;
+        let ids = thread_text::message_ids(conn, thread)?;
         let kept = self.texts.lock().ok().and_then(|texts| {
             texts.iter().find(|t| t.thread == thread && t.ids == ids).cloned()
         });
@@ -109,8 +109,8 @@ pub(super) fn handle_hits(params: &Value, shared: &SharedState) -> Result<Value,
 
 /// Rows come from the index. The client reads their files only after replying.
 pub(super) fn tree(params: &Value, client: &Client) -> Result<(i64, Value, Files), MailError> {
-    let thread = req_i64(params, "thread")?;
     client.with_reader(|conn| {
+        let thread = identity::thread(conn, params)?;
         let mut tree = thread_tree(conn, thread)?;
         let query = params["query"].as_str().filter(|q| !q.trim().is_empty());
         let found = if let Some(query) = query {
@@ -128,7 +128,7 @@ pub(super) fn tree(params: &Value, client: &Client) -> Result<(i64, Value, Files
         let budget = TREE_PAYLOAD - tree.rows.len() * 12;
         let truncated = fit_reply(&mut tree.rows, budget);
         tree.files.truncate(tree.rows.len());
-        let mut result = json!({ "rows": tree.rows, "truncated": truncated });
+        let mut result = json!({ "thread": thread, "rows": tree.rows, "truncated": truncated });
         if let Some((matches, terms)) = found {
             result["matches"] = matches.into();
             result["terms"] = terms.into();
@@ -139,13 +139,13 @@ pub(super) fn tree(params: &Value, client: &Client) -> Result<(i64, Value, Files
 
 /// `filter {thread, words}`: the thread's messages holding every word.
 pub(super) fn handle_filter(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let thread = req_i64(params, "thread")?;
     let words: Vec<String> = params
         .get("words")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default();
     let conn = open_reader(&shared.paths.index_path)?;
+    let thread = identity::thread(&conn, params)?;
     let text = shared.find.thread_words(&conn, thread)?;
     Ok(json!({ "thread": thread, "matches": thread_text::filter(&text, &words) }))
 }
