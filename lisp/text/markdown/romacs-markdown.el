@@ -331,22 +331,6 @@ hides: inline ones and headings."
   (delq nil (mapcar (lambda (kind) (alist-get kind romacs-markdown-faces))
                     '(emphasis strong strike code heading-1 heading-2 heading-3 heading-4 heading-5 heading-6))))
 
-(defun romacs-markdown--hide-run (beg end hide hidden)
-  "Make BEG..END hidden as a mark where HIDE wants it, shown elsewhere.
-HIDDEN is its `invisible' now, nil or `romacs-markdown-markup', over all
-of it; what is as it should be is not written."
-  (save-excursion
-    (goto-char beg)
-    (let ((shown beg))
-      (while (and hide (re-search-forward "[*_~`#=\t -]+" end t))
-        (when (and hidden (< shown (match-beginning 0)))
-          (remove-text-properties shown (match-beginning 0) '(invisible nil)))
-        (unless hidden
-          (put-text-property (match-beginning 0) (match-end 0) 'invisible 'romacs-markdown-markup))
-        (setq shown (match-end 0)))
-      (when (and hidden (< shown end))
-        (remove-text-properties shown end '(invisible nil))))))
-
 (defun romacs-markdown-clear-link-invisibility (beg end)
   "Remove `romacs-markdown-link' invisibility in BEG..END without
 touching other `invisible' values."
@@ -370,19 +354,8 @@ structure.  Link brackets and destinations carry their own
 A mark hidden before that is a mark no more shows again; text another
 property makes invisible is left alone.  A buffer hides them while its
 `buffer-invisibility-spec' has `romacs-markdown-markup'."
-  (let ((markup (alist-get 'markup romacs-markdown-faces))
-        (hidden (romacs-markdown--hidden-faces)))
-    (with-silent-modifications
-      (let ((at beg))
-        (while (< at end)
-          (let* ((next (min (next-single-property-change at 'face nil end)
-                            (next-single-property-change at 'invisible nil end)))
-                 (faces (ensure-list (get-text-property at 'face)))
-                 (invisible (get-text-property at 'invisible))
-                 (hide (and markup (eq (car faces) markup) (seq-some (lambda (face) (memq face hidden)) (cdr faces)))))
-            (when (if invisible (eq invisible 'romacs-markdown-markup) hide)
-              (romacs-markdown--hide-run at next hide invisible))
-            (setq at next)))))))
+  (with-silent-modifications
+    (romacs-markdown--hide-markup beg end (alist-get 'markup romacs-markdown-faces) (romacs-markdown--hidden-faces))))
 
 (defun romacs-markdown-plain-string (text)
   "TEXT, a line of Markdown, faced and without the marks

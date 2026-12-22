@@ -268,17 +268,18 @@ Each entry in CHANGES is (START END VALUE), with nil to remove invisibility."
 
 ;; A fence's colours are many runs, none with a mark: the pass over them
 ;; is most of what a chunk of a streamed fence costs.
-(ert-deftest romacs-markdown-hide-markup-passes-over-runs-without-marks ()
-  "Only runs with a mark to hide or to show are gone into."
+(ert-deftest romacs-markdown-hide-markup-leaves-code-and-plain-runs ()
+  "Only the marks of inline elements are hidden, not what looks like them."
   (with-temp-buffer
-    (insert "```\nlet a = f(1);\nlet b = g(2);\n```\n\nSome **bold** words.\n")
+    (insert "```\nlet a = f(1) * b_c;\n```\n\nSome **bold** words - and a * b.\n")
     (romacs-markdown-fontify-region (point-min) (point-max))
-    (let* ((calls 0)
-           (count (lambda (&rest _) (setq calls (1+ calls)))))
-      (advice-add 'romacs-markdown--hide-run :before count)
-      (unwind-protect (romacs-markdown-hide-markup (point-min) (point-max))
-        (advice-remove 'romacs-markdown--hide-run count))
-      (should (= calls 2)))))
+    (romacs-markdown-hide-markup (point-min) (point-max))
+    (let ((hidden (cl-loop for at from (point-min) below (point-max)
+                           when (get-text-property at 'invisible) collect at)))
+      (goto-char (point-min))
+      (search-forward "**bold")
+      (let ((open (match-beginning 0)))
+        (should (equal hidden (list open (1+ open) (+ open 6) (+ open 7))))))))
 
 ;; What a chunk of a stream costs is what it changed, not its block.
 (defun romacs-markdown-tests--hidden-from (seed chunk)
@@ -358,51 +359,8 @@ text the pass that hides marks began for CHUNK."
       (should (consp (get-text-property from 'face)))
       (should (eq (get-text-property (1- from) 'face) (get-text-property from 'face))))))
 
-(defun romacs-markdown-tests--property-writes (body)
-  "Count (CHANGED REDUNDANT) property calls BODY makes on the current buffer.
-A call is redundant if it changes nothing immediately or if its whole
-range ends up with the properties it had before BODY."
-  (let* ((buffer (current-buffer)) (start (point-min)) (end (point-max))
-         (before (romacs-markdown-tests--properties start end))
-         writes)
-    (cl-flet ((wrap (write object-index)
-                (lambda (beg end &rest args)
-                  (if (and (eq (current-buffer) buffer)
-                           (memq (nth object-index args) (list nil buffer)))
-                      (let ((old (romacs-markdown-tests--properties beg end)))
-                        (prog1 (apply write beg end args)
-                          (push (list (- beg start) (- end start)
-                                      (not (equal old (romacs-markdown-tests--properties beg end))))
-                                writes)))
-                    (apply write beg end args)))))
-      (cl-letf (((symbol-function 'put-text-property) (wrap (symbol-function 'put-text-property) 2))
-                ((symbol-function 'remove-text-properties) (wrap (symbol-function 'remove-text-properties) 1))
-                ((symbol-function 'add-text-properties) (wrap (symbol-function 'add-text-properties) 1))
-                ((symbol-function 'set-text-properties) (wrap (symbol-function 'set-text-properties) 1)))
-        (funcall body)))
-    (let* ((after (romacs-markdown-tests--properties start end))
-           (changed (cl-loop for (from to differs) in writes
-                             count (and differs (not (equal (cl-subseq before from to)
-                                                            (cl-subseq after from to)))))))
-      (list changed (- (length writes) changed)))))
-
-(ert-deftest romacs-markdown-hide-markup-write-counter-control ()
-  (with-temp-buffer
-    (insert "abcde")
-    (put-text-property 2 3 'invisible 'fold)
-    (should (equal (romacs-markdown-tests--property-writes
-                    (lambda ()
-                      (put-text-property 1 2 'invisible 'fold)
-                      (remove-text-properties 2 3 '(invisible nil))
-                      (add-text-properties 3 4 '(invisible fold))
-                      (set-text-properties 4 5 '(invisible fold))
-                      (put-text-property 1 2 'invisible 'fold)
-                      (put-text-property 5 6 'invisible 'fold)
-                      (remove-text-properties 5 6 '(invisible nil))))
-                   '(4 3)))))
-
 (defun romacs-markdown-tests--hide-write-cost (old new)
-  "Count hide's property calls with OLD hidden and NEW visible delimiters."
+  "Count the property writes hiding makes with OLD hidden and NEW visible delimiters."
   (with-temp-buffer
     (insert "Paragraph: " (apply #'concat (make-list (/ old 2) "**old** ")))
     (romacs-markdown-fontify-region (point-min) (point-max))
@@ -410,19 +368,15 @@ range ends up with the properties it had before BODY."
     (goto-char (point-max))
     (insert (apply #'concat (make-list (/ new 2) "*new* ")))
     (romacs-markdown-fontify-region (point-min) (point-max))
-    (romacs-markdown-tests--property-writes
-     (lambda () (romacs-markdown-hide-markup (point-min) (point-max))))))
+    (let ((tick (buffer-modified-tick)))
+      (romacs-markdown-hide-markup (point-min) (point-max))
+      (- (buffer-modified-tick) tick))))
 
 (ert-deftest romacs-markdown-hide-markup-writes-only-for-new-marks ()
-  (let ((counts (cl-loop for old in '(0 4 32)
-                         append (cl-loop for new in '(0 2 4)
-                                         collect (cons (list old new)
-                                                       (romacs-markdown-tests--hide-write-cost old new))))))
-    (ert-info ((format "((OLD NEW) CHANGED REDUNDANT) = %S" counts))
-      (pcase-dolist (`((,old ,new) ,changed ,redundant) counts)
-        (ert-info ((format "%d old and %d new marks" old new))
-          (should (= redundant 0))
-          (should (<= (min new 1) changed new)))))))
+  (dolist (old '(0 4 32))
+    (dolist (new '(0 2 4))
+      (ert-info ((format "%d old and %d new marks" old new))
+        (should (= (romacs-markdown-tests--hide-write-cost old new) new))))))
 
 (ert-deftest romacs-markdown-hide-markup-ticks-when-a-value-changes ()
   "A call that changes a property counts as a modification, one that
