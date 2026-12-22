@@ -1015,7 +1015,8 @@ report applies to that region."
      (t
       ;; What is shown after a line goes stale as the text moves, marks
       ;; aside: `flymake--problems-changed' did it if any changed here.
-      (unless (memq (current-buffer) (flymake--publish report-action backend state region))
+      (unless (or (memq (current-buffer) (flymake--publish report-action backend state region))
+                  (not flymake-mode))
         (flymake--annotate-lines))
       (when flymake-check-start-time
         (flymake-log :debug "backend %s reported %d diagnostics in %.2f second(s)"
@@ -1194,6 +1195,8 @@ Interactively, with a prefix arg, FORCE is t."
                        'append 'local))
             (flymake-mode
              (flymake--own-state)
+             ;; Whatever became of the timer or the hook since.
+             (flymake--await-change)
              (romacs-problems-show)
              ;; The buffer about to be annotated is visible.  Check
              ;; necessary conditions to auto-set margins here (bug#77313)
@@ -1289,12 +1292,13 @@ special *Flymake log* buffer."  :group 'flymake :lighter
   (cond
    ;; Turning the mode ON.
    (flymake-mode
-    (add-hook 'after-change-functions 'flymake-after-change-function nil t)
+    (flymake--await-change)
     (add-hook 'after-save-hook 'flymake-after-save-hook nil t)
     (add-hook 'kill-buffer-hook 'flymake-kill-buffer-hook nil t)
     ;; A new major mode, as after a revert, forgets the marks but leaves them.
     (add-hook 'change-major-mode-hook 'flymake-kill-buffer-hook nil t)
     (add-hook 'clone-indirect-buffer-hook 'flymake--check-clone nil t)
+    (add-hook 'clone-buffer-hook 'flymake--check-clone nil t)
     ;; What is wrong at point matters more than the signature there.
     (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function -50 t)
 
@@ -1316,6 +1320,7 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (remove-hook 'kill-buffer-hook 'flymake-kill-buffer-hook t)
     (remove-hook 'change-major-mode-hook 'flymake-kill-buffer-hook t)
     (remove-hook 'clone-indirect-buffer-hook 'flymake--check-clone t)
+    (remove-hook 'clone-buffer-hook 'flymake--check-clone t)
     ;;+(remove-hook 'find-file-hook (function flymake-find-file-hook) t)
     (remove-hook 'eldoc-documentation-functions 'flymake-eldoc-function t)
 
@@ -1331,20 +1336,26 @@ special *Flymake log* buffer."  :group 'flymake :lighter
    ;; turning Flymake on or off has consequences for listings
    (flymake--update-diagnostics-listings (current-buffer)))
 
+(defun flymake--await-change ()
+  "Have this buffer's next change ask for a check."
+  (add-hook 'after-change-functions 'flymake-after-change-function nil t))
+
 (defun flymake--check-idle (buffer)
   "Check BUFFER, whose editing paused, and wait for its next change."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq flymake-timer nil)
       (when flymake-mode
-        (add-hook 'after-change-functions 'flymake-after-change-function nil t)
+        (flymake--await-change)
         (when flymake-no-changes-timeout
           (flymake-log :debug "starting syntax check after idle for %s seconds" flymake-no-changes-timeout)
           (flymake-start t))))))
 
 (defun flymake--check-clone ()
-  "Check this buffer, an indirect clone, apart from its base."
-  (flymake-mode 1))
+  "Have this buffer, a clone, ask for checks apart from the one it is of.
+The timer it has is that one's.  What was marked stays until a check."
+  (setq flymake-timer nil)
+  (flymake--await-change))
 
 ;;;###autoload
 (defun flymake-mode-on ()
@@ -1365,7 +1376,8 @@ The first change asks for the check, which covers all that follow until
 it starts: the later ones call nothing."
   (when flymake-no-changes-timeout
     (remove-hook 'after-change-functions 'flymake-after-change-function t)
-    (unless flymake-timer
+    ;; Another may have cancelled the one it had.
+    (unless (memq flymake-timer timer-idle-list)
       (setq flymake-timer (run-with-idle-timer flymake-no-changes-timeout nil
                                                #'flymake--check-idle (current-buffer))))))
 
