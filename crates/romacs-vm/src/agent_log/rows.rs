@@ -189,8 +189,10 @@ impl SessionRow {
 
     /// Whether nothing is left to see to, under a parent where nothing is
     /// when SETTLED: what ended well is settled with it, its end once given.
+    /// One settled through its last turn alone may have more to say since.
     pub(crate) fn done(&self, settled: bool) -> bool {
-        self.settled() || (settled && !self.failed && !self.active() && !self.owed)
+        let ended = settled && !self.owed && matches!(self.state.as_str(), "idle" | "ended");
+        self.settled_seq == Some(-1) || (!self.failed && !self.active() && (self.settled() || ended))
     }
 }
 

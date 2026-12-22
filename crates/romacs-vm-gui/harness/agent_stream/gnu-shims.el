@@ -49,7 +49,7 @@
   (defun romacs--keymap-generation () agent-stream--keymap-generation))
 
 (unless (fboundp 'romacs--agent-rows-all)
-  (defun romacs--agent-rows-all (root _parent loaded &optional _limit)
+  (defun romacs--agent-rows-all (root _parent loaded &optional _limit _now)
     "Check that ROOT has no disk sessions besides those in the table LOADED."
     (when (file-directory-p root)
       (dolist (id (directory-files root nil directory-files-no-dot-files-regexp))

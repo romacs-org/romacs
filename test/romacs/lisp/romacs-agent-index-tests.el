@@ -650,9 +650,9 @@ as a board of every session recorded would."
         (let* ((parent (and (/= 0 (mod i 4)) (romacs-agent-index-tests--id (if (= 3 (mod i 4)) (1- i) (* 4 (/ i 4))))))
                (session (romacs-agent-index-tests--seed
                          root i (nth (mod i 3) '(claude codex agy)) 'idle :parent parent
-                         :status (pcase (mod i 7) (0 "ask") (1 "running") (_ "idle"))
+                         :status (pcase (mod i 7) (0 "ask") (1 "running") (2 nil) (_ "idle"))
                          :at (+ 1700000000 (* 7 (mod (* i 11) 60)))
-                         :seen 5 :failed (and (= 3 (mod i 9)) "boom") :settled (and (< (mod i 8) 5) (/= 0 (mod i 5)) (= 0 (mod i 4)) -1))))
+                         :seen (and (/= 2 (mod i 7)) 5) :failed (and (= 3 (mod i 9)) "boom") :settled (and (< (mod i 8) 5) (/= 0 (mod i 5)) (= 0 (mod i 4)) -1))))
           (when (= 2 (mod i 9))
             (write-region "" nil (expand-file-name (format "marks/%s.owed" (romacs-agent-id session)) root) nil 'silent))
           (when (= 0 (mod i 13)) (puthash (romacs-agent-id session) session romacs-agent--sessions))))
@@ -672,7 +672,7 @@ as a board of every session recorded would."
                 (setq marks (append (mapcan (lambda (row) (copy-sequence (nth 2 row))) rows) marks))
                 (should (equal rows (shown (romacs-agent-board-rows every nil (romacs-agent-board--view)))))))))
         ;; The store has each case the views tell apart.
-        (should (cl-subsetp '("completed" "failed") marks :test #'equal))))))
+        (should (cl-subsetp '("completed" "failed" "unstarted") marks :test #'equal))))))
 
 (ert-deftest romacs-agent-index-unread-store-is-said-never-none ()
   "Where the store is not read and the turn cannot wait, nothing is none."

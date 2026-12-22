@@ -180,9 +180,9 @@ impl Leaf<'_> {
             Query::Window(group, limit) => {
                 let window = index.window(*group, *limit, &self.agent_rows_exclude(skip)?);
                 let rows = self.agent_rows_list(&window.rows)?;
-                let stale = Value::from_bool(state == State::Reading);
+                let behind = Value::from_bool(state == State::Reading);
                 Ok(self.plist(&[(":rows", rows), (":more", Value::from_bool(window.more)),
-                                (":total", number(window.total as u64)?), (":stale", stale)]))
+                                (":total", number(window.total as u64)?), (":stale", behind)]))
             }
             Query::Rows(parent, limit) => {
                 let rows = index.rows(parent.as_deref(), *limit, self.agent_rows_skips(skip)?);

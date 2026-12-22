@@ -36,11 +36,16 @@
 GROUP (`romacs-agent-summary-window') and the children of PARENTS, as
 \(:summaries LIST :more MORE :unread UNREAD)."
   (let* ((window (romacs-agent-summary-window limit group))
-         (summaries (plist-get window :summaries)))
+         (summaries (plist-get window :summaries)) (seen (make-hash-table :test #'equal)))
     (ignore-error romacs-agent-store-unread
       (dolist (parent parents)
         (setq summaries (append (romacs-agent-summaries-under parent) summaries))))
-    (list :summaries (if parents (delete-dups summaries) summaries)
+    ;; One the window has too is its parent's, read after it.
+    (list :summaries (if (null parents) summaries
+                       (seq-remove (lambda (summary)
+                                     (let ((id (romacs-agent-summary-id summary)))
+                                       (prog1 (gethash id seen) (puthash id t seen))))
+                                   summaries))
           :more (plist-get window :more) :unread (plist-get window :unread))))
 
 (defun romacs-agent-board--know-soon (redraw)

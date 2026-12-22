@@ -314,11 +314,12 @@ fn every_root_comes_with_what_is_open_under_it() {
         status(root, id, "codex", state, 1.0, &json!({}));
     }
     fs::write(root.join("marks/over-owes.owed"), "").unwrap();
+    publish(root, "over-unstarted/manifest.json", r#"{"id": "over-unstarted", "options": {"parent": "over"}}"#);
     let mut store = opened(root);
     assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
     let index = store.index().unwrap();
     let ids = |group, limit| { let mut ids = listed(index.window(group, limit, &none()).rows); ids.sort(); ids };
-    assert_eq!(ids(Group::Roots, usize::MAX), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes"]);
+    assert_eq!(ids(Group::Roots, usize::MAX), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
     assert_eq!(ids(Group::Active, usize::MAX), ["over-asks", "over-runs"], "settled or not");
 }
 

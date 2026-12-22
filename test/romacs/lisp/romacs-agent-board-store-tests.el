@@ -170,6 +170,16 @@ for, `known' the looks for new sessions, `drawn' row draws."
     (romacs-agent-board-toggle-settled)
     (should (equal (romacs-agent-board-store-tests--ids) '("done")))))
 
+(ert-deftest romacs-agent-board-store-lists-a-child-changed-between-questions-once ()
+  (romacs-agent-board-store-tests--with
+    (cl-flet ((summary (title)
+                (romacs-agent-summary--make :id "task" :title title :parent "kept" :state-key 'idle :cwd "/p/")))
+      (cl-letf (((symbol-function 'romacs-agent-summary-window) (lambda (&rest _) (list :summaries (list (summary "old")))))
+                ((symbol-function 'romacs-agent-summaries-under) (lambda (_) (list (summary "new")))))
+        (should (equal (mapcar #'romacs-agent-summary-title
+                               (plist-get (romacs-agent-board--sessions nil 'roots '("kept")) :summaries))
+                       '("new")))))))
+
 (ert-deftest romacs-agent-board-store-window-grows-and-refills ()
   (romacs-agent-board-store-tests--with
     (setq stored (cl-loop for i below 6 collect (romacs-agent-board-store-tests--row (format "u%d" i) (- 1e9 i))))
