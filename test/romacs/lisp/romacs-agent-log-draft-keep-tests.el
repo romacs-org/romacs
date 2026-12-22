@@ -372,6 +372,31 @@ timers left, those they leave too; `floating' says which."
       (later)
       (should (equal (kept) "")))))
 
+(ert-deftest romacs-agent-draft-of-another-secret-is-not-the-one-sent ()
+  ;; The stars of two secrets of one length are the same: a late answer
+  ;; for one gives up no draft with the other, in a chat or closed again.
+  (dolist (closed '(nil t))
+    (romacs-agent-draft-tests--with
+      (let ((chat (open)) (answer nil))
+        (type chat (concat "draft " (propertize "first" 'romacs-secret t)))
+        (later)
+        (cl-letf (((symbol-function 'romacs-agent-log--act)
+                   (lambda (act &optional intent then)
+                     (when (eq act #'romacs-agent-log-source-submit)
+                       (setq answer (lambda () (funcall then (list :status 'accepted :draft-id (plist-get intent :draft-id)))))))))
+          (with-current-buffer chat (romacs-agent-log--submit 'send)))
+        (kill-buffer chat)
+        (later)
+        (setq chat (open))
+        (with-current-buffer chat
+          (romacs-agent-log--edit-draft (lambda () (delete-region (- (point-max) 5) (point-max)))))
+        (type chat (propertize "other" 'romacs-secret t))
+        (if closed (kill-buffer chat) (later))
+        (funcall answer)
+        (later)
+        (should (equal (kept) "draft *****"))
+        (unless closed (should (equal (draft chat) "draft other")))))))
+
 (ert-deftest romacs-agent-draft-of-a-deleted-session-is-dropped-quietly ()
   (romacs-agent-draft-tests--with
     (let ((chat (open)) (said nil))

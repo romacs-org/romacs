@@ -211,9 +211,10 @@ An agent or a timer that kills one is not held up: the draft stays."
             romacs-agent-log--drafts-sending))))
 
 (defun romacs-agent-log--draft-same-p (sent kept)
-  "Whether KEPT, a draft that may come from its file, is the text SENT:
-there a secret is stars (`warm-restart-redacted')."
-  (and kept (equal (warm-restart-redacted sent) (warm-restart-redacted kept))))
+  "Whether KEPT, a draft that may come from its file, is the text SENT, or
+the stars its file has for that.  KEPT is taken as it is: the stars of
+another secret as long are the same."
+  (and kept (or (equal sent kept) (equal (warm-restart-redacted sent) kept))))
 
 (defun romacs-agent-log--draft-answered-closed (answer)
   "Give up the draft ANSWER accepted after its chat closed: the one kept,
