@@ -104,6 +104,10 @@ mod linear_tests;
 mod required_literals_tests;
 
 #[cfg(test)]
+#[path = "tests/bound_test.rs"]
+mod bound_tests;
+
+#[cfg(test)]
 #[path = "tests/horizon_test.rs"]
 mod horizon_tests;
 

@@ -79,6 +79,7 @@ pub use engine::matcher::{HorizonMatch, re_match, re_match_horizon};
 pub use engine::optimize::pattern_max_match_chars;
 pub use engine::line_local::pattern_is_line_local;
 pub use engine::search::{HorizonSearch, re_search, re_search_bounded, re_search_horizon};
+pub use engine::bounded::run::matcher_work;
 // Host boundary: syntax and case.
 pub use engine::class::{char_class_bit, char_in_classes};
 pub use engine::syntax::{

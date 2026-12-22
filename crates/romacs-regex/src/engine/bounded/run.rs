@@ -18,6 +18,7 @@ use super::class::{Reader, char_equal};
 use super::memo::Memo;
 use super::program::{First, Inst, Mode, NO_NODE, Node, Program};
 use crate::emacs_char;
+use std::cell::Cell;
 use crate::engine::class::{regex_unibyte_to_char};
 use crate::engine::matcher::step::{Subject, re_text_char};
 use crate::engine::pattern::{MatchRegisters, register_position};
@@ -77,6 +78,17 @@ pub(crate) enum Stop {
     Horizon,
 }
 
+thread_local! {
+    static SPENT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Work this thread's searches have done so far: candidates and choices
+/// tried, and characters scanned. It counts across calls, so that a host
+/// search made of several can be held to a bound as a whole.
+pub fn matcher_work() -> u64 {
+    SPENT.get()
+}
+
 enum End {
     Found(usize),
     Failed,
@@ -94,6 +106,8 @@ pub(crate) struct Search {
     best: Option<(usize, Vec<usize>)>,
     memo: Option<Memo>,
     fuel: i64,
+    /// What `fuel` was last filled to.
+    filled: i64,
     work: u64,
     budget: u64,
     span: usize,
@@ -120,6 +134,7 @@ impl Search {
         self.recording = Some(recording);
         self.work = 0;
         self.fuel = 0;
+        self.filled = 0;
         self.origin = None;
         self.skip = (0, 0);
         self.budget = match recording {
@@ -131,7 +146,17 @@ impl Search {
         };
     }
 
+    /// Move the fuel burnt into `work`, and refill.
+    fn settle(&mut self, fuel: i64) {
+        let burnt = (self.filled - self.fuel).cast_unsigned();
+        self.work = self.work.saturating_add(burnt);
+        SPENT.set(SPENT.get().wrapping_add(burnt));
+        self.fuel = fuel;
+        self.filled = fuel;
+    }
+
     pub(crate) fn finish(&mut self) {
+        self.settle(0);
         self.memo = None;
         self.frames.clear();
         self.undo.clear();
@@ -140,10 +165,6 @@ impl Search {
     }
 
     #[cfg(test)]
-    pub(crate) fn work(&self) -> u64 {
-        self.work
-    }
-
     pub(crate) fn storage(&self) -> usize {
         self.frames.capacity() * size_of::<Frame>()
             + self.undo.capacity() * size_of::<(u32, usize)>()
@@ -156,6 +177,7 @@ impl Search {
         let subject = &Subject { stop: subject.stop.min(subject.text.len()), ..*subject };
         if self.stopped.is_some() || (pos > self.skip.0 && pos <= self.skip.1) { return None; }
         if pos < subject.stop && !program.first[0].has(subject.text[pos]) { return None; }
+        self.fuel -= 1;
         self.origin.get_or_insert(pos);
         self.at = pos;
         self.skip = (0, 0);
@@ -238,11 +260,7 @@ impl Machine<'_> {
         self.search.memo = Some(Memo::new(states, self.subject.text.len(), limit));
         self.search.work = 0;
         let size = (states + self.program.size) as u64;
-        self.search.budget = if self.search.recording == Some(Recording::WhenBusy) {
-            RECORD_WORK_PER_STATE.saturating_mul(size).saturating_mul(self.search.span as u64 + 1024)
-        } else {
-            u64::MAX
-        };
+        self.search.budget = RECORD_WORK_PER_STATE.saturating_mul(size).saturating_mul(self.search.span as u64 + 1024);
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per instruction, each a line or two or a call")]
@@ -358,8 +376,7 @@ impl Machine<'_> {
     #[inline(never)]
     fn refuel<const RECORD: bool>(&mut self, pc: usize, d: usize) -> Flow<()> {
         let search = &mut *self.search;
-        search.work = search.work.saturating_add((QUANTUM - search.fuel).cast_unsigned());
-        search.fuel = QUANTUM;
+        search.settle(QUANTUM);
         if crate::host::quit_pending() { return Err(End::Stopped(Stop::Quit)); }
         let covered = if RECORD { 0 } else { search.at.abs_diff(search.origin.unwrap_or(d)) + d.abs_diff(search.at) };
         let earned = PLAIN_WORK_PER_BYTE * covered as u64;

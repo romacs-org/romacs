@@ -27,6 +27,7 @@ impl Memo {
         Self { words: vec![0; blocks * width], width, mask: blocks - 1 }
     }
 
+    #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.words.len() * size_of::<u64>()
     }

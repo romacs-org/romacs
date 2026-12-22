@@ -547,7 +547,8 @@ enum Filter<'p> {
 impl<'p> Filter<'p> {
     fn new(subject: Subject<'p>, horizon: bool) -> Self {
         let pattern = subject.pattern;
-        if filter::dfa_mode() == DfaMode::Off || fastmap_force_disabled() || pattern.reads_lookup()
+        // The filter reads ahead at every candidate, which has no bound.
+        if pattern.bounded.is_some() || filter::dfa_mode() == DfaMode::Off || fastmap_force_disabled() || pattern.reads_lookup()
         {
             Self::Off
         } else if filter::cold_path_enabled() && !pattern.dfa.initialized() {

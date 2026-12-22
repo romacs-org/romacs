@@ -1,0 +1,150 @@
+//! A search's work is bounded by its pattern times its text, counted (not
+//! timed) through the entries the host calls, in both directions.
+use crate::engine::bounded::MODE;
+use crate::engine::bounded::run::Recording;
+use crate::engine::compile::regex_compile;
+use crate::engine::search::{HorizonSearch, re_search, re_search_horizon};
+use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::{matcher_work, take_matcher_overflow};
+
+/// Five doublings from FIRST.
+fn sizes(first: usize) -> [usize; 6] {
+    std::array::from_fn(|k| first << k)
+}
+
+/// Failing or late-matching searches over long runs.
+const FAMILIES: &[&str] = &[
+    // Adjacent stars, plain, over classes, `.` and syntax.
+    r"a*a*a*b", r"a+a+a+b", r"[a-z]*[a-y]*[a-x]*[0-9]", r".*.*.*;", r"\w*\w*\w*;", r"\w+\s-*\w+\s-*(",
+    r"[^;]*[^:]*[^,]*;", r"x?a*y?a*z?a*;", r"\(a*\)\(a*\)\(a*\);",
+    // Lazy stars.
+    r"a*?a*?a*?;", r".*?.*?.*?;", r"\(?:a*?\)*?;", r"[a-z]*?[a-z]*;", r"a+?a+?;",
+    // Nested and nullable loops.
+    r"\(a*\)*;", r"\(a+\)+;", r"\(\(a*\)*\|b\)*c", r"\(?:\(?:a?\)*\(?:a?\)*\(?:a?\)*\(?:a?\)*\)*;",
+    r"\(\(a*\)+\(b*\)+\)+;", r"\(?:a*b*\)*\(?:b*a*\)*;",
+    // Alternations in a loop.
+    r"\(?:a\|a\)*;", r"\(?:a\|aa\|aaa\)*;", r"\(?:.\|\n\)*;", r"\(?:[^;]\|a\)*;", r"\(a\|\(a\)\|[a-z]\)*;",
+    r#"\([^\n=;{}/'"]\|'\([^\n']\|\\.\)*'\|"\([^\n"]\|\\.\)*"\)*;"#,
+    // Counted loops.
+    r"a\{2,50\}a\{2,50\};", r"\(?:a\{1,3\}\)*;", r"\(?:a*b?\)\{3,9\};", r"\(?:a\|aa\)\{2,40\};",
+    r"\(?:\(?:a?\)\{0,4\}\)\{2,6\};", r"a*a\{20\};",
+    // Assertions between loops.
+    r"\_<a*\_>a*;", r"\ba*\Ba*;", r"^a*a*$;", r"\(?:^\|a\)*;",
+];
+
+/// Runs, mixtures and short lines, none with a `;` but for the last byte.
+fn texts(size: usize) -> [String; 4] {
+    let of = |unit: &str| format!("{}!;", unit.repeat(size / unit.len()));
+    [of("a"), of("ab"), of("aab a\n"), of("aaaa'aé\"b")]
+}
+
+fn work(pattern: &str, text: &str, forward: bool, mode: Recording) -> (u64, bool) {
+    MODE.set(Some(mode));
+    let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+    let size = text.len().cast_signed();
+    let (start, range) = if forward { (0, size) } else { (text.len(), -size) };
+    let before = matcher_work();
+    let _ = re_search(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0);
+    MODE.set(None);
+    (matcher_work() - before, take_matcher_overflow())
+}
+
+/// Report each doubling that costs more than 2.5 times as much. Under 32
+/// units a byte a search has not left its ordinary phase, or just has.
+fn superlinear(pattern: &str, first: usize) -> Vec<String> {
+    let sizes = sizes(first);
+    let mut found = Vec::new();
+    for shape in 0..4 {
+        for forward in [true, false] {
+            let costs: Vec<_> = sizes.iter().map(|&n| work(pattern, &texts(n)[shape], forward, Recording::WhenBusy)).collect();
+            let grows = costs.windows(2).zip(&sizes[1..]).any(|(pair, &n)| {
+                pair[1].0 > 32 * n as u64 && pair[1].0 * 2 > pair[0].0 * 5
+            });
+            // A sum over all doublings catches slow growth in each.
+            let overall = costs[5].0 > 32 * sizes[5] as u64 && costs[5].0 > 40 * costs[1].0.max(32 * sizes[1] as u64);
+            if grows || overall { found.push(format!("{pattern} text {shape} forward {forward}: {costs:?}")); }
+        }
+    }
+    found
+}
+
+#[test]
+fn work_is_linear_in_the_text() {
+    let found: Vec<_> = FAMILIES.iter().flat_map(|pattern| superlinear(pattern, 4096)).collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// A generator of nested loops, alternations and counts over a few atoms.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).expect("31 bits") % n
+    }
+
+    fn pick(&mut self, of: &[&'static str]) -> &'static str {
+        of[self.below(of.len())]
+    }
+
+    fn pattern(&mut self, depth: usize) -> String {
+        let mut out = String::new();
+        for _ in 0..=self.below(3) {
+            if depth > 0 && self.below(5) < 2 {
+                let open = self.pick(&[r"\(", r"\(?:"]);
+                let arms: Vec<_> = (0..=self.below(3)).map(|_| self.pattern(depth - 1)).collect();
+                out += &format!("{open}{}\\)", arms.join(r"\|"));
+            } else {
+                out += self.pick(&["a", "b", "ab", ".", "[ab]", "[^b;]", r"\w", r"\s-", r"\(?:\)", "é", r"\Sw"]);
+            }
+            out += self.pick(&["", "", "*", "*", "+", "?", "*?", "+?", "??", r"\{0,3\}", r"\{2,5\}", r"\{2,\}"]);
+        }
+        out
+    }
+}
+
+#[test]
+fn work_of_random_patterns_is_linear_in_the_text() {
+    let mut random = Random(20_261_222);
+    let found: Vec<_> = (0..100).flat_map(|_| superlinear(&(random.pattern(3) + ";;"), 1024)).collect();
+    assert!(found.is_empty(), "{} of them\n{}", found.len(), found.join("\n"));
+}
+
+/// With one block of record the work is quadratic again: the ceiling ends it.
+#[test]
+fn the_ceiling_stops_a_search_whose_record_is_too_small() {
+    for forward in [true, false] {
+        let costs: Vec<_> = [32_768, 65_536].iter()
+            .map(|&n| work(r"\(?:a\|a\)*\(?:a\|a\)*;", &"a".repeat(n), forward, Recording::Always { limit: 1 }))
+            .collect();
+        assert!(costs.iter().all(|cost| cost.1), "no error: {costs:?}");
+        assert!(costs[1].0 < costs[0].0 * 5 / 2, "{costs:?}");
+    }
+}
+
+/// A search over a tentative end does no more than one over the whole text.
+#[test]
+fn a_tentative_end_stops_at_the_first_candidate_that_reaches_it() {
+    MODE.set(Some(Recording::WhenBusy));
+    let compiled = regex_compile("a*a*a*;", false, false).expect("pattern compiles");
+    let text = "a".repeat(131_072);
+    let before = matcher_work();
+    let found = re_search_horizon(&compiled, text.as_bytes(), 0, 131_072, &DefaultSyntaxLookup, 0, true);
+    MODE.set(None);
+    assert_eq!(found, HorizonSearch::HitHorizon(0));
+    assert!(matcher_work() - before < 4 * 131_072);
+}
+
+/// More of the above: `SEED=N cargo test ... -- --ignored many_random`.
+#[test]
+#[ignore = "a survey, minutes long"]
+fn many_random_patterns() {
+    let seed = std::env::var("SEED").ok().and_then(|seed| seed.parse().ok()).unwrap_or(1);
+    let mut random = Random(seed);
+    for _ in 0..150 {
+        let pattern = random.pattern(3) + ";;";
+        for line in superlinear(&pattern, 512) { println!("BAD {line}"); }
+        let most = (0..4).flat_map(|shape| [true, false].map(|forward| work(&pattern, &texts(16_384)[shape], forward, Recording::WhenBusy))).max();
+        println!("COST {} {pattern} {}", most.map_or(0, |(work, _)| work / 16_384), most.is_some_and(|(_, error)| error));
+    }
+}
