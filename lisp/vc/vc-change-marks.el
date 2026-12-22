@@ -105,9 +105,10 @@ read here; empty marks when it is missing or unreadable."
             (cached (gethash file vc-change-marks--cache)))
         (if (and cached (equal (car cached) time))
             (cdr cached)
+          ;; Read whatever TIME says: another turn may have made FILE since.
           (let ((marks (vc-change-marks--share
-                        file (if time (vc-change-marks-parse (vc-change-marks--text file))
-                               (vc-change-marks-empty)))))
+                        file (condition-case nil (vc-change-marks-parse (vc-change-marks--text file))
+                               (file-missing (vc-change-marks-empty))))))
             (puthash file (cons time marks) vc-change-marks--cache)
             marks)))
     (file-error (vc-change-marks-empty))))

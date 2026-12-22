@@ -111,6 +111,22 @@
         (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks '("new" . "2") nil)))
         (should-not (gethash '("new" . "2") table))))))
 
+;; The file was missing when its time was asked, and there when it was read.
+(ert-deftest romacs-marks-read-while-the-file-is-made-keeps-its-marks ()
+  (romacs-marks-read-tests--with-file
+    (let* ((table (plist-get (vc-change-marks-read file) :reviewed))
+           (time (symbol-function 'vc-change-marks--time)) (nested nil))
+      (cl-letf (((symbol-function 'vc-change-marks--time)
+                 (lambda (path)
+                   (prog1 (funcall time path)
+                     (unless nested
+                       (setq nested t)
+                       (vc-change-marks-update file #'romacs-marks-read-tests--mark))))))
+        (setcar (gethash file vc-change-marks--cache) 'stale)
+        (should (eq (plist-get (vc-change-marks-read file) :reviewed) table)))
+      (should nested)
+      (should (gethash '("new" . "2") table)))))
+
 (ert-deftest romacs-marks-read-create-and-merge-despite-stale-cache ()
   (romacs-marks-read-tests--with-file
     (vc-change-marks-update file #'romacs-marks-read-tests--mark)
