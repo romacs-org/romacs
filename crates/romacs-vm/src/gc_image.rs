@@ -400,8 +400,9 @@ mod tests {
     }
 
     /// A region the image brought, old or attached since the session's last
-    /// collection, is named by permanent entries, which no mark reads: it
-    /// stays, its uninterned symbol and that symbol's value with it. One
+    /// collection, is named by a permanent cons, which no mark reads (a
+    /// variable's own value is always a root): it stays, its uninterned
+    /// symbol and that symbol's value with it. One
     /// attached since the restore, in an id the session had freed, stays
     /// and goes as ever.
     #[test]
@@ -409,10 +410,10 @@ mod tests {
         let frozen = "(let ((s (make-symbol \"kept\"))) (freeze (list s (propertize \"text\" 'face '(bold live)) s)))";
         let mut vm = Vm::new();
         vm.set_gc_verify(true);
-        eval(&mut vm, &format!("(progn (setq gi-dropped (list (freeze (list 1)) (freeze (list 2))) gi-old {frozen}) (set (car gi-old) (list 'old)))"));
+        eval(&mut vm, &format!("(progn (setq gi-dropped (list (freeze (list 1)) (freeze (list 2))) gi-old (list {frozen})) (set (car (car gi-old)) (list 'old)))"));
         eval(&mut vm, "(setq gi-dropped nil)");
         dense(&mut vm, &mut []);
-        eval(&mut vm, &format!("(progn (setq gi-young {frozen}) (set (car gi-young) (list 'young)))"));
+        eval(&mut vm, &format!("(progn (setq gi-young (list {frozen})) (set (car (car gi-young)) (list 'young)))"));
         vm.make_image_permanent();
         let kept = vm.regions.iter().flatten().count();
         assert!((kept, vm.regions.len()) == (2, 4), "the session freed an id, below the image's last");
@@ -424,8 +425,8 @@ mod tests {
             vm.collect(&mut []);
             assert_eq!(vm.regions.iter().flatten().count(), kept, "only the image's regions stay");
         }
-        assert!(is_true(&mut vm, "(and (eq (car gi-old) (nth 2 gi-old)) (equal (get-text-property 0 'face (nth 1 gi-old)) '(bold live)) (equal (symbol-value (car gi-old)) '(old))
-                                       (equal (symbol-name (car gi-young)) \"kept\") (equal (symbol-value (car gi-young)) '(young)))"));
+        assert!(is_true(&mut vm, "(and (eq (car (car gi-old)) (nth 2 (car gi-old))) (equal (get-text-property 0 'face (nth 1 (car gi-old))) '(bold live)) (equal (symbol-value (car (car gi-old))) '(old))
+                                       (equal (symbol-name (car (car gi-young))) \"kept\") (equal (symbol-value (car (car gi-young))) '(young)))"));
     }
 
     /// A put into a permanent hash table remembers it whatever is put: a

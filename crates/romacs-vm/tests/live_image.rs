@@ -78,24 +78,25 @@ fn session(marks: &Path) -> Vm {
                    (setq live-str-key (make-symbol \"live-str-k\")
                          live-str (propertize \"prop-str\" 'face (cons 'str 'live) live-str-key '(7 8))) t)");
     let frozen = "(let ((s (make-symbol \"live-frozen-s\"))) (freeze (list (propertize \"frozen\" 'face '(bold live)) s s [1 2.5] #s(hash-table data (k v)) (make-string 5000 ?z))))";
-    eval(&mut vm, &format!("(progn (setq live-frozen {frozen} live-frozen-keys (make-hash-table :test 'eq))
-                                   (puthash (nth 3 live-frozen) 'found live-frozen-keys) (set (nth 1 live-frozen) 'valued) t)"));
+    eval(&mut vm, &format!("(progn (setq live-frozen (list {frozen}) live-frozen-keys (make-hash-table :test 'eq))
+                                   (puthash (nth 3 (car live-frozen)) 'found live-frozen-keys) (set (nth 1 (car live-frozen)) 'valued) t)"));
     vm.collect_garbage_until_key();
     eval(&mut vm, "(dotimes (i 500) (setq live-garbage (list i)))");
     // A reply taken since the last collection, as most a session holds are.
-    eval(&mut vm, &format!("(progn (setq live-frozen-young {frozen}) (set (nth 1 live-frozen-young) 'valued) nil)"));
+    eval(&mut vm, &format!("(progn (setq live-frozen-young (list {frozen})) (set (nth 1 (car live-frozen-young)) 'valued) nil)"));
     vm
 }
 
 /// The frozen values `session` keeps for good, one its last collection saw
 /// and one attached since, are the worker's too: the same values, as frozen
-/// and as shared, whatever it collects.
+/// and as shared, whatever it collects. Each is named by a cons of the image
+/// alone, which no collection there reads.
 fn frozen_values_last(vm: &mut Vm) {
     const READ: &str = "(mapcar (lambda (f) (list (frozen-p f) (car f) (get-text-property 0 'face (car f)) (eq (nth 1 f) (nth 2 f))
                                                   (symbol-value (nth 1 f)) (intern-soft (symbol-name (nth 1 f))) (nth 3 f)
                                                   (gethash 'k (nth 4 f)) (length (nth 5 f)) (gethash (nth 3 f) live-frozen-keys)
                                                   (condition-case e (setcar f 1) (error (car (cdr e)))) (length (thaw f))))
-                                (list live-frozen live-frozen-young))";
+                                (list (car live-frozen) (car live-frozen-young)))";
     let whole = |found: &str| format!("(t \"frozen\" (bold live) t valued nil [1 2.5] v 5000 {found} \"Attempt to modify read-only object\" 6)");
     let whole = format!("({} {})", whole("found"), whole("nil"));
     assert_eq!(eval(vm, READ), whole, "as adopted");
