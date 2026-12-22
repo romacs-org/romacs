@@ -406,6 +406,15 @@ fn a_live_image_is_published_in_a_fresh_memory_file_of_its_length() {
     assert_eq!(super::restore::image_key(&file), Some([5; 32]));
     // No name anywhere: a memfd has no directory entry.
     assert!(stat.st_nlink <= 1);
+    // A file the caller opened takes a memory file's image, never a private arena's.
+    // HOST(rustix::file, pure): inspect what the caller's file was given
+    let named_len = rustix::fs::fstat(&named).unwrap().st_size;
+    if cfg!(target_os = "macos") {
+        assert!(saved.is_err() && named_len == 0, "{saved:?}, {named_len} bytes");
+    } else {
+        assert_eq!((saved.unwrap(), named_len), (len, stat.st_size));
+        assert_eq!(super::restore::image_key(&named), Some([5; 32]));
+    }
     #[cfg(target_os = "linux")]
     {
         assert_eq!(stat.st_mode & 0o777, 0o400, "opened again (/proc), it is read only, and its user's");
