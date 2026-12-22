@@ -236,7 +236,7 @@ fn separate(tx: &Connection, row: &Row, threads: &mut Vec<i64>) -> Result<(), Ma
             tx.execute("DELETE FROM tags WHERE message_id = ?1", [row.id])?;
             add_tags(tx, row.id, &tags_for(name, &tags, &flags, left))?;
         }
-        Some(name) => join(tx, row, name, &by_user(&tags))?,
+        Some(name) => threads.extend(join(tx, row, name, &by_user(&tags))?),
         None => forget_message(tx, row.id)?,
     }
     let mut made: FxHashSet<String> = own.into_iter().collect();
@@ -258,14 +258,15 @@ fn separate(tx: &Connection, row: &Row, threads: &mut Vec<i64>) -> Result<(), Ma
 }
 
 /// Give what `row` has to the mail `name`, which has a row and is the same.
-fn join(tx: &Connection, row: &Row, name: &str, tags: &[String]) -> Result<(), MailError> {
-    if let Some((id, thread)) = mail_named(tx, name)? {
-        tx.execute("UPDATE files SET message_id = ?1 WHERE message_id = ?2", [id, row.id])?;
-        add_tags(tx, id, tags)?;
-        forget_message(tx, row.id)?;
-        refresh_one_thread(tx, thread)?;
-    }
-    Ok(())
+/// Returns that one's thread.
+fn join(tx: &Connection, row: &Row, name: &str, tags: &[String]) -> Result<Option<i64>, MailError> {
+    let Some((id, thread)) = mail_named(tx, name)? else {
+        return Ok(None);
+    };
+    tx.execute("UPDATE files SET message_id = ?1 WHERE message_id = ?2", [id, row.id])?;
+    add_tags(tx, id, tags)?;
+    forget_message(tx, row.id)?;
+    Ok(Some(thread))
 }
 
 /// Whose each file of a row is, by its mail's name, and the tags its Maildir
@@ -284,18 +285,24 @@ fn flags_of(row: &Row, items: &[Option<ParsedFile>], own: Option<&str>) -> FileF
 
 /// The tags of the mail `name`, which was in a row tagged `tags` with `files`.
 /// It has what it was `left` with, when a build from before dropped its row,
-/// and else what the row had.  What flags say is as its own file has it, but
-/// where all files of the row agree the row is right: the user changed it in
-/// the index alone, as in one that is read-only.
+/// and else what the row had.  What flags say is as its own files have it, if
+/// they agree on it, but where all files of the row do the row is right: the
+/// user changed it in the index alone, as in one that is read-only.
 fn tags_for(name: &str, tags: &[String], files: &FileFlags, left: Option<Vec<String>>) -> Vec<String> {
-    let its = files.iter().find(|(whose, _)| whose == name).map(|(_, flags)| flags);
-    let agree = |flag: &str| files.iter().all(|(_, flags)| flags.contains(&flag) == files[0].1.contains(&flag));
+    let its: Vec<_> = files.iter().filter(|(whose, _)| whose == name).collect();
+    let all: Vec<_> = files.iter().collect();
     let shared = left.is_none();
     let had = left.unwrap_or_else(|| tags.to_vec());
-    let by_file = |flag: &str| its.filter(|_| !(shared && agree(flag))).map(|its| its.contains(&flag));
+    let by_file = |flag: &str| agreed(&its, flag).filter(|_| !shared || agreed(&all, flag).is_none());
     let mut out: Vec<String> = had.iter().filter(|tag| !FLAGS.contains(&tag.as_str())).cloned().collect();
     out.extend(FLAGS.iter().filter(|flag| by_file(flag).unwrap_or_else(|| had.iter().any(|tag| tag == *flag))).map(|flag| (*flag).to_owned()));
     out
+}
+
+/// Whether `files` have `flag`, if they agree on it.
+fn agreed(files: &[&(String, Vec<&'static str>)], flag: &str) -> Option<bool> {
+    let has = files.first()?.1.contains(&flag);
+    files.iter().all(|(_, flags)| flags.contains(&flag) == has).then_some(has)
 }
 
 /// The tags for `item`, a mail without a row, when the index had its file

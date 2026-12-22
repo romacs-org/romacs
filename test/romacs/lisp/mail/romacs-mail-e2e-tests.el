@@ -551,12 +551,14 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
       (delete-directory other t))))
 
 (defun romacs-mail-e2e--message (root file id subject &rest headers)
-  "Write FILE in ROOT's inbox: message ID with SUBJECT and HEADERS."
+  "Write FILE in ROOT's inbox: message ID with SUBJECT and HEADERS.
+FILE starts with a number, the minute it is from: later ones come later."
   (romacs-mail-e2e--write-msg
    root "Work/Inbox/cur" (concat file ":2,S")
    (concat "Message-ID: <" id "@example.org>\r\nFrom: Ann <ann@example.org>\r\nTo: Me <me@example.org>\r\n"
            (mapconcat (lambda (h) (concat h "\r\n")) headers)
-           "Subject: " subject "\r\nDate: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\nText.\r\n")))
+           "Subject: " subject
+           (format "\r\nDate: Fri, 04 Dec 2026 12:%02d:00 +0000\r\n\r\nText.\r\n" (mod (truncate (string-to-number file)) 60)))))
 
 (defun romacs-mail-e2e--opened-reply ()
   "The reply's own buffer, opened from its thread's tree, with its message."

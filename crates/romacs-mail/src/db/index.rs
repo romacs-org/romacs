@@ -509,6 +509,8 @@ fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Res
         .collect::<Result<Vec<(String, String, bool)>, _>>()?;
     if left.is_empty() {
         forget_message(tx, msg_id)?;
+        // Kept for what a build from before drops: see `split`.
+        tx.execute("DELETE FROM left_tags", [])?;
         regroup.push(thread_id);
     } else if made_row && !left.iter().any(|(_, _, renamed)| *renamed) {
         regroup.push(thread_id);

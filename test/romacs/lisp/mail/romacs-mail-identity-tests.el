@@ -270,6 +270,8 @@ a daemon with an empty index that the editor finds by itself."
     (should (equal (romacs-mail-term 'thread name) (format "thread:\"a\\\\@x~%s\"" (make-string 32 ?0))))
     (should (equal (romacs-mail-term 'thread (format "<%s>" name)) (format "thread:\"<a\\\\@x~%s>\"" (make-string 32 ?0))))
     (should (equal (romacs-mail-reference (concat "a@x~" (make-string 32 ?A))) (format "<a@x~%s>" (make-string 32 ?A))))
+    (should (equal (romacs-mail-message-id name) "a\\@x"))
+    (let ((other (concat "a@x~" (make-string 32 ?A)))) (should (equal (romacs-mail-message-id other) other)))
     ;; What a desktop of before has is a Message-ID, whatever it looks like.
     (should (equal (romacs-mail-desktop-names (list 7 name 9)) (make-list 2 (format "<%s>" name))))
     (should (equal (romacs-mail-desktop-names (list name)) (list name))))
@@ -419,8 +421,7 @@ shown as the second's."
       (let ((asked nil))
         (cl-letf (((symbol-function 'romacs-mail-view-request) (lambda (_ params &rest _) (setq asked (gethash "thread" params)))))
           (romacs-mail-tree--ask-filter '("plans")))
-        (should (equal (append asked nil)
-                       (list (romacs-mail-identity-tests--name "start") (romacs-mail-identity-tests--name "reply"))))))))
+        (should (seq-set-equal-p asked (list (romacs-mail-identity-tests--name "start") (romacs-mail-identity-tests--name "reply"))))))))
 
 (ert-deftest romacs-mail-identity-all-shown-can-be-taken-back ()
   "Spam, deleted and muted mail that a view shows is tagged with the rest;

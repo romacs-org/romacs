@@ -98,12 +98,12 @@ other and with events (=changed=).
   leaves the index as it was.  It reads the headers of every file, and has
   the names and threads an index built again would.  A row that held files of
   different mails becomes one for each, all with its tags.  Only =unread=,
-  =flagged=, =replied= and =deleted= are as each mail's own file says, unless
-  the files agree and the row says otherwise: it was changed in the index
-  alone.  A file that cannot be read stays with its row until it can.  The
-  build of before still opens that index, shows such mails as it did and may
-  add mail.  The next start names what it added and gives each mail back the
-  tags it had.
+  =flagged=, =replied= and =deleted= are as each mail's own files say.  Where
+  those disagree the row's value stands, and also where all files of the row
+  agree and it says otherwise: it was changed in the index alone.  A file
+  that cannot be read stays with its row until it can.  The build of before
+  still opens that index, shows such mails as it did and may add mail.  The
+  next start names what it added and gives each mail back the tags it had.
 - A client says =client= first.  From then on a number where mail is named
   is =kind= =invalid=, also inside a query.  Clients that never say it, the
   editors of before, may still use numbers.

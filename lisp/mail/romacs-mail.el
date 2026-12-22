@@ -251,7 +251,8 @@ The numbers beside it are the index's own, and another mail's tomorrow."
 
 (defun romacs-mail-message-id (name)
   "The Message-ID in NAME, a mail's name: what other programs know it by."
-  (replace-regexp-in-string "~[0-9a-f]\\{32\\}\\'" "" name))
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string "~[0-9a-f]\\{32\\}\\'" "" name)))
 
 (defun romacs-mail-reference (text)
   "TEXT, a mail's name or a Message-ID, as the daemon tells them apart.

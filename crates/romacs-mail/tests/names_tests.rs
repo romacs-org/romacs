@@ -517,6 +517,66 @@ fn mails_that_were_one_row_are_not_tagged_as_each_other() {
     }
 }
 
+/// A mail's files decide a flag when they agree on it, and else its row does.
+#[test]
+fn files_of_one_mail_that_disagree_leave_a_flag_as_it_was() {
+    let mut mail = Mail::new();
+    for (who, folder, flags) in [("ann", "A", "S"), ("ann", "B", "FST"), ("eve", "C", "S")] {
+        mail.put(&format!("{folder}/1"), "one@x", who, "", "text");
+        let file = mail.file(&format!("{folder}/1"));
+        std::fs::rename(&file, file.with_file_name(format!("1:2,{flags}"))).expect("flags");
+    }
+    mail.index();
+    index_of_before(&mut mail);
+    mail.conn
+        .execute_batch("DELETE FROM tags; INSERT INTO tags SELECT m.id, t.value FROM messages m, json_each('[\"deleted\", \"flagged\", \"mine\"]') t")
+        .expect("tag");
+    let mail = mail.open_again();
+    let said: Vec<_> = mails(&mail).into_iter().map(|(_, _, tags, _)| tags).collect();
+    assert_eq!(said, ["deleted flagged mine", "mine"]);
+}
+
+/// A build from before makes a row for a copy of a mail that was split off,
+/// and a reply is put with that one: both are in the mail's own thread again.
+#[test]
+fn a_reply_to_a_copy_goes_to_the_thread_of_its_mail() {
+    let mut mail = Mail::new();
+    mail.put("A/1", "dup@x", "ann", "", "text");
+    mail.index();
+    mail.put("B/1", "dup@x", "eve", "", "text");
+    mail.index();
+    mail.remove("A/1");
+    mail.index();
+    mail.put("C/1", "dup@x", "eve", "", "text");
+    mail.put("C/2", "reply@x", "bob", "In-Reply-To: <dup@x>\r\n", "text");
+    mail.index();
+    mail.conn
+        .execute_batch(
+            "INSERT INTO messages (id, message_id, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject, size)
+                 SELECT 9, 'dup@x', 9, date, from_addr, from_name, to_addr, cc_addr, subject, size FROM messages WHERE from_addr LIKE 'eve%';
+             UPDATE files SET message_id = 9 WHERE path LIKE '%/C/cur/1:%';
+             UPDATE messages SET thread_id = 9, name = NULL WHERE message_id = 'reply@x';
+             UPDATE files SET sorted = 0 WHERE path LIKE '%/C/%'",
+        )
+        .expect("as before");
+    let mail = mail.open_again();
+    assert_eq!(known(&mail.conn), known_anew(&mail));
+}
+
+/// What is kept of a dropped row is for the build from before to have done.
+#[test]
+fn mail_this_build_drops_leaves_no_tags_behind() {
+    let mut mail = mixed();
+    let split: i64 = mail.conn.query_row("SELECT COUNT(*) FROM messages WHERE message_id LIKE ' two@x~%'", [], |r| r.get(0)).expect("count");
+    assert_eq!(split, 1);
+    for file in ["A/2", "B/2", "C/2"] {
+        mail.remove(file);
+    }
+    mail.index();
+    let left: i64 = mail.conn.query_row("SELECT COUNT(*) FROM left_tags", [], |r| r.get(0)).expect("count");
+    assert_eq!(left, 0);
+}
+
 /// A build from before put a copy of a mail in another's row, or dropped the
 /// row of one without tags and did so with all: it takes none of that other's.
 #[test]
