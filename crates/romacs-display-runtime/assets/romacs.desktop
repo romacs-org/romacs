@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Romacs
-Comment=Extensible text editor
+Comment=Programmable environment for you and your agents
 Exec=romacs %F
 Icon=romacs
 Terminal=false
-Categories=Development;TextEditor;
+Categories=Development;
 MimeType=text/plain;text/org;
 StartupNotify=true
 StartupWMClass=romacs
