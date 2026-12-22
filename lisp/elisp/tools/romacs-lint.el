@@ -40,6 +40,8 @@
   (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -678,6 +680,7 @@ revision its struct layouts are held to."
          (append
           pins
           (romacs-lint-modules-source-findings forms)
+          (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)

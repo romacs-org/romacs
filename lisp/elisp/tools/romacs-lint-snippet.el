@@ -201,6 +201,15 @@ asks for dynamic binding and every `let' binds dynamically."
       (pcase-dolist (`(,_ . ,form) (nth 3 file)) (romacs-lint--declared-variables form declared))
       declared)))
 
+(defun romacs-lint-snippet--declare (entries own live)
+  "Index in OWN the functions ENTRIES declare that nothing else defines.
+LIVE maps the session's signatures, or is nil."
+  (pcase-dolist (`(,_ . ,form) entries)
+    (when (and (eq (car-safe form) 'declare-function) (consp (cdr form))
+               (symbolp (cadr form)) (not (fboundp (cadr form))) (not (gethash (cadr form) own))
+               (not (and live (gethash (cadr form) live))))
+      (puthash (cadr form) 'unknown own))))
+
 (defun romacs-lint-sources (sources &optional context observations)
   "Check direct calls across SOURCES without evaluating or expanding them.
 OBSERVATIONS lists (NAME LIVE WORKER) function signatures for comparison.
@@ -226,12 +235,7 @@ include :file.  Line numbers refer to top-level forms."
       (dolist (dep auto)
         (condition-case nil (romacs-lint-snippet--index (list dep) own) (user-error nil)))
       (setq comparisons (romacs-lint-snippet--compare observations own live))
-      (dolist (file files)
-        (pcase-dolist (`(,_ . ,form) (nth 3 file))
-          (when (and (eq (car-safe form) 'declare-function) (consp (cdr form))
-                     (symbolp (cadr form)) (not (fboundp (cadr form))) (not (gethash (cadr form) own))
-                     (not (and live (gethash (cadr form) live))))
-            (puthash (cadr form) 'unknown own))))
+      (dolist (file files) (romacs-lint-snippet--declare (nth 3 file) own live))
       (pcase-dolist (`(,path ,line ,problem ,forms) files)
         (cl-labels ((emit (rule level name message)
                       (when (and path (equal rule "variable-as-function"))
@@ -245,6 +249,9 @@ include :file.  Line numbers refer to top-level forms."
           (dolist (entry forms)
             (setq line (car entry))
             (romacs-lint-snippet--form (cdr entry) own targets live (car declared) #'emit))
+          (romacs-lint-reach-check forms (lambda (at rule level name message)
+                                           (setq line at)
+                                           (emit rule level name message)))
           (pop declared)))
       (list :findings (vconcat comparisons (romacs-lint-snippet--group (nreverse items))) :truncated :false))))
 
