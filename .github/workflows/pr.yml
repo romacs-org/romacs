@@ -88,7 +88,7 @@ jobs:
           # One filter a run, so that none can match nothing unseen. The first
           # failure ends the group, and its status the step.
           {
-            for tests in file_watch:: isolate:: proc_table:: system_process:: world::save::; do
+            for tests in file_watch:: isolate:: proc_table:: system_process:: world::arena::save:: world::save::; do
               cargo test --locked -p romacs-vm --lib -- "$tests" || exit
             done
             cargo test --locked -p romacs-vm --test clipboard --test inotify --test process_attributes_linux &&
