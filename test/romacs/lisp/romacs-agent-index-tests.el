@@ -388,7 +388,7 @@
         (should-error (romacs-agent-index-prefixed-ids "aa") :type 'romacs-agent-store-unread)
         (should-error (romacs-agent-index-ids) :type 'romacs-agent-store-unread)
         ;; Nor does a title answer for a prefix not looked up.
-        (cl-letf (((symbol-function 'romacs-agent-api--matching) (lambda (&rest _) (list old))))
+        (cl-letf (((symbol-function 'romacs-agent-api--named) (lambda (&rest _) (list old))))
           (should-error (romacs-agent-find "aa0000") :type 'romacs-agent-store-unread))))))
 
 (ert-deftest romacs-agent-index-a-prefix-goes-before-a-title ()
@@ -399,7 +399,18 @@
       (romacs-agent-rename titled "feed")
       (cl-letf (((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) (ert-fail "Every row read"))))
         (should (equal (romacs-agent-info "feed" :id) named))
-        (should (equal (save-window-excursion (romacs-agent-info "feed" :id)) named))))))
+        (should (equal (save-window-excursion (romacs-agent-info "feed" :id)) named))
+        ;; No prefix: the title, asked of the index; unread there, never none.
+        (romacs-agent-rename titled "The title")
+        (should (equal (romacs-agent-info "The title" :id) titled))
+        (should-not (romacs-agent-info "No title" :id))
+        (cl-letf (((symbol-function 'romacs--agent-rows-named) (lambda (&rest _) t)))
+          (should-error (romacs-agent-info "The title" :id) :type 'romacs-agent-store-unread))
+        ;; Renamed since it was loaded, its old title names it no more.
+        (cl-letf (((symbol-function 'romacs--agent-rows-named) (lambda (&rest _) (list titled))))
+          (puthash titled (romacs-agent--make :id titled :title "New") romacs-agent--sessions)
+          (should-not (romacs-agent-info "The title" :id))
+          (remhash titled romacs-agent--sessions))))))
 
 (ert-deftest romacs-agent-index-request-id-survives-loading ()
   (pcase-dolist (`(,current ,legacy) '(("client" nil) ("client" "old") (:null "old") (17 "old")))

@@ -128,19 +128,12 @@ from the bytes before alone, or nil."
              (string-to-number (or (match-string 1) (match-string 2))))))))
 
 ;;; Pure session row projection helpers: 23 columns, then its config
-;;; directory, its harness's own conversation id and its import's path
+;;; directory, its harness's own conversation id, its import's path and
+;; whether it owes its parent an end
 
 (defun romacs-agent-store-row-parent (row)
   "The id of the session that delegated the one ROW is, or nil."
   (nth 7 row))
-
-(defun romacs-agent-store-row-title (row)
-  "The title of the session ROW is."
-  (nth 5 row))
-
-(defun romacs-agent-store-row-harness-session (row)
-  "The harness's own conversation id of the session ROW is, or nil."
-  (nth 24 row))
 
 (defun romacs-agent-store-row-owed-p (row)
   "Whether the session ROW is marked as owing its parent an end."
