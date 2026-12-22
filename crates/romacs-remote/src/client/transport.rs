@@ -6,7 +6,6 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,6 +15,7 @@ use romacs_remote_proto::msg::{ErrorCode, RpcError};
 use romacs_remote_proto::path::{Hop, Method, RemotePath};
 
 use crate::FALLBACK_PYTHON_AGENT;
+use crate::server::daemon::private_runtime_dir;
 
 use super::conn::{self, EventSink, Quit, RemoteConn};
 use super::link::{Attempt, Link};
@@ -200,7 +200,7 @@ fn connect_ssh(dial: &Dial, remote: &RemotePath, script: &str) -> Result<Arc<Rem
         }
         mark_endpoint_unreachable(&ep_key);
     }
-    let cmd = build_ssh_command(&remote.hops, script);
+    let cmd = build_ssh_command(&remote.hops, script)?;
     connect_stdio_child(dial, "ssh".to_owned(), cmd)
 }
 
@@ -238,7 +238,7 @@ fn connect_tailscale(dial: &Dial, remote: &RemotePath, script: &str) -> Result<A
     {
         last.host = ip;
     }
-    let cmd = build_ssh_command(&hops, script);
+    let cmd = build_ssh_command(&hops, script)?;
     connect_stdio_child(dial, "tailscale-ssh".to_owned(), cmd)
 }
 
@@ -262,7 +262,7 @@ fn bootstrap_tailscale_daemon(attempt: &Attempt, target: &Hop, ts_ip: &str) -> R
          [ -n \"$BIN\" ] || exit 42; \
          exec \"$BIN\" serve-tailscale --daemon --bind {ts_ip} --port 0"
     );
-    let mut cmd = build_ssh_command(std::slice::from_ref(target), &bootstrap);
+    let mut cmd = build_ssh_command(std::slice::from_ref(target), &bootstrap)?;
     let out = attempt
         .output(&mut cmd)
         .ok_or_else(|| RpcError::new(ErrorCode::Io, "tailscale daemon bootstrap failed"))?;
@@ -351,7 +351,7 @@ fn sniff_bootstrap(reader: &mut impl Read) -> Result<BootstrapProbe, String> {
     Err("remote agent banner not detected within 8 KiB".into())
 }
 
-fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Command {
+fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Result<Command, RpcError> {
     let mut cmd = Command::new("ssh");
     cmd.args([
         "-T",
@@ -371,7 +371,7 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Command {
         "-o",
         "ControlPersist=600",
     ]);
-    cmd.args(["-o", &control_path_arg()]);
+    cmd.args(["-o", &control_path_arg()?]);
     if hops.len() > 1 {
         let jumps: Vec<String> = hops[..hops.len() - 1].iter().map(format_ssh_dest).collect();
         cmd.args(["-J", &jumps.join(",")]);
@@ -383,7 +383,7 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Command {
         cmd.arg(format_ssh_dest(target));
     }
     cmd.args(["--", "sh", "-c", remote_cmd]);
-    cmd
+    Ok(cmd)
 }
 
 fn format_ssh_dest(hop: &Hop) -> String {
@@ -393,12 +393,11 @@ fn format_ssh_dest(hop: &Hop) -> String {
     }
 }
 
-fn control_path_arg() -> String {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
-        .join("romacs");
-    let _ = std::fs::create_dir_all(&dir);
-    format!("ControlPath={}/ssh-%C", dir.display())
+/// Where SSH shares its connections: in this user's own directory, as
+/// whoever holds such a socket is logged in as them.
+fn control_path_arg() -> Result<String, RpcError> {
+    let dir = private_runtime_dir().map_err(|e| RpcError::new(ErrorCode::Io, e))?;
+    Ok(format!("ControlPath={}/ssh-%C", dir.display()))
 }
 
 fn ssh_config_has_host(host: &str) -> bool {

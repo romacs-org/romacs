@@ -3,6 +3,7 @@
 //!
 //! The Unix daemon is the one process per user that owns persistent PTYs;
 //! `attach` and the Tailscale listener both reach it by byte-bridging.
+use std::fs::{File, TryLockError};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::DirBuilderExt;
@@ -19,32 +20,47 @@ use super::pty::PtyRegistry;
 use super::serve_session;
 
 const TOKEN_LEN: usize = 32;
+const ENDPOINT_FILE: &str = "tailscale-endpoint.json";
 static EPOCH_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-pub fn default_socket_path() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        PathBuf::from(dir).join("romacs/remote.sock")
-    } else {
-        let uid = rustix::process::getuid().as_raw();
-        PathBuf::from(format!("/tmp/romacs-remote-{uid}/remote.sock"))
-    }
+/// How long an accept loop rests after an error, which is most often a
+/// want of descriptors that only other threads can give back.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
+/// Where this user's sockets, locks and endpoint file live.
+fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(
+        || PathBuf::from(format!("/tmp/romacs-remote-{}", rustix::process::getuid().as_raw())),
+        |dir| PathBuf::from(dir).join("romacs"),
+    )
 }
 
-/// Create `path`'s directory (0700) if absent, and make sure it is a real
-/// directory of this user: never a symlink or another user's directory
-/// planted in `/tmp`.
-fn ensure_private_parent(path: &Path) -> Result<(), String> {
-    let Some(parent) = path.parent() else { return Ok(()) };
+/// [`runtime_dir`], made if absent and known to be this user's own.
+pub fn private_runtime_dir() -> Result<PathBuf, String> {
+    let dir = runtime_dir();
+    ensure_private_dir(&dir)?;
+    Ok(dir)
+}
+
+pub fn default_socket_path() -> PathBuf { runtime_dir().join("remote.sock") }
+
+/// Create `path`'s directory if absent, and check it as [`ensure_private_dir`].
+fn ensure_private_parent(path: &Path) -> Result<(), String> { path.parent().map_or(Ok(()), ensure_private_dir) }
+
+/// Create `dir` (0700) if absent, and make sure it is a real directory of
+/// this user: never a symlink or another user's directory planted in `/tmp`.
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(parent)
-        .map_err(|e| format!("create {}: {e}", parent.display()))?;
-    verify_private_dir(parent)
+        .create(dir)
+        .map_err(|e| format!("create {}: {e}", dir.display()))?;
+    verify_private_dir(dir)
 }
 
-/// Refuse `dir` unless it is a directory (not a symlink) this user owns,
-/// and on macOS one no other user may enter or write (mode 0700 or less).
+/// Refuse `dir` unless it is a directory (not a symlink) this user owns
+/// and not every user may write, and on macOS one no other user may enter
+/// or write (mode 0700 or less).
 pub fn verify_private_dir(dir: &Path) -> Result<(), String> {
     let st = rustix::fs::lstat(dir).map_err(|e| format!("stat {}: {e}", dir.display()))?;
     let is_dir = rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory;
@@ -55,9 +71,10 @@ pub fn verify_private_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Any mode: a peer's uid is checked on Linux (`verify_peer`).
+/// A mode that keeps everybody from replacing its files. Reaching a socket
+/// in it is harmless: a peer's uid is checked on Linux (`verify_peer`).
 #[cfg(target_os = "linux")]
-fn private_mode(_mode: rustix::fs::RawMode) -> bool { true }
+fn private_mode(mode: rustix::fs::RawMode) -> bool { mode & 0o002 == 0 }
 
 /// A mode with no group or other bits: its low six bits are clear.
 #[cfg(target_os = "macos")]
@@ -87,10 +104,35 @@ pub fn verify_peer(stream: &UnixStream) -> Result<(), String> {
     }
 }
 
-/// Run the persistent Unix socket daemon.
+/// Take the lock that makes this process the one daemon of `socket_path`
+/// while the file stays open; `None` when another holds it.
+fn claim(socket_path: &Path) -> Result<Option<File>, String> {
+    let path = socket_path.with_extension("lock");
+    let failed = |e: io::Error| format!("lock {}: {e}", path.display());
+    let file = File::options().create(true).truncate(false).write(true).open(&path).map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(failed(e)),
+    }
+}
+
+/// SERVE each stream INCOMING gives, outliving the errors between them.
+fn accept_each<S>(incoming: impl Iterator<Item = io::Result<S>>, mut serve: impl FnMut(S)) {
+    for stream in incoming {
+        match stream {
+            Ok(stream) => serve(stream),
+            Err(_) => thread::sleep(ACCEPT_PAUSE),
+        }
+    }
+}
+
+/// Run the persistent Unix socket daemon, or return at once if one runs.
 pub fn run_daemon(socket_path: &Path) -> Result<(), String> {
     ensure_private_parent(socket_path)?;
+    let Some(_lock) = claim(socket_path)? else { return Ok(()) };
     if socket_path.exists() {
+        // A daemon from before the lock holds only its socket.
         if UnixStream::connect(socket_path).is_ok() {
             return Ok(());
         }
@@ -102,17 +144,17 @@ pub fn run_daemon(socket_path: &Path) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .map_or(1, |d| d.as_secs());
     let ptys = Arc::new(PtyRegistry::default());
-    for stream in listener.incoming().flatten() {
+    accept_each(listener.incoming(), |stream| {
         if verify_peer(&stream).is_err() {
-            continue;
+            return;
         }
         let client_epoch = epoch ^ EPOCH_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let Ok(writer) = stream.try_clone() else { continue };
+        let Ok(writer) = stream.try_clone() else { return };
         let ptys = Arc::clone(&ptys);
         let _ = thread::Builder::new().name("romacs-remote-conn".into()).spawn(move || {
             let _ = serve_session(stream, writer, client_epoch, Some(ptys));
         });
-    }
+    });
     Ok(())
 }
 
@@ -190,14 +232,10 @@ fn bridge_stdio_to_stream(stream: UnixStream) -> Result<(), String> {
     Ok(())
 }
 
-pub fn default_tailscale_endpoint_path() -> PathBuf {
-    default_socket_path().with_file_name("tailscale-endpoint.json")
-}
-
 /// Ensure a detached background `serve-tailscale` daemon is running, printing
 /// its JSON endpoint banner (`{"addr","port","token"}`) and exiting immediately.
 pub fn ensure_tailscale_daemon(bind_ip: Option<&str>, port: u16) -> Result<(), String> {
-    let ep_path = default_tailscale_endpoint_path();
+    let ep_path = private_runtime_dir()?.join(ENDPOINT_FILE);
     if let Ok(text) = std::fs::read_to_string(&ep_path)
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
         && let (Some(addr), Some(p)) = (val.get("addr").and_then(serde_json::Value::as_str), val.get("port").and_then(serde_json::Value::as_u64))
@@ -242,8 +280,10 @@ pub fn ensure_tailscale_daemon(bind_ip: Option<&str>, port: u16) -> Result<(), S
 /// Direct Tailscale VPN listener: binds ONLY to the Tailscale IP (`100.x.y.z`
 /// or `fd7a:...`), records its endpoint in `$XDG_RUNTIME_DIR/romacs/tailscale-endpoint.json`,
 /// prints a single JSON endpoint line (`{"addr","port","token"}`), and serves
-/// direct low-latency multiplexed RPC.
+/// direct low-latency multiplexed RPC. Nobody could find a listener whose
+/// endpoint is not recorded, so it listens for no one without that.
 pub fn run_tailscale_direct(bind_ip: Option<&str>, port: u16) -> Result<(), String> {
+    let ep_path = private_runtime_dir()?.join(ENDPOINT_FILE);
     let ip = match bind_ip {
         Some(raw) => raw.parse::<IpAddr>().map_err(|e| format!("invalid bind IP {raw}: {e}"))?,
         None => detect_tailscale_ip()?,
@@ -258,18 +298,15 @@ pub fn run_tailscale_direct(bind_ip: Option<&str>, port: u16) -> Result<(), Stri
         "port": bound.port(),
         "token": token_hex,
     });
-    let ep_path = default_tailscale_endpoint_path();
-    let _ = ensure_private_parent(&ep_path);
-    let _ = write_private_file(&ep_path, &banner.to_string());
+    write_private_file(&ep_path, &banner.to_string()).map_err(|e| format!("write {}: {e}", ep_path.display()))?;
     println!("{banner}");
     let _ = io::stdout().flush();
 
-    for stream in listener.incoming().flatten() {
-        let expected = token;
+    accept_each(listener.incoming(), |stream| {
         let _ = thread::Builder::new().name("romacs-ts-conn".into()).spawn(move || {
-            let _ = handle_tailscale_client(stream, expected);
+            let _ = handle_tailscale_client(stream, token);
         });
-    }
+    });
     Ok(())
 }
 
@@ -351,4 +388,16 @@ fn constant_time_eq(a: &[u8; TOKEN_LEN], b: &[u8; TOKEN_LEN]) -> bool {
         diff |= a[i] ^ b[i];
     }
     diff == 0
+}
+
+/// An accept that fails is tried again after a rest, and the next client
+/// is served: neither a busy loop nor the end of the listener.
+#[test]
+fn a_listener_rests_after_an_error_and_goes_on() {
+    let refused = || Err(io::Error::from_raw_os_error(rustix::io::Errno::MFILE.raw_os_error()));
+    let start = std::time::Instant::now();
+    let mut served = Vec::new();
+    accept_each([refused(), refused(), Ok(1), Ok(2)].into_iter(), |s| served.push(s));
+    assert_eq!(served, [1, 2]);
+    assert!(start.elapsed() >= 2 * ACCEPT_PAUSE);
 }
