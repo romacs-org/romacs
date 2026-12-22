@@ -160,8 +160,8 @@ file on disk its buffer read, as a checkpoint's does."
 ;;;###autoload
 (defun warm-restart-write (&optional plan file)
   "Write a session image of PLAN (default: `warm-restart-plan') to FILE.
-Return FILE.  Signal `warm-restart-blocked' during restore or when a
-buffer is blocked."
+Return FILE once it is on the disk.  Signal `warm-restart-blocked' during
+restore or when a buffer is blocked."
   (when (eq warm-restart--operation 'restore)
     (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
   (let* ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan))))
@@ -170,10 +170,15 @@ buffer is blocked."
     (when blocked
       (signal 'warm-restart-blocked
               (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked)))
-    (warm-restart--write-records
-     file (cl-remove-if (lambda (e) (memq (plist-get e :strategy) '(blocked dropped))) (plist-get plan :buffers))
-     #'warm-restart--session-record
-     (lambda (records renames) (warm-restart--session-form plan records renames)))
+    (unless (romacs-checkpoint--landed
+             (cdr (warm-restart--write-records
+                   file (cl-remove-if (lambda (e) (memq (plist-get e :strategy) '(blocked dropped))) (plist-get plan :buffers))
+                   #'warm-restart--session-record
+                   (lambda (records renames) (warm-restart--session-form plan records renames))))
+             t)
+      ;; Late, it would be a restart's nobody made.
+      (romacs--session-image-remove file)
+      (error "The disk does not take the session image: %s" file))
     file))
 
 ;;;; Immediate restore

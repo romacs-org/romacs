@@ -415,8 +415,9 @@ once its text is saved or let go, and keeping it at an unconfirmed end."
 
 (defun romacs-checkpoint--covers-p (buffers)
   "Non-nil when this session's checkpoint on disk holds the text of each of
-BUFFERS as it is now: its id among those written, at its current tick."
-  (and romacs-checkpoint--file (file-exists-p romacs-checkpoint--file)
+BUFFERS as it is now: its id among those written, at its current tick, and
+no image on its way to replace it."
+  (and romacs-checkpoint--file (not romacs-checkpoint--writing) (file-exists-p romacs-checkpoint--file)
        (cl-every (lambda (buffer)
                    (with-current-buffer buffer
                      (let ((id (warm-restart--buffer-id)))
@@ -428,9 +429,12 @@ BUFFERS as it is now: its id among those written, at its current tick."
 (defun romacs-checkpoint--hold (buffers)
   "Non-nil once this session's own checkpoint holds the text of BUFFERS
 \(`romacs-checkpoint--covers-p'), written now, with its hooks on even when
-the mode is off."
+the mode is off.  One that may not last is written again."
   (or (null buffers)
-      (progn (romacs-checkpoint--hooks t) (romacs-checkpoint-now) (romacs-checkpoint--covers-p buffers))))
+      (progn (romacs-checkpoint--hooks t)
+             (unless romacs-checkpoint--last-ids (setq romacs-checkpoint--last-signature nil))
+             (romacs-checkpoint-now)
+             (romacs-checkpoint--covers-p buffers))))
 
 (defun romacs-checkpoint--settle (result)
   "Delete RESULT's checkpoint once it is recovered whole and this session's
@@ -516,6 +520,7 @@ Return how many were deleted."
 said in the echo area when called interactively."
   (interactive)
   (romacs-checkpoint--own)
+  (romacs-checkpoint--collect)
   (let ((status (list :mode romacs-checkpoint-mode :file romacs-checkpoint--file
                       :stale (length (romacs-checkpoint-stale)))))
     (when (called-interactively-p 'any)

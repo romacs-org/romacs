@@ -421,7 +421,8 @@ and the renames of the windows that showed those buffers, as (RECORDS
           renames)))
 
 (defun warm-restart--write-records (file entries capture assemble)
-  "Write ENTRIES to FILE and return the image form.
+  "Have ENTRIES written to FILE: (FORM . TICKET), the image form and what
+`romacs--session-image-settle' tells its end by.
 CAPTURE takes a plan entry and the blob list.  ASSEMBLE takes the
 resulting records and window renames.  Both session images and idle
 checkpoints discard temporary copies even when a write fails."
@@ -431,8 +432,7 @@ checkpoints discard temporary copies even when a write fails."
         (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
                (named (warm-restart--name-companions records))
                (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
-          (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs)))
-          form)
+          (cons form (romacs--session-image-write file (warm-restart--print form) (nreverse (cdr blobs)))))
       (mapc #'kill-buffer (car warm-restart--staging)))))
 
 (provide 'warm-restart-capture)
