@@ -71,9 +71,9 @@
   (romacs-lint-live-tests--here
     (romacs-lint-live-tests--start "(cons 1)\n(defvar live-own (list 1))\n(defun live-own (one &optional two) (list one two))\n(live-own)\n(defun live-bare () 1)\n(live-bare 1)\n(car")
     (romacs-lint-live-tests--answer)
-    (should (equal '("car is not closed." "cons takes (CAR CDR), got 1."
-                     "live-bare takes no arguments, got 1."
-                     "live-own takes (ONE &optional TWO), got 0.")
+    (should (equal '("car is not closed." "cons got 1 argument, takes (CAR CDR)."
+                     "live-bare got 1 argument, takes none."
+                     "live-own got 0 arguments, takes (ONE &optional TWO).")
                    (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
 
 (ert-deftest romacs-lint-live-problem-comes-before-signature ()
@@ -85,7 +85,7 @@
     (let (said)
       (run-hook-with-args-until-success
        'eldoc-documentation-functions (lambda (text &rest _) (setq said text)))
-      (should (string-search "cons takes (CAR CDR), got 1" said)))))
+      (should (string-search "cons got 1 argument, takes (CAR CDR)" said)))))
 
 (ert-deftest romacs-lint-live-runs-nothing ()
   (romacs-lint-live-tests--here
@@ -198,14 +198,14 @@
     (narrow-to-region 14 30)
     (romacs-lint-live-tests--answer)
     (widen)
-    (should (equal '((:error 1 "let")) (romacs-lint-live-tests--marks)))))
+    (should (equal '((:error 1 "(let")) (romacs-lint-live-tests--marks)))))
 
 (ert-deftest romacs-lint-live-takes-no-prose-for-code ()
   (romacs-lint-live-tests--here
     (romacs-lint-live-tests--start
      "(car 1 2)\n(defun live-p (x)\n  \"Doc:\n(car x y) is not (cdr).\n(default is (car a b))\"\n  (list x)\n\n(defun live-q () (cdr))\n")
     (romacs-lint-live-tests--answer)
-    (should (equal '((:error 1 "car") (:error 2 "live-p") (:error 8 "cdr")) (romacs-lint-live-tests--marks)))))
+    (should (equal '((:error 1 "car") (:error 2 "(defun live-p") (:error 8 "cdr")) (romacs-lint-live-tests--marks)))))
 
 (ert-deftest romacs-lint-live-undefined-only-where-sure ()
   "A call is to no function only if nothing here or in a library may define it."

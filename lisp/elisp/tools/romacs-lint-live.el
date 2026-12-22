@@ -126,8 +126,8 @@ more of it than this."
           (if (equal why "the file ends inside it") " is not closed." (format " does not read: %s." why))))
        ("undefined" " is not defined.")
        ((and "arity" (guard argc) (let `(,arguments) (romacs-lint-live--arguments finding text)))
-        (format " takes %s, got %d."
-                (if arguments (format "%S" (cdr (help--make-usage name arguments))) "no arguments") argc))
+        (format " got %d argument%s, takes %s." argc (if (= argc 1) "" "s")
+                (if arguments (format "%S" (cdr (help--make-usage name arguments))) "none")))
        (_ (concat ": " said))))))
 
 ;;;; Where it is now
@@ -160,14 +160,14 @@ It gives nil for one that the change from OLD to NEW touches or meets."
 ;;;; Checking
 
 (defun romacs-lint-live--head (beg)
-  "The range (BEG END) to mark of the form at BEG: the name it defines, else
-its first name, as calls are marked."
+  "What to mark of the form at BEG, as (BEG END NAME): its paren and all up
+to NAME, the name it defines, else its first."
   (save-excursion
     (goto-char beg)
     (if (or (looking-at "(+[a-z-]*def[a-z-]*[ \t\n]+'?\\(\\(?:\\sw\\|\\s_\\)+\\)")
             (looking-at "(*\\(\\(?:\\sw\\|\\s_\\)+\\)"))
-        (list (match-beginning 1) (match-end 1))
-      (list beg (1+ beg)))))
+        (list beg (match-end 1) (match-string-no-properties 1))
+      (list beg (1+ beg) (string (char-after beg))))))
 
 (defun romacs-lint-live--text ()
   "The whole text of this buffer."
@@ -183,7 +183,7 @@ MOVE gives where a range of TEXT is now."
     (flymake-make-diagnostic (current-buffer) (car range) (cadr range)
                              (if (equal (plist-get finding :level) "error") :error :warning)
                              (romacs-lint-live--message
-                              finding text (buffer-substring-no-properties (car range) (cadr range))))))
+                              finding text (or (nth 2 range) (buffer-substring-no-properties (car range) (cadr range)))))))
 
 (defun romacs-lint-live--problems (findings text)
   "This buffer's Flymake diagnostics for FINDINGS, a worker's on TEXT."
