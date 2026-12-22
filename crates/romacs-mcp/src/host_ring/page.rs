@@ -15,8 +15,6 @@ pub(super) struct Streams {
     spans: Vec<(u64, Option<u64>)>,
     /// The id of the last, a Codex item's.
     id: Option<String>,
-    /// Codex's thread the turn is of: another's items are a subagent's.
-    thread: Option<String>,
 }
 
 impl Streams {
@@ -33,21 +31,9 @@ impl Streams {
         }
     }
 
-    /// Note the thread of the `turn/start` request that began Codex's turn, or
-    /// else of its first `turn/started`: a subagent's can come before its own.
-    pub(super) fn note_codex_turn(&mut self, payload: &Json) {
-        if self.thread.is_none() {
-            self.thread = thread_of(payload);
-        }
-    }
-
     /// Note Codex's `item/started` PAYLOAD: only what it streams as an entry's
     /// text.
     pub(super) fn note_codex_start(&mut self, seq: u64, payload: &Json) {
-        let thread = thread_of(payload);
-        if self.thread.is_some() && thread.is_some() && thread != self.thread {
-            return;
-        }
         if matches!(payload.pointer("/params/item/type").and_then(Json::as_str), Some("agentMessage" | "reasoning"))
             && let Some(id) = payload.pointer("/params/item/id").and_then(Json::as_str)
         {
@@ -82,10 +68,6 @@ impl Streams {
             _ => after,
         }
     }
-}
-
-fn thread_of(payload: &Json) -> Option<String> {
-    payload.pointer("/params/threadId").and_then(Json::as_str).map(str::to_owned)
 }
 
 /// Where in a delta's record its text is, or `None` for any other record.

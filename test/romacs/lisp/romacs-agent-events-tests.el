@@ -210,15 +210,21 @@ turns, and its journal's file; a state root of its own."
 
 (ert-deftest romacs-agent-events-turns-count-both-parts ()
   ;; An old chat resumed, loaded from its tail: its turns are SQLite's
-  ;; and its journal's past them.
+  ;; and its journal's past them, a Codex subagent's none of either's.
   (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
   (require 'romacs-agent-tools)
-  (let ((romacs-agent-store--db nil))
+  (let ((romacs-agent-store--db nil)
+        (ended (lambda (seq id)
+                 (romacs-agent-events-tests--line
+                  seq "out" (romacs-mcp--object
+                             "method" "turn/completed"
+                             "params" (romacs-mcp--object "turn" (romacs-mcp--object "id" id "rootTurnId" "t1")))))))
     (romacs-agent-events-tests--with-session
-     3
+     2
      (lambda (session journal)
+       (write-region (concat (funcall ended 8 "t2") (funcall ended 9 "t1")) nil journal t 'silent)
        (should (romacs-agent-test-import session))
-       (write-region (romacs-agent-events-tests--turn 4 11) nil journal nil 'silent)
+       (write-region (concat (romacs-agent-events-tests--turn 4 11) (funcall ended 14 "t3")) nil journal nil 'silent)
        (let ((dir (romacs-agent-dir session)))
          (clrhash romacs-agent--sessions)
          (let ((loaded (romacs-agent--load dir)))
