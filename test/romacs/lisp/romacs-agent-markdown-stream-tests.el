@@ -235,6 +235,7 @@ defined on either side, and what comes after it."
   "A line that closes front matter makes the open fence before it YAML."
   (romacs-agent-markdown-stream-tests--check-cases
    '((closes "---\ntitle: example\n~~~elisp\n(foo)" "\n---\n**outside**")
+     (closes-with-crlf "---\r\ntitle: example\r\n~~~elisp\r\n(foo)" "\r\n---\r\n**outside**")
      (closes-later "---\ntitle: example\n~~~elisp\n" "(a)\n" "(b)\n" "...\n" "**outside**\n")
      (closes-in-a-whole-reply "---\n[r]: /u\n```sh\na\n" "b\n" "---\n" "[it][r]\n")
      (closed-before "---\na: b\n---\n```sh\na\n" "---\n" "b\n" "```\n**t**\n")

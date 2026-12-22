@@ -102,7 +102,7 @@ matter not closed yet: a line that closes it makes all before it YAML."
   (pcase (car blocks)
     (`(rule ,start . ,_)
      (and (= start romacs-agent-log-faces--current)
-          (save-excursion (goto-char start) (looking-at-p "---[ \t]*\n[ \t]*[^ \t\n]"))))))
+          (save-excursion (goto-char start) (looking-at-p "---[ \t\r]*\n[ \t\r]*[^ \t\r\n]"))))))
 
 (defun romacs-agent-log-faces--open-fence ()
   "The fence the reply, just faced, ends in (`romacs-agent-log-faces--fence')."
