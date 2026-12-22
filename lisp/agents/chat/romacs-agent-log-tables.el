@@ -88,8 +88,9 @@ Point, the markers and the overlays within follow the words they are at."
 
 (defun romacs-agent-log-tables--replace (beg end grid)
   "Replace the table BEG..END with GRID, another drawing of it, row by row.
-Only a row that holds someone's place is compared with its new text.  A grid
-in panels has each row several times: the table is then one row."
+Only a row that holds someone's place is compared with its new text.  When
+the two have different numbers of rows, as when only one is a grid in panels,
+the table is compared as one row."
   (let ((old (and (romacs-agent-log-tables--held-p beg end)
                   (romacs-agent-log-tables--row-ends (buffer-substring-no-properties beg end))))
         (new (romacs-agent-log-tables--row-ends grid)))
