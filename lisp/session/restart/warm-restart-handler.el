@@ -10,8 +10,8 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'desktop)
-(require 'seq)
 
 (defvar desktop-buffer-file-name)
 (defvar desktop-buffer-name)
@@ -32,43 +32,36 @@ A desktop restore handler may set this to t (only when `eq' to `armed')
 and return nil to decline restoring a buffer without error or rescue.")
 
 (defun warm-restart--windows ()
-  "Every frame as (FRAME STATE . WINDOWS): its `window-state-get', and each
-window as (WINDOW BUFFER START POINT)."
-  (mapcar (lambda (frame)
-            (cons frame
-                  (cons (window-state-get (frame-root-window frame))
-                        (mapcar (lambda (window)
-                                  (list window (window-buffer window) (window-start window) (window-point window)))
-                                (window-list frame 'never)))))
-          (frame-list)))
+  "Every frame's windows, each as (WINDOW BUFFER START POINT DEDICATED)."
+  (cl-loop for frame in (frame-list)
+           nconc (mapcar (lambda (window)
+                           (list window (window-buffer window) (window-start window) (window-point window)
+                                 (window-dedicated-p window)))
+                         (window-list frame 'never))))
 
-(defun warm-restart--unshow-in (frame made state windows)
-  "Take the buffers MADE says a handler made out of FRAME, which had STATE
-and WINDOWS before it, or neither if it is new."
-  (when-let* ((showing (seq-filter (lambda (window) (funcall made (window-buffer window))) (window-list frame 'never))))
-    (if (seq-some (lambda (entry) (not (window-live-p (car entry)))) windows)
-        ;; It deleted one of them too.
-        (window-state-put state (frame-root-window frame) 'safe)
-      (dolist (window showing)
-        (pcase (assq window windows)
-          (`(,_ ,before ,start ,point)
-           (when (and (buffer-live-p before) (not (eq before (window-buffer window))))
-             (set-window-buffer-start-and-point window before start point)))
-          (_ (pcase (window-deletable-p window)
-               ('t (delete-window window))
-               ('frame (delete-frame frame)))))))))
+(defun warm-restart--unshow-in (window before)
+  "Give WINDOW back what BEFORE, its `warm-restart--windows' entry, says it
+showed.  Without one it is new: delete it if it can be."
+  (pcase before
+    (`(,_ ,old ,start ,point ,dedicated)
+     (unless (or (eq old (window-buffer window)) (not (buffer-live-p old)))
+       (set-window-dedicated-p window nil)
+       (set-window-buffer-start-and-point window old start point)
+       (set-window-dedicated-p window dedicated)))
+    (_ (pcase (window-deletable-p window)
+         ('t (delete-window window))
+         ('frame (delete-frame (window-frame window)))))))
 
-(defun warm-restart--unshow (made before selected)
-  "Undo in each frame the showing of the buffers MADE says a handler made.
-BEFORE is `warm-restart--windows', and SELECTED the selected window, from
-before it.  A frame that shows none of them is as the user left it."
-  (let ((taken (funcall made (window-buffer))) (frame (window-frame selected)))
-    (dolist (each (frame-list))
-      (pcase-let ((`(,state . ,windows) (alist-get each before)))
-        (warm-restart--unshow-in each made state windows)))
-    (cond ((not taken))
-          ((window-live-p selected) (select-window selected 'norecord))
-          ((frame-live-p frame) (select-window (frame-selected-window frame) 'norecord)))))
+(defun warm-restart--unshow (buffer before selected)
+  "Take BUFFER, which a handler returned, out of the windows it was put in.
+BEFORE is `warm-restart--windows' and SELECTED the selected window, both
+from before the handler.  No other window is touched: the user may have
+changed it while the handler waited."
+  (let ((taken (eq (window-buffer) buffer)))
+    (dolist (window (get-buffer-window-list buffer 'never t))
+      (with-demoted-errors "Window of a restored buffer: %S"
+        (warm-restart--unshow-in window (assq window before))))
+    (when (and taken (window-live-p selected)) (select-window selected 'norecord))))
 
 (defun warm-restart--call-desktop-handler (record dirname buffers)
   "Call RECORD's desktop handler with DIRNAME's bindings, returning its buffer.
@@ -92,17 +85,14 @@ buffer has it taken out of them (`warm-restart--unshow')."
          (desktop-buffer-fail-count 0)
          (default-directory (plist-get record :directory))
          (warm-restart-handler-skipped 'armed)
-         (live (buffer-list)) (before (warm-restart--windows)) (selected (selected-window))
-         (buffer nil))
-    ;; Undone after the call, not wrapped around it: a turn holding a
-    ;; window configuration cannot wait aside, and a slow directory would
-    ;; stop the editor.
-    (unwind-protect
-        (setq buffer (save-current-buffer
-                       (funcall handler desktop-buffer-file-name desktop-buffer-name desktop-buffer-misc)))
-      (warm-restart--unshow (lambda (shown) (or (eq shown buffer) (not (memq shown live)))) before selected))
+         (before (warm-restart--windows)) (selected (selected-window))
+         ;; No window configuration is held around the call: a turn that
+         ;; holds one cannot wait aside, and a slow directory would stop
+         ;; the editor.
+         (buffer (save-current-buffer
+                   (funcall handler desktop-buffer-file-name desktop-buffer-name desktop-buffer-misc))))
     (cond ((eq warm-restart-handler-skipped t) (puthash (plist-get record :id) nil buffers))
-          ((buffer-live-p buffer) buffer)
+          ((buffer-live-p buffer) (warm-restart--unshow buffer before selected) buffer)
           (t (error "%s's handler made no buffer" mode)))))
 
 (provide 'warm-restart-handler)

@@ -14,8 +14,7 @@
 (define-derived-mode warm-restart-windows-tests--view-mode special-mode "WR View")
 
 (defun warm-restart-windows-tests--show (_file name _misc)
-  "A handler that shows NAME as `vc-dir' does, in another window it selects."
-  (delete-other-windows)
+  "A handler that shows NAME, in another window it selects."
   (select-window (split-window))
   (switch-to-buffer (get-buffer-create name))
   (warm-restart-windows-tests--view-mode)
@@ -101,10 +100,11 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (should (equal (car (warm-restart-windows-tests--state)) '("wr-left" "wr-right"))))))
 
 (defun warm-restart-windows-tests--layout ()
-  "What each window of every frame shows, the selected one's first."
-  (cons (buffer-name (window-buffer))
-        (cl-loop for (_frame _state . windows) in (warm-restart--windows)
-                 collect (mapcar (lambda (entry) (buffer-name (nth 1 entry))) windows))))
+  "What each window shows and where, the selected one's first."
+  (mapcar (lambda (window)
+            (list window (buffer-name (window-buffer window)) (window-start window) (window-point window)
+                  (window-dedicated-p window)))
+          (window-list nil 'never)))
 
 (defun warm-restart-windows-tests--called (handler)
   "Call HANDLER as a restore does; the buffer it made."
@@ -123,35 +123,83 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (kill-buffer "wr-view"))
     (should-not held)))
 
-(ert-deftest warm-restart-a-handler-s-windows-go-and-the-user-s-stay ()
-  (let ((user (get-buffer-create "wr-user")))
-    (unwind-protect
-        (save-window-excursion
-          (delete-other-windows)
-          (let* ((selected (selected-window)) (other (split-window)) (layout (warm-restart-windows-tests--layout)))
-            (warm-restart-windows-tests--called
-             (lambda (_file name _misc)
-               (select-window other)
-               (switch-to-buffer (get-buffer-create name))
-               (set-window-buffer (split-window) name)
-               (current-buffer)))
-            (should (equal (warm-restart-windows-tests--layout) layout))
-            (should (eq (selected-window) selected))
-            ;; What the user showed while it waited stays.
-            (warm-restart-windows-tests--called
-             (lambda (_file name _misc) (set-window-buffer other user) (get-buffer-create name)))
-            (should (eq (window-buffer other) user))))
-      (kill-buffer user)
-      (when (get-buffer "wr-view") (kill-buffer "wr-view")))))
+;; Each of these runs in two windows: TOP, selected and part-way down the
+;; user's buffer, and LOW below it.
+(defmacro warm-restart-windows-tests--with-windows (&rest body)
+  "Run BODY with windows `top' and `low' showing the buffer `user'."
+  `(let ((user (get-buffer-create "wr-user")))
+     (unwind-protect
+         (save-window-excursion
+           (delete-other-windows)
+           (with-current-buffer user (erase-buffer) (insert (make-string 40 ?\n)))
+           (switch-to-buffer user)
+           (let* ((top (selected-window)) (low (split-window)))
+             (set-window-start top 5)
+             (set-window-point top 9)
+             ,@body))
+       (dolist (name '("wr-user" "wr-view" "wr-other"))
+         (when (get-buffer name) (kill-buffer name))))))
 
-(ert-deftest warm-restart-a-handler-that-fails-leaves-the-windows-alone ()
-  (let ((layout (warm-restart-windows-tests--layout)))
-    (unwind-protect
-        (progn
-          (should-error (warm-restart-windows-tests--called
-                         (lambda (_file name _misc) (switch-to-buffer (get-buffer-create name)) (error "Unreadable"))))
-          (should (equal (warm-restart-windows-tests--layout) layout)))
-      (when (get-buffer "wr-view") (kill-buffer "wr-view")))))
+(ert-deftest warm-restart-a-handler-s-windows-go-and-the-user-s-stay ()
+  (warm-restart-windows-tests--with-windows
+   (let ((layout (warm-restart-windows-tests--layout)))
+     (warm-restart-windows-tests--called
+      (lambda (_file name _misc)
+        (switch-to-buffer (get-buffer-create name))
+        (select-window (split-window low))
+        (switch-to-buffer name)))
+     (should (equal (warm-restart-windows-tests--layout) layout))
+     (should (eq (selected-window) top)))))
+
+(ert-deftest warm-restart-what-the-user-does-while-a-handler-waits-stays ()
+  (warm-restart-windows-tests--with-windows
+   (let ((spare (split-window low)) added)
+     (warm-restart-windows-tests--called
+      (lambda (_file name _misc)
+        (prog1 (switch-to-buffer (get-buffer-create name))
+          ;; A command of the user's: a buffer made and shown, a window
+          ;; split and another deleted.
+          (run-at-time 0 nil (lambda ()
+                               (set-window-buffer low (get-buffer-create "wr-other"))
+                               (setq added (split-window low nil t))
+                               (delete-window spare)))
+          (with-timeout (10) (while (not added) (accept-process-output nil 0.01))))))
+     (should (equal (mapcar #'buffer-name (mapcar #'window-buffer (list top low added)))
+                    '("wr-user" "wr-other" "wr-other")))
+     (should (= (length (window-list nil 'never)) 3))
+     (should (eq (selected-window) top)))))
+
+(ert-deftest warm-restart-a-window-a-handler-dedicated-is-given-back ()
+  (dolist (dedicated '(nil mine t))
+    (warm-restart-windows-tests--with-windows
+     (dolist (window (list top low)) (set-window-dedicated-p window dedicated))
+     (let ((layout (warm-restart-windows-tests--layout)))
+       (should (buffer-live-p (warm-restart-windows-tests--called
+                               (lambda (_file name _misc)
+                                 (dolist (window (list top low))
+                                   (set-window-dedicated-p window nil)
+                                   (set-window-buffer window (get-buffer-create name))
+                                   (set-window-dedicated-p window t))
+                                 (get-buffer name)))))
+       (should (equal (warm-restart-windows-tests--layout) layout))))))
+
+(ert-deftest warm-restart-a-cleanup-that-fails-keeps-the-handler-s-buffer ()
+  (warm-restart-windows-tests--with-windows
+   (cl-letf (((symbol-function 'set-window-buffer-start-and-point) (lambda (&rest _) (error "No"))))
+     (should (equal (buffer-name (let ((debug-on-error nil))
+                                   (warm-restart-windows-tests--called
+                                    (lambda (_file name _misc) (set-window-buffer low (get-buffer-create name)) (get-buffer name)))))
+                    "wr-view")))))
+
+(ert-deftest warm-restart-a-handler-that-fails-leaves-the-windows-as-they-are ()
+  (warm-restart-windows-tests--with-windows
+   (should (equal (should-error (warm-restart-windows-tests--called
+                                 (lambda (_file name _misc)
+                                   (set-window-buffer low (get-buffer-create name))
+                                   (error "Unreadable"))))
+                  '(error "Unreadable")))
+   (should (equal (buffer-name (window-buffer low)) "wr-view"))
+   (should (eq (window-buffer top) user))))
 
 (defmacro warm-restart-windows-tests--unasked (&rest body)
   "Run BODY, where asking a remote host anything is an error."
