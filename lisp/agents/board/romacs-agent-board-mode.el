@@ -249,7 +249,7 @@ A parent:ID term matches threads directly delegated by session ID."
     (setq romacs-agent-board--project
           (unless romacs-agent-board--project
             (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))
-    (romacs-agent-board--redraw)
+    (romacs-agent-board--show-view)
     (romacs-list-goto id)
     (romacs-list-highlight)))
 
@@ -436,6 +436,7 @@ Another machine's is not: its connection is gone."
   (require 'romacs-agent-board)
   (setq romacs-agent-board--settled (plist-get how :settled)
         romacs-agent-board--words (plist-get how :words)
+        romacs-agent-board--project (plist-get how :project)
         romacs-agent-board--all-history (plist-get how :all-history)
         romacs-agent-board--window-size (plist-get how :window))
   (when romacs-agent-board--settled (romacs-agent-history-list))
