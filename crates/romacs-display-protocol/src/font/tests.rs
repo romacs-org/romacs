@@ -186,9 +186,9 @@ fn resolved_font_table_serde_round_trip() {
     let mut table = ResolvedFontTable::default();
     table.insert(ResolvedFontId(1), sample_font(1));
     table.insert(ResolvedFontId(2), sample_font(2));
-    let json = serde_json::to_string(&table).unwrap();
-    let back: ResolvedFontTable = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, table);
+    let json = serde_json::to_string(&*table).unwrap();
+    let back: HashMap<ResolvedFontId, ResolvedFont> = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, *table);
 }
 
 #[test]

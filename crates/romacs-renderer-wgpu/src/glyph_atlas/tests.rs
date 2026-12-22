@@ -358,6 +358,34 @@ fn page_pins_hold_across_every_pass_of_one_submission() {
     assert!(!pinned(&atlas));
 }
 
+/// The atlas draws from the frame's own tables: installing a frame, its
+/// child and the frame again copies none of them, and each frame's face ids
+/// find only its own characters.
+#[test]
+fn installing_a_frame_shares_its_font_tables() {
+    let Some((_, _, mut atlas)) = try_test_device_and_atlas() else {
+        return;
+    };
+    let glyph = romacs_display_protocol::font::ResolvedCharGlyph {
+        resolved_font_id: ResolvedFontId(1), glyph_id: ResolvedGlyphId::new(7), advance_px: 8.0,
+    };
+    let framed = |ch: char| {
+        let mut frame = romacs_display_protocol::FrameGlyphBuffer::default();
+        frame.char_fonts.entry(FaceId::new(0)).or_default().insert(ch, glyph);
+        frame.shaped_clusters.entry(FaceId::new(0)).or_default().insert(ch.to_string().into(), vec![]);
+        frame
+    };
+    let (root, child) = (framed('r'), framed('c'));
+    let face = Face::new(FaceId::new(0));
+    for (frame, own, other) in [(&root, 'r', 'c'), (&child, 'c', 'r'), (&root, 'r', 'c')] {
+        atlas.set_current_frame_fonts(frame.font_bindings());
+        assert!(atlas.frame_char_fonts.shares(&frame.char_fonts));
+        assert!(atlas.frame_shaped_clusters.shares(&frame.shaped_clusters));
+        assert_eq!(atlas.resolved_glyph_for_char(own, &face), Some(glyph));
+        assert_eq!(atlas.resolved_glyph_for_char(other, &face), None, "another frame's binding");
+    }
+}
+
 #[test]
 fn frame_font_installation_invalidates_atlas_on_catalog_generation_change() {
     let Some((_, _, mut atlas)) = try_test_device_and_atlas() else {

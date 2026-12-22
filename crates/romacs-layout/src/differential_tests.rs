@@ -5,6 +5,7 @@
 //! (`Store::window`), so these tests only make inputs: snapshots from a
 //! seeded generator, and sequences of edits laid out by one engine, whose
 //! cache then holds what the edits before left.
+mod retained;
 mod scroll;
 
 use crate::{LayoutEngine, test_fonts::face};
@@ -633,7 +634,7 @@ fn header_icon_survives_max_faces_clear() {
     };
     let check_fonts = |buf: &romacs_display_protocol::FrameGlyphBuffer, expect_icon: bool| {
         let mut saw_icon = false;
-        for (face_id, chars) in &buf.char_fonts {
+        for (face_id, chars) in buf.char_fonts.iter() {
             for (&ch, glyph) in chars {
                 assert!(buf.fonts.contains_key(&glyph.resolved_font_id),
                     "face {face_id:?} char {ch:?} references font {:?} missing from frame.fonts", glyph.resolved_font_id);

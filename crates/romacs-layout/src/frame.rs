@@ -4,8 +4,9 @@ use super::{LayoutEngine, Store, color, differ, face_at, ink, new_frame, px, win
 use crate::bars::paint_bars;
 use crate::catalog::stamp;
 use crate::shape::{Shape, hide_cursors_off, place_busy_logo, placed_windows};
+use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
 use romacs_display_protocol::{
-    Color, DisplayFrameId, FaceId, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
+    Color, DisplayFrameId, FaceId, FrameFaceMap, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
     PresentedFramePlacement, Rect,
 };
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, OneColumn, WindowEnd};
@@ -23,26 +24,34 @@ pub(super) struct Laid {
 
 /// What a frame held when its windows were laid out and its bars were
 /// not yet: its rounded fills, the first face id after its windows' faces,
-/// and its fonts. Its bars' glyphs are their own (`Glyphs::begin_bars`).
+/// and its font tables, shared with the frame until its bars add to them.
+/// Its bars' glyphs are their own (`Glyphs::begin_bars`).
 struct Bars {
     fills: usize,
-    faces: u32,
-    fonts: Vec<romacs_display_protocol::font::ResolvedFontId>,
+    next_face: u32,
+    faces: FrameFaceMap,
+    fonts: ResolvedFontTable,
+    char_fonts: CharFontTable,
+    shaped_clusters: ShapedClusterTable,
 }
 
 impl Bars {
-    fn of(frame: &FrameGlyphBuffer, faces: u32) -> Self {
-        Bars { fills: frame.rounded_fills.len(), faces, fonts: frame.fonts.keys().copied().collect() }
+    fn of(frame: &FrameGlyphBuffer, next_face: u32) -> Self {
+        Bars {
+            fills: frame.rounded_fills.len(), next_face,
+            faces: frame.faces.clone(), fonts: frame.fonts.clone(),
+            char_fonts: frame.char_fonts.clone(), shaped_clusters: frame.shaped_clusters.clone(),
+        }
     }
 
     /// Restore the faces and glyphs the windows alone published.
     fn undo(&self, frame: &mut FrameGlyphBuffer) {
         frame.rows.drop_bars();
         frame.rounded_fills.truncate(self.fills);
-        frame.faces.retain(|id, _| id.get() < self.faces);
-        frame.char_fonts.retain(|id, _| id.get() < self.faces);
-        frame.shaped_clusters.retain(|id, _| id.get() < self.faces);
-        frame.fonts.retain(|id, _| self.fonts.contains(id));
+        frame.faces = self.faces.clone();
+        frame.fonts = self.fonts.clone();
+        frame.char_fonts = self.char_fonts.clone();
+        frame.shaped_clusters = self.shaped_clusters.clone();
     }
 }
 
@@ -128,7 +137,7 @@ impl Laid {
             self.move_cursors(next, store)?;
         }
         if bars {
-            paint_bars(&mut self.frame, next, store, self.bars.faces)?;
+            paint_bars(&mut self.frame, next, store, self.bars.next_face)?;
             self.frame.layout_identity = next_layout_identity();
         }
         if store.check {
