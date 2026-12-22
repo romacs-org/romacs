@@ -165,21 +165,18 @@ refused as before."
              (nconc (nreverse items) (romacs-mcp--unicode-tree tail (1+ depth)))))
           (t value))))
 
-(defun romacs-mcp--unicode-value (value)
-  "VALUE, a JSON value, as JSON can carry it: VALUE itself when it
-serializes, else with its strings made Unicode (`romacs-mcp--unicode-tree')."
-  (if (ignore-errors (json-serialize value :false-object :false :null-object :null) t)
-      value
-    (romacs-mcp--unicode-tree value)))
+(defun romacs-mcp--json-text (value)
+  "VALUE, a JSON value, as the text of its JSON; when it does not
+serialize, with its strings made Unicode (`romacs-mcp--unicode-tree')."
+  (cl-flet ((bytes (value) (json-serialize value :false-object :false :null-object :null)))
+    (decode-coding-string (condition-case nil (bytes value)
+                            (error (bytes (romacs-mcp--unicode-tree value))))
+                          'utf-8)))
 
 (defun romacs-mcp--result (value failed modern)
   "Return the MODERN or legacy tool envelope for VALUE, an error if FAILED.
 Its text is Unicode: a raw byte in VALUE becomes U+FFFD, not a refusal."
-  (let* ((text (romacs-mcp--unicode
-                (if (stringp value) value
-                  (decode-coding-string
-                   (json-serialize (romacs-mcp--unicode-value value) :false-object :false :null-object :null)
-                   'utf-8))))
+  (let* ((text (if (stringp value) (romacs-mcp--unicode value) (romacs-mcp--json-text value)))
          (result (romacs-mcp--object
                   "content" (vector (romacs-mcp--object "type" "text" "text" text))
                   "isError" (if failed t :false))))
