@@ -19,6 +19,7 @@
 (eval-when-compile (require 'cl-lib))
 ;; The chrome faces, and where a layer ends (`romacs-chrome-bottom').
 (require 'romacs-chrome)
+(require 'romacs-truncate)
 
 (defgroup romacs-layer nil
   "Buffers shown in a layer over the frame."
@@ -546,7 +547,7 @@ fits unchanged; else the rows, one per line."
                                                         t t match 1)))
                        text t t))
          (lines (mapcar #'romacs-layer--untab (split-string abbreviated "\n")))
-         (rows (mapcan (lambda (line) (or (romacs-layer--toast-rows line columns) (list ""))) lines))
+         (rows (mapcan (lambda (line) (romacs-truncate-hang line columns #'romacs-layer--toast-rows)) lines))
          (budget (max 1 romacs-layer-toast-lines)))
     (cond
      ((and (equal abbreviated text) (<= (length rows) budget)

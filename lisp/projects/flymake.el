@@ -573,7 +573,7 @@ verify FILTER, a function, and sort them by COMPARE (using KEY)."
 
 (defface flymake-warning
   '((((supports :underline (:style wave)))
-     :underline (:style wave :color "deep sky blue"))
+     :underline (:style wave :color "DarkOrange"))
     (t
      :inherit warning))
   "Face used for marking warning regions."
@@ -581,7 +581,7 @@ verify FILTER, a function, and sort them by COMPARE (using KEY)."
 
 (defface flymake-note
   '((((supports :underline (:style wave)))
-     :underline (:style wave :color "yellow green"))
+     :underline (:style wave :color "deep sky blue"))
     (t
      :inherit warning))
   "Face used for marking note regions."
@@ -1090,6 +1090,19 @@ collections of diagnostics outside the buffer where this
   running reported-p disabled diags (foreign-diags
                                      (make-hash-table)))
 
+(defvar-local flymake--state-buffer nil
+  "The buffer `flymake--state' is of.
+An indirect clone starts with its base's, and copies of the base's marks.")
+
+(defun flymake--own-state ()
+  "Give this buffer a state of its own, without its base's if a clone."
+  (unless (eq flymake--state-buffer (current-buffer))
+    (when flymake--state-buffer
+      (mapc #'delete-overlay (flymake--really-all-overlays))
+      (setq flymake--state nil flymake-timer nil))
+    (setq flymake--state-buffer (current-buffer)))
+  (unless flymake--state (setq flymake--state (make-hash-table))))
+
 (defmacro flymake--with-backend-state (backend state-var &rest body)
   "Bind BACKEND's STATE-VAR to its state, run BODY."
   (declare (indent 2) (debug (sexp sexp &rest form)))
@@ -1424,6 +1437,7 @@ Interactively, with a prefix arg, FORCE is t."
                        #'start-on-display
                        'append 'local))
             (flymake-mode
+             (flymake--own-state)
              ;; The buffer about to be annotated is visible.  Check
              ;; necessary conditions to auto-set margins here (bug#77313)
              (when-let* ((w (and (eq flymake-indicator-type 'auto)
@@ -1528,14 +1542,18 @@ suitable for the current buffer.  The commands
 `flymake-reporting-backends' summarize the situation, as does the
 special *Flymake log* buffer."  :group 'flymake :lighter
   flymake-mode-line-format :keymap flymake-mode-map
+  (flymake--own-state)
   (cond
    ;; Turning the mode ON.
    (flymake-mode
     (add-hook 'after-change-functions 'flymake-after-change-function nil t)
     (add-hook 'after-save-hook 'flymake-after-save-hook nil t)
     (add-hook 'kill-buffer-hook 'flymake-kill-buffer-hook nil t)
+    ;; A new major mode, as after a revert, forgets the marks but leaves them.
+    (add-hook 'change-major-mode-hook 'flymake-kill-buffer-hook nil t)
     (add-hook 'post-command-hook 'flymake--update-current-eol-overlay nil t)
-    (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function t t)
+    ;; What is wrong at point matters more than the signature there.
+    (add-hook 'eldoc-documentation-functions 'flymake-eldoc-function -50 t)
 
     ;; Maybe auto-resize margins
     (when (and (eq flymake-indicator-type 'margins) flymake-autoresize-margins)
@@ -1545,7 +1563,6 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     ;; in-transit requests from other backends if `flymake-mode' was
     ;; already active.  I.e. `flymake-mode' function should be as
     ;; idempotent as possible.  See bug#69809.
-    (unless flymake--state (setq flymake--state (make-hash-table)))
     (setq flymake--recent-changes nil)
     (when flymake-start-on-flymake-mode (flymake-start t)))
 
@@ -1554,6 +1571,7 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (remove-hook 'after-change-functions 'flymake-after-change-function t)
     (remove-hook 'after-save-hook 'flymake-after-save-hook t)
     (remove-hook 'kill-buffer-hook 'flymake-kill-buffer-hook t)
+    (remove-hook 'change-major-mode-hook 'flymake-kill-buffer-hook t)
     (remove-hook 'post-command-hook 'flymake--update-current-eol-overlay t)
     ;;+(remove-hook 'find-file-hook (function flymake-find-file-hook) t)
     (remove-hook 'eldoc-documentation-functions 'flymake-eldoc-function t)
@@ -1649,18 +1667,27 @@ START and STOP and LEN are as in `after-change-functions'."
     (flymake-mode)
     (flymake-log :warning "Turned on in `flymake-find-file-hook'")))
 
+(defun flymake--eldoc-texts (diags destination)
+  "What DIAGS say at DESTINATION, a line each, after a glyph of its severity."
+  (mapconcat
+   (lambda (diag)
+     (let* ((name (pcase (flymake--severity (flymake-diagnostic-type diag))
+                    ((pred (<= (flymake--severity :error))) 'error)
+                    ((pred (<= (flymake--severity :warning))) 'warning)
+                    (_ 'note)))
+            (face (flymake--lookup-type-property (flymake-diagnostic-type diag) 'echo-face 'flymake-error-echo))
+            (glyph (and (fboundp 'romacs-icon) (romacs-icon name face))))
+       (propertize (concat glyph (and glyph " ") (string-trim-left (flymake--format-diagnostic diag destination nil)))
+                   'wrap-prefix (and glyph (make-string (1+ (string-width glyph)) ?\s)))))
+   diags "\n"))
+
 (defun flymake-eldoc-function (report-doc &rest _)
   "Document diagnostics at point.
 Intended for `eldoc-documentation-functions' (which see)."
   (when-let* ((diags (flymake-diagnostics (point))))
     (funcall report-doc
-             (mapconcat (lambda (d)
-                          (flymake--format-diagnostic d :eldoc 'echo-face))
-                        diags "\n")
-             :echo (mapconcat
-                    (lambda (d)
-                      (flymake--format-diagnostic d :eldoc-echo 'echo-face))
-                    diags "\n"))))
+             (flymake--eldoc-texts diags :eldoc)
+             :echo (flymake--eldoc-texts diags :eldoc-echo))))
 
 (defun flymake-goto-next-error (&optional n filter interactive)
   "Go to Nth next Flymake diagnostic that matches FILTER.

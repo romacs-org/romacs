@@ -243,6 +243,15 @@ makes none."
                                       (mapcar #'copy-sequence dirs))))
       (error (setq romacs-help-index-last-error err romacs-help-index--asked nil)))))
 
+(defun romacs-help-index-then (function)
+  "Return the index, or `pending' and call FUNCTION once a worker is done.
+Return nil without a worker to make one, or after one failed."
+  (or romacs-help-index
+      (progn (unless romacs-help-index-last-error (romacs-help-index-request))
+             (when romacs-help-index--future
+               (isolate-on-done romacs-help-index--future (lambda (_) (funcall function)))
+               'pending))))
+
 (defun romacs-help-index--done (future)
   "FUTURE, a job making the index, has resolved: take its index."
   (when (eq future romacs-help-index--future)
