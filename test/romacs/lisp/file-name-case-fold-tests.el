@@ -86,14 +86,6 @@
     (should-not (file-name-case-insensitive-p "/srv/gone/agent-1/deep"))
     (should (> (funcall calls) 0))))
 
-(defun file-name-case-fold-tests--mode (name)
-  (with-temp-buffer
-    (setq buffer-file-name name)
-    (unwind-protect
-        (progn (set-auto-mode--apply-alist '(("\\.cft\\'" . text-mode)) nil nil)
-               major-mode)
-      (setq buffer-file-name nil))))
-
 (defvar file-name-case-fold-tests--matched nil "Group 1 of the name, as the mode saw it.")
 (defun file-name-case-fold-tests-mode ()
   (setq major-mode 'file-name-case-fold-tests-mode
@@ -131,6 +123,21 @@
                     (progn (file-name-case-fold-tests--mode "/srv/a.C" alist)
                            file-name-case-fold-tests--matched))
                    '(("a" 1) (nil 1))))))
+
+(ert-deftest file-name-case-fold-tests-one-selection-asks-once ()
+  (let ((auto-mode-case-fold nil)
+        (alist '(("\\.gz\\'" nil t) ("\\.cft\\'" . text-mode))))
+    (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.CFT.GZ" alist))
+                   '((fundamental-mode 1) (text-mode 1))))))
+
+(ert-deftest file-name-case-fold-tests-kept-match-data-still-asks ()
+  "A caller that keeps the match data must not make a match look like none."
+  (let ((auto-coding-alist '(("\\.cft\\'" . no-conversion)))
+        (inhibit-changing-match-data t))
+    (set-match-data nil)
+    (should (equal (file-name-case-fold-tests--both (auto-coding-alist-lookup "/srv/a.CFT"))
+                   '((nil 1) (no-conversion 1))))
+    (should-not (match-data))))
 
 (ert-deftest file-name-case-fold-tests-unreached-invalid-regexp ()
   "An invalid regexp signals only where the file system's own rule reaches it."
@@ -175,6 +182,22 @@
         (case-fold-search 'callers))
     (should (equal (file-relative-name "/srv/a" "/srv") "a"))
     (should (equal file-name-case-fold-tests--shaped '(("/srv/a" callers))))))
+
+(defun file-name-case-fold-tests--parent (_operation _name) "/srv/A/")
+(put 'file-name-case-fold-tests--parent 'operations '(file-name-directory))
+
+(ert-deftest file-name-case-fold-tests-relative-name-follows-a-handler ()
+  "The names compared are the ones the walk's handlers give."
+  (cl-flet ((relative (folds)
+              (let ((read-file-name-completion-ignore-case nil)
+                    (file-name-case-fold-tests--folds folds)
+                    (file-name-case-fold-tests--asked nil)
+                    (file-name-handler-alist
+                     '(("/virtual\\'" . file-name-case-fold-tests--parent)
+                       ("" . file-name-case-fold-tests--handler))))
+                (list (file-relative-name "/srv/a/x" "/srv/virtual/")
+                      (length file-name-case-fold-tests--asked)))))
+    (should (equal (relative t) '("../x" 1)))))
 
 (ert-deftest file-name-case-fold-tests-relative-name ()
   (let ((read-file-name-completion-ignore-case nil))

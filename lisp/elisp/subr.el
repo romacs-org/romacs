@@ -6255,7 +6255,8 @@ only when the same one matches at the same places with `case-fold-search'
 nil and t, or none matches with either.  An invalid regexp counts as
 non-nil, for the caller's own match to signal.  Keep the match data."
   (save-match-data
-    (let (matters found)
+    (let ((inhibit-changing-match-data nil)
+          matters found)
       (while (and alist (not matters) (not found))
         (let* ((elt (car alist))
                (regexp (if (consp elt) (car elt) elt)))

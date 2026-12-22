@@ -3526,14 +3526,14 @@ Also applies to `magic-fallback-mode-alist'.")
   "Return matching mode entries in ALIST for file NAME, in order.
 If CASE-INSENSITIVE is non-nil, the file system of NAME is
 case-insensitive.  It can be a function that says so, called without
-arguments only when the answer can change the match."
+arguments at most once, when the answer can change the match."
   (let (modes)
     (while name
+      (when (and (functionp case-insensitive)
+                 (string-match-case-matters-p alist name))
+        (setq case-insensitive (and (save-match-data (funcall case-insensitive)) t)))
       (let ((newmode
-             (if (if (functionp case-insensitive)
-                     (and (string-match-case-matters-p alist name)
-                          (save-match-data (funcall case-insensitive)))
-                   case-insensitive)
+             (if (and case-insensitive (not (functionp case-insensitive)))
                  (let ((case-fold-search t))
                    (assoc-default name alist 'string-match))
                (or
@@ -5950,20 +5950,6 @@ Uses `backup-directory-alist' in the same way as
   "Return number of names file FILENAME has."
   (car (cdr (file-attributes filename))))
 
-(defun files--relative-case-matters-p (filename directory)
-  "Whether ignoring case can change FILENAME's name relative to DIRECTORY.
-Both are expanded and DIRECTORY ends in a slash.  Case matters when
-the first component of DIRECTORY that FILENAME does not share matches
-FILENAME's when case is ignored, or when a file name handler shapes
-the names compared."
-  (let* ((name (concat filename "/"))
-         (same (compare-strings directory nil nil name nil nil)))
-    (or (find-file-name-handler filename 'file-name-as-directory)
-        (find-file-name-handler directory 'file-name-directory)
-        (and (integerp same)
-             (let ((end (string-search "/" directory (1- (abs same)))))
-               (and end (string-prefix-p (substring directory 0 (1+ end)) name t)))))))
-
 (defun file-relative-name (filename &optional directory)
   "Convert FILENAME to be relative to DIRECTORY (default: `default-directory').
 This function returns a relative file name that is equivalent to FILENAME
@@ -5977,18 +5963,29 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
 	  (file-name-as-directory (expand-file-name (or directory
 							default-directory))))
     (setq filename (expand-file-name filename))
-    (let ((fremote (file-remote-p filename))
-	  (dremote (file-remote-p directory))
-	  (fold-case (or (and (files--relative-case-matters-p filename directory)
-			      (file-name-case-insensitive-p filename))
-			 ;; During bootstrap, it can happen that
-                         ;; `read-file-name-completion-ignore-case' is
-                         ;; not defined yet.
-                         ;; FIXME: `read-file-name-completion-ignore-case' is
-                         ;; a user-config which we shouldn't trust to reflect
-                         ;; the actual file system's semantics.
-			 (and (boundp 'read-file-name-completion-ignore-case)
-			      read-file-name-completion-ignore-case))))
+    (let* ((fremote (file-remote-p filename))
+	   (dremote (file-remote-p directory))
+	   (fold-case 'unknown)
+	   ;; Asking the file system can wait for the disk, so only a
+	   ;; comparison that turns on the answer asks, and once.
+	   (fold-case-p
+	    (lambda ()
+	      (when (eq fold-case 'unknown)
+		(setq fold-case
+		      ;; During bootstrap, it can happen that
+		      ;; `read-file-name-completion-ignore-case' is
+		      ;; not defined yet.
+		      ;; FIXME: `read-file-name-completion-ignore-case' is
+		      ;; a user-config which we shouldn't trust to reflect
+		      ;; the actual file system's semantics.
+		      (or (bound-and-true-p read-file-name-completion-ignore-case)
+			  (file-name-case-insensitive-p filename))))
+	      fold-case))
+	   (prefix-p
+	    (lambda (prefix name)
+	      (or (string-prefix-p prefix name)
+		  (and (string-prefix-p prefix name t)
+		       (funcall fold-case-p))))))
       (if ;; Conditions for separate trees
 	  (or
 	   ;; Test for different filesystems on DOS/Windows
@@ -5997,7 +5994,8 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
 	    (memq system-type '(ms-dos cygwin windows-nt))
 	    (or
 	     ;; Test for different drive letters
-	     (not (eq t (compare-strings filename 0 2 directory 0 2 fold-case)))
+	     (not (eq t (compare-strings filename 0 2 directory 0 2
+					   (funcall fold-case-p))))
 	     ;; Test for UNCs on different servers
 	     (not (string-equal-ignore-case
 		   (if (string-match "\\`//\\([^:/]+\\)/" filename)
@@ -6016,14 +6014,14 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
         (let ((ancestor ".")
 	      (filename-dir (file-name-as-directory filename)))
           (while (not
-		  (or (string-prefix-p directory filename-dir fold-case)
-		      (string-prefix-p directory filename fold-case)))
+		  (or (funcall prefix-p directory filename-dir)
+		      (funcall prefix-p directory filename)))
             (setq directory (file-name-directory (substring directory 0 -1))
 		  ancestor (if (equal ancestor ".")
 			       ".."
 			     (concat "../" ancestor))))
           ;; Now ancestor is empty, or .., or ../.., etc.
-          (if (string-prefix-p directory filename fold-case)
+          (if (funcall prefix-p directory filename)
 	      ;; We matched within FILENAME's directory part.
 	      ;; Add the rest of FILENAME onto ANCESTOR.
 	      (let ((rest (substring filename (length directory))))
