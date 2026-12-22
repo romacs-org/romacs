@@ -27,3 +27,12 @@ fn the_vm_and_its_child_have_gnus_linux_attributes() {
         .and_then(romacs_vm::Local::display).unwrap();
     assert_eq!(got, r#"((args pmem rss vsize thcount nice pri pcpu etime start ctime cstime cutime time stime utime cmajflt cminflt majflt minflt tpgid ttname sess pgrp ppid state comm group egid user euid) t t 1 t t "sleep" "/bin/sleep 30" t t nil)"#);
 }
+
+/// GNU gives /proc's order, in which the kernel lists processes by rising pid.
+#[test]
+fn processes_are_listed_in_procs_order() {
+    let mut vm = Vm::new();
+    let got = vm.eval_source("(let ((pids (list-system-processes))) (list (< 1 (length pids)) (equal pids (sort (copy-sequence pids) '<))))")
+        .and_then(romacs_vm::Local::display).unwrap();
+    assert_eq!(got, "(t t)");
+}
