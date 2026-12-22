@@ -214,6 +214,10 @@ HITS maps a thread id to why it matched."
           :more (plist-get page :more)
           :stamp (plist-get page :stamp))))
 
+(defconst romacs-mail-search--ages-last 300
+  "The seconds the ages in a list's rows (`12m', `3h') stand as they were
+read when the list is shown again.")
+
 (defun romacs-mail-search--wrap-source (sql-source &optional query)
   "Wrap `romacs-rows-sql' SQL-SOURCE to yield formatted mail thread rows for QUERY."
   (let* ((key-fn (romacs-rows-source-key sql-source))
@@ -233,6 +237,9 @@ HITS maps a thread id to why it matched."
            page)))
      :id 0
      :key (lambda (row &rest _) (aref row 7))
+     :current (lambda (stamp read)
+                (and (< (- (float-time) read) romacs-mail-search--ages-last)
+                     (romacs-rows-current-p sql-source stamp read)))
      :cancel (lambda (ticket) (romacs-rows-cancel sql-source ticket)))))
 
 ;;; Why rows matched

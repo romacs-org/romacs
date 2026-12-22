@@ -1,4 +1,4 @@
-;;; list-rows.el --- shared setup of a list of a source's rows  -*- lexical-binding: t -*-
+;;; list-rows.el --- shared setups of a list of a source's rows  -*- lexical-binding: t -*-
 
 (defun scaling--list-of-rows (n)
   "A list buffer, and a source of N rows, nothing shown."
@@ -9,5 +9,13 @@
       (romacs-list-rows-mode)
       (setq-local romacs-list-rows-columns '(("Id" 0 8 :align right) ("Title" 1 fill :face bold) ("Kind" 2 8))))
     (cons buffer (romacs-rows-sequence rows))))
+
+(defun scaling--list-of-rows-grown (n)
+  "A list buffer and its source of N rows, every one shown."
+  (let ((list (scaling--list-of-rows n)))
+    (with-current-buffer (car list)
+      (romacs-list-rows-show (cdr list))
+      (romacs-list-rows-grow))
+    list))
 
 (provide 'scaling-list-rows)
