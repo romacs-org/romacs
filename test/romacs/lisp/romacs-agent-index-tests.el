@@ -867,7 +867,9 @@ as a board of every session recorded would."
                               (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
                               (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                               (romacs-agent-index-tests--wait
-                               (lambda () (integerp (gethash "planOffer" (romacs-agent--read-json (expand-file-name "status.json" dir))))))
+                               ;; Its host may not have written the file yet.
+                               (lambda () (when-let* ((status (romacs-agent--read-json (expand-file-name "status.json" dir))))
+                                            (integerp (gethash "planOffer" status)))))
                               (let ((live (romacs-agent-get id t))
                                     (romacs-agent--held-notes (make-hash-table :test #'equal)))
                                 (setf (romacs-agent-connection live) client)
