@@ -291,7 +291,8 @@ The list rows are kept in `romacs-mail-tree--formatted'."
            (let ((i (+ start k)))
              (unless (aref cache i) (aset cache i (funcall format i)))))
          page))
-     :id 0
+     ;; `romacs-mail-tree--refresh-in-place' says what changes.
+     :id 0 :current #'always
      :key (romacs-rows-source-key inner))))
 
 (defun romacs-mail-tree--formatter (visible width places)

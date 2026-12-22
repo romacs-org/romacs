@@ -223,6 +223,203 @@
     ;; Nobody listens once the list is gone.
     (should-not (romacs-rows-source-listeners source))))
 
+;;; Shown again, or some rows changed
+
+(defmacro romacs-list-rows-tests--reads (&rest body)
+  "How many pages BODY reads from the list's source."
+  (declare (indent 0) (debug t))
+  `(let* ((reads 0) (ask (romacs-rows-source-ask romacs-list-rows--source)))
+     (setf (romacs-rows-source-ask romacs-list-rows--source)
+           (lambda (&rest args) (setq reads (1+ reads)) (apply ask args)))
+     (unwind-protect (progn ,@body reads)
+       (setf (romacs-rows-source-ask romacs-list-rows--source) ask))))
+
+(defun romacs-list-rows-tests--db (n)
+  "A database of N rows, and a source of them by their `at'."
+  (let ((db (sqlite-open)))
+    (sqlite-execute db "create table item (id integer primary key, title text, kind text, at integer)")
+    (dotimes (i n) (sqlite-execute db "insert into item values (?, ?, ?, ?)" (list i (format "title %d" i) "k" i)))
+    (cons db (romacs-rows-sql db :from "item" :columns '("title" "kind") :order '(("at" . asc))))))
+
+(ert-deftest romacs-list-rows-shown-again-unchanged-reads-nothing ()
+  (pcase-let ((`(,db . ,sql) (romacs-list-rows-tests--db 300)))
+    (dolist (source (list (romacs-rows-sequence (romacs-list-rows-tests--rows 300)) sql))
+      (romacs-list-rows-tests--with source
+        (romacs-list-rows-grow)
+        (romacs-list-goto 200)
+        (let ((tick (buffer-modified-tick)))
+          (should (= 0 (romacs-list-rows-tests--reads (romacs-list--shown-in (selected-window)))))
+          (should (= tick (buffer-modified-tick))))
+        (should (= (length (romacs-list-rows-tests--ids)) 300))
+        (should (= (plist-get (romacs-list-row) :id) 200))))
+    ;; Changed with nobody told: its stamp says so.
+    (romacs-list-rows-tests--with sql
+      (romacs-list-rows-grow)
+      (sqlite-execute db "update item set title = 'told no one' where id = 3")
+      (romacs-list--shown-in (selected-window))
+      (should (string-search "told no one" (buffer-string))))))
+
+(ert-deftest romacs-list-rows-shown-again-otherwise-is-drawn ()
+  "A width, columns, a change while hidden or a source that can't tell."
+  (let* ((rows (romacs-list-rows-tests--rows 300)) (source (romacs-rows-sequence rows))
+         (again (lambda () (romacs-list-rows-tests--reads (romacs-list--shown-in (selected-window))))))
+    (romacs-list-rows-tests--with source
+      (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_) 37))) (should (< 0 (funcall again))))
+      (should (< 0 (funcall again)))
+      (should (= 0 (funcall again)))
+      (setq romacs-list-rows-columns (butlast romacs-list-rows-tests--columns))
+      (should (< 0 (funcall again)))
+      (should (= 0 (funcall again)))
+      (aset rows 2 (vector 2 "replaced" nil))
+      (romacs-rows-changed source)
+      (should (< 0 (funcall again)))
+      (should (string-search "replaced" (buffer-string)))
+      (setf (romacs-rows-source-current source) nil)
+      (should (< 0 (funcall again))))))
+
+(ert-deftest romacs-list-rows-named-rows-are-written-in-place ()
+  (let* ((rows (romacs-list-rows-tests--rows 900)) (source (romacs-rows-sequence rows)))
+    (romacs-list-rows-tests--with source
+      (romacs-list-rows-grow)
+      (let ((two (split-window-below)))
+        ;; One window in the row, the other at the start of the next.
+        (romacs-list-goto 700)
+        (goto-char (pos-bol))
+        (set-window-start nil (point))
+        (move-to-column 9)
+        (set-window-point nil (point))
+        (set-window-point two (romacs-list--find 701))
+        (set-window-start two (romacs-list--find 701))
+        (set-marker (mark-marker) (+ 12 (romacs-list--find 700)))
+        (aset rows 700 (vector 700 "a title much longer than it was" "new"))
+        (aset rows 4 (vector 4 "" nil))
+        ;; Told of twice, both are written, a page each and no other row.
+        (romacs-rows-changed source '(700 4))
+        (romacs-rows-changed source '(700))
+        (should (= 2 (romacs-list-rows-tests--reads (romacs-list-rows--turn (current-buffer)))))
+        (should-not romacs-list-rows--due)
+        (romacs-list-rows-tests--same (buffer-string) rows)
+        (should (equal (list (get-text-property (window-point) 'romacs-list-id) (current-column)) '(700 9)))
+        (should (= (mark t) (+ 12 (romacs-list--find 700))))
+        (dolist (at (list (window-point two) (window-start two)))
+          (should (= at (romacs-list--find 701))))
+        (should (= (window-start) (romacs-list--find 700)))
+        (should-not (buffer-modified-p))))))
+
+(ert-deftest romacs-list-rows-named-rows-of-a-table-leave-it-growing ()
+  (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 900)))
+    (romacs-list-rows-tests--with source
+      (let ((held (plist-get romacs-list-rows--ends :rows)))
+        (sqlite-execute db "update item set title = 'renamed' where id = 5")
+        (romacs-rows-changed source '(5))
+        (romacs-list-rows--turn (current-buffer))
+        (should (string-search "renamed" (buffer-string)))
+        (should (= held (plist-get romacs-list-rows--ends :rows)))
+        ;; It is of the table as it is now: growth adds to it.
+        (should (eq t (romacs-list-rows--grow-once 'more)))
+        (should (< held (plist-get romacs-list-rows--ends :rows))))
+      (romacs-list-rows-grow)
+      (should (equal (romacs-list-rows-tests--ids) (number-sequence 0 899))))))
+
+(ert-deftest romacs-list-rows-a-named-row-vouches-for-no-other ()
+  "A row changed with nobody told yet shows once the list is shown again,
+whether the row named was written before that or not."
+  (dolist (hidden '(nil t))
+    (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 90)))
+      (romacs-list-rows-tests--with source
+        (romacs-list-rows-grow)
+        (sqlite-execute db "update item set title = 'named' where id = 5")
+        (romacs-rows-changed source '(5))
+        (sqlite-execute db "update item set title = 'untold' where id = 8")
+        (unless hidden (romacs-list-rows--turn (current-buffer)))
+        (romacs-list--shown-in (selected-window))
+        (dolist (title '("named" "untold")) (should (string-search title (buffer-string))))))))
+
+(ert-deftest romacs-list-rows-shown-again-narrowed-is-drawn-once-widened ()
+  "All of it, not only the row named while it was hidden."
+  (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 90)))
+    (romacs-list-rows-tests--with source
+      (romacs-list-rows-grow)
+      (sqlite-execute db "update item set title = 'named' where id = 5")
+      (romacs-rows-changed source '(5))
+      (sqlite-execute db "update item set title = 'untold' where id = 8")
+      (narrow-to-region (point-min) (pos-bol 3))
+      (romacs-list--shown-in (selected-window))
+      (widen)
+      (romacs-list-rows--turn (current-buffer))
+      (dolist (title '("named" "untold")) (should (string-search title (buffer-string)))))))
+
+(ert-deftest romacs-list-rows-names-go-when-the-list-is-drawn ()
+  "A row named after a draw is written alone, whatever was named before it."
+  (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 900)))
+    (romacs-list-rows-tests--with source
+      (sqlite-execute db "update item set kind = 'x'")
+      (romacs-rows-changed source (number-sequence 0 199))
+      (romacs-list--shown-in (selected-window))
+      (should-not romacs-list-rows--named)
+      (romacs-list-rows-grow)
+      (romacs-rows-changed source '(5))
+      (should (= 1 (romacs-list-rows-tests--reads (romacs-list-rows--turn (current-buffer)))))
+      (should (= 900 (plist-get romacs-list-rows--ends :rows))))))
+
+(ert-deftest romacs-list-rows-many-named-rows-are-drawn-again ()
+  "More than are worth looking for: the list is drawn, their names let go."
+  (let* ((rows (romacs-list-rows-tests--rows 300)) (source (romacs-rows-sequence rows)))
+    (romacs-list-rows-tests--with source
+      (dolist (case '((200000 . 200) (500 . 2)))
+        (romacs-list-rows-grow)
+        (let ((romacs-list-rows--looks (car case)) (ids (number-sequence 0 (1- (cdr case)))))
+          (romacs-rows-changed source ids)
+          (should (= 1 (romacs-list-rows-tests--reads (romacs-list-rows--turn (current-buffer)))))
+          (should-not romacs-list-rows--named)
+          ;; Quit while rows were read: which they were is not known then.
+          (romacs-rows-changed source ids)
+          (cl-letf (((symbol-function 'romacs-list-rows--page-size) (lambda () (signal 'quit nil))))
+            (condition-case nil (romacs-list-rows--renew) (quit nil)))
+          (romacs-rows-changed source '(1))
+          (should-not romacs-list-rows--named)
+          (should (eq (car romacs-list-rows--due) #'romacs-list-rows-redraw))
+          (romacs-list-rows--turn (current-buffer))
+          (should-not romacs-list-rows--due))))))
+
+(ert-deftest romacs-list-rows-a-named-row-that-moved-came-or-went-is-drawn ()
+  (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 90)))
+    (romacs-list-rows-tests--with source
+      (pcase-dolist (`(,sql . ,id) '(("update item set at = 1000 where id = 5" . 5)
+                                     ("insert into item values (500, 'new', 'k', 7)" . 500)
+                                     ("delete from item where id = 9" . 9)))
+        (romacs-list-rows-grow)
+        (sqlite-execute db sql)
+        (romacs-rows-changed source (list id))
+        (romacs-list-rows--turn (current-buffer))
+        (romacs-list-rows-grow)
+        (should (equal (romacs-list-rows-tests--ids)
+                       (mapcar #'car (sqlite-select db "select id from item order by at, id"))))))))
+
+(ert-deftest romacs-list-rows-a-named-row-among-others-changed-is-drawn ()
+  "Rows named, then any: all are read; a filter finds what matches now."
+  (let* ((rows (romacs-list-rows-tests--rows 90)) (source (romacs-rows-sequence rows)))
+    (romacs-list-rows-tests--with source
+      (romacs-list-rows-grow)
+      (aset rows 3 (vector 3 "three" nil))
+      (aset rows 8 (vector 8 "eight" nil))
+      (romacs-rows-changed source '(3))
+      (romacs-rows-changed source)
+      (romacs-rows-changed source '(3))
+      (romacs-list-rows--turn (current-buffer))
+      (romacs-list-rows-grow)
+      (romacs-list-rows-tests--same (buffer-string) rows))
+    (romacs-list-rows-tests--with source
+      (romacs-list-rows-show source '(:filter "three" :cells (0 1 2)))
+      (romacs-list-rows-grow)
+      (should (equal (romacs-list-rows-tests--ids) '(3)))
+      (aset rows 3 (vector 3 "other" nil))
+      (aset rows 8 (vector 8 "three" nil))
+      (romacs-rows-changed source '(3 8))
+      (romacs-list-rows--turn (current-buffer))
+      (romacs-list-rows-grow)
+      (should (equal (romacs-list-rows-tests--ids) '(8))))))
+
 (ert-deftest romacs-list-rows-narrowed-takes-no-row ()
   (let* ((rows (romacs-list-rows-tests--rows 6)) (land nil) (slow nil)
          (source (romacs-rows-source (lambda (_view anchor _n land-it)
