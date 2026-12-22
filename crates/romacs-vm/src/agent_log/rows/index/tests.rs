@@ -29,13 +29,19 @@ fn status(root: &Path, id: &str, harness: &str, state: &str, updated: f64, host:
     publish(root, &format!("{id}/status.json"), &text.to_string());
 }
 
-/// Ask until the store is read.
-fn ready(store: &mut Store, root: &Path) {
+/// Ask until the store is read, SINCE then where it is not watched.
+fn ready_since(store: &mut Store, root: &Path, since: Option<Instant>) {
     let end = Instant::now() + Duration::from_secs(20);
-    while store.ask(root, None, false).unwrap() == State::Reading {
+    while store.ask(root, since, false).unwrap() == State::Reading {
         assert!(Instant::now() < end, "the store was never read");
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// Ask until the store is read with all written before now. On Linux its
+/// feed alone must tell of that; elsewhere only a look begun since can.
+fn ready(store: &mut Store, root: &Path) {
+    ready_since(store, root, cfg!(not(target_os = "linux")).then(Instant::now));
 }
 
 fn opened(root: &Path) -> Store {
@@ -56,6 +62,11 @@ fn window(store: &mut Store, root: &Path, limit: usize) -> Vec<String> {
 
 fn children(store: &mut Store, root: &Path, parent: &str) -> Vec<String> {
     ready(store, root);
+    under(store, parent)
+}
+
+/// PARENT's children as the index has them, asking nothing.
+fn under(store: &Store, parent: &str) -> Vec<String> {
     listed(store.index().unwrap().rows(Some(parent), usize::MAX, |_| false))
 }
 
@@ -217,9 +228,46 @@ fn a_lost_or_absent_feed_compares_and_reads_only_what_moved() {
     assert_eq!(requested(&mut store, root, Some("s01"), "ask-s06").as_deref(), Some("s06"), "none is said only of a look since");
     store.feed = None;
     manifest(root, "s07", "claude", Some("s01"), None);
-    store.looked = Instant::now().checked_sub(Duration::from_mins(1));
-    assert_eq!(children(&mut store, root, "s01"), ["s07", "s06", "s05"], "too old to answer from");
+    store.age(3);
+    ready_since(&mut store, root, None);
+    assert_eq!(under(&store, "s01"), ["s07", "s06", "s05"], "too old to answer from");
     assert!(store.reads.iter().all(|id| ["s05", "s06", "s07"].contains(&id.as_str())), "{:?}", store.reads);
+}
+
+/// Unwatched, a look's answers stand for their time, then once more while
+/// the next is made, and no longer.
+#[test]
+fn a_sampled_answer_stands_until_the_look_after_it() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    for id in ["lead", "old"] { manifest(root, id, "claude", None, None); }
+    let mut store = opened(root);
+    let mut place = store.place(root, false).unwrap();
+    store.feed = None;
+    manifest(root, "new", "claude", Some("lead"), None);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    assert!(store.reading.is_none() && under(&store, "lead").is_empty(), "no look is due");
+
+    store.age(1);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    assert!(store.reading.is_some() && under(&store, "lead").is_empty(), "answered while the next is made");
+    let end = Instant::now() + Duration::from_secs(20);
+    while under(&store, "lead").is_empty() {
+        assert!(Instant::now() < end, "the look was never taken");
+        std::thread::sleep(Duration::from_millis(1));
+        assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    }
+    assert_eq!(store.index().unwrap().since(place), ["new"]);
+    assert_eq!(store.reads, ["new"]);
+
+    place = store.index().unwrap().place_now();
+    store.feed = None;
+    fs::remove_dir_all(root.join("new")).unwrap();
+    store.age(3);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Reading, "too old to answer from");
+    ready_since(&mut store, root, None);
+    assert_eq!(store.index().unwrap().since(place), ["new"], "gone");
+    assert_eq!(store.reads, ["new"], "nothing else is read");
 }
 
 #[test]
@@ -368,4 +416,16 @@ fn a_kept_index_says_what_a_new_one_does() {
         }
         fresh.reads.clear();
     }
+}
+
+#[test]
+fn a_session_added_after_an_empty_sample_is_a_change() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let mut store = opened(root);
+    let place = store.index().unwrap().place_now();
+    store.feed = None;
+    manifest(root, "first", "claude", None, None);
+    ready_since(&mut store, root, Some(Instant::now()));
+    assert_eq!(store.index().unwrap().since(place), ["first"]);
 }
