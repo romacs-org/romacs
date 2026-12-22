@@ -5,7 +5,7 @@ use super::{Fwd, per_buffer::{FILE_NAME, FILE_TRUENAME}};
 use crate::{Value, Vm, list_index::Kind, prim::Fault, table::watch::Watch};
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type Position = (i64, u32);
 type Identity = (u64, u64);
@@ -173,20 +173,16 @@ impl Vm {
             return Ok(self.buffer_order.entry(node).1);
         }
         let current = self.buffer_cell();
-        if self.order_node(current).is_none() && self.matches_visit(current, key) {
+        if let Key::Name(name) = key && self.order_node(current).is_none() && self.visits_name(current, name) {
             return Ok(current);
         }
         Ok(Value::NIL)
     }
 
-    fn matches_visit(&self, buffer: Value, key: &Key) -> bool {
-        let Some(fields) = buffer.object_index_if().and_then(|i| self.objects.per_buffer(i)) else { return false; };
-        let Some(name) = fields.get(FILE_NAME).and_then(|v| self.str_view(v)) else { return false; };
-        match key {
-            Key::Name(bytes) => name.external_bytes().as_ref() == bytes,
-            Key::Saved(path) => fields.truename.as_deref().map(std::ffi::OsStr::from_bytes).map(Path::new) == Some(path),
-            _ => false,
-        }
+    fn visits_name(&self, buffer: Value, name: &[u8]) -> bool {
+        buffer.object_index_if().and_then(|i| self.objects.per_buffer(i))
+            .and_then(|fields| self.str_view(fields.get(FILE_NAME)?))
+            .is_some_and(|visited| visited.external_bytes().as_ref() == name)
     }
 
     pub(crate) fn truename_indexed(&mut self, slot: usize) -> bool {
