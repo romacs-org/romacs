@@ -14,11 +14,10 @@
 ;;
 ;; and shows a source with `romacs-list-rows-show'.
 ;;
-;; The stretch is of one state of the source: once its pages are :stamp'ed
-;; anew, or it says its rows changed (`romacs-rows-changed'), the list is
-;; drawn again, every window on its row; when it names them, and each is
-;; where it was, only their lines are.  Shown again unchanged, it stays as it
-;; is.  What it shows stays until the rows that replace it are printed.
+;; The stretch is of one state of the source: its pages :stamp'ed anew, or its
+;; rows said to be changed (`romacs-rows-changed'), it is drawn again, every
+;; window on its row, or only the lines of the rows named when each is where it
+;; was.  What it shows stays until the rows that replace it are printed.
 
 ;;; Code:
 
@@ -41,10 +40,7 @@ saying how many it holds.  A filtered list may go past it by a slice."
 (defconst romacs-list-rows--budget 0.002 "The seconds a turn of growth takes.")
 (defconst romacs-list-rows--rest 1 "The seconds growth rests after its source changed or failed.")
 (defconst romacs-list-rows--often 0.1 "The seconds from a draw because rows changed to the next.")
-
-(defvar romacs-list-rows--looks 200000
-  "The most lines looked at for rows that changed, each looked for from the
-first; past it the list is drawn again.")
+(defvar romacs-list-rows--looks 200000 "The most lines looked at for rows that changed, before all are drawn.")
 
 (defvar-local romacs-list-rows-slice 500
   "The rows one slice of growth asks for.  A list whose rows take Lisp to
@@ -579,13 +575,15 @@ narrowed list only when ASKED: it is widened."
     (and romacs-list-rows--ends (eql romacs-list-drawn-width width)
          (equal romacs-list-rows--printed (romacs-list-rows--spec romacs-list-rows-columns width)))))
 
+(defun romacs-list-rows-current-p ()
+  "Whether the list, but for rows its source named, shows what a draw would."
+  (and (memq (car romacs-list-rows--due) '(nil romacs-list-rows--renew)) (romacs-list-rows--laid-out-p)
+       (romacs-rows-current-p romacs-list-rows--source (plist-get romacs-list-rows--ends :since)
+                              (plist-get romacs-list-rows--ends :read))))
+
 (defun romacs-list-rows--shown ()
   "Bring the list, shown again, up to its source: its `romacs-list-shown-function'."
-  (let ((renews (eq (car romacs-list-rows--due) #'romacs-list-rows--renew)) (ends romacs-list-rows--ends))
-    (cond ((not (and (or renews (not romacs-list-rows--due)) (romacs-list-rows--laid-out-p)
-                     (romacs-rows-current-p romacs-list-rows--source (plist-get ends :since) (plist-get ends :read))))
-           (romacs-list-rows-redraw))
-          (renews (romacs-list-rows--freshen))))
+  (if (romacs-list-rows-current-p) (romacs-list-rows--freshen) (romacs-list-rows-redraw))
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows--renewal (id)
@@ -748,6 +746,17 @@ and put the mark on it, so the pop goes there."
      (goto-char (point-min))
      (or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :less))))
    'less))
+
+(defun romacs-list-rows-find (id key)
+  "Move to the row named ID, of the source's KEY; return its start, or nil.
+No text yet, its page is shown; with more windows, it is grown to if it can."
+  (let ((there (lambda () (romacs-list-goto id))) (windows (romacs-list-windows (current-buffer))))
+    (cond ((or (funcall there) (and (cdr windows) (romacs-list-rows--grow-until there nil))))
+          ((not (or (buffer-narrowed-p) (and (cdr windows) (< (plist-get romacs-list-rows--ends :rows) romacs-list-rows-limit))))
+           (romacs-list-rows--show-spots
+            `((,(car windows) ,id ,key ,(if windows (/ (window-body-height (car windows)) 2) 0) 0)
+              ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots))) t)
+           (funcall there)))))
 
 (defun romacs-list-rows-goto (n)
   "Move to row N, counted from 1."
