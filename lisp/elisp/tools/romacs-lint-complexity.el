@@ -22,22 +22,26 @@
       (setq found (romacs-lint-complexity--mentions-p name (pop form))))
     (or found (eq form name))))
 
-(defun romacs-lint-complexity--step-p (value)
-  "Does VALUE move a position by a fixed count, or back to a fixed place?"
+(defun romacs-lint-complexity--step-p (var value)
+  "Does VALUE leave VAR in place, or a fixed count or a fixed place away?"
   (pcase value
-    ((or (pred integerp) '(point-min) `(,(or '1+ '1-) ,_)
-         `(,(or '+ '-) ,_ ,(pred integerp)) `(+ ,(pred integerp) ,_))
+    ((or (pred integerp) '(point-min) `(or ,(pred (eq var)) . ,_) `(,(or '1+ '1-) ,(pred (eq var)))
+         `(,(or '+ '-) ,(pred (eq var)) ,(pred integerp)) `(+ ,(pred integerp) ,(pred (eq var))))
      t)))
+
+(defun romacs-lint-complexity--parent-p (var value)
+  "Is VALUE what VAR leads to, as a parent or an alias, and no next item?"
+  (and (consp value) (not (romacs-lint-complexity--step-p var value))
+       (romacs-lint-complexity--mentions-p var value)
+       (not (and (symbolp (car value))
+                 (string-match-p "next\\|prev\\|sibling\\|c[ad]*dr\\'\\|forward\\|backward" (symbol-name (car value)))))))
 
 (defun romacs-lint-complexity--update (var value own record)
   "Record facts about VAR assigned VALUE, respecting definitions in OWN."
   (when (and var (symbolp var))
     ;; A start a fixed step on can still copy most of the text again.
-    (unless (romacs-lint-complexity--step-p value) (funcall record 'assign var nil))
-    (funcall record (if (and (consp value) (not (romacs-lint-complexity--step-p value))
-                             (romacs-lint-complexity--mentions-p var value))
-                        'chain 'fresh)
-             var nil))
+    (unless (romacs-lint-complexity--step-p var value) (funcall record 'assign var nil))
+    (funcall record (if (romacs-lint-complexity--parent-p var value) 'chain 'fresh) var nil))
   (when (and var (symbolp var) (consp value) (proper-list-p value))
     (let ((op (car value)) (args (cdr value)))
       (cond

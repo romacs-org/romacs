@@ -73,6 +73,9 @@
                   (make-process :name "x" :command '("x") :sentinel (lambda (&rest _) (demo-work)))
                   (isolate-spawn (lambda () (demo-work)))
                   (call-process "x" nil 0)
+                  (call-process-region 1 2 "x" nil 0)
+                  (shell-command "x &")
+                  (insert-text-button "x" 'action (lambda (_) (demo-work)))
                   '(demo-work)))
     (ert-info ((prin1-to-string body))
       (should-not (romacs-lint-reach-tests--findings
@@ -85,6 +88,17 @@
   (should-not (romacs-lint-reach-tests--findings
                '(defun demo () (remove-hook 'post-command-hook #'demo) (process-lines "git"))
                '(add-hook 'post-command-hook #'demo)))
+  ;; What decides runs each time, and a hook left and taken again is not left.
+  (dolist (body '((when (string-search "ready" (shell-command-to-string "status"))
+                    (remove-hook 'post-command-hook #'demo) (process-lines "git"))
+                  (when-let* ((it (process-lines "status"))) (remove-hook 'post-command-hook #'demo) it)
+                  (progn (remove-hook 'post-command-hook #'other) (process-lines "git"))))
+    (ert-info ((prin1-to-string body))
+      (should (string-search "after every command, `demo' reaches"
+                             (romacs-lint-reach-tests--one "hot-path" `(defun demo () ,body) '(add-hook 'post-command-hook #'demo))))))
+  (dolist (forms '(((remove-hook 'post-command-hook #'other) (process-lines "git"))
+                   ((remove-hook 'post-command-hook #'demo) (process-lines "git") (add-hook 'post-command-hook #'demo))))
+    (romacs-lint-reach-tests--one "hot-path" `(defun demo () ,@forms) '(add-hook 'post-command-hook #'demo)))
   ;; These run again and again.
   (romacs-lint-reach-tests--one "hot-path" '(defun demo () (process-lines "git") (unless live (remove-hook 'post-command-hook #'demo)))
                                 '(add-hook 'post-command-hook #'demo))
@@ -108,10 +122,14 @@
                   (pcase-let ((`(,a) (work))) a)
                   (dolist (x (work)) (ignore x))
                   (cl-flet ((local () (work))) (local))
+                  (pcase (work) (1 2))
+                  (cl-destructuring-bind (a) (work) a)
+                  (while-let ((x (work))) x)
+                  (cl-loop for x in (work) collect x)
                   (mapc (lambda (x) (work)) '(1))
                   (unwind-protect (work) nil)))
     (ert-info ((prin1-to-string body))
-      (romacs-lint-reach-tests--one "hot-path" '(defun work () (sleep-for 1)) `(defun demo () ,body)
+      (romacs-lint-reach-tests--one "hot-path" '(defun work () (directory-files "d")) `(defun demo () ,body)
                                     '(add-hook 'post-command-hook #'demo)))))
 
 (ert-deftest romacs-lint-reach-no-invented-calls ()
@@ -124,6 +142,13 @@
                   (condition-case work (ignore) (error nil))
                   (condition-case nil (ignore) (work nil))
                   (cl-flet ((work () nil)) nil)
+                  (letrec ((work 1)) work)
+                  (dlet ((work 1)) work)
+                  (while-let ((work x)) work)
+                  (cl-destructuring-bind (work x) y x)
+                  (seq-let (work x) y x)
+                  (with-slots (work x) y x)
+                  (cl-loop for (work x) in y collect x)
                   (condition-case nil (with-temp-buffer (font-lock-ensure)) (error nil))
                   (condition-case nil (run-with-timer 0 nil #'work) (error nil))
                   `(work ,x)))
@@ -141,6 +166,15 @@
       (romacs-lint-reach-tests--one "hot-path" definition '(add-hook 'post-command-hook #'demo))))
   (should-not (romacs-lint-reach-tests--findings
                '(add-hook '(a b) #'demo) '(add-hook hook #'demo) '(add-hook) '(defun) '(cond . x) '(let x) '(x . y) 7 '(dolist x)))
+  ;; Every method of a generic counts.
+  (dolist (order '(identity reverse))
+    (apply #'romacs-lint-reach-tests--one "hot-path" '(add-hook 'post-command-hook #'demo)
+           (funcall order '((cl-defmethod demo ((x integer)) (sleep-for x)) (cl-defmethod demo ((x string)) x)))))
+  (dolist (body '((condition-case nil (ignore) (error . t)) (pcase x ('a . foo)) (cl-case x (a . b)) #'[a] (function)
+                  (cl-flet ((a . b) c) 1) (let ((a . b)) 1) (cond (a . b)) (when . x) (when a . x) (cl-loop for) (cl-loop . x)
+                  (dolist) (mapc) (mapc (lambda (x) . 7) y) (add-hook 'post-command-hook (lambda . x)) (add-hook) (put 'x 'romacs-lint-cost) (make-process :filter) (remove-hook 'post-command-hook)))
+    (ert-info ((prin1-to-string body))
+      (should-not (romacs-lint-reach-tests--findings `(defun demo () ,body) '(add-hook 'post-command-hook #'demo) body))))
   ;; A long list literal is no deep one.
   (should-not (romacs-lint-reach-tests--findings `(defun demo () (list ,@(make-list 9000 1))) '(add-hook 'post-command-hook #'demo))))
 
@@ -178,6 +212,18 @@
     (should-not (romacs-lint-reach-tests--findings
                  '(defun demo-put (x) (write-region x nil (car x)))
                  '(defun demo (xs) (dolist (x xs) (demo-put x)))))
+    ;; Waiting for an answer for each item adds the waits up.
+    (romacs-lint-reach-tests--one "per-item" '(defun demo (xs) (dolist (x xs) (sleep-for x))))
+    (dolist (visit '(set-buffer with-selected-window))
+      (should-not (romacs-lint-reach-tests--findings
+                   '(defun demo-save () (write-region nil nil buffer-file-name))
+                   `(defun demo (xs) (dolist (x xs) (,visit x) (demo-save))))))
+    ;; A list written out is short.
+    (should-not (romacs-lint-reach-tests--findings '(defun demo () (dolist (x '("a" "b")) (process-lines x)))))
+    ;; Two functions with the same fault are two findings; one with it twice is one.
+    (should (= 2 (length (romacs-lint-reach-tests--findings
+                          '(defun demo-a (xs) (dolist (x xs) (process-lines x)) (dolist (x xs) (process-lines x)))
+                          '(defun demo-b (xs) (dolist (x xs) (process-lines x)))))))
     ;; The collection is read once.
     (should-not (romacs-lint-reach-tests--findings
                  '(defun demo () (cl-loop for x in (process-lines "git") collect (car x)))))
@@ -200,7 +246,27 @@
   (romacs-lint-reach-tests--one "hot-path" '(put 'demo-call 'romacs-lint-cost '(wait . "waits"))
                                 '(put 'demo-functions 'romacs-lint-hot "on every event")
                                 '(defun demo-call () (demo-primitive)) '(add-hook 'demo-functions #'demo-call))
-  (should-not (get 'demo-call 'romacs-lint-cost)))
+  (should-not (get 'demo-call 'romacs-lint-cost))
+  ;; One in the wrong shape is reported, not used, wherever it is.
+  (dolist (cost '("waits" (wait "waits") (slow . "waits") 7))
+    (should (string-search "`romacs-lint-cost' of `demo-call' is not read"
+                           (romacs-lint-reach-tests--one
+                            "cost-declaration" `(put 'demo-call 'romacs-lint-cost ',cost)
+                            '(defun demo () (demo-call)) '(add-hook 'post-command-hook #'demo)))))
+  (unwind-protect
+      (progn (put 'demo-call 'romacs-lint-cost "waits")
+             (should-not (romacs-lint-reach-tests--findings '(defun demo () (demo-call)) '(add-hook 'post-command-hook #'demo))))
+    (setplist 'demo-call nil)))
+
+(ert-deftest romacs-lint-reach-functions-kept-for-later ()
+  "A function kept for later is judged where it stands, not where it is kept."
+  (romacs-lint-reach-tests--one "hot-path" '(defun work () (sleep-for 1))
+                                '(add-hook 'prog-mode-hook (lambda () (add-hook 'post-command-hook #'work nil t))))
+  (romacs-lint-reach-tests--one "per-item" '(set-process-sentinel p (lambda (_ xs) (dolist (x xs) (process-lines x)))))
+  (should-not (romacs-lint-reach-tests--findings
+               '(defun demo (xs) (dolist (x xs) (insert-text-button x 'action (lambda (_) (process-lines x)))))))
+  ;; Whole-buffer work on a timer is not on the way of a key.
+  (should-not (romacs-lint-reach-tests--findings '(run-with-idle-timer 5 t (lambda () (font-lock-ensure))))))
 
 (ert-deftest romacs-lint-reach-advice-fits-the-cost ()
   "A timer still blocks, so no wait is told to move to one."
@@ -210,6 +276,7 @@
     (should (string-search "without waiting" (fix '(process-lines "git"))))
     (should (string-search "without waiting" (fix '(sleep-for 1))))
     (should (string-search "nothing changed" (fix '(write-region nil nil "f"))))
+    (should (string-search "nothing changed" (fix '(directory-files "d"))))
     (should (string-search "visible" (fix '(font-lock-ensure))))))
 
 (ert-deftest romacs-lint-reach-shadowed-and-circular ()

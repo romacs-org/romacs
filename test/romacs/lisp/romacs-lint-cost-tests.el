@@ -107,6 +107,9 @@
                     (let ((end (next-single-property-change at 'live nil (point-max))))
                       (buffer-substring-no-properties at end)
                       (setq at (+ at (length cell)))))
+                  ;; The next start is a step past the end of this copy.
+                  (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (1+ e)))
+                  (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (+ e 1)))
                   ;; romacs-icons-dired--fontify
                   (while (< (point) end)
                     (when-let* ((name (move)) (stop (move-end)))
@@ -126,6 +129,8 @@
                   (while more (let ((p (next))) (push (buffer-substring p (point-max)) out)))
                   (while more (push (buffer-substring p end) out) (setq p (1+ p)))
                   (while more (push (buffer-substring p end) out) (setq p (+ p 1)))
+                  (while more (push (buffer-substring p end) out) (setq p (+ 1 p)))
+                  (while more (setq p (or p (point))) (push (buffer-substring p end) out))
                   (while more (setq p (point-min)) (push (buffer-substring p end) out))))
     (ert-info ((prin1-to-string form))
       (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
@@ -137,6 +142,7 @@
                   ;; romacs-layer-anchored-window
                   (while (and window (not (memq window seen)))
                     (setq window (anchor (car (push window seen)))))
+                  (dolist (x xs) (let* ((seen (list x)) (old (memq x seen))) (print old)) (push x seen))
                   ;; romacs-agent-log--headers-refresh
                   (dolist (window (window-list-1 nil 'nomini 'visible))
                     (let ((buffer (window-buffer window)))
@@ -150,6 +156,13 @@
                     (setq item (downcase item))
                     (unless (member item seen) (push item seen)))
                   (while more (setq n (1+ n)) (unless (memq n seen) (push n seen)))
+                  ;; Siblings are as many as they like, unlike parents.
+                  (while node (unless (memq node seen) (push node seen)) (setq node (next-sibling node)))
+                  (while node (unless (memq node seen) (push node seen)) (setq node (cddr node)))
+                  (while node (unless (memq node seen) (push node seen)) (setq node (dom-next node)))
+                  (while node (unless (memq node seen) (push node seen)) (setq node (tree-sibling-after node)))
+                  ;; `let' binds `seen' for its body alone.
+                  (dolist (x xs) (let ((seen (list x)) (old (memq x seen))) (print old)) (push x seen))
                   ;; Two keys an item add up over the items.
                   (dolist (i items)
                     (dolist (k '(:a :b))
