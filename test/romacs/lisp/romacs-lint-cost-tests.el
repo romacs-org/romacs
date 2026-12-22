@@ -110,6 +110,7 @@
                   ;; The next start is a step past the end of this copy.
                   (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (1+ e)))
                   (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (+ e 1)))
+                  (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (+ 1 e)))
                   ;; romacs-icons-dired--fontify
                   (while (< (point) end)
                     (when-let* ((name (move)) (stop (move-end)))

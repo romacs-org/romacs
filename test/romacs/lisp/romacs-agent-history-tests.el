@@ -1562,3 +1562,29 @@ harness, else nil."
               (should (< (plist-get appended :scanned) 256))
               (should (equal (cdr (assoc "u2001" (plist-get appended :requests))) 2001)))))
       (delete-directory dir t))))
+
+(ert-deftest romacs-agent-codex-rollout-is-found-in-its-own-day ()
+  "A thread's id names its day: no other day's folder is read for it."
+  (let* ((root (make-temp-file "codex-day-" t))
+         (id "01a29917-5b51-74f2-9fa6-d75c9f583f2e")
+         (day (romacs-agent-codex-history--day id))
+         (add (lambda (day)
+                (let* ((dir (expand-file-name (concat "sessions/" day) root))
+                       (file (expand-file-name (format "rollout-x-%s.jsonl" id) dir)))
+                  (make-directory dir t)
+                  (write-region "" nil file nil 'silent)
+                  file))))
+    (unwind-protect
+        (progn
+          (should (string-match-p "\\`2026/12/2[0-2]\\'" day))
+          (should-not (romacs-agent-codex-history--day "11111111-1111-4111-8111-111111111111"))
+          ;; Kept under another day (another time zone's): looked for in all.
+          (let ((other (funcall add "2026/11/01")))
+            (should (equal (romacs-agent-codex-history--find root id) other)))
+          (let ((own (funcall add day)) (globs nil) (glob (symbol-function 'file-expand-wildcards)))
+            (cl-letf (((symbol-function 'file-expand-wildcards)
+                       (lambda (pattern &rest args) (push pattern globs) (apply glob pattern args))))
+              (should (equal (romacs-agent-codex-history--find root id) own)))
+            (should (= (length globs) 1))
+            (should-not (string-search "*/*" (car globs)))))
+      (delete-directory root t))))

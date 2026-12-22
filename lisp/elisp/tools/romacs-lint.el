@@ -25,6 +25,9 @@
 
 ;;; Code:
 
+;; First: it notes what a machine has before the linter loads its own needs.
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-binding.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 (require 'cl-lib)
 (require 'subr-x)
 ;; What the hints read of functions no defsubr classifies (its `pure'),
@@ -36,8 +39,6 @@
   (require 'romacs-call (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
-(let ((sibling (and load-file-name (expand-file-name "romacs-lint-binding.el" (file-name-directory load-file-name)))))
-  (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
@@ -125,6 +126,8 @@ A global may be declared SPECIAL or KNOWN from a guard."
       (let ((name (if (consp binding) (car binding) binding)))
         (when (romacs-lint-binding-accumulator-p name (car-safe (cdr-safe binding)) body special)
           (funcall emit (list 'accumulator name)))
+        (when-let* ((library (romacs-lint-binding-unseen name form special)))
+          (funcall emit (list 'unseen name library)))
         (when (consp binding)
           (if (eq head 'let*)
               (romacs-lint--walk (cadr binding) inner facts special emit)
@@ -613,16 +616,18 @@ declared variables, declared functions and own definitions."
          (where (if name (format "in %s: " name) ""))
          events findings)
     (condition-case err
-        (romacs-lint--walk (romacs-lint--expand form) nil nil special (lambda (event) (push event events)))
+        (let ((romacs-lint-binding-form (romacs-lint--expand form)))
+          (romacs-lint--walk romacs-lint-binding-form nil nil special (lambda (event) (push event events))))
       (error (push (list 'error (format "does not expand: %s; fix: load what defines its macros first" (error-message-string err))) findings)))
     (setq events (nreverse events))
     (when-let* ((doc (romacs-lint--docstring form)))
       (when (romacs-lint--wide-docstring-p doc)
         (push (list 'warning "docstring has a line wider than 80 columns; fix: wrap it") findings)))
-    (pcase-dolist (`(,kind ,variable) events)
+    (pcase-dolist (`(,kind ,variable ,library) events)
       (pcase kind
         ('free (push (list 'warning (format "`%s' is a free variable; fix: `defvar' it, or bind it" variable)) findings))
         ('accumulator (push (list 'hint (format "`%s': %s" variable romacs-lint-binding-message)) findings))
+        ('unseen (push (list 'warning (format "this `let' of `%s' binds nothing while %s, which declares it, is not loaded: a callee that loads it does not see the binding; fix: add (defvar %s) before the function, or require %s before the `let'" variable library variable library)) findings))
         ('unused (push (list 'warning (format "lexical variable `%s' is never used; fix: drop it or name it `_%s'; if a callee reads it, it is dynamic: add (defvar %s)" variable variable variable)) findings))))
     (let ((calls (cl-remove-if-not (lambda (event) (memq (car event) '(call function))) events)))
       (cons (mapcar (lambda (finding) (list line (car finding) (concat where (cadr finding))))
@@ -674,6 +679,7 @@ revision its struct layouts are held to."
                    (own (cl-loop for (_ . form) in forms
                                  for name = (romacs-lint--name form romacs-lint--function-binders)
                                  when name collect name))
+                   (romacs-lint-binding-seen (romacs-lint-binding-seen-from file (mapcar #'cdr forms)))
                    (base (romacs-lint--base-text file root base-revision)))
         (romacs-lint--require-all forms)
         (pcase-dolist (`(,_ . ,form) forms)
@@ -713,7 +719,9 @@ Snapshot commands, then load with FILES' directories first on `load-path'."
          (load-path (append (delete-dups (mapcar #'file-name-directory lisp))
                             (and root (romacs-lint--source-directories root)) load-path))
          (romacs-lint-modules--catalog (and lisp (romacs-lint-modules-batch lisp)))
-         (unloaded (romacs-lint--load lisp)))
+         (needs (romacs-lint-binding-needs))
+         (unloaded (romacs-lint--load lisp))
+         (romacs-lint-binding-loaded (cl-set-difference (mapcar #'car load-history) needs :test #'equal)))
     (mapcar (lambda (file)
               (cons file (romacs-lint-file file base-revision (cdr (assoc file unloaded)))))
             files)))

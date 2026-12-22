@@ -674,6 +674,7 @@ impl RingStore {
             && let Some(uuid) = payload.get("uuid").and_then(Json::as_str)
         {
             active.end_uuid = Some(uuid.to_owned());
+            active.anchors.note_claude_calls(seq, payload);
         } else if kind == Some("stream_event")
             && payload.pointer("/event/type").and_then(Json::as_str) == Some("message_start")
         {

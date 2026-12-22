@@ -125,6 +125,8 @@
                   (pcase (work) (1 2))
                   (cl-destructuring-bind (a) (work) a)
                   (while-let ((x (work))) x)
+                  (named-let loop ((x (work))) x)
+                  (mapc (pcase-lambda (`(,x)) (work)) '((1)))
                   (cl-loop for x in (work) collect x)
                   (mapc (lambda (x) (work)) '(1))
                   (unwind-protect (work) nil)))
@@ -149,6 +151,21 @@
                   (seq-let (work x) y x)
                   (with-slots (work x) y x)
                   (cl-loop for (work x) in y collect x)
+                  (cl-loop for a in y and (work x) in z with (work b) = 1 collect x)
+                  (cl-multiple-value-bind (work x) y x)
+                  (named-let loop ((work 1)) work)
+                  (cl-flet ((other (&optional (work 1)) nil)) (other))
+                  (setq-local demo-function (lambda () (work)))
+                  (setq demo-function (lambda () (work)))
+                  (buttonize "x" (lambda (_) (work)))
+                  (widget-create 'link :notify (lambda (&rest _) (work)))
+                  (url-retrieve "x" (lambda (_) (work)))
+                  (local-set-key "x" (lambda () (work)))
+                  (global-set-key "x" (lambda () (work)))
+                  (keymap-set map "x" (lambda () (work)))
+                  (define-key map "x" (lambda () (work)))
+                  (propertize "x" 'help-echo (lambda (&rest _) (work)))
+                  (mapc (pcase-lambda (`(work ,x)) x) y)
                   (condition-case nil (with-temp-buffer (font-lock-ensure)) (error nil))
                   (condition-case nil (run-with-timer 0 nil #'work) (error nil))
                   `(work ,x)))
@@ -212,6 +229,7 @@
     (should-not (romacs-lint-reach-tests--findings
                  '(defun demo-put (x) (write-region x nil (car x)))
                  '(defun demo (xs) (dolist (x xs) (demo-put x)))))
+    (romacs-lint-reach-tests--one "per-item" '(defun demo (xs) (mapc (pcase-lambda (`(,x . ,_)) (process-lines x)) xs)))
     ;; Waiting for an answer for each item adds the waits up.
     (romacs-lint-reach-tests--one "per-item" '(defun demo (xs) (dolist (x xs) (sleep-for x))))
     (dolist (visit '(set-buffer with-selected-window))
@@ -253,6 +271,9 @@
                            (romacs-lint-reach-tests--one
                             "cost-declaration" `(put 'demo-call 'romacs-lint-cost ',cost)
                             '(defun demo () (demo-call)) '(add-hook 'post-command-hook #'demo)))))
+  (dolist (when '(t 7 '(a)))
+    (should (string-search "`romacs-lint-hot' of `demo-functions' is not read"
+                           (romacs-lint-reach-tests--one "cost-declaration" `(put 'demo-functions 'romacs-lint-hot ,when)))))
   (unwind-protect
       (progn (put 'demo-call 'romacs-lint-cost "waits")
              (should-not (romacs-lint-reach-tests--findings '(defun demo () (demo-call)) '(add-hook 'post-command-hook #'demo))))

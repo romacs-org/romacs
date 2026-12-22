@@ -20,7 +20,12 @@
 (defun romacs-agent-claude-history--find (dir id)
   "Claude Code's transcript of session ID under DIR, in whichever
 project it was run, or nil."
-  (car (file-expand-wildcards (expand-file-name (format "projects/*/%s.jsonl" id) dir))))
+  ;; Its name is known: a wildcard would list every project's files.
+  (let ((projects (expand-file-name "projects" dir)) (name (concat id ".jsonl")))
+    (when (file-accessible-directory-p projects)
+      (cl-loop for project in (directory-files projects t directory-files-no-dot-files-regexp)
+               for file = (expand-file-name name project)
+               when (file-exists-p file) return file))))
 
 (defun romacs-agent-claude-history--turn-start (content mode &optional uuid)
   "Events beginning a turn from CONTENT in MODE, tagged with UUID, or nil."

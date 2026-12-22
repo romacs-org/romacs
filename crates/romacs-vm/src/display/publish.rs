@@ -282,8 +282,9 @@ impl Vm {
         match self.reuse_shown(root, slot, width, height)? {
             Some(snapshot) => {
                 self.display_state.stats.reused += 1;
-                self.check_reuse(self.var(root), height, &snapshot);
-                Ok(self.publish_window(snapshot))
+                let snapshot = self.publish_window(snapshot);
+                self.check_reuse(self.var(root), height, &snapshot)?;
+                Ok(snapshot)
             }
             None => self.rebuild_keeping_rows(root, slot, width, height),
         }
