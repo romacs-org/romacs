@@ -193,13 +193,15 @@ end, replayed into a copy so the session is not touched."
   "The current chat's transcript begins at FROM, nil at the session's start:
 its first line says so.  Return the position after that line."
   (setq romacs-agent-log--from from)
-  (romacs-agent-log--writing
-    (save-excursion
-      (goto-char (point-min))
-      (when (get-text-property (point) 'romacs-agent-log-earlier)
-        (delete-region (point) (line-beginning-position 2)))
-      (when from (insert (romacs-agent-log--earlier-line from)))
-      (point))))
+  (save-restriction
+    (widen)
+    (romacs-agent-log--writing
+      (save-excursion
+        (goto-char (point-min))
+        (when (get-text-property (point) 'romacs-agent-log-earlier)
+          (delete-region (point) (line-beginning-position 2)))
+        (when from (insert (romacs-agent-log--earlier-line from)))
+        (point)))))
 
 (defun romacs-agent-log--read-imported (session imported)
   "Read for SESSION the end of the harness transcript IMPORTED names (:path,
@@ -606,7 +608,7 @@ FROM, nil at the session's start."
                  (dolist (id (mapcar #'romacs-agent-log-ask-id romacs-agent-log--asks)) (romacs-agent-log--settle-ask id))
                  (buffer-substring (point-min) romacs-agent-log--end))))
     (save-restriction
-      (narrow-to-region (point-min) (point-max))
+      (widen)
       (romacs-agent-log--writing
         (save-excursion
           (goto-char (romacs-agent-log--begin-at from))

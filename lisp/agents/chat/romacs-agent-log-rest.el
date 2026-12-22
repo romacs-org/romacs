@@ -10,7 +10,7 @@
 ;; way to input.  What the chat draws of its own while that goes on is
 ;; noted and drawn in the page last.  The page's text and state then take
 ;; the place of the chat's in one step, so nothing is drawn twice and the
-;; chat is never empty.  A host too busy to send its ring is asked again.
+;; chat is never empty.  A snapshot lost is asked for again.
 
 ;;; Code:
 
@@ -38,8 +38,7 @@ it (`romacs-agent-log-rest--held-p').")
   "The seconds until a host that sent no snapshot is asked again.")
 
 (defconst romacs-agent-log-rest-tries 3
-  "How often a host is asked for a snapshot, but for while it replays its
-records to this editor and answers nothing else.")
+  "How often a host is asked for a snapshot.")
 
 (cl-defstruct (romacs-agent-log-rest (:constructor romacs-agent-log-rest--make) (:copier nil))
   "A transcript being drawn behind its chat."
@@ -139,15 +138,14 @@ anywhere, and `romacs-agent-log-earlier' draws them all again."
   (setf (romacs-agent-log-rest-timer rest) (run-at-time seconds nil #'romacs-agent-log-rest--spell rest)))
 
 (defun romacs-agent-log-rest--arrived (rest snap)
-  "REST's snapshot SNAP is read, or nil when its host sent none: the editor
-was too slow to read it, or the host replays its records."
+  "REST's snapshot SNAP is read, or nil when its host sent none, or the
+editor was too slow to read it."
   (when (romacs-agent-log-rest--live-p rest)
     (cond ((and snap (>= (gethash "seq" (plist-get snap :meta) 0) (romacs-agent-log-rest-upto rest)))
            (setf (romacs-agent-log-rest-meta rest) (plist-get snap :meta)
                  (romacs-agent-log-rest-next rest) (plist-get snap :next))
            (romacs-agent-log-rest--schedule rest 0))
-          ((or (romacs-agent--replaying-p (romacs-agent-log-rest-session rest))
-               (< (cl-incf (romacs-agent-log-rest-tries rest)) romacs-agent-log-rest-tries))
+          ((< (cl-incf (romacs-agent-log-rest-tries rest)) romacs-agent-log-rest-tries)
            (setf (romacs-agent-log-rest-timer rest)
                  (run-at-time romacs-agent-log-rest-retry nil #'romacs-agent-log-rest--again rest)))
           (t (romacs-agent-log-rest--fail rest "its host sent no records")))))

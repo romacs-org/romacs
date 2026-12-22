@@ -89,23 +89,29 @@ a journal begun anew, not from what a reader of the last run held."
   (romacs-agent-rpc-object "seq" seq "epoch" (romacs-agent-service--epoch session)
                            "adapter" (romacs-agent-service--adapter (romacs-agent-harness session))))
 
+(defun romacs-agent-service--journal-seq (session)
+  "The seq of the last record in SESSION's `journal.jsonl', or nil."
+  (and-let* ((dir (romacs-agent-dir session)))
+    (romacs-agent-store--last-seq (expand-file-name "journal.jsonl" dir))))
+
+(defun romacs-agent-service--said-seq (session)
+  "The last seq SESSION's host told, by its records or its `status.json'."
+  (let ((seq (romacs-agent-seq session))
+        (said (and-let* ((status (romacs-agent--read-status session))) (gethash "seq" status))))
+    (max (if (integerp seq) seq 0) (if (integerp said) said 0))))
+
 (defun romacs-agent-service--last-seq (session)
   "The seq of SESSION's last record as kept, store, journal or ring: what an
 open answers, whatever the editor has folded so far."
   (cond
    ((romacs-agent-events-p session)
     (1- (romacs-agent--journal-end session)))
-   ((and-let* ((dir (romacs-agent-dir session))
-               (journal (expand-file-name "journal.jsonl" dir))
-               (seq (romacs-agent-store--last-seq journal)))
-      seq))
-   (t
-    (max (or (and (integerp (romacs-agent-seq session)) (romacs-agent-seq session)) 0)
-         (or (and-let* ((status (romacs-agent--read-status session))
-                        (seq (gethash "seq" status))
-                        ((integerp seq)))
-               seq)
-             0)))))
+   ((and-let* ((journaled (romacs-agent-service--journal-seq session)))
+      ;; A ring host's records go on from its journal's, which ends there.
+      (if (romacs-agent--ring-host-p session)
+          (max journaled (romacs-agent-service--said-seq session))
+        journaled)))
+   (t (romacs-agent-service--said-seq session))))
 
 ;;; Event size limits
 

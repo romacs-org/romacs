@@ -22,6 +22,8 @@
 
 (declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query wait))
 (declare-function romacs-agent--ring-first "romacs-agent-journal" (meta))
+(declare-function romacs-agent--ring-ask-p "romacs-agent-journal" (record))
+(declare-function romacs-agent--ring-covers-p "romacs-agent-journal" (meta after asks))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
@@ -131,8 +133,9 @@ ring no longer holds them all."
     (or (<= upto after)
         (when-let* (((<= (- upto after) romacs-agent-log-fill-records))
                     (snap (romacs-agent-log--ring session (list :after after :upto upto)))
-                    (first (romacs-agent--ring-first (plist-get snap :meta)))
-                    ((<= first (1+ after))))
+                    ((romacs-agent--ring-covers-p
+                      (plist-get snap :meta) after
+                      (and (plist-get snap :records) (cl-every #'romacs-agent--ring-ask-p (plist-get snap :records))))))
           (romacs-agent-log--replay-ring session (plist-get snap :records) t after)
           (setq romacs-agent-log--seq (max upto romacs-agent-log--seq))
           t))))

@@ -463,8 +463,9 @@ QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
     (concat (json-serialize req) "\n")))
 
 (defconst romacs-agent--ring-silence 5.0
-  "How long, in seconds, a host may send nothing of a ring reply before
-`romacs-agent--request-ring' takes it for one that sends none.")
+  "How long, in seconds, a host may send nothing, of a ring reply or of its
+session's records, before `romacs-agent--request-ring' takes it for one
+that sends none: replaying records to an attachment, it answers after.")
 
 (defun romacs-agent--ask-ring (session query filter sentinel)
   "Ask SESSION's live ring host for the snapshot QUERY bounds
@@ -491,7 +492,7 @@ it: THEN is called once, with it, `(:meta HASH :next FUNCTION)'
 nothing for `romacs-agent--ring-silence'.  Return the process reading
 it, or nil when there is no such host, THEN then never called; deleting
 the process calls THEN with nil."
-  (let* ((chunks nil) (heard nil) (watch nil)
+  (let* ((chunks nil) (heard nil) (watch nil) (seq (romacs-agent-seq session))
          (process (romacs-agent--ask-ring
                    session query
                    (lambda (_process chunk) (setq heard t) (push chunk chunks))
@@ -503,7 +504,10 @@ the process calls THEN with nil."
     (when process
       (unless watch
         (setq watch (run-at-time romacs-agent--ring-silence romacs-agent--ring-silence
-                                 (lambda () (if heard (setq heard nil) (delete-process process))))))
+                                 (lambda ()
+                                   (if (or heard (not (eql seq (romacs-agent-seq session))))
+                                       (setq heard nil seq (romacs-agent-seq session))
+                                     (delete-process process))))))
       process)))
 
 (defun romacs-agent--fetch-ring (session &optional query wait)
@@ -526,6 +530,22 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
   "The seq of the first record a ring of META holds, or nil when it holds
 none."
   (let ((first (gethash "firstSeq" meta))) (and (integerp first) first)))
+
+(defun romacs-agent--ring-ask-p (record)
+  "Whether ring RECORD is a harness's request to the user."
+  (when-let* (((hash-table-p record)) (out (gethash "out" record)) ((hash-table-p out)))
+    (or (equal (gethash "type" out) "control_request")
+        (and-let* ((method (gethash "method" out)) ((stringp method)))
+          (string-match-p "requestApproval\\|requestUserInput\\|request_permission" method)))))
+
+(defun romacs-agent--ring-covers-p (meta after asks)
+  "Whether a ring of META holds every record past seq AFTER; ASKS, whether
+what it sent of them is requests to the user only.  A host holds such a
+request until it is answered, long after the turn it came in: it says
+nothing of the records after it, but in a turn that still runs."
+  (let ((first (romacs-agent--ring-first meta)) (turn (gethash "turnSeq" meta)))
+    (and first (<= first (1+ after))
+         (or (not asks) (and (integerp turn) (<= turn (1+ after)))))))
 
 (defun romacs-agent--attachment-record-kind (record notes-only)
   "Classify RECORD received by an attachment.

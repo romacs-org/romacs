@@ -357,7 +357,9 @@ drawn, it draws behind it with all of the turn."
               ;; One that fails can be asked for again.
               (setq rest (romacs-agent-log-rest-tests--missed ctx chat "failed" (funcall steps 60 187)))
               (with-current-buffer chat
-                (romacs-agent-log-rest--fail rest "a test")
+                (save-restriction
+                  (narrow-to-region (/ (point-max) 2) (point-max))
+                  (romacs-agent-log-rest--fail rest "a test"))
                 (should (get-text-property (point-min) 'romacs-agent-log-earlier))
                 (romacs-agent-log-earlier))
               (romacs-agent-log-rest-tests--same id chat)))))))))
@@ -427,18 +429,23 @@ whose connection ends, and never when there is none."
   (let* ((run (romacs-test-socket-directory "mute")) (socket (expand-file-name "s" run))
          (session (romacs-agent--make :id "mute" :harness 'claude :provider "claude"))
          (server (make-network-process :name "mute-host" :server t :family 'local :service socket :noquery t))
-         (romacs-agent--ring-silence 0.05) (answers nil)
+         (romacs-agent--ring-silence 0.2) (answers nil)
          (ask (lambda () (romacs-agent--request-ring session nil (lambda (snap) (push snap answers))))))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
                   ((symbol-function 'romacs-agent-host-socket) (lambda (_) socket)))
           (should (funcall ask))
+          ;; Its session's records still come: it replays them.
+          (dotimes (_ 10)
+            (sleep-for 0.1)
+            (cl-incf (romacs-agent-seq session)))
+          (should-not answers)
           (romacs-agent-ring-tests--wait (lambda () answers) 5 "given up")
           (delete-process (funcall ask))
           (romacs-agent-ring-tests--wait (lambda () (cdr answers)) 5 "ended")
           (cl-letf (((symbol-function 'process-send-string) (lambda (&rest _) (error "Broken pipe"))))
             (should-not (funcall ask)))
-          (sleep-for 0.2)
+          (sleep-for 0.5)
           (should (equal answers '(nil nil))))
       (delete-process server)
       (delete-directory run t))))
