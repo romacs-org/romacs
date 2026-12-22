@@ -454,7 +454,11 @@ fn search_unchecked(
         syntax,
         point,
     };
+    if let (Some(program), Some(mode)) = (&pattern.bounded, crate::engine::bounded::mode()) {
+        scratch.bounded.begin(program, stop.saturating_sub(start.min(last)), mode);
+    }
     let result = search_range(subject, scratch, start, last, forward);
+    scratch.bounded.finish();
     scratch.horizon = false;
     result
 }
@@ -469,6 +473,7 @@ fn search_range(
     let pattern = subject.pattern;
     let anchor = first_anchor(pattern);
     let linear = anchor != StartAnchor::Buffer
+        && pattern.bounded.is_none()
         && pattern.linear.eligible()
         && !force_backtrack()
         && !fastmap_force_disabled();

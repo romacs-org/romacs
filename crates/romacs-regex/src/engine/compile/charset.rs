@@ -16,25 +16,13 @@ use crate::engine::pattern::CompiledPattern;
 use crate::engine::translate::CaseTranslation;
 
 /// Compile a bracket expression `[...]` into charset bytecode.
-pub(super) fn compile_charset(
+pub(crate) fn compile_charset(
     pattern: &[u8],
     pos: &mut usize,
     buf: &mut CompiledPattern,
 ) -> Result<(), RegexCompileError> {
-    let op = if pattern.get(*pos) == Some(&b'^') {
-        *pos += 1;
-        RegexOp::CharsetNot
-    } else {
-        RegexOp::Charset
-    };
-    let mut set = Charset {
-        bitmap: [0; 32],
-        ranges: Vec::new(),
-        classes: 0,
-        multibyte: buf.multibyte(),
-        translate: buf.translate.as_ref(),
-    };
-    set.parse(pattern, pos)?;
+    let (negate, set) = parse_charset(pattern, pos, buf.multibyte(), buf.translate.as_ref())?;
+    let op = if negate { RegexOp::CharsetNot } else { RegexOp::Charset };
     let pc = buf.buffer.len();
     buf.buffer.extend_from_slice(&[op as u8, 32]);
     buf.buffer.extend_from_slice(&set.bitmap);
@@ -49,10 +37,24 @@ pub(super) fn compile_charset(
     Ok(())
 }
 
-struct Charset<'a> {
-    bitmap: [u8; 32],
-    ranges: Vec<(u32, u32)>,
-    classes: u32,
+/// The set after a `[`, and whether it is negated.
+pub(crate) fn parse_charset<'a>(
+    pattern: &[u8],
+    pos: &mut usize,
+    multibyte: bool,
+    translate: Option<&'a CaseTranslation>,
+) -> Result<(bool, Charset<'a>), RegexCompileError> {
+    let negate = pattern.get(*pos) == Some(&b'^');
+    *pos += usize::from(negate);
+    let mut set = Charset { bitmap: [0; 32], ranges: Vec::new(), classes: 0, multibyte, translate };
+    set.parse(pattern, pos)?;
+    Ok((negate, set))
+}
+
+pub(crate) struct Charset<'a> {
+    pub(crate) bitmap: [u8; 32],
+    pub(crate) ranges: Vec<(u32, u32)>,
+    pub(crate) classes: u32,
     multibyte: bool,
     translate: Option<&'a CaseTranslation>,
 }

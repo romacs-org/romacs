@@ -37,6 +37,7 @@
 //! GNU's search.c (the pattern cache, `looking-at`, `string-match`) is the
 //! host's: romacs-vm's `regexp.rs`.
 
+pub(crate) mod bounded;
 pub(crate) mod class;
 pub(crate) mod compile;
 pub(crate) mod dfa;

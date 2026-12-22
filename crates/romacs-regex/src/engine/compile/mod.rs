@@ -43,17 +43,17 @@ impl std::fmt::Display for RegexCompileError {
 }
 
 impl RegexCompileError {
-    fn new(message: &str) -> Self {
+    pub(crate) fn new(message: &str) -> Self {
         Self {
             message: message.to_owned(),
         }
     }
 
-    fn too_big() -> Self {
+    pub(crate) fn too_big() -> Self {
         Self::new("Regular expression too big")
     }
 
-    fn invalid() -> Self {
+    pub(crate) fn invalid() -> Self {
         Self::new("Invalid regular expression")
     }
 }
@@ -125,6 +125,11 @@ pub fn regex_compile_lisp_with_translation(
         last: None,
     }
     .compile()?;
+
+    if crate::engine::bounded::mode().is_some() {
+        buf.bounded = Some(std::sync::Arc::new(crate::engine::bounded::parse::compile(
+            pattern.emacs_bytes(), pattern.is_multibyte(), posix, buf.translate.as_ref())?));
+    }
 
     // Jumps to the old end now land on the terminal opcode. A POSIX
     // pattern keeps exploring alternatives for a longer match.
@@ -526,7 +531,7 @@ impl Compiler<'_> {
 /// beginning-of-line assertion only at pattern start, after an alternative
 /// (`\|`), or after an opening group (`\(` / `\(?:` / `\(?N:`).  Everywhere
 /// else it is a literal character.
-fn at_begline_loc_p(pattern: &[u8], p: usize) -> bool {
+pub(crate) fn at_begline_loc_p(pattern: &[u8], p: usize) -> bool {
     if p < 2 {
         return false;
     }
@@ -558,10 +563,10 @@ fn at_begline_loc_p(pattern: &[u8], p: usize) -> bool {
 /// `p` points just after the `$` byte in `pattern`.  `$` is an end-of-line
 /// assertion only at pattern end, before a closing group (`\)`) or before an
 /// alternative (`\|`).
-fn at_endline_loc_p(pattern: &[u8], p: usize) -> bool {
+pub(crate) fn at_endline_loc_p(pattern: &[u8], p: usize) -> bool {
     p + 1 < pattern.len() && pattern[p] == b'\\' && matches!(pattern[p + 1], b')' | b'|')
 }
 
-fn syntax_spec_code(c: u8) -> u8 {
+pub(crate) fn syntax_spec_code(c: u8) -> u8 {
     SyntaxClass::from_syntax_spec_byte(c).map_or(0o377, u8::from)
 }

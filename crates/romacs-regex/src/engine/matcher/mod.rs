@@ -135,9 +135,13 @@ fn re_match_candidate(subject: &Subject<'_>, pos: usize, horizon: bool) -> Horiz
         scratch.work_budget = u64::MAX;
         scratch.horizon = horizon;
         scratch.hit_horizon = false;
+        if let (Some(program), Some(mode)) = (&subject.pattern.bounded, crate::engine::bounded::mode()) {
+            scratch.bounded.begin(program, subject.stop.saturating_sub(pos), mode);
+        }
         let end = re_match_candidate_in(scratch, subject, pos, &mut regs);
         let hit = scratch.hit_horizon;
         scratch.horizon = false;
+        scratch.bounded.finish();
         (end, hit)
     };
     let (end, hit) = MATCH_SCRATCH.with(|cell| match cell.try_borrow_mut() {
@@ -181,6 +185,16 @@ pub(crate) fn re_match_candidate_in(
 ) -> Option<usize> {
     scratch.hit_horizon = false;
     let pattern = subject.pattern;
+    if let Some(program) = &pattern.bounded {
+        use crate::engine::bounded::run::Stop;
+        let found = scratch.bounded.candidate(program, subject, scratch.horizon, pos, regs);
+        match scratch.bounded.stopped {
+            Some(Stop::Horizon) => scratch.hit_horizon = true,
+            Some(Stop::Memory | Stop::Work) => crate::engine::matcher::fail::set_matcher_overflow(),
+            Some(Stop::Quit) | None => {}
+        }
+        return found;
+    }
     if pattern.linear.eligible() && force_pike() {
         return pike_match_into(scratch, subject, pos, regs);
     }

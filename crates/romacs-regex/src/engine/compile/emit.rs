@@ -43,6 +43,7 @@ impl CompiledPattern {
             required: RequiredByte::default(),
             start_anchor: StartAnchor::None,
             dfa: dfa::filter::DfaCell::default(),
+            bounded: None,
         }
     }
 

@@ -185,3 +185,31 @@ fn case_translation_wide_memo_follows_the_case_table_write_tick() {
     table.tick.store(8, Relaxed);
     assert_eq!(translation.translate(0x416), 0x436);
 }
+
+/// C-g stops a long search wherever it is, forward and backward.
+#[test]
+fn a_quit_stops_a_long_search_soon() {
+    thread_local! {
+        static LEFT: Cell<u32> = const { Cell::new(0) };
+        static AFTER: Cell<u32> = const { Cell::new(0) };
+    }
+    let compiled = regex_compile(r"\(\(a*\)*\)*b", false, false).unwrap();
+    let text = "a".repeat(200_000);
+    let size = text.len().cast_signed();
+    let previous = host::set_quit_probe(Some(|| {
+        if LEFT.get() == 0 { AFTER.set(AFTER.get() + 1); return true; }
+        LEFT.set(LEFT.get() - 1);
+        false
+    }));
+    let mut seen = Vec::new();
+    for (start, range) in [(0, size), (text.len(), -size)] {
+        for left in [0, 1, 5] {
+            LEFT.set(left);
+            AFTER.set(0);
+            let found = re_search(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0);
+            seen.push((found.is_none(), AFTER.get(), crate::take_matcher_overflow()));
+        }
+    }
+    let _ = host::set_quit_probe(previous);
+    assert!(seen.iter().all(|&(none, after, overflow)| none && after >= 1 && !overflow), "{seen:?}");
+}

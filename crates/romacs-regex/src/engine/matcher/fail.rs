@@ -139,6 +139,7 @@ pub struct MatchScratch {
     pub(crate) horizon: bool,
     /// Sticky flag set when a candidate attempt touched the tentative horizon.
     pub(crate) hit_horizon: bool,
+    pub(crate) bounded: crate::engine::bounded::run::Search,
 }
 
 /// Failure points a parity run of the backtracker may pop before it is

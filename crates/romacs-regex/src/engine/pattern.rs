@@ -197,6 +197,8 @@ pub struct CompiledPattern {
     /// The existence DFA's slot (`ROMACS_REGEX_DFA`, [`dfa::filter::DfaCell`]): built
     /// lazily by the searches that use it; a clone starts cold.
     pub(crate) dfa: dfa::filter::DfaCell,
+
+    pub(crate) bounded: Option<std::sync::Arc<crate::engine::bounded::program::Program>>,
 }
 
 /// Bytes of text below which a forward search does not build a pattern's
