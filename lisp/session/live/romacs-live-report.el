@@ -297,6 +297,8 @@ a file."
 
 (define-derived-mode romacs-live-ledger-mode special-mode "Live"
   "The session's ledger of live-loaded files and the last update's report."
+  ;; Made in a remote buffer, it would ask that host about this build.
+  (when (file-remote-p default-directory) (setq default-directory "~/"))
   (setq-local revert-buffer-function (lambda (&rest _) (romacs-live-ledger-refresh))
               left-margin-width 1))
 

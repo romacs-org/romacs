@@ -69,7 +69,7 @@ nil when the build has them all."
 (defun romacs-live--leave (ledger)
   "Load nothing of LEDGER, another build's: report its files, keeping for
 `romacs-live-reapply' those this build neither has nor changed."
-  (let* ((survey (romacs-live--replay-survey ledger))
+  (let* ((survey (warm-restart--locally (romacs-live--replay-survey ledger)))
          (paths (mapcar (lambda (f) (plist-get f :path)) (plist-get survey :files)))
          (entries (cl-remove-if-not (lambda (e) (member (plist-get e :path) paths)) (plist-get ledger :entries))))
     (setq romacs-live-left (and entries (list :build (plist-get ledger :build) :entries entries))

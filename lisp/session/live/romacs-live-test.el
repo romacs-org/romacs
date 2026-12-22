@@ -18,6 +18,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'warm-restart-paths)
 
 (defvar romacs-live-ledger)
 (defvar romacs-live-last-source)
@@ -185,6 +186,10 @@ module's runner ended well."
 (defun romacs-live-test-start (tree modules callback)
   "Run MODULES' suites from TREE, a Romacs source tree, calling CALLBACK
 with the result (`romacs-live-test-last')."
+  (warm-restart--locally (romacs-live-test--begin tree modules callback)))
+
+(defun romacs-live-test--begin (tree modules callback)
+  "`romacs-live-test-start' with TREE, MODULES and CALLBACK, from a local directory."
   (unless (romacs-live-test--tree-p tree)
     (user-error "Not a Romacs source tree with its runner: %s" tree))
   (unless modules (user-error "No library to test: update from a source first, or name one"))

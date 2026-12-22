@@ -89,7 +89,12 @@ BUILDABLE is non-nil when a world is what may be missing."
           (substring output (max 0 (- (length output) warm-restart-check--output-kept))))))
 
 (defun warm-restart-check--ended (check process)
-  "Take CHECK to its next state once PROCESS, its command, ended."
+  "Take CHECK to its next state once PROCESS, its command, ended.
+In whatever buffer is current then."
+  (warm-restart--locally (warm-restart-check--step check process)))
+
+(defun warm-restart-check--step (check process)
+  "`warm-restart-check--ended' of CHECK and PROCESS, from a local directory."
   (when (and (eq process (warm-restart-check-process check)) (not (process-live-p process)))
     (setf (warm-restart-check-process check) nil)
     (unless (eq 'cancelled (warm-restart-check-state check))

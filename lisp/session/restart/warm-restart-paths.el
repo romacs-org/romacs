@@ -29,9 +29,10 @@ image records each buffer's own directory, so none is bound."
 
 (defun warm-restart--base-directory ()
   "Return the image directory without creating it or loading warm restart."
-  (file-name-as-directory
-   (expand-file-name (or (bound-and-true-p warm-restart-directory)
-                         (expand-file-name "romacs/warm-restart/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))))
+  (warm-restart--locally
+    (file-name-as-directory
+     (expand-file-name (or (bound-and-true-p warm-restart-directory)
+                           (expand-file-name "romacs/warm-restart/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))))))
 
 (defun warm-restart--directory ()
   "The image directory, made private when new."
@@ -59,10 +60,11 @@ restart of it is under way."
 (defun warm-restart--pending-image (server)
   "The image SERVER's pending record names, or nil: once that image is
 claimed, its text is its claim's, which crash recovery finds."
-  (let ((record (warm-restart--pending-path server)))
-    (when (file-readable-p record)
-      (let ((image (with-temp-buffer (insert-file-contents record) (buffer-string))))
-        (and (file-regular-p image) image)))))
+  (warm-restart--locally
+    (let ((record (warm-restart--pending-path server)))
+      (when (file-readable-p record)
+        (let ((image (with-temp-buffer (insert-file-contents record) (buffer-string))))
+          (and (file-regular-p image) image))))))
 
 (defun warm-restart--publish-pending (image server)
   "Name IMAGE as what the next server SERVER restores.  Beside IMAGE,

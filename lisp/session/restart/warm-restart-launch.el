@@ -12,7 +12,9 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-build)
 (require 'warm-restart-image)
+(require 'warm-restart-paths)
 
 (defcustom romacs-restart-command nil
   "The program and arguments `romacs-restart' runs, before `--restore IMAGE'.
@@ -38,7 +40,7 @@ from its environment."
   (let ((given (or romacs-restart-command
                    (and-let* ((env (getenv "ROMACS_RESTART_COMMAND"))) (split-string-and-unquote env)))))
     (if given
-        (cons (cons (expand-file-name (car given)) (cdr given)) t)
+        (cons (cons (warm-restart--locally (expand-file-name (car given))) (cdr given)) t)
       (cons (cons (expand-file-name invocation-name invocation-directory)
                   romacs--restart-flags)
             nil))))
@@ -104,11 +106,9 @@ Refuse when the request it is for ended, or its build was replaced."
 (defun romacs-restart--own-side-p (side)
   "Whether SIDE is this process's own build: its program file, not one that
 replaced it since, with this session's flags and runtime."
-  (let ((environment (romacs-restart--side-environment side))
-        (running "/proc/self/exe"))
+  (let ((environment (romacs-restart--side-environment side)))
     (and (equal (plist-get side :flags) (romacs-restart--launch-flags romacs--restart-flags))
-         (file-equal-p (plist-get side :exe)
-                       (if (file-symlink-p running) running (expand-file-name invocation-name invocation-directory)))
+         (file-equal-p (plist-get side :exe) (romacs-build-running-program))
          (cl-every (lambda (name) (equal (getenv name) (getenv-internal name environment)))
                    '("ROMACS_RUNTIME_ROOT" "ROMACS_LISP_DIR")))))
 
@@ -152,7 +152,8 @@ deadline rolls the restart back."
 
 (defun romacs-restart--directory ()
   "Where restarts' plans, records and kept images go."
-  (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+  (warm-restart--locally
+    (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))
 
 (defun romacs-restart--plan-files (image)
   "The plan of a supervised restart restoring IMAGE, and the copy of IMAGE
@@ -260,6 +261,10 @@ to now, so the session stays on that build when the link moves, and its
 runtime root is spelled as a launcher that resolves the link spells it,
 whose worlds it then boots from.  This session's own executable keeps
 this session's runtime (ROMACS_RUNTIME_ROOT, ROMACS_LISP_DIR)."
+  (warm-restart--locally (warm-restart--local-target target)))
+
+(defun warm-restart--local-target (target)
+  "`warm-restart--target' of TARGET, from a local directory."
   (let ((target (directory-file-name (file-truename target))))
     (cond ((file-directory-p target)
            (let ((binary (expand-file-name "romacs-vm-gui" target)))

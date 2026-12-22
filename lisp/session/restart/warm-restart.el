@@ -295,19 +295,20 @@ stays, and the report's :file names it, when any may not have arrived."
 (defun romacs-restart-record (&optional id)
   "The record of restart ID, the newest when nil, as a hash table; nil when
 there is none."
-  (let* ((dir (romacs-restart--directory))
-         (file (if id (expand-file-name (concat id ".json") dir)
-                 (and (file-directory-p dir)
-                      (car (sort (directory-files dir t "\\`[^.].*[0-9]\\.json\\'" t) #'file-newer-than-file-p))))))
-    (when (and file (file-readable-p file))
-      (with-temp-buffer (insert-file-contents file) (json-parse-buffer)))))
+  (warm-restart--locally
+    (let* ((dir (romacs-restart--directory))
+           (file (if id (expand-file-name (concat id ".json") dir)
+                   (and (file-directory-p dir)
+                        (car (sort (directory-files dir t "\\`[^.].*[0-9]\\.json\\'" t) #'file-newer-than-file-p))))))
+      (when (and file (file-readable-p file))
+        (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))))
 
 (defun romacs-restart-verdict (file)
   "Say how the restart whose record is FILE ended: in the echo area, and
 to the agent session that asked for it.  One that went well is only in
 *Messages*, as the restore has said it already.  The supervisor calls
 this in the session that serves once it has judged it."
-  (let* ((record (with-temp-buffer (insert-file-contents file) (json-parse-buffer)))
+  (let* ((record (warm-restart--locally (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))
          (text (romacs-restart--summary record))
          (requester (gethash "requester" (gethash "plan" record))))
     (let ((inhibit-message (or inhibit-message (equal (gethash "verdict" record) "verified"))))
@@ -315,7 +316,9 @@ this in the session that serves once it has judged it."
     (when (and (stringp requester) (require 'romacs-agent nil t) (fboundp 'romacs-agent-tools--deliver))
       (when-let* ((session (romacs-agent-load-session requester)))
         (romacs-agent-tools--deliver session (format "%s\nRecord: %s" text file)
-                                     (lambda () (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session)))
+                                     (lambda ()
+                                       (warm-restart--locally
+                                         (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session))))
                                        (romacs-agent-mark (romacs-agent-id session) 'wake nil)))))
     text))
 
@@ -597,11 +600,11 @@ A pending one's :check is the state of its build's check
   "Restart into the build REQUEST's check found ready, asking nothing."
   (let* ((romacs-restart--checked (warm-restart-check-identity (plist-get request :check)))
          (side (car romacs-restart--checked))
+         ;; Blockers ask the build that starts what it can take over
+         ;; (`romacs-term--restart-blocker').
          (romacs-restart-command (cons (plist-get side :exe) (plist-get side :flags)))
          (warm-restart--running request)
          (warm-restart-fresh (plist-get request :fresh))
-         ;; Blockers ask the build that starts what it can take over
-         ;; (`romacs-term--restart-blocker').
          (inhibit-interaction t))
     (setq warm-restart-last-result (list :status 'restarting :target (plist-get request :target)))
     (when (plist-get request :before) (funcall (plist-get request :before)))
