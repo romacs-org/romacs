@@ -180,6 +180,68 @@ timers left, those they leave too; `floating' says which."
             (later)
             (should (equal (kept) "words more"))))))))
 
+(ert-deftest romacs-agent-draft-of-a-composer-gone-is-the-chat-s-at-once ()
+  (dolist (then '(close sent typed))
+    (romacs-agent-draft-tests--with
+      (when floating
+        (let ((chat (open)))
+          (type chat "words")
+          (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat))
+          ;; Before its composer is made again.
+          (pcase then
+            ('close (kill-buffer chat) (setq chat (open)))
+            ('sent (with-current-buffer chat (romacs-agent-log--sent)))
+            ('typed (type chat "other")))
+          (later)
+          (let ((want (pcase then ('close "words") ('sent "") ('typed "other"))))
+            (should (equal (draft chat) want))
+            (should (equal (kept) want))))))))
+
+(ert-deftest romacs-agent-draft-in-another-mode-leaves-no-composer ()
+  (romacs-agent-draft-tests--with
+    (when floating
+      (let* ((chat (open)) (old (romacs-agent-composer-buffer chat)))
+        (with-current-buffer old (text-mode))
+        (should-not (romacs-agent-composer--session-of chat))
+        (type chat "words")
+        (should-not (eq old (buffer-local-value 'romacs-agent-log--composer chat)))
+        (later)
+        (should (equal (kept) "words"))
+        (kill-buffer old)
+        (should (equal (draft chat) "words"))))))
+
+(ert-deftest romacs-agent-draft-a-full-disk-refused-is-tried-again ()
+  (romacs-agent-draft-tests--with
+    (let ((chat (open)) (tries 0) (inhibit-message t))
+      (type chat "words")
+      (cl-letf (((symbol-function 'romacs--agent-draft-write)
+                 (lambda (&rest _) (cl-incf tries) (error "No space left"))))
+        (later)
+        (should (= tries 1))
+        (kill-buffer chat)
+        (later)
+        (setq chat (open))
+        (should (equal (draft chat) "words")))
+      (should-not (kept))
+      (kill-buffer chat)
+      (later)
+      (should (equal (kept) "words"))
+      (should (hash-table-empty-p romacs-agent-log--drafts)))))
+
+(ert-deftest romacs-agent-draft-of-an-image-waits-for-a-queued-message ()
+  (romacs-agent-draft-tests--with
+    (let ((chat (open)))
+      (type chat "queued")
+      (with-current-buffer chat
+        (setq romacs-agent-log-queue--editing 'item)
+        (romacs-agent-log--draft-from-image "image" 3000.0)
+        (should (equal (romacs-agent-log--draft-raw) "queued"))
+        (romacs-agent-log--edit-draft
+         (lambda () (delete-region romacs-agent-log--input (point-max))))
+        (setq romacs-agent-log-queue--editing nil))
+      (later)
+      (should (equal (draft chat) "image")))))
+
 (ert-deftest romacs-agent-draft-of-a-chat-opened-again-at-once ()
   (romacs-agent-draft-tests--with
     (let ((chat (open)))
@@ -234,7 +296,7 @@ timers left, those they leave too; `floating' says which."
 
 (ert-deftest romacs-agent-draft-an-agent-closes-without-a-question ()
   (romacs-agent-draft-tests--with
-    (let ((noninteractive nil) (this-command 'some-command) (romacs-mcp--active '(:id 1)) (chat (open)))
+    (let ((noninteractive nil) (this-command 'some-command) (romacs-mcp-serving t) (chat (open)))
       (type chat "words")
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (ert-fail "Asked"))))
         (should (kill-buffer chat)))

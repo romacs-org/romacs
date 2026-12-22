@@ -24,7 +24,7 @@
 (require 'romacs-agent-log-draft)
 
 (declare-function romacs--agent-draft-write "crates/romacs-vm/src/prims/agent_log.rs" (file text at))
-(defvar romacs-mcp--active)
+(defvar romacs-mcp-serving)
 
 (defcustom romacs-agent-log-draft-save-delay 2
   "Idle seconds after which a chat's unsent draft is saved, nil for never."
@@ -38,6 +38,9 @@
 (defvar-local romacs-agent-log--draft-discarded nil
   "Non-nil once the user gave up this chat's draft to close it.")
 
+(defvar-local romacs-agent-log--draft-loose nil
+  "This chat's draft while its composer went and is yet to be made again.")
+
 (defun romacs-agent-log--draft-unsent ()
   "This chat's draft, untrimmed, \"\" for none.  A queued message in the
 composer to edit is none: it waits where it was, as it was.  Gone from
@@ -48,13 +51,15 @@ Behind an earlier prompt M-p shows as it was sent, the draft it found is."
                 (memq romacs-agent-log-queue--editing
                       (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
            "")
+          ((string-empty-p text) (or romacs-agent-log--draft-loose ""))
           ((and recalled (equal text (car recalled))) (or romacs-agent-log--draft-kept ""))
           (t text))))
 
 ;;; The files
 
 (defvar romacs-agent-log--drafts (make-hash-table :test #'equal)
-  "The drafts not written yet: a file to its (TEXT . AT), AT when taken.")
+  "The drafts not written: a file to its (TEXT . AT), AT when taken.  One
+a full disk refused stays, read from here, and is tried again with the next.")
 (defvar romacs-agent-log--drafts-writing nil
   "Non-nil while a turn writes the drafts, or is about to.")
 
@@ -66,31 +71,46 @@ Behind an earlier prompt M-p shows as it was sent, the draft it found is."
               (dir (romacs-agent-dir session)))
     (expand-file-name "draft.txt" dir)))
 
+(defun romacs-agent-log--draft-write (file draft)
+  "Write DRAFT to FILE; whether that is done with: a session deleted
+meanwhile takes none."
+  (condition-case err
+      (progn (romacs--agent-draft-write file (car draft) (cdr draft)) t)
+    (error (if (not (file-directory-p (file-name-directory file))) t
+             (message "Draft not saved: %s" (error-message-string err))
+             nil))))
+
 (defun romacs-agent-log--drafts-write ()
-  "Write the drafts held, one after another, this turn parked meanwhile.
-A draft taken while its file is written is written after it.  A session
-deleted meanwhile takes none, and is no error."
-  (unwind-protect
-      ;; A parked turn's buffer cannot be killed: no chat's.
-      (with-current-buffer (get-buffer-create " *agent drafts*" t)
-        (while-let ((file (car (hash-table-keys romacs-agent-log--drafts))))
-          (let ((draft (gethash file romacs-agent-log--drafts)))
-            (condition-case err
-                (romacs--agent-draft-write file (car draft) (cdr draft))
-              (error (when (file-directory-p (file-name-directory file))
-                       (message "Draft not saved: %s" (error-message-string err)))))
-            (when (eq draft (gethash file romacs-agent-log--drafts))
-              (remhash file romacs-agent-log--drafts)))))
-    (setq romacs-agent-log--drafts-writing nil)))
+  "Write the drafts held, this turn parked meanwhile, each once but for
+one taken again while it was written."
+  (let ((tried (make-hash-table :test #'eq)) (going t))
+    (unwind-protect
+        ;; A parked turn's buffer cannot be killed: no chat's.
+        (with-current-buffer (get-buffer-create " *agent drafts*" t)
+          (while going
+            (setq going nil)
+            (dolist (file (hash-table-keys romacs-agent-log--drafts))
+              (when-let* ((draft (gethash file romacs-agent-log--drafts))
+                          ((not (gethash draft tried))))
+                (setq going t)
+                (puthash draft t tried)
+                (when (and (romacs-agent-log--draft-write file draft)
+                           (eq draft (gethash file romacs-agent-log--drafts)))
+                  (remhash file romacs-agent-log--drafts))))))
+      (setq romacs-agent-log--drafts-writing nil))))
+
+(defun romacs-agent-log--drafts-write-soon ()
+  "Write the drafts held once this turn ends."
+  (unless (or romacs-agent-log--drafts-writing (hash-table-empty-p romacs-agent-log--drafts))
+    (setq romacs-agent-log--drafts-writing t)
+    (run-with-timer 0 nil #'romacs-agent-log--drafts-write)))
 
 (defun romacs-agent-log--draft-hold (file text)
   "Have FILE keep TEXT once this turn ends.  Return (TEXT . AT)."
   (let ((draft (cons text (float-time))))
     (when file
       (puthash file draft romacs-agent-log--drafts)
-      (unless romacs-agent-log--drafts-writing
-        (setq romacs-agent-log--drafts-writing t)
-        (run-with-timer 0 nil #'romacs-agent-log--drafts-write)))
+      (romacs-agent-log--drafts-write-soon))
     draft))
 
 (defun romacs-agent-log--draft-of (file)
@@ -119,7 +139,9 @@ deleted meanwhile takes none, and is no error."
       (setq romacs-agent-log--draft-timer nil)
       (let ((text (romacs-agent-log--draft-unsent)))
         (unless (equal text (or (car romacs-agent-log--draft-held) ""))
-          (romacs-agent-log--draft-take text))))))
+          (romacs-agent-log--draft-take text)))
+      ;; One the disk refused before is tried again.
+      (romacs-agent-log--drafts-write-soon))))
 
 (defun romacs-agent-log--draft-changed ()
   "Take this chat's draft once the user is idle."
@@ -143,7 +165,9 @@ deleted meanwhile takes none, and is no error."
 
 (defun romacs-agent-log--draft-replaced ()
   "Give up a draft just sent, now and for whatever image has it."
-  (when (string-empty-p (romacs-agent-log--draft-raw)) (romacs-agent-log--draft-take "")))
+  (when (string-empty-p (romacs-agent-log--draft-raw))
+    (setq romacs-agent-log--draft-loose nil)
+    (romacs-agent-log--draft-take "")))
 
 ;;; Closing
 
@@ -154,7 +178,7 @@ deleted meanwhile takes none, and is no error."
   "Ask before the user closes a chat, or its composer, with a draft.
 An agent or a timer that kills one is not held up: the draft stays."
   (let ((chat (or (bound-and-true-p romacs-agent-composer--chat) (current-buffer))))
-    (or noninteractive (not this-command) (bound-and-true-p romacs-mcp--active)
+    (or noninteractive (not this-command) (bound-and-true-p romacs-mcp-serving)
         (not (buffer-live-p chat))
         (with-current-buffer chat
           (or romacs-agent-log--sending
@@ -197,8 +221,13 @@ made again, unless the user discarded it."
         (let ((text (if romacs-agent-log--draft-discarded "" (romacs-agent-log--draft-unsent))))
           (romacs-agent-log--draft-take text)
           (setq romacs-agent-log--composer nil romacs-agent-log--draft-discarded nil)
+          ;; In another mode, it is no composer to open again.
+          (when-let* ((input (romacs-agent-composer--session-of chat)))
+            (romacs-input-destroy input)
+            (setq romacs-agent-composer--session nil))
           (unless (string-empty-p text)
-            (run-with-timer 0 nil #'romacs-agent-log--draft-put-back chat text)))))))
+            (setq romacs-agent-log--draft-loose text)
+            (run-with-timer 0 nil #'romacs-agent-log--draft-put-back chat)))))))
 
 (defun romacs-agent-log--draft-keep-composer ()
   "Keep what is typed in this composer as its chat's draft."
@@ -218,22 +247,33 @@ made again, unless the user discarded it."
      (lambda () (save-excursion (goto-char (point-max)) (insert text))))
     (when romacs-agent-log--floating (romacs-agent-composer-sync-pill (current-buffer)))))
 
-(defun romacs-agent-log--draft-put-back (chat text)
-  "Put TEXT in CHAT's composer again, unless something is there already."
+(defun romacs-agent-log--draft-put-back (chat)
+  "Put the draft CHAT's last composer held in one made again, unless it
+was given up or something is there already."
   (when (buffer-live-p chat)
     (with-current-buffer chat
-      (when (string-empty-p (romacs-agent-log--draft-raw)) (romacs-agent-log--draft-put text)))))
+      (when-let* ((text (prog1 romacs-agent-log--draft-loose (setq romacs-agent-log--draft-loose nil)))
+                  ((string-empty-p (romacs-agent-log--draft-raw))))
+        (romacs-agent-log--draft-put text)))))
 
 (defun romacs-agent-log--draft-from-image (text at)
   "Take this chat's draft from a desktop image, TEXT as it was AT, unless
-the one kept is newer.  One edited here since goes before it."
+the one kept is newer.  One edited here since goes before it; a queued
+message under edit is let go first."
   (let ((held romacs-agent-log--draft-held) (now (romacs-agent-log--draft-raw)))
-    (unless (or romacs-agent-log--sending (equal text now)
-                (and held (<= (or at 0) (cdr held))))
-      (when (equal now (or (car held) ""))
-        (romacs-agent-log--edit-draft
-         (lambda () (save-restriction (widen) (delete-region romacs-agent-log--input (point-max))))))
-      (romacs-agent-log--draft-put text))))
+    (cond ((or romacs-agent-log--sending (equal text now)
+               (and held (<= (or at 0) (cdr held)))))
+          (romacs-agent-log-queue--editing
+           (run-with-timer 2 nil #'romacs-agent-log--draft-from-image-later (current-buffer) text at))
+          (t (when (equal now (or (car held) ""))
+               (romacs-agent-log--edit-draft
+                (lambda () (save-restriction (widen) (delete-region romacs-agent-log--input (point-max))))))
+             (romacs-agent-log--draft-put text)))))
+
+(defun romacs-agent-log--draft-from-image-later (chat text at)
+  "Take CHAT's draft TEXT of AT as `romacs-agent-log--draft-from-image'."
+  (when (buffer-live-p chat)
+    (with-current-buffer chat (romacs-agent-log--draft-from-image text at))))
 
 (defun romacs-agent-log--draft-keep ()
   "Keep this new chat's draft from now on, and take back the one kept."

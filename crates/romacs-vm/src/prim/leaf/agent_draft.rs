@@ -15,7 +15,8 @@ impl Leaf<'_> {
         gated()?;
         let (file, text) = (self.file_name_path(file)?, self.string_text(text)?);
         let at = self.float_value(at)?;
-        let at = UNIX_EPOCH + Duration::try_from_secs_f64(at).map_err(|e| Fault::Error(format!("Agent draft: {e}")))?;
+        let at = Duration::try_from_secs_f64(at).ok().and_then(|at| UNIX_EPOCH.checked_add(at))
+            .ok_or_else(|| Fault::Error("Agent draft: no such time".into()))?;
         self.agent_rows_scan(&[], move |_| Scanned::Kept(replace(&file, &text, at)))
     }
 }
