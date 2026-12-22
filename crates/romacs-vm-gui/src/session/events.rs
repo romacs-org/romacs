@@ -10,7 +10,11 @@ use romacs_display_runtime::thread_comm::InputEvent;
 use romacs_vm::{CommandEvent, CommandOutcome, Vm};
 use romacs_vm_gui::presentation::{self, PassInput};
 use serde_json::json;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long a pass takes input that keeps coming: keys faster than their
+/// commands would leave no frame painted and no timer run until they stop.
+const PASS: Duration = Duration::from_millis(50);
 
 enum Batch {
     Parked,
@@ -107,6 +111,7 @@ impl CommandLoop<'_> {
         romacs_vm_gui::watchdog::input_taken();
         prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
         let mut unread_budget = presentation::UNREAD_PER_PASS;
+        let began = Instant::now();
         loop {
             if vm.parked_prompt().is_some() {
                 let Some((_, root)) = vm.blocked_prompt() else { return Ok(Batch::Parked) };
@@ -125,6 +130,7 @@ impl CommandLoop<'_> {
                 PassInput::Yield => return Ok(Batch::Yield(unread_budget)),
             };
             if let Some(end) = end { return Ok(Batch::End(end)); }
+            if live && began.elapsed() >= PASS && !queue(host).is_empty() { return Ok(Batch::Yield(unread_budget)); }
         }
     }
 

@@ -138,3 +138,37 @@ fn continuous_filter_and_keyboard_input_still_give_a_timer_a_turn() {
         assert_eq!(vm.eval_source("seen").unwrap().display().unwrap(), "(timer timer timer t)");
     }).unwrap().join().unwrap();
 }
+
+/// A waiting x, which the host has once it answered BEFORE reads with nothing.
+struct Waiting { before: usize, key: bool }
+impl romacs_vm::HostInput for Waiting {
+    fn input_pending(&mut self) -> bool { self.key }
+    fn redisplay(&mut self, _: romacs_vm::HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
+    fn next_event(&mut self, _: Option<Duration>) -> Result<romacs_vm::HostEvent, String> {
+        if let Some(left) = self.before.checked_sub(1) {
+            self.before = left;
+            return Ok(romacs_vm::HostEvent::Timeout);
+        }
+        assert!(std::mem::take(&mut self.key), "one key");
+        Ok(romacs_vm::HostEvent::Key(romacs_vm::CommandEvent::Character(120)))
+    }
+}
+
+/// A timer the key's own command ran could not park: a slow file call in it
+/// held the key up. Input that stays unread holds no timer up either.
+#[test]
+fn a_waiting_key_is_read_before_a_ripe_timer_runs() {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+        for (before, order) in [(0, "(timer key)"), (1, "(key timer)")] {
+            let (mut vm, _) = due_collection("timers-waiting-key",
+                "(global-set-key \"x\" (lambda () (interactive) (push 'key seen))) (run-with-timer 0 nil (lambda () (push 'timer seen)))");
+            vm.set_host_parking(true);
+            let mut waits = romacs_vm_gui::turn_waits::TurnWaits::default();
+            vm.set_host_input(Some(Box::new(Waiting { before, key: true })));
+            vm.run_command_turn(waits.next_id()).unwrap();
+            timer_turns(&mut vm, &mut waits).unwrap();
+            vm.set_host_input(None);
+            assert_eq!(vm.eval_source("seen").unwrap().display().unwrap(), order);
+        }
+    }).unwrap().join().unwrap();
+}
