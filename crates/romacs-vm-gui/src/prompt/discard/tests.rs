@@ -154,6 +154,19 @@ fn a_prompt_and_a_failed_restore_get_the_window_at_once() {
 }
 
 #[test]
+fn the_loop_learns_once_that_the_launch_screen_is_gone() {
+    // To the layout, and to a prompt, which the loop did not see.
+    for prompt in [false, true] {
+        let mut restart = Restart::new();
+        restart.pass(true, 0);
+        assert!(!restart.shared.screen_gone());
+        if prompt { restart.shared.yield_screen(); } else { restart.pass(false, 100); }
+        assert!(restart.shared.screen_gone());
+        assert!(!restart.shared.screen_gone());
+    }
+}
+
+#[test]
 fn a_burst_that_goes_on_is_dropped_to_its_pause() {
     let mut restart = Restart::new();
     restart.typed(90, "a");

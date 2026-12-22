@@ -45,6 +45,8 @@ pub(crate) struct Discard {
     /// window until `yielded`.
     since: Option<EventTime>,
     yielded: bool,
+    /// The command loop knows that it did.
+    told: bool,
     /// C-g gave up the wait for the layout.
     given_up: bool,
     prompt: Prompt,
@@ -113,6 +115,11 @@ impl Discard {
 impl Shared {
     /// Whether the launch screen keeps the window for the layout.
     pub(crate) fn screen_waits(&self) -> bool { self.discard.as_ref().is_some_and(|discard| !discard.yielded) }
+
+    /// Whether the launch screen gave way, to a prompt too, since the last ask.
+    pub(crate) fn screen_gone(&mut self) -> bool {
+        self.discard.as_mut().is_some_and(|discard| discard.yielded && !std::mem::replace(&mut discard.told, true))
+    }
 
     pub(crate) fn discards(&self) -> bool { self.discard.is_some() }
 
