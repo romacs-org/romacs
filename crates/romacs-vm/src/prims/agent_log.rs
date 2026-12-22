@@ -198,6 +198,7 @@ fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) -> Ne
 // of strings, or nil for all) in session `romacs.jsonl' at PATH, retaining up
 // to LIMIT raw answer JSON lines per turn. Uses a per-VM incremental cache.
 // Return (:requests ALIST :answers ALIST :scanned BYTES), or nil when absent.
+// A file that is there and cannot be read signals `error'.
 defsubr! { name = "romacs--agent-romacs-lookup", gnu = "romacs:agent-log", effect = Global,
 fn agent_romacs_lookup(cx, path: Value, uuids: Value, limit: Integer) {
     cx.quittable(|cx| cx.agent_romacs_lookup(path, uuids, limit.0))

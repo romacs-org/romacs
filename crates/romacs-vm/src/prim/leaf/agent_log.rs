@@ -5,7 +5,7 @@
 //! them.
 use super::{Fault, Leaf, Out, Value};
 use crate::prim::{Next, Step};
-use crate::agent_log::romacs_index::{LookupResult, RequestVal, RomacsIndexCache};
+use crate::agent_log::romacs_index::{LookupResult, RequestVal, RomacsIndexCache, ScanErr};
 use crate::agent_log::rows::{self, SessionRow};
 use crate::agent_log::transcripts::{self, ScannedTranscript, TranscriptHarness, TranscriptPlace};
 use crate::agent_log::{Budget, Direction, Error, Format, Item, Log, Page, SeamKind, Transcript};
@@ -451,7 +451,10 @@ impl Leaf<'_> {
         let mut cache = std::mem::take(&mut self.vm.agent_logs.romacs_indices);
         let found = cache.lookup(&path, ids.as_deref(), limit, || self.native_poll());
         self.vm.agent_logs.romacs_indices = cache;
-        match found? {
+        match found.map_err(|error| match error {
+            ScanErr::Quit(quit) => quit,
+            ScanErr::Io(error) => Fault::Error(format!("Agent answers: {error}")),
+        })? {
             Some(result) => self.encode_romacs_lookup(result),
             None => Ok(Value::NIL),
         }
