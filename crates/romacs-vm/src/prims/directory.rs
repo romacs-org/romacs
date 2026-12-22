@@ -167,7 +167,7 @@ fn fault<E>(cx: &mut Leaf<'_>, failed: Failed<E>, args: &[Value], own: impl FnOn
 
 /// The matcher's stack overflow, as the VM's own search signals it.
 fn overflow(cx: &mut Leaf<'_>, _: Overflow) -> Fault {
-    let text = regex::MATCHER_OVERFLOW_MESSAGE;
+    let text = regex::matcher_overflow_message();
     let data = cx.make_string(text.as_bytes().to_vec(), !text.is_ascii());
     let condition = cx.intern("error");
     Fault::Signal(condition, cx.cons(data, Value::NIL))

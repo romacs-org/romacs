@@ -361,3 +361,28 @@ fn a_declaration_table_store_keeps_the_places() {
     assert_eq!(value, "nil");
     assert!(both.variables - alone.variables <= ONCE, "the search read its variables again: {alone:?} against {both:?}");
 }
+
+/// Twice the buffer is at most about twice the matcher's work, all the
+/// calls a search makes over pieces of the text counted. A backward search
+/// reads ahead over longer and longer pieces, at most four times in all.
+#[test]
+#[ignore = "the matcher that counts is not the default yet: ROMACS_REGEX_BOUNDED=on"]
+fn a_buffer_search_does_work_linear_in_its_text() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    for pattern in ["a*a*a*;", r"\\(?:a\\|aa\\)*;", r"\\(\\(a*\\)*\\|b\\)*;", r"\\(?:a\\|[^;]\\)*?;", r"a\\{2,9\\}a\\{2,9\\};", ".*?.*;"] {
+        for search in ["(goto-char 3) (re-search-forward", "(goto-char (- (point-max) 2)) (re-search-backward"] {
+            let mut costs = Vec::new();
+            for pieces in [8, 16, 32, 64, 128, 256] {
+                vm.eval_source_raw(&format!(
+                    "(erase-buffer) (insert \"!;\") (dotimes (_ {pieces}) (goto-char 1) (insert (make-string 1024 ?a))) (goto-char 1) (insert \";!\")"
+                ))?;
+                let before = romacs_regex::matcher_work();
+                vm.eval_source_raw(&format!("{search} \"{pattern}\" nil t)"))?;
+                costs.push((romacs_regex::matcher_work() - before) / (pieces * 1024));
+            }
+            assert!(costs[0] > 0, "{pattern} {search}: nothing counted");
+            assert!(costs[5] <= 4 * costs[0].max(4), "{pattern} {search}: per character {costs:?}");
+        }
+    }
+    Ok(())
+}

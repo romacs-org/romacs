@@ -87,7 +87,7 @@ enum Fault {
 }
 impl Fault {
     fn overflow() -> Self {
-        Self::Text("error", regex::MATCHER_OVERFLOW_MESSAGE.into())
+        Self::Text("error", regex::matcher_overflow_message().into())
     }
 }
 fn fixnum(v: Value) -> SearchResult<i64> {

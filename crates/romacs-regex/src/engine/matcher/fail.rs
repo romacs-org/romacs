@@ -176,9 +176,6 @@ pub(crate) const MATCHER_OVERFLOWED: u8 = 1;
 /// [`MATCHER_OVERFLOW`] bit: the search's candidate work passed its budget.
 const MATCHER_SWITCH: u8 = 2;
 
-/// GNU `matcher_overflow` message (search.c:80).
-pub const MATCHER_OVERFLOW_MESSAGE: &str = "Stack overflow in regexp matcher";
-
 pub(crate) fn set_matcher_overflow() {
     MATCHER_OVERFLOW.with(|flag| flag.set(flag.get() | MATCHER_OVERFLOWED));
 }

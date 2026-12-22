@@ -40,7 +40,7 @@ const PLAIN_WORK_PER_BYTE: u64 = 8;
 /// far below this unless the record has to drop blocks.
 const RECORD_WORK_PER_STATE: u64 = 64;
 /// Work a pattern with a backreference may do.
-const BACKREF_WORK: u64 = 1 << 27;
+const BACKREF_WORK: u64 = 1 << 28;
 
 const UNSET: usize = usize::MAX;
 
@@ -80,6 +80,15 @@ pub(crate) enum Stop {
 
 thread_local! {
     static SPENT: Cell<u64> = const { Cell::new(0) };
+    static GAVE_UP: Cell<&'static str> = const { Cell::new(STACK_FULL) };
+}
+
+/// GNU's message, for the same event: no room for another choice.
+const STACK_FULL: &str = "Stack overflow in regexp matcher";
+
+/// What the last search to give up says to the user.
+pub fn matcher_overflow_message() -> &'static str {
+    GAVE_UP.get()
 }
 
 /// Work this thread's searches have done so far: candidates and choices
@@ -152,7 +161,6 @@ impl Search {
     pub(crate) fn begin(&mut self, program: &Program, span: usize, recording: Recording) {
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
-        self.memo = None;
         self.arrivals.search += 1;
         self.dirty = false;
         self.stopped = None;
@@ -186,8 +194,8 @@ impl Search {
         self.memo = None;
         self.frames.clear();
         self.undo.clear();
-        self.frames.shrink_to(STACK_KEPT);
-        self.undo.shrink_to(STACK_KEPT);
+        if self.frames.capacity() > STACK_KEPT { self.frames.shrink_to(STACK_KEPT); }
+        if self.undo.capacity() > STACK_KEPT { self.undo.shrink_to(STACK_KEPT); }
     }
 
     #[cfg(test)]
@@ -234,6 +242,11 @@ impl Search {
             }
             End::Stopped(stop) => {
                 self.stopped = Some(stop);
+                GAVE_UP.set(match stop {
+                    Stop::Work if program.backrefs => "Regexp search gave up: its back reference takes too many tries on this text",
+                    Stop::Work => "Regexp search gave up: too much backtracking on this text",
+                    _ => STACK_FULL,
+                });
                 None
             }
             End::Failed | End::Record(..) => {
@@ -534,11 +547,18 @@ impl Machine<'_> {
         let Some(captured) = (start != UNSET && end != UNSET).then(|| text.get(start..end)).flatten() else { return (false, d) };
         let next = d + captured.len();
         if next > self.subject.stop { return (false, self.subject.stop.max(d)); }
-        self.search.fuel -= (captured.len() / 16).cast_signed() as i64;
         let window = &text[d..next];
-        let fold = |&b: &u8| re_tr(self.reader.translate, u32::from(b));
-        let same = captured == window
-            || (self.reader.translate.is_some() && captured.iter().map(fold).eq(window.iter().map(fold)));
+        let equal = |a: &[u8], b: &[u8]| {
+            let fold = |&b: &u8| re_tr(self.reader.translate, u32::from(b));
+            a == b || (self.reader.translate.is_some() && a.iter().map(fold).eq(b.iter().map(fold)))
+        };
+        // Most differ early: only the rest of a long one is worth charging.
+        let head = captured.len().min(64);
+        let mut same = equal(&captured[..head], &window[..head]);
+        if same && head < captured.len() {
+            same = equal(&captured[head..], &window[head..]);
+            self.search.fuel -= (captured.len() / 128).cast_signed() as i64;
+        }
         (same, next)
     }
 
