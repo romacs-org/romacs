@@ -80,7 +80,7 @@ pub fn layout(msgs: &[TreeMessage]) -> Vec<Placed> {
             None => roots.push(i),
         }
     }
-    let by_date = |list: &mut Vec<usize>| list.sort_by_key(|&i| (msgs[i].date, msgs[i].id));
+    let by_date = |list: &mut Vec<usize>| list.sort_by_key(|&i| (msgs[i].date, &msgs[i].mail));
     by_date(&mut roots);
     children.iter_mut().for_each(by_date);
 
@@ -257,7 +257,7 @@ fn load_rows(conn: &Connection, thread_id: i64) -> Result<Vec<DbRow>, MailError>
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.id, m.name, m.in_reply_to, m.references_ids, m.date,
                 m.from_name, m.from_addr, m.subject, {PATHS}
-         FROM messages m WHERE m.thread_id = ?1 ORDER BY m.date ASC, m.id ASC",
+         FROM messages m WHERE m.thread_id = ?1 ORDER BY m.date ASC, m.name ASC",
     ))?;
     let iter = stmt.query_map([thread_id], |r| {
         Ok(DbRow {
@@ -324,6 +324,15 @@ mod tests {
             subject: "Subject".into(),
             subject_changed: true,
         }
+    }
+
+    /// Numbers are other ones in an index made again; the order is not.
+    #[test]
+    fn mails_of_one_date_go_by_name() {
+        let one = |id: i64, mail: &str| TreeMessage { id, mail: mail.into(), in_reply_to: String::new(), references: String::new(), date: 0 };
+        let order = |msgs: &[TreeMessage]| layout(msgs).into_iter().map(|placed| msgs[placed.index].mail.clone()).collect::<Vec<_>>();
+        assert_eq!(order(&[one(1, "b~1"), one(2, "a~1")]), ["a~1", "b~1"]);
+        assert_eq!(order(&[one(1, "a~1"), one(2, "b~1")]), ["a~1", "b~1"]);
     }
 
     #[test]

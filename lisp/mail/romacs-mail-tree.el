@@ -479,7 +479,7 @@ Its words go to the daemon, the tree following its answer."
   (romacs-mail-tree--tell-reader t)
   (force-mode-line-update)
   (romacs-mail-view-request
-   "filter" (romacs-agent-rpc-object "thread" romacs-mail-tree--thread-id "words" (vconcat words))
+   "filter" (romacs-agent-rpc-object "thread" (romacs-mail-tree--names) "words" (vconcat words))
    (lambda (result err)
      (let ((found (make-hash-table :test #'equal)))
        (unless err

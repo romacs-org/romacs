@@ -397,6 +397,16 @@ shown as the second's."
       (should-error (romacs-mail-tag-all '(("cut"))) :type 'user-error)
       (should-not (romacs-mail-identity-tests--tagged "cut")))))
 
+(ert-deftest romacs-mail-identity-a-filter-asks-by-every-message-known ()
+  "One of them can be gone by then, and the thread is still there."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" t)
+      (let ((asked nil))
+        (cl-letf (((symbol-function 'romacs-mail-view-request) (lambda (_ params &rest _) (setq asked (gethash "thread" params)))))
+          (romacs-mail-tree--ask-filter '("plans")))
+        (should (equal (append asked nil)
+                       (list (romacs-mail-identity-tests--name "start") (romacs-mail-identity-tests--name "reply"))))))))
+
 (ert-deftest romacs-mail-identity-all-shown-can-be-taken-back ()
   "Spam, deleted and muted mail that a view shows is tagged with the rest;
 a search leaves out what it does not list."
