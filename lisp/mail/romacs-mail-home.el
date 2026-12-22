@@ -15,7 +15,6 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
-(require 'romacs-desktop-view)
 (require 'romacs-working)
 (require 'romacs-ui)
 
@@ -54,12 +53,6 @@
 
 (defvar-local romacs-mail-home--index-done nil
   "Last `indexing.done' value observed, for advancing the header bead.")
-
-(defun romacs-mail-home--live ()
-  "The home buffer, or nil: none, or one restored and not yet shown."
-  (when-let* ((buffer (get-buffer romacs-mail-home-buffer-name)))
-    (with-current-buffer buffer
-      (and (derived-mode-p 'romacs-mail-home-mode) (not (romacs-desktop-view-unseen-p)) buffer))))
 
 (defun romacs-mail-home--stop-working ()
   "Stop all `romacs-working' indicators owned by the current home buffer."
@@ -202,23 +195,24 @@ the index is built, a quiet `No tags' when none has a thread."
     (put-text-property start (point) 'romacs-mail-home-tags t)))
 
 (defun romacs-mail-home--update-tags ()
-  "Redraw the Tags section of the live home buffer in place."
-  (when-let* ((buf (romacs-mail-home--live)))
+  "Redraw the Tags section of a live home buffer in place."
+  (when-let* ((buf (get-buffer romacs-mail-home-buffer-name)))
     (with-current-buffer buf
-      (when-let* ((span (romacs-mail-home--find-span 'romacs-mail-home-tags t)))
-        (let ((inhibit-read-only t)
-              (keep (get-text-property (point) 'romacs-mail-search-query))
-              (line (line-number-at-pos)))
-          (with-silent-modifications
-            (save-excursion
-              (delete-region (car span) (cdr span))
-              (goto-char (car span))
-              (romacs-mail-home--insert-tags)))
-          (if-let* ((at (and keep (romacs-mail-home--find-span 'romacs-mail-search-query keep))))
-              (goto-char (car at))
-            (goto-char (point-min))
-            (forward-line (1- line)))
-          (romacs-mail-home--sync-highlight))))))
+      (when (derived-mode-p 'romacs-mail-home-mode)
+        (when-let* ((span (romacs-mail-home--find-span 'romacs-mail-home-tags t)))
+          (let ((inhibit-read-only t)
+                (keep (get-text-property (point) 'romacs-mail-search-query))
+                (line (line-number-at-pos)))
+            (with-silent-modifications
+              (save-excursion
+                (delete-region (car span) (cdr span))
+                (goto-char (car span))
+                (romacs-mail-home--insert-tags)))
+            (if-let* ((at (and keep (romacs-mail-home--find-span 'romacs-mail-search-query keep))))
+                (goto-char (car at))
+              (goto-char (point-min))
+              (forward-line (1- line)))
+            (romacs-mail-home--sync-highlight)))))))
 
 (add-hook 'romacs-mail-tags-functions #'romacs-mail-home--update-tags)
 
@@ -424,32 +418,39 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
 
 (defun romacs-mail-home--fetch-status ()
   "Request current daemon status asynchronously."
-  (romacs-mail-view-request
-   "status" (romacs-agent-rpc-object)
-   (lambda (result err)
-     (cond (err (romacs-mail-home--replace-span
-                 'romacs-mail-home-summary t
-                 (propertize (format "unavailable: %s" (or (gethash "message" err) "unknown error")) 'face 'error)))
-           ((hash-table-p result)
-            (setq romacs-mail--status result)
-            (romacs-mail-home--update-status result))))))
+  (let ((buf (current-buffer)))
+    (romacs-mail-request
+     "status" (romacs-agent-rpc-object)
+     (lambda (result err)
+       (when (and (not err) (hash-table-p result) (buffer-live-p buf))
+         (setq romacs-mail--status result)
+         (with-current-buffer buf
+           (romacs-mail-home--update-status result)))))))
 
 (defun romacs-mail-home--on-status (params)
-  "Update the live home buffer in place when a `status' event arrives."
-  (when-let* ((buf (romacs-mail-home--live)))
-    (with-current-buffer buf (romacs-mail-home--update-status params))))
+  "Update any live home buffer in place when a `status' event arrives."
+  (when-let* ((buf (get-buffer romacs-mail-home-buffer-name)))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (when (derived-mode-p 'romacs-mail-home-mode)
+          (romacs-mail-home--update-status params))))))
 
 (defun romacs-mail-home--on-changed (_params)
   "Refresh saved-search counts when the home buffer is visible."
-  (when-let* ((buf (romacs-mail-home--live)) ((get-buffer-window buf 'visible)))
-    (with-current-buffer buf
-      (romacs-mail-home--fetch-counts)
-      (romacs-mail-tags-refresh))))
+  (when-let* ((buf (get-buffer romacs-mail-home-buffer-name)))
+    (when (and (buffer-live-p buf) (get-buffer-window buf 'visible))
+      (with-current-buffer buf
+        (when (derived-mode-p 'romacs-mail-home-mode)
+          (romacs-mail-home--fetch-counts)
+          (romacs-mail-tags-refresh))))))
 
 (defun romacs-mail-home--on-reconnect ()
-  "Refresh the live home buffer after the daemon reconnects."
-  (when-let* ((buf (romacs-mail-home--live)))
-    (with-current-buffer buf (romacs-mail-home-refresh))))
+  "Refresh any live home buffer after the daemon reconnects."
+  (when-let* ((buf (get-buffer romacs-mail-home-buffer-name)))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (when (derived-mode-p 'romacs-mail-home-mode)
+          (romacs-mail-home-refresh))))))
 
 (add-hook 'romacs-mail-status-functions #'romacs-mail-home--on-status)
 (add-hook 'romacs-mail-changed-functions #'romacs-mail-home--on-changed)
@@ -491,14 +492,9 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
 (defun romacs-mail-home-refresh ()
   "Refresh saved-search counts, the tags and daemon sync status."
   (interactive nil romacs-mail-home-mode)
-  (unless (romacs-desktop-view-refill) (romacs-mail-home--fetch)))
-
-(defun romacs-mail-home--fetch (&optional done)
-  "Ask for all the home view shows, the tags last.
-Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-status)
   (romacs-mail-home--fetch-counts)
-  (romacs-mail-tags-refresh done))
+  (romacs-mail-tags-refresh))
 
 (defun romacs-mail-home-next-item ()
   "Move to the next saved search or tag."
@@ -554,41 +550,13 @@ Then call DONE, if given, with the error or nil."
   "Major mode for the `romacs-mail' home dashboard.
 \\{romacs-mail-home-mode-map}"
   :interactive nil
-  (setq-local desktop-save-buffer #'romacs-desktop-view-save
-              romacs-mail-home--counts (make-hash-table :test #'equal)
+  (setq-local romacs-mail-home--counts (make-hash-table :test #'equal)
               truncate-lines t
               hl-line-face 'romacs-list-row
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (hl-line-mode 1)
   (add-hook 'kill-buffer-hook #'romacs-mail-home--stop-working nil t)
   (add-hook 'change-major-mode-hook #'romacs-mail-home--stop-working nil t))
-
-;;; Across a restart
-
-(defun romacs-mail-home--recipe ()
-  "What a restart keeps of the home view: the saved search or tag at point."
-  (cons 'home (or (get-text-property (point) 'romacs-mail-search-query)
-                  (get-text-property (pos-bol) 'romacs-mail-search-query))))
-
-(defun romacs-mail-home--fill (_home row)
-  "Draw the restored home view on ROW and ask for its counts.
-A tag's row comes with the tags: point goes there then, if it is still
-where it was put."
-  (romacs-mail-home--build row)
-  (let ((home (current-buffer)) (at (get-text-property (point) 'romacs-mail-search-query)))
-    (romacs-mail-home--fetch
-     (lambda (err)
-       (when (and (null err) (buffer-live-p home))
-         (with-current-buffer home
-           (when-let* (((romacs-desktop-view-recipe)) (row)
-                       ((equal at (get-text-property (point) 'romacs-mail-search-query)))
-                       (span (romacs-mail-home--find-span 'romacs-mail-search-query row)))
-             (goto-char (car span))
-             (romacs-mail-home--sync-highlight))
-           (romacs-desktop-view-settle)))))))
-
-(romacs-desktop-view-define 'romacs-mail-home-mode
-  :save #'romacs-mail-home--recipe :fill #'romacs-mail-home--fill :refresh #'romacs-mail-home-refresh)
 
 ;;;###autoload
 (defun romacs-mail ()
@@ -598,9 +566,8 @@ where it was put."
     (with-current-buffer buf
       (unless (derived-mode-p 'romacs-mail-home-mode)
         (romacs-mail-home-mode))
-      (unless (romacs-desktop-view-refill)
-        (romacs-mail-home--build)
-        (romacs-mail-home-refresh)))
+      (romacs-mail-home--build)
+      (romacs-mail-home-refresh))
     (pop-to-buffer-same-window buf)))
 
 (provide 'romacs-mail-home)

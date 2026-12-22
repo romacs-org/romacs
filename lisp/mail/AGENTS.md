@@ -32,7 +32,6 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 ## Contracts
 
 - Never block on the daemon: async RPCs; startup is detached `make-process` + retry.
-- A view is its mail's Message-IDs: its numbers end with their connection (`romacs-mail-view-numbered-p`), then a reply must hold one of them (`lisp/mail/romacs-mail-desktop.el`).
 - Pass `search`'s `from`, `where`, `args` unchanged to `romacs-rows-sql`: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
   `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account`
@@ -44,8 +43,9 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 ## Tests
 
-`tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
-`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el` (`ROMACS_MAIL_PROGRAM`).
+`tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon:
+bind `romacs-mail-tests--capabilities` for new requests) and `...-e2e-tests.el`
+(`ROMACS_MAIL_PROGRAM`); lint: `tools/romacs-lint`.
 
 ## Traps
 
