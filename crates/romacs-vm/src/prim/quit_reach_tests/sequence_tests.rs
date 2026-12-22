@@ -536,3 +536,20 @@ fn markup_quits_between_nodes() {
     }
     reaches("romacs--xml-read-element", markup, "(list 1 (point-max))", "(= (point) (point-max))");
 }
+
+#[test]
+fn completion_filters_and_sorts_quit_between_candidates() {
+    let names = r#"(setq names (make-list 20000 "a"))"#;
+    let whole = "(= (length names) 20000)";
+    reaches("romacs--sort-by-length-alpha", names, "(list names)", whole);
+    reaches("romacs--sort-by-history", names, "(list names names)", whole);
+    reaches("romacs--sort-by-history", names, "(list nil names)", whole);
+    reaches("romacs--orderless-filter", names, r#"(list names '((literal "a" . "a")) nil)"#, whole);
+    // A regexp's search holds the press in `quit-flag' under `inhibit-quit'.
+    let (mut vm, signal) = busy_vm();
+    eval(&mut vm, &format!("(progn {names} (setq inhibit-quit t))"));
+    let call = prepare(&mut vm, "romacs--orderless-filter", r#"(list names '("a") nil)"#);
+    assert!(signal.interrupt());
+    assert!(invoke(&mut vm, call).is_ok());
+    assert_eq!(eval(&mut vm, "quit-flag"), Value::TRUE);
+}
