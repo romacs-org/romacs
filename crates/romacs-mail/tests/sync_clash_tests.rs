@@ -80,7 +80,9 @@ impl World {
         let dir = tempfile::tempdir().expect("tempdir");
         for (path, id) in files {
             let path = dir.path().join("Mail").join(path);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            for sub in ["cur", "new"] {
+                std::fs::create_dir_all(path.parent().expect("sub").with_file_name(sub)).expect("mkdir");
+            }
             std::fs::write(path, format!("Message-ID: <{id}@example.org>\nFrom: {id}@example.org\nSubject: {id}\n\nbody\n")).expect("write");
         }
         let conn = open_writer(&dir.path().join("i.sqlite")).expect("open");
@@ -286,6 +288,12 @@ fn a_folder_that_is_gone_or_unreadable_forgets_no_pair() {
     stopped(&world, "Inbox");
     std::fs::remove_dir_all(&inbox).expect("remove");
     std::fs::rename(&away, &inbox).expect("mount");
+    // Half of it is no folder either: Romacs makes both.
+    for sub in ["cur", "new"] {
+        std::fs::rename(inbox.join(sub), &away).expect("away");
+        stopped(&world, "mounted");
+        std::fs::rename(&away, inbox.join(sub)).expect("back");
+    }
 
     world.server.insert(1, ("one", "S"));
     assert_eq!(world.pass(), NOTHING);

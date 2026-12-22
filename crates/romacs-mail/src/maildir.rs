@@ -531,21 +531,25 @@ pub fn deliver(dir: &Path, base: &str, flags: &str, bytes: &[u8]) -> std::io::Re
     staged.publish()
 }
 
-/// List the message files in a Maildir's `cur/` and `new/`.  One of them may
-/// be missing.  With neither there is no Maildir, which is `None` and not an
-/// empty one: its file system may not be mounted.
+/// List the message files in a Maildir's `new/` and `cur/`, and whether both
+/// are there: without one the list is of what is left of a folder, or of one
+/// whose file system is not mounted.
+///
+/// `new/` goes first: a file moved to `cur/` meanwhile is listed, maybe twice.
 ///
 /// # Errors
 /// Any I/O error from looking for or reading either directory.
-pub fn list_message_files(dir: &Path) -> std::io::Result<Option<Vec<PathBuf>>> {
+pub fn list_message_files(dir: &Path) -> std::io::Result<(Vec<PathBuf>, bool)> {
     let ignores = IgnoreSet::new(&[]);
-    let mut files = None;
-    for sub in [dir.join("cur"), dir.join("new")] {
+    let (mut files, mut whole) = (Vec::new(), true);
+    for sub in [dir.join("new"), dir.join("cur")] {
         if sub.try_exists()? {
-            files.get_or_insert_with(Vec::new).extend(try_list_maildir_files(&sub, &ignores)?);
+            files.extend(try_list_maildir_files(&sub, &ignores)?);
+        } else {
+            whole = false;
         }
     }
-    Ok(files)
+    Ok((files, whole))
 }
 
 fn extract_info_flags(name: &str) -> Option<&str> {

@@ -161,15 +161,14 @@ impl FolderJob {
         }
     }
 
-    /// The folder's files.  A Maildir that is missing or unreadable though
-    /// `stored` pairs files of it stops the pass: taken for an empty one it
-    /// would have every pair forgotten.
+    /// The folder's files.  A Maildir that is missing, in part or whole, or
+    /// unreadable though `stored` pairs files of it stops the pass: those not
+    /// listed would have their pairs forgotten.
     fn local_files(&self, stored: Option<&FolderState>) -> Result<Vec<LocalFile>, FolderError> {
         let failed = |why: String| FolderError::Folder(format!("{}: {why}", self.dir.display()));
         match list_folder(&self.dir).map_err(|e| failed(e.to_string()))? {
-            Some(files) => Ok(files),
-            None if stored.is_none_or(|state| state.pairs.is_empty()) => Ok(Vec::new()),
-            None => Err(failed("the synced folder is missing; is it mounted?".into())),
+            (files, whole) if whole || stored.is_none_or(|state| state.pairs.is_empty()) => Ok(files),
+            _ => Err(failed("the synced folder has no cur or no new; is it mounted?".into())),
         }
     }
 
