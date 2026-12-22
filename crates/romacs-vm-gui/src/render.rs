@@ -154,7 +154,8 @@ fn collect_with_witness(vm: &mut Vm, presentation: u64, floor: Option<usize>) ->
     let bits = format!("{witness:?}");
     let witness = witness.root();
     let before = vm.heap_stats().collections;
-    vm.collect_garbage();
+    // A plain collection frees in place: what lives moves only when it compacts.
+    vm.collect_compacting();
     let after = vm.heap_stats().collections;
     vm.set_collection_floor(floor.unwrap_or(1_000_000));
     let current = witness.get(vm)?;

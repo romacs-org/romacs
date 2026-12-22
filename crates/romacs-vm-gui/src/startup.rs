@@ -31,7 +31,7 @@ pub enum Launch {
     /// session (lisp/session/romacs-gui-loadup.el), Romacs's completion defaults
     /// (lisp/completion/romacs-completion-defaults.el), then a romacs stand-in for each
     /// journey key whose GNU command the chain did not define, then the Rum
-    /// workspace. Not the default: see main.rs.
+    /// workspace. The default.
     Loadup,
     /// `--gnu-lisp`: GNU's `loadup.el` and nothing romacs adds: no stand-ins,
     /// no Rum faces, no workspace. Shows what GNU's Lisp alone gives today.
@@ -39,7 +39,7 @@ pub enum Launch {
     /// own steps of it before the command line ([`GNU_SESSION_STEPS`]), under
     /// its own HOME and locale, and none of `command-line`.
     GnuOnly,
-    /// Standalone default (`--no-gnu-lisp`). Use every stand-in.
+    /// No GNU Lisp but the stand-ins: `--batch DIR' and tests, no launch.
     Workspace,
 }
 
@@ -169,7 +169,7 @@ const GUI_SUPPORT: &str = "(setq romacs-gui-quit-requested nil)
         (setq child (window-next-sibling child)))
       leaves)))";
 
-/// Set up the bare workspace (`--no-gnu-lisp`) with its faces, editing
+/// Set up the bare workspace ([`Launch::Workspace`]) with its faces, editing
 /// commands and initial buffers. The host sets frame geometry first,
 /// then checks `romacs-gui-quit-requested` after each command.
 /// The command line (`romacs FILE...`, `-l`, `-f`, `--eval`) is kept in

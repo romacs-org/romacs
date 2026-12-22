@@ -32,14 +32,14 @@ Examples:
 
 const ADVANCED: &str = "
 Startup and diagnostics:
-  --loadup              run GNU's loadup chain; a live launch boots from its world
+  --loadup              run Romacs's whole Lisp, as a launch does by default;
+                        after --gnu-lisp, undo it
   --gnu-lisp            load GNU Lisp alone
-  --no-gnu-lisp         start the workspace without GNU Lisp
   --world-store DIR     keep worlds in DIR (default $XDG_CACHE_HOME/romacs/worlds)
   --world-build         prepare the live and batch worlds without opening
                         a window, then exit. Before --batch, prepare only
                         the batch world in the selected store.
-  --world-census        print what the base world of a live --loadup launch
+  --world-census        print what the base world of a live launch
                         holds, kind by kind (JSON), reading the store only
   --world-reset         forget the store's failed builds and what builds could
                         not capture, so the next launch builds again
@@ -85,6 +85,16 @@ pub(super) struct Restart {
     pub flags: Vec<String>,
 }
 
+impl Restart {
+    /// Name the default mode among the flags: a restart may go to an older
+    /// build, whose default is another.
+    fn name_mode(&mut self) {
+        if !self.flags.iter().any(|flag| flag == "--loadup" || flag == "--gnu-lisp") {
+            self.flags.insert(0, "--loadup".to_owned());
+        }
+    }
+}
+
 pub(super) struct Session {
     pub launch: startup::Launch,
     pub init: Init,
@@ -100,10 +110,8 @@ pub(super) struct Session {
 
 impl Default for Session {
     fn default() -> Self {
-        // Standalone launches keep the workspace default. Loading loadup.el
-        // unconditionally raised median launch-to-ready from 0.13s to 0.95s.
         Self {
-            launch: startup::Launch::Workspace, init: Init::User, restart: Restart::default(), server: Server::default(),
+            launch: startup::Launch::Loadup, init: Init::User, restart: Restart::default(), server: Server::default(),
             socket: None, geometry: None, live: true, g1: false, force_gc: false, floor: None,
         }
     }
@@ -156,12 +164,12 @@ impl Worlds {
     pub(super) fn prepare(self, session: &Session) -> Result<Option<Store>, String> {
         let loadup = session.live && session.launch == startup::Launch::Loadup;
         if self.census {
-            if !loadup { return Err("--world-census needs a live --loadup launch".into()); }
+            if !loadup { return Err("--world-census needs a live launch without --gnu-lisp".into()); }
             self.show_census()?;
             return Ok(None);
         }
         if self.build {
-            if !loadup { return Err("--world-build needs a live --loadup launch".into()); }
+            if !loadup { return Err("--world-build needs a live launch without --gnu-lisp".into()); }
             let store = build_store(self.store)?;
             world::prepare(&world::open(store.clone())?)?;
             batch::prepare_beside(store);
@@ -277,7 +285,7 @@ fn compile_jobs(mut remaining: Args) -> Result<usize, String> {
     }
 }
 
-fn dispatch(options: Options, actions: Vec<String>, batch: bool) -> Result<Command, String> {
+fn dispatch(mut options: Options, actions: Vec<String>, batch: bool) -> Result<Command, String> {
     if batch {
         options.worlds.batch(options.session.init == Init::Quick, actions)?;
         return Ok(Command::Finished(None));
@@ -288,6 +296,7 @@ fn dispatch(options: Options, actions: Vec<String>, batch: bool) -> Result<Comma
         options.worlds.reset(everything)?;
         return Ok(Command::Finished(None));
     }
+    options.session.restart.name_mode();
     Ok(Command::Session(options))
 }
 
@@ -351,7 +360,6 @@ impl Options {
             }
             "--gnu-lisp" => session.launch = startup::Launch::GnuOnly,
             "--loadup" => session.launch = startup::Launch::Loadup,
-            "--no-gnu-lisp" => session.launch = startup::Launch::Workspace,
             _ => return Ok(false),
         }
         session.restart.flags.push(arg.to_owned());
@@ -428,6 +436,23 @@ mod tests {
         assert_eq!(options.session.socket.as_deref(), Some("probe"));
         assert_eq!(options.session.launch, startup::Launch::Loadup);
         assert_eq!(options.session.geometry, Some((900, 640)));
+    }
+
+    /// A launch that names no mode runs the whole Lisp. `--loadup', which
+    /// launchers and older builds' restarts pass, still says so.
+    #[test]
+    fn a_launch_runs_the_whole_lisp_unless_told_otherwise() {
+        let Command::Session(options) = parse(vec!["-q".to_owned()]).unwrap() else { panic!("expected a session") };
+        assert_eq!(options.session.launch, startup::Launch::Loadup);
+        assert_eq!(options.session.restart.flags, ["--loadup", "-q"], "a restart names the mode");
+        for (flag, launch) in [
+            ("--loadup", startup::Launch::Loadup), ("--gnu-lisp", startup::Launch::GnuOnly),
+        ] {
+            let Command::Session(options) = parse(vec![flag.to_owned()]).unwrap() else { panic!("expected a session") };
+            assert_eq!(options.session.launch, launch);
+            assert_eq!(options.session.restart.flags, [flag]);
+        }
+        assert_eq!(parse(vec!["--no-gnu-lisp".to_owned()]).err().as_deref(), Some("unknown option --no-gnu-lisp"));
     }
 
     #[test]
