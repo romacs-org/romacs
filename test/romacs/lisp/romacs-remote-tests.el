@@ -449,8 +449,9 @@ echo '{\"Peer\": {\"k\": {\"HostName\": \"far\", \"TailscaleIPs\": [\"100.64.0.7
               (save-excursion (goto-char (point-max))
                               (search-backward "Remote file watch: (error \"Broken watcher\")" nil t))))))
 
-(ert-deftest romacs-remote-test-a-host-that-cannot-answer-signals ()
-  "Completion and VC take only a missing file for none, not a failure."
+(ert-deftest romacs-remote-test-a-host-that-cannot-answer ()
+  "Completion takes only a missing directory for none, and signals a failure.
+VC says that it failed and takes the file for unregistered."
   (let* ((tmp (make-temp-file "romacs-remote-dir-" t))
          (dir (concat "/mock:local:" tmp "/")))
     (unwind-protect
@@ -461,8 +462,41 @@ echo '{\"Peer\": {\"k\": {\"HostName\": \"far\", \"TailscaleIPs\": [\"100.64.0.7
                      ((symbol-function 'romacs--remote-read-dir) refuse)
                      ((symbol-function 'romacs--remote-open-probe) refuse))
             (should-error (file-name-all-completions "" dir) :type 'file-error)
-            (should-error (vc-registered (concat dir "f")) :type 'file-error)))
+            (ert-with-message-capture said
+              (should-not (vc-backend (concat dir "f")))
+              (should (string-search "Connection lost" said)))))
       (delete-directory tmp t))))
+
+(ert-deftest romacs-remote-test-a-save-outlives-a-failing-vc-probe ()
+  "A host lost right after the write does not cost the save its hooks."
+  (let* ((tmp (make-temp-file "romacs-remote-save-" t))
+         (buffer (find-file-noselect (concat "/mock:local:" tmp "/f")))
+         (ran nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (add-hook 'after-save-hook (lambda () (setq ran t)) nil t)
+          (insert "text")
+          (cl-letf (((symbol-function 'romacs--remote-open-probe)
+                     (lambda (&rest _) (signal 'file-error '("Probing" "Connection lost")))))
+            (save-buffer))
+          (should ran)
+          (should-not (buffer-modified-p)))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-directory tmp t))))
+
+(ert-deftest romacs-remote-test-a-process-that-never-started-leaves-nothing ()
+  "Neither a missing program nor a quit leaves a process or its stderr pipe."
+  (let ((default-directory "/mock:local:/") (before (process-list)))
+    (cl-flet ((start (program)
+                (make-process :name "unstarted" :command (list program) :file-handler t
+                              :stderr " *unstarted stderr*")))
+      (should-error (start "romacs-no-such-program") :type 'file-error)
+      (should (equal (process-list) before))
+      (cl-letf (((symbol-function 'romacs--remote-proc-spawn) (lambda (&rest _) (signal 'quit nil))))
+        (should (eq (condition-case nil (start "sleep") (quit 'quit)) 'quit)))
+      (should (equal (process-list) before)))
+    (kill-buffer " *unstarted stderr*")))
 
 (ert-deftest romacs-remote-test-q-batch-loads-at-first-remote-name ()
   "`emacs -Q --batch' knows remote file names, as GNU's TRAMP autoloads do.

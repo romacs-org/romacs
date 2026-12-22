@@ -280,9 +280,12 @@ A missing DIRECTORY holds none; any other failure to list it signals."
 
 (defun romacs-remote--vc-registered (file)
   "Handle `vc-registered' in one RTT using `romacs--remote-open-probe'.
-A host that cannot say signals: that is no answer about FILE."
+FILE of a host that cannot say counts as unregistered until VC asks
+again, with a message: saving it asks too, and has more to do after."
   (let* ((expanded (expand-file-name file))
-         (probe (condition-case nil (romacs--remote-open-probe expanded t) (file-missing nil)))
+         (probe (condition-case err (romacs--remote-open-probe expanded t)
+                  (file-missing nil)
+                  (file-error (message "VC skips this file: %s" (error-message-string err)) nil)))
          (kind (plist-get probe :vc-kind)))
     (when (and kind (memq kind vc-handled-backends))
       (vc-file-setprop expanded 'vc-backend kind)
