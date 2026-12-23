@@ -111,9 +111,10 @@ run, or a harness whose driver cannot say): unknown."
     (setf (romacs-agent-driver-state session) state)))
 
 (defun romacs-agent--exit-transition (event state input-seq completed-seq per-turn)
-  "Compute an exit EVENT's effect on the turn from its prior state."
+  "Compute an exit EVENT's effect on the turn from its prior state.
+A start that failed has told its own end, and why."
   (list :interrupted (and (not per-turn) (> (or input-seq 0) completed-seq))
-        :failure (unless (eq state 'idle)
+        :failure (unless (memq state '(idle unstarted))
                    (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
         :seq (or (plist-get event :seq) 0)))
 
