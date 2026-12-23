@@ -31,7 +31,7 @@
       (should-not failed)
       (setq ready t)
       (apply (cadr timer) (caddr timer))
-      (romacs-mail--handle-hello romacs-mail--conn (romacs-agent-rpc-object))
+      (romacs-mail--ready romacs-mail--conn) ; Its hello, answered.
       (should (equal (nreverse sent) '("configure" "search" "sync"))))))
 
 (ert-deftest romacs-mail-restart-launch-error-keeps-the-short-timeout ()
@@ -98,6 +98,23 @@
                     (should (equal (sort (mapcar #'car (romacs-mail--conn-queued conn)) #'string<)
                                    '("search" "sync")))))
               (when proc (delete-process proc)))))))))
+
+;; A daemon that retires leaves its queue to the next, which can be given up.
+(ert-deftest romacs-mail-restart-queue-of-a-retired-daemon-is-answered ()
+  (dolist (given-up '(nil t))
+    (ert-info ((format "Given up: %s" given-up))
+      (let* ((conn (romacs-mail--conn-make :retiring t)) (romacs-mail--conn conn)
+             (romacs-mail--was-connected nil) (romacs-mail--autostart-timer nil)
+             (romacs-mail--reconnect-timer nil) (failed nil))
+        (cl-letf (((symbol-function 'romacs-mail--try-socket)
+                   (lambda (_) (when given-up (romacs-mail-disconnect)) t)))
+          (dolist (method '("tag" "search"))
+            (push (list method nil (lambda (_ _err) (push method failed)) nil) (romacs-mail--conn-queued conn)))
+          (romacs-mail--drop conn)
+          (if given-up
+              (should (equal failed '("search" "tag")))
+            (should-not failed)
+            (should (equal (mapcar #'car (romacs-mail--take-queued romacs-mail--conn)) '("tag" "search")))))))))
 
 (defvar gnus-message-archive-group)
 
@@ -186,7 +203,7 @@
      (ert-with-temp-file original
        :text "Message-ID: <original@example.invalid>\nFrom: reader@example.invalid\nSubject: Example\n\n"
        (romacs-mail-reply
-        (romacs-agent-rpc-object "message_id" "original@example.invalid" "path" original
+        (romacs-agent-rpc-object "mail" "original@example.invalid" "path" original
                                 "body" "Original text"))))
    (lambda ()
      (let ((context (romacs-mail-send-context)))

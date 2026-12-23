@@ -188,7 +188,7 @@ fn a_change_without_a_filter_is_refused() {
     assert_eq!(client.call("tag", &json!({"query": "*", "add": ["deleted"]})).expect("everything")["messages"], 1);
 }
 
-/// Whoever changes mail by `change` cannot mean all of it.
+/// Whoever changes mail by `change` cannot mean all of it, nor name what is gone.
 #[test]
 fn a_change_of_named_mail_has_no_star() {
     let tmp = TempDir::new().expect("tempdir");
@@ -201,6 +201,9 @@ fn a_change_of_named_mail_has_no_star() {
             let said = client.call(method, &json!({"change": query, "add": add})).expect_err(query);
             assert_eq!(said.kind(), "query", "{method} {query:?}");
         }
+    }
+    for (method, query) in [("tag", "id:\"<gone@x>\" or subject:one"), ("search", "thread:\"<gone@x>\""), ("tag", "subject:one and not id:\"<gone@x>\"")] {
+        assert_eq!(client.call(method, &json!({"change": query, "add": ["deleted"]})).expect_err(query).kind(), "not_found");
     }
     assert_eq!(files(&root), before);
     assert_eq!(client.call("tag", &json!({"change": "subject:o* or \" * one\"", "add": ["kept"]})).expect("a word")["messages"], 1);

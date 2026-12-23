@@ -1,38 +1,37 @@
 //! Show a message or extract content to files for Lisp to open.
 
-use super::{Client, req_i64};
+use super::{Client, identity, req_i64};
 use crate::db::show::{extract_message_html, extract_message_part, show_message, show_thread};
 use crate::mime::HtmlPrivacyPolicy;
 use crate::model::MailError;
 use serde_json::{Value, json};
 
 pub(super) fn show(params: &Value, client: &Client) -> Result<Value, MailError> {
-    let tmp_dir = &client.shared.paths.tmp_dir;
-    let messages =
-        client.with_reader(|conn| match params.get("message").and_then(Value::as_i64) {
-            Some(id) => show_message(conn, id, tmp_dir),
-            None => show_thread(conn, req_i64(params, "thread")?, tmp_dir),
-        })?;
-    Ok(json!({ "messages": messages }))
+    let shown = client.with_reader(|conn| match params.get("message") {
+        Some(Value::Number(_) | Value::String(_)) => show_message(conn, identity::message(conn, params)?),
+        _ => show_thread(conn, identity::thread(conn, params)?),
+    })?;
+    Ok(json!({ "messages": shown.into_reply(&client.shared.paths.tmp_dir)? }))
 }
 
 pub(super) fn part(params: &Value, client: &Client) -> Result<Value, MailError> {
-    let message_id = req_i64(params, "message")?;
     let part_no = usize::try_from(req_i64(params, "part")?)
         .map_err(|_| MailError::Invalid("part must be a positive integer".into()))?;
     let path = client.with_reader(|conn| {
-        extract_message_part(conn, message_id, part_no, &client.shared.paths.tmp_dir)
+        let message = identity::message(conn, params)?;
+        extract_message_part(conn, message, params["digest"].as_str(), part_no, &client.shared.paths.tmp_dir)
     })?;
     Ok(json!({ "path": path.to_string_lossy() }))
 }
 
 pub(super) fn html(params: &Value, client: &Client) -> Result<Value, MailError> {
-    let message_id = req_i64(params, "message")?;
     let policy = html_policy(params)?;
     let tmp_dir = std::path::absolute(&client.shared.paths.tmp_dir)?;
-    let path =
-        client.with_reader(|conn| extract_message_html(conn, message_id, policy, &tmp_dir))?;
-    Ok(json!({ "path": path.to_string_lossy(), "tmp_dir": tmp_dir.to_string_lossy() }))
+    let path = client.with_reader(|conn| {
+        let message = identity::message(conn, params)?;
+        extract_message_html(conn, message, params["digest"].as_str(), policy, &tmp_dir)
+    })?;
+    Ok(json!({ "path": path.to_string_lossy(), "tmp_dir": path.parent().unwrap_or(&tmp_dir).to_string_lossy() }))
 }
 
 /// The policy `params` ask for, each flag absent or null at its default.

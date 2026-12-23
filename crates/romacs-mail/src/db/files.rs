@@ -3,7 +3,7 @@
 
 use crate::maildir::{MaildirSubdir, is_archive_export_folder};
 use crate::model::MailError;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
 use std::path::Path;
@@ -11,14 +11,59 @@ use std::path::Path;
 /// Threads reading files at once.
 const READERS: usize = 16;
 
-/// The first `max` bytes of the file at `path`; empty when it cannot be read.
+/// The paths of message `m`, as [`paths`] takes them: in one order, for every
+/// reader to come upon the same copy first.
+pub const PATHS: &str = "(SELECT json_group_array(f.path ORDER BY f.path) FROM files f WHERE f.message_id = m.id)";
+
+/// The paths that [`PATHS`] gave.
 #[must_use]
-pub fn head(path: &str, max: u64) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4096);
-    if path.is_empty() || std::fs::File::open(path).and_then(|f| f.take(max).read_to_end(&mut out)).is_err() {
-        out.clear();
+pub fn paths(listed: &str) -> Vec<String> {
+    serde_json::from_str(listed).unwrap_or_default()
+}
+
+/// The paths of message `id`.
+///
+/// # Errors
+/// Returns `MailError::Db` on `SQLite` failure.
+pub fn paths_of(conn: &Connection, id: i64) -> Result<Vec<String>, MailError> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {PATHS} FROM messages m WHERE id = ?1"))?;
+    let listed: Option<String> = stmt.query_row([id], |r| r.get(0)).optional()?;
+    Ok(listed.map_or_else(Vec::new, |listed| paths(&listed)))
+}
+
+/// The first of `paths` that can be read, and its first `max` bytes.
+#[must_use]
+pub fn read_first(paths: &[String], max: u64) -> Option<(&str, Vec<u8>)> {
+    paths.iter().find_map(|path| Some((path.as_str(), read_head(path, max)?)))
+}
+
+/// The first `max` bytes of the file at `path`, when it can be read.
+#[must_use]
+pub fn read_head(path: &str, max: u64) -> Option<Vec<u8>> {
+    let mut head = Vec::with_capacity(4096);
+    std::fs::File::open(path).ok()?.take(max).read_to_end(&mut head).ok()?;
+    Some(head)
+}
+
+/// The headers of the file at `path`, and some of what follows.
+#[must_use]
+pub fn read_headers(path: &str) -> Option<Vec<u8>> {
+    let ends = |head: &[u8]| [&b"\n\r\n"[..], b"\n\n"].iter().any(|end| memchr::memmem::find(head, end).is_some());
+    // Few have more than 8 KB of them, which need no whole attachments either.
+    for max in [8 * 1024, 256 * 1024] {
+        let head = read_head(path, max)?;
+        if ends(&head) {
+            return Some(head);
+        }
     }
-    out
+    read_head(path, u64::MAX)
+}
+
+/// When the file at `path` was written, which dates a message without `Date`.
+#[must_use]
+pub fn modified(path: &str) -> i64 {
+    let time = std::fs::metadata(path).and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
+    time.duration_since(std::time::UNIX_EPOCH).map_or(0, |age| i64::try_from(age.as_secs()).unwrap_or(0))
 }
 
 /// Return true if every indexed file of `msg_id` lives in a standalone
@@ -113,11 +158,14 @@ pub fn load_files_in_dir(conn: &Connection, dir: &Path) -> Result<FxHashSet<Stri
 /// Stable across flag renames, and it matches a notmuch dump.
 #[must_use]
 pub fn content_message_id(bytes: &[u8]) -> String {
+    format!("notmuch-sha1-{}", digest(bytes))
+}
+
+/// The SHA-1 of a file's `bytes`, which says it is the file that was read.
+#[must_use]
+pub fn digest(bytes: &[u8]) -> String {
     use sha1::Digest;
-    let mut id = String::with_capacity(13 + 40);
-    id.push_str("notmuch-sha1-");
-    data_encoding::HEXLOWER.encode_append(&sha1::Sha1::digest(bytes), &mut id);
-    id
+    data_encoding::HEXLOWER.encode(&sha1::Sha1::digest(bytes))
 }
 
 /// `f` over `items` on up to `READERS` threads, results in order.
