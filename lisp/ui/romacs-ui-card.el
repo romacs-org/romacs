@@ -69,7 +69,7 @@ a key and what it does.  Plain, in its own faces, without one."
 (defun romacs-ui-card--meta (meta)
   "META, muted, at a card's right edge."
   (concat (propertize " " 'display `(space :align-to (- right ,(+ 2 (string-width meta)))))
-          (romacs-ui--muted meta 'romacs-ui-rule-label)))
+          (romacs-ui--muted meta 'romacs-ui-card-note)))
 
 (cl-defun romacs-ui-card-head (title &key look icon state state-tone meta)
   "A card's head line: ICON (a string or a `romacs-icon' role), TITLE bold in
@@ -80,7 +80,7 @@ and META at the right."
             (propertize title 'face (if ink (list 'bold ink) 'bold))
             (cond ((member state '(nil "")) "")
                   (state-tone (concat "  " (romacs-ui-tag state :look state-tone)))
-                  (t (concat "  " (propertize state 'face 'romacs-ui-rule-label))))
+                  (t (concat "  " (propertize state 'face 'romacs-ui-card-note))))
             (if meta (romacs-ui-card--meta meta) ""))))
 
 (cl-defun romacs-ui-card-look (look &key id outline column)
@@ -102,22 +102,22 @@ from the left, its lines written from there by the caller.  ID names the
 box where its properties may be copied apart.  Ends in a newline; its
 caller leaves a blank line above and below."
   (let ((text (concat (string-join (delq nil (list head (and body (string-trim-right body "\n"))
-                                                   (and footer (romacs-ui--muted footer 'romacs-ui-rule-label))))
+                                                   (and footer (romacs-ui--muted footer 'romacs-ui-card-note))))
                                    "\n")
                       "\n")))
     (apply #'romacs-ui-block (if column text (romacs-ui-card--padded text))
            (cdr (romacs-ui-card-look look :id id :outline outline :column column)))))
 
 (cl-defun romacs-ui-bubble (text &key look id column)
-  "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as a
-card is.  With COLUMN, where its caller starts its lines, the box stands
-round them there, no taller than its rows.  ID is as `romacs-ui-card's.
-Ends in a newline."
+  "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as
+a card is.  With COLUMN, where its caller starts its lines, the box stands
+round them there, no taller than its rows: words above would cut its edge.
+ID is as `romacs-ui-card's.  Ends in a newline."
   (let ((text (concat (string-trim-right text "\n") "\n")))
     (apply #'romacs-ui-block (if column text (romacs-ui-card--padded text))
            `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t :radius 10 :extent fit
              ;; Its left edge on the text's, as a card's is.
-             :left ,(or column '(14)) :bleed (14 . ,(if column 0 6))))))
+             :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
 
 (provide 'romacs-ui-card)
 ;;; romacs-ui-card.el ends here

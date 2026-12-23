@@ -576,6 +576,11 @@ end before TEXT."
   "What opens a line of a subagent DEPTH deep."
   (propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ") 'face 'romacs-agent-log-rule))
 
+(defun romacs-agent-log--card-indent (depth)
+  "What opens a card's line for a subagent DEPTH deep: its edge is its bar,
+its words as far in from that as any card's."
+  (make-string (1+ (romacs-agent-log--indent-width depth)) ?\s))
+
 (defun romacs-agent-log--indent (text depth &optional decor)
   "TEXT with every line indented for a subagent DEPTH deep, its bars
 `romacs-agent-decor' when DECOR: left out of what is copied or read."
@@ -589,9 +594,8 @@ end before TEXT."
                                     (dolist (key '(romacs-agent-log-rounds-quote romacs-block))
                                       (when-let* ((value (get-text-property 0 key match)))
                                         (put-text-property 0 (length prefix) key value prefix)))
-                                    ;; A card's own edge is its bar.
                                     (when (get-text-property 0 'romacs-block match)
-                                      (setq prefix (apply #'propertize (make-string (length prefix) ?\s) (text-properties-at 0 prefix))))
+                                      (setq prefix (apply #'propertize (romacs-agent-log--card-indent depth) (text-properties-at 0 prefix))))
                                     (concat prefix match)))
                                 text t t))))
 

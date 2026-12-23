@@ -193,6 +193,15 @@
         (should (>= (+ 0.01 (romacs-color-contrast (plist-get colours :fg) tint))
                     (min 7.0 (* 0.85 (romacs-color-contrast (plist-get colours :fg) bg)))))))))
 
+(ert-deftest romacs-ui-tests-card-note-reads-on-every-surface ()
+  "What is written small on a card reads there, whatever its tint."
+  (dolist (palette romacs-ui-tests--themes)
+    (let* ((specs (romacs-ui-faces-derive (cdr palette)))
+           (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground)))
+      (dolist (spec specs)
+        (when (string-prefix-p "romacs-ui-surface" (symbol-name (car spec)))
+          (should (>= (+ 0.01 (romacs-color-contrast note (plist-get (cdr spec) :background))) 4.5)))))))
+
 (ert-deftest romacs-ui-faces-part-a-light-themes-teal-and-warning ()
   ;; Catppuccin Latte: teal, starved of chroma, stands off green and blue
   ;; by lightness; an orange amber warning moves to a yellow ochre.

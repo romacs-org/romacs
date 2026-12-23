@@ -100,13 +100,13 @@ call's input, or nil for a plan, shown above it."
   (let ((why (plist-get event :description))
         (body (romacs-agent-log--ask-body event)))
     (concat (romacs-ui-card-head (romacs-agent-log--ask-head event) :look 'warning :icon (romacs-agent-glyph 'asks))
-            (if why (concat "\n  " (propertize why 'face 'romacs-agent-log-note)) "")
+            (if why (concat "\n  " (propertize why 'face 'romacs-ui-card-note)) "")
             ;; Its question and choices in the text's own face: the
             ;; decision reads first, after the heading.
             (when body
               (let ((text (replace-regexp-in-string "^" "  " body)))
                 (add-face-text-property 0 (length text)
-                                        (if (plist-get event :questions) 'default 'romacs-agent-log-output) t text)
+                                        (if (plist-get event :questions) 'default 'romacs-ui-card-note) t text)
                 (concat "\n" text)))
             "\n" (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
 
@@ -159,7 +159,8 @@ call's input, or nil for a plan, shown above it."
         ;; Its keys answer nothing any more: their row goes.
         (when-let* ((keys (text-property-any start end 'romacs-agent-log-keys t)))
           (delete-region keys (min end (save-excursion (goto-char keys) (line-beginning-position 2)))))
-        (add-face-text-property start end 'romacs-agent-log-note)
+        ;; Its answer stays as it reads.
+        (add-face-text-property start (or (text-property-any start end 'romacs-agent-log-answer t) end) 'romacs-agent-log-note)
         ;; The box goes quiet with its words.
         (put-text-property start end 'romacs-block (romacs-ui-card-look 'muted))
         ;; It answers nothing any more: no keys, no request to answer.
@@ -231,25 +232,41 @@ from a client other than this editor says which."
               (if (equal scope "session") " for this session" "")
               (if (and reason (not (string-empty-p reason))) (concat ": " reason) "")))))
 
+(defun romacs-agent-log--put-answer (event text)
+  "Draw TEXT, how EVENT's request was answered: the last line of the
+request's card, or a line of its own when no card is open for it."
+  (if-let* ((ask (romacs-agent-log--ask-of (plist-get event :request-id)))
+            (end (romacs-agent-log-ask-end ask)))
+      (let ((line (concat text "\n")) (card (text-properties-at (1- end))))
+        (dolist (key '(face romacs-agent-log-keys romacs-agent-log-entry)) (cl-remf card key))
+        (add-text-properties 0 (length line) `(romacs-agent-log-answer t ,@card) line)
+        (romacs-agent-log--writing
+          (save-excursion
+            (goto-char end)
+            (insert (romacs-agent-log--sealed line))
+            (set-marker end (point)))))
+    (romacs-agent-log--line event 'answer text)))
+
 (defun romacs-agent-log--answered (event)
   "Draw answer EVENT, from the harness's records: its block settled, and,
 unless a note said who gave it, that it was answered."
-  (let ((id (plist-get event :request-id)))
+  (let* ((id (plist-get event :request-id))
+         (attributed (member id romacs-agent-log--attributed))
+         (harness (eq (plist-get event :how) 'harness)))
+    (unless attributed
+      (romacs-agent-log--put-answer
+       event (pcase (plist-get event :behavior)
+               ("allow" (concat (propertize (concat (romacs-agent-glyph 'allowed) " ") 'face 'romacs-agent-log-allowed) "allowed (who: not recorded)"))
+               ("deny" (concat (propertize (concat (romacs-agent-glyph 'denied) " ") 'face 'romacs-agent-log-denied) "denied (who: not recorded)"))
+               (_ (propertize (if harness "· settled by the harness: no longer asked"
+                                "· settled: the harness no longer asks")
+                              'face 'romacs-agent-log-note)))))
     (romacs-agent-log--settle-ask id)
     ;; Settled: no longer left to say its turn ended with it open.
     (romacs-agent-log--drop-ended id)
     ;; Settled by the harness over an answer it never took.
-    (when (and (eq (plist-get event :how) 'harness) (member id romacs-agent-log--attributed))
-      (romacs-agent-log--note event "an answer not delivered: the harness settled it first"))
-    (unless (member id romacs-agent-log--attributed)
-      (romacs-agent-log--line event 'answer
-                              (pcase (plist-get event :behavior)
-                                ("allow" (concat (propertize (concat (romacs-agent-glyph 'allowed) " ") 'face 'romacs-agent-log-allowed) "allowed (who: not recorded)"))
-                                ("deny" (concat (propertize (concat (romacs-agent-glyph 'denied) " ") 'face 'romacs-agent-log-denied) "denied (who: not recorded)"))
-                                (_ (propertize (if (eq (plist-get event :how) 'harness)
-                                                   "· settled by the harness: no longer asked"
-                                                 "· settled: the harness no longer asks")
-                                               'face 'romacs-agent-log-note)))))))
+    (when (and harness attributed)
+      (romacs-agent-log--note event "an answer not delivered: the harness settled it first"))))
 
 (defun romacs-agent-log--incomings (event)
   "What input EVENT brought from elsewhere, as plists of :from :state
@@ -353,20 +370,20 @@ mode, its event's seq, or nil: the session's own fact
   "Draw EVENT, who answered a request: said, its block settled once its
 answer is written."
   (push (plist-get event :request-id) romacs-agent-log--attributed)
-  (romacs-agent-log--line event 'answer
-                          ;; A service older than :actor says who alone.
-                          (romacs-agent-log--answer-text (or (plist-get event :actor)
-                                                             (list :kind (or (plist-get event :by) "unknown")))
-                                                         (plist-get event :decision)
-                                                         (plist-get event :scope) (plist-get event :reason)
-                                                         (plist-get event :answers))))
+  (romacs-agent-log--put-answer
+   event
+   ;; A service older than :actor says who alone.
+   (romacs-agent-log--answer-text (or (plist-get event :actor) (list :kind (or (plist-get event :by) "unknown")))
+                                  (plist-get event :decision) (plist-get event :scope) (plist-get event :reason)
+                                  (plist-get event :answers))))
 
 (defun romacs-agent-log--plan (session event)
   "Draw EVENT, SESSION's plan; the one it offers to proceed with, its text
 alone takes y, for that plan (`romacs-agent-proceed'), until it offers
 another or none (`romacs-agent-log--offer-moved')."
   (let ((text (concat (if (romacs-agent-log--blank-p) "" "\n")
-                      (romacs-ui-card (plist-get event :text) :look 'accent
+                      (romacs-ui-card (plist-get event :text)
+                                      ;; The accent is the user's own words' fill.
                                       :head (romacs-ui-card-head "Plan" :look 'accent :icon (romacs-agent-glyph 'plan)))
                       "\n"))
         (seq (plist-get event :seq)))

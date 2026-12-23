@@ -171,7 +171,7 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
 (defun romacs-agent-log-rounds--card (body head look depth)
   "BODY under HEAD on a card in LOOK, for a subagent's lines when DEPTH deep."
   (let ((card (romacs-ui-card body :head head :look look :column (and depth (romacs-agent-log--indent-width depth)))))
-    (if depth (propertize card 'wrap-prefix (make-string (romacs-agent-log--indent-width depth) ?\s)) card)))
+    (if depth (propertize card 'wrap-prefix (romacs-agent-log--card-indent depth)) card)))
 
 (defun romacs-agent-log-rounds-incoming (event incoming)
   "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,

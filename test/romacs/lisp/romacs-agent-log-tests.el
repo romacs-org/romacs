@@ -2272,8 +2272,8 @@ none when dropped.")
 ;;; Under a call
 
 (ert-deftest romacs-agent-log-rounds-quote-under-a-call-opens-from-its-indent ()
-  ;; A quote under a subagent's call: RET at a row's first column, on the
-  ;; call's bar, opens it whole.
+  ;; A quote under a subagent's call: RET at a row's first column, left of
+  ;; its card, opens it whole.
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "a1" :name "Agent" :input (romacs-agent-log-tests--input "description" "sub"))
     (let ((romacs-agent-log-rounds-other-lines 1))
@@ -2281,7 +2281,7 @@ none when dropped.")
         (romacs-agent-log-draw session event)))
     (goto-char (point-min))
     (search-forward "shows all")
-    (should (string-prefix-p "│ " (buffer-substring-no-properties (line-beginning-position) (line-end-position))))
+    (should (string-prefix-p "   " (buffer-substring-no-properties (line-beginning-position) (line-end-position))))
     (should (get-text-property (line-beginning-position) 'romacs-agent-log-full))))
 
 ;;; A streamed batch's faces, in the cycle that draws it

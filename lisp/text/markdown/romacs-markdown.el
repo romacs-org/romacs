@@ -81,7 +81,7 @@
   "The box a code block is drawn on (`romacs-block').")
 (defface romacs-markdown-code '((t :inherit font-lock-constant-face))
   "An inline code span.")
-(defface romacs-markdown-language '((t :inherit font-lock-type-face))
+(defface romacs-markdown-language '((t :inherit romacs-ui-card-note))
   "A fenced code block's language.")
 (defface romacs-markdown-link '((t :inherit link))
   "A link's text, or an autolink.")

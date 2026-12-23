@@ -43,7 +43,7 @@ Keeps source, (NATURAL . SQUEEZED), length, descriptive-link mode,
 LABELS, LINKS and the pieces of SOURCE on `romacs-agent-log-table'."
   (pcase-let ((`(,grid ,natural ,pieces) (romacs-markdown-table-grid source width labels links)))
     (when grid
-      (propertize (apply #'romacs-ui-block grid :extent 'fit (cdr (romacs-ui-card-look 'muted :outline t)))
+      (propertize (apply #'romacs-ui-block grid :extent 'fit (cdr (romacs-ui-card-look nil)))
                   'romacs-agent-log-table
                   (list source (cons natural (and (< width natural) width))
                         (length grid) romacs-markdown-link-descriptive labels links pieces)))))

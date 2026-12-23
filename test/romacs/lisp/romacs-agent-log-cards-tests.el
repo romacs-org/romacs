@@ -48,6 +48,22 @@
         (should-not (string-suffix-p "\n\n" (buffer-substring at end)))
         (should-not (plist-get (cdr (get-text-property at 'romacs-block)) :rail))))))
 
+(ert-deftest romacs-agent-log-cards-hold-how-they-were-answered ()
+  ;; Who answered is the card's last line, whether or not words came after it.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'approval :request-id "r" :tool "Bash" :input #s(hash-table test equal data ("command" "make")))
+    (draw :type 'delta :text "Meanwhile.")
+    (draw :type 'attributed :request-id "r" :actor '(:kind "user") :decision "allow")
+    (draw :type 'answered :request-id "r" :behavior "allow")
+    (goto-char (point-min))
+    (search-forward "allowed by you")
+    (let ((at (match-beginning 0)))
+      (should (eq (get-text-property at 'romacs-block)
+                  (get-text-property (text-property-not-all (point-min) (point-max) 'romacs-block nil) 'romacs-block)))
+      (should-not (memq 'romacs-agent-log-note (ensure-list (get-text-property at 'face)))))
+    (should (string-match-p "allowed by you\n\nMeanwhile" (shown)))
+    (should-not (string-search "not recorded" (shown)))))
+
 (ert-deftest romacs-agent-log-cards-say-who-and-what-went-wrong ()
   ;; A sender keeps its hue; only what needs seeing to takes a state's tone.
   (romacs-agent-log-cards-tests--with
