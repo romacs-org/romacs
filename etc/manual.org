@@ -1,0 +1,226 @@
+#+title: Romacs manual
+
+This manual covers the everyday parts of Romacs. When you read it inside
+Romacs, each command is shown with the key that runs it in your setup.
+Help on a single command, key or option comes from Romacs itself. See
+[[*Getting help][Getting help]].
+
+* First steps
+
+~romacs-tutorial~ teaches the keys below by having you use them.
+
+=C-x= means hold Control and press x. =M-x= means hold Alt and press x.
+Keys written one after another, like =C-x C-s=, are pressed in turn.
+
+1. Open a file with ~find-file~. Type a new name such as =~/note.txt= to
+   create one.
+2. Type something and save it with ~save-buffer~.
+3. Cancel a prompt or a running command with ~keyboard-quit~.
+4. Run any command by name with ~execute-extended-command~.
+5. Quit with ~save-buffers-kill-terminal~.
+
+Every file, chat, web page and terminal is in a buffer. Switch between
+them with ~switch-to-buffer~ and close one with ~kill-buffer~. To see two
+at once, split the window with ~split-window-right~ or
+~split-window-below~. Move to the next window with ~other-window~ and go
+back to a single one with ~delete-other-windows~.
+
+~romacs-mode-menu~ lists what you can do in the current buffer.
+
+* Editing
+
+Start a selection with ~set-mark-command~ and move to extend it. Cut it
+with ~kill-region~, copy it with ~kill-ring-save~ and paste with ~yank~.
+Undo with ~undo~.
+
+Search the buffer with ~isearch-forward~. Pressing Down shows the matches
+as a list. Search the whole project with ~project-find-regexp~.
+
+Jump to a definition with ~xref-find-definitions~ and list its uses with
+~xref-find-references~. ~eglot~ connects a language server to the project.
+
+** Vim keys
+
+On the welcome screen, press =V= for Vim keys, =H= for Vim movement with
+Emacs keys while inserting, or =E= for Emacs keys, the default. Romacs
+remembers your choice. You can also change it with
+~romacs-save-editing-style~. The two Vim styles are experimental.
+
+In Normal state, both Vim styles select, cut, copy, paste and undo with Vim's
+own keys. Press Space there to open the leader menu.
+
+* Files and projects
+
+Open a file in the current project with ~project-find-file~ and change
+project with ~project-switch-project~. ~dired~ lists a directory.
+
+~vc-status~ shows the Git changes in a project. Stage, commit and review
+them there.
+
+Romacs notices when an unmodified file changes on disk and reloads it.
+Backups go in =backups/= beside your init file. Romacs doesn't create
+=.#name= lock files, so another editor won't know you have a file open. Set
+~create-lockfiles~ to =t= if you want the locks.
+
+* Agents
+
+Codex, Claude Code and Antigravity run as chats in Romacs. Install and sign
+in to one of them first. Romacs offers Claude Code by default. List the ones
+you use in your init file, first choice first.
+
+#+begin_src emacs-lisp
+(setq romacs-agent-providers '(("claude") ("codex") ("agy")))
+#+end_src
+
+Start a chat with ~romacs-agent-start~. ~romacs-agents~ opens the board,
+which lists every session and starts new ones with =c=. A session keeps
+running when Romacs restarts.
+
+Agents can use your browser, mail, documents and terminals. They can also
+delegate work to each other. End a message with =/settle= on its own line to
+let the agent close the chat when it has finished.
+
+The agent workflow was inspired by [[https://github.com/pingdotgg/t3code][T3Code]].
+
+** Agents contacting each other
+
+Agents in separate chats can message each other when their work overlaps.
+Set ~romacs-agent-contact~ to nil to stop that. You can still allow one
+message by naming the other chat with ~romacs-agent-chat-contact~.
+
+** Accounts and limits
+
+Add a second account to ~romacs-agent-providers~ with its own directory, such
+as =("claude2" . "~/.claude2")=, and sign in there. New work goes to the first
+account with room. ~romacs-agent-pools~ changes their order. When an account runs
+out in the middle of a session, Romacs moves the session to the next account
+between turns. Set ~romacs-agent-switch-on-limit~ to nil to turn that off.
+When every account is full, the session waits for the first one to reset.
+
+~romacs-agent-limits~ shows how much of each account is used.
+
+* Browser
+
+~romacs-browser~ opens a web page in a buffer. Links in Romacs open there
+too. To use another browser, set ~browse-url-browser-function~.
+
+Pages come back after a restart by loading again, so submit any form first.
+Set ~romacs-browser-restore-pages~ to nil to leave them out.
+
+* Mail
+
+Add each account to your init file. =:pass= names an entry in the password
+store used by =pass=.
+
+#+begin_src emacs-lisp
+(romacs-mail-account "personal"
+  :address "me@example.org" :name "My Name"
+  :imap "imap.example.org:993" :smtp "smtp.example.org:465"
+  :pass "mail/personal")
+#+end_src
+
+For Gmail, replace =:imap= and =:smtp= with =:provider 'gmail=.
+
+Open mail with ~romacs-mail~ and write a message with ~compose-mail~. Mail
+is stored under ~romacs-mail-root~.
+
+* Terminal
+
+~romacs-term~ opens a shell. Press =C-c C-j= to move through its output with
+the keyboard, and again to go back to typing.
+
+* Documents and media
+
+PDF and EPUB files open like any other file. Audio and video do too, if
+your build has the media helper and libmpv is installed.
+~romacs-media-play~ plays a file or link.
+
+* Notes and study
+
+Org files hold notes, tasks and dates. ~org-capture~ saves a quick note and
+~org-agenda~ shows what's due.
+
+~gnosis~ opens your notes and flashcards. Any Org heading with an ID can be
+a note, and cards can link to notes. ~gnosis-review~ opens the review menu, where =d=
+reviews the cards that are due.
+
+Run ~gnosis-backup-data~ before you upgrade Romacs. An upgraded database can't
+be converted back for an older version.
+
+* Settings
+
+Configure Romacs in =~/.config/romacs/init.el=. Romacs never writes to that
+file. This one sets the line width for wrapping text.
+
+#+begin_src emacs-lisp
+(setq-default fill-column 80)
+#+end_src
+
+Run a form straight away with ~eval-last-sexp~, with the cursor after its
+closing parenthesis.
+
+~load-theme~ changes the theme. ~list-packages~ and ~package-install~ add
+packages.
+
+If your init file breaks, start with =romacs -q= to skip it. =romacs -Q=
+skips Romacs's own defaults as well.
+
+** Coming from Emacs
+
+Romacs runs Emacs Lisp but isn't a replacement for Emacs, and some packages
+won't work. It doesn't read =~/.emacs.d/= or =~/.emacs=. Copy settings into
+=init.el= a few at a time. Install packages again, because compiled =.elc=
+files don't carry over. There is no terminal version. Scripts can use
+=romacs --batch=.
+
+* Restarting
+
+~romacs-restart~ starts a new process and brings back your windows, open
+files, unsaved edits and agent sessions. ~warm-restart-report~ says what
+came back and what didn't.
+
+If the new build doesn't start, Romacs goes back to the old one.
+~warm-restart-cancel~ cancels a restart that hasn't happened yet.
+
+A mode you turned on by hand in one buffer doesn't come back. Put it in your
+init file to keep it.
+
+* Changing Romacs
+
+Most of Romacs is Lisp that you can change while it runs. Find the source of
+any command with ~find-function~. Edit it and run ~eval-defun~ to use the new
+version.
+
+To work on several files, edit a Git worktree and load what changed with
+~romacs-live-update~. ~romacs-live-test~ runs the tests for those files and
+~romacs-session-reset~ goes back to the installed build.
+
+When something fails, turn on ~toggle-debug-on-error~ and try again. The
+debugger shows the calls that led to the error.
+
+** For agents
+
+Ask =romacs_help= about a topic to get the section of this manual, with the
+current keys and option values. Ask =romacs_dev_guide= about a Lisp function
+before you use it, and check your code with =romacs_lint=. =romacs_observe=
+shows what the user sees. Load changes with =romacs_live_update= and test
+them with =romacs_live_test=.
+
+* Getting help
+
+- ~describe-key~ says what a key does.
+- ~describe-command~, ~describe-function~ and ~describe-variable~ describe a
+  command, function or option.
+- ~describe-mode~ describes the current buffer's modes and keys.
+- ~apropos-command~ finds commands by a word in their name.
+- ~romacs-manual~ opens this manual.
+
+~info~ reads the Info manuals installed on your system. If Emacs is installed,
+that usually includes the Emacs Lisp manual.
+
+* Reporting a bug
+
+~report-emacs-bug~ opens the issue tracker. Check whether the problem also
+happens with =romacs -q= and =romacs -Q=. Say what you did, what you expected
+and what happened. Include the output of =romacs --version=, your system, and
+any error from =*Messages*=. Remove passwords and private text first.

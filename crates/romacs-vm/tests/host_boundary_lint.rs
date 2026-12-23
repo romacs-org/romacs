@@ -212,7 +212,7 @@ const DELAYED: &[&str] = &[
     "\"global-font-lock-mode\"", "\"insert-directory-program\"", "\"mode-line-collapse-minor-modes-to\"",
     "\"package-directory-list\"", "\"package-quickstart-file\"", "\"package-user-dir\"", "\"rmail-spool-directory\"",
     "\"small-temporary-file-directory\"", "\"temporary-file-directory\"", "\"transient-mark-mode\"",
-    "\"tutorial-directory\"", "\"user-lisp-directory\"", "\"user-lisp-ignored-directories\"", "\"user-mail-address\"",
+    "\"user-lisp-directory\"", "\"user-lisp-ignored-directories\"", "\"user-mail-address\"",
 ];
 
 /// The import forms that would give a forbidden item a second name.

@@ -59,6 +59,10 @@ buffer.")
   "Return `help-char' in a format suitable for the `keymap-set' KEY argument."
   (key-description (vector help-char)))
 
+(autoload 'romacs-manual "romacs-manual" "Read the Romacs manual." t)
+(autoload 'romacs-tutorial "romacs-tutorial" "Learn the keys of Romacs by using them." t)
+(defalias 'help-with-tutorial #'romacs-tutorial)
+
 (defvar-keymap help-map
   :doc "Keymap for characters following the Help key."
   (help-key) #'help-for-help
@@ -77,9 +81,7 @@ buffer.")
   "C-\\" #'describe-input-method
 
   "C"    #'describe-coding-system
-  "F"    #'Info-goto-emacs-command-node
   "I"    #'describe-input-method
-  "K"    #'Info-goto-emacs-key-command-node
   "L"    #'describe-language-environment
   "S"    #'info-lookup-symbol
 
@@ -92,8 +94,9 @@ buffer.")
   "h"    #'view-hello-file
   "u"    #'apropos-user-option
 
-  "i"    #'info
-  "4 i"  #'info-other-window
+  ;; Menus name the key bound last: C-h i.
+  "r"    #'romacs-manual
+  "i"    #'romacs-manual
 
   "k"    #'describe-key
   "l"    #'view-lossage
@@ -101,10 +104,9 @@ buffer.")
   "o"    #'describe-symbol
   "p"    #'finder-by-keyword
   "P"    #'describe-package
-  "r"    #'info-emacs-manual
   "R"    #'info-display-manual
   "s"    #'describe-syntax
-  "t"    #'help-with-tutorial
+  "t"    #'romacs-tutorial
   "4 s"  #'help-find-source
   "v"    #'describe-variable
   "w"    #'where-is
@@ -388,7 +390,7 @@ Do not call this in the scope of `with-help-window'."
 
 (defalias 'help #'help-for-help)
 (make-help-screen help-for-help
-  "Type a help option: [abcCdefFhiIkKlLmopPrRsStuvwx.] C-[coqsw] or ?"
+  "Type a help option: [abcCdefhiIklLmopPrRsStuvwx.] C-[coqsw] or ?"
   (concat
    "(Type "
    (help--key-description-fontified (kbd "<PageDown>"))
@@ -416,20 +418,15 @@ Do not call this in the scope of `with-help-window'."
        ("describe-variable" "Show help for variable")
        ("describe-symbol" "Show help for function or variable"))
       ("Manuals"
-       ("info-emacs-manual" "Show Emacs manual")
-       ("Info-goto-emacs-command-node"
-        "Show Emacs manual section for command")
-       ("Info-goto-emacs-key-command-node"
-        "Show Emacs manual section for a key sequence")
-       ("info" "Show all installed manuals")
-       ("info-display-manual" "Show a specific manual")
+       ("romacs-manual" "Read the Romacs manual")
+       ("romacs-tutorial" "Learn the keys by using them")
+       ("info-display-manual" "Show an Info manual installed on your system")
        ("info-lookup-symbol" "Show description of symbol in pertinent manual"))
       ("Other Help Commands"
        ("finder-by-keyword"
-        "Search for Emacs packages (see also \\[list-packages])")
-       ("describe-package" "Describe a specific Emacs package")
+        "Search built-in packages (see also \\[list-packages])")
+       ("describe-package" "Describe a package")
        ""
-       ("help-with-tutorial" "Start the Emacs tutorial")
        ("help-quick-toggle" "Display the quick help buffer.")
        ("view-echo-area-messages"
         "Show recent messages (from echo area)")
