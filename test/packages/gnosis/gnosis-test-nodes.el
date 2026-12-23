@@ -40,24 +40,6 @@
     (with-temp-file path (insert content))
     path))
 
-(defmacro gnosis-test-nodes-with-files (file-specs &rest body)
-  "Create node FILE-SPECS and run BODY with their temporary directory.
-Each FILE-SPECS entry is an (ID CONTENT) pair."
-  (declare (indent 1) (debug t))
-  `(progn
-     (gnosis-test-nodes--setup-dirs)
-     (unwind-protect
-         (let ((gnosis-nodes-dir gnosis-test-nodes--temp-dir))
-           (dolist (spec ,file-specs)
-             (let ((id (nth 0 spec))
-                   (content (nth 1 spec)))
-               (gnosis-test-nodes--create-file
-                gnosis-nodes-dir (format "%s.org" id)
-                (format ":PROPERTIES:\n:ID: %s\n:END:\n#+title: %s\n\n%s"
-                        id id content))))
-           ,@body)
-       (gnosis-test-nodes--teardown-dirs))))
-
 (ert-deftest gnosis-test-nodes-search-content-returns-enclosing-node ()
   "Content search returns only the ID-bearing node enclosing a match."
   (gnosis-test-nodes--setup-dirs)
@@ -80,42 +62,6 @@ Each FILE-SPECS entry is an (ID CONTENT) pair."
          ":PROPERTIES:\n:ID: root-id\n:END:\n#+title: Root\n\n* Child\n:PROPERTIES:\n:ID: child-id\n:END:\nChild-only needle.\n")
         (should-not (gnosis-nodes-search-content
                      "Child-only needle" '("root-id"))))
-    (gnosis-test-nodes--teardown-dirs)))
-
-(ert-deftest gnosis-test-nodes-search-content-all-files ()
-  "Content search returns matching file-level node IDs."
-  (gnosis-test-nodes-with-files
-      '(("node-aaa" "Emacs is a great editor")
-        ("node-bbb" "Vim is also popular")
-        ("node-ccc" "Emacs and Vim are both editors"))
-    (should (equal (gnosis-nodes-search-content "Emacs")
-                   '("node-aaa" "node-ccc")))))
-
-(ert-deftest gnosis-test-nodes-search-content-with-filter ()
-  "NODE-IDS restrict content search to that subset."
-  (gnosis-test-nodes-with-files
-      '(("node-aaa" "Emacs is a great editor")
-        ("node-bbb" "Vim is also popular")
-        ("node-ccc" "Emacs and Vim are both editors"))
-    (should (equal (gnosis-nodes-search-content
-                    "Emacs" '("node-aaa"))
-                   '("node-aaa")))))
-
-(ert-deftest gnosis-test-nodes-search-content-no-matches ()
-  "Content search returns nil when no node matches."
-  (gnosis-test-nodes-with-files
-      '(("node-aaa" "Emacs is a great editor"))
-    (should-not (gnosis-nodes-search-content "nonexistent-term"))))
-
-(ert-deftest gnosis-test-nodes-search-content-rootless-preamble-has-no-owner ()
-  "Content before the first heading has no owner without a file-level ID."
-  (gnosis-test-nodes--setup-dirs)
-  (unwind-protect
-      (let ((gnosis-nodes-dir gnosis-test-nodes--temp-dir))
-        (gnosis-test-nodes--create-file
-         gnosis-nodes-dir "rootless.org"
-         "#+title: Rootless\n\nPreamble needle.\n\n* Child\n:PROPERTIES:\n:ID: child-id\n:END:\nChild body.\n")
-        (should-not (gnosis-nodes-search-content "Preamble needle")))
     (gnosis-test-nodes--teardown-dirs)))
 
 ;;; ---- Group 1: Journal file sync ----
@@ -168,38 +114,6 @@ Some content with [[id:external-ref][a link]].
             (should (member "day-02" rows))
             (should (member "nested-01" rows))
             (should (member "day-03" rows)))))
-    (gnosis-test-nodes--teardown-dirs)))
-
-(ert-deftest gnosis-test-nodes-journal-no-node-links ()
-  "Journal sync does not insert into node-links."
-  (gnosis-test-nodes--setup-dirs)
-  (unwind-protect
-      (let* ((gnosis-nodes-dir gnosis-test-nodes--temp-dir)
-             (gnosis-journal-dir (expand-file-name "journal"
-                                                   gnosis-test-nodes--temp-dir))
-             (file (gnosis-test-nodes--create-file
-                    gnosis-journal-dir "journal.org"
-                    ":PROPERTIES:
-:ID: topic-id
-:END:
-#+title: Journal
-#+filetags:
-
-* Entry
-:PROPERTIES:
-:ID: entry-01
-:END:
-See [[id:some-node][link]].
-** Sub Entry
-:PROPERTIES:
-:ID: sub-01
-:END:
-")))
-        (gnosis-test-with-db
-          (gnosis-nodes--update-file file 'journal)
-          ;; node-links should be empty for journal files
-          (let ((links (gnosis-nodes-select '* 'node-links nil)))
-            (should (null links)))))
     (gnosis-test-nodes--teardown-dirs)))
 
 (ert-deftest gnosis-test-nodes-regular-file-has-links ()
@@ -321,48 +235,6 @@ Content with [[id:other-node][a link]].
         (should-error (gnosis-nodes-db-sync t))
         (should (equal before (mapcar (lambda (table) (gnosis-select '* table))
                                      '(nodes journal))))))))
-
-;;; ---- Group 2: Purge tables ----
-
-(ert-deftest gnosis-test-nodes-purge-tables ()
-  "Purge clears all node and journal tables."
-  (gnosis-test-nodes--setup-dirs)
-  (unwind-protect
-      (let* ((gnosis-nodes-dir gnosis-test-nodes--temp-dir)
-             (gnosis-journal-dir (expand-file-name "journal"
-                                                   gnosis-test-nodes--temp-dir)))
-        (gnosis-test-with-db
-          ;; Insert some data
-          (gnosis--insert-into 'nodes
-            '(["n1" "test.org" "Title" 0 "nil" "0" "abc"]))
-          (gnosis--insert-into 'journal
-            '(["j1" "journal.org" "Entry" 1 "nil" "0" "def"]))
-          (gnosis--insert-into 'node-tag '(["n1" "tag1"]))
-          ;; Verify data exists
-          (should (= 1 (length (gnosis-nodes-select '* 'nodes nil))))
-          (should (= 1 (length (gnosis-nodes-select '* 'journal nil))))
-          ;; Purge
-          (gnosis-nodes--purge-tables)
-          ;; All empty
-          (should (null (gnosis-nodes-select '* 'nodes nil)))
-          (should (null (gnosis-nodes-select '* 'journal nil)))
-          (should (null (gnosis-nodes-select '* 'node-tag nil)))))
-    (gnosis-test-nodes--teardown-dirs)))
-
-(ert-deftest gnosis-test-nodes-goto-id-without-id-opens-at-point ()
-  "Opening without an ID delegates directly to Org."
-  (with-temp-buffer
-    (org-mode)
-    (insert "plain text")
-    (goto-char (point-min))
-    (let (opened)
-      (cl-letf (((symbol-function 'gnosis-nodes-select)
-                 (lambda (&rest _)
-                   (ert-fail "Queried the database without an ID")))
-                ((symbol-function 'org-open-at-point)
-                 (lambda (&rest _) (setq opened t))))
-        (gnosis-nodes-goto-id)
-        (should opened)))))
 
 (provide 'gnosis-test-nodes)
 

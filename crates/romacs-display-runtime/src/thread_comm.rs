@@ -732,10 +732,6 @@ impl RenderComms {
         delivery: Option<romacs_display_protocol::input_progress::InputDelivery>,
         terminal: bool,
     ) {
-        // A close orders with the render facts before it on their stream.
-        if let InputEvent::WindowClose { emacs_frame_id } | InputEvent::WindowFailed { emacs_frame_id } = event {
-            self.tell(Fact::FrameClosed(emacs_frame_id));
-        }
         let event = self.stamped(event, delivery);
         let log_delivery = Self::should_log_delivery(&event);
         let event_name = Self::event_name(&event);

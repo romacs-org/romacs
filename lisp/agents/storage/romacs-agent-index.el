@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; The recorded sessions' rows, from the VM's index of the store
-;; (crates/romacs-vm/src/agent_log/rows/index.rs).  It is read whole once,
+;; (crates/romacs-agent-log/src/rows/index.rs).  It is read whole once,
 ;; on a worker, and kept current with what any process writes: a question
 ;; costs what it answers, not what was ever recorded.  Before that a
 ;; question waits for it, and signals `romacs-agent-store-unread' where

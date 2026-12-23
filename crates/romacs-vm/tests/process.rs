@@ -45,6 +45,7 @@ const CASES: &str = r#"
 (let* ((buf (get-buffer-create "romacs-pipebuf")) (pipe (make-pipe-process :name "errpipe" :buffer buf :noquery t)) (p (make-process :name "w" :command (list "sh" "-c" "echo e1 >&2; echo o1") :connection-type 'pipe :stderr pipe :buffer (get-buffer-create "romacs-wbuf")))) (romacs-test-wait p) (romacs-test-wait pipe) (list (with-current-buffer buf (buffer-string)) (with-current-buffer "romacs-wbuf" (buffer-string)) (process-status pipe)))
 (let ((p (make-process :name "st" :command (list "true") :connection-type 'pipe :stderr "romacs-stderr"))) (romacs-test-wait p) (list (mapcar #'process-name (process-list)) (process-name (get-buffer-process "romacs-stderr")) (progn (delete-process (get-buffer-process "romacs-stderr")) (process-list))))
 (list (process-name (make-pipe-process :name "dup")) (process-name (make-pipe-process :name "dup")) (process-name (make-pipe-process :name "dup")) (progn (mapc #'delete-process (process-list)) (process-list)))
+(mapcar (lambda (args) (condition-case e (apply #'make-network-process :name "nf" args) (error e))) '((:host "127.0.0.1" :service 9 :family ipv6) (:host "::1" :service "9" :family ipv4) (:host "::1" :service t :family ipv4 :server t) (:host "127.0.0.1" :service 1)))
 (let ((p (make-pipe-process :name "pl" :plist (list 'a 1)))) (prog1 (list (process-plist p) (set-process-plist p (list 3 4)) (condition-case e (set-process-plist p 5) (error e)) (set-process-query-on-exit-flag p nil) (process-query-on-exit-flag p)) (delete-process p)))
 (with-temp-buffer (let* ((p (make-pipe-process :name "ml" :buffer (current-buffer))) (running (format-mode-line "%s")) (stopped (progn (stop-process p) (format-mode-line "%s")))) (delete-process p) (list running stopped (format-mode-line "%s"))))
 (with-temp-buffer (let ((p (make-pipe-process :name "gbp" :buffer (current-buffer)))) (prog1 (list (eq (get-buffer-process (current-buffer)) p) (eq (process-type nil) 'pipe) (eq (get-process "gbp") p) (eq (get-process p) p)) (delete-process p))))
@@ -142,6 +143,35 @@ fn processes_match_pinned_gnu() {
     drop(vm);
     std::fs::remove_dir_all(&base).unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A child starts with SIGXFSZ at its default although this session
+/// inherited it ignored, however it is spawned: synchronously, on pipes or
+/// on a pty.
+// Linux's: it reads the ignored set from /proc.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_does_not_inherit_an_ignored_sigxfsz() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let form = r#"(let* ((read "printf '%s ' $(sed -n 's/^SigIgn://p' /proc/self/status)") (out "")
+             (run #'(lambda (type)
+               (let ((p (make-process :name "x" :command (list "/bin/sh" "-c" read) :connection-type type
+                                      :filter #'(lambda (_p s) (setq out (concat out s))) :sentinel #'ignore)))
+                 (while (memq (process-status p) '(run open)) (accept-process-output p 1))
+                 (accept-process-output nil 0.01)))))
+        (setq out (cdr (romacs--call-process-run (list "/bin/sh" "-c" read) process-environment "/" "/dev/null" 'pipe t t (cons nil nil))))
+        (funcall run 'pipe)
+        (funcall run 'pty)
+        out)"#;
+    let mut session = Command::new("sh").args(["-c", "trap '' XFSZ; exec \"$0\" --source", env!("CARGO_BIN_EXE_romacs-vm")])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    session.stdin.take().unwrap().write_all(form.as_bytes()).unwrap();
+    let output = session.wait_with_output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let ignored: Vec<u64> = text.trim().trim_matches('"').split_whitespace()
+        .map(|mask| u64::from_str_radix(mask, 16).unwrap() >> (libc::SIGXFSZ - 1) & 1).collect();
+    assert_eq!(ignored, [0, 0, 0], "{text}");
 }
 
 /// A loopback listener with a full accept queue: a further connection's SYN

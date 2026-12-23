@@ -335,11 +335,15 @@ restored, unseen."
     (vc-status-tests--git root "worktree" "add" "-q" "-b" name (expand-file-name (concat "../" name) root)))
   (vc-desktop-tests--status root)
   (romacs-sections-expand-all (list (vc-status--find 'worktrees)))
+  (vc-desktop-tests--goto-other)
+  (current-buffer))
+
+(defun vc-desktop-tests--goto-other ()
+  "Move to the row of the worktree \"other\", in the window too."
   (romacs-desktop-view-goto
    (romacs-section-start
     (seq-find (lambda (s) (string-suffix-p "/other" (directory-file-name (or (plist-get (plist-get (romacs-section-data s) :worktree) :path) ""))))
-              (romacs-section-children (vc-status--find 'worktrees)))))
-  (current-buffer))
+              (romacs-section-children (vc-status--find 'worktrees))))))
 
 (defun vc-desktop-tests--moves-to (text)
   "Check the shown view is settled: moving to TEXT is what it saves."
@@ -361,6 +365,26 @@ restored, unseen."
           (release))
         (vc-status-tests--settle view)
         (vc-desktop-tests--moves-to "b.txt")))))
+
+(ert-deftest vc-desktop-status-returns-to-a-worktree-only-its-probe-shows ()
+  "One with uncommitted changes alone shows once asked, after one ahead."
+  (vc-desktop-tests--with-repo
+    (let ((view (vc-desktop-tests--on-worktree root "ahead")))
+      ;; Its commit is the older: the other's row comes above it.
+      (let ((process-environment (cons "GIT_COMMITTER_DATE=1700000001 +0000" process-environment)))
+        (vc-status-tests--git (expand-file-name "../ahead/" root) "commit" "-q" "--allow-empty" "-m" "work"))
+      (vc-status-tests--write (expand-file-name "../other/" root) "new.txt" "new\n")
+      (vc-status-refresh)
+      (vc-status-tests--settle view)
+      (vc-desktop-tests--goto-other)
+      (setq view (vc-desktop-tests--restart view))
+      (vc-desktop-tests--after-status 'vc-status-worktrees--list
+        (vc-desktop-tests--show view)
+        (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
+        (release))
+      (vc-status-tests--settle view)
+      (should (string-suffix-p "/other" (plist-get (vc-status-worktrees-at-point) :path)))
+      (vc-desktop-tests--moves-to "b.txt"))))
 
 (ert-deftest vc-desktop-status-is-read-again-after-a-write-before-its-worktrees-came ()
   (vc-desktop-tests--with-repo

@@ -188,7 +188,8 @@
     (8 "parent" ,(romacs-agent-tools-summary-tests--id 2) "status" "waiting" "waitingOn" (("queuedMessages" . 1))
        "queued" [(("firstLine" . "Queued") ("from" . :null) ("messageNumber" . :null) ("sentAt" . :null))]
        "stateKey" "queued" "next" "Only its failure wakes you. Continue independent work or end your turn. Do not poll.")
-    (9 "title" "Row only" "model" "stored-model")
+    ;; Its host's status says no count.
+    (9 "title" "Row only" "model" "stored-model" "turns" :null)
     (10 "cost" 1.25 "cwd" "/var/tmp/remote" "harness" "codex" "model" "remote-model"
         "next" "Its end wakes you with its result. Continue independent work or end your turn. Do not poll."
         "provider" "remote-codex" "state" "running" "status" "running" "title" "Remote task"

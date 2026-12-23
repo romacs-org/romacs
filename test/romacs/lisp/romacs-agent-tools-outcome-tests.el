@@ -104,6 +104,26 @@ log LOG, its text, or none when nil: the outcome, and a reason if any."
     (should (equal (mapcar #'car (romacs-agent-tools-outcome-tests--ask log 2 2 3 1 4))
                    '("unknown" "unknown" "done" "unknown" "unknown")))))
 
+(ert-deftest romacs-agent-tools-outcome-compaction-keeps-a-call-that-ends-meanwhile ()
+  ;; Making the temporary file lets another turn run: a call it ends there
+  ;; is done, in memory and in the compacted log.
+  (let* ((romacs-agent-tools--kept 2)
+         (make (symbol-function 'romacs-mcp-private-temporary))
+         (session "55555555-6666-4777-8888-999999999999")
+         (log (mapconcat (lambda (n) (format "{\"key\":\"r:%d\",\"state\":\"running\"}\n" n)) '(1 2 3) "")))
+    (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
+               (lambda (file)
+                 (prog1 (funcall make file)
+                   (romacs-agent-tools--note session "r:3" (romacs-mcp--object "state" "done" "failed" :false
+                                                                               "result" "ok"))))))
+      (should (equal (romacs-agent-tools-outcome-tests--through
+                      (lambda (id)
+                        (puthash session (or (gethash session romacs-agent-tools--calls) (make-hash-table :test #'equal))
+                                 romacs-agent-tools--calls)
+                        (romacs-agent-tools--outcome (romacs-mcp--object "id" id)))
+                      log 3 3 2)
+                     '(("done" nil) ("done" nil) ("unknown" "it was running when Romacs stopped")))))))
+
 (ert-deftest romacs-agent-tools-outcome-waits-for-the-final-poll ()
   (romacs-agent-tools-outcome-tests--through
    (lambda (id)

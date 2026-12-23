@@ -22,6 +22,9 @@ pub(super) enum FrameRenderFailure {
     AwaitingContent,
     WindowNotReady,
     SurfaceLost,
+    /// The window changed under its swapchain, which must be configured
+    /// anew (`RenderApp::renew_surface`).
+    SurfaceOutdated,
     SurfaceTimeout,
     SurfaceOccluded,
 }
@@ -31,10 +34,18 @@ impl FrameRenderFailure {
         match self {
             Self::AwaitingContent => SubmissionResult::AwaitingContent,
             Self::WindowNotReady | Self::SurfaceTimeout => SubmissionResult::Timeout,
-            Self::SurfaceLost => SubmissionResult::SurfaceLost,
+            Self::SurfaceLost | Self::SurfaceOutdated => SubmissionResult::SurfaceLost,
             Self::SurfaceOccluded => SubmissionResult::Occluded,
         }
     }
+}
+
+/// What follows an outdated surface configured anew at `size`, `renewed_at` being
+/// the size it was last so configured at since it drew. At a new size it draws
+/// at once; outdated again at the same one, it waits as after a timeout, for
+/// as long as that lasts.
+pub(super) fn after_renewal(renewed_at: &mut Option<(u32, u32)>, size: (u32, u32)) -> SubmissionResult {
+    if renewed_at.replace(size) == Some(size) { SubmissionResult::Timeout } else { SubmissionResult::SurfaceLost }
 }
 
 /// Acquire the swapchain texture for `surface`, classifying every non-success
@@ -99,7 +110,7 @@ pub(super) fn acquire_current_texture(
                 "Skipping redraw for frame 0x{:x}: surface outdated",
                 emacs_frame_id
             );
-            Err(FrameRenderFailure::SurfaceLost)
+            Err(FrameRenderFailure::SurfaceOutdated)
         }
         wgpu::CurrentSurfaceTexture::Timeout => Err(FrameRenderFailure::SurfaceTimeout),
         wgpu::CurrentSurfaceTexture::Occluded => Err(FrameRenderFailure::SurfaceOccluded),
@@ -109,3 +120,7 @@ pub(super) fn acquire_current_texture(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/surface_test.rs"]
+mod tests;

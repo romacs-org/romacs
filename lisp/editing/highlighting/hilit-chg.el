@@ -169,8 +169,6 @@
 
 ;;; Code:
 
-(require 'wid-edit)
-
 ;; ====================== Customization =======================
 (defgroup highlight-changes nil
   "Highlight Changes mode."
@@ -342,47 +340,6 @@ This command does not itself set Highlight Changes mode."
   (hilit-chg-update))
 
 
-(defun hilit-chg-cust-fix-changes-face-list (w _wc &optional event)
-  ;; When customization function `highlight-changes-face-list' inserts a new
-  ;; face it uses the default face.  We don't want the user to modify this
-  ;; face, so we rename the faces in the list on an insert.  The rename is
-  ;; actually done by copying the faces so user-defined faces still remain
-  ;; in the same order.
-  ;; The notifying the parent is needed because without it changes to the
-  ;; faces are saved but not to the actual list itself.
-  (let ((old-list (widget-value w)))
-    (if (member 'default old-list)
-        (let ((p (reverse old-list))
-	     (n (length old-list))
-	     new-name old-name
-             (new-list nil))
-	  (while p
-	    (setq old-name (car p))
-	    (setq new-name (intern (format "highlight-changes-%d" n)))
-	    (if (eq old-name new-name)
-		nil
-	      ;; A new face has been inserted: we don't want to modify the
-	      ;; default face so copy it.  Better, though, (I think) is to
-	      ;; make a new face have the same attributes as
-	      ;; the `highlight-changes' face.
-	      (if (eq old-name 'default)
-		  (copy-face 'highlight-changes new-name)
-		(copy-face old-name new-name)
-		))
-	    (setq new-list (append (list new-name) new-list))
-	    (setq n (1- n))
-	    (setq p (cdr p)))
-	  (if (equal new-list (widget-value w))
-	      nil ;; (message "notify: no change!")
-	    (widget-value-set w new-list)
-            (widget-setup)))
-      ;; (message "notify: no default here!")
-      ))
-  (let ((parent (widget-get w :parent)))
-    (when parent
-      (widget-apply parent :notify w event))))
-
-
 (defcustom highlight-changes-face-list nil
   "A list of faces used when rotating changes.
 Normally the variable is initialized to nil and the list is created from
@@ -392,9 +349,7 @@ don't just differ from the `highlight-changes' face by the foreground color.
 Otherwise, this list will be constructed when needed from
 `highlight-changes-colors'."
   :type '(choice
-	  (repeat
-	    :notify hilit-chg-cust-fix-changes-face-list
-            face)
+	  (repeat face)
           (const :tag "Derive from highlight-changes-colors"  nil)))
 
 

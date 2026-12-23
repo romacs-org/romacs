@@ -49,13 +49,17 @@ pub struct FolderJob {
 pub enum FolderError {
     /// The connection is unusable; the account pass stops.
     Net(NetError),
-    /// This folder is stopped; others go on.
+    /// This folder is stopped, as when the server refused a command on it;
+    /// others go on.
     Folder(String),
 }
 
 impl From<NetError> for FolderError {
     fn from(e: NetError) -> Self {
-        Self::Net(e)
+        match e.kind {
+            ErrorKind::ImapRefused => folder_err(e),
+            _ => Self::Net(e),
+        }
     }
 }
 
@@ -101,7 +105,8 @@ pub enum Run<'a> {
 ///
 /// # Errors
 /// `FolderError::Net` when the connection failed, `FolderError::Folder` when
-/// this folder must stop (UIDVALIDITY changed, bad state file, local I/O).
+/// this folder must stop (a command refused, UIDVALIDITY changed, bad state
+/// file, local I/O).
 pub fn sync_folder<S: Read + Write>(
     client: &mut ImapClient<S>,
     reader: &Connection,
@@ -154,11 +159,7 @@ impl FolderJob {
         } else {
             client.select(&self.server)
         };
-        // A server refusal stops only this folder.
-        match opened {
-            Err(e) if e.kind == ErrorKind::Imap => Err(folder_err(e)),
-            other => other.map_err(FolderError::Net),
-        }
+        Ok(opened?)
     }
 
     /// The folder's files.  A Maildir that is missing, in part or whole, or
@@ -633,7 +634,7 @@ mod tests {
 
         let host = Recorder::default();
         let failed = first_pass(&job, &Run::Real(&host), "A0004 NO failed\r\n");
-        assert!(matches!(failed, Err(FolderError::Net(_))));
+        assert!(matches!(failed, Err(FolderError::Folder(_))));
         let body = "* 2 FETCH (UID 5 BODY[] {3}\r\ntwo)\r\nA0004 OK body\r\n";
         first_pass(&job, &Run::Real(&host), body).expect("complete");
         assert_eq!(

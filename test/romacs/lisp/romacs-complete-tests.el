@@ -336,6 +336,18 @@
       (kill-buffer candidates)
       (kill-buffer preview))))
 
+(ert-deftest romacs-layer-toast-taken-down-no-longer-lasts ()
+  "Every toast a new one takes down stops lasting, not the newest alone."
+  (let* ((buffers (mapcar #'generate-new-buffer '(" *toast-a*" " *toast-b*" " *toast-c*")))
+         (romacs-layer--toasts (mapcar (lambda (buffer) (list buffer nil (timer-create) "")) buffers))
+         (romacs-layer--toast-lasting (copy-sequence buffers))
+         (romacs-layer--question nil) (romacs-layer-toast-max 2))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-layer-hide) #'ignore))
+          (should (eq (romacs-layer--toast-make-room) (nth 1 buffers)))
+          (should (equal romacs-layer--toast-lasting (list (car buffers)))))
+      (mapc #'kill-buffer buffers))))
+
 (ert-deftest romacs-complete-startup-prompt-survives-notifications-and-nested-reads ()
   (let ((echo "Startup key") (romacs-layer-toast-max 1)
         (romacs-layer--toasts nil) (romacs-layer--toast-lasting nil)

@@ -158,7 +158,6 @@
                   (setq-local demo-function (lambda () (work)))
                   (setq demo-function (lambda () (work)))
                   (buttonize "x" (lambda (_) (work)))
-                  (widget-create 'link :notify (lambda (&rest _) (work)))
                   (url-retrieve "x" (lambda (_) (work)))
                   (local-set-key "x" (lambda () (work)))
                   (global-set-key "x" (lambda () (work)))
