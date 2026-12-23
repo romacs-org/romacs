@@ -7,7 +7,7 @@ use super::literals::Literals;
 use super::parse::{self, RegexCompileError};
 use super::program::{Inst, Program};
 use super::required::RequiredByte;
-use super::subject::Assertion;
+use super::subject::{Assertion, Quit};
 use super::translate::CaseTranslation;
 use crate::case_table::{EmacsStr, EmacsText};
 use crate::emacs_char;
@@ -44,7 +44,7 @@ pub fn regex_compile(pattern: &str, posix: bool, case_fold: bool) -> Result<Comp
 /// # Errors
 /// GNU's message for an invalid pattern.
 pub fn regex_compile_lisp(pattern: &(impl EmacsText + ?Sized), posix: bool, case_fold: bool) -> Result<CompiledPattern, RegexCompileError> {
-    regex_compile_lisp_with_translation(pattern, posix, case_fold.then(CaseTranslation::standard), || false)
+    regex_compile_lisp_with_translation(pattern, posix, case_fold.then(CaseTranslation::standard), &|| false)
 }
 
 /// [`regex_compile_lisp`] with the host's case translation, if any. It asks
@@ -56,7 +56,7 @@ pub fn regex_compile_lisp_with_translation(
     pattern: &(impl EmacsText + ?Sized),
     posix: bool,
     translate: Option<CaseTranslation>,
-    quit: fn() -> bool,
+    quit: Quit<'_>,
 ) -> Result<CompiledPattern, RegexCompileError> {
     let multibyte = pattern.is_multibyte();
     let program = parse::compile(pattern.emacs_bytes(), multibyte, posix, translate.as_ref(), quit)?;

@@ -1,7 +1,7 @@
 //! The VM owns paragraph boundaries. Layout sees only direction and
 //! display bytes, whether reading the store or a materialized view.
 use super::{ByteOffset, Result, ShownText, Value, Vm};
-use crate::{data::Object, known::Known, lstring::OwnedStr, prim::Fault, properties::Key, regexp::ArmedQuit, threaded::Escape};
+use crate::{data::Object, known::Known, lstring::OwnedStr, prim::Fault, properties::Key, threaded::Escape};
 use romacs_core::bidi::{self, Direction, Paragraphs, Re};
 use romacs_layout_input::BidiPolicy;
 use std::cell::RefCell;
@@ -52,8 +52,7 @@ impl Vm {
         // Layout quits only where a caller raises what a poll leaves; its
         // drawing goes on, as GNU's.
         let quits = window.is_none() || self.mutator.native_quit;
-        let armed = if quits { self.arm_regexp_quit() } else { ArmedQuit::held() };
-        self.with_buffer_looking_at(armed, &patterns, replacement, |vm, text, point, looks| {
+        self.with_buffer_looking_at(quits, &patterns, replacement, |vm, text, point, looks| {
             let mut paragraphs = Paragraphs::default();
             let resolve = RefCell::new(|at: usize| {
                 let byte = at.clamp(low, high) - low;

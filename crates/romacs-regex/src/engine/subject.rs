@@ -8,8 +8,13 @@ use crate::emacs_char;
 use crate::engine::class::regex_unibyte_to_char;
 use crate::engine::one_char::Reader;
 use crate::engine::pattern::CompiledPattern;
+use crate::engine::run::Stop;
 use crate::engine::syntax::SyntaxLookup;
 use crate::syntax_class::SyntaxClass;
+
+/// Whether the host wants a search or a compilation to stop. It must not run
+/// Lisp.
+pub type Quit<'a> = &'a dyn Fn() -> bool;
 
 /// The immutable input to one match.
 #[derive(Clone, Copy)]
@@ -19,6 +24,7 @@ pub(crate) struct Subject<'a> {
     pub(crate) stop: usize,
     pub(crate) syntax: &'a dyn SyntaxLookup,
     pub(crate) point: usize,
+    pub(crate) quit: Quit<'a>,
 }
 
 /// A test of a position that consumes nothing.
@@ -45,6 +51,11 @@ impl Assertion {
 }
 
 impl<'a> Subject<'a> {
+    /// Look for `C-g`.
+    pub(super) fn poll(&self) -> Result<(), Stop> {
+        if (self.quit)() { Err(Stop::Quit) } else { Ok(()) }
+    }
+
     pub(crate) fn reader(&self) -> Reader<'a> {
         Reader {
             translate: self.pattern.translation(),
