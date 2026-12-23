@@ -152,10 +152,12 @@ its policy, or another machine's through its service."
                    (romacs-agent-caught-up session))
         (signal 'romacs-agent-answer-not-sent '("Check the request again once the session catches up")))
       (romacs-agent--answer session request-id connection line note)
+      (when (and plan allow (eq connection (romacs-agent-connection session))
+                 (process-live-p connection) (romacs-agent-caught-up session))
+        (romacs-agent-set-plan session nil))
       (when (and note turn-uuid)
         (puthash "turnUuid" turn-uuid note)
-        (romacs-agent--romacs-log session note))
-      (when (and plan allow) (romacs-agent-set-plan session nil)))))
+        (romacs-agent--romacs-log session note)))))
 
 (defun romacs-agent--answer-note (request-id allow message actor)
   "Build ACTOR's attribution note for REQUEST-ID, ALLOW and MESSAGE."
