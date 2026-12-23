@@ -312,39 +312,49 @@ Asked to another account while at its limit, it goes on there first
   "Stop SESSION's harness to go on with its selection in a new one."
   (romacs-agent--cancel-select session)
   (let ((restart (list 'restart)))
+    (puthash session restart romacs-agent--relaunching)
     (setf (romacs-agent-pending-selection session)
-          (plist-put (plist-put (plist-put (romacs-agent-pending-selection session) :state 'restarting)
-                                :waiting nil)
-                     :restart restart))
-    (romacs-agent--changed session)
-    (romacs-agent--stop-then
-     session (lambda ()
-               (let ((switch (romacs-agent-pending-selection session)))
-                 (when (eq (plist-get switch :restart) restart)
-                   (setf (romacs-agent-pending-selection session) (plist-put switch :stopped t))
-                   (romacs-agent--changed session)
-                   (romacs-agent--restarted session)))))))
+          (append (list :state 'restarting :restart restart)
+                  (romacs-agent--without (romacs-agent-pending-selection session) '(:state :waiting :restart :stopped))))
+    (condition-case err
+        (progn
+          (romacs-agent--changed session)
+          (romacs-agent--stop-then
+           session (lambda ()
+                     (let ((switch (romacs-agent-pending-selection session)))
+                       (if (not (eq (plist-get switch :restart) restart))
+                           (romacs-agent--release-restart session restart)
+                         (setf (romacs-agent-pending-selection session) (plist-put switch :stopped t))
+                         (romacs-agent--changed session)
+                         (romacs-agent--restarted session))))))
+      ((error quit)
+       (romacs-agent--release-restart session restart)
+       (signal (car err) (cdr err))))))
 
 (defun romacs-agent--await-restart-exit (session)
   "Look again for SESSION's stopped supervisor to exit, once per restart:
-its connection closed before a tracked macOS supervisor exited.  The
-wait ends with the restart it belongs to, or a cancellation or settling.
-Expired, the selection waits armed again, as one restored does."
+only re-arm after losing the attachment to a tracked supervisor.
+A live attachment owns the next settle, however late it closes."
   (let* ((switch (romacs-agent-pending-selection session))
          (restart (plist-get switch :restart)))
     (unless (eq (plist-get switch :awaiting) restart)
       (setf (romacs-agent-pending-selection session) (plist-put switch :awaiting restart))
       (romacs-agent--when-gone
        session romacs-agent--exit-tries
-       (lambda () (and (eq (plist-get (romacs-agent-pending-selection session) :restart) restart)
-                       (romacs-agent--goes-on-p session)))
+       (lambda ()
+         (or (and (eq (plist-get (romacs-agent-pending-selection session) :restart) restart)
+                  (romacs-agent--goes-on-p session))
+             (progn (romacs-agent--release-restart session restart) nil)))
        (lambda () (romacs-agent--restarted session))
        (lambda ()
-         (setf (romacs-agent-pending-selection session)
-               (cons :state (cons 'armed (romacs-agent--without (romacs-agent-pending-selection session)
-                                                                '(:state :stopped :restart :awaiting :waiting)))))
-         (romacs-agent--keep-switch session)
-         (romacs-agent--changed session)
+         (if (process-live-p (romacs-agent-connection session))
+             (setf (plist-get (romacs-agent-pending-selection session) :awaiting) nil)
+           (romacs-agent--release-restart session restart)
+           (setf (romacs-agent-pending-selection session)
+                 (append '(:state armed) (romacs-agent--without (romacs-agent-pending-selection session)
+                                                               '(:state :stopped :restart :awaiting :waiting))))
+           (romacs-agent--keep-switch session)
+           (romacs-agent--changed session))
          (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
 
 (defun romacs-agent-tools--withdraw-move (session)
@@ -360,11 +370,12 @@ the harness comes back on the current account."
           (romacs-agent-select session (plist-get now :model) (plist-get now :effort) (plist-get now :provider))
         (error (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))))
 
-(defun romacs-agent--limit-allowed-p (session)
-  "Whether SESSION may continue automatically after a usage limit.
+(defun romacs-agent--limit-allowed-p (session &optional restart)
+  "Whether SESSION may continue automatically after a limit or RESTART.
 Sleeping is reversible.  A user's explicit Stop is final for this retry."
   (and (romacs-agent--goes-on-p session)
-       (not (eq (romacs-agent--stopped-state (romacs-agent-dir session)) 'ended))))
+       (not (eq (romacs-agent--stopped-state (romacs-agent-dir session)) 'ended))
+       (or (not restart) (eq restart (gethash session romacs-agent--relaunching)))))
 
 (defun romacs-agent--release-limit-end (session)
   "Release SESSION's held end when its selection did not continue the turn."
@@ -385,32 +396,46 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
 (defun romacs-agent--restarted (session)
   "Resume SESSION on its selection, once its harness and its unit are gone
 \(`romacs-agent--relaunch-gone-p'); not one cancelled or settled meanwhile."
-  (when (and (romacs-agent-limited session) (not (romacs-agent--limit-allowed-p session)))
-    (romacs-agent--discard-limit-switch session))
-  (when (and (plist-get (romacs-agent-pending-selection session) :stopped)
-             (not (process-live-p (romacs-agent-connection session)))
-             (romacs-agent--goes-on-p session)
-             (or (romacs-agent--relaunch-gone-p session)
-                 (progn (romacs-agent--await-restart-exit session) nil)))
-    ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
-    ;; journal is this server's to note the switch in.
-    (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
-    ;; Moving clears the limit.  Looking up the files or writing the
-    ;; manifest can let Stop run.
-    (let ((limited (romacs-agent-limited session)) launched)
-      (unwind-protect
-          (progn
-            (romacs-agent--commit-switch session)
-            (cond ((and limited (not (romacs-agent--limit-allowed-p session)))
-                   (romacs-agent--dequeue session (cl-find romacs-agent--limit-continue (romacs-agent-queue session)
-                                                          :key #'romacs-agent-item-own :test #'equal)))
-                  (romacs-agent--resume-function
-                   ;; Its turn is over: what waits is next, not that turn again.
-                   (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
-                   (setq launched t))))
-        (when (and (not launched) (romacs-agent--finish-selection-resume session))
-          (romacs-agent--changed session)))
-      (unless launched (romacs-agent--resume-promised session)))))
+  (let* ((switch (romacs-agent-pending-selection session))
+         (restart (plist-get switch :restart)))
+    (when (plist-get switch :stopped)
+      (cond ((or (not (romacs-agent--goes-on-p session))
+                 (and (plist-get (romacs-agent-limited session) :moving)
+                      (not (romacs-agent--limit-allowed-p session restart))))
+             (when (eq switch (romacs-agent-pending-selection session))
+               (romacs-agent--release-restart session restart)
+               (romacs-agent--discard-limit-switch session)))
+            ((not (romacs-agent--relaunch-gone-p session))
+             (when (eq switch (romacs-agent-pending-selection session))
+               (romacs-agent--await-restart-exit session)))
+            ((and (eq switch (romacs-agent-pending-selection session)) (plist-get switch :stopped))
+             ;; Neither a second timer nor a settle during the copy may claim it.
+             (setf (romacs-agent-pending-selection session) (plist-put switch :stopped nil))
+             (romacs-agent--resume-selection session restart))))))
+
+(defun romacs-agent--resume-selection (session restart)
+  "Commit SESSION's selection and resume only while RESTART still owns it."
+  ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
+  ;; journal is this server's to note the switch in.
+  (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
+  ;; Moving clears the limit.  Looking up the files or writing the
+  ;; manifest can let Stop run.
+  (let (launched)
+    (unwind-protect
+        (progn
+          (romacs-agent--commit-switch session)
+          (cond ((not (romacs-agent--limit-allowed-p session restart))
+                 (romacs-agent--dequeue session (cl-find romacs-agent--limit-continue (romacs-agent-queue session)
+                                                        :key #'romacs-agent-item-own :test #'equal)))
+                (romacs-agent--resume-function
+                 ;; Its turn is over: what waits is next, not that turn again.
+                 (romacs-agent--release-restart session restart)
+                 (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
+                 (setq launched t))))
+      (romacs-agent--release-restart session restart)
+      (when (and (not launched) (romacs-agent--finish-selection-resume session))
+        (romacs-agent--changed session)))
+    (unless launched (romacs-agent--resume-promised session))))
 
 ;;; Another instance of its harness
 

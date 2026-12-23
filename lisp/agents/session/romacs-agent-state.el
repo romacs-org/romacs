@@ -39,9 +39,6 @@
 (defvar romacs-agent--selection-ack-function nil
   "Function called with SESSION and a `selection-ack' record event.")
 
-(defvar romacs-agent--settle-function nil
-  "Function called with (SESSION) at points where a waiting selection may apply.")
-
 (defvar romacs-agent--auto-answer-function nil
   "Function called with (SESSION REQUEST-ID) to answer an unasked approval.")
 
@@ -602,6 +599,8 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   (if (and romacs-agent--held (not (memq (plist-get event :type) romacs-agent--increments)))
       (romacs-agent--hold-event session event)
     (romacs-agent--run-hook 'romacs-agent-event-functions session event)))
+
+(setq romacs-agent--stop-error-function #'romacs-agent--raise)
 
 (defun romacs-agent--title-from (session text)
   "Name SESSION, whose title was generated, after its first prompt TEXT."
