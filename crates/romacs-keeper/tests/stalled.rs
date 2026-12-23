@@ -127,6 +127,7 @@ fn a_connection_that_ends_while_pumped_heals_and_keeps_its_events() {
     let row = Row { handle: Handle::from_raw(3).unwrap(), tag: "t".into(), version: 1, metadata: Vec::new(), kept: true, deadline: 0,
                     pid: 9, status: Status::Exited(0), owner: 1, owner_alive: true, open: 0 };
     let sent = row.clone();
+    let (ended_tx, ended_rx) = mpsc::channel::<()>();
     let keeper = std::thread::spawn(move || {
         let (mut first, _) = listener.accept().unwrap();
         hello(&mut first);
@@ -135,18 +136,14 @@ fn a_connection_that_ends_while_pumped_heals_and_keeps_its_events() {
         romacs_record::record::encode(1, proto::CLASS, kind::EVENT, &sent.write(Writer::default().u8(0)).finish(), &mut wire);
         first.write_all(&wire).unwrap();
         drop(first);
+        ended_tx.send(()).unwrap();
         let (mut second, _) = listener.accept().unwrap();
         hello(&mut second);
         second
     });
     let mut client = Client::attach(&path).unwrap();
-    let end = Instant::now() + Duration::from_secs(10);
-    let gone = loop {
-        match client.pump() {
-            Err(why) => break why,
-            Ok(_) => assert!(Instant::now() < end, "the end was never seen"),
-        }
-    };
+    ended_rx.recv().unwrap();
+    let gone = client.pump().unwrap_err();
     assert_eq!(client.broken(), Some(gone.as_str()));
     client.heal().unwrap();
     assert_eq!(client.pump().unwrap(), [romacs_keeper::Event::Status(row)]);
