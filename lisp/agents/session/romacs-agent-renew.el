@@ -126,25 +126,25 @@ A submitted journal entry still folds for an intentional resume."
     (unless quiet (romacs-agent--dispatch session))))
 
 (defvar romacs-agent-renew--written (make-hash-table :test #'eq :weakness 'key)
-  "Sessions to the request id of the last prompt written to their harness
-and not yet read back from its journal: a turn on its way.")
+  "SESSION to (WRITTEN . ECHOED) prompt request ids.  Either hook may run first.")
 
 (defun romacs-agent-renew--wrote (session id)
-  (puthash session id romacs-agent-renew--written))
+  (let ((last (gethash session romacs-agent-renew--written '(0 . 0))))
+    (puthash session (cons (max id (car last)) (cdr last)) romacs-agent-renew--written)))
 
 (defun romacs-agent-renew--read-back (session event)
-  "A prompt's echo (EVENT, an input) read back: no longer on its way; nor
-is one its harness ended, or its next run began, without reading back."
-  (when (and (gethash session romacs-agent-renew--written)
-             (pcase (plist-get event :type)
-               ('input (equal (plist-get event :request) (gethash session romacs-agent-renew--written)))
-               ((or 'exit 'run 'unstarted) t)))
-    (remhash session romacs-agent-renew--written)))
+  "Remember SESSION's prompt echo even when EVENT precedes the write hook."
+  (pcase (plist-get event :type)
+    ('input
+     (when-let* ((id (plist-get event :request)) ((integerp id))
+                 (last (gethash session romacs-agent-renew--written '(0 . 0))))
+       (puthash session (cons (car last) (max id (cdr last))) romacs-agent-renew--written)))
+    ((or 'exit 'run 'unstarted) (remhash session romacs-agent-renew--written))))
 
 (defun romacs-agent-renew--unechoed-p (session)
-  "Whether a prompt written to SESSION's harness has not been read back:
-its turn is on its way."
-  (gethash session romacs-agent-renew--written))
+  "Whether SESSION wrote a prompt its journal has yet to echo."
+  (when-let* ((last (gethash session romacs-agent-renew--written)))
+    (> (car last) (cdr last))))
 
 (add-hook 'romacs-agent-input-functions #'romacs-agent-renew--wrote)
 (add-hook 'romacs-agent-event-functions #'romacs-agent-renew--read-back)

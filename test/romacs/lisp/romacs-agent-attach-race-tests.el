@@ -544,5 +544,25 @@
           (should-not (romacs-agent-store-queued id))
           (should-not (romacs-agent-queue session)))))))
 
+(ert-deftest romacs-agent-attach-race-renew-after-echo ()
+  (require 'romacs-agent-renew)
+  (dolist (harness '(claude codex agy))
+    (dolist (fast '(nil t))
+      (romacs-agent-attach-race-tests--replay
+        (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
+              (romacs-agent-harness-session session) "thread")
+        (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+        (let ((romacs-agent-event-functions (list #'romacs-agent-renew--read-back)) sent)
+          (cl-letf (((symbol-function 'process-send-string)
+                     (lambda (_ line)
+                       (setq sent line)
+                       (when fast (romacs-agent-attach-race-tests--echo session line)))))
+            (romacs-agent-send session "prompt" nil nil nil nil t)
+            (should sent)
+            (unless fast
+              (should (romacs-agent-renew--unechoed-p session))
+              (romacs-agent-attach-race-tests--echo session sent))
+            (should-not (romacs-agent-renew--unechoed-p session))))))))
+
 (provide 'romacs-agent-attach-race-tests)
 ;;; romacs-agent-attach-race-tests.el ends here
