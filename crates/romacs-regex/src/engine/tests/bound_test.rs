@@ -155,15 +155,28 @@ fn memory_is_under_a_fixed_limit() {
     assert!(full > 0, "no search filled its stacks");
 }
 
-/// The limit on work follows what a search can reach: loops that this text
-/// is too short for, or that no path enters, add no more than their number.
+/// The limit on work follows what a search does: bounded loops it never
+/// gets into buy it next to nothing, however long the text.
 #[test]
 fn unreachable_counts_buy_no_work() {
     let slow = r"\(?:\(?:a\|aa\)\{1,64\}\)\{1,63\}b";
-    let text = "a".repeat(50);
-    let (alone, gave_up) = work(slow, &text, true, Recording::WHEN_BUSY);
-    let (beside, still) = work(&format!(r"{slow}\|{}", r"x\{1,65535\}".repeat(5)), &text, true, Recording::WHEN_BUSY);
-    assert!(gave_up && still && beside < 4 * alone, "{alone} {beside}");
+    let beside = format!(r"{slow}\|{}", r"x\{1,65535\}".repeat(5));
+    for n in [50, 1000, 5000] {
+        let text = "a".repeat(n);
+        let (alone, gave_up) = work(slow, &text, true, Recording::WHEN_BUSY);
+        let (more, still) = work(&beside, &text, true, Recording::WHEN_BUSY);
+        assert!(gave_up && still && more < alone * 5 / 4, "{n}: {alone} {more}");
+    }
+}
+
+/// Those it does get into are read again from each start, and may be.
+#[test]
+fn long_counts_have_the_work_they_need() {
+    let text = "a".repeat(6000);
+    for pattern in [r"a\{1,3000\}a\{1,3000\};", r"a\{2000,\};", r"\(?:a\{900\}b?\)\{2,3\};"] {
+        let (done, gave_up) = work(pattern, &text, true, Recording::WHEN_BUSY);
+        assert!(!gave_up && done > 1 << 22, "{pattern}: {done}");
+    }
 }
 
 /// However large the program, there is a ceiling.
@@ -172,7 +185,7 @@ fn the_limit_on_work_has_a_ceiling() {
     let wide = format!(r"\(?:a*\)*z\(?:{}\)\{{4095\}}{}", "b?".repeat(2048), r"x\{1,65535\}".repeat(9000));
     let program = regex_compile(&wide, false, false).expect("compiles").program;
     for bytes in [0, 1 << 10, 1 << 20] {
-        assert!(work_limit(&program, bytes) <= (1 << 30) + 4096 * (bytes + 1024), "{bytes}");
+        assert!(work_limit(&program, bytes, bytes) <= (1 << 28) + 4096 * (bytes + 1024), "{bytes}");
     }
 }
 

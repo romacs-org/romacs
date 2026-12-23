@@ -178,6 +178,8 @@ fn an_ascii_letter_folding_out_of_ascii() {
     for multibyte in [false, true] {
         for set in ["[I]", "[H-J]", "[Iz]+x", r"\(?:[I]\|z\)"] { assert_eq!(hits(set, multibyte), wide, "{set}"); }
         for source in ["i", "[i]"] { assert_eq!(hits(source, multibyte), small, "{source}"); }
+        // GNU's matcher agrees, though its fastmap keeps a search from the
+        // unibyte letter (RX1).
         assert_eq!(hits("[^-Ix]", multibyte), wide.map(|hit| !hit));
     }
     assert_eq!(hits("\u{131}", true), wide);

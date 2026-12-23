@@ -49,7 +49,7 @@ impl Machine<'_> {
         if RECORD { return self.record_loop(pc, d, lo); }
         if mode == Mode::Lazy { return self.lazy_exit::<false>(pc, lo, lo, true); }
         let hi = self.pass(class, lo, if max == 0 { usize::MAX } else { usize::from(max - min) })?;
-        self.matcher.fuel -= (hi - d).cast_signed() as i64;
+        self.matcher.passed(hi - d, if max == 0 { lo - d } else { hi - d });
         if mode == Mode::Possessive || hi == lo { return Ok(Some(hi)); }
         let Some(at) = self.exit_below(pc, lo, hi)? else { return Ok(None) };
         if at > lo { self.push(pc, at, lo)?; }
@@ -59,7 +59,7 @@ impl Machine<'_> {
     /// A loop at D that cannot make its minimum, ending at END, fails, or
     /// needs more text.
     fn short(&mut self, d: usize, end: usize) -> Flow<Option<usize>> {
-        self.matcher.fuel -= (end - d).cast_signed() as i64;
+        self.matcher.passed(end - d, end - d);
         if self.more && end >= self.subject.stop { Err(self.wants_more()) } else { Ok(None) }
     }
 
@@ -209,7 +209,7 @@ impl Machine<'_> {
             d += len;
             left -= 1;
         }
-        self.matcher.fuel -= (d - entry).cast_signed() as i64;
+        self.matcher.passed(d - entry, if max == 0 { lo - entry } else { d - entry });
         let Some(hi) = hi else { return Ok(None) };
         if !reentrant && mode == Mode::Possessive { return Ok(Some(hi)); }
         let at = self.exit_below(pc, lo, hi)?;

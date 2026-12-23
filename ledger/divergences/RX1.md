@@ -29,7 +29,7 @@ registers are GNU's. Three things differ:
 |---|---|
 | `Stack overflow in regexp matcher` | the choices to keep pass the stack's fixed size (GNU's wording, for the same event) |
 | `Regexp search gave up: its back reference takes too many tries on this text` | a pattern with a back reference, whose tries cannot be recorded by position, passes a fixed amount of work |
-| `Regexp search gave up: too much backtracking on this text` | the record does not hold enough of what failed, and work passed 64 units for each state and byte of text, or 2^30 and 4,096 a byte |
+| `Regexp search gave up: too much backtracking on this text` | the record does not hold enough of what failed, and work passed 64 units for each state and byte of text, or 2^28 and 4,096 a byte |
 
 What is promised is no more than this: the right answer or an explicit
 error, in bounded memory, interruptible throughout. The record has gaps, and
@@ -76,7 +76,7 @@ answers do differ, for what the host tells it:
 - `[[:word:]]` and `[[:space:]]` read `syntax-table` text properties when
   `parse-sexp-lookup-properties` is set. GNU's classes never do.
 
-Three answers differ because GNU's are wrong:
+Four answers differ because GNU's are wrong:
 
 - GNU gives nothing back from a loop over `\W` or `\S_` that `\_<` follows
   (`mutually_exclusive_one`), so `(string-match "\\S_*\\_<foo" "  foo")` is
@@ -87,6 +87,9 @@ Three answers differ because GNU's are wrong:
 - `\s` before a character from U+0080 to U+00FF reads an entry GNU's table never
   set, which means whitespace. Here it names no class, as other characters
   beyond ASCII do in both.
+- Where the case table folds `I` out of ASCII, as Turkish does, GNU's matcher
+  finds `[^I]` and `[[:lower:]]` in a unibyte "I", but a search that starts
+  there does not: `x[^I]` matches "xI" and `[^I]` nothing in "I". Here both do.
 
 **Observable?** By code that expects the overflow error, or that relies on
 `condition-case` around a search to notice a hard pattern.

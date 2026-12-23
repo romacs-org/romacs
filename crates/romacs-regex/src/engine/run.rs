@@ -52,7 +52,7 @@ const PLAIN_WORK_PER_BYTE: u64 = 32;
 /// keeps it far below unless blocks of it had to go.
 const WORK_PER_STATE: u64 = 64;
 /// Work no search may pass, whatever its pattern: so much, and per byte.
-const MOST_WORK: u64 = 1 << 30;
+const MOST_WORK: u64 = 1 << 28;
 const MOST_WORK_PER_BYTE: u64 = 4096;
 /// The same of a pattern with a backreference.
 const BACKREF_WORK: u64 = 1 << 28;
@@ -142,6 +142,8 @@ pub(crate) struct Matcher {
     /// What `fuel` was last filled to.
     filled: i64,
     work: u64,
+    /// The most bytes a visit of a bounded one-character loop has passed.
+    longest: usize,
     /// The bytes of this window, and of all until now.
     span: usize,
     bytes: u64,
@@ -166,7 +168,7 @@ impl Matcher {
         Self {
             quit, recording: Recording::WHEN_BUSY,
             frames: Vec::new(), undo: Vec::new(), marks: Vec::new(), slots: Vec::new(), best: None, memo: None,
-            fuel: 0, filled: 0, work: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
+            fuel: 0, filled: 0, work: 0, longest: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
             #[cfg(test)]
             tried: 0,
             #[cfg(test)]
@@ -194,7 +196,7 @@ impl Matcher {
     /// Start another search, with nothing spent.
     pub(crate) fn renew(&mut self) {
         (self.fuel, self.filled) = (0, 0);
-        (self.work, self.bytes, self.covered) = (0, 0, 0);
+        (self.work, self.longest, self.bytes, self.covered) = (0, 0, 0, 0);
     }
 
     /// Go on at START in a window of SPAN bytes. What has failed in another window
@@ -253,13 +255,21 @@ impl Matcher {
     fn check(&mut self, program: &Program, d: usize) -> Result<(), Spent> {
         self.settle(QUANTUM);
         self.poll().map_err(Spent::Stop)?;
-        if self.work > work_limit(program, self.bytes) {
+        if self.work > work_limit(program, self.bytes, self.longest as u64) {
             return Err(Spent::Stop(Stop::GaveUp(if program.backrefs { BACKREF_SPENT } else { WORK_SPENT })));
         }
         if program.backrefs || self.memo.is_some() { return Ok(()); }
         let here = self.at.abs_diff(self.origin) + d.abs_diff(self.at);
         let plain = self.recording.after.unwrap_or(0) + PLAIN_WORK_PER_BYTE * (self.covered + here) as u64;
         if self.work > plain { Err(Spent::Plain) } else { Ok(()) }
+    }
+
+    /// A one-character loop passed so many BYTES, up to EACH of which its next
+    /// visit from there would pass again.
+    #[inline]
+    fn passed(&mut self, bytes: usize, each: usize) {
+        self.fuel -= bytes.cast_signed() as i64;
+        self.longest = self.longest.max(each);
     }
 
     /// Within a long step, which has charged its work: hear `C-g`.
@@ -377,11 +387,13 @@ impl Matcher {
     }
 }
 
-/// The work a search may do that has seen so many BYTES.
-pub(super) fn work_limit(program: &Program, bytes: u64) -> u64 {
-    // A bounded loop is as many steps as it can take in this text.
+/// The work a search may do that has seen so many BYTES and passed at most
+/// LONGEST in a bounded loop.
+pub(super) fn work_limit(program: &Program, bytes: u64, longest: u64) -> u64 {
+    // The record spares no visit of a bounded loop its characters. What a
+    // pattern allows counts only once the text has had it.
     let (runs, chars) = program.runs;
-    let steps = (program.states + program.insts.len()) as u64 + chars.min(runs.saturating_mul(bytes));
+    let steps = (program.states + program.insts.len()) as u64 + chars.min(runs.saturating_mul(longest));
     let bytes = bytes + 1024;
     if program.backrefs { return BACKREF_WORK.saturating_add(BACKREF_WORK_PER_BYTE.saturating_mul(bytes)); }
     let most = MOST_WORK.saturating_add(MOST_WORK_PER_BYTE.saturating_mul(bytes));

@@ -114,8 +114,8 @@ pub(crate) struct Program {
     pub(crate) stars: Vec<Node>,
     pub(crate) counters: Vec<(u32, u32)>,
     pub(crate) states: usize,
-    /// How many bounded one-character loops there are, and the characters all
-    /// of them can take.
+    /// How many one-character loops have a bound, and the characters all of
+    /// these bounds allow.
     pub(crate) runs: (u64, u64),
     /// Some loop can iterate without consuming, so an instruction can be
     /// reached again before its first visit has failed.
@@ -324,7 +324,10 @@ impl Program {
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
         let reentrant = has(|inst| matches!(inst, Inst::Open(_)));
         let begun = if reentrant && has(|inst| matches!(inst, Inst::Inc { .. })) { draft.slots } else { 0 };
-        let bounded = draft.insts.iter().filter_map(|inst| if let Inst::Run { max: max @ 1.., .. } = inst { Some(u64::from(*max)) } else { None });
+        let bounded = draft.insts.iter().filter_map(|inst| match *inst {
+            Inst::Run { min, max, .. } if min > 1 || max > 0 => Some(u64::from(min.max(max))),
+            _ => None,
+        });
         let mut program = Self {
             reentrant,
             begun: index(begun),
