@@ -110,6 +110,8 @@ impl Vm {
         {
             return Some(slot);
         }
+        #[cfg(test)]
+        super::note(&super::BY_TEXT, 1);
         let slot = self.mutator_rest.regexp_cache.find(self.unexpanded_pattern(pattern)?, posix, key)?;
         self.mutator_rest.regexp_cache.keep_recent(pattern, slot);
         Some(slot)

@@ -114,35 +114,50 @@ fn a_matcher_compiles_again_a_pattern_that_left_the_cache() {
     assert_eq!(vm.string_matcher_matches(&mut matcher, miss).ok(), Some(false), "not the slot's new pattern");
 }
 
+/// What SOURCE prints, and whether a search in it looked its pattern up by
+/// its text.
+fn by_text(vm: &mut Vm, source: &str) -> (String, bool) {
+    super::BY_TEXT.set(0);
+    let shown = eval(vm, source);
+    (shown, super::BY_TEXT.get() != 0)
+}
+
+/// SOURCE, a search whose pattern means something else than in the search
+/// before, prints FOUND each time: found by its text at first, and by its
+/// object alone once the cache has seen it so.
+fn settles(vm: &mut Vm, source: &str, found: &str) {
+    let seen: Vec<_> = (0..4).map(|_| by_text(vm, source)).collect();
+    assert!(seen.iter().all(|(shown, _)| shown == found), "{source}: {seen:?}");
+    assert!(seen[0].1 && !seen[2].1 && !seen[3].1, "{source}: {seen:?}");
+}
+
 /// The same string object finds its pattern again without its text's hash,
 /// but only while that is what a search of it now means.
 #[test]
 fn a_pattern_found_by_its_object_follows_what_the_search_reads() {
     let mut vm = Vm::new();
     eval(&mut vm, r#"(setq case-fold-search nil search-spaces-regexp nil pattern (copy-sequence "ab c"))"#);
-    let find = |vm: &mut Vm, string: &str| eval(vm, &format!("(string-match pattern {string})"));
-    for _ in 0..2 { assert_eq!(find(&mut vm, r#""xab c""#), "1"); }
-    let object = vm.eval_source_raw("pattern").unwrap();
-    assert!(vm.mutator_rest.regexp_cache.recent(object).is_some());
+    settles(&mut vm, r#"(string-match pattern "xab c")"#, "1");
     // Its text changes in place.
     eval(&mut vm, "(aset pattern 0 ?z)");
-    assert_eq!(find(&mut vm, r#""ab c zb c""#), "5");
+    settles(&mut vm, r#"(string-match pattern "ab c zb c")"#, "5");
     eval(&mut vm, "(aset pattern 0 ?a)");
-    assert_eq!(find(&mut vm, r#""zb c ab c""#), "5");
+    settles(&mut vm, r#"(string-match pattern "zb c ab c")"#, "5");
     // Case folds, and then does not.
-    for (fold, found) in [("t", "0"), ("nil", "nil"), ("t", "0")] {
-        assert_eq!(eval(&mut vm, &format!(r#"(let ((case-fold-search {fold})) (string-match pattern "AB C"))"#)), found);
+    for (fold, found) in [("t", "0"), ("nil", "nil"), ("t", "0"), ("nil", "nil")] {
+        settles(&mut vm, &format!(r#"(let ((case-fold-search {fold})) (string-match pattern "AB C"))"#), found);
     }
-    // Its space stands for something else.
-    for (spaces, found) in [(r#""-+""#, "0"), ("nil", "nil"), (r#""-+""#, "0")] {
-        assert_eq!(eval(&mut vm, &format!(r#"(let ((search-spaces-regexp {spaces})) (string-match pattern "ab--c"))"#)), found);
+    // Its space stands for something else, which its own text never names.
+    for _ in 0..2 {
+        for _ in 0..3 {
+            assert_eq!(by_text(&mut vm, r#"(let ((search-spaces-regexp "-+")) (string-match pattern "ab--c"))"#), ("0".into(), true));
+        }
+        assert_eq!(by_text(&mut vm, r#"(string-match pattern "ab--c")"#), ("nil".into(), false));
     }
-    assert_eq!(find(&mut vm, r#""ab c""#), "0");
     // The longest match, and the first.
     eval(&mut vm, r#"(setq pattern (copy-sequence "a\\|ab"))"#);
     for (search, end) in [("string-match", "1"), ("posix-string-match", "2"), ("string-match", "1")] {
-        assert_eq!(eval(&mut vm, &format!(r#"({search} pattern "ab")"#)), "0");
-        assert_eq!(eval(&mut vm, "(match-end 0)"), end, "{search}");
+        settles(&mut vm, &format!(r#"(progn ({search} pattern "ab") (match-end 0))"#), end);
     }
 }
 
@@ -153,9 +168,9 @@ fn a_pattern_found_by_its_object_follows_what_the_search_reads() {
 fn a_pattern_found_by_its_object_reads_either_representation() {
     let mut vm = Vm::new();
     eval(&mut vm, r#"(setq pattern (copy-sequence "^.x"))"#);
-    let multibyte = r#"(string-match pattern "\u00e9x")"#;
-    let unibyte = r#"(string-match pattern "\303\251x")"#;
-    for (search, found) in [(multibyte, "0"), (unibyte, "nil"), (multibyte, "0"), (unibyte, "nil")] {
-        assert_eq!(eval(&mut vm, search), found, "{search}");
+    let (multibyte, unibyte) = (r#"(string-match pattern "\u00e9x")"#, r#"(string-match pattern "\303\251x")"#);
+    settles(&mut vm, multibyte, "0");
+    for (search, found) in [(unibyte, "nil"), (multibyte, "0"), (unibyte, "nil"), (multibyte, "0")] {
+        assert_eq!(by_text(&mut vm, search), (found.into(), false), "{search}");
     }
 }

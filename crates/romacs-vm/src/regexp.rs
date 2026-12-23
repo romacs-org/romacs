@@ -36,6 +36,9 @@ thread_local! {
     /// The matcher's work.
     static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The patterns looked for by their text, not by their object
+    /// (`regexp_slot`).
+    static BY_TEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The syntax this thread's searches prepared (`regexp_syntax`).
     static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
