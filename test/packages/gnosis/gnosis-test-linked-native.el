@@ -89,11 +89,15 @@ The accepted encounter keeps the exact captured response and question."
                          (should (= 0 (gnosis-review-state-reviewed state)))
                          (let ((shown (replace-regexp-in-string "[ \n]+" " " (buffer-string))))
                            (should (string-match-p "(native) — not yet accepted" shown))
-                           (should (string-match-p "Explanation: The valve opens" shown))
+                           (should (string-match-p "Explanation: The valve opens.*Reference answer:.*Your response:" shown))
                            (should (string-match-p "Valve physiology α" shown))
                            (should-not (string-match-p "matched-blank-index\\|\\[\\[id:synthetic" shown))
                            (dolist (answer answers)
                              (should (string-match-p (regexp-quote answer) shown))))
+                         (goto-char (point-min))
+                         (search-forward "Your response:")
+                         (should (memq 'gnosis-face-directions
+                                       (ensure-list (get-text-property (- (point) 2) 'face))))
                          ;; Wrapped label underlines stay out of the centering prefix.
                          (goto-char (point-min))
                          (while (search-forward "\n" nil t)

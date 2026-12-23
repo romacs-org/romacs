@@ -46,14 +46,14 @@
 
 (defun gnosis-test-node-deletion--delete (answer &optional file)
   "Delete FILE, or the current buffer's, giving ANSWER to the confirmation.
-Return `error' or `quit' when that is how it ended.  ANSWER may be `quit'."
+Return the signal, such as `user-error' or `quit', that ended it.  ANSWER may be `quit'."
   (cl-letf (((symbol-function 'y-or-n-p)
              (lambda (&rest _) (if (eq answer 'quit) (signal 'quit nil) answer))))
     (condition-case err
         (progn (if file (gnosis-nodes-delete-file file)
                  (call-interactively #'gnosis-nodes-delete-file))
                nil)
-      ((error quit) (if (eq (car err) 'quit) 'quit 'error)))))
+      ((error quit) (car err)))))
 
 (ert-deftest gnosis-test-node-deletion-explicit-target ()
   "Only the named file goes, whoever asks and whether or not it is visited."
@@ -77,7 +77,7 @@ Return `error' or `quit' when that is how it ended.  ANSWER may be `quit'."
 (ert-deftest gnosis-test-node-deletion-refused-without-effect ()
   "A deletion that does not start leaves files, buffers and index alone."
   (dolist (case '((declined nil) (quit quit) (file-error error) (file-quit quit)
-                  (transaction error) (outside error) (nonfile error)))
+                  (transaction user-error) (outside user-error) (nonfile user-error)))
     (ert-info ((format "%S" case))
       (gnosis-test-node-deletion--with-files
         (let ((before (gnosis-test-node-deletion--index))
@@ -219,7 +219,7 @@ The retry cleans that index only, and deletes no other file."
       (gnosis-test-with-db
         (gnosis--insert-into 'nodes '(["node-b" "sub/same.org" "Other" 0 nil "0" "hash"]))
         (let ((before (gnosis-test-node-deletion--index)))
-          (should (eq 'error (gnosis-test-node-deletion--delete t)))
+          (should (eq 'user-error (gnosis-test-node-deletion--delete t)))
           (should (equal before (gnosis-test-node-deletion--index))))))))
 
 (provide 'gnosis-test-node-deletion)

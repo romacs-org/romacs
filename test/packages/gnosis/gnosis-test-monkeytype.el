@@ -15,48 +15,62 @@
 (defvar global-completion-preview-mode)
 (declare-function global-completion-preview-mode "completion-preview" (&optional arg))
 
+(defmacro gnosis-test-monkeytype--with-capf (&rest body)
+  "Run BODY where Text mode completes \"alpha\" to \"alphabet\"."
+  (declare (indent 0) (debug t))
+  `(let ((text-mode-hook
+          (list (lambda ()
+                  (setq-local completion-at-point-functions
+                              (list (lambda () (list (point-min) (point) '("alphabet")))))))))
+     ,@body))
+
 (ert-deftest gnosis-monkeytype-completion-supplies-nothing ()
-  "No completion command, key or preview types for the learner.
+  "No completion command or key types for the learner.
 Leaving the mode, and every other buffer, keeps completion."
+  (let ((global-map (copy-keymap global-map)))
+    (gnosis-test-monkeytype--with-capf
+      (with-temp-buffer
+        (gnosis-monkeytype-mode)
+        (should-not completion-at-point-functions)
+        (insert "alpha")
+        (completion-at-point)
+        (should (equal (buffer-string) "alpha"))
+        ;; Another word to expand from, and a user's own binding.
+        (goto-char (point-min))
+        (insert "alphabet ")
+        (goto-char (point-max))
+        (dolist (command '(dabbrev-expand dabbrev-completion hippie-expand
+                           completion-at-point complete-symbol))
+          (ert-info ((symbol-name command))
+            (keymap-set global-map "C-c /" command)
+            (dolist (key '("C-c /" "M-/" "C-M-i"))
+              (should (eq (key-binding (kbd key)) #'ignore))
+              (call-interactively (key-binding (kbd key)))
+              (should (equal (buffer-string) "alphabet alpha"))
+              (should (eobp)))))
+        (erase-buffer)
+        (insert "alpha")
+        (text-mode)
+        (completion-at-point)
+        (should (equal (buffer-string) "alphabet")))
+      (with-temp-buffer
+        (text-mode)
+        (should (eq (key-binding (kbd "M-/")) #'dabbrev-expand))
+        (should (eq (key-binding (kbd "C-M-i")) #'complete-symbol))))))
+
+(ert-deftest gnosis-monkeytype-disables-global-completion-preview ()
+  "The global preview, which starts after mode hooks, stays off here only."
   (skip-unless (require 'completion-preview nil t))
-  (let* ((capfs (list (lambda () (list (point-min) (point) '("alphabet")))))
-         (text-mode-hook
-          (list (lambda () (setq-local completion-at-point-functions capfs))))
-         (global-map (copy-keymap global-map))
-         (previewed global-completion-preview-mode))
+  (let ((previewed global-completion-preview-mode))
     (unwind-protect
-        (progn
+        (gnosis-test-monkeytype--with-capf
           (global-completion-preview-mode 1)
           (with-temp-buffer
             (gnosis-monkeytype-mode)
             (should-not completion-preview-mode)
-            (should-not completion-at-point-functions)
-            (insert "alpha")
-            (completion-at-point)
-            (should (equal (buffer-string) "alpha"))
-            ;; Another word to expand from, and a user's own binding.
-            (goto-char (point-min))
-            (insert "alphabet ")
-            (goto-char (point-max))
-            (dolist (command '(dabbrev-expand dabbrev-completion hippie-expand
-                               completion-at-point complete-symbol))
-              (ert-info ((symbol-name command))
-                (keymap-set global-map "C-c /" command)
-                (should (eq (key-binding (kbd "C-c /")) #'ignore))
-                (dolist (key '("C-c /" "M-/" "C-M-i"))
-                  (call-interactively (key-binding (kbd key)))
-                  (should (equal (buffer-string) "alphabet alpha"))
-                  (should (eobp)))))
-            (erase-buffer)
-            (insert "alpha")
+            (should global-completion-preview-mode)
             (text-mode)
-            (should completion-preview-mode)
-            (completion-at-point)
-            (should (equal (buffer-string) "alphabet")))
-          (with-temp-buffer
-            (text-mode)
-            (should completion-preview-mode)
-            (should (eq (key-binding (kbd "M-/")) #'dabbrev-expand))))
+            (should completion-preview-mode)))
       (global-completion-preview-mode (if previewed 1 -1)))))
 
 (defun gnosis-test-monkeytype--type (character)
