@@ -772,10 +772,10 @@ one, and kept so once its continuation is (KEPT, as
 (defun romacs-agent-tools--limit-on-event (session event)
   (pcase (plist-get event :type)
     ('done (romacs-agent-tools--switch-on-limit session event))
-    ;; A message after the limit: a resume is not its (none goes while it
-    ;; moves).  Its turn may end at the limit again: that end schedules a
-    ;; resume anew, the reset not yet used by one that fired.
+    ;; A new turn can try every account again.
     ('input (when (and (romacs-agent-caught-up session) (not (romacs-agent-pending-selection session)))
+              (when (plist-get (romacs-agent-limited session) :spent)
+                (setf (romacs-agent-limited session) (romacs-agent--without (romacs-agent-limited session) '(:spent))))
               (when (romacs-agent-resume-time session) (remhash session romacs-agent-tools--resets-used))
               (romacs-agent-tools--cancel-resume session "a message came")))
     ('settled

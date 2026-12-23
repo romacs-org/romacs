@@ -616,5 +616,16 @@ conversation is in `one'; `told' collects what a task is told."
         (should (eq (romacs-agent-ui--state-key session) 'limited))
         (should (string-match-p "reset time unknown" (gethash "why" note)))))))
 
+(ert-deftest romacs-agent-instance-repeated-limit-keeps-recovery ()
+  (dolist (key '(:moving-to :spent))
+    (let* ((waiting (list key '("claude2")))
+           (before (list :turns 1 :provider "claude" :limited waiting))
+           (after (romacs-agent--completed-turn before '(:limit t :seq 10) nil)))
+      (should (equal (plist-get (plist-get after :limited) key) '("claude2")))))
+  (romacs-agent-instance-tests--each-harness
+    (setf (romacs-agent-limited session) (list :provider name :spent (list name)))
+    (romacs-agent--raise session '(:type input :seq 11 :text "new work"))
+    (should (equal (romacs-agent--next-account session) (concat name "2")))))
+
 (provide 'romacs-agent-instance-tests)
 ;;; romacs-agent-instance-tests.el ends here
