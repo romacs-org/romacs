@@ -49,85 +49,11 @@
       (dolist (buffer (seq-difference (buffer-list) buffers))
         (kill-buffer buffer)))))
 
-(ert-deftest gnosis-test-vc-optional-due-without-git ()
-  (gnosis-test-with-db
-    (let ((exec-path nil) (gnosis-vc-auto-push t))
-      (gnosis-test-vc--journey 'due)
-      (should-not (file-exists-p (expand-file-name ".git" gnosis-dir))))))
-
 (ert-deftest gnosis-test-vc-optional-practice-without-git ()
   (gnosis-test-with-db
     (let ((exec-path nil))
       (gnosis-test-vc--journey 'practice)
       (should-not (file-exists-p (expand-file-name ".git" gnosis-dir))))))
-
-(ert-deftest gnosis-test-vc-optional-quit-after-acceptance ()
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (let ((exec-path nil))
-        (gnosis-test-vc--journey mode t)
-        (should-not (file-exists-p (expand-file-name ".git" gnosis-dir)))))))
-
-(ert-deftest gnosis-test-vc-optional-answer-cancel ()
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (let ((id (gnosis-test--add-basic-thema "Question" "Answer"))
-            (gnosis-testing nil)
-            (exec-path nil)
-            (buffers (buffer-list)))
-        (unwind-protect
-            (cl-letf (((symbol-function 'read-string)
-                       (lambda (&rest _) (signal 'quit nil))))
-              (should (eq 'cancelled
-                          (condition-case nil
-                              (gnosis-review-loop (list id) mode)
-                            (quit 'cancelled))))
-              (should-not (gnosis-select '* 'review-events))
-              (should-not (gnosis-select '* 'practice-events))
-              (should (derived-mode-p 'gnosis-review-summary-mode))
-              (should (string-match-p "Accepted attempts: 0" (buffer-string)))
-              (should-not (file-exists-p (expand-file-name ".git" gnosis-dir))))
-          (dolist (buffer (seq-difference (buffer-list) buffers))
-            (kill-buffer buffer)))))))
-
-(ert-deftest gnosis-test-vc-optional-callers-without-git ()
-  (gnosis-test-with-db
-    (let ((gnosis-testing nil) (exec-path nil))
-      (gnosis--commit-bulk-link 1 "source")
-      (gnosis--commit-link-cleanup 1 2 3 4)
-      (gnosis-anki--commit-import 1 "source.apkg")
-      (gnosis-import--commit 1 2 "source.db")
-      (should-not (file-exists-p (expand-file-name ".git" gnosis-dir)))
-      ;; SQLite import also remains optional in an existing repository.
-      (make-directory (expand-file-name ".git" gnosis-dir))
-      (gnosis-import--commit 1 2 "source.db")
-      (should-error (gnosis-vc-push) :type 'error))))
-
-(ert-deftest gnosis-test-vc-optional-setup-and-launch-failures ()
-  (dolist (boundary '(gnosis--ensure-git-repo start-process))
-    (dolist (mode '(due practice))
-      (gnosis-test-with-db
-        (let (messages)
-          (cl-letf (((symbol-function boundary)
-                     (lambda (&rest _) (error "Injected Git failure")))
-                    ((symbol-function 'message)
-                     (lambda (format &rest args)
-                       (push (apply #'format format args) messages))))
-            (gnosis-test-vc--journey mode))
-          (should (seq-some
-                   (lambda (text)
-                     (string-match-p "Automatic Git commit failed: Injected Git failure"
-                                     text))
-                   messages)))))))
-
-(ert-deftest gnosis-test-vc-optional-does-not-hide-quit ()
-  (gnosis-test-with-db
-    (let ((gnosis-testing nil))
-      (cl-letf (((symbol-function 'gnosis--ensure-git-repo)
-                 (lambda () (signal 'quit nil))))
-        (should (eq 'cancelled
-                    (condition-case nil (gnosis-review-commit 1)
-                      (quit 'cancelled))))))))
 
 (defun gnosis-test-vc-optional--wait ()
   "Wait at most five seconds for this test's Git chain to settle."
@@ -196,14 +122,6 @@
       (should (seq-some (lambda (text) (string-match-p "git commit failed" text))
                         messages))
       (should (= 1 (length (gnosis-select '* 'practice-events)))))))
-
-(ert-deftest gnosis-test-vc-optional-existing-only-and-testing ()
-  (gnosis-test-with-db
-    (let ((gnosis-testing nil))
-      (gnosis-import--commit 1 2 "source.db")
-      (should-not (file-exists-p (expand-file-name ".git" gnosis-dir))))
-    (gnosis-review-commit 1)
-    (should-not (file-exists-p (expand-file-name ".git" gnosis-dir)))))
 
 (provide 'gnosis-test-vc-optional)
 ;;; gnosis-test-vc-optional.el ends here

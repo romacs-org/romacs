@@ -179,7 +179,7 @@ so, its use null; model names the one model a scoped window limits), the account
 checked, paused when they cannot be asked now (its sign-in lapsed with no session to ask: its windows are then as of \
 that check), its live sessions (and how many are in a turn), whether new work draws on it now (pick), and a line per \
 harness saying where new work goes. Turns report usage, and an account at its limit is asked again every few minutes \
-(of one of its sessions, else of its harness's usage endpoint), so one that reset early gets room. harness: one \
+(of one of its sessions, else of its harness), so one that reset early gets room. harness: one \
 harness (claude, codex)."
  (romacs-mcp--schema '(("instance" . "string") ("harness" . "string")) nil)
  #'romacs-agent-limits--tool
