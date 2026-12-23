@@ -547,6 +547,7 @@ called in a chat of its own: the live end is untouched.  They begin at
 FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-tables--width))
          (text-map romacs-agent-log--text-map)
+         (thinking nil)
          (text (with-temp-buffer
                  (if romacs-agent-log-page-init-function
                      (funcall romacs-agent-log-page-init-function)
@@ -564,7 +565,9 @@ FROM, nil at the session's start."
                  ;; is settled, and one still waited on has its block at
                  ;; the chat's end (`romacs-agent-log--sync-asks').
                  (dolist (id (mapcar #'romacs-agent-log-ask-id romacs-agent-log--asks)) (romacs-agent-log--settle-ask id))
+                 (setq thinking romacs-agent-log--thinking-applied)
                  (buffer-substring (point-min) romacs-agent-log--end))))
+    (when thinking (romacs-agent-log--ensure-thinking-display))
     (save-restriction
       (widen)
       (romacs-agent-log--writing

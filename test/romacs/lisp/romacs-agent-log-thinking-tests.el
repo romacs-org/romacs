@@ -168,5 +168,22 @@
       (should (invisible-p s2))
       (should (invisible-p s3)))))
 
+;; An earlier page is drawn in a chat of its own.
+(ert-deftest romacs-agent-log-thinking-of-an-earlier-page-is-folded ()
+  (pcase-dolist (`(,display ,shown ,folded) '((summary nil 2) (hide t t) (full nil nil)))
+    (romacs-agent-log-thinking-tests--with-chat
+      (setq romacs-agent-log--thinking-display display)
+      (draw :type 'delta :text "The end.")
+      (romacs-agent-log--draw-above romacs-agent-log--session 'transcript
+                                    (lambda () (draw :type 'delta :text "No reasoning.")))
+      (should-not romacs-agent-log--thinking-applied)
+      (romacs-agent-log--draw-above romacs-agent-log--session nil
+                                    (lambda () (draw :type 'thinking :text "First.\nSecond.")))
+      (goto-char (point-min))
+      (search-forward "First")
+      (should (eq (invisible-p (1- (point))) shown))
+      (search-forward "Second")
+      (should (eq (invisible-p (1- (point))) folded)))))
+
 (provide 'romacs-agent-log-thinking-tests)
 ;;; romacs-agent-log-thinking-tests.el ends here
