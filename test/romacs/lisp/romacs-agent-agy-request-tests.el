@@ -165,5 +165,23 @@
               (should (equal acks (list (cons (caar requests) (not (eq reply 'refused)))))))
           (romacs-agent--cancel-select session))))))
 
+(ert-deftest romacs-agent-agy-edit-pairs-reach-approval-and-row ()
+  (let ((pair (romacs-mcp--object "Target" "before" "Replacement" "after")))
+    (dolist (multi '(nil t))
+      (let* ((args (if multi (romacs-mcp--object "Edits" (vector pair (romacs-mcp--object "Target" "old" "Replacement" "new")))
+                     (copy-hash-table pair)))
+             (tool (romacs-mcp--object "name" "edit_file" "rawInput" args)))
+        (puthash "Path" "/a" args)
+        (let* ((event (romacs-agent--agy-request-event
+                       "1" (list "1" "session/request_permission" (romacs-mcp--object "toolCall" tool))))
+               (body (romacs-agent-log--ask-body event))
+               (input (cadr (romacs-agent--agy-tool tool))))
+          (should (string-match-p "before" body))
+          (should (string-match-p "after" body))
+          (when multi
+            (should (string-match-p "old" body))
+            (should (equal (gethash "new_string" (aref (gethash "edits" input) 1)) "new")))
+          (should (string-match-p (regexp-quote (if multi "+2 −2" "+1 −1")) (romacs-agent-rows--edit input))))))))
+
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here
