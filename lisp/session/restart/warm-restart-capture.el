@@ -264,6 +264,16 @@ restart, and let others edit the session while it is captured."
     (warm-restart-locally
       (condition-case nil (not (file-exists-p file)) (error t)))))
 
+(defvar-local warm-restart--hash nil
+  "The last `warm-restart--text-hash', as (KEY . HASH).")
+
+(defun warm-restart--text-hash ()
+  "The current buffer's `buffer-hash', taken anew only when its text
+changed: each checkpoint asks for every unsaved buffer's."
+  (let ((key (list (current-buffer) (buffer-chars-modified-tick) enable-multibyte-characters)))
+    (unless (equal (car warm-restart--hash) key) (setq warm-restart--hash (cons key (buffer-hash))))
+    (cdr warm-restart--hash)))
+
 (defun warm-restart--text-record (strategy blobs)
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
@@ -276,7 +286,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
     (when (and carry (warm-restart--buffer-secret-p))
       (signal 'warm-restart-secret nil))
     (append (warm-restart--common)
-            (list :strategy strategy :hash (buffer-hash) :size (buffer-size)
+            (list :strategy strategy :hash (warm-restart--text-hash) :size (buffer-size)
                   :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
@@ -362,7 +372,7 @@ does.  The blob is taken in BLOBS once the record is whole."
                                           (and (warm-restart--shell-mode-p major-mode) major-mode))
                          :directory (buffer-local-value 'default-directory buffer)
                          :point (with-current-buffer buffer (point))
-                         :hash (buffer-hash) :size (buffer-size) :unibyte (not enable-multibyte-characters)
+                         :hash (warm-restart--text-hash) :size (buffer-size) :unibyte (not enable-multibyte-characters)
                          :modified t :read-only nil
                          :locals (list (cons 'header-line-format header))))))
     (plist-put record :blob (warm-restart--add-blob blob blobs))))

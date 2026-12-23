@@ -170,5 +170,17 @@ restart makes, and `add' adding a text to `notes'."
       (should (equal (rch--texts) '("first" "of rch" "other")))
       (should (= (length (romacs-checkpoint-stale)) 1)))))
 
+(ert-deftest romacs-checkpoint-handover-a-checkpoint-hashes-only-what-changed ()
+  (rch--with
+    (let ((hashed 0) (hash (symbol-function 'buffer-hash)))
+      (cl-letf (((symbol-function 'buffer-hash) (lambda (&rest args) (cl-incf hashed) (apply hash args))))
+        (romacs-checkpoint-now)
+        (should (= hashed 2))
+        (funcall add " more")
+        (romacs-checkpoint-now)
+        (should (= hashed 3)))
+      (dolist (record (rct--records romacs-checkpoint--file))
+        (should (equal (plist-get record :hash) (buffer-hash (plist-get record :name))))))))
+
 (provide 'romacs-checkpoint-handover-tests)
 ;;; romacs-checkpoint-handover-tests.el ends here
