@@ -356,16 +356,71 @@ fn read_initial_hello(reader: &mut impl Read, codec: Codec) -> Result<HelloOk, R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::{Exit, Launch};
+    use std::process::{Command, Stdio};
+
+    fn connect<R, W>(reader: R, writer: W, link: Link) -> Arc<RemoteConn>
+    where
+        R: Read + Send + 'static,
+        W: Write + Send + 'static,
+    {
+        let ttl = Duration::from_mins(1);
+        RemoteConn::from_streams("k".into(), "test".into(), reader, writer, link, ttl, Arc::new(|_| {})).expect("greeting")
+    }
+
+    fn native() -> Arc<RemoteConn> {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
+        thread::spawn(move || crate::server::serve_stream(theirs.try_clone().expect("clone"), theirs, 1));
+        connect(reader, ours, link)
+    }
+
+    fn python() -> Arc<RemoteConn> {
+        let mut agent = Command::new("python3");
+        agent.args(["-u", "-c", crate::FALLBACK_PYTHON_AGENT]).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut agent = agent.spawn().expect("python3");
+        let (stdin, stdout) = (agent.stdin.take().expect("stdin"), agent.stdout.take().expect("stdout"));
+        connect(stdout, stdin, Link::child(agent))
+    }
+
+    /// Processes that close their input with more of it on the way leave no
+    /// call without an answer behind.
+    fn refused_input_is_answered(conn: &Arc<RemoteConn>) {
+        // The first chunk fills the pipe, so the rest waits behind the second.
+        let args = vec!["-c".into(), "sleep 0.3; exec <&-; sleep 0.3".into()];
+        let bridges = [(); 3].map(|()| {
+            let (args, env) = (args.clone(), Vec::new());
+            let launch = Launch { program: "sh".into(), args, cwd: "/".into(), env, pty: None, separate_stderr: false };
+            let bridge = conn.spawn_process(launch, &mut || false).expect("sh");
+            let mut stdin = std::fs::File::from(bridge.stdin_write.try_clone().expect("clone"));
+            thread::spawn(move || while stdin.write_all(&vec![b'x'; 64 * 1024]).is_ok() {});
+            bridge
+        });
+        let soon = |what: &str, holds: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !holds() {
+                assert!(Instant::now() < end, "{what}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        for bridge in &bridges {
+            soon("the process ends", &|| bridge.process.exit() == Some(Exit::Code(0)));
+        }
+        let waiting = || lock(&conn.live.calls.0).as_ref().map(HashMap::len);
+        soon("calls still wait for an answer", &|| waiting() == Some(0));
+    }
+
+    #[test]
+    fn refused_input_is_answered_by_either_agent() {
+        refused_input_is_answered(&native());
+        refused_input_is_answered(&python());
+    }
 
     /// Whatever the agent promised, a push may have been about an answer it
     /// overtook, which even its short life in the cache would outlast.
     #[test]
     fn an_answer_that_a_push_overtook_is_not_kept() {
-        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
-        let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
-        thread::spawn(move || crate::server::serve_stream(theirs.try_clone().expect("clone"), theirs, 1));
-        let ttl = Duration::from_mins(1);
-        let conn = RemoteConn::from_streams("k".into(), "pair".into(), reader, ours, link, ttl, Arc::new(|_| {})).expect("greeting");
+        let conn = native();
         for (path, overtaken) in [("/a/f", false), ("/a/g", true)] {
             let ((), asked) = conn.recall(|_| ());
             if overtaken {

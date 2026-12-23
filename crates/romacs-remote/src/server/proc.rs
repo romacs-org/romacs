@@ -166,23 +166,25 @@ impl ProcManager {
 }
 
 /// Write what is queued for process `PROC_ID` to STDIN on a thread of its own,
-/// until end of file, a failed write, or the process is forgotten. A PTY
-/// gets its end-of-file character and stays open.
-fn spawn_input_writer(proc_id: u64, mut stdin: File, is_pty: bool, tx: Sender<Frame>) -> Sender<Input> {
+/// until the process is forgotten. End of file or a failed write closes
+/// STDIN, and what comes after is answered with an error, as its caller
+/// waits. A PTY gets its end-of-file character and stays open.
+fn spawn_input_writer(proc_id: u64, stdin: File, is_pty: bool, tx: Sender<Frame>) -> Sender<Input> {
     let (input, queue) = unbounded::<Input>();
     // Without the thread the queue has no reader, and input is refused.
     let _ = thread::Builder::new().name(format!("romacs-rpin-{proc_id}")).spawn(move || {
+        let mut stdin = Some(stdin);
         for Input { id, mut data, eof } in queue {
             if eof && is_pty {
                 data.push(0x04);
             }
-            let written = stdin.write_all(&data);
-            let more = written.is_ok() && (is_pty || !eof);
+            let closed = || Err(std::io::ErrorKind::BrokenPipe.into());
+            let written = stdin.as_mut().map_or_else(closed, |stdin| stdin.write_all(&data));
+            if written.is_err() || (eof && !is_pty) {
+                stdin = None;
+            }
             let res = written.map_or_else(|e| Response::Error(RpcError::from_io(&e)), |()| Response::Ok);
             let _ = tx.send(Frame::Response { id, res });
-            if !more {
-                break;
-            }
         }
     });
     input
