@@ -3,13 +3,12 @@
 
 (require 'romacs-mcp)
 
-(defun romacs-agent-page-fit (size build &optional reserve)
-  "Build a reply with up to SIZE units, reducing it until it fits.
-BUILD takes the number of units.  Reserve space for the RPC id and
-wrapper around the encoded modern tool result, plus RESERVE bytes."
-  (let ((reply (funcall build size)))
-    (while (>= (string-bytes (romacs-mcp--encode (romacs-mcp--result reply nil t)))
-               (- romacs-mcp--output-limit 1024 (or reserve 0)))
+(defun romacs-agent-page-fit (size build)
+  "Call BUILD with up to SIZE units until this request's whole reply fits."
+  (let* ((message (plist-get romacs-mcp--active :message))
+         (id (or (nth 1 romacs-mcp--polling) (and message (gethash "id" message)) :null))
+         (reply (funcall build size)))
+    (while (not (cdr (romacs-mcp--wire (romacs-agent-rpc-result id (romacs-mcp--result reply nil t)) t)))
       (when (<= size 1) (user-error "A single record exceeds the MCP output limit even at minimum size"))
       (setq size (/ size 2) reply (funcall build size)))
     reply))
