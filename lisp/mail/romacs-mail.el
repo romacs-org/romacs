@@ -623,13 +623,13 @@ A reply to a request before the last, or to a mode before this, is dropped."
          (with-current-buffer view
            (romacs-mail-view-forget method)
            (funcall callback result err)
-           (romacs-mail-point-drawn request)))))))
+           (romacs-mail-point-drawn (and (not err) request))))))))
 
 (defun romacs-mail-view-await (method)
   "Let the answer to what this view last asked by METHOD put another mail at
 point: the user's command asked, and acts next on what that shows."
   (when-let* ((request (alist-get method romacs-mail-view--asked nil nil #'equal)))
-    (romacs-mail-point-next request)))
+    (romacs-mail-point-await request)))
 
 (defun romacs-mail--handle-hello (conn msg)
   "Process daemon welcome MSG on CONN: say this client gives no numbers.

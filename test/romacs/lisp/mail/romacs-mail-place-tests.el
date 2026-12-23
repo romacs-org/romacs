@@ -304,21 +304,6 @@ configuration ends is what goes, unasked, also when it is another mail."
         (romacs-mail-place-tests--settled tree 361)
         (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(asked (,far))))))))
 
-(ert-deftest romacs-mail-place-a-mail-that-left-lends-its-place-to-the-next-alone ()
-  "Not to the one before it, where a window configuration can put point."
-  (let ((threads (cl-loop for n from 100 to 107 collect (list (number-to-string n) (format "m%d" n) (format "Mail %d" n)))))
-    (romacs-mail-identity-tests--with threads
-      (romacs-mail-request "tag" (romacs-agent-rpc-object "query" "*" "add" ["inbox"] "remove" []) #'ignore)
-      (let ((list (romacs-mail-identity-tests--search "tag:inbox and from:ann" 8)))
-        (delete-other-windows)
-        (switch-to-buffer list)
-        (romacs-mail-place-tests--go "m104")
-        (should-not (romacs-mail-place-tests--type "d"))
-        (romacs-mail-place-tests--drawn (lambda () (not (string-search "Mail 104" (buffer-string)))))
-        (romacs-mail-place-tests--put (selected-window) "m105") ; As a configuration does.
-        (should (string-search "another mail" (romacs-mail-place-tests--type "d")))
-        (should (equal '("m104") (romacs-mail-identity-tests--tagged "deleted")))))))
-
 (ert-deftest romacs-mail-place-a-redraw-in-a-prompt-changes-no-target ()
   "Tags read for a mail go to that one, which the prompt names."
   (romacs-mail-place-tests--with-view 'thread
@@ -421,10 +406,29 @@ does with no mail marked."
                          (should (member did `(asked nil (,id)))))
                     collect (cons did (romacs-mail-place-tests--unmarked command window)))))
 
-(defconst romacs-mail-place-tests--draws '(above elsewhere gone rebuilt filled restored)
+(defconst romacs-mail-place-tests--draws '(above elsewhere gone rebuilt filled restored split cut)
   "What draws a view again: mail that comes, the other mail or the one at
 point removed, a new index, one that has the mail at point no more and was
-empty first, and a restart with the mail gone.")
+empty first, a restart with the mail gone, threads joined and split again,
+and the daemon lost as a filter is asked and the mail goes.")
+
+(defun romacs-mail-place-tests--cut (view gone)
+  "Filter VIEW by key, call GONE before that is answered, then lose the daemon
+and find it again."
+  (let ((request (symbol-function 'romacs-mail-request)) (waits nil) (method (if (eq view 'tree) "filter" "search")))
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (asked params &optional callback &rest rest)
+                 (if (equal asked method) (push callback waits) ; Also as it is typed.
+                   (apply request asked params callback rest)))))
+      (should-not (romacs-mail-place-tests--type (if (eq view 'tree) "/ z z z RET" "t z z z RET")))
+      (should waits)
+      (funcall gone))
+    (romacs-mail-disconnect)
+    (romacs-mail--fail-callbacks waits (romacs-mail--error "disconnected" "The daemon is gone"))
+    (setq romacs-mail--was-connected t)
+    (romacs-mail-connect)
+    (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
+    (romacs-mail-e2e--wait #'ignore 0.2)))
 
 (defun romacs-mail-place-tests--missing (view id)
   "The mails of VIEW less ID, as `romacs-mail-identity-tests--with' has them."
@@ -447,6 +451,15 @@ Where a mail goes, the same commands hit another one with nothing marked."
             ('elsewhere (lose other))
             ('gone (lose id))
             ('rebuilt (redraw))
+            ('split (index '(("110" "mid" "Mid" "In-Reply-To: <one@example.org>" "References: <start@example.org> <two@example.org> <one@example.org>")))
+                    (when list (romacs-mail-place-tests--drawn (lambda () (string-search "(3)" (buffer-string)))))
+                    (delete-file (car (directory-files-recursively root "\\`110")))
+                    (index nil))
+            ('cut (if (eq view 'thread) (lose id)
+                    (romacs-mail-place-tests--cut
+                     view (lambda ()
+                            (delete-file (car (directory-files-recursively root (if (member id '("one" "start")) "\\`100" (if list "\\`160" "\\`101")))))
+                            (index nil)))))
             ('filled (replace)
                        (should (romacs-mail-e2e--wait (lambda () (with-current-buffer buffer (null (romacs-mail-point-name))))))
                        (index (romacs-mail-place-tests--missing view id))
@@ -465,7 +478,7 @@ Where a mail goes, the same commands hit another one with nothing marked."
                          (should (romacs-mail-e2e--wait
                                   (lambda () (with-current-buffer buffer (or (not (romacs-desktop-view-recipe))
                                                                              (string-search "not found" (buffer-string))))))))))
-          (when (memq draw '(gone elsewhere)) (romacs-mail-place-tests--settled buffer 1))
+          (when (memq draw '(gone elsewhere cut)) (romacs-mail-place-tests--settled buffer 1))
           (set-buffer buffer)
           (unless (eq view 'thread) (romacs-list-rows--freshen t))
           (setq did (append (romacs-mail-place-tests--check
@@ -473,7 +486,7 @@ Where a mail goes, the same commands hit another one with nothing marked."
                                         (and (cdr (window-list)) (list (cons (next-window) other)))))
                             did)))))
     (ert-info ((format "%s" draw))
-      (when (memq draw '(elsewhere gone filled restored))
+      (when (memq draw '(elsewhere gone filled restored split cut))
         (should (cl-some (lambda (one) (and (eq (car one) 'asked) (consp (cdr one)))) did))))))
 
 (dolist (draw romacs-mail-place-tests--draws)
@@ -593,19 +606,6 @@ had first."
       (romacs-mail-place-tests--put (next-window) two) ; As a redraw does.
       (should (eq 'asked (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)))))))
 
-(ert-deftest romacs-mail-place-a-tagged-mail-that-stays-lends-no-place ()
-  "Only one that left does, and not after another command."
-  (dolist (stays '(t nil))
-    (romacs-mail-place-tests--with-view 'tree
-      (delete-other-windows)
-      (switch-to-buffer buffer)
-      (romacs-mail-place-tests--go one)
-      (let ((romacs-mail-place-tests--do #'romacs-mail-toggle-flag)) (should-not (romacs-mail-place-tests--type "<f8>")))
-      (unless stays (romacs-mail-place-tests--type "C-l") (lose one))
-      (romacs-mail-place-tests--put (selected-window) two)
-      (romacs-mail-point-drawn)
-      (should (eq 'asked (romacs-mail-place-tests--act #'romacs-mail-delete (selected-window)))))))
-
 (ert-deftest romacs-mail-place-the-end-of-a-thread-is-in-no-message ()
   "Nor does a thread's length matter there."
   (romacs-mail-place-tests--with-view 'thread
@@ -629,7 +629,7 @@ had first."
 
 (ert-deftest romacs-mail-place-mails-are-deleted-in-a-row ()
   "Each leaves the list: by hand, with new mail coming, in a macro, by Evil's keys."
-  (dolist (keys '(nil mail "d n d n d" "d j d j d"))
+  (dolist (keys '(nil mail "d d d" vim))
     (let ((threads (cl-loop for n from 100 to 107 collect (list (number-to-string n) (format "m%d" n) (format "Mail %d" n)))))
       (romacs-mail-identity-tests--with threads
         (romacs-mail-request "tag" (romacs-agent-rpc-object "query" "*" "add" ["inbox"] "remove" []) #'ignore)
@@ -638,7 +638,7 @@ had first."
           (switch-to-buffer list)
           (unwind-protect
               (progn
-                (when (equal keys "d j d j d") (romacs-set-editing-style 'vim))
+                (when (eq keys 'vim) (romacs-set-editing-style 'vim) (setq keys "d d d"))
                 (romacs-mail-place-tests--go "m107")
                 (should-not (romacs-mail-place-tests--type "C-u 1 <down>"))
                 (when (eq keys 'mail) (index '(("110" "new" "New"))))

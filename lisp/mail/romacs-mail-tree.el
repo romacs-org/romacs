@@ -371,20 +371,20 @@ Falls back to TREE's row at point when ID is nil."
   (when-let* ((id (romacs-mail-tree--id-at-point)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
     (list id row (concat (romacs-mail-tree--name row) ", " (gethash "subject" row)))))
 
-(defun romacs-mail-tree--all-target (thread)
-  "What `*' tags of the query THREAD, as `romacs-mail-target-function' says."
-  (cond
-   ;; Until it is answered what shows is not what was asked for.
-   ((and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p)))
-    (lambda (_apply) (user-error "The filter has no answer: wait, filter again or clear it to tag all shown")))
-   ((or (null romacs-mail-tree--source) romacs-mail-tree--cut (romacs-list-rows-filter-text)) #'romacs-mail-not-whole)
-   (romacs-mail-tree--narrowed
-    ;; A filter's matches; its dim context rows are not.
-    (romacs-mail-query-within
-     thread (cl-loop for shown across romacs-mail-tree--visible
-                     when (romacs-mail-tree--matching-p shown)
-                     collect (romacs-mail-term 'id (gethash "id" shown)))))
-   (t thread)))
+(defun romacs-mail-tree--all ()
+  "The query of all the tree shows, for `*', or a refusal."
+  (let ((thread (romacs-mail-term 'thread (romacs-mail-tree--thread))))
+    (cond
+     ;; Until it is answered what shows is not what was asked for.
+     ((and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p))) (romacs-mail-refuse-all t))
+     ((or (null romacs-mail-tree--source) romacs-mail-tree--cut (romacs-list-rows-filter-text)) (romacs-mail-refuse-all))
+     (romacs-mail-tree--narrowed
+      ;; A filter's matches; its dim context rows are not.
+      (romacs-mail-query-within
+       thread (cl-loop for shown across romacs-mail-tree--visible
+                       when (romacs-mail-tree--matching-p shown)
+                       collect (romacs-mail-term 'id (gethash "id" shown)))))
+     (t thread))))
 
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."
@@ -395,7 +395,7 @@ Falls back to TREE's row at point when ID is nil."
          (shown (romacs-mail-tree--viewer-message (gethash "id" row))))
     (list :query (romacs-mail-term 'id (gethash "id" row))
           :tags (romacs-mail-message-tags row)
-          :all (romacs-mail-tree--all-target thread)
+          :all #'romacs-mail-tree--all
           :with-message (let ((tree (current-buffer)) (id (gethash "id" row)))
                           (lambda (fn) (with-current-buffer tree (romacs-mail-tree--with-message fn id))))
           :stash (list :id (format "<%s>" (romacs-mail-message-id (gethash "id" row))) :from (gethash "from" row)
@@ -614,18 +614,16 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive nil romacs-mail-tree-mode)
   (romacs-mail-tree--with-message #'romacs-mail-forward))
 
-(defun romacs-mail-tree-archive-message-then-next ()
-  "Archive the message at point, then move to the next matching one."
-  (interactive nil romacs-mail-tree-mode)
-  (romacs-mail-archive)
-  (unless (romacs-mail-tree-last-matching-p (current-buffer)) (romacs-mail-tree-next-matching)))
+(defun romacs-mail-tree--next ()
+  "Go to the next matching message, if there is one."
+  (when-let* ((index (romacs-mail-tree--matching-index 1))) (romacs-mail-tree--move-to-index index)))
 
 (defun romacs-mail-tree-archive-message-then-next-or-exit ()
   "Archive the message at point, then move to the next matching one or quit."
   (interactive nil romacs-mail-tree-mode)
   (let ((last (romacs-mail-tree-last-matching-p (current-buffer))))
     (romacs-mail-archive)
-    (if last (quit-window) (romacs-mail-tree-next-matching))))
+    (when last (quit-window))))
 
 (defun romacs-mail-tree-archive-thread ()
   "Archive every message of the thread."
@@ -671,7 +669,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "H" ("Fold replies" romacs-mail-tree-toggle-subtree)
   "T" ("Flat view" romacs-mail-tree-toggle-view)
   :group "Tag"
-  "a" ("Archive, next" romacs-mail-tree-archive-message-then-next)
+  "a" ("Archive, next" romacs-mail-archive)
   "x" ("Archive, next or quit" romacs-mail-tree-archive-message-then-next-or-exit)
   "A" ("Archive thread" romacs-mail-tree-archive-thread)
   "X" ("Archive thread, quit" romacs-mail-tree-archive-thread-then-exit)
@@ -718,6 +716,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-tree--target
+              romacs-mail-next-function #'romacs-mail-tree--next
               header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))
               revert-buffer-function (lambda (&rest _) (romacs-mail-tree-refresh)))
