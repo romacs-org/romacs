@@ -7,18 +7,17 @@
 ;; the agent did in answer.  Who each block is reads by shape and colour,
 ;; before any word:
 ;;
-;; - the user's message opens a round: a single prompt mark in
-;;   the colour that means the user everywhere (`romacs-working-waiting',
-;;   what waits on them on the board);
+;; - the user's message opens a round: a bubble as wide as its words, in
+;;   the theme's accent, after the prompt mark;
 ;; - a message from elsewhere (another session's, a delegated task's
 ;;   result, a background task's notice) opens one too, but is not the
-;;   user: quoted behind a bar from its head, ← and whom it is from, to
-;;   its first lines, dim, a blank line after;
+;;   user: a card with a rail, in its sender's own hue, from its head, ←
+;;   and whom it is from, to its first lines;
 ;; - the agent's work keeps its rows; its reply is the text as it is.
 ;; A round opens after a blank line more than its parts have between
-;; them: air, not a rule.  A rule, a surface or a hairline would each be
-;; another face run on every line they mark, and each run costs every
-;; redraw of the chat (romacs#377).
+;; them: air, not a rule.  A bubble and a card are each one `romacs-block'
+;; however long, never a face run on each of their lines, which every
+;; redraw of the chat would pay for.
 ;; When a round ends, the agent's words before its last are dimmed: its
 ;; answer stands out by what recedes, as in T3 Code's timeline (design:
 ;; the chat lane's rounds-design.md).
@@ -29,24 +28,28 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-glyphs)
+(require 'romacs-ui-card)
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
 
-(defface romacs-agent-log-other-mark '((t :inherit romacs-working-running))
-  "The mark of what came from elsewhere, and the bar it is quoted behind:
-the theme's colour for work.")
-(defface romacs-agent-log-other-head '((t :inherit romacs-working-running :weight bold))
-  "Whom a message from elsewhere is from: the theme's colour for work.")
+(defvar-local romacs-agent-log-rounds--hues nil
+  "Each session this chat heard from to its hue (`romacs-ui-hue-assign').")
 
-(defcustom romacs-agent-log-rounds-other-lines 2
+(defconst romacs-agent-log-rounds--state-tones
+  '(("completed" . success) ("failed" . error) ("waiting" . warning) ("cancelled" . muted))
+  "The tone of the pill saying a state: any other word is only said.")
+
+(defcustom romacs-agent-log-rounds-other-lines 4
   "How many lines of a message from elsewhere show; RET shows all."
   :type 'natnum
   :group 'romacs-agent)
 
 (defun romacs-agent-log-rounds-you (text)
-  "Open a round with TEXT, keeping its prompt mark and body intact."
+  "Open a round with TEXT, its prompt mark and body, in a bubble."
   (romacs-agent-log-rounds-end)
-  (let ((text (concat (romacs-agent-log-rounds--air) (string-trim-right text "\n") "\n\n")))
+  (let* ((body (string-trim-left text "\n+"))
+         (text (concat (romacs-agent-log-rounds--air) (substring text 0 (- (length text) (length body)))
+                       (romacs-ui-bubble body :look 'accent) "\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
 
@@ -70,27 +73,26 @@ inside one (unless its first word is longer)."
                                  "\\(?:[ \t]+[^[:alnum:] \t]+\\)*[ \t:,;·]*")
               ellipsis))))
 
-(defun romacs-agent-log-rounds--head (incoming)
-  "INCOMING's head: a mark, whom it is from, and its state."
-  (let ((state (plist-get incoming :state)))
-    (concat (propertize (concat (romacs-agent-glyph 'from) " ") 'face 'romacs-agent-log-other-mark)
-            ;; Whom it is from, a session's title as long as a name.
-            (propertize (romacs-agent-log-rounds--words (or (plist-get incoming :from) "elsewhere") 60)
-                        'face 'romacs-agent-log-other-head)
-            (if (and state (not (string-empty-p state)))
-                (propertize (concat " · " state) 'face 'romacs-agent-log-other)
-              ""))))
+(defun romacs-agent-log-rounds--hue (sender)
+  "The hue SENDER, a session's name, keeps in this chat."
+  (gethash sender (setq romacs-agent-log-rounds--hues
+                        (romacs-ui-hue-assign (list sender) romacs-agent-log-rounds--hues))))
 
-(defun romacs-agent-log-rounds--other-bar ()
-  "The bar what came from elsewhere is quoted behind."
-  (propertize (concat (romacs-agent-glyph 'other-bar) " ") 'face 'romacs-agent-log-other-mark 'romacs-agent-decor t))
+(defun romacs-agent-log-rounds--head (incoming hue &optional time)
+  "INCOMING's head in HUE: a mark, whom it is from, its state, and TIME."
+  (let ((state (plist-get incoming :state)))
+    (romacs-ui-card-head
+     ;; A session's title is as long as a name.
+     (romacs-agent-log-rounds--words (or (plist-get incoming :from) "elsewhere") 60)
+     :look hue :icon (romacs-agent-glyph 'from)
+     :state state :state-tone (cdr (assoc state romacs-agent-log-rounds--state-tones))
+     :meta (and time (format-time-string "%H:%M" time)))))
 
 (defun romacs-agent-log-rounds--quote (incoming width &optional depth)
   "Quote the first nonempty lines of INCOMING at WIDTH in dimmed Markdown.
 A cut quote shows how to open the full message when the view supports it.
 DEPTH is the subagent nesting depth (default 0) for live refreshes."
-  (let* ((bar (romacs-agent-log-rounds--other-bar))
-         (body (string-trim (or (plist-get incoming :text) "")))
+  (let* ((body (string-trim (or (plist-get incoming :text) "")))
          (has-links (and (or (string-search "[" body) (string-search "<" body))
                          (romacs-markdown-links-in-string body)))
          ;; Read as one document (a span or a fence across its lines),
@@ -108,10 +110,10 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                                   ;; Before its faces: the dim colour wins, they
                                   ;; keep their weight and slant.
                                   (add-face-text-property 0 (length line) 'romacs-agent-log-other nil line)
-                                  (concat bar line)))
+                                  line))
                               shown "\n")
                    (if (or (not more) (> more 0) (seq-some (lambda (line) (> (string-width line) width)) shown))
-                       (concat "\n" bar (romacs-agent-log--omission more))
+                       (concat "\n" (romacs-agent-log--omission more))
                      ""))))
       (if has-links
           (propertize rendered 'romacs-agent-log-rounds-quote
@@ -148,8 +150,9 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                  (info (get-text-property at 'romacs-agent-log-rounds-quote)))
             (if (eq (nth 2 info) romacs-markdown-link-descriptive)
                 (setq at end)
-              (let* ((sample (or (text-property-not-all at end 'romacs-agent-decor nil) at))
-                     (outer (cl-loop for (k v) on (text-properties-at sample) by #'cddr
+              ;; Its last character: always its own words, never a
+              ;; subagent's bar, which holds less.
+              (let* ((outer (cl-loop for (k v) on (text-properties-at (1- end)) by #'cddr
                                      unless (memq k romacs-agent-log-rounds--quote-owned)
                                      append (list k v)))
                      (dimmed (or (plist-get outer 'romacs-agent-log-dimmed)
@@ -172,13 +175,16 @@ not the user's; its first lines dim, RET shows all.  Under a subagent's
 call it is that call's, in its lines; else it opens a round, the one
 before it ended, after the air every round begins with."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
-               (bar (romacs-agent-log-rounds--other-bar))
+               (indent (romacs-agent-log--indent-width depth))
+               (hue (romacs-agent-log-rounds--hue (or (plist-get incoming :from) "elsewhere")))
                ;; One blank line before it: an arrival before ends in its own.
                (text (concat (if (and (not parent) (romacs-agent-log--blank-p)) "" "\n")
-                             bar (romacs-agent-log-rounds--head incoming) "\n"
-                             ;; A row's room less its bar and a subagent's indentation.
-                             (romacs-agent-log-rounds--quote incoming (- romacs-agent-log-output-width (string-width bar) (romacs-agent-log--indent-width depth)) depth)
-                             (if parent "\n" "\n\n"))))
+                             (romacs-ui-card
+                              ;; A row's room less the card's and a subagent's indentation.
+                              (romacs-agent-log-rounds--quote incoming (- romacs-agent-log-output-width 2 indent) depth)
+                              :head (romacs-agent-log-rounds--head incoming hue (plist-get event :time))
+                              :look hue :column (and parent indent))
+                             (if parent "" "\n"))))
     (unless parent
       (romacs-agent-log-rounds-end)
       (setq text (concat (romacs-agent-log-rounds--air) text)))

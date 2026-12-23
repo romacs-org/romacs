@@ -28,6 +28,7 @@
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-incoming)
+(require 'romacs-ui-card)
 
 ;;; Approvals and events
 
@@ -98,7 +99,7 @@ call's input, or nil for a plan, shown above it."
   "The approval block of EVENT, a request: heading, why, what it asks, keys."
   (let ((why (plist-get event :description))
         (body (romacs-agent-log--ask-body event)))
-    (concat (propertize (concat (romacs-agent-glyph 'asks) " " (romacs-agent-log--ask-head event)) 'face 'romacs-agent-log-ask)
+    (concat (romacs-ui-card-head (romacs-agent-log--ask-head event) :look 'warning :icon (romacs-agent-glyph 'asks))
             (if why (concat "\n  " (propertize why 'face 'romacs-agent-log-note)) "")
             ;; Its question and choices in the text's own face: the
             ;; decision reads first, after the heading.
@@ -114,7 +115,10 @@ call's input, or nil for a plan, shown above it."
   (romacs-agent-log--close-stream)
   (let ((id (plist-get event :request-id))
         (start (copy-marker romacs-agent-log--end)))
-    (romacs-agent-log--put (propertize (romacs-agent-log--entry (romacs-agent-log--ask-text event) 'ask event)
+    (romacs-agent-log--put (if (romacs-agent-log--blank-p) "" "\n"))
+    (set-marker start romacs-agent-log--end)
+    (romacs-agent-log--put (propertize (romacs-agent-log--entry
+                                        (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning) 'ask event)
                                        'romacs-agent-log-request id
                                        'romacs-agent-log-full (list (plist-get event :input))
                                        'romacs-agent-log-questions (plist-get event :questions)
@@ -153,6 +157,8 @@ call's input, or nil for a plan, shown above it."
         (when-let* ((keys (text-property-any start end 'romacs-agent-log-keys t)))
           (delete-region keys (or (next-single-property-change keys 'romacs-agent-log-keys nil end) end)))
         (add-face-text-property start end 'romacs-agent-log-note)
+        ;; The box goes quiet with its words.
+        (put-text-property start end 'romacs-block (romacs-ui-card-look 'muted))
         ;; It answers nothing any more: no keys, no request to answer.
         (remove-text-properties start end '(keymap nil romacs-agent-log-request nil))
         (put-text-property start end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map))))
@@ -356,7 +362,10 @@ answer is written."
   "Draw EVENT, SESSION's plan; the one it offers to proceed with, its text
 alone takes y, for that plan (`romacs-agent-proceed'), until it offers
 another or none (`romacs-agent-log--offer-moved')."
-  (let ((text (concat (propertize (concat (romacs-agent-glyph 'plan) " Plan\n") 'face 'romacs-agent-log-prompt) (plist-get event :text)))
+  (let ((text (concat (if (romacs-agent-log--blank-p) "" "\n")
+                      (romacs-ui-card (plist-get event :text) :look 'accent
+                                      :head (romacs-ui-card-head "Plan" :look 'accent :icon (romacs-agent-glyph 'plan)))
+                      "\n"))
         (seq (plist-get event :seq)))
     (when (and seq (eql seq (romacs-agent-plan-offered session)))
       (when romacs-agent-log--offered (romacs-agent-log--retire-offer))

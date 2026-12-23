@@ -100,7 +100,7 @@ them inherits."
                                                          "**Done:** the `fix` landed.\n\n- next\n</romacs-message>\n"
                                                          "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...).")))
       (let ((text (substring-no-properties (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))))
-        (should (string-search "← lane x · child\nDone: the fix landed.\n- next" text))
+        (should (string-search "← lane x  child\nDone: the fix landed.\n- next" text))
         ;; Its Markdown faces, dimmed over: bold reads bold.
         (goto-char (point-min))
         (search-forward "Done:")
@@ -224,7 +224,7 @@ them inherits."
           :at 50 :seq 7 :request 2
           :text "one [site](https://example.org)\ntwo")
     (let* ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end))
-           (indent (concat (romacs-agent-glyph 'subagent) " " (romacs-agent-glyph 'other-bar) " "))
+           (indent (concat (romacs-agent-glyph 'subagent) " "))
            (mark-top (save-excursion (goto-char (point-min)) (search-forward "read") (copy-marker (match-beginning 0))))
            (mark-sub (save-excursion (goto-char (point-min)) (search-forward "two") (copy-marker (match-beginning 0)))))
       ;; Simulate rollback dimming on the subagent preview.

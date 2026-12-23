@@ -1902,17 +1902,15 @@ whether that is the chat's end."
       (romacs-agent-log-draw session event))
     (let ((text (romacs-agent-log-tests--transcript)))
       (should (string-match-p "❯ do it" text))
-      (should (string-match-p "┃ ← lane x · completed\n┃ done" text))
-      (should (string-match-p "┃ ← background task · completed\n┃ Build done" text))
+      (should (string-match-p "← lane x   completed \ndone" text))
+      (should (string-match-p "← background task   completed \nBuild done" text))
       (should-not (string-match-p "❯ Delegated" text)))
     (goto-char (point-min))
     (search-forward "do it")
     (should (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face)))
     (search-forward "lane x")
-    (should (memq 'romacs-agent-log-other-head (ensure-list (get-text-property (match-beginning 0) 'face))))
-    ;; Nothing the GUI host does not draw.
-    (should-not (text-property-not-all (point-min) (point-max) 'line-prefix nil))
-    (should-not (text-property-not-all (point-min) (point-max) 'wrap-prefix nil))
+    (should (memq (gethash "lane x" romacs-agent-log-rounds--hues) (ensure-list (get-text-property (match-beginning 0) 'face))))
+    (should (get-text-property (match-beginning 0) 'romacs-block))
     (should-not (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face))))
   ;; Only whole envelopes, each of a batch; anything else is the user's.
   (should (equal (mapcar (lambda (i) (plist-get i :text))
@@ -1934,8 +1932,8 @@ whether that is the chat's end."
           :messages (list (list :kind "child" :from '(:name "lane a") :wake '(:state "completed") :text "A done")
                           (list :kind "child" :from '(:name "lane b") :text "B says")))
     (let ((text (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "┃ ← lane a · completed\n┃ A done" text))
-      (should (string-match-p "┃ ← lane b · child\n┃ B says" text)))
+      (should (string-match-p "← lane a   completed \nA done" text))
+      (should (string-match-p "← lane b  child\nB says" text)))
     ;; Its turn anchored: diff and rollback read it.
     (goto-char (point-min))
     (search-forward "A done")
@@ -2172,28 +2170,28 @@ none when dropped.")
     (forward-line 0)
     (should (looking-at "❯ second\n\nthird\n"))))
 
-;;; From elsewhere, quoted
+;;; From elsewhere, on a card
 
-(ert-deftest romacs-agent-log-rounds-quote-what-came-from-elsewhere ()
-  ;; Its head, its lines behind a bar, a blank line after; the bar is no
-  ;; part of what one copies.
+(ert-deftest romacs-agent-log-rounds-card-what-came-from-elsewhere ()
+  ;; Its head, its lines, a blank line after; the card is no part of what
+  ;; one copies.
   (romacs-agent-log-tests--with
     (draw :type 'input :text (concat "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo on\nand on\n</romacs-message>\n"
                                      "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...)."))
     (draw :type 'delta :text "On it.")
     (let ((text (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "┃ ← lead · parent\n┃ Go on\n┃ and on\n\nOn it." text)))
+      (should (string-match-p "← lead  parent\nGo on\nand on\n\nOn it." text)))
     ;; Two in a row: each a round, the air a round opens after between them.
     (draw :type 'input :text (concat "<romacs-message id=\"m-2\" kind=\"parent\" from=\"lead\">\nAgain\n</romacs-message>\n"
                                      "Reply to this message with romacs_task_reply(messageId=\"m-2\", text=...)."))
     (draw :type 'input :text (concat "<romacs-message id=\"m-3\" kind=\"parent\" from=\"lead\">\nThird\n</romacs-message>\n"
                                      "Reply to this message with romacs_task_reply(messageId=\"m-3\", text=...)."))
-    (should (string-match-p "┃ Again\n\n\n┃ ← lead · parent\n┃ Third" (romacs-agent-log-tests--transcript)))
+    (should (string-match-p "Again\n\n\n← lead  parent\nThird" (romacs-agent-log-tests--transcript)))
     ;; A line cut short: RET shows the rest.
     (let ((romacs-agent-log-output-width 20) (truncate-string-ellipsis "…"))
       (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n" (make-string 40 ?x) "\n</romacs-message>\n"
                                        "Reply to this message with romacs_task_reply(messageId=\"m-4\", text=...).")))
-    (should (string-match-p "┃ x+…\n┃ \\.\\.\\. [^\n]* shows all" (romacs-agent-log-tests--transcript)))
+    (should (string-match-p "x+…\n\\.\\.\\. [^\n]* shows all" (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "Go on")
     (should (equal (filter-buffer-substring (line-beginning-position) (line-end-position)) "Go on"))))

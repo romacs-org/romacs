@@ -509,8 +509,21 @@ killed after, should BODY not close it."
   (romacs-markdown-code-tests--with "Plain |text\n"
     (should-error (romacs-markdown-ctrl-c-ctrl-c) :type 'user-error)))
 
-;;; The band
+;;; The box
 
-(ert-deftest romacs-markdown-code-block-is-a-band ()
-  (should (face-attribute 'romacs-markdown-code-block :extend nil t))
-  (should (stringp (face-attribute 'romacs-markdown-code-block :background nil t))))
+(ert-deftest romacs-markdown-code-sits-in-a-box ()
+  ;; The box draws the fill, so the code's own face has none.
+  (should-not (stringp (face-attribute 'romacs-markdown-code-block :background nil t)))
+  (with-temp-buffer
+    (insert "words\n\n```elisp\n(car x)\n(cdr x)\n```\n\nmore\n")
+    (romacs-markdown-fontify-region (point-min) (point-max))
+    (let* ((beg (text-property-not-all (point-min) (point-max) 'romacs-block nil))
+           (end (next-single-property-change beg 'romacs-block)))
+      ;; One box, its fences in it, and none on the words around it.
+      (should (equal (buffer-substring-no-properties beg end) "```elisp\n(car x)\n(cdr x)\n```\n"))
+      (should-not (text-property-not-all end (point-max) 'romacs-block nil)))
+    ;; Read again as words, it loses its box.
+    (goto-char (point-min))
+    (while (search-forward "```" nil t) (replace-match "..."))
+    (romacs-markdown-fontify-region (point-min) (point-max))
+    (should-not (text-property-not-all (point-min) (point-max) 'romacs-block nil))))

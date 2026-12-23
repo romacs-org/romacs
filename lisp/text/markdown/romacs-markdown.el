@@ -42,7 +42,7 @@
 
 (require 'romacs-lexical)
 (require 'seq)
-(require 'romacs-theme)        ; `romacs-color-band'
+(require 'romacs-ui-faces)     ; a code block's surface
 
 (defgroup romacs-markdown nil
   "Markdown, parsed in Rust."
@@ -74,11 +74,10 @@
 (defface romacs-markdown-strike '((t :strike-through t))
   "Strikethrough: ~~text~~.")
 (defface romacs-markdown-code-block
-  '((((background dark)) :inherit fixed-pitch :background "#1f1f1f" :extend t)
-    (((background light)) :inherit fixed-pitch :background "#efefef" :extend t)
-    (t :inherit fixed-pitch :extend t))
-  "A code block, fences included: a band to the window's edge, a little
-apart from the text's background.")
+  '((t :inherit fixed-pitch))
+  "A code block's text, fences included.")
+(defface romacs-markdown-code-surface '((t :inherit romacs-ui-surface))
+  "The box a code block is drawn on (`romacs-block').")
 (defface romacs-markdown-code '((t :inherit (fixed-pitch font-lock-constant-face)))
   "An inline code span.")
 (defface romacs-markdown-language '((t :inherit font-lock-type-face))
@@ -103,23 +102,6 @@ apart from the text's background.")
   "A thematic break.")
 (defface romacs-markdown-html '((t :inherit font-lock-comment-face))
   "An HTML block or inline HTML.")
-
-;; Its band where a theme gives none: from the theme's own background.
-(defun romacs-markdown--derive (&rest _)
-  "Make `romacs-markdown-code-block''s default spec a band: the text's
-background mixed toward its colour until they stand 1.15:1 apart, as
-`romacs-color-band' mixes, so lighter on a dark theme and darker on a
-light one.  A theme that styles the face replaces this spec."
-  (when-let* ((bg (romacs-color-hex (face-background 'default nil t)))
-              (fg (romacs-color-hex (face-foreground 'default nil t)))
-              (band (romacs-color-band bg fg)))
-    (face-spec-set 'romacs-markdown-code-block
-                   `((t :inherit fixed-pitch :background ,band :extend t))
-                   'face-defface-spec)))
-
-(add-hook 'enable-theme-functions #'romacs-markdown--derive)
-(add-hook 'disable-theme-functions #'romacs-markdown--derive)
-(romacs-markdown--derive)
 
 (defcustom romacs-markdown-faces
   '((markup . romacs-markdown-markup)
@@ -301,9 +283,34 @@ text has changed from since it was last coloured."
 
 ;;; Fontifying and structure
 
+;; One box a block: its fences and code are one stretch of it.
+(defun romacs-markdown--box (beg end left)
+  "Draw BEG..END, a code block's whole lines, on one box LEFT columns in."
+  (let ((pad (and (zerop left) "  ")))
+    (add-text-properties beg end `(romacs-block (romacs-block :face romacs-markdown-code-surface :radius 8 :left ,left :bleed (0 . 5))
+                                   line-prefix ,pad wrap-prefix ,pad))))
+
+(defun romacs-markdown--unbox (beg end)
+  "Take code blocks' boxes off BEG..END."
+  (while (setq beg (text-property-not-all beg end 'romacs-block nil))
+    (let ((next (next-single-property-change beg 'romacs-block nil end)))
+      (when (eq (plist-get (cdr-safe (get-text-property beg 'romacs-block)) :face) 'romacs-markdown-code-surface)
+        (remove-text-properties beg next '(romacs-block nil line-prefix nil wrap-prefix nil)))
+      (setq beg next))))
+
+(defun romacs-markdown--box-codes (beg end)
+  "Draw each code block of BEG..END, whole top-level blocks, on its box."
+  (pcase-dolist (`(,kind ,start ,stop . ,_) (romacs-markdown--blocks beg end))
+    (when (eq kind 'code)
+      (save-excursion
+        (goto-char start)
+        (romacs-markdown--box (pos-bol) (progn (goto-char stop) (if (bolp) stop (min end (1+ (pos-eol)))))
+                              (save-excursion (goto-char start) (current-column)))))))
+
 (defun romacs-markdown-fontify-region (beg end &optional from hide)
   "Face BEG..END of the current buffer as one Markdown document, in place.
-Only `face' changes unless HIDE is non-nil, and no undo is recorded.
+Only `face' and code blocks' boxes change unless HIDE is non-nil, and no
+undo is recorded.
 With FROM, a position or a marker, the text before FROM has not changed
 since the last call on this region: the blocks from the one before FROM's
 are refaced, the others are left as they are.  Code blocks are coloured
@@ -318,6 +325,8 @@ from which the region may be read again as a document of its own."
                  (`(,start ,changed . ,codes)
                   (romacs-markdown--fontify beg end romacs-markdown-faces from (and hide t))))
       (romacs-markdown--colour-codes codes)
+      (romacs-markdown--unbox start end)
+      (when codes (romacs-markdown--box-codes start end))
       ;; What hides a character is its face and itself: those before are as
       ;; they were.  A language's colours are no marks.
       (when hide
@@ -343,6 +352,10 @@ from FROM's on has a fence's marks.  The faces come out as
     (let ((grown (max beg (save-excursion (goto-char from) (pos-bol))))
           (code-end (max beg (romacs-markdown--unended-blanks end))))
       (put-text-property grown end 'face (alist-get 'code-block romacs-markdown-faces))
+      ;; What came is on the fence's own box.
+      (when (> beg (point-min))
+        (dolist (key '(romacs-block line-prefix wrap-prefix))
+          (put-text-property grown end key (get-text-property (1- beg) key))))
       (when (< code-end end)
         (add-face-text-property code-end end (alist-get 'markup romacs-markdown-faces)))
       (romacs-markdown--colour-codes (list (list language beg code-end (and (< beg grown) grown)))))))

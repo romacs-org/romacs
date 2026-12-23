@@ -35,11 +35,9 @@
     (earlier "↑" "Before the line that shows earlier turns")
     (rolled-back "↶" "Before a rollback's note")
     (image "▣" "Before an image's link")
-    (other-bar "┃" "The bar a message from elsewhere is quoted behind")
     (from "←" "Before whom a message from elsewhere is from")
     ;; A call's row
     (message "✉︎" "A message sent to a session")
-    (message-bar "┃" "The bar a sent message is quoted behind")
     (delegate "⑂" "A task delegated")
     (romacs "◈" "Romacs's own tools, where its icon cannot be drawn")
     (tasks "◷" "Tasks listed or watched")

@@ -401,7 +401,7 @@ Nord's frost cyan on info.")
   (should (memq #'romacs-ui-faces-refresh romacs-chrome-faces-functions)))
 
 (ert-deftest romacs-ui-kit-files-carry-no-raw-colours ()
-  (dolist (file '("romacs-ui.el" "romacs-ui-faces.el" "romacs-ui-motion.el" "romacs-ui-showcase.el"))
+  (dolist (file '("romacs-ui.el" "romacs-ui-card.el" "romacs-ui-faces.el" "romacs-ui-motion.el" "romacs-ui-showcase.el"))
     (with-temp-buffer
       (insert-file-contents (locate-library file t))
       (goto-char (point-min))

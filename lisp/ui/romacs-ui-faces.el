@@ -3,8 +3,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; The faces of lisp/ui/romacs-ui.el's rules, pills, chips, hues, callouts
-;; and motion marks.  Each `defface' inherits a semantic face, so batch
+;; The faces of lisp/ui/romacs-ui.el's rules, pills, chips, hues, callouts,
+;; card surfaces and motion marks.  Each `defface' inherits a semantic face, so batch
 ;; and a theme without colours still draw; on a graphic display
 ;; `romacs-ui-faces-derive' computes their colours from the theme's own
 ;; (default, glow, glass, `success', `warning', `error', `shadow') and the
@@ -115,6 +115,24 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
     (custom-declare-face (romacs-ui-faces--tone-face 'callout-rail tone)
                          `((t :inherit (,base romacs-ui-callout-rail)))
                          (format "A %s callout's rail and title." tone) :group 'romacs-ui)))
+
+;; A surface face is what a `romacs-block' is drawn in, never text's: its
+;; background fills the box, its foreground is the box's hairline.
+(defface romacs-ui-surface '((t :inherit romacs-layer-glass))
+  "A card's plain surface.")
+
+(defun romacs-ui-surface-face (look)
+  "The surface face of LOOK: a tone of `romacs-ui-surface-tones', a face of
+`romacs-ui-hue-faces', or nil for the plain one."
+  (if look (intern (format "romacs-ui-surface-%s" (string-remove-prefix "romacs-ui-" (symbol-name look))))
+    'romacs-ui-surface))
+
+(defconst romacs-ui-surface-tones '(accent info success warning error muted note)
+  "The tones a surface comes in.")
+
+(dolist (look (append romacs-ui-surface-tones romacs-ui-hue-faces nil))
+  (custom-declare-face (romacs-ui-surface-face look) '((t :inherit romacs-ui-surface))
+                       (format "A card's surface tinted toward %s." look) :group 'romacs-ui))
 
 (defface romacs-ui-mark '((t :inherit romacs-layer-glow :weight bold))
   "The Romacs mark's R: the theme's accent, never an error's red, legible
@@ -413,6 +431,26 @@ text, at 4.5:1 on the background and on glass: calmer, not fainter."
                                   :foreground (romacs-ui-faces--on ink (list tint) 4.5)))))
                   romacs-ui-callout-tones))))
 
+(defun romacs-ui-faces--surface-look (colours ink)
+  "A surface's attributes from COLOURS, tinted toward INK, or plain for nil:
+the callouts' band, and a hairline a third of the way to INK."
+  (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
+         (fill (if ink (romacs-ui-faces--tint bg ink fg) (romacs-ui-faces--surface bg fg))))
+    (list :background fill :foreground (romacs-color-mix fill (or ink fg) (if ink 0.34 0.16)))))
+
+(defun romacs-ui-faces--surfaces (colours)
+  "The surface faces' attributes from COLOURS: plain, each tone's, each hue's."
+  (let ((muted (list 'romacs-ui-surface-muted :background (plist-get colours :bg)
+                     :foreground (romacs-color-mix (plist-get colours :bg) (plist-get colours :fg) 0.22))))
+    `((romacs-ui-surface ,@(romacs-ui-faces--surface-look colours nil))
+      ,muted
+      ,@(mapcar (lambda (tone) (cons (romacs-ui-surface-face tone)
+                                     (romacs-ui-faces--surface-look colours (romacs-ui-faces--tone colours tone))))
+                (remq 'muted romacs-ui-surface-tones))
+      ,@(mapcar (pcase-lambda (`(,face :foreground ,ink))
+                  (cons (romacs-ui-surface-face face) (romacs-ui-faces--surface-look colours ink)))
+                (romacs-ui-faces--hues colours)))))
+
 (defun romacs-ui-faces--structure (colours)
   "The tone text, key-value, heading and motion faces' attributes from COLOURS."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass))
@@ -540,7 +578,8 @@ it is drawn on."
                       (plist-put (copy-sequence colours) :accent (plist-get colours :fg))))))
       (append (romacs-ui-faces--rules colours) (romacs-ui-faces--pills colours)
               (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours) (romacs-ui-faces--quiet-hues colours)
-              (romacs-ui-faces--callouts colours) (romacs-ui-faces--structure colours)
+              (romacs-ui-faces--callouts colours) (romacs-ui-faces--surfaces colours)
+              (romacs-ui-faces--structure colours)
               (romacs-ui-faces--tables colours) (romacs-ui-faces--problems colours)))))
 
 ;;;; The theme's colours

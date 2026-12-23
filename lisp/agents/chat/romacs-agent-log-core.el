@@ -577,8 +577,10 @@ end before TEXT."
       (replace-regexp-in-string "^\\(.\\)"
                                 (lambda (match)
                                   (let ((prefix (propertize bar 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full match))))
-                                    (when-let* ((quote (get-text-property 0 'romacs-agent-log-rounds-quote match)))
-                                      (put-text-property 0 (length prefix) 'romacs-agent-log-rounds-quote quote prefix))
+                                    ;; What holds a stretch whole holds its bars too.
+                                    (dolist (key '(romacs-agent-log-rounds-quote romacs-block))
+                                      (when-let* ((value (get-text-property 0 key match)))
+                                        (put-text-property 0 (length prefix) key value prefix)))
                                     (concat prefix match)))
                                 text t t))))
 

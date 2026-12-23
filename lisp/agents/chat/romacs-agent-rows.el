@@ -17,6 +17,8 @@
 ;;   :row FN       (INPUT): the row's text as the call starts.
 ;;   :ended FN     (INPUT OUTPUT): its text once the call ended well, or
 ;;                 nil for the row and the generic outcome.
+;;   :sent FN      (INPUT): the words the call sent to another session: its
+;;                 row heads a card of them once it ended well.
 ;;   :body FN      (INPUT OUTPUT): the details RET on the row shows above
 ;;                 the raw answer (a table, a list), or nil.
 ;; A call that ended well is its row alone: what it answered is one key
@@ -35,6 +37,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-shell)
 (require 'romacs-icons-roles)
+(require 'romacs-ui-card)
 (require 'romacs-lexical)
 
 (defvar romacs-agent-rows (make-hash-table :test #'equal)
@@ -85,6 +88,14 @@ renderer's :body for INPUT and OUTPUT, or nil."
     (let ((details (funcall body (if (hash-table-p input) input (make-hash-table :test #'equal)) output)))
       (and (stringp details) (not (string-empty-p details)) details))))
 
+(defun romacs-agent-rows-sent (name input)
+  "The words tool NAME's call with INPUT sent to another session, or nil."
+  (when-let* ((renderer (romacs-agent-rows-get (romacs-agent-rows-name name)))
+              (sent (plist-get renderer :sent))
+              (words (and (hash-table-p input) (funcall sent input)))
+              ((stringp words)))
+    (unless (string-blank-p words) (string-trim words))))
+
 (defun romacs-agent-rows-texts (name input output)
   "What a call of tool NAME with INPUT (a table) shows on its row, as a
 turn's row keeps it: a plist of :row, its text as it starts, and :ended,
@@ -110,17 +121,6 @@ harness's: it keeps its colour as the row settles and dims.")
 (defun romacs-agent-rows--title (id)
   "Task ID's title, while the session is known."
   (or (and (stringp id) (and-let* ((session (romacs-agent-loaded id))) (romacs-agent-title session))) "a task"))
-
-(defun romacs-agent-rows-quoted (text &optional face)
-  "TEXT quoted, in FACE when given: a bar before each of its lines, which
-is decoration (`romacs-agent-decor'), never part of the text one copies,
-and before each line a long one wraps onto (`wrap-prefix')."
-  (let ((bar (propertize (concat (romacs-agent-glyph 'message-bar) " ") 'face 'romacs-agent-message-bar)))
-    (mapconcat (lambda (line)
-                 (concat (propertize bar 'romacs-agent-decor t 'wrap-prefix bar)
-                         (propertize (if face (propertize line 'face face) line) 'wrap-prefix bar)))
-               (split-string (string-trim-right (or text "")) "\n")
-               (propertize "\n" 'wrap-prefix bar))))
 
 (defun romacs-agent-rows--instance (model harness provider)
   "MODEL@PROVIDER, the model without its HARNESS's prefix; what of it is
@@ -156,13 +156,19 @@ state, dim after a dot; a history read later shows the call's moment."
     (if (member state '("running" "starting")) (romacs-agent-rows--dim " · started")
       (romacs-agent-rows--state record))))
 
+(defun romacs-agent-rows--message-words (input)
+  "The words INPUT, a message's call, sends."
+  (or (romacs-agent-rows--field input "message")
+      (romacs-agent-rows--field input "text")
+      (romacs-agent-rows--field input "prompt")))
+
 (defun romacs-agent-rows--message-body (input _output)
-  "A message this chat sent another thread, quoted and dim
+  "A message this chat sent another thread, on a card, dim
 \(`romacs-agent-ui-sent'): not words for the user."
-  (romacs-agent-rows-quoted (or (romacs-agent-rows--field input "message")
-                                (romacs-agent-rows--field input "text")
-                                (romacs-agent-rows--field input "prompt"))
-                            'romacs-agent-ui-sent))
+  (string-trim-right
+   (romacs-ui-card (propertize (or (romacs-agent-rows--message-words input) "") 'face 'romacs-agent-ui-sent)
+                   :outline t)
+   "\n"))
 
 (defun romacs-agent-rows--message-to (title)
   "Draw the recipient TITLE of a message to another session or subagent."
@@ -182,6 +188,7 @@ state, dim after a dot; a history read later shows the call's moment."
           (romacs-agent-rows--sent
            (or (romacs-agent-rows--field (romacs-agent-rows--json output) "title")
                (romacs-agent-rows--title (romacs-agent-rows--field input "taskId")))))
+ :sent #'romacs-agent-rows--message-words
  :body #'romacs-agent-rows--message-body)
 
 (romacs-agent-rows-define
@@ -191,6 +198,7 @@ state, dim after a dot; a history read later shows the call's moment."
          (concat (romacs-agent-glyph-styled 'message) " " (propertize "reply" 'face 'romacs-agent-message))))
  :ended (lambda (_input output)
           (romacs-agent-rows--sent (romacs-agent-rows--field (romacs-agent-rows--json output) "title")))
+ :sent #'romacs-agent-rows--message-words
  :body #'romacs-agent-rows--message-body)
 
 (defun romacs-agent-rows--delegated (title instance)
@@ -285,6 +293,7 @@ and its usage after it).  RET still shows all of it."
           (let ((outcome (romacs-agent-rows-outcome output)))
             (concat (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input))
                     (if (string-empty-p outcome) (romacs-agent-rows--dim " · sent") outcome))))
+ :sent #'romacs-agent-rows--message-words
  :body #'romacs-agent-rows--message-body)
 
 (defun romacs-agent-rows--manage-subagents (input past)
