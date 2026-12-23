@@ -309,9 +309,12 @@ recorded in a private directory; `delivered' collects what wakes it."
           (romacs-agent-adopt-session (romacs-agent-id a) (romacs-agent-id other) nil t)
           (romacs-agent-tools--ask-parent-pending a)
           (should (equal (valid) `((,other . t) (,parent))))
+          ;; Given back before its first notice went: that one stays gone.
+          (romacs-agent-adopt-session (romacs-agent-id a) (romacs-agent-id parent) nil t)
+          (should (equal (valid) `((,parent . t) (,other) (,parent))))
           ;; Answered, no one is told.
           (remhash "q1" (romacs-agent-approvals a))
-          (should (equal (valid) `((,other) (,parent))))))
+          (should (equal (valid) `((,parent) (,other) (,parent))))))
       (delete-directory (romacs-agent-dir other) t))))
 
 (ert-deftest romacs-agent-delegate-withdrawal-and-exit-forget-asked-parents ()

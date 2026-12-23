@@ -680,8 +680,7 @@ a sibling's message, sent to TARGET."
             "\nAnswer it with romacs_task_answer, or leave it to the user in its chat.")))
 
 (defvar romacs-agent-tools--asked-parents (make-hash-table :test #'equal)
-  "(TASK-ID . REQUEST-ID) to the id of the parent told of it by this
-process: each parent once.")
+  "(TASK-ID . REQUEST-ID) to its newest notice of this process, (PARENT-ID).")
 
 (defun romacs-agent-tools--forget-ask (session request-id)
   "Forget SESSION's notice to its parent about REQUEST-ID."
@@ -700,16 +699,17 @@ user, once, unless SESSION's rule wakes no one or the parent is settled
               ((romacs-agent--live-p session))
               (id (plist-get event :request-id))
               (key (cons (romacs-agent-id session) id))
-              ((not (equal parent-id (gethash key romacs-agent-tools--asked-parents))))
+              ((not (equal parent-id (car (gethash key romacs-agent-tools--asked-parents)))))
               ((romacs-agent--user-answers-p session id))
               ((not (equal (romacs-agent-tools--wake-rule session) "none")))
               (parent (romacs-agent-load-session parent-id))
               ((romacs-agent--goes-on-p parent)))
-    (puthash key parent-id romacs-agent-tools--asked-parents)
-    (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
-                                 (lambda () (and (gethash id (romacs-agent-approvals session))
-                                                 (equal parent-id (plist-get (romacs-agent-options session) :parent))))
-                                 nil 'next)))
+    (let ((notice (puthash key (list parent-id) romacs-agent-tools--asked-parents)))
+      (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
+                                   (lambda () (and (gethash id (romacs-agent-approvals session))
+                                                   (eq notice (gethash key romacs-agent-tools--asked-parents))
+                                                   (equal parent-id (plist-get (romacs-agent-options session) :parent))))
+                                   nil 'next))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--ask-parent)
 
