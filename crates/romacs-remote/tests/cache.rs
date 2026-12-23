@@ -149,6 +149,20 @@ fn a_file_with_another_name_is_not_trusted() {
     assert_eq!(size(&mgr, &here), Some(6));
 }
 
+#[test]
+fn a_file_given_another_name_is_no_longer_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (here, elsewhere) = (dir.path().join("f"), dir.path().join("b/g"));
+    fs::create_dir(dir.path().join("b")).expect("mkdir");
+    fs::write(&here, "old").expect("write");
+    settle();
+    assert_eq!(size(&mgr, &here), Some(3));
+    let target = here.to_string_lossy();
+    mgr.hard_link(&target, &remote(&elsewhere), false, &mut || false).expect("link");
+    fs::write(&elsewhere, "newer").expect("write");
+    assert_eq!(size(&mgr, &here), Some(5));
+}
+
 /// Each connection's agent numbers its own watches.
 #[test]
 fn a_watch_of_a_lost_connection_is_not_a_later_one() {
