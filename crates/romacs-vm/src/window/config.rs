@@ -250,11 +250,12 @@ impl Vm {
         let (low, high) = self.text(buffer)?.bounds()?;
         Value::integer(n.clamp(low, high))
     }
-    /// Point of the current buffer to POSITION (goto-char, already clipped).
+    /// Point of the current buffer to POSITION, clipped as `goto-char` does.
     fn config_goto(&mut self, position: Value) -> Result<()> {
         let n = position.as_integer()?;
         let mut text = self.text_mut(self.buffer_cell())?;
-        let at = text.read().byte_of_position(n)?;
+        let (low, high) = text.read().bounds()?;
+        let at = text.read().byte_of_position(n.clamp(low, high))?;
         text.set_point(at);
         Ok(())
     }
@@ -577,5 +578,24 @@ mod tests {
         run("(progn (setq saved (current-window-configuration)) (set-window-buffer nil (get-buffer-create \"other\")) \
               (set-buffer \"bytes\") (narrow-to-region 1 4) (set-window-configuration saved))");
         assert_eq!(run("(window-point)").integer_value(), Some(4));
+    }
+
+    /// The buffer current at saving comes back current at its point then,
+    /// clipped to what `buffer-list-update-hook` left of it.
+    #[test]
+    fn point_comes_back_clipped_to_what_the_hook_left() {
+        for (hook, point) in [("(erase-buffer)", 1), ("(narrow-to-region 1 4)", 4), ("(narrow-to-region 9 9)", 9), ("nil", 8)] {
+            for multibyte in ["t", "nil"] {
+                let mut vm = Vm::new();
+                vm.set_frame_geometry(400, 200, 20, 10).unwrap();
+                let restored = vm.eval_source_raw(&format!("(progn (set-window-buffer nil (get-buffer-create \"shown\")) \
+                    (set-buffer (get-buffer-create \"kept\")) (set-buffer-multibyte {multibyte}) (insert \"12345678\") (goto-char 8) \
+                    (setq saved (current-window-configuration)) \
+                    (setq buffer-list-update-hook (list (function (lambda () (set-buffer \"kept\") {hook})))) \
+                    (set-window-configuration saved) (setq buffer-list-update-hook nil) \
+                    (and (equal (buffer-name) \"kept\") (<= (point-min) (point) (point-max)) (point)))"));
+                assert_eq!(restored.map(Value::integer_value), Ok(Some(point)), "{hook}, multibyte {multibyte}");
+            }
+        }
     }
 }
