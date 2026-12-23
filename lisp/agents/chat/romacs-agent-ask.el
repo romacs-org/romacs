@@ -126,6 +126,7 @@ one pick does not answer it all.  Each choosing row carries
 
 (defvar-local romacs-agent-ask--session nil "The session the layer's questions are from.")
 (defvar-local romacs-agent-ask--id nil "Their request id.")
+(defvar-local romacs-agent-ask--request nil "The pending approval that opened this layer.")
 (defvar-local romacs-agent-ask--questions nil "The questions, as the approval event gave them.")
 (defvar-local romacs-agent-ask--picks nil "The picks so far: question index to labels.")
 (defvar-local romacs-agent-ask--columns nil "The layer's width, while it shows.")
@@ -300,6 +301,7 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
       (unless (derived-mode-p 'romacs-agent-ask-mode)
         (romacs-agent-ask-mode)
         (setq romacs-agent-ask--session session romacs-agent-ask--id id
+              romacs-agent-ask--request (gethash id (romacs-agent-approvals session))
               romacs-agent-ask--questions questions romacs-agent-ask--respond respond))
       (romacs-agent-ask--draw))
     (when (display-graphic-p) (romacs-agent-ask--show buffer place))
@@ -377,6 +379,33 @@ them.")
         (romacs-agent-ask--send)
       (romacs-agent-ask--draw))))
 
+(defun romacs-agent-ask--same-request-p (request current)
+  "Whether REQUEST is still CURRENT.  A remote mirror rebuilds approval
+events on each update, retaining the handle's run and id."
+  (and request
+       (or (eq request current)
+           (and (eq (car-safe request) :type) (eq (car-safe current) :type)
+                (plist-get request :run)
+                (equal (plist-get request :run) (plist-get current :run))
+                (equal (plist-get request :request-id) (plist-get current :request-id))))))
+
+(defun romacs-agent-ask--other (index)
+  "Read an answer for INDEX and apply it only to the same live question."
+  (let* ((layer (current-buffer)) (session romacs-agent-ask--session)
+         (id romacs-agent-ask--id) (request romacs-agent-ask--request)
+         (question (nth index romacs-agent-ask--questions))
+         (words (string-trim (read-string (format-prompt (car question) nil)))))
+    (unless (buffer-live-p layer) (user-error "That question has expired"))
+    (with-current-buffer layer
+      (unless (and (eq session romacs-agent-ask--session) (equal id romacs-agent-ask--id)
+                   (eq question (nth index romacs-agent-ask--questions))
+                   (or romacs-agent-ask--respond (eq session (romacs-agent-loaded (romacs-agent-id session))))
+                   (not (member id (plist-get (romacs-agent-driver-state session) :answered)))
+                   (romacs-agent-ask--same-request-p request (gethash id (romacs-agent-approvals session))))
+        (user-error "That question has expired"))
+      (when (string-empty-p words) (user-error "No answer given"))
+      (romacs-agent-ask--choose index words))))
+
 (defun romacs-agent-ask-pick ()
   "Pick the option at point, give words of your own for its question, or
 send the answers."
@@ -384,10 +413,7 @@ send the answers."
   (pcase-let ((`(,index . ,what) (or (romacs-agent-ask--here) (user-error "No option here"))))
     (pcase what
       ('send (romacs-agent-ask--send))
-      ('other
-       (let ((words (string-trim (read-string (format-prompt (car (nth index romacs-agent-ask--questions)) nil)))))
-         (when (string-empty-p words) (user-error "No answer given"))
-         (romacs-agent-ask--choose index words)))
+      ('other (romacs-agent-ask--other index))
       (_ (romacs-agent-ask--choose index what)))))
 
 (defun romacs-agent-ask-pick-number ()

@@ -16,8 +16,10 @@
 (defmacro romacs-agent-ask-tests--with-chat (var &rest body)
   "BODY with a session VAR that asks."
   (declare (indent 1))
-  `(let ((,var (romacs-agent--make :id "11111111-2222-4333-8444-555555555555" :harness 'claude :state 'running
-                                   :title "asker" :tools (make-hash-table :test #'equal))))
+  `(let ((romacs-agent--sessions (make-hash-table :test #'equal))
+         (,var (romacs-agent--make :id "11111111-2222-4333-8444-555555555555" :harness 'claude :state 'running
+                                    :title "asker" :tools (make-hash-table :test #'equal))))
+     (puthash (romacs-agent-id ,var) ,var romacs-agent--sessions)
      (with-temp-buffer ,@body)))
 
 (ert-deftest romacs-agent-ask-layer-text ()
@@ -79,6 +81,39 @@
           (should-not (buffer-live-p layer)))
       (when (buffer-live-p layer) (kill-buffer layer)))))
 
+(ert-deftest romacs-agent-ask-other-expired-keeps-fallback ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-ask-tests--with-chat session
+      (setf (romacs-agent-harness session) harness)
+      (insert "unfinished work")
+      (setq buffer-read-only t)
+      (puthash "q" (list harness) (romacs-agent-approvals session))
+      (let ((fallback (current-buffer))
+            (layer (romacs-agent-ask-open session "q" '(("Which?")))))
+        (cl-letf (((symbol-function 'read-string)
+                   (lambda (&rest _)
+                     (romacs-agent-ask--on-event session '(:type exit))
+                     (set-buffer fallback)
+                     "my answer")))
+          (with-current-buffer layer
+            (should-error (romacs-agent-ask-pick) :type 'user-error))
+          (should (equal (buffer-string) "unfinished work")))))))
+
+(ert-deftest romacs-agent-ask-other-replaced-request ()
+  (romacs-agent-ask-tests--with-chat session
+    (puthash "q" (list 'original) (romacs-agent-approvals session))
+    (let ((layer (romacs-agent-ask-open session "q" '(("Which?" :multi t)))))
+      (unwind-protect
+          (with-current-buffer layer
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _)
+                         (puthash "q" (list 'replacement) (romacs-agent-approvals session))
+                         "my answer")))
+              (should-error (romacs-agent-ask-pick) :type 'user-error)
+              (should-not romacs-agent-ask--picks)))
+        (kill-buffer layer)))))
+
+
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
   ;; its lines wrapped there.
@@ -122,6 +157,7 @@
       (cl-letf (((symbol-function 'romacs-agent-respond)
                  (lambda (_session id allow &rest _) (setq sent (list id allow))))
                 ((symbol-function 'read-string) (lambda (&rest _) "Neither")))
+        (puthash "r2" t (romacs-agent-approvals session))
         (with-current-buffer (romacs-agent-ask-open session "r2" romacs-agent-ask-tests--questions)
           (goto-char (point-min))
           (search-forward "Other")
