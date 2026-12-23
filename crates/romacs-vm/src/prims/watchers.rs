@@ -71,11 +71,13 @@ fn get_variable_watchers(cx, symbol: Value) {
 }}
 
 defsubr! { name = "set-buffer-redisplay", gnu = "xdisp.c:922", effect = Global,
-fn set_buffer_redisplay(cx, _symbol: Value, _newval: Value, _op: Value, place: Value) {
+fn set_buffer_redisplay(cx, symbol: Value, _newval: Value, _op: Value, place: Value) {
     // bset_redisplay: the next redisplay republishes the buffer. A value
     // local to a buffer (WHERE) republishes the windows showing it, none
     // for a buffer no window shows (eldoc's documentation buffer); a
-    // default value, every window.
+    // default value, every window. A pane header is kept by its header
+    // line's text, so properties alone would not build it again.
+    if symbol == cx.known_symbol(crate::known::Known::HeaderLineFormat) { cx.update_mode_lines(place); }
     if place == Value::NIL { cx.request_redisplay(); } else { cx.windows().force_window_update(place)?; }
     Ok(Value::NIL)
 }}
