@@ -439,5 +439,206 @@ timers left, those they leave too; `floating' says which."
       (should-not (file-exists-p dir))
       (make-directory dir))))
 
+;;; A queued message in the composer to edit
+
+(defmacro romacs-agent-draft-tests--editing (&rest body)
+  "BODY for a chat whose queued message, \"queued\", is taken into its
+composer to edit by the command that does it.  `chat' is the chat and
+`item' the message; `lose' has a floating composer go alone and come
+back, and `put-back' ends the edit as RET does."
+  (declare (indent 0))
+  `(romacs-agent-draft-tests--with
+     (let ((chat (open)) (item (romacs-agent-item "queued" :user t)))
+       (setf (romacs-agent-queue session) (list item))
+       (cl-letf (((symbol-function 'romacs-agent-composer-open) #'ignore)
+                 ((symbol-function 'romacs-agent-composer-hide) #'ignore)
+                 ((symbol-function 'romacs-agent-store-queued-update) #'ignore)
+                 ((symbol-function 'romacs-agent--dispatch-soon) #'ignore)
+                 ((symbol-function 'romacs-agent-log-queue--target) (lambda () item)))
+         (cl-flet ((lose () (when floating (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat))) (later))
+                   (put-back () (with-current-buffer chat (romacs-agent-log-queue-put-back))))
+           (ignore #'lose #'put-back)
+           (with-current-buffer chat (romacs-agent-log-queue-edit))
+           ,@body)))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-outlives-its-composer ()
+  (romacs-agent-draft-tests--editing
+    (type chat ", edited")
+    (lose)
+    ;; Still the edit of that message, which waits as it was.
+    (should (equal (draft chat) "queued, edited"))
+    (should (eq (buffer-local-value 'romacs-agent-log-queue--editing chat) item))
+    (should (eq (romacs-agent-item-held item) t))
+    (should (equal (romacs-agent-item-text item) "queued"))
+    (should (equal (kept) "queued, edited"))
+    (lose)
+    (should (equal (draft chat) "queued, edited"))
+    ;; Put back, it is there once, and no draft beside it.
+    (put-back)
+    (should (equal (draft chat) ""))
+    (should (equal (romacs-agent-queue session) (list item)))
+    (should (equal (romacs-agent-item-text item) "queued, edited"))
+    (should-not (romacs-agent-item-held item))
+    (later)
+    (should (equal (kept) ""))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-put-back-before-its-composer-is-again ()
+  (dolist (typed '(", edited" ""))
+    (romacs-agent-draft-tests--editing
+      (type chat typed)
+      (when floating (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat)))
+      (put-back)
+      (later)
+      (should (equal (draft chat) ""))
+      (should (equal (kept) ""))
+      (should (equal (romacs-agent-item-text item) (concat "queued" typed)))
+      (should-not (romacs-agent-item-held item)))))
+
+(ert-deftest romacs-agent-draft-discard-observed-late-ends-its-own-edit ()
+  ;; Observers held run later, in whatever buffer is current then.
+  (romacs-agent-draft-tests--editing
+    (when floating
+      (type chat ", edited")
+      (let ((noninteractive nil) (this-command 'kill-buffer) (late nil))
+        (cl-letf (((symbol-function 'y-or-n-p) #'always)
+                  ((symbol-function 'romacs-agent--run-hook)
+                   (lambda (&rest call) (push call late))))
+          (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat)))
+        (with-temp-buffer (dolist (call late) (apply #'run-hook-with-args call))))
+      (should-not (buffer-local-value 'romacs-agent-log-queue--editing chat))
+      (should-not (romacs-agent-item-held item)))))
+
+(ert-deftest romacs-agent-draft-unedited-queued-message-is-none ()
+  ;; As it is, but for a newline put-back trims, or behind a prompt M-p shows.
+  (dolist (how '("" "\n" recalled))
+    (romacs-agent-draft-tests--editing
+      (if (stringp how) (type chat how)
+        (with-current-buffer chat
+          (setq romacs-agent-log--prompts '("older prompt"))
+          (romacs-agent-log-history-previous)))
+      (let ((noninteractive nil) (this-command 'kill-buffer))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (ert-fail "Asked")))) (lose)))
+      (should (equal (string-trim (draft chat)) (if (stringp how) "queued" "older prompt")))
+      (should (eq (buffer-local-value 'romacs-agent-log-queue--editing chat) item))
+      (should (member (kept) '(nil "")))
+      (kill-buffer chat)
+      (should-not (romacs-agent-item-held item))
+      (later)
+      (should (equal (draft (open)) ""))
+      (should (equal (romacs-agent-queue session) (list item))))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-outlives-its-chat ()
+  ;; Closed, also before its composer is made again, or restarted.
+  (dolist (go '(close close-in-between restart))
+    (romacs-agent-draft-tests--editing
+      (type chat ", edited")
+      (let ((image (with-current-buffer chat (romacs-agent-log--desktop-save nil))))
+        (should (equal (plist-get image :draft) "queued, edited"))
+        (when (and floating (eq go 'close-in-between)) (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat)))
+        (kill-buffer chat)
+        (when (eq go 'restart) (clrhash romacs-agent-log--drafts))
+        (later)
+        (setq chat (if (eq go 'restart) (romacs-agent-log-desktop-restore nil nil image) (open)))
+        ;; Beside the message, let go as it was.
+        (should (equal (draft chat) "queued, edited"))
+        (should-not (buffer-local-value 'romacs-agent-log-queue--editing chat))
+        (should (equal (romacs-agent-item-text item) "queued"))
+        (should-not (romacs-agent-item-held item))))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-put-back-is-not-in-an-older-image ()
+  (romacs-agent-draft-tests--editing
+    (type chat ", edited")
+    (let ((image (with-current-buffer chat (romacs-agent-log--desktop-save nil))))
+      (put-back)
+      (kill-buffer chat)
+      (later)
+      (should (equal (draft (romacs-agent-log-desktop-restore nil nil image)) "")))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-discarded-stays-so ()
+  ;; Also one behind an earlier prompt, and with a draft waiting for it.
+  (dolist (how '(edited recalled waiting))
+    (romacs-agent-draft-tests--editing
+      (when floating
+        (type chat ", edited")
+        (with-current-buffer chat
+          (pcase how
+            ('recalled (setq romacs-agent-log--prompts '("older prompt"))
+                       (romacs-agent-log-history-previous))
+            ('waiting (romacs-agent-log--draft-from-image "image" (+ (float-time) 1000)))))
+        (let ((noninteractive nil) (this-command 'kill-buffer) (asked 0))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) t))) (lose))
+          (should (= asked 1)))
+        (should (equal (draft chat) ""))
+        (should (equal (with-current-buffer chat (romacs-agent-log--draft-unsent)) ""))
+        (should (equal (kept) ""))
+        ;; The edit ended: the message waits as it was, and can go.
+        (should-not (buffer-local-value 'romacs-agent-log-queue--editing chat))
+        (should-not (romacs-agent-item-held item))
+        (should (equal (romacs-agent-item-text item) "queued"))
+        (should (equal (romacs-agent-queue session) (list item)))))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-is-asked-about ()
+  (romacs-agent-draft-tests--editing
+    (type chat ", edited")
+    (let ((noninteractive nil) (this-command 'kill-buffer) (asked 0)
+          (composer (if floating (buffer-local-value 'romacs-agent-log--composer chat) chat)))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) nil)))
+        (should-not (kill-buffer composer))
+        (should-not (kill-buffer chat)))
+      (should (= asked 2))
+      (should (equal (draft chat) "queued, edited"))
+      (should (eq (romacs-agent-item-held item) t))
+      ;; Given up with the chat, it is gone; the message is not.
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)) (kill-buffer chat)))
+    (later)
+    (should (equal (kept) ""))
+    (should (equal (draft (open)) ""))
+    (should-not (romacs-agent-item-held item))
+    (should (equal (romacs-agent-queue session) (list item)))))
+
+(ert-deftest romacs-agent-draft-behind-an-earlier-prompt-is-not-doubled ()
+  (romacs-agent-draft-tests--with
+    (when floating
+      (let ((chat (open)))
+        (type chat "mine")
+        (with-current-buffer chat
+          (setq romacs-agent-log--prompts '("older prompt"))
+          (cl-letf (((symbol-function 'romacs-agent-composer-open) #'ignore)) (romacs-agent-log-history-previous)))
+        (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat))
+        (later)
+        (should (equal (with-current-buffer chat (romacs-agent-log--draft-unsent)) "mine"))
+        (should (equal (kept) "mine"))))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-behind-an-earlier-prompt ()
+  (romacs-agent-draft-tests--editing
+    (type chat ", edited")
+    (with-current-buffer chat
+      (setq romacs-agent-log--prompts '("older prompt"))
+      (romacs-agent-log-history-previous))
+    (lose)
+    (should (equal (kept) "queued, edited"))
+    (should (equal (draft chat) "older prompt"))
+    (with-current-buffer chat (romacs-agent-log-history-next))
+    (should (equal (draft chat) "queued, edited"))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-gone-is-a-draft ()
+  (romacs-agent-draft-tests--editing
+    (type chat ", edited")
+    (setf (romacs-agent-queue session) nil)
+    (lose)
+    (should (equal (kept) "queued, edited"))
+    (should-error (put-back) :type 'user-error)
+    (should (equal (draft chat) "queued, edited"))
+    (later)
+    (should (equal (kept) "queued, edited"))))
+
+(ert-deftest romacs-agent-draft-edited-queued-message-keeps-no-secret-on-disk ()
+  (romacs-agent-draft-tests--editing
+    (type chat (concat " " (propertize "hunter2" 'romacs-secret t)))
+    (lose)
+    (should (equal (kept) "queued *******"))
+    (should (equal (plist-get (with-current-buffer chat (romacs-agent-log--desktop-save nil)) :draft) "queued *******"))
+    (should (equal (draft chat) "queued hunter2"))))
+
 (provide 'romacs-agent-log-draft-keep-tests)
 ;;; romacs-agent-log-draft-keep-tests.el ends here

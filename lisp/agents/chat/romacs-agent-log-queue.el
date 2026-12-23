@@ -246,15 +246,18 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
 
 (defun romacs-agent-log-queue--let-go ()
   "The composer holds no queued message any more: a draft that waited for
-it comes back, before a redraw that may fail."
+it comes back, and the edit kept meanwhile is given up, also for an older
+image, before a redraw that may fail."
   (setq romacs-agent-log-queue--editing nil)
   (romacs-agent-log--draft-put-back (current-buffer))
+  (romacs-agent-log--draft-take (romacs-agent-log--draft-unsent))
   (romacs-agent-log--separator t))
 
 (defun romacs-agent-log-queue-put-back ()
   "Put the message the composer holds back in its place in the queue, said
 as the composer says it; an empty composer leaves it as it was."
   (interactive nil romacs-agent-log-mode)
+  (romacs-agent-log--draft-put-left (current-buffer))
   (let ((item (or romacs-agent-log-queue--editing (user-error "The composer holds no queued message")))
         (text (romacs-agent-log--draft)))
     ;; Gone meanwhile (its session's records failed it): the composer's
@@ -318,6 +321,15 @@ as the composer says it; an empty composer leaves it as it was."
                                             'hold romacs-agent-log-queue--editing nil))
     (setq romacs-agent-log-queue--editing nil)))
 
+(defun romacs-agent-log-queue--discarded (chat)
+  "The user gave up CHAT's edit of a queued message: it waits as it was."
+  (when (buffer-live-p chat)
+    (with-current-buffer chat
+      (when romacs-agent-log-queue--editing
+        (romacs-agent-log-queue--release)
+        (romacs-agent-log--separator t)))))
+
+(add-hook 'romacs-agent-log-draft-discarded-functions #'romacs-agent-log-queue--discarded)
 (add-hook 'kill-buffer-hook #'romacs-agent-log-queue--release)
 (add-hook 'change-major-mode-hook #'romacs-agent-log-queue--release)
 
