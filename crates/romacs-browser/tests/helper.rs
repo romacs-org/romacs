@@ -518,8 +518,8 @@ fn a_closing_page_cancels_its_downloads() {
     shut(child, session);
 }
 
-/// CEF reports a download before it asks where it goes, though its header
-/// promises no order: the close has a last change to say canceled.
+/// A page that closes while its download is asked about says it canceled,
+/// whether or not CEF reported a change of it first.
 #[test]
 fn a_page_closed_before_its_download_starts_cancels_it() {
     let Some(runtime) = cef() else { return };

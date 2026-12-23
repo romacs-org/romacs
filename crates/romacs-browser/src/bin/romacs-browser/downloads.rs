@@ -23,8 +23,9 @@ struct Under {
     /// The session refused it, or asked to cancel it before an update
     /// brought a control.
     cancel: bool,
-    /// Its last pushed change; none before its first update.
-    last: Option<Download>,
+    /// Its last change, or what its prompt said of it before the first:
+    /// CEF promises no order between the two.
+    last: Download,
 }
 
 /// The downloads under way, by CEF's id.
@@ -85,9 +86,9 @@ pub fn cancel_all(controls: Vec<DownloadItemCallback>) {
 }
 
 impl state::Helper {
-    /// Download ID of PAGE is asked about: it is PAGE's from now on.
-    fn download_asked(&mut self, page: u64, id: u32) {
-        self.downloads.0.entry(id).or_insert(Under { page, control: None, cancel: false, last: None });
+    /// DOWNLOAD of PAGE is asked about: it is PAGE's from now on.
+    fn download_asked(&mut self, page: u64, download: Download) {
+        self.downloads.0.entry(download.id).or_insert(Under { page, control: None, cancel: false, last: download });
     }
 
     /// PAGE closed: its downloads leave, each said canceled; the controls
@@ -97,9 +98,7 @@ impl state::Helper {
         let mut controls = Vec::new();
         for id in ids {
             let Some(under) = self.downloads.0.remove(&id) else { continue };
-            if let Some(download) = under.last {
-                self.push(&Push::Download { page, download: Download { status: DownloadStatus::Canceled, speed: 0, ..download } });
-            }
+            self.push(&Push::Download { page, download: Download { status: DownloadStatus::Canceled, speed: 0, ..under.last } });
             controls.extend(under.control);
         }
         controls
@@ -114,8 +113,8 @@ impl state::Helper {
         if ended {
             return (self.downloads.0.remove(&id).and_then(|under| under.control).or(control), false);
         }
-        let under = self.downloads.0.entry(id).or_insert(Under { page, control: None, cancel: false, last: None });
-        under.last = Some(download);
+        let under = self.downloads.0.entry(id).or_insert_with(|| Under { page, control: None, cancel: false, last: download.clone() });
+        under.last = download;
         (std::mem::replace(&mut under.control, control), std::mem::take(&mut under.cancel))
     }
 }
@@ -134,7 +133,8 @@ wrap_download_handler! {
             let name = suggested_name.map(ToString::to_string).unwrap_or_default();
             let ask = Ask::Download { download: item.id(), url: bounded(&text(&item.url())), name: bounded(&name),
                                       mime: text(&item.mime_type()), total: item.total_bytes() };
-            state::with(|helper| helper.download_asked(self.page, item.id()));
+            let asked = download(item);
+            state::with(|helper| helper.download_asked(self.page, asked));
             prompts::ask(self.page, Callback::Download { callback: callback.clone(), download: item.id() }, ask);
             1
         }
