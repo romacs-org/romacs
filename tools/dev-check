@@ -458,16 +458,17 @@ def companion_build(runs, profile='gate'):
             *(flag for names in COMPANIONS.values() for name in names for flag in ('--bin', name))]
 
 
-def commands(runs, threads, profile='gate'):
-    """Run each display package serially and give other packages THREADS workers."""
-    build = companion_build(runs, profile)
+def commands(runs, threads, profile='gate', units=()):
+    """Run each display package serially and give other packages and UNITS THREADS workers."""
+    build = companion_build([*runs, *units], profile)
     display = gate().DISPLAY_PACKAGES
+    workers = [(run, 1 if run[0] in display else threads) for run in runs] + [(run, threads) for run in units]
     return ([build] if build else []) + [
         ['cargo', 'nextest', 'run', '--cargo-profile', profile, '--locked', '--offline', '-p', package, *flags,
-         '--test-threads', str(1 if package in display else threads), '--no-fail-fast', '--retries', '0', '--no-tests=fail',
+         '--test-threads', str(count), '--no-fail-fast', '--retries', '0', '--no-tests=fail',
          '--message-format', 'human', '--color', 'never',
          '--status-level', 'fail', '--final-status-level', 'fail', '-E', rule]
-        for package, flags, rule in runs]
+        for (package, flags, rule), count in workers]
 
 
 def split_runs(runs, entries):
@@ -567,6 +568,15 @@ def python_stage(root, files):
     return status, done.stdout.strip() or 'Python runner did not finish', done.stderr.splitlines()
 
 
+def editor_units(runs):
+    """RUNS without the editor's unit tests, and those: they open no display, so
+    they need not run one at a time as its integration tests do."""
+    mixed = [run for run in runs if run[0] == HOST and '--lib' in run[1]]
+    rest = [run for run in runs if run not in mixed]
+    rest += [(package, flags, f'({rule}) & kind(test)') for package, flags, rule in mixed if '--test' in flags]
+    return rest, [(package, flags, f'({rule}) & not kind(test)') for package, flags, rule in mixed]
+
+
 def quick_builds(runs, entries, exact, threads):
     """RUNS as builds: incremental without ENTRIES, whose costs and code only a
     non-incremental build shows, and that build for the EXACT packages."""
@@ -576,7 +586,8 @@ def quick_builds(runs, entries, exact, threads):
             print(f'quick: {package}: quick runs none of its {left} instruction, stack and '
                   f'machine code tests ({impact.NONINCREMENTAL_TESTS})', flush=True)
     normal, _ = split_runs(incremental, entries)
-    return [(commands(normal, threads, 'stage'), {'CARGO_INCREMENTAL': '1'}),
+    normal, units = editor_units(normal)
+    return [(commands(normal, threads, 'stage', units), {'CARGO_INCREMENTAL': '1'}),
             (commands([run for run in runs if run[0] in exact], threads), {'CARGO_INCREMENTAL': '0'})]
 
 
