@@ -282,6 +282,30 @@
               (should (equal sent '(:answers (("New?" . "new"))))))
           (romacs-agent-ask-close-all session))))))
 
+(ert-deftest romacs-agent-ask-refits-custom-rows ()
+  (romacs-agent-ask-tests--with-chat session
+    (puthash "q" t (romacs-agent-approvals session))
+    (let ((layer (romacs-agent-ask-open session "q" '(("Pick?" :options ("one" "two") :multi t))))
+          (show (symbol-function 'romacs-popup-show)) lines)
+      (unwind-protect
+          (with-current-buffer layer
+            (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                      ((symbol-function 'frame-text-lines) (lambda (&rest _) 50))
+                      ((symbol-function 'romacs-popup-show)
+                       (lambda (kind buffer &rest args)
+                         (when (eq buffer layer) (setq lines (plist-get args :lines)))
+                         (apply show kind buffer args))))
+              (romacs-agent-ask--show layer)
+              (should (= lines 8))
+              (dolist (edit '(("Other" "alpha" 9) ("Other" "beta" 10) ("alpha" "" 9)))
+                (goto-char (point-min))
+                (search-forward (car edit))
+                (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (cadr edit))))
+                  (romacs-agent-ask-pick))
+                (should (= (count-lines (point-min) (point-max)) (nth 2 edit)))
+                (should (= lines (nth 2 edit))))))
+        (romacs-agent-ask-close-all session)))))
+
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
   ;; its lines wrapped there.

@@ -134,6 +134,7 @@ one pick does not answer it all.  Each choosing row carries
 (defvar-local romacs-agent-ask--questions nil "The questions, as the approval event gave them.")
 (defvar-local romacs-agent-ask--picks nil "The picks so far: question index to labels.")
 (defvar-local romacs-agent-ask--columns nil "The layer's width, while it shows.")
+(defvar-local romacs-agent-ask--place nil "The chat row to keep clear when refitting this layer.")
 (defvar-local romacs-agent-ask--row nil "The face of the row the keys act on.")
 
 (defvar romacs-agent-ask-mode-map
@@ -280,7 +281,7 @@ clear of PLACE, the question's row in its chat, (WINDOW . POSITION)."
                                                             (+ (* lines line) 24) (frame-text-height root))))
          (top (car fit))
          (lines (if fit (cdr fit) lines)))
-    (with-current-buffer buffer (setq romacs-agent-ask--columns (car size)))
+    (with-current-buffer buffer (setq romacs-agent-ask--columns (car size) romacs-agent-ask--place place))
     (romacs-popup-show 'palette buffer :columns (car size) :lines lines :max-lines most
                        :anchor (and top (cons (+ (frame-internal-border-width root)
                                                  (max 0 (/ (- (frame-text-width root)
@@ -429,7 +430,9 @@ events on each update, retaining the handle's run and id."
                               (delete-dups (cl-substitute words old labels :test #'equal))))
                (romacs-agent-ask--draw)))
             ((string-empty-p words) (user-error "No answer given"))
-            (t (romacs-agent-ask--choose index words))))))
+            (t (romacs-agent-ask--choose index words)))
+      (when (and (buffer-live-p layer) (romacs-popup-kind-p 'palette layer))
+        (romacs-agent-ask--show layer romacs-agent-ask--place)))))
 
 (defun romacs-agent-ask-pick ()
   "Pick the option at point, give words of your own for its question, or
