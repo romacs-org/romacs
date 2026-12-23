@@ -109,7 +109,9 @@ message again: its text and record (another session's) the steer's."
                    (cl-loop for item across (gethash "input" params)
                             when (equal (gethash "type" item) "localImage") collect (gethash "path" item)))))
     (cons (append (list :type 'input :text text :images images) (and messages (list :messages messages)))
-          (cond ((equal (gethash "method" object) "turn/steer")
+          (cond ((eq (gethash "romacsCompact" object) t)
+                 (list (list :type 'handshake :state (list :compact-turn (gethash "id" object)))))
+                ((equal (gethash "method" object) "turn/steer")
                  (let ((entry (list (gethash "id" object) text images messages)))
                    (list (list :type 'handshake :state (list :steers (cons entry (plist-get state :steers)))))))
                 (owed (romacs-agent-driver-paid (plist-get state :owed) retry))))))
@@ -239,7 +241,10 @@ MODE, when non-nil, is the session's configured `:mode' override."
              ((equal method "initialize") (list (list :type 'handshake :state (list :initialized t))))
              (t (romacs-agent--codex-thread-events result model mode interrupted))))
       ("turn/start"
-       (if error (list (list :type 'done :error t :text error :reason error))
+       (if error
+           (append (when (equal id (plist-get state :compact-turn))
+                     '((:type handshake :state (:compact-turn nil :turn nil))))
+                   (list (list :type 'done :error t :text error :reason error)))
          (romacs-agent--codex-turn-ack state result)))
       ("thread/sample" (romacs-agent--codex-title-answer state id result error))
       ("thread/read" (and (hash-table-p result) (romacs-agent--codex-title-events result)))
@@ -377,7 +382,9 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     ;; A turn may finish before its start is acknowledged.
     (unless (or (and id (member id ended)) (and active id (not (equal id active))))
       (list '(:type record-state :state (:message nil))
-            (list :type 'handshake :state (list :turn nil :ended (seq-take (cons id ended) 8) :thinking nil))
+            (list :type 'handshake
+                  :state (append (list :turn nil :ended (seq-take (cons id ended) 8) :thinking nil)
+                                 (and (plist-get state :compact-turn) '(:compact-turn nil))))
             (romacs-agent--codex-done turn reply (plist-get state :window))))))
 
 (defun romacs-agent--codex-done (turn reply window)

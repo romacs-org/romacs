@@ -191,6 +191,7 @@ summarized in detail."
 
 (defun romacs-agent--codex-compact (record)
   "Compact the thread, keeping RECORD's turn/start id for replies and replay."
+  (puthash "romacsCompact" t record)
   (romacs-mcp--object "id" (gethash "id" record) "method" "thread/compact/start"
                       "params" (romacs-mcp--object "threadId" (gethash "threadId" (gethash "params" record)))))
 
@@ -280,7 +281,8 @@ missed steer's turn not while something holds the session (a renewal's
 note, a rollback): that one waits, and goes with the conversation it is
 left to (`romacs-agent--codex-owed-turns')."
   (let ((owed (plist-get (romacs-agent-driver-state session) :owed)))
-    (if (romacs-agent--held-p session)
+    (if (or (plist-get (romacs-agent-driver-state session) :compact-turn)
+            (romacs-agent--held-p session))
         (cl-find :reply owed :key #'car)
       (car owed))))
 
@@ -426,8 +428,9 @@ thread: its rollout, wherever its day put it, compressed or not."
   :argv #'romacs-agent--codex-argv
   :next #'romacs-agent--codex-next
   :input #'romacs-agent--codex-input :compact-input #'romacs-agent--codex-compact
-  ;; A message steers the turn once Codex has named it, else waits for its end.
-  :steerable (lambda (session) (plist-get (romacs-agent-driver-state session) :turn))
+  :steerable (lambda (session)
+               (let ((state (romacs-agent-driver-state session)))
+                 (and (not (plist-get state :compact-turn)) (plist-get state :turn))))
   :interrupt #'romacs-agent--codex-interrupt
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event

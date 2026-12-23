@@ -12,9 +12,6 @@
   (require 'romacs-agent)
   (require 'romacs-agent-log))
 
-(defvar romacs-agent-codex-tests--written nil
-  "What the session wrote, newest first: (OBJECT . JOURNAL).")
-
 (ert-deftest romacs-agent-codex-collaboration-reports-worker-lifecycle ()
   (let ((session (romacs-agent--make :harness 'codex :harness-session "parent"))
         (romacs-agent-ui--children-timer 'coalesced))
