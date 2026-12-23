@@ -362,9 +362,12 @@ fn a_prompt_wait_collects_at_idle() {
                                 romacs-gc-idle-delay 0.05 romacs-gc-idle-factor 10)");
         vm.collect_garbage();
         // Closures that count toward a code collection: past the idle
-        // share, short of an automatic one.
-        printed(vm, "(dotimes (i 500) (eval (list 'function (list 'lambda nil i)) t))");
-        assert_eq!(printed(vm, "(> (romacs--collection-share) 0.2)"), "t");
+        // share, short of an automatic one, whose threshold grows with the
+        // code installed. The objects they allocate stay under it.
+        printed(vm, "(let ((i 0))
+                       (while (<= (romacs--collection-share) 0.2)
+                         (eval (list 'function (list 'lambda nil (setq i (1+ i)))) t)))");
+        assert_eq!(printed(vm, "(< (romacs--collection-share t) 0.1)"), "t");
         let done: i64 = printed(vm, "(progn (dotimes (_ 20000) (make-list 10 nil)) gcs-done)").parse().unwrap();
         vm.set_host_input(Some(Box::new(Idling(10, Some(romacs_vm::CommandEvent::Character(120))))));
         assert_eq!(printed(vm, "(list (read-event) gcs-done)"), format!("(120 {})", done + 1));
