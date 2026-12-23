@@ -201,8 +201,9 @@ Applies native SGR-8 HIDDEN-RANGES and `romacs-term-hidden'/`invisible' spans."
          (let ((text (gethash field table)))
            (when (and (stringp text) (> (length text) n))
              (puthash field (substring text (- n)) table)
+             (when (and (eq table obj) (gethash "lines" obj))
+               (puthash "lines" (romacs-agent-term-wait--line-count (gethash key obj)) obj))
              (puthash "note" "Output or status truncated to tail. Use romacs_buffer_read for earlier text." obj))))
-       (when (gethash "lines" obj) (puthash "lines" (romacs-agent-term-wait--line-count (gethash key obj)) obj))
        obj))))
 
 (defun romacs-agent-term-wait--recent (lines unwrap)

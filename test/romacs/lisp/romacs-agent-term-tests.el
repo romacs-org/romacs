@@ -614,6 +614,10 @@
         (should (member tool names))))))
 
 
+(ert-deftest romacs-agent-term-line-count-work ()
+  (let ((obj (romacs-mcp--object "text" "one" "lines" 1)))
+    (cl-letf (((symbol-function 'romacs-agent-term-wait--line-count) (lambda (_) (ert-fail "recount"))))
+      (should (= 1 (gethash "lines" (romacs-agent-term-wait--fit obj)))))))
 (ert-deftest romacs-agent-term-wire-id ()
   (let* ((id (make-string 1022 ?a))
          (romacs-mcp--active (list :message (romacs-mcp--object "id" id)))
