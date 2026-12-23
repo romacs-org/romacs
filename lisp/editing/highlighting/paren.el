@@ -152,7 +152,7 @@ The predicate is passed as argument to `buffer-match-p', which see."
   "Toggle visualization of matching parens (Show Paren mode).
 
 When enabled, any matching parenthesis is highlighted in `show-paren-style'
-after `show-paren-delay' seconds of Emacs idle time.
+after `show-paren-delay' seconds of Romacs idle time.
 
 Also see `show-paren-predicate', which controls which buffers
 this mode is enabled in.

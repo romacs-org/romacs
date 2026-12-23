@@ -347,7 +347,7 @@ anything that the functions on `selection-converter-alist' know about."
   nil)
 
 (cl-defgeneric gui-backend-selection-owner-p (_selection)
-  "Whether the current Emacs process owns the given X Selection.
+  "Whether Romacs owns the given X Selection.
 The arg should be the name of the selection in question, typically one of
 the symbols `PRIMARY', `SECONDARY', or `CLIPBOARD'.
 \(Those are literal upper-case symbol names, since that's what X expects.)"
@@ -443,7 +443,7 @@ Interactively, this command sets the primary selection.  Without
 prefix argument, it reads the selection in the minibuffer.  With
 prefix argument, it uses the text of the region as the selection value.
 
-Note that on MS-Windows, primary and secondary selections set by Emacs
+Note that on MS-Windows, primary and secondary selections set by Romacs
 are not available to other programs."
   (interactive (if (not current-prefix-arg)
 		   (list 'PRIMARY (read-string "Set text for pasting: "))

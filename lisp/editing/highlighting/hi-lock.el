@@ -89,7 +89,6 @@
 
 (defgroup hi-lock nil
   "Interactively add and remove font-lock patterns for highlighting text."
-  :link '(custom-manual "(emacs)Highlight Interactively")
   :group 'font-lock)
 
 (defcustom hi-lock-file-patterns-range 10000
