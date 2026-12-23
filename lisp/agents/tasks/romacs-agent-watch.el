@@ -228,7 +228,9 @@ stay due until idle.  The last tick retires the watch."
                    (memq (romacs-agent-tools--tell
                           task (format "[watch: %s #%d%s] (romacs_task_watch, every %ds)\n%s"
                                        (plist-get watch :interval) ticks (if max (format "/%d" max) "")
-                                       every (plist-get watch :prompt)))
+                                       every (plist-get watch :prompt))
+                          nil nil nil nil (lambda () (and (eq task (gethash id romacs-agent--sessions))
+                                                         (memq due (gethash id romacs-agent-watch--watches)))))
                          '(queued sent steered interrupting)))
           (if (and max (>= ticks max))
               (romacs-agent-watch--forget id (list due))

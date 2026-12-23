@@ -291,16 +291,17 @@ owns the sessions none delegated); else a `user-error' saying who may do WHAT."
 
 (add-hook 'romacs-agent-hold-functions #'romacs-agent-tools--replacing-p)
 
-(defun romacs-agent-tools--next-message (child text delivery valid messages replaced)
+(defun romacs-agent-tools--next-message (child text delivery valid messages replaced admit)
   "Queue TEXT for CHILD's next turn and return its item.
 Hold REPLACED until admission succeeds, then retire those items before
-dispatch.  DELIVERY is the expected route, VALID and MESSAGES as in
+dispatch.  DELIVERY is the expected route, ADMIT, VALID and MESSAGES as in
 `romacs-agent-tools--tell'."
   (let (item)
     (let ((romacs-agent-tools--replacing (if replaced child romacs-agent-tools--replacing)))
       ;; Attaching a starting child again would take its supervisor.
       (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child t))
       (when (eq delivery 'queued) (romacs-agent-issues-told child))
+      (when (and admit (not (funcall admit))) (user-error "Message cancelled during resume"))
       (setq item (romacs-agent-send-later child text nil nil valid messages))
       (dolist (old replaced)
         (romacs-agent-sent-record child old 'superseded)
@@ -312,13 +313,14 @@ dispatch.  DELIVERY is the expected route, VALID and MESSAGES as in
          (romacs-agent--raise child (list :type 'error :text (error-message-string err))))))
     item))
 
-(defun romacs-agent-tools--tell (child text &optional mode valid messages replaced)
+(defun romacs-agent-tools--tell (child text &optional mode valid messages replaced admit)
   "Send TEXT to CHILD and report what happened to its queue item.
 MODE `auto' starts an idle task, steers a running steerable turn, else
 queues; `steer' asks to write into the running turn, `interrupt' cuts it
 short, `replace' supersedes REPLACED, otherwise send as the next turn.
 VALID, when given, is asked before a waiting message goes.  Nil drops
-it.  MESSAGES records its senders (`romacs-agent--input').
+it.  ADMIT, when given, checks ownership after resuming for a next
+turn.  MESSAGES records its senders (`romacs-agent--input').
 Return `sent' or `steered' for a write, `interrupting' or `queued' if
 waiting, `discarded' if dropped, and nil for empty text."
   (romacs-agent-tools--check-message-target child)
@@ -327,7 +329,7 @@ waiting, `discarded' if dropped, and nil for empty text."
            (item (pcase delivery
                    ('steered (romacs-agent-send child text nil valid nil messages))
                    ('interrupting (romacs-agent-send-later child text t nil valid messages))
-                   (_ (romacs-agent-tools--next-message child text delivery valid messages replaced)))))
+                   (_ (romacs-agent-tools--next-message child text delivery valid messages replaced admit)))))
       (cond ((eq (romacs-agent-item-held item) 'written) (if (eq delivery 'steered) 'steered 'sent))
             ((not (memq item (romacs-agent-queue child))) 'discarded)
             ((eq delivery 'interrupting)

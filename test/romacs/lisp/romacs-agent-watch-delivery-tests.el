@@ -69,4 +69,23 @@
       (romacs-agent-watch--tick)
       (should (string-search "A old" (cdar told))))))
 
+(ert-deftest romacs-agent-watch-delivery-resume ()
+  (let ((tell (symbol-function 'romacs-agent-tools--tell)))
+    (dolist (action '(stop replace))
+      (romacs-agent-watch-tests--with
+        (cl-labels ((register (prompt)
+                      (romacs-agent-watch-tests--watch "taskId" "child" "interval" "once"
+                                                        "everySeconds" 600 "maxTicks" 1 "prompt" prompt)))
+          (register "old")
+          (cl-letf (((symbol-function 'romacs-agent-tools--tell) tell)
+                    ((symbol-function 'romacs-agent--continue)
+                     (lambda (s &rest _) (if (eq action 'stop) (romacs-agent-watch-stop s) (register "new"))))
+                    ((symbol-function 'romacs-agent-send-later)
+                     (lambda (_ text &rest _) (push text told) (romacs-agent-item text))))
+            (romacs-agent-watch-tests--due "child"))
+          (should-not told)
+          (when (eq action 'replace)
+            (romacs-agent-watch-tests--due "child")
+            (should (string-suffix-p "new" (cdar told)))))))))
+
 (provide 'romacs-agent-watch-delivery-tests)
