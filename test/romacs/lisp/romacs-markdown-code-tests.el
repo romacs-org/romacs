@@ -174,6 +174,31 @@ and takes point to its place in it."
       (should (equal (buffer-string) "- ```elisp\n  (defun f ()\n    x)\n  ```\n"))
       (should (looking-at "x)")))))
 
+(ert-deftest romacs-markdown-code-edit-after-its-source-changed ()
+  "An unchanged edit writes nothing over a source changed meanwhile, and a
+changed one is refused, for the fence's indentation as for the body."
+  (pcase-dolist (`(,from ,to ,source)
+                 '(("  ~~~" " ~~~" " ~~~\n\tpass\n  ~~~\n")
+                   ("\tpass" "\tfail" "  ~~~\n\tfail\n  ~~~\n")
+                   ("  ~~~\n\tpass\n  ~~~\n" "gone\n" "gone\n")))
+    (dolist (edited '(nil t))
+      (romacs-markdown-code-tests--with "  ~~~\n\t|pass\n  ~~~\n"
+        (let ((markdown (current-buffer)))
+          (romacs-markdown-code-tests--editing
+            (should (equal (buffer-string) "  pass\n"))
+            (with-current-buffer markdown
+              (goto-char (point-min))
+              (search-forward from)
+              (replace-match to t t)
+              (set-buffer-modified-p nil))
+            (if (not edited)
+                (romacs-markdown-code-finish)
+              (insert "x")
+              (should-error (romacs-markdown-code-finish) :type 'user-error)
+              (should (buffer-live-p edit))))
+          (should (equal (buffer-string) source))
+          (should-not (buffer-modified-p)))))))
+
 ;;; The language's mode
 
 (ert-deftest romacs-markdown-code-mode-by-language ()

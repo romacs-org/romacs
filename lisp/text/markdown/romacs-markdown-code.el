@@ -134,7 +134,8 @@ given per-line PREFIXES."
 (defvar-local romacs-markdown-code--source nil
   "Plist tracking the source Markdown block for this edit buffer:
 `:start', `:beg', `:end' markers, `:open' opening fence line, `:close'
-closing fence text, and `:body-text' original raw body text.  Nil for a
+closing fence text, `:prefix' what its lines follow, `:body-text' original
+raw body text, and `:text' the code this buffer was opened with.  Nil for a
 copy.  Outlives a change of major mode.")
 (put 'romacs-markdown-code--source 'permanent-local t)
 
@@ -249,6 +250,8 @@ read-only buffer opens as a copy (`romacs-markdown-code-open')."
                                     (goto-char start)
                                     (buffer-substring-no-properties start (line-end-position)))
                             :close (buffer-substring-no-properties (cdr body) (plist-get code :end))
+                            :prefix (plist-get code :prefix)
+                            :text (romacs-markdown-code-text code)
                             :body-text (buffer-substring-no-properties (car body) (cdr body))))))
         ;; In the edit buffer, current as it is shown.
         (romacs-markdown-code-open code)
@@ -281,6 +284,7 @@ Signal a `user-error' if the block was deleted or modified since editing began."
                  (= (car cur-body) beg)
                  (= (cdr cur-body) end)
                  (string= cur-open (plist-get source :open))
+                 (string= (plist-get current :prefix) (plist-get source :prefix))
                  (string= (buffer-substring-no-properties end (plist-get current :end))
                           (plist-get source :close))
                  (string= (buffer-substring-no-properties beg end) (plist-get source :body-text)))
@@ -317,7 +321,8 @@ its fences when needed, and return the mapped point position."
 (defun romacs-markdown-code--write-back ()
   "Put this buffer's code, all of it, in place of its block's, as the
 block writes it, lengthening the fences if needed, and return where point
-is there.  Code left as it was leaves the block as it was."
+is there.  Code left as it was opened writes nothing, whatever has become
+of the block."
   (let* ((source romacs-markdown-code--source)
          (pair (save-restriction
                  (widen)
@@ -325,15 +330,17 @@ is there.  Code left as it was leaves the block as it was."
                        (buffer-substring-no-properties (point-min) (point)))))
          (text (car pair)))
     (with-current-buffer (romacs-markdown-code--source-buffer)
-      (barf-if-buffer-read-only)
       (save-restriction
         (widen)
-        (let ((current (romacs-markdown-code--verify-source source)))
-          (if (string= text (romacs-markdown-code-text current))
-              (romacs-markdown-code--position current (length (cdr pair)))
-            ;; The closing fence starts its own line.
-            (unless (or (string-empty-p text) (string-suffix-p "\n" text)) (setq text (concat text "\n")))
-            (romacs-markdown-code--apply-write current text (cdr pair))))))))
+        (if (string= text (plist-get source :text))
+            (let* ((start (marker-position (plist-get source :start)))
+                   (current (romacs-markdown-code-at start)))
+              (if current (romacs-markdown-code--position current (length (cdr pair))) start))
+          (barf-if-buffer-read-only)
+          ;; The closing fence starts its own line.
+          (unless (or (string-empty-p text) (string-suffix-p "\n" text)) (setq text (concat text "\n")))
+          (romacs-markdown-code--apply-write
+           (romacs-markdown-code--verify-source source) text (cdr pair)))))))
 
 (defun romacs-markdown-code--close (&optional pos)
   "Close this edit buffer and show its block's buffer, point at POS."
