@@ -303,6 +303,20 @@ fn coding_conversion_quits_between_chunks() {
     reaches("romacs--decode-output", setup, "(list utf8-bytes 'utf-8-auto)", "t");
 }
 
+/// Coding detection makes nothing until its scans end, and copies a
+/// multibyte string before them.
+#[test]
+fn coding_detection_quits_between_chunks() {
+    let setup = "(progn (detect-coding-string \"a\")
+                   (setq ascii (make-string 50000 ?x)
+                         nulls (make-string 50000 0)
+                         text (make-string 50000 ?é)))";
+    for text in ["ascii", "nulls", "text"] {
+        reaches("detect-coding-string", setup, &format!("(list {text})"), "t");
+        reaches("detect-coding-string", setup, &format!("(list {text} t)"), "t");
+    }
+}
+
 #[test]
 fn compare_buffer_substrings_quits_between_chunks() {
     let setup = "(progn (setq b1 (get-buffer-create \"cmp-1\") b2 (get-buffer-create \"cmp-2\")) \
