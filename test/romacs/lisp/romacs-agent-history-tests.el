@@ -545,7 +545,7 @@ replacement prompt branching from the first."
             (forward-line 1)
             (let ((map (get-text-property (point) 'keymap)))
               (should (eq map romacs-agent-history-text-map))
-              (should (eq (keymap-lookup map "g") #'undefined))
+              (should (eq (keymap-lookup map "g") #'romacs-agent-history-refresh))
               (should (eq (keymap-lookup map "u") #'undefined)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-file file))))

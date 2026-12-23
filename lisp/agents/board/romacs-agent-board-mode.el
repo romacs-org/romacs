@@ -39,15 +39,18 @@
                (romacs-agent-log-source-commands-p (or romacs-agent-board--drawn-source romacs-agent-board-source)))
     (user-error "These sessions are another machine's: shown, not acted on from here")))
 
-(defun romacs-agent-board--acknowledge ()
-  "Accept the selected window's current row."
-  (setq romacs-agent-board--lost (assq-delete-all (selected-window) romacs-agent-board--lost)))
+(defun romacs-agent-board--acknowledge (&optional window ids)
+  "Accept WINDOW's row, with IDS only if this command removed one of them."
+  (when-let* ((entry (assq (or window (selected-window)) romacs-agent-board--lost))
+              ((or (not ids) (member (nth 2 entry) ids))))
+    (setq romacs-agent-board--lost (delq entry romacs-agent-board--lost))))
 
 (defun romacs-agent-board--select ()
-  "Accept a deliberate move to a new row."
+  "Accept a deliberate move, even at the last row."
   (when-let* ((entry (assq (selected-window) romacs-agent-board--lost))
-              ((not (equal (cadr entry) (plist-get (romacs-list-row) :id)))))
-    (setq romacs-agent-board--lost (delq entry romacs-agent-board--lost))))
+              ((or (memq this-command '(romacs-list-next romacs-list-previous))
+                   (not (equal (cadr entry) (plist-get (romacs-list-row) :id))))))
+    (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board--selected-row ()
   "Require a deliberate selection if the previous row disappeared."
@@ -176,9 +179,7 @@ all transcripts."
     (unless was-settled
       (push (list id) romacs-agent-board--settled-undo))
     (romacs-agent-board--redraw t)
-    (when-let* ((entry (assq win romacs-agent-board--lost))
-                ((equal id (nth 2 entry))))
-      (setq romacs-agent-board--lost (delq entry romacs-agent-board--lost)))
+    (romacs-agent-board--acknowledge win (list id))
     (unless was-settled
       (if (romacs-agent-board--live-workers-p summary)
           (message "Delegated tasks are still at work. Their results will wait until you bring this thread back.")
@@ -206,8 +207,10 @@ all transcripts."
   "Move this thread under another thread, read, as its parent
 \(`romacs-agent-adopt')."
   (interactive nil romacs-agent-board-mode)
-  (apply #'romacs-agent-adopt (romacs-agent-read-adoption (romacs-agent-id (romacs-agent-board--session))))
-  (romacs-agent-board--redraw t))
+  (let ((id (romacs-agent-id (romacs-agent-board--session))))
+    (apply #'romacs-agent-adopt (romacs-agent-read-adoption id))
+    (romacs-agent-board--redraw t)
+    (romacs-agent-board--acknowledge nil (list id))))
 
 (defun romacs-agent-board--finished-p (shown &optional children parents)
   "Can SHOWN and its descendants retire?  Use the listing's CHILDREN
@@ -253,6 +256,7 @@ turn after any waits.  PARENTS guards against a malformed cycle."
         (when changed (push (reverse changed) romacs-agent-board--settled-undo)))
       (romacs-agent-board--redraw t)
       (if (not changed) (message "No threads still finished")
+        (romacs-agent-board--acknowledge nil changed)
         (message "%s" (romacs-key-hint
                        (format "Settled %d thread%s (\\[romacs-agent-board-undo-settle] to undo)"
                                (length changed) (if (cdr changed) "s" ""))))))))
@@ -261,7 +265,7 @@ turn after any waits.  PARENTS guards against a malformed cycle."
   "Start a new thread on SOURCE, offering this item's project directory."
   (interactive (list (romacs-agent-board--read-machine)) romacs-agent-board-mode)
   (let* ((source (or source romacs-agent-board-source))
-         (row (romacs-agent-board--selected-row))
+         (row (romacs-list-row))
          (shown (or romacs-agent-board--drawn-source romacs-agent-board-source))
          (cwd (and (eq source shown)
                    (cond ((plist-get row :summary) (romacs-agent-summary-cwd (plist-get row :summary)))
@@ -319,7 +323,7 @@ A parent:ID term matches threads directly delegated by session ID."
 (defun romacs-agent-board-narrow-project ()
   "Show only the threads of this item's project, or all of them again."
   (interactive nil romacs-agent-board-mode)
-  (let ((row (romacs-agent-board--selected-row)))
+  (let ((row (romacs-list-row)))
     (setq romacs-agent-board--project
           (unless romacs-agent-board--project
             (or (plist-get row :cwd) (user-error "No project on this line")))
@@ -574,7 +578,8 @@ those recorded by others that want it."
       (unless (romacs-desktop-view-refill)
         (romacs-agent-board--start-over)
         (romacs-agent-board--render buffer nil t)
-        (romacs-agent-board--catch-up)))
+        (romacs-agent-board--catch-up))
+      (when window (romacs-agent-board--acknowledge window)))
     (when window
       (set-window-start window (with-current-buffer buffer (point-min)) t)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)
