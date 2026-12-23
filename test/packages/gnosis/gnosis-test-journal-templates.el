@@ -167,6 +167,55 @@
       (should (= pos (point)))
       (should (buffer-modified-p)))))
 
+(ert-deftest gnosis-test-journal-templates-prompt-owns-entry ()
+  "Moving point during a prompt cannot retarget insertion or capture."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-capture "First day")
+    (let ((first (current-buffer)))
+      (gnosis-journal-date "2001-02-04")
+      (gnosis-journal-capture "Second day")
+      (gnosis-journal-date "2001-02-03")
+      (let ((gnosis-nodes-completing-read-func
+             (lambda (&rest _)
+               (gnosis-journal-date "2001-02-04") "Study")))
+        (call-interactively #'gnosis-journal-insert-template))
+      (with-current-buffer first
+        (goto-char (point-min))
+        (search-forward "Study")
+        (should (equal (gnosis-journal--date-at-point) "2001-02-03")))
+      (gnosis-journal-date "2001-02-03")
+      (cl-letf (((symbol-function 'read-string-from-buffer)
+                 (lambda (&rest _)
+                   (gnosis-journal-date "2001-02-04") "Owned note")))
+        (call-interactively #'gnosis-journal-capture))
+      (goto-char (point-min))
+      (search-forward "Owned note")
+      (should (equal (gnosis-journal--date-at-point) "2001-02-03")))))
+
+(ert-deftest gnosis-test-journal-templates-capture-buffer-input ()
+  "Native buffer input preserves multiline prose without saving or reprompting."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (let ((note "  First thought\nSecond thought Ελληνικά  \n")
+          (calls 0))
+      (cl-letf (((symbol-function 'read-string)
+                 (lambda (&rest _) (ert-fail "Unexpected minibuffer input")))
+                ((symbol-function 'read-string-from-buffer)
+                 (lambda (prompt initial)
+                   (should (equal prompt "Thought "))
+                   (should (equal initial ""))
+                   (cl-incf calls)
+                   note)))
+        (call-interactively (keymap-lookup gnosis-journal-prefix-map "c"))
+        (should (= calls 1))
+        (should (string-suffix-p (concat note "\n") (buffer-string)))
+        (gnosis-journal-capture note)
+        (should (= calls 1))
+        (should (string-suffix-p (concat note "\n") (buffer-string)))
+        (should (buffer-modified-p))
+        (should-not (file-exists-p buffer-file-name))))))
+
 (ert-deftest gnosis-test-journal-templates-capture-prompt-date ()
   "The date is captured before reading a quick note."
   (gnosis-test-journal-templates--with-layouts
@@ -269,6 +318,21 @@
               (should (equal sibling
                              (buffer-substring-no-properties (point) (point-max)))))))))))
 
+(ert-deftest gnosis-test-journal-routing-renamed-nested-thought ()
+  "Thoughts use date-local properties, not literal heading titles."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (let ((gnosis-journal-templates
+           '(("Mine" . (lambda ()
+                         "{*} Envelope\n{***} Σκέψεις\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:END:\nKept\n{****} Child\nChild prose\n{*} Daily Notes\nNot here\n")))))
+      (gnosis-journal-insert-template "Mine"))
+    (gnosis-journal-capture "Routed Ελληνικά\nSecond line")
+    (goto-char (point-min))
+    (search-forward "Routed Ελληνικά")
+    (should (equal (org-get-heading t t t t) "Σκέψεις"))
+    (should (equal (gnosis-journal--date-at-point) "2001-02-03"))
+    (should-not (file-exists-p buffer-file-name))))
+
 (ert-deftest gnosis-test-journal-routing-local-todo-text ()
   "The a binding preserves multiline input and keeps local todos local."
   (gnosis-test-journal-templates--with-layouts
@@ -341,6 +405,49 @@
       (should (equal text (buffer-string)))
       (should (= tick (buffer-chars-modified-tick)))
       (should (= pos (point))))))
+
+(ert-deftest gnosis-test-journal-routing-late-mutations-retain-input ()
+  "Late owner and configuration changes refuse while preserving accepted text."
+  (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
+    (dolist (change '(text mode file replacement config template))
+      (gnosis-test-journal-templates--with-layouts
+        (gnosis-journal-date "2001-02-03")
+        (let ((owner (current-buffer)) (file buffer-file-name)
+              (note "Retained Ελληνικά\nsecond line")
+              (display (symbol-function 'display-buffer))
+              recovery)
+          (cl-letf (((symbol-function 'read-string-from-buffer)
+                     (lambda (&rest _)
+                       (pcase change
+                         ('text (insert "Unrelated edit\n"))
+                         ('mode (fundamental-mode))
+                         ('file (set-visited-file-name (concat file ".new") t))
+                         ('replacement
+                          (set-buffer-modified-p nil)
+                          (kill-buffer owner)
+                          (find-file file)
+                          (insert "Replacement draft\n"))
+                         ('config (setq gnosis-journal-as-gpg t))
+                         ('template (setq gnosis-journal-new-entry-template "Empty")))
+                       note))
+                    ((symbol-function 'display-buffer)
+                     (lambda (buffer &rest args)
+                       (when (and (bufferp buffer)
+                                  (string-prefix-p "*Gnosis journal recovery*"
+                                                   (buffer-name buffer)))
+                         (setq recovery buffer))
+                       (apply display buffer args))))
+            (should-error (call-interactively command) :type 'user-error))
+          (should (buffer-live-p recovery))
+          (with-current-buffer recovery
+            (should (equal note (buffer-string)))
+            (set-buffer-modified-p nil))
+          (kill-buffer recovery)
+          (when (buffer-live-p owner)
+            (with-current-buffer owner
+              (should-not (string-match-p "Retained" (buffer-string)))
+              (when (eq change 'text)
+                (should (string-match-p "Unrelated edit" (buffer-string)))))))))))
 
 (ert-deftest gnosis-test-journal-routing-new-date-cancel-empty-and-template ()
   "New-date failure creates no date; successful templates run once."
@@ -608,6 +715,74 @@
         (should (string-match-p (if (equal key "t") "\\[\\[id:" "Recovered draft")
                                 (buffer-string)))
         (when layout (should (string-match-p "Unrelated hook edit" (buffer-string))))))))
+
+(ert-deftest gnosis-test-journal-routing-id-callback-owner-refusal ()
+  "Native ID callbacks cannot redirect a new date or lose accepted drafts."
+  (dolist (change '(file mode successor))
+    (dolist (key '("c" "a" "t"))
+      (gnosis-test-journal-templates--with-layouts
+        (ert-info ((format "Callback %s, key %s, layout %S" change key layout))
+          (let* ((source (expand-file-name "tasks.org" gnosis-dir))
+                 (replacement (expand-file-name "replacement.org" gnosis-dir))
+                 (gnosis-journal-todo-files (list source))
+                 (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices)))
+                 (gnosis-journal-new-entry-template "Mine")
+                 (gnosis-journal-templates
+                  '(("Mine" . (lambda () "{*} Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts todos\n:END:\n"))))
+                 (buffers (buffer-list))
+                 target file successor)
+            (with-temp-file source (insert "* TODO Source\nBody\n"))
+            (let ((org-property-changed-functions
+                   (list (lambda (property _value)
+                           (when (and (equal property "ID") buffer-file-name
+                                      (file-in-directory-p buffer-file-name gnosis-journal-dir))
+                             (setq target (current-buffer) file buffer-file-name)
+                             (if (eq change 'mode)
+                                 (fundamental-mode)
+                               (set-visited-file-name replacement t))
+                             (setq-local header-line-format "Callback state retained")
+                             (when (eq change 'successor)
+                               (setq successor (find-file-noselect file))
+                               (with-current-buffer successor
+                                 (insert "Successor draft\n"))))))))
+              (cl-letf (((symbol-function 'read-string-from-buffer)
+                         (lambda (&rest _) "Recovered Ελληνικά\nsecond line"))
+                        ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+                (should-error (call-interactively (keymap-lookup gnosis-journal-prefix-map key))
+                              :type 'user-error)))
+            (should (buffer-live-p target))
+            (with-current-buffer target
+              (should (equal (buffer-string) ""))
+              (should (equal buffer-file-name (if (eq change 'mode) file replacement)))
+              (should (eq major-mode (if (eq change 'mode) 'fundamental-mode 'org-mode)))
+              (should (equal header-line-format "Callback state retained")))
+            (when successor
+              (with-current-buffer successor
+                (should (equal buffer-file-name file))
+                (should (equal (buffer-string) "Successor draft\n"))))
+            (should-not (file-exists-p file))
+            (should-not (file-exists-p replacement))
+            (should-not (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d")))
+            (if (equal key "t")
+                (with-current-buffer (get-file-buffer source)
+                  (goto-char (point-min))
+                  (should (org-id-get))
+                  (should (buffer-modified-p))
+                  (should (equal "* TODO Source\nBody\n"
+                                 (with-temp-buffer
+                                   (insert-file-contents source)
+                                   (buffer-string)))))
+              (let ((recovery
+                     (seq-find (lambda (buffer)
+                                 (and (not (memq buffer buffers))
+                                      (string-prefix-p "*Gnosis journal recovery*" (buffer-name buffer))))
+                               (buffer-list))))
+                (should recovery)
+                (should (get-buffer-window recovery))
+                (with-current-buffer recovery
+                  (should (equal (buffer-string) "Recovered Ελληνικά\nsecond line"))
+                  (set-buffer-modified-p nil))
+                (kill-buffer recovery)))))))))
 
 (define-derived-mode gnosis-test-journal-org-mode org-mode "Journal test")
 
