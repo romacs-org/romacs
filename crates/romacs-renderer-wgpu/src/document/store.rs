@@ -397,7 +397,7 @@ impl DocumentStore {
             ticked.moving |= doc.glide.is_some();
             if doc.dirty {
                 ticked.redrawn |= redraw(id, doc, scale, &self.sender, host);
-                if !ticked.moving {
+                if doc.glide.is_none() {
                     tell_place(id, doc, &mut self.events);
                 }
             }

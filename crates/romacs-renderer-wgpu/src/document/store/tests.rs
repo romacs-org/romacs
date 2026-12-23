@@ -280,6 +280,26 @@ fn a_scroll_one_late_tick_ends_tells_its_place() {
     assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 4));
 }
 
+/// The views come in no fixed order: try enough pairs to meet both.
+#[test]
+fn a_jump_is_told_while_another_view_scrolls() {
+    for pair in 0..16 {
+        let (mut store, _, mut host, now) = opened(10);
+        let (scrolling, jumping) = (2 * pair + 2, 2 * pair + 3);
+        for id in [scrolling, jumping] {
+            store.create(id, (600, 800));
+            store.sender().send(Message::Opened(id, Ok(opening(source(10), 10)))).unwrap();
+        }
+        for _ in 0..3 { store.tick(now, &mut host); }
+        store.take_events();
+        store.update(scrolling, DocumentChange::Scroll { lines: 0.0, pages: 5.0 });
+        store.update(jumping, DocumentChange::Goto { page: 3, y: None, center: false });
+        store.tick(now + Duration::from_millis(8), &mut host);
+        store.tick(now + Duration::from_millis(16), &mut host);
+        assert!(matches!(store.take_events().as_slice(), [(id, DocumentEvent::Moved(place))] if *id == jumping && place.page == 3), "pair {pair}");
+    }
+}
+
 #[test]
 fn goto_before_opening_lands_once_open() {
     let mut store = DocumentStore::default();
