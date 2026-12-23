@@ -215,6 +215,22 @@ An unconfirmed write clears the old permission without granting another."
 (defvar romacs-agent--writing nil
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
 
+(defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
+  "Outstanding (PARTS CONNECTION REQUEST BRIEF) per session, newest first.")
+
+(defvar romacs-agent--input-echo-function nil
+  "Function of SESSION and INPUT confirming a queue group's write.")
+
+(defun romacs-agent--write-line (session connection line journal)
+  "Reserve SESSION's JOURNAL group before sending LINE on CONNECTION.
+Its echo may arrive before the send returns."
+  (when (and journal (eq session (car romacs-agent--writing))
+             (memq (cadr romacs-agent--writing) (romacs-agent-queue session)))
+    (push (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
+                (and (gethash "romacsBrief" journal) (romacs-agent-brief session)))
+          (gethash session romacs-agent--unconfirmed)))
+  (process-send-string connection line))
+
 (defun romacs-agent--written (unsure)
   "The items being written (`romacs-agent--writing') are: `written',
 never sent or restored again, and so are the drafts they are

@@ -43,7 +43,7 @@ whose supervisor ended says so: it resumes with `romacs-agent-resume'."
                            (romacs-mcp--object "write" (romacs-agent--json object) "journal" (romacs-agent--json journal))
                          (romacs-mcp--object "write" (romacs-agent--json object))))
                       "\n")))
-    (cond ((process-live-p connection) (process-send-string connection line))
+    (cond ((process-live-p connection) (romacs-agent--write-line session connection line journal))
           ;; A message never attaches (`romacs-agent--may-write-p').
           (journal (user-error "Session %s is not attached: its message waits" (romacs-agent-title session)))
           ;; A stopped supervisor leaves its socket: only a connection says it listens.
@@ -180,6 +180,9 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
+  (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
+    (process-put process 'host-run (gethash "hostRun" status)))
+  (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
   (romacs-agent--kept session process)
   (romacs-agent--send-held session process)
   (remhash session romacs-agent--reattaching)
@@ -723,6 +726,9 @@ ends."
   "RECORD, SESSION's, is a held note come back from its supervisor: let
 it go.  Never for a replay's copy (`romacs-agent--copies'): it shares
 the session's id, and an old note there may share a held one's."
+  (when-let* ((input (gethash "in" record))
+              ((hash-table-p input)) (confirm romacs-agent--input-echo-function))
+    (funcall confirm session input))
   (when-let* (((not (romacs-agent--replay-copy-p session)))
               (note (gethash "note" record))
               ((hash-table-p note))

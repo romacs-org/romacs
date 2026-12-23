@@ -649,11 +649,16 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "a")
       (romacs-agent-send-later session "b")
       (romacs-agent-send-later session "first" t)
-      (romacs-agent-send session "steer")
+      (let (input)
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (_ line) (setq input (json-parse-string (gethash "journal" (json-parse-string line)))))))
+          (romacs-agent-send session "steer"))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "a" "b" "steer")))
+        (romacs-agent--confirm-input session input))
       (romacs-agent-send-later session "checked" nil nil #'always)
       (should (file-exists-p mark))
       (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "a" "b")))
-      ;; Its steer went at once: never kept past its write.  Made again,
+      ;; Its steer went at once: never kept past its echo.  Made again,
       ;; one sent to it as it loads goes after what was kept.
       (let ((again (romacs-agent--make :id id :harness 'claude :state 'running :title "kept")))
         (romacs-agent-test-attach again t)
