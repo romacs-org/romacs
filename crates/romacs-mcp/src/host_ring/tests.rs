@@ -33,38 +33,6 @@ fn replay_vec(store: &mut RingStore, from: u64) -> Vec<Json> {
 }
 
 #[test]
-fn unanswered_requests_survive_their_turn_once_and_clear_on_reply_or_exit() {
-    let dir = temp_dir("requests");
-    let mut ring = RingStore::open(&dir, None, 0, "codex".into(), "run".into()).unwrap();
-    keep_one(&mut ring, 1, "in", &json!({"method": "turn/start"}));
-    let ask = json!({"method":"item/commandExecution/requestApproval", "id":9});
-    keep_one(&mut ring, 2, "out", &ask);
-    keep_one(&mut ring, 3, "out", &ask);
-    keep_one(&mut ring, 4, "out", &json!({"method": "turn/completed"}));
-
-    let (snapshot, meta) = ring.chat_snapshot();
-    assert_eq!(meta["state"], "ask");
-    assert_eq!(snapshot, [rec(3, "out", &ask).2]);
-    let status = read_status(&dir);
-    assert_eq!(status["attention"], 1);
-    assert_eq!(status["asksBytes"], snapshot[0].len());
-    assert_eq!(replay_vec(&mut ring, 3).len(), 2);
-
-    keep_one(&mut ring, 5, "in", &json!({"id":9, "result":{}}));
-    assert!(ring.chat_snapshot().0.is_empty());
-    assert_eq!(read_status(&dir)["state"], "idle");
-    keep_one(&mut ring, 6, "out", &ask);
-    keep_one(&mut ring, 7, "exit", &json!(5));
-    assert!(ring.chat_snapshot().0.is_empty());
-    let status = read_status(&dir);
-    assert_eq!(status["state"], "exited");
-    assert_eq!(status["failed"], "exited 5");
-    assert_eq!(status["attention"], 0);
-    assert_eq!(status["asksBytes"], 0);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn ring_drops_finished_turn_only_on_complete_log_evidence() {
     let dir = temp_dir("evidence");
     let log = dir.join("claude.jsonl");
@@ -641,6 +609,32 @@ fn claude_unsolicited_turn_followed_by_active_turn_does_not_resurrect_earlier_ta
 }
 
 #[test]
+fn own_turn_opens_on_resumed_claude_init_or_codex_start() {
+    for harness in ["codex", "claude"] {
+        let dir = temp_dir("own-turn");
+        let mut store = RingStore::open(&dir, None, 0, harness.into(), "run".into()).unwrap();
+        let (start, end) = if harness == "claude" {
+            keep_one(&mut store, 1, "note", &json!({"type":"run", "harness":"claude", "resumeTurn":true}));
+            (json!({"type":"system","subtype":"init","session_id":"s"}), json!({"type":"result","subtype":"success"}))
+        } else {
+            keep_one(&mut store, 1, "out", &json!({"id":"thread/resume:1","result":{"thread":{"id":"s"}}}));
+            let event = |method| json!({"method":method,"params":{"threadId":"s","turn":{"id":"own"}}});
+            (event("turn/started"), event("turn/completed"))
+        };
+        keep_one(&mut store, 2, "out", &start);
+        let status = read_status(&dir);
+        assert_eq!(status["state"], "running", "{harness}");
+        assert_eq!(status["turnSeq"], 2);
+        assert_eq!(store.ack_json(1, true, "ring")["turnSeq"], 2);
+        assert_eq!(replay_vec(&mut store, 0).iter().filter(|v| v["out"] == start).count(), 1);
+        keep_one(&mut store, 3, "out", &end);
+        assert_eq!(read_status(&dir)["state"], "idle");
+        assert!(store.ack_json(2, true, "ring")["turnSeq"].is_null());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn claude_resumed_session_keeps_initial_init_in_handshake_and_tracks_later_unsolicited_turn() {
     let dir = temp_dir("claude-resumed-init");
     // Prior run completed 2 turns before this host started.
@@ -667,4 +661,5 @@ fn claude_resumed_session_keeps_initial_init_in_handshake_and_tracks_later_unsol
 
 mod delta;
 mod page;
+mod requests;
 mod subagent;

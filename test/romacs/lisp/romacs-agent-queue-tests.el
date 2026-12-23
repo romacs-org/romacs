@@ -633,11 +633,8 @@ error event raised on a session, newest first, and `sent' each line written."
     (should (string-match-p "did not stop" (car said)))))
 
 (ert-deftest romacs-agent-queued-messages-outlive-a-restart ()
-  ;; romacs#287: what waits in a session's queue, all data, is kept in the
-  ;; store, its session marked; a session made again (a restart) takes it
-  ;; back in order, a steer as a turn of its own; written, dropped or
-  ;; cleared, it is let go, the mark with its last.  One with a function
-  ;; (a tool's delivery) is not kept.
+  ;; romacs#287: Keep data across restarts in order until echoed or cleared.
+  ;; Items with delivery callbacks stay in memory.
   (romacs-agent-test-with-store
     (make-directory (file-name-directory (romacs-agent-store--file)) t)
     (let* ((id "b0b0b0b0-0000-4000-8000-000000000000")
@@ -649,12 +646,15 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "a")
       (romacs-agent-send-later session "b")
       (romacs-agent-send-later session "first" t)
-      (romacs-agent-send session "steer")
+      (let (input)
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (_ line) (setq input (json-parse-string (gethash "journal" (json-parse-string line)))))))
+          (romacs-agent-send session "steer"))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "a" "b" "steer")))
+        (romacs-agent--confirm-input session input))
       (romacs-agent-send-later session "checked" nil nil #'always)
       (should (file-exists-p mark))
       (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "a" "b")))
-      ;; Its steer went at once: never kept past its write.  Made again,
-      ;; one sent to it as it loads goes after what was kept.
       (let ((again (romacs-agent--make :id id :harness 'claude :state 'running :title "kept")))
         (romacs-agent-test-attach again t)
         (romacs-agent-send-later again "meanwhile")

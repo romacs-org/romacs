@@ -472,7 +472,9 @@
                                                      (romacs-mcp--object "type" "text" "text" "awake"))))))))
 
 (defun romacs-agent-approval-tests--reattach (session seq &optional status)
-  (cl-letf (((symbol-function 'process-put) #'ignore)
+  (cl-letf (((romacs-agent-connection session) 'proc)
+            ((symbol-function 'process-live-p) (lambda (p) (eq p 'proc)))
+            ((symbol-function 'process-put) #'ignore)
             ((symbol-function 'romacs-agent--kept) #'ignore)
             ((symbol-function 'romacs-agent--send-held) #'ignore))
     (let ((romacs-agent-caught-up-functions nil) (romacs-agent--advance-function (and status #'romacs-agent--advance)))
@@ -732,6 +734,45 @@ A resume takes up a cut turn.  A message resumes to send a new prompt."
       (romacs-agent--input session "steer"))
     (romacs-agent--apply-record-event session '(:type approval-withdrawn :request-id "b1"))
     (should (eq (romacs-agent-state session) 'running))))
+
+(ert-deftest romacs-agent-approval-claude-cancel ()
+  (let ((session (romacs-agent-approval-tests--session))
+        (romacs-agent-approval-policy 'ask)
+        events)
+    (let ((romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+      (romacs-agent--record session (romacs-mcp--object "seq" 1 "out" (json-parse-string romacs-agent-approval-tests--ask)))
+      (romacs-agent--record session (romacs-mcp--object "seq" 2 "out"
+                                     (romacs-mcp--object "type" "control_request" "request_id" "hook"
+                                                         "request" (romacs-mcp--object "subtype" "hook_callback"))))
+      (should (member "q1" (romacs-agent-questions session)))
+      (dolist (id '("q1" "hook"))
+        (romacs-agent--record session (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "out"
+                                       (romacs-mcp--object "type" "control_cancel_request" "request_id" id))))
+      (should-not (gethash "q1" (romacs-agent-approvals session)))
+      (should-not (romacs-agent-questions session))
+      (should-not (romacs-agent-asks session))
+      (should-not (eq (romacs-agent-state session) 'waiting-approval))
+      (should-not (plist-get (romacs-agent-driver-state session) :owed))
+      (should (equal (cl-loop for e in events when (eq (plist-get e :type) 'answered)
+                              collect (list (plist-get e :request-id) (plist-get e :how)))
+                     '(("q1" harness)))))))
+
+(ert-deftest romacs-agent-approval-old-host-automatic-ask ()
+  (dolist (open '(nil t))
+    (let ((session (romacs-agent-approval-tests--session)))
+      (setf (romacs-agent-state session) 'detached
+            (romacs-agent-driver-state session) (list :turn-open open))
+      (romacs-agent--record session (romacs-mcp--object "seq" 1 "out"
+                                     (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                                        "request" (romacs-mcp--object "subtype" "elicitation"))))
+      (romacs-agent-approval-tests--reattach session 1)
+      (romacs-agent--record session (romacs-mcp--object "seq" 2 "in" (romacs-agent--claude-next session)))
+      (should-not (plist-get (romacs-agent-driver-state session) :owed))
+      (should (eq (romacs-agent-state session) (if open 'running 'idle)))
+      ;; A stale attention count can outlive the request.
+      (setf (romacs-agent-state session) 'detached)
+      (romacs-agent-approval-tests--reattach session 2)
+      (should (eq (romacs-agent-state session) (if open 'running 'idle))))))
 
 (provide 'romacs-agent-approval-tests)
 ;;; romacs-agent-approval-tests.el ends here

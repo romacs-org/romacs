@@ -198,4 +198,18 @@ delegated review task of a registered parent."
     (should (= (gethash "total" (romacs-agent-issues--tool (romacs-mcp--object "hours" 1))) 6))
     (should-error (romacs-agent-issues--tool (romacs-mcp--object "hours" -1)) :type 'user-error)))
 
-;;; romacs-agent-issues-tests.el ends here
+(ert-deftest romacs-agent-issues-retained-rotation ()
+  (romacs-agent-issues-tests--with
+    (let ((file (romacs-agent-issues--file)) (romacs-agent-issues--limit 1))
+      (make-directory (file-name-directory file) t)
+      (with-temp-file file
+        (insert "{\"t\":1,\"kind\":\"sample\"}\n")
+        (dotimes (n 13574)
+          (insert (format "{\"t\":10,\"kind\":\"sample\",\"n\":%d}\n" n))))
+      (romacs-agent-issues-record 'sample task)
+      (let* ((summary (romacs-agent-issues-summary 2 "sample" 2))
+             (recent (gethash "recent" (aref (gethash "kinds" summary) 0))))
+        (should (= (gethash "total" summary) 13575))
+        (should (= (gethash "n" (aref recent 1)) 13573))))))
+
+(provide 'romacs-agent-issues-tests)
