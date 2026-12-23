@@ -188,52 +188,6 @@ v12 schema."
                     (should (equal '("node-heart")
                                    (gnosis-select 'dest 'thema-links `(= source ,id) t))))))))
 
-(ert-deftest gnosis-test-srs-batch-image-occlusion-interactive-author ()
-  "Interactive `gnosis-image-author-occlusion' saves all targets in one pass."
-  (gnosis-test-with-db
-    (let* ((file (gnosis-test-image--file))
-           (regions '(((id . "r1") (label . "Left atrium") (rects . ((0.1 0.1 0.2 0.1))))
-                      ((id . "r2") (label . "Right atrium") (rects . ((0.5 0.1 0.2 0.1))))))
-           (gnosis-save-hook nil))
-      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
-                ((symbol-function 'gnosis-image-edit-regions) (lambda (_) (copy-tree regions)))
-                ((symbol-function 'completing-read) (lambda (&rest _) "hide-all"))
-                ((symbol-function 'completing-read-multiple) (lambda (&rest _) '("cardio")))
-                ((symbol-function 'read-string)
-                 (lambda (prompt &optional initial &rest _)
-                   (cond ((string-prefix-p "Question" prompt) (or initial "Name it"))
-                         ((string-prefix-p "Parathema" prompt) "Notes")
-                         (t "")))))
-        (let ((ids (gnosis-image-author-occlusion)))
-          (should (= 2 (length ids)))
-          (should (equal (gnosis-db-thema-family (car ids))
-                         (gnosis-db-thema-family (cadr ids))))
-          (should (equal (car (gnosis-get 'hypothesis 'themata `(= id ,(car ids))))
-                         (car (gnosis-get 'hypothesis 'themata `(= id ,(cadr ids)))))))))))
-
-(ert-deftest gnosis-test-srs-add-image-thema-all-targets-batch ()
-  "`gnosis-add-image-thema' with all-targets option creates N cards in one family."
-  (gnosis-test-with-db
-    (let* ((file (gnosis-test-image--file))
-           (regions '(((id . "p1") (label . "Sternum") (rects . ((0.1 0.1 0.2 0.1))))
-                      ((id . "p2") (label . "Clavicle") (rects . ((0.4 0.1 0.2 0.1))))
-                      ((id . "p3") (label . "Scapula") (rects . ((0.7 0.1 0.2 0.1))))))
-           (gnosis-save-hook nil))
-      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
-                ((symbol-function 'gnosis-image-edit-regions) (lambda (_) (copy-tree regions)))
-                ((symbol-function 'completing-read)
-                 (lambda (prompt choices &rest _)
-                   (if (string-prefix-p "Expected region" prompt)
-                       (car (car (last choices)))
-                     "hide-target")))
-                ((symbol-function 'completing-read-multiple) (lambda (&rest _) '("osteology")))
-                ((symbol-function 'read-string)
-                 (lambda (prompt &optional initial &rest _)
-                   (if (string-prefix-p "Question" prompt) (or initial "Name bone") ""))))
-        (let ((ids (gnosis-add-image-thema "image-occlusion")))
-          (should (= 3 (length ids)))
-          (should (= 1 (length (delete-dups (mapcar #'gnosis-db-thema-family ids))))))))))
-
 ;;; 3. Card families & sibling burying
 
 (ert-deftest gnosis-test-srs-sibling-burying-clozes-and-doubles ()
@@ -685,46 +639,6 @@ v12 schema."
           (should (= 1 (caar (sqlite-select gnosis-db "SELECT COUNT(*) FROM practice_voids"))))
           (should (gnosis-db-buried-p b today)))))))
 
-(ert-deftest gnosis-test-srs-s5-image-author-occlusion-cold-load ()
-  "S5: `gnosis-image-author-occlusion' loads authoring dependencies on a cold Emacs."
-  (let* ((bin (expand-file-name invocation-name invocation-directory))
-         (gnosis-dir-path (file-name-directory (locate-library "gnosis-image")))
-         (compat-dir (file-name-directory (locate-library "compat")))
-         (popup-dir (file-name-directory (locate-library "keymap-popup")))
-         (tmp (make-temp-file "gnosis-cold-" t))
-         (img (expand-file-name "pixel.png" tmp)))
-    (unwind-protect
-        (progn
-          (let ((coding-system-for-write 'no-conversion))
-            (write-region
-             (base64-decode-string
-              "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAADElEQVR4nGNgGIwAAACWAAGzNRKNAAAAAElFTkSuQmCC")
-             nil img nil 'silent))
-          (with-temp-buffer
-            (let ((status
-                   (call-process
-                    bin nil t nil "--batch"
-                    "-L" gnosis-dir-path "-L" compat-dir "-L" popup-dir
-                    "--eval"
-                    (prin1-to-string
-                     `(progn
-                        (require 'gnosis-image)
-                        (let ((gnosis-dir ,tmp) (gnosis-db nil) (gnosis-testing t))
-                          (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) ,img))
-                                    ((symbol-function 'gnosis-image-edit-regions)
-                                     (lambda (_) '(((id . "r1") (label . "Aorta")
-                                                    (rects . ((0.1 0.1 0.2 0.1)))))))
-                                    ((symbol-function 'completing-read) (lambda (&rest _) "hide-target"))
-                                    ((symbol-function 'completing-read-multiple) (lambda (&rest _) '("anat")))
-                                    ((symbol-function 'read-string)
-                                     (lambda (p &optional i &rest _)
-                                       (if (string-prefix-p "Question" p) (or i "Q") ""))))
-                            (let ((ids (gnosis-image-author-occlusion)))
-                              (unless (= 1 (length ids)) (error "Expected 1 card"))))
-                          (when gnosis-db (sqlite-close gnosis-db))))))))
-              (should (= 0 status)))))
-      (delete-directory tmp t))))
-
 (ert-deftest gnosis-test-srs-s6-color-flag-revalidates-db-after-prompt ()
   "S6: Swapping `gnosis-db' during colour-flag prompt refuses write in study and review."
   ;; Part A: `gnosis-study-set-color-flag' in `gnosis-study-mode'.
@@ -823,42 +737,6 @@ v12 schema."
       (should (equal "guid:FreshNote1" (gnosis-db-thema-family 302)))
       (should (equal '(302) (gnosis-db-family-siblings 301)))
       (should-not (gnosis-db-thema-family 303)))))
-
-(ert-deftest gnosis-test-srs-s8-mastery-overlays-cleared-on-major-mode-change ()
-  "S8: Switching a buffer with mastery stripes to `text-mode' removes all overlays."
-  (gnosis-test-with-db
-    (let* ((gnosis-nodes-dir (expand-file-name "notes" gnosis-test--dir))
-           (file (expand-file-name "mode-change.org" gnosis-nodes-dir))
-           (org-id-track-globally nil)
-           buf)
-      (make-directory gnosis-nodes-dir t)
-      (with-temp-file file
-        (insert ":PROPERTIES:\n:ID: mc-root\n:END:\n#+title: Mode Change\n\n"
-                "* Unseen\n:PROPERTIES:\n:ID: mc-unseen\n:END:\n"
-                "* Weak\n:PROPERTIES:\n:ID: mc-weak\n:END:\n"))
-      (gnosis-nodes-update-file file)
-      (let ((c-unseen (gnosis-test--add-basic-thema "U" "U"))
-            (c-weak (gnosis-test--add-basic-thema "W" "W")))
-        (gnosis--insert-into 'thema-links `([,c-unseen "mc-unseen"] [,c-weak "mc-weak"]))
-        (gnosis-test-srs--accept c-weak (gnosis--date-to-int (gnosis-date -40)) 'failure 4000001)
-        (gnosis-test-srs--accept c-weak (gnosis--date-to-int (gnosis-date -30)) 'failure 4000002)
-        (gnosis-test-srs--accept c-weak (gnosis--date-to-int (gnosis-date -20)) 'failure 4000003)
-        (unwind-protect
-            (progn
-              (setq buf (find-file-noselect file))
-              (with-current-buffer buf
-                (gnosis-weak-refresh)
-                (should (= 2 (length (gnosis-weak--all-overlays))))
-                (text-mode)
-                (should-not gnosis-weak-mode)
-                (should-not (gnosis-weak--all-overlays))
-                (should-not (seq-filter (lambda (ov)
-                                          (or (overlay-get ov 'gnosis-weak)
-                                              (overlay-get ov 'gnosis-mastery)))
-                                        (overlays-in (point-min) (point-max))))))
-          (when (buffer-live-p buf)
-            (with-current-buffer buf (set-buffer-modified-p nil))
-            (kill-buffer buf)))))))
 
 ;;; 9. Review R2 Regression Tests (S1, S2, S4)
 

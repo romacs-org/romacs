@@ -57,7 +57,7 @@ const CRATES: &[&str] = &[
 const BOUNDARY: &str = "crates/romacs-vm/src/host.rs";
 /// host.rs's own modules: its domain submodules and C library calls (`host/sys.rs`).
 const BOUNDARY_MODULES: &str = "crates/romacs-vm/src/host/";
-const FIXTURES: &str = "crates/romacs-vm/tests/host_boundary_fixtures";
+const FIXTURES: &str = "crates/romacs-vm-test-build/tests/host_boundary_fixtures";
 const ENVIRONMENT_OWNERS: &[&str] = &[
     "crates/romacs-vm/src/environment.rs",
     "crates/romacs-vm/src/prims/environment.rs",
@@ -1153,7 +1153,9 @@ fn descriptor_operations(rel: &str, src: &str, v: &Views) -> Vec<Row> {
 }
 
 fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    assert!(root.join("crates/romacs-vm/Cargo.toml").is_file(), "{}: missing crates/romacs-vm", root.display());
+    root
 }
 
 

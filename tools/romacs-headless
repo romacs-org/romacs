@@ -218,6 +218,7 @@ def cmd_start(args) -> int:
     systemd_argv = hl.build_systemd_argv(unit, paths, spec.tools_dir, env, spec.ttl)
     if args.dry_run:
         return emit(_dry_run_payload(spec, paths, unit, env, systemd_argv, warnings))
+    hl.require_locked_x_displays()
     with session_lock(spec.session_id, nonblocking=True):
         if unit_active(unit):
             raise RuntimeError(f'session {spec.session_id!r} is already running (unit {unit})')

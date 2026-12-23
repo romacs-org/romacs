@@ -298,8 +298,10 @@ class Tests(unittest.TestCase):
         self.assertTrue(set(check.impact.SLOW_RULES) <= set(check.impact.STRUCTURAL))
         self.assertNotIn('compile_boundaries', runs['romacs-vm'][1])
         self.assertNotIn('primitive_gc_boundary', runs['romacs-vm'][1])
-        self.assertIn('no_remote_references', runs['romacs-vm'][1])
+        self.assertIn('heap_boundary', runs['romacs-vm'][1])
         self.assertEqual(runs['romacs-vm'][0], ['--test', 'all'])
+        self.assertIn('no_remote_references', runs['romacs-vm-test-build'][1])
+        self.assertEqual(runs['romacs-vm-test-build'][0], ['--tests'])
 
     def test_a_reached_package_runs_whole_but_for_the_slow_rules(self):
         runs = {package: rule for package, _, rule in check.plan(answer(packages=['romacs-vm']), ROOT)}
@@ -645,7 +647,7 @@ class Nonincremental(unittest.TestCase):
                     self.assertTrue({'romacs-vm', 'romacs-vm-gui'} <= nonincremental, nonincremental)
         _, calls = self.run_stage(selections[0], threads=8)
         normal = [cmd for cmd, env in calls if cmd[1] == 'nextest' and env['CARGO_INCREMENTAL'] == '1']
-        self.assertEqual(workers(normal), [('romacs-vm', '8'), ('romacs-vm-gui', '1')])
+        self.assertEqual(workers(normal), [('romacs-vm', '8'), ('romacs-vm-gui', '1'), ('romacs-vm-test-build', '8')])
 
     def test_shared_nonincremental_target_for_the_gate_profile(self):
         stage, calls = self.run_stage(answer(files=[self.BINARY]), incremental='0')
