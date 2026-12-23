@@ -512,4 +512,26 @@ attach."
         (should-not (romacs-agent-unconfirmed-messages s))
         (should-error (romacs-agent-resolve-queued s "missing" action) :type 'user-error)))))
 
+(ert-deftest romacs-agent-reattach-resolves-only-proven-ring-deliveries ()
+  (dolist (harness '(claude codex agy))
+    (dolist (action '(resend discard))
+      (romacs-agent-test-with-store
+        (let* ((id (romacs-agent--uuid))
+               (dir (expand-file-name id (romacs-agent--state-root)))
+               (s (romacs-agent--make :id id :dir dir :state 'ended :harness harness))
+               (text "maybe\nkeep all of this"))
+          (make-directory dir t)
+          (write-region "{\"seq\":3,\"in\":{\"romacsQueued\":\"sent\"}}\n"
+                        nil (expand-file-name "journal.jsonl" dir) nil 'silent)
+          (romacs-agent-store-queued-put id (romacs-agent-item "already" :id "sent" :position 1 :held 'sending))
+          (romacs-agent-store-queued-put id (romacs-agent-item text :id "maybe" :position 2 :held 'sending))
+          (romacs-agent--restore-queue s nil)
+          (should-not (romacs-agent-queue s))
+          (should (equal (mapcar #'car (romacs-agent-store-queued id)) (list text)))
+          (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages s)) (list text)))
+          (romacs-agent-resolve-queued s "maybe" action)
+          (should (equal (mapcar #'car (romacs-agent-queue s)) (and (eq action 'resend) (list text))))
+          (should-not (romacs-agent-unconfirmed-messages s))
+          (should-error (romacs-agent-resolve-queued s "maybe" action) :type 'user-error))))))
+
 ;;; romacs-agent-reattach-tests.el ends here

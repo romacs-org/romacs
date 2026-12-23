@@ -620,14 +620,15 @@ listening, serve their relays, sweep what ended processes left, and say so."
 
 (defun romacs-agent--delivery-status (session kept &optional quiet)
   "Return (SENT . UNSURE) for messages KEPT for SESSION.
-Warn once in queue order unless QUIET.  Messages in flight stay uncertain."
-  (let* ((sending nil)
-         (check (cl-loop for item in kept
-                         for id = (romacs-agent-item-id item)
-                         if (eq (romacs-agent-item-held item) 'sending) do (push id sending)
-                         else collect id))
+Warn once in queue order unless QUIET.  A sending row needs positive proof."
+  (let* ((check (mapcar #'romacs-agent-item-id kept))
          (records (and check (romacs-agent--sent-queued session check)))
-         (unsure (nconc (nreverse sending) (cdr records))))
+         (known (romacs-agent--queued-id-set (append (car records) (cdr records))))
+         (unsure (append (cdr records)
+                         (cl-loop for item in kept for id = (romacs-agent-item-id item)
+                                  when (and (eq (romacs-agent-item-held item) 'sending)
+                                            (not (and known (gethash id known))))
+                                  collect id))))
     (when-let* (((not quiet)) (ids (romacs-agent--queued-id-set unsure))
                 (texts (cl-loop for item in kept
                                 when (gethash (romacs-agent-item-id item) ids)
