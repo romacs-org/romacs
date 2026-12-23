@@ -166,7 +166,7 @@ fn a_wrong_type_names_the_predicate_and_argument_gnu_does() {
     for (predicate, calls) in [
         ("stringp", &["format X", "get-buffer X", "switch-to-buffer X", "string-as-unibyte X", "string-as-multibyte X", "string-to-unibyte X"][..]),
         ("symbolp", &["boundp X", "fboundp X", "set X 1", "makunbound X", "make-local-variable X", "make-variable-buffer-local X", "symbol-value X",
-            "special-variable-p X", "defalias X 'car"]),
+            "special-variable-p X", "defalias X 'car", "documentation-property X 'variable-documentation", "documentation-property X 'p"]),
         ("fixnump", &["byte-to-position X", "split-window-internal nil X nil nil"]),
         ("integerp", &["unibyte-string X", "unibyte-string 1 X", "set-window-new-pixel nil X", "set-window-margins nil X", "set-window-margins nil 1 X"]),
         ("integer-or-marker-p", &["position-bytes X", "buffer-substring X 1", "buffer-substring 1 X", "buffer-substring-no-properties X X",
