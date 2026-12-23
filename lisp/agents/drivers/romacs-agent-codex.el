@@ -385,6 +385,7 @@ steers): each (TEXT IMAGES), oldest first."
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
+                   :now (and (plist-get state :usage-read) (float-time))
                    :provider (romacs-agent-provider session) :thread (romacs-agent-harness-session session)
                    :interrupted (romacs-agent-interrupted session))))
           (t (let ((own (romacs-agent-harness-session session)) (params (gethash "params" line)))

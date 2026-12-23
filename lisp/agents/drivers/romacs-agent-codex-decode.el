@@ -493,14 +493,18 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     (when (equal (plist-get state :usage-read)
                  (list id (plist-get context :provider) (plist-get context :thread)))
       (let* ((error (or (romacs-agent-driver-rpc-error line)
-                        (and known (not (equal account known)) "Codex usage account changed")
-                        (unless (and (hash-table-p result) (eq (gethash "ordinaryUsageAllowed" result) t))
-                          "Codex did not confirm ordinary usage")))
-             (report (and (not error) (car (romacs-agent--codex-rate-limits-events result)))))
+                        (and known (not (equal account known)) "Codex usage account changed")))
+             (allowed (and (hash-table-p result) (gethash "ordinaryUsageAllowed" result)))
+             (report (and (not error) (hash-table-p result) (car (romacs-agent--codex-rate-limits-events result)))))
         (list (list :type 'record-state
                     :state (list :driver-state (list :usage-read nil :usage-account (or known account))))
-              (if report (append report '(:snapshot t))
-                (list :type 'rate-limit :paused (or error "No Codex usage windows"))))))))
+              (cond ((and report (eq allowed t)) (append report '(:snapshot t)))
+                    ;; A refusal can supply a missing reset, but cannot reopen the account.
+                    ((and report (eq allowed :false)
+                          (eq (plist-get (romacs-agent-usage-summary report (plist-get context :now)) :status) 'rejected))
+                     report)
+                    (t (list :type 'rate-limit :paused (or error (if (eq allowed t) "No Codex usage windows"
+                                                                  "Codex did not confirm ordinary usage"))))))))))
 
 (defun romacs-agent--codex-rate-limits-events (params)
   "Decode Codex account usage PARAMS into a `rate-limit' patch of its

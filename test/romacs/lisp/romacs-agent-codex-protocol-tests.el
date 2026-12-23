@@ -351,5 +351,22 @@
             (should-not (plist-get (romacs-agent-driver-state session) :usage-read))
             (should (= (romacs-agent-last-time session) 1000.0))))))))
 
+(ert-deftest romacs-agent-codex-usage-denied-reset ()
+  (romacs-agent-codex-tests--with ()
+    (romacs-agent-codex-tests--ready session)
+    (let* ((line (romacs-agent--codex-usage-request session))
+           (reset (+ 3600 (floor (float-time))))
+           (full (romacs-mcp--object "usedPercent" 100 "resetsAt" reset))
+           report (romacs-agent-event-functions
+                   (list (lambda (_ event) (when (eq (plist-get event :type) 'rate-limit) (setq report event))))))
+      (feed "in" line)
+      (out "id" (gethash "id" line) "result"
+           (romacs-mcp--object "accountId" "a" "ordinaryUsageAllowed" :false
+                               "rateLimits" (romacs-mcp--object "primary" full)))
+      (let* ((known (list :windows (list (romacs-agent-usage-window "five_hour" 1 nil))))
+             (summary (romacs-agent-usage-summary (romacs-agent-usage-apply known report (float-time)) (float-time))))
+        (should (eq (plist-get summary :status) 'rejected))
+        (should (equal (plist-get summary :resets) reset))))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
