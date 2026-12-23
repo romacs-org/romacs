@@ -516,11 +516,15 @@ impl<'l, 'a> Source<'l, 'a> {
         // image.el animates an image by changing its `:index' in place and
         // forcing only the buffer it names (`image-show-frame'): a window
         // showing one is not reused, another view of it included. A still
-        // image's spec is not copied: its property is read by the key.
+        // image's spec is not copied: its property is read by the key, and
+        // its file's name or data can be written in place.
         match self.leaf.pair(spec) {
             Some((head, plist)) if head == s.image => {
                 let (animate, index) = (self.leaf.intern(":animate-buffer"), self.leaf.intern(":index"));
                 if self.leaf.plist_value(plist, animate) != Value::NIL || self.leaf.plist_value(plist, index) != Value::NIL { self.leaf.vm.note_unknown(); }
+                for value in self.leaf.vm.list_values(plist).unwrap_or_default() {
+                    if self.leaf.vm.str_view(value).is_some() { self.leaf.vm.note_string(value); }
+                }
             }
             _ => self.leaf.vm.note_read(spec),
         }

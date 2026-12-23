@@ -917,6 +917,16 @@ fn a_no_font_acronym_written_in_place_converts_a_window_measured_with_it() {
     s.paint();
     assert!(s.count("windows-rebuilt") > rebuilt, "the window is measured again");
 }
+/// An image's file, named by a string its spec holds.
+#[test]
+fn an_image_file_name_written_in_place_shows() {
+    let (first, then) = (scratch("named-a"), scratch("named-b"));
+    std::fs::write(&first, [b'x'; 12]).unwrap();
+    std::fs::write(&then, [b'x'; 40]).unwrap();
+    compare_writes(imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
+                   &["(aset file (1- (length file)) ?b)"]);
+    for file in [first, then] { std::fs::remove_file(file).unwrap(); }
+}
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {
     compare_string_changes(&["(setcar (cddr spec) 12)", "(setcdr (cdr spec) (list 9))"]);
