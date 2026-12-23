@@ -124,7 +124,7 @@ Source, selection, windows and data stay as they were."
           (let ((before (funcall state)))
             (should-error (gnosis-add-thema-from-node) :type 'user-error)
             (should (equal before (funcall state))))
-          (should (compare-window-configurations windows (current-window-configuration)))
+          (should (window-configuration-equal-p windows (current-window-configuration)))
           (should-not (get-buffer "*Gnosis NEW*"))
           (should-not (gnosis-select 'id 'themata)))))))
 

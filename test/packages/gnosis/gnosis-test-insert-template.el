@@ -15,6 +15,8 @@
 
 (require 'gnosis-nodes)
 
+(defvar gnosis-journal-dir)
+
 (ert-deftest gnosis-test-insert-template-heading-levels ()
   "Heading markers nest under the heading at point; other text is literal."
   (pcase-dolist (`(,before ,template ,inserted)
