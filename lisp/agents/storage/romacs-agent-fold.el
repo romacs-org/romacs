@@ -674,13 +674,16 @@ Warn once in queue order unless QUIET.  A sending row needs positive proof."
 Choose `discard' to remove its saved copy or `resend' to queue it again.
 Resending can duplicate a message the harness has already received."
   (interactive
-   (let* ((ids (cl-loop for id being the hash-keys of (romacs-agent--marked) using (hash-values kinds)
-                        when (memq 'queued kinds) collect id))
-          (session (and ids (romacs-agent-get (completing-read "Review messages for session: " ids nil t))))
+   (let* ((names (cl-loop for id being the hash-keys of (romacs-agent--marked) using (hash-values kinds)
+                          when (memq 'queued kinds)
+                          collect (let ((summary (romacs-agent-summary id)))
+                                    (cons (format "%s  %s" (if summary (romacs-agent-summary-title summary) "") id) id))))
+          (name (and names (completing-read "Review messages for session: " names nil t)))
+          (session (and name (romacs-agent-get (cdr (assoc name names)))))
           (_ (unless session (user-error "No saved queue")))
           (rows (cl-loop for item in (romacs-agent-unconfirmed-messages session)
                          for id = (romacs-agent-item-id item)
-                         collect (cons (concat id "  " (romacs-agent-item-text item)) id))))
+                         collect (cons (concat (romacs-agent-item-text item) "  " id) id))))
      (unless rows (user-error "No unconfirmed messages"))
      (let* ((choice (completing-read "Unconfirmed message: " rows nil t))
             (action (completing-read "Resending may duplicate this message: " '("discard" "resend") nil t)))
@@ -695,6 +698,7 @@ Resending can duplicate a message the harness has already received."
       ('resend
        (when (romacs-agent-cancelled session) (user-error "Session cancelled"))
        (setf (romacs-agent-item-held item) nil)
+       (romacs-agent-store-queued-update (romacs-agent-id session) item)
        (romacs-agent--enqueue session item)
        (romacs-agent--dispatch-soon session))
       (_ (user-error "Choose discard or resend")))))

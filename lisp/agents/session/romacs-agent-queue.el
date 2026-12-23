@@ -218,12 +218,15 @@ A ring may prune an input but never lowers its request counter."
             (setf (romacs-agent-item-held item) nil)
             (when-let* ((draft (gethash (romacs-agent-item-id item) romacs-agent--submit-drafts)))
               (setcar draft 'queued)))
+          (when (process-get (cadr group) 'ring-host)
+            (romacs-agent--after-write "Restoring queued messages"
+                                       (lambda () (apply #'romacs-agent-store-queued-update (romacs-agent-id session) parts))))
           (setq retry (append parts retry)))
          (t
           (romacs-agent--keep-unsure session parts)
           (dolist (item parts) (romacs-agent--draft-unsure (romacs-agent-item-id item)))
           (romacs-agent--raise session (list :type 'error :unsure t
-                                             :text (concat "Delivery unconfirmed: "
+                                             :text (concat "Delivery unconfirmed. Use romacs-agent-resolve-queued to review: "
                                                            (mapconcat #'romacs-agent-item-text parts "\n"))))))))
     (when retry
       (romacs-agent--rebuild-queue session (romacs-agent--restored-order (romacs-agent-queue session) retry)))))
