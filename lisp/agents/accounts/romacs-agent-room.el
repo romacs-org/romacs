@@ -350,14 +350,22 @@ an instance's name, as it is."
   (let ((harness (and (stringp name) (intern-soft name))))
     (if (and harness (gethash harness romacs-agent--driver-table)) harness name)))
 
-(defun romacs-agent-pool-pick (harness &optional except)
+(defun romacs-agent-pool-pick (harness &optional except model)
   "Pick an instance for new work on HARNESS, skipping EXCEPT.
-Take the first with room, else the one whose limit resets first.
+Prefer known room for MODEL.  A full included allowance can still
+permit extra usage, so fall back to the first with general room,
+else the one whose limit resets first.
 Keep pool order on ties.  Skip accounts whose sign-in was refused
 \(`romacs-agent-sign-in-refused') and return nil if no account remains."
   (let ((pool (cl-remove except (romacs-agent-pool harness)
                          :key (lambda (i) (plist-get i :name)) :test #'equal)))
-    (or (cl-find-if (lambda (i) (romacs-agent-room (plist-get i :name))) pool)
+    (or (and model
+             (cl-loop for instance in pool
+                      for name = (plist-get instance :name)
+                      when (and (eq (plist-get (romacs-agent--limit-room name model) :status) 'allowed)
+                                (romacs-agent--model-room-p name model))
+                      return instance))
+        (cl-find-if (lambda (i) (romacs-agent-room (plist-get i :name))) pool)
         (cl-loop with pick
                  with earliest
                  for instance in pool
@@ -394,6 +402,15 @@ conversation moves), then the others (a handoff), each a plist of
   (and (stringp model) (stringp scope)
        (or (equal (downcase model) (downcase scope))
            (and (equal scope "Claude & GPT") (romacs-agent--agy-shared-quota-p model)))))
+
+(defun romacs-agent--model-room-p (name model)
+  "Whether NAME reports an active allowance remaining for MODEL."
+  (let ((report (romacs-agent--room-get name)))
+    (and (not (plist-get report :paused))
+         (cl-loop for (_ . w) in (plist-get report :windows)
+                  thereis (and (romacs-agent--scope-matches-p (plist-get w :scope) model)
+                               (< (plist-get w :used) 1.0)
+                               (not (romacs-agent-usage-past-p w (float-time))))))))
 
 (defun romacs-agent--limit-room (name model)
   "Like `romacs-agent-room-of' for NAME, including MODEL's own windows."

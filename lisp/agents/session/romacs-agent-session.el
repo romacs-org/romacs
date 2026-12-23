@@ -43,8 +43,8 @@ A chat opens with no initial prompt."
          (selection (romacs-agent--read-selection current-prefix-arg (equal current-prefix-arg '(16)))))
     (list cwd nil nil (car selection) (cdr selection))))
 
-(defun romacs-agent--start-instance (provider)
-  "The instance a session started under PROVIDER runs on: PROVIDER an
+(defun romacs-agent--start-instance (provider &optional model)
+  "The instance a session started under PROVIDER for MODEL runs on: PROVIDER an
 instance's name, or a harness (a symbol) whose pool picks one
 \(`romacs-agent-pool-pick'); nil, `romacs-agent-default-provider', else the
 first enabled instance's harness's pool.  A `user-error' says why none can
@@ -52,7 +52,7 @@ start there: unknown, disabled, or its configuration directory missing."
   (let* ((name (or provider (romacs-agent--default-provider-name)
                    (plist-get (romacs-agent--configured (romacs-agent--default-provider)) :harness)))
          (pool (and (symbolp name) name))
-         (instance (or (and pool (romacs-agent-pool-pick pool))
+         (instance (or (and pool (romacs-agent-pool-pick pool nil model))
                        (and pool (romacs-agent-pool pool)
                             (user-error "Every %s account's sign-in is refused: sign in again" pool))
                        (romacs-agent--configured name)
@@ -81,7 +81,7 @@ Interactively, open the chat without sending an initial prompt."
   ;; Starting a live session installs the whole editor bridge. Reading
   ;; a provider or browsing its limits needs only the drivers.
   (require 'romacs-agent)
-  (let* ((instance (romacs-agent--start-instance provider))
+  (let* ((instance (romacs-agent--start-instance provider (plist-get options :model)))
          ;; A T3 id names its instance.
          (name (plist-get instance :name))
          (session (progn

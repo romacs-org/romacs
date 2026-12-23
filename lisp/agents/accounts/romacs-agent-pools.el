@@ -51,11 +51,7 @@ asks; the reports turns make are then all that is known."
   (let ((model (romacs-agent--limit-model session)))
     (and (not (memq (plist-get (romacs-agent--limit-room provider model) :status) '(rejected unavailable)))
          (or (not (romacs-agent--waiting-for-scope-p session provider))
-             (let ((report (romacs-agent--room-get provider)))
-               (and (not (plist-get report :paused))
-                    (cl-loop for (_ . w) in (plist-get report :windows)
-                             thereis (and (romacs-agent--scope-matches-p (plist-get w :scope) model)
-                                          (< (plist-get w :used) 1.0)))))))))
+             (romacs-agent--model-room-p provider model)))))
 
 (defun romacs-agent--room-spent-instances ()
   "The enabled instances at their limit whose usage can be asked."
