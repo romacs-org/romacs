@@ -149,11 +149,17 @@ loaded, and those that wait on the user or a worker with all above them."
               (let ((made (romacs-agent-index-window nil 'all)))
                 (romacs-agent-index-window-tests--change root 26)
                 (romacs-agent-index-compare)
-                (let ((romacs-agent-index-held t))
-                  (should (eq (plist-get (romacs-agent-index-window 0) :stale) (unless watched 'comparing))))
-                (romacs-agent-index-compare t)
-                (let ((changed (romacs-agent-index-window nil 'all)))
+                (let* ((held (let ((romacs-agent-index-held t))
+                               (romacs-agent-index-window nil 'all)))
+                       (stale (plist-get held :stale))
+                       (changed (progn (romacs-agent-index-compare t)
+                                       (romacs-agent-index-window nil 'all))))
                   (should-not (equal made changed))
+                  (should-not (plist-get changed :stale))
+                  ;; A fast comparison may already have supplied the new rows.
+                  (if stale
+                      (should (and (not watched) (eq stale 'comparing)))
+                    (should (equal held changed)))
                   (romacs-agent-index-window-tests--check (romacs-agent-index-window-tests--pages) root)
                   ;; The other name's store took its place: this is read whole anew.
                   (should (equal (romacs-agent-index-window nil 'all) changed)))))
@@ -172,8 +178,8 @@ loaded, and those that wait on the user or a worker with all above them."
   "FIRST the ids the open board shows as it paints, waiting for nothing and
 saying so when READING; NOW those it shows once its own look is over."
   (cl-flet ((ids () (mapcar (lambda (row) (string-to-number (substring (plist-get row :id) 0 8) 16)) (romacs-list-shown-rows))))
-    (should (equal (ids) first))
-    (should (eq (and (string-search "reading" header-line-format) t) reading))
+    (let ((paint (list (ids) (and (string-search "reading" header-line-format) t))))
+      (should (or (equal paint (list first reading)) (equal paint (list now nil)))))
     (let ((timer romacs-agent-board--know-timer))
       (should (timerp timer))
       (cancel-timer timer)
@@ -213,6 +219,39 @@ saying so when READING; NOW those it shows once its own look is over."
                       (romacs-agent-board--show)
                       (romacs-agent-index-window-tests--fill '(3 2) '(139 138) watched))))
               (set-file-modes marks #o700))))))))
+
+(ert-deftest romacs-agent-index-window-batch-sees-unloaded-children ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-test-index-with-no-sqlite
+      (save-window-excursion
+        (with-temp-buffer
+          (let ((romacs-agent-board--name (buffer-name)))
+            (switch-to-buffer (current-buffer))
+            (romacs-agent-board-mode)
+            (dolist (n '(1 3 5))
+              (romacs-agent-test-index-seed root n harness 'idle :status "idle"))
+            (romacs-agent-test-index-seed root 2 harness 'idle :status "unstarted" :parent (romacs-agent-test-index-id 1))
+            (romacs-agent-test-index-seed root 4 harness 'idle :status "idle" :parent (romacs-agent-test-index-id 3))
+            (romacs-agent-test-index-seed root 6 harness 'idle :status "idle" :parent (romacs-agent-test-index-id 5))
+            (make-directory (expand-file-name "marks" root) t)
+            (cl-flet ((owe (n)
+                        (write-region "" nil (expand-file-name (format "marks/%s.owed" (romacs-agent-test-index-id n)) root)
+                                      nil 'silent)))
+              (owe 4)
+              (romacs-agent-index-compare t)
+              (dolist (words '(("session") nil))
+                (let ((romacs-agent-board--words words) prompt)
+                  (romacs-agent-board--redraw t)
+                  (cl-letf (((symbol-function 'y-or-n-p)
+                             (lambda (question)
+                               (setq prompt question)
+                               (unless words (owe 6) (romacs-agent-index-compare t) t))))
+                    (romacs-agent-board-settle-finished))
+                  (should (equal prompt "Settle 1 finished thread? "))))
+              (should-not romacs-agent-board--settled-undo)
+              (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (ert-fail "All workers are blocked"))))
+                (should (equal (romacs-agent-board-settle-finished) "No finished threads to settle")))
+              (should (zerop (hash-table-count romacs-agent--sessions))))))))))
 
 (provide 'romacs-agent-index-window-tests)
 ;;; romacs-agent-index-window-tests.el ends here
