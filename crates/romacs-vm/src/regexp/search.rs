@@ -2,7 +2,8 @@
 //! the caller will return to Lisp or publish as match data.
 use super::{ArmedQuit, Fault, SearchResult, chunked, fixnum};
 use crate::{Primitive, Value, coordinates::{ByteOffset, CharOffset, text_count}, lstring::StrView, text_access::TextRef};
-use romacs_regex::{self as regex, Answer, CompiledPattern, MatchRegisters, Stop, SyntaxLookup};
+use crate::line_events::Registers;
+use romacs_regex::{self as regex, Answer, CompiledPattern, Stop, SyntaxLookup};
 
 #[derive(Clone, Copy)]
 pub(super) enum Subject {
@@ -19,7 +20,7 @@ pub(super) struct BufferSearch {
 
 pub(super) enum Outcome {
     Looking(bool),
-    Found(usize, Option<usize>),
+    Found(usize, usize),
     Missing,
 }
 
@@ -57,20 +58,22 @@ pub(super) fn string_offset(position: i64, chars: usize) -> Option<usize> {
     usize::try_from(at).ok().filter(|&at| at <= chars)
 }
 
-/// Convert participating captures in place. The engine's -1 is distinct
-/// from a signed end supplied later by `set-match-data`.
-fn place_registers(registers: &mut MatchRegisters, mut at: impl FnMut(usize) -> usize) {
-    for offset in registers.start.iter_mut().chain(&mut registers.end) {
-        if let Ok(byte) = usize::try_from(*offset) {
-            *offset = text_count(at(byte));
-        }
-    }
+/// Convert the groups that took part in place.
+pub(super) fn place_registers(registers: &mut Registers, mut at: impl FnMut(usize) -> usize) {
+    for (start, end) in registers.iter_mut().flatten() { (*start, *end) = (at(*start), at(*end)); }
 }
 
 /// GNU `at_dot` compares text pointers. A standalone string can never
-/// contain the buffer's point.
-pub(super) fn find(armed: &ArmedQuit, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, bytes: &[u8], from: usize) -> Answer {
-    regex::Search::new(armed.probe()).find(pattern, whole(bytes, syntax), from, bytes.len())
+/// contain the buffer's point. GROUPS, if given, get those of the match.
+pub(super) fn find(armed: &ArmedQuit, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, bytes: &[u8], from: usize,
+                   groups: Option<&mut Registers>) -> Answer {
+    let mut search = regex::Search::new(armed.probe());
+    let found = search.find(pattern, whole(bytes, syntax), from, bytes.len())?;
+    if let (Some(found), Some(groups)) = (found, groups) {
+        groups.clear();
+        groups.extend(search.groups(found));
+    }
+    Ok(found)
 }
 
 /// All of a string's BYTES.
@@ -78,14 +81,15 @@ pub(super) fn whole<'a>(bytes: &'a [u8], syntax: &'a dyn SyntaxLookup) -> regex:
     regex::Window { text: bytes, stop: bytes.len(), more: false, syntax, point: usize::MAX }
 }
 
+/// The character of VIEW where a match starts, and with SAVE its registers.
 pub(super) fn string_match(armed: &ArmedQuit, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, view: StrView<'_>,
-                           origin: (usize, usize), save: bool) -> Answer {
-    let Some((at, mut registers)) = find(armed, pattern, syntax, view.bytes, origin.0)? else { return Ok(None) };
+                           origin: (usize, usize), mut save: Option<&mut Registers>) -> Result<Option<usize>, Stop> {
+    let Some(found) = find(armed, pattern, syntax, view.bytes, origin.0, save.as_deref_mut())? else { return Ok(None) };
     let mut position = string_positions(view, origin);
-    if save && view.multibyte && view.chars != view.bytes.len() {
-        place_registers(&mut registers, &mut position);
+    if let Some(registers) = save && view.multibyte && view.chars != view.bytes.len() {
+        place_registers(registers, &mut position);
     }
-    Ok(Some((position(at), registers)))
+    Ok(Some(position(found.start)))
 }
 
 pub(super) fn repeat_count(p: Primitive, repeat: Value) -> SearchResult<i64> {
@@ -112,10 +116,10 @@ fn buffer_position(text: TextRef<'_>, byte: usize) -> SearchResult<usize> {
 
 /// Pay for one store position lookup per match. The rest of the
 /// registers lie close together, so count within the matched text.
-fn place_buffer_registers(text: TextRef<'_>, registers: &mut MatchRegisters) -> SearchResult<()> {
-    let mut offsets = registers.start.iter().chain(&registers.end).filter_map(|&offset| usize::try_from(offset).ok());
-    let Some(first) = offsets.next() else { return Ok(()) };
-    let (first, last) = offsets.fold((first, first), |(lo, hi), byte| (lo.min(byte), hi.max(byte)));
+fn place_buffer_registers(text: TextRef<'_>, registers: &mut Registers) -> SearchResult<()> {
+    let mut groups = registers.iter().flatten();
+    let Some(&whole) = groups.next() else { return Ok(()) };
+    let (first, last) = groups.fold(whole, |(lo, hi), &(start, end)| (lo.min(start), hi.max(end)));
     let base = buffer_position(text, first)?;
     if text.multibyte() {
         let bytes = text.store_text().bytes(first..last);
@@ -143,27 +147,25 @@ impl BufferSearch {
         Ok(Self { looking: p == Primitive::LookingAt, count, limit: limit.0 })
     }
 
-    /// What came of it, and the last match even if a later one failed.
-    pub(super) fn run(&self, armed: &ArmedQuit, text: TextRef<'_>, query: chunked::Query<'_>, save: bool)
-        -> SearchResult<(Result<Outcome, Stop>, Option<MatchRegisters>)> {
+    /// What came of it. REGISTERS, if given and empty, get the last match
+    /// even if a later one failed.
+    pub(super) fn run(&self, armed: &ArmedQuit, text: TextRef<'_>, query: chunked::Query<'_>, mut registers: Option<&mut Registers>)
+        -> SearchResult<Result<Outcome, Stop>> {
         let mut search = chunked::ChunkSearch::new(text, armed);
-        let (matched, point) = search.run_repeat(query, self.looking, self.count, self.limit);
-        let mut registers = matched.filter(|_| save);
-        if let Some(regs) = &mut registers { place_buffer_registers(text, regs)?; }
-        let outcome = match point {
-            Err(stop) => return Ok((Err(stop), registers)),
-            Ok(point) if self.looking => Outcome::Looking(point.is_some()),
-            Ok(None) => Outcome::Missing,
+        let point = search.run_repeat(query, self.looking, self.count, self.limit, registers.as_deref_mut());
+        if let Some(registers) = &mut registers { place_buffer_registers(text, registers)?; }
+        Ok(match point {
+            Err(stop) => Err(stop),
+            Ok(point) if self.looking => Ok(Outcome::Looking(point.is_some())),
+            Ok(None) => Ok(Outcome::Missing),
             Ok(Some(point)) => {
-                let at = if let Some(regs) = &registers {
-                    let end = if self.count > 0 { regs.end[0] } else { regs.start[0] };
-                    usize::try_from(end).ok()
-                } else {
-                    Some(buffer_position(text, point)?)
+                let whole = registers.and_then(|registers| registers.first().copied().flatten());
+                let at = match whole {
+                    Some((start, end)) => if self.count > 0 { end } else { start },
+                    None => buffer_position(text, point)?,
                 };
-                Outcome::Found(point, at)
+                Ok(Outcome::Found(point, at))
             }
-        };
-        Ok((Ok(outcome), registers))
+        })
     }
 }

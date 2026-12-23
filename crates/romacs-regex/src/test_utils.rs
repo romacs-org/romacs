@@ -2,9 +2,13 @@
 
 use crate::engine::pattern::{CompiledPattern, MatchRegisters};
 use crate::engine::run::{Recording, Stop};
-use crate::engine::search::{Answer, Search, Window};
+use crate::engine::search::{Search, Window};
 use crate::engine::syntax::SyntaxLookup;
 use std::cell::Cell;
+
+/// A search's answer with its registers: where the match starts, or ends when
+/// it was asked for at a position.
+pub(crate) type Answer = Result<Option<(usize, MatchRegisters)>, Stop>;
 
 /// How the searches of a test run, and what they have done.
 #[derive(Clone, Copy)]
@@ -70,7 +74,7 @@ pub(crate) fn find_within(
     pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, (stop, more): (usize, bool), syntax: &dyn SyntaxLookup, point: usize,
 ) -> Answer {
     let last = if range < 0 { start.saturating_sub(range.unsigned_abs()) } else { start.saturating_add(range.unsigned_abs()) };
-    search(|search| search.find(pattern, Window { text, stop, more, syntax, point }, start, last))
+    search(|search| search.find(pattern, Window { text, stop, more, syntax, point }, start, last).map(|found| found.map(|found| (found.start, search.registers(found)))))
 }
 
 /// [`find_within`], the match ending within the range forward, by START
@@ -85,7 +89,7 @@ pub(crate) fn find(
 pub(crate) fn match_at(
     pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, syntax: &dyn SyntaxLookup, point: usize, more: bool,
 ) -> Answer {
-    search(|search| search.match_at(pattern, Window { text, stop, more, syntax, point }, at))
+    search(|search| search.match_at(pattern, Window { text, stop, more, syntax, point }, at).map(|found| found.map(|found| (found.end, search.registers(found)))))
 }
 
 fn given(answer: Answer) -> Option<(usize, MatchRegisters)> {

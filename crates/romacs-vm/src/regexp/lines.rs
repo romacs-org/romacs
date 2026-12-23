@@ -167,16 +167,16 @@ impl LineScan {
     fn run_window(&mut self, pattern: &regex::CompiledPattern, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
         let window = regex::Window { text, stop: stop_at - base, more: false, syntax: &regex::DefaultSyntaxLookup, point: 0 };
         let found = self.search.find(pattern, window, self.cursor - base, stop_at - base).map_err(|_| Declined)?;
-        if found.is_some() || stop_at == self.end { self.search.renew().map_err(|_| Declined)?; }
-        Ok(match found {
-            Some((_, registers)) => {
-                let registers: Registers = super::registers::spans(&registers, |byte| base + byte).collect();
-                let Some(&Some(span)) = registers.first() else { return Err(Declined) };
-                Seek::Found(span, registers)
+        let seek = match found {
+            Some(found) => {
+                let shifted = |(from, to)| (base + from, base + to);
+                Seek::Found(shifted((found.start, found.end)), self.search.groups(found).map(|group| group.map(shifted)).collect())
             }
             None if stop_at == self.end => Seek::Absent,
-            None => { self.cursor = stop_at + 1; Seek::More }
-        })
+            None => { self.cursor = stop_at + 1; return Ok(Seek::More); }
+        };
+        self.search.renew().map_err(|_| Declined)?;
+        Ok(seek)
     }
 
     /// Keep's loop after a search found FROM..TO, with REGISTERS.

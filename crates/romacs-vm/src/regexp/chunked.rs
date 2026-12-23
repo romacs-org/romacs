@@ -1,7 +1,7 @@
 //! Bounded-horizon regex search and match directly over `romacs_store::Text`
 //! chunks, eliminating the duplicate `SearchView`/`GapText` buffer copy.
-use crate::{regexp::{ArmedQuit, SEARCH_MARGIN}, text_access::TextRef};
-use romacs_regex::{self as regex, Answer, CompiledPattern, MatchRegisters, Stop, SyntaxLookup};
+use crate::{line_events::Registers, regexp::{ArmedQuit, SEARCH_MARGIN}, text_access::TextRef};
+use romacs_regex::{self as regex, Answer, CompiledPattern, Found, Stop, SyntaxLookup};
 use romacs_store::{Cursor, Slice, Text};
 use std::cell::RefCell;
 use std::ops::Range;
@@ -69,16 +69,6 @@ pub(crate) fn ceil_boundary(text: &Text, cur: &mut Cursor<'_>, low: usize, high:
     if text.byte_of_char(ch) == at { at } else { text.byte_of_char(ch + 1).min(high) }
 }
 
-fn rebase_regs(mut regs: MatchRegisters, base: usize) -> MatchRegisters {
-    let base = crate::coordinates::text_count(base);
-    for offsets in [&mut regs.start, &mut regs.end] {
-        for offset in offsets {
-            if *offset >= 0 { *offset += base; }
-        }
-    }
-    regs
-}
-
 #[inline]
 fn rel_point(point: usize, ws: usize, we: usize) -> usize {
     if point >= ws && point <= we { point - ws } else { usize::MAX }
@@ -86,9 +76,20 @@ fn rel_point(point: usize, ws: usize, we: usize) -> usize {
 
 /// A chunk's bytes and the window (START, END) of the text they are.
 type Chunk<'a> = (&'a [u8], usize, usize);
-/// Where a match starts, or ends if it was asked for at a position, and its
-/// registers.
-type Hit = (usize, MatchRegisters);
+
+/// A search over pieces of the text, and where the last one starts.
+struct Asked {
+    engine: regex::Search,
+    base: usize,
+}
+
+impl Asked {
+    /// The groups of FOUND, the last answer, in the text's positions.
+    fn groups(&self, found: Found) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
+        let shifted = |(start, end)| (self.base + start, self.base + end);
+        self.engine.groups(Found { start: found.start - self.base, end: found.end - self.base }).map(move |group| group.map(shifted))
+    }
+}
 
 /// A search's pattern, the syntax it reads and how a chunk rebases it.
 #[derive(Clone, Copy)]
@@ -109,31 +110,32 @@ struct Piece<'t> {
 
 impl Query<'_> {
     /// What ASK finds in PIECE, both in the text's positions.
-    fn ask(&self, piece: &Piece<'_>, point: usize, ask: impl FnOnce(regex::Window<'_>) -> Answer) -> Answer {
+    fn ask(&self, search: &mut Asked, piece: &Piece<'_>, point: usize, ask: impl FnOnce(&mut regex::Search, regex::Window<'_>) -> Answer) -> Answer {
         let &Piece { bytes, start, stop, more } = piece;
         (self.rebase)(start);
+        search.base = start;
         let point = rel_point(point, start, start + bytes.len());
-        match ask(regex::Window { text: bytes, stop: stop - start, more, syntax: self.syntax, point }) {
-            Ok(found) => Ok(found.map(|(at, regs)| (start + at, rebase_regs(regs, start)))),
+        match ask(&mut search.engine, regex::Window { text: bytes, stop: stop - start, more, syntax: self.syntax, point }) {
+            Ok(found) => Ok(found.map(|found| Found { start: start + found.start, end: start + found.end })),
             Err(Stop::More(at)) => Err(Stop::More(start + at)),
             Err(stop) => Err(stop),
         }
     }
 
-    /// The match at AT: its end.
-    fn match_at(&self, search: &mut regex::Search, piece: &Piece<'_>, point: usize, at: usize) -> Answer {
-        self.ask(piece, point, |window| search.match_at(self.pat, window, at - piece.start))
+    /// The match at AT.
+    fn match_at(&self, search: &mut Asked, piece: &Piece<'_>, point: usize, at: usize) -> Answer {
+        self.ask(search, piece, point, |search, window| search.match_at(self.pat, window, at - piece.start))
     }
 
-    /// The first match that starts from START to LAST: where it does.
-    fn find(&self, search: &mut regex::Search, piece: &Piece<'_>, point: usize, start: usize, last: usize) -> Answer {
-        self.ask(piece, point, |window| search.find(self.pat, window, start - piece.start, last - piece.start))
+    /// The first match that starts from START to LAST.
+    fn find(&self, search: &mut Asked, piece: &Piece<'_>, point: usize, start: usize, last: usize) -> Answer {
+        self.ask(search, piece, point, |search, window| search.find(self.pat, window, start - piece.start, last - piece.start))
     }
 }
 
 /// What a search over one piece of the text comes to.
 enum Step {
-    Done(Option<Hit>),
+    Done(Option<Found>),
     /// No match starts before this position, or after it backward.
     On(usize),
 }
@@ -153,7 +155,7 @@ pub(super) struct ChunkSearch<'a> {
     of: Accessible<'a>,
     /// A copy of a window that no chunk holds.
     scratch: Vec<u8>,
-    search: regex::Search,
+    search: Asked,
 }
 
 impl<'a> Accessible<'a> {
@@ -203,7 +205,7 @@ impl<'a> ChunkSearch<'a> {
             text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
             multibyte: buffer.multibyte(), point: buffer.point().0,
         };
-        Self { of, scratch: Vec::new(), search: regex::Search::new(armed.probe()) }
+        Self { of, scratch: Vec::new(), search: Asked { engine: regex::Search::new(armed.probe()), base: 0 } }
     }
 
     /// The match at `origin` (`looking-at`) that ends by `stop`.
@@ -234,31 +236,29 @@ impl<'a> ChunkSearch<'a> {
     }
 
     /// Run `looking-at` or `count.unsigned_abs()` forward/backward searches,
-    /// each a search of its own. Keep the last match on failure. Only
-    /// success supplies a new point.
-    pub(super) fn run_repeat(&mut self, q: Query<'_>, looking: bool, count: i64, limit: usize)
-        -> (Option<MatchRegisters>, Result<Option<usize>, Stop>) {
+    /// each a search of its own. REGISTERS, if given, keep the last match
+    /// even when a later search fails. Only success supplies a new point.
+    pub(super) fn run_repeat(&mut self, q: Query<'_>, looking: bool, count: i64, limit: usize, mut registers: Option<&mut Registers>)
+        -> Result<Option<usize>, Stop> {
         // `\=` still tests the original point on each repetition.
         let mut point = self.of.point;
-        let (mut cur, mut matched) = (self.of.text.cursor(), None);
+        let mut cur = self.of.text.cursor();
         for _ in 0..count.unsigned_abs() {
-            let found = self.search.renew().and_then(|()| {
+            let found = self.search.engine.renew().and_then(|()| {
                 if looking { self.match_at(&mut cur, q, point, self.of.high) }
                 else if count > 0 { self.search_forward(&mut cur, q, point, limit) }
                 else { self.search_backward(&mut cur, q, point, limit) }
             });
             #[cfg(test)]
-            super::note(&super::WORK, usize::try_from(self.search.work()).unwrap_or(usize::MAX));
-            let regs = match found {
-                Ok(Some((_, regs))) => regs,
-                Ok(None) => return (matched, Ok(None)),
-                Err(stop) => return (matched, Err(stop)),
-            };
-            let end = if count > 0 { regs.end[0] } else { regs.start[0] };
-            point = usize::try_from(end).unwrap_or(point);
-            matched = Some(regs);
+            super::note(&super::WORK, usize::try_from(self.search.engine.work()).unwrap_or(usize::MAX));
+            let Some(found) = found? else { return Ok(None) };
+            point = if count > 0 { found.end } else { found.start };
+            if let Some(registers) = &mut registers {
+                registers.clear();
+                registers.extend(self.search.groups(found));
+            }
         }
-        (matched, Ok(Some(point)))
+        Ok(Some(point))
     }
 
     fn search_forward(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, limit: usize) -> Answer {
@@ -289,9 +289,9 @@ impl<'a> ChunkSearch<'a> {
         // The character before AT is in another chunk.
         if at == start && at > low {
             if !q.pat.rejects_first_byte(bytes.first().copied())
-                && let Some((_, regs)) = self.match_at(cur, q, at, limit)?
+                && let Some(found) = self.match_at(cur, q, at, limit)?
             {
-                return Ok(Step::Done(Some((at, regs))));
+                return Ok(Step::Done(Some(found)));
             }
             return Ok(Step::On(self.of.ceil(cur, at + 1)));
         }
@@ -382,7 +382,7 @@ impl<'a> ChunkSearch<'a> {
     /// The match at AT, or go on before it.
     fn start_at(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, at: usize, (origin, limit): (usize, usize)) -> Result<Step, Stop> {
         Ok(match self.match_at(cur, q, at, origin)? {
-            Some((_, regs)) => Step::Done(Some((at, regs))),
+            Some(found) => Step::Done(Some(found)),
             None => self.before(cur, at, limit),
         })
     }
@@ -423,8 +423,8 @@ impl ChunkSearch<'_> {
         let mut looks = |index: usize, at: usize| {
             let query = Query { pat: patterns[index], syntax, rebase };
             // As in GNU, a match given up is none.
-            let found = self.search.renew().and_then(|()| self.match_at(&mut cursor, query, low + at, high));
-            found.ok().flatten().map(|(end, _)| end - (low + at))
+            let found = self.search.engine.renew().and_then(|()| self.match_at(&mut cursor, query, low + at, high));
+            found.ok().flatten().map(|found| found.end - (low + at))
         };
         let view = StoreBidiText { replacement, text, low, high, cursor: RefCell::new(text.cursor()) };
         body(&view, point.clamp(low, high) - low, &mut looks)

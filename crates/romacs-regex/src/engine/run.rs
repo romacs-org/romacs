@@ -27,7 +27,6 @@ use super::program::{Inst, NO_NODE, Node, Program, index};
 use super::subject::{Subject, text_char};
 use crate::emacs_char;
 use crate::engine::class::regex_unibyte_to_char;
-use crate::engine::pattern::{MatchRegisters, register_position};
 use crate::engine::translate::re_tr;
 
 /// Bytes the record of failures may take.
@@ -138,6 +137,9 @@ pub(crate) struct Matcher {
     /// most one, and no scan of the stack is needed.
     marks: Vec<(u32, u32)>,
     slots: Vec<usize>,
+    /// How many groups the slots begin with. Later ones of the pattern count
+    /// but capture nothing, and need no room.
+    groups: usize,
     best: Option<(usize, Vec<usize>)>,
     memo: Option<Memo>,
     fuel: i64,
@@ -169,7 +171,7 @@ impl Matcher {
     pub(crate) fn new(quit: fn() -> bool) -> Self {
         Self {
             quit, recording: Recording::WHEN_BUSY,
-            frames: Vec::new(), undo: Vec::new(), marks: Vec::new(), slots: Vec::new(), best: None, memo: None,
+            frames: Vec::new(), undo: Vec::new(), marks: Vec::new(), slots: Vec::new(), groups: 0, best: None, memo: None,
             fuel: 0, filled: 0, work: 0, longest: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
             #[cfg(test)]
             tried: 0,
@@ -207,6 +209,7 @@ impl Matcher {
         gap::step(program.slots / 8);
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
+        self.groups = program.groups.min(MAX_GROUP);
         self.fuel -= slot_work(program.slots);
         self.dirty = false;
         self.span = span;
@@ -376,18 +379,10 @@ impl Matcher {
         }
     }
 
-    /// The registers of the match from POS to END just found.
-    pub(crate) fn registers(&self, program: &Program, pos: usize, end: usize) -> MatchRegisters {
-        let position = |slot: usize| if slot == UNSET { -1 } else { register_position(slot) };
-        let mut regs = MatchRegisters::default();
-        regs.start.push(register_position(pos));
-        regs.end.push(register_position(end));
-        // Later groups count but capture nothing, and need no room.
-        for group in 1..=program.groups.min(MAX_GROUP) {
-            regs.start.push(position(self.slots[2 * group]));
-            regs.end.push(position(self.slots[2 * group + 1]));
-        }
-        regs
+    /// Where each group of the match just found lies, from the first.
+    pub(crate) fn groups(&self) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
+        self.slots[2..2 * (self.groups + 1)].chunks_exact(2)
+            .map(|group| (group[0] != UNSET && group[1] != UNSET).then_some((group[0], group[1])))
     }
 }
 

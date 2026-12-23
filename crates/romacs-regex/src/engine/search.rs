@@ -6,15 +6,23 @@
 mod backward;
 pub(crate) mod starts;
 
-use super::pattern::{CompiledPattern, MatchRegisters};
+use super::pattern::{CompiledPattern, MatchRegisters, register_position};
 use super::required;
 use super::run::{Matcher, Stop};
 use super::subject::Subject;
 use super::syntax::SyntaxLookup;
 use std::cell::Cell;
 
+/// Where a match lies in its window. Its groups stay with the search that
+/// found it until it looks again ([`Search::groups`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub start: usize,
+    pub end: usize,
+}
+
 /// A match, none, or why there is no telling.
-pub type Answer = Result<Option<(usize, MatchRegisters)>, Stop>;
+pub type Answer = Result<Option<Found>, Stop>;
 
 /// The text a search looks at, or a piece of it.
 #[derive(Clone, Copy)]
@@ -82,7 +90,25 @@ impl Search {
         self.matcher.as_mut().expect("only `drop` takes it")
     }
 
-    /// The match of PATTERN at AT: its end and registers.
+    /// The groups of FOUND, the match last answered, the whole match first:
+    /// where each lies, or None for one that took no part.
+    pub fn groups(&self, found: Found) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
+        std::iter::once(Some((found.start, found.end))).chain(self.matcher.iter().flat_map(|matcher| matcher.groups()))
+    }
+
+    /// [`Search::groups`] as a caller keeps them.
+    #[must_use]
+    pub fn registers(&self, found: Found) -> MatchRegisters {
+        let mut registers = MatchRegisters::default();
+        for group in self.groups(found) {
+            let (start, end) = group.map_or((-1, -1), |(start, end)| (register_position(start), register_position(end)));
+            registers.start.push(start);
+            registers.end.push(end);
+        }
+        registers
+    }
+
+    /// The match of PATTERN at AT.
     ///
     /// # Errors
     /// Why there is no answer.
@@ -93,11 +119,11 @@ impl Search {
         matcher.enter(program, at, subject.stop.saturating_sub(at));
         let found = matcher.candidate(&subject, window.more, at);
         matcher.leave();
-        Ok(found?.map(|end| (end, matcher.registers(program, at, end))))
+        Ok(found?.map(|end| Found { start: at, end }))
     }
 
     /// The first match of PATTERN that starts from START to LAST, backward
-    /// if LAST is before it: where it starts and its registers. With more
+    /// if LAST is before it. With more
     /// text to come a forward search tries no start at its end.
     ///
     /// # Errors
@@ -123,7 +149,7 @@ impl Search {
         let mut scan = Scan { subject, matcher, more: window.more, last };
         let found = if hopeless { None } else { scan.run(start, last, forward) };
         matcher.leave();
-        found.transpose().map(|found| found.map(|(at, end)| (at, matcher.registers(program, at, end))))
+        found.transpose()
     }
 }
 
@@ -143,8 +169,8 @@ struct Scan<'p, 'm> {
     last: usize,
 }
 
-/// Where a match starts and ends, or why the search stops.
-type End = Result<(usize, usize), Stop>;
+/// A match, or why the search stops.
+type End = Result<Found, Stop>;
 
 impl Scan<'_, '_> {
     /// Every start from START to LAST, a stretch at a time.
@@ -161,7 +187,7 @@ impl Scan<'_, '_> {
     /// Try a match at POS. `None` goes on to the next start.
     #[inline]
     fn candidate(&mut self, pos: usize) -> Option<End> {
-        self.matcher.candidate(&self.subject, self.more, pos).transpose().map(|found| found.map(|end| (pos, end)))
+        self.matcher.candidate(&self.subject, self.more, pos).transpose().map(|found| found.map(|end| Found { start: pos, end }))
     }
 
     /// Whether POS is inside a character, where no match starts.

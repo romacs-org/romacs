@@ -1,5 +1,5 @@
 //! Lisp search boundary. The engine borrows text and returns byte offsets.
-use crate::{coordinates::ByteOffset, data::Object, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
+use crate::{coordinates::ByteOffset, data::Object, line_events::Registers, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
 use search::{BufferSearch, Outcome, Subject};
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
 use std::ops::Range;
@@ -143,6 +143,8 @@ pub(crate) struct PatternCache {
     /// The last literal search's string, quoted: its bytes are kept for
     /// the next.
     quoted: Vec<u8>,
+    /// The room of the registers before the last, for the next match.
+    registers: Registers,
 }
 struct SearchSlots {
     preserve_match_data: usize,
@@ -388,6 +390,7 @@ impl Vm {
         let from = search::string_start(string, start, view.chars)?;
         let prepared = self.prepare_search(pattern, Subject::String(string), posix, view.multibyte)?;
         let save = inhibit == Value::NIL && !self.regexp_preserve();
+        let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let view = self.regexp_subject(string)?;
         // Use the string's cursor so increasing starts never reread a prefix.
@@ -396,10 +399,11 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(&armed, compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
+        let found = search::string_match(&armed, compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
         self.regexp_quit(armed)?;
-        let Some((at, registers)) = found? else { return Ok(Value::NIL) };
-        if save { self.regexp_save(&registers, Value::NIL); }
+        let found = found?;
+        self.regexp_publish(registers, Value::NIL);
+        let Some(at) = found else { return Ok(Value::NIL) };
         Ok(Value::integer(at)?)
     }
 
@@ -427,18 +431,19 @@ impl Vm {
             return Ok(Value::NIL);
         }
         let save = (!search.looking || bound == Value::NIL) && !self.regexp_preserve();
+        let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
         let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase };
-        let (outcome, registers) = search.run(&armed, self.text_at(index)?, query, save)?;
+        let outcome = search.run(&armed, self.text_at(index)?, query, save.then_some(&mut registers))?;
         self.regexp_quit(armed)?;
         // Even a failed repetition, or a search given up, publishes its last match.
-        if let Some(registers) = registers { self.regexp_save(&registers, self.buffer_cell()); }
+        self.regexp_publish(registers, self.buffer_cell());
         let (point, result) = match outcome? {
             Outcome::Looking(found) => return Ok(Value::from_bool(found)),
-            Outcome::Found(point, at) => (point, at),
+            Outcome::Found(point, at) => (point, Some(at)),
             Outcome::Missing if noerror == Value::NIL => return Err(Fault::Signal("search-failed", vec![pattern])),
             Outcome::Missing if noerror == Value::TRUE => return Ok(Value::NIL),
             Outcome::Missing => (search.limit, None),
