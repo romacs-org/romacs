@@ -16,6 +16,7 @@
 //! each change in what a starting session still lacks among them (`-waiting`), a
 //! JSON file the session that serves reads back (`romacs_restart_status`),
 //! and the serving session is told the verdict (`romacs-restart-verdict`).
+mod unit;
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -117,7 +118,13 @@ const ANSWERS: u32 = 2;
 
 /// The record: the plan's phases, checks and verdict, rewritten whole at
 /// each change so a reader never sees half of it.
-struct Record { path: PathBuf, json: Json, begun: Instant }
+struct Record {
+    path: PathBuf,
+    json: Json,
+    begun: Instant,
+    /// Why the file lacks what `json` holds: its last write failed.
+    unwritten: Option<String>,
+}
 
 impl Record {
     /// The record of PLAN, written to PATH, begun now: `begun` in epoch
@@ -130,7 +137,7 @@ impl Record {
         let start = Instant::now();
         let mut json = json!({"phases": [], "state": "begun", "begun": begun});
         json["plan"] = plan;
-        Record { path, json, begun: start }
+        Record { path, json, begun: start, unwritten: None }
     }
 
     fn note(&mut self, phase: &str, detail: Json) {
@@ -144,8 +151,21 @@ impl Record {
         self.save();
     }
 
-    /// As private as the plan, which it holds.
-    fn save(&self) { let _ = keep_private(&self.path, &format!("{}\n", self.json)); }
+    /// As private as the plan, which it holds. A write that fails stops no
+    /// restart: the journal says so, once, and the user at the end
+    /// (`supervise`).
+    fn save(&mut self) {
+        let failed = keep_private(&self.path, &format!("{}\n", self.json)).err().map(|e| format!("{}: {e}", self.path.display()));
+        if let (Some(why), None) = (&failed, &self.unwritten) { say(&format!("the record is not written: {why}")); }
+        self.unwritten = failed;
+    }
+}
+
+/// Say WHAT in the journal, the supervisor's standard error: one that is
+/// gone ends no restart, as `eprintln!` would.
+fn say(what: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "romacs: restart: {what}");
 }
 
 #[cfg(target_os = "macos")]
@@ -176,6 +196,19 @@ fn wait_exit(pid: u32, limit: Duration) -> bool {
     wait_until(deadline, || !alive(pid))
 }
 
+/// How long a killed process has to be gone.
+const KILLED: Duration = Duration::from_secs(5);
+
+/// End process PID: TERM, and KILL past GRACE. Whether it is gone, which
+/// one the kernel holds in a call is not.
+fn end(pid: u32, grace: Duration) -> bool {
+    signal(pid, rustix::process::Signal::TERM);
+    wait_exit(pid, grace) || {
+        signal(pid, rustix::process::Signal::KILL);
+        wait_exit(pid, KILLED)
+    }
+}
+
 fn wait_until(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
     // Split only the first interval: catch a unit settling just after
     // exit at the cost of one extra systemctl call on a long wait.
@@ -186,14 +219,6 @@ fn wait_until(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
         std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
     }
     done()
-}
-
-/// The server unit's PROPERTY, or None without a user manager.
-fn unit_property(server: &str, property: &str) -> Option<String> {
-    if !cfg!(target_os = "linux") { return None; }
-    let out = romacs_vm::host::child("systemctl").args(["--user", "show", "-p", property, "--value", &crate::client::unit(server)])
-        .stdin(std::process::Stdio::null()).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 fn signal(pid: u32, signal: rustix::process::Signal) {
@@ -289,8 +314,26 @@ fn ready(streams: &[Stream], exited: Option<&std::os::fd::OwnedFd>, deadline: In
     let _ = rustix::event::poll(&mut fds, timeout.as_ref());
 }
 
+/// Why a command gave no answer.
+#[derive(Debug, PartialEq)]
+enum Silence {
+    /// None within its limit.
+    Late(Duration),
+    /// It could not be started or waited for.
+    Failed(String),
+}
+
+impl std::fmt::Display for Silence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Silence::Late(limit) => write!(f, "no answer within {}s", limit.as_secs()),
+            Silence::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
 /// A command's exit status and output, or why it gave none.
-type Answer = Result<(i32, String), String>;
+type Answer = Result<(i32, String), Silence>;
 
 /// Run COMMAND for at most LIMIT, its output read meanwhile on this thread:
 /// its status and its output, or why not.  Once it ends, what its streams
@@ -299,13 +342,13 @@ type Answer = Result<(i32, String), String>;
 /// reaped.
 fn run(mut command: std::process::Command, limit: Duration) -> Answer {
     let mut child = command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-        .spawn().map_err(|e| e.to_string())?;
+        .spawn().map_err(|e| Silence::Failed(e.to_string()))?;
     let streams = [child.stdout.take().map(Stream::new), child.stderr.take().map(Stream::new)];
     let exited = exit_fd(child.id());
     let deadline = Instant::now() + limit;
     let mut streams: Vec<Stream> = match streams.into_iter().flatten().collect() {
         Ok(streams) => streams,
-        Err(error) => { let _ = child.kill(); let _ = child.wait(); return Err(error.to_string()); }
+        Err(error) => { let _ = child.kill(); let _ = child.wait(); return Err(Silence::Failed(error.to_string())); }
     };
     loop {
         for stream in &mut streams { stream.take(TURN); }
@@ -319,7 +362,7 @@ fn run(mut command: std::process::Command, limit: Duration) -> Answer {
             ended => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(ended.err().map_or_else(|| format!("no answer within {}s", limit.as_secs()), |e| e.to_string()));
+                return Err(ended.err().map_or(Silence::Late(limit), |e| Silence::Failed(e.to_string())));
             }
         }
     }
@@ -360,11 +403,6 @@ fn server_pid(server: &str, image: &Path) -> Option<u32> {
     pids.find(|&pid| started(pid, server, image))
 }
 
-/// The main process of SERVER's unit, or None when it has none.
-fn unit_pid(server: &str) -> Option<u32> {
-    unit_property(server, "MainPID")?.parse().ok().filter(|&pid| pid != 0)
-}
-
 fn serves_image(cmdline: &[u8], server: &str, image: &str) -> bool {
     let args: Vec<_> = cmdline.split(|b| *b == 0).collect();
     args.windows(2).any(|pair| pair == [b"--serve".as_slice(), server.as_bytes()])
@@ -390,24 +428,33 @@ fn attempt(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Rec
     let (failed, answered) = judge(plan, side, image, label, record);
     let Some(why) = failed else { return Outcome::Up { own: answered.is_some_and(|pid| started(pid, &plan.server, image)) } };
     // One that answered, or one that does not yet, or no more, in the unit.
-    let other = answered.into_iter().chain(unit_pid(&plan.server)).find(|&pid| alive(pid) && !started(pid, &plan.server, image));
+    let other = answered.into_iter().chain(unit::main_pid(&plan.server))
+        .find(|&pid| alive(pid) && !started(pid, &plan.server, image) && !leftover(pid, plan, image));
     match other {
         Some(pid) => Outcome::Elsewhere(format!("process {pid}, which this restart did not start, serves {}: {why}", plan.server)),
         None => Outcome::Failed(why),
     }
 }
 
+/// The process whose HEALTH this is.
+fn pid_of(health: &Json) -> Option<u32> { health["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) }
+
+/// Whether PID is a session this restart was to end before the attempt
+/// restoring IMAGE, and could not: the old one, or, as it rolls back, the
+/// target. By what it runs too, as a number can be given again.
+fn leftover(pid: u32, plan: &Plan, image: &Path) -> bool {
+    !started(pid, &plan.server, image) && (pid == plan.old_pid || started(pid, &plan.server, &plan.image))
+}
+
 /// Whether HEALTH is what another session answers once its init is done: a
 /// build other than SIDE's, in a process the attempt restoring IMAGE did not start.
 fn another(health: &Json, plan: &Plan, side: &Side, image: &Path) -> bool {
-    let pid = health["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
-    health["init"] == json!(true) && !runs(health, side) && pid.is_some_and(|pid| !started(pid, &plan.server, image))
+    health["init"] == json!(true) && !runs(health, side) && pid_of(health).is_some_and(|pid| !started(pid, &plan.server, image))
 }
 
-/// What failed of SIDE, started as the server restoring IMAGE, None when it
-/// is up; and the process that answered last, which may be another's: that
-/// one, once its init is done, is waited for no longer.
-fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Record) -> (Option<String>, Option<u32>) {
+/// Have SIDE's own client start it as the server, restoring IMAGE: why it
+/// did not serve.
+fn start(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Record) -> Result<(), String> {
     let path = image.display().to_string();
     let mut args: Vec<&str> = vec!["-n"];
     args.extend(side.flags.iter().map(String::as_str));
@@ -417,9 +464,17 @@ fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
     record.note(&format!("{label}-starting"), json!({"exe": side.exe, "image": image}));
     match run(start, plan.start + Duration::from_secs(10)) {
         Ok((0, _)) => record.note(&format!("{label}-serving"), json!({})),
-        Ok((code, out)) => return (Some(format!("start: the client ended with {code}: {}", tail(&out))), None),
-        Err(why) => return (Some(format!("start: {why}")), None),
+        Ok((code, out)) => return Err(format!("the client ended with {code}: {}", tail(&out))),
+        Err(why) => return Err(why.to_string()),
     }
+    Ok(())
+}
+
+/// What failed of SIDE, started as the server restoring IMAGE, None when it
+/// is up; and the process that answered last, which may be another's: that
+/// one, once its init is done, or a `leftover`, is waited for no longer.
+fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Record) -> (Option<String>, Option<u32>) {
+    if let Err(why) = start(plan, side, image, label, record) { return (Some(format!("start: {why}")), None); }
     let deadline = Instant::now() + plan.ready;
     let mut last = String::from("no answer");
     let mut noted: Option<String> = None;
@@ -432,7 +487,10 @@ fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
         let answer = run(command(side, &plan.server, &["--no-start", "-e", HEALTH]), Duration::from_secs(30));
         let took = asked.elapsed();
         let (health, why) = assess(answer, took, side);
-        pid = health.as_ref().and_then(|h| h["pid"].as_u64()).and_then(|p| u32::try_from(p).ok()).or(pid);
+        let answering = health.as_ref().and_then(pid_of);
+        let left = answering.filter(|&pid| leftover(pid, plan, image));
+        let why = left.map(|pid| format!("identity: process {pid}, which was to end, still answers")).or(why);
+        pid = answering.or(pid);
         match why {
             None => {
                 answered += 1;
@@ -446,7 +504,7 @@ fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
             Some(why) => {
                 answered = 0;
                 last = why;
-                let other = health.as_ref().is_some_and(|health| another(health, plan, side, image));
+                let other = left.is_some() || health.as_ref().is_some_and(|health| another(health, plan, side, image));
                 // What up waits for, each time it changes.
                 if new_reason(noted.as_deref(), &last) {
                     record.note(&format!("{label}-waiting"), waiting(&last, took, health));
@@ -501,21 +559,12 @@ fn tail(text: &str) -> String {
 /// End the server a failed attempt at restoring IMAGE left: its unit
 /// stopped (TERM: a stop, not a crash), and its process ended either way,
 /// so the next client finds no server answering and starts its own. No
-/// other's: the unit's name is any server's of that name.
-fn stop(server: &str, image: &Path) {
+/// other's: the unit's name is any server's of that name. The process that
+/// did not end, if so.
+fn stop(server: &str, image: &Path) -> Option<u32> {
     let pid = server_pid(server, image);
-    if unit_pid(server).is_some_and(|pid| started(pid, server, image)) {
-        let _ = romacs_vm::host::child("systemctl").args(["--user", "stop", &crate::client::unit(server)]).status();
-    }
-    if let Some(pid) = pid.filter(|&pid| alive(pid)) {
-        signal(pid, rustix::process::Signal::TERM);
-        if !wait_exit(pid, Duration::from_secs(15)) { signal(pid, rustix::process::Signal::KILL); }
-    }
-}
-
-/// The unit of the server is gone or inactive: a new one can start.
-fn settled(server: &str) -> bool {
-    unit_property(server, "ActiveState").is_none_or(|state| matches!(state.as_str(), "inactive" | "failed" | ""))
+    if unit::main_pid(server).is_some_and(|pid| started(pid, server, image)) { unit::stop(server); }
+    pid.filter(|&pid| alive(pid) && !end(pid, Duration::from_secs(15)))
 }
 
 /// How long the supervisor waits for a session's inspect endpoint: its own
@@ -543,7 +592,7 @@ fn inspect(server: &str, keep: &Path) -> Json {
             said
         }
         Ok((code, out)) => json!({"error": format!("the client ended with {code}: {}", tail(&out))}),
-        Err(why) => json!({"error": why}),
+        Err(why) => json!({"error": why.to_string()}),
     }
 }
 
@@ -584,10 +633,19 @@ fn inspection(reply: &str) -> Json {
            "depth": answer["snapshot"]["depth"], "frames": frames})
 }
 
-fn tell(side: &Side, server: &str, record: &Path) {
+/// Have the session that serves SERVER read the verdict in RECORD; that it
+/// did not is said in the journal and the record.
+fn tell(side: &Side, server: &str, record: &mut Record) {
     let form = format!("(when (fboundp 'romacs-restart-verdict) (romacs-restart-verdict {}) t)",
-                       romacs_vm_gui::startup::lisp_string(&record.display().to_string()));
-    let _ = run(command(side, server, &["--no-start", "-e", &form]), Duration::from_secs(30));
+                       romacs_vm_gui::startup::lisp_string(&record.path.display().to_string()));
+    let why = match run(command(side, server, &["--no-start", "-e", &form]), Duration::from_secs(30)) {
+        Ok((0, _)) => return,
+        Ok((code, out)) => format!("the client ended with {code}: {}", tail(&out)),
+        Err(why) => why.to_string(),
+    };
+    say(&format!("the session was not told the verdict: {why}"));
+    record.json["untold"] = json!(why);
+    record.save();
 }
 
 /// The desktop notice that says TITLE and BODY, in the desktop's own way.
@@ -611,10 +669,19 @@ fn notify(record: &mut Record, title: &str, body: &str) {
     let shown = match run(notice(title, body), Duration::from_secs(10)) {
         Ok((0, _)) => json!({"shown": true}),
         Ok((code, out)) => json!({"shown": false, "error": format!("exit {code}: {}", tail(&out))}),
-        Err(why) => json!({"shown": false, "error": why}),
+        Err(why) => json!({"shown": false, "error": why.to_string()}),
     };
     record.json["notice"] = shown;
     record.save();
+}
+
+/// WHO, process PID, did not end: noted and told. The restart goes on, as
+/// it is the user's only way back to a session.
+fn remains(record: &mut Record, who: &str, pid: u32) {
+    let what = format!("{who}, process {pid}, did not end");
+    say(&what);
+    record.note("not-ended", json!({"pid": pid, "why": what}));
+    notify(record, "Romacs restart goes on beside a session that did not end", &what);
 }
 
 /// The target failed for WHY: noted, asked what it was running before it
@@ -623,8 +690,8 @@ fn give_up(plan: &Plan, record: &mut Record, why: &str) {
     record.json["failed"] = json!(why);
     record.note("target-failed", json!({"why": why}));
     record.note("target-inspected", inspect(&plan.server, &plan.record.with_extension("inspect.json")));
-    stop(&plan.server, &plan.image);
-    wait_until(Instant::now() + Duration::from_secs(30), || settled(&plan.server));
+    if let Some(pid) = stop(&plan.server, &plan.image) { remains(record, "the target", pid); }
+    unit::settle(&plan.server);
 }
 
 /// Another session serves, as WHY says: it is left as it is, and told, as
@@ -633,7 +700,7 @@ fn stand_down(plan: &Plan, record: &mut Record, why: &str) -> i32 {
     record.json["failed"] = json!(why);
     record.json["verdict"] = json!("superseded");
     record.note("superseded", json!({"why": why}));
-    tell(&plan.old, &plan.server, &plan.record);
+    tell(&plan.old, &plan.server, record);
     0
 }
 
@@ -655,11 +722,11 @@ fn await_end(plan: &Plan, path: &Path, record: &mut Record) -> bool {
     }
     if !ended {
         record.note("old-killed", json!({"after": plan.exit.as_secs()}));
-        signal(plan.old_pid, rustix::process::Signal::TERM);
-        if !wait_exit(plan.old_pid, Duration::from_secs(10)) { signal(plan.old_pid, rustix::process::Signal::KILL); }
     }
-    wait_until(Instant::now() + Duration::from_secs(30), || settled(&plan.server));
-    record.note("old-gone", json!({}));
+    let gone = ended || end(plan.old_pid, Duration::from_secs(10));
+    if !gone { remains(record, "the old session", plan.old_pid); }
+    unit::settle(&plan.server);
+    if gone { record.note("old-gone", json!({})); }
     true
 }
 
@@ -677,35 +744,45 @@ pub fn supervise(argv: &[String]) -> i32 {
         Err(error) => { eprintln!("romacs: restart plan {path}: {error}"); return 2; }
     };
     let mut record = Record::begin(plan.record.clone(), json);
-    if !await_end(&plan, Path::new(path), &mut record) { return 0; }
-    let why = match attempt(&plan, &plan.target, &plan.image, "target", &mut record) {
+    let code = restart(&plan, Path::new(path), &mut record);
+    if let Some(why) = record.unwritten.take() {
+        let ended = record.json["state"].as_str().unwrap_or("?").to_owned();
+        notify(&mut record, "Romacs restart not recorded", &format!("It ended: {ended}\n{why}"));
+    }
+    code
+}
+
+/// Restart as PLAN, the file at PATH, says, and RECORD it: the exit status.
+fn restart(plan: &Plan, path: &Path, record: &mut Record) -> i32 {
+    if !await_end(plan, path, record) { return 0; }
+    let why = match attempt(plan, &plan.target, &plan.image, "target", record) {
         Outcome::Up { own } => {
             record.json["verdict"] = json!("verified");
             record.note("verified", json!({"seconds": record.begun.elapsed().as_secs_f64()}));
             // Nothing rolls back from here, and the restore reads its own
             // file: no reader is left for a copy of every unsaved text.
             if own { let _ = std::fs::remove_file(&plan.keep); }
-            tell(&plan.target, &plan.server, &plan.record);
+            tell(&plan.target, &plan.server, record);
             return 0;
         }
-        Outcome::Elsewhere(why) => return stand_down(&plan, &mut record, &why),
+        Outcome::Elsewhere(why) => return stand_down(plan, record, &why),
         Outcome::Failed(why) => why,
     };
-    give_up(&plan, &mut record, &why);
-    match attempt(&plan, &plan.old, &plan.keep, "rollback", &mut record) {
+    give_up(plan, record, &why);
+    match attempt(plan, &plan.old, &plan.keep, "rollback", record) {
         Outcome::Up { .. } => {
             record.json["verdict"] = json!("rolled-back");
             record.note("rolled-back", json!({"seconds": record.begun.elapsed().as_secs_f64()}));
-            tell(&plan.old, &plan.server, &plan.record);
-            notify(&mut record, "Romacs restart rolled back", &format!("{why}\nRecord: {}", plan.record.display()));
+            tell(&plan.old, &plan.server, record);
+            notify(record, "Romacs restart rolled back", &format!("{why}\nRecord: {}", plan.record.display()));
             0
         }
-        Outcome::Elsewhere(other) => stand_down(&plan, &mut record, &format!("{why}; {other}")),
+        Outcome::Elsewhere(other) => stand_down(plan, record, &format!("{why}; {other}")),
         Outcome::Failed(again) => {
             record.json["verdict"] = json!("rollback-failed");
             record.note("rollback-failed", json!({"why": again}));
-            notify(&mut record, "Romacs restart failed", &format!("{why}; the rollback too: {again}\nImage: {}\nRecord: {}",
-                                                                  plan.keep.display(), plan.record.display()));
+            notify(record, "Romacs restart failed", &format!("{why}; the rollback too: {again}\nImage: {}\nRecord: {}",
+                                                             plan.keep.display(), plan.record.display()));
             1
         }
     }
