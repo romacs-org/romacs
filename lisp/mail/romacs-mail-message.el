@@ -36,7 +36,7 @@
 ;;; MIME and decoded bodies
 
 (defvar-local romacs-mail-show--body-cache nil
-  "Hash table caching decoded body plists (:text :html :sig-status :sig-info).")
+  "Decoded body plists (:text :html :sig-status :sig-info) by Message-ID.")
 
 (defun romacs-mail-show--html-to-text (html)
   "Render HTML string to plain text using `shr', falling back to tag stripping."
@@ -147,7 +147,7 @@ Normalizes CRLF to LF and returns (:text :html :sig-status :sig-info)."
 
 (defun romacs-mail-show--message-data (msg &optional decode-if-needed)
   "Return cached body plist for MSG, decoding once when DECODE-IF-NEEDED."
-  (let ((id (gethash "id" msg)))
+  (let ((id (or (gethash "message_id" msg) (gethash "id" msg))))
     (or (and romacs-mail-show--body-cache (gethash id romacs-mail-show--body-cache))
         (when decode-if-needed
           (let ((data (romacs-mail-show--compute-body-data msg)))

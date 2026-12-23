@@ -52,9 +52,10 @@ A plist:
 (defvar romacs-mail-tags-functions nil
   "Functions called with no argument once the tags were read anew.")
 
-(defun romacs-mail-tags-refresh ()
+(defun romacs-mail-tags-refresh (&optional done)
   "Read every tag and folder from the daemon.
-Then run `romacs-mail-tags-functions'."
+Then run `romacs-mail-tags-functions', and call DONE, if given, with the
+error or nil."
   (setq romacs-mail--tags-stale nil)
   (romacs-mail-request
    "tags" (romacs-agent-rpc-object "utc_offset" (or (car (current-time-zone)) 0))
@@ -65,7 +66,8 @@ Then run `romacs-mail-tags-functions'."
              (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h)))
                      (gethash "tags" result))
              romacs-mail--folders (append (gethash "folders" result) nil))
-       (run-hooks 'romacs-mail-tags-functions)))))
+       (run-hooks 'romacs-mail-tags-functions))
+     (when done (funcall done err)))))
 
 (defun romacs-mail-known-tags ()
   "Every tag of the index as last read, reading them anew when mail changed."
@@ -302,13 +304,15 @@ headers a view has are not all of them."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
-     (let* ((atts (append (gethash "attachments" msg) nil))
+     (let* ((conn (romacs-mail-view-connection))
+            (atts (append (gethash "attachments" msg) nil))
             (names (mapcar (lambda (att) (gethash "name" att)) atts))
             (name (cond ((null atts) (user-error "No attachment"))
                         ((null (cdr atts)) (car names))
                         (t (completing-read "Save attachment: " names nil t))))
             (att (nth (cl-position name names :test #'equal) atts))
             (dest (read-file-name "Save to: " nil nil nil name)))
+       (romacs-mail-view-connection conn) ; It may have gone as the names were read.
        (romacs-mail-request
         "part" (romacs-agent-rpc-object "message" (gethash "id" msg) "part" (gethash "part" att))
         (lambda (result err)
