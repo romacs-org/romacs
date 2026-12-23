@@ -369,6 +369,20 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
                                                  (buffer-string))))))
       (ignore-errors (delete-directory tmp t)))))
 
+(ert-deftest romacs-remote-test-shell-command-runs-where-it-was-asked ()
+  "The output buffer's own directory does not say where the command runs."
+  (let ((tmp (file-name-as-directory (make-temp-file "romacs-remote-proc-" t)))
+        (output (generate-new-buffer " *remote output*")))
+    (unwind-protect
+        (pcase-dolist (`(,prefix ,name) '(("" "here") ("/mock:one:" "one") ("/mock:two:" "two")))
+          (let ((default-directory (concat prefix tmp name "/")))
+            (make-directory default-directory)
+            (write-region "" nil (concat tmp name "/in-" name) nil 'silent)
+            (shell-command "ls" output)
+            (should (equal (with-current-buffer output (buffer-string)) (concat "in-" name "\n")))))
+      (kill-buffer output)
+      (delete-directory tmp t))))
+
 (ert-deftest romacs-remote-test-dashboard-renders ()
   "Interactive `romacs-remote' dashboard renders without error."
   (save-window-excursion
