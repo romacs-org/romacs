@@ -514,5 +514,50 @@ and the regexp registered beforehand is the library's own."
       (should (equal (car (read-from-string (buffer-string)))
                      '(nil "/tmp/x" nil "/ssh:example:" t t))))))
 
+(defun romacs-remote-test--script (file &rest lines)
+  "Make FILE a shell script of LINES."
+  (make-directory (file-name-directory file) t)
+  (write-region (string-join (cons "#!/bin/sh" lines) "\n") nil file nil 'silent)
+  (set-file-modes file #o755))
+
+(ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
+  "The command reads a host and upgrades it, though its agent speaks version 1.
+An `ssh' of the test's own runs what it is given here, with a home of its own."
+  (let* ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t)))
+         (agent (expand-file-name "../../../crates/romacs-remote/src/fallback_agent.py"
+                                  (file-name-directory (symbol-file 'romacs-remote-test--script))))
+         (deployed (concat home "deployed"))
+         (form `(progn
+                  (require 'romacs-remote-ui)
+                  (fset 'romacs-remote--tailscale-peers #'ignore)
+                  (fset 'completing-read (lambda (_prompt names &rest _) (car names)))
+                  (advice-add 'romacs--remote-deploy :filter-args
+                              (lambda (args) (list (car args) ,deployed)))
+                  (princ (condition-case err (expand-file-name "/ssh:old:~/")
+                           (error (error-message-string err))))
+                  (call-interactively #'romacs-remote-deploy)
+                  (princ (concat "\nThen " (expand-file-name "/ssh:old:~/")))))
+         (process-environment
+          (append (list (concat "HOME=" home) (concat "XDG_RUNTIME_DIR=" home)
+                        (concat "XDG_CACHE_HOME=" home "cache")
+                        (concat "PATH=" home "bin:" (getenv "PATH")))
+                  process-environment))
+         (default-directory "/"))
+    (unwind-protect
+        (with-temp-buffer
+          (make-directory (concat home ".ssh"))
+          (write-region "Host old\n" nil (concat home ".ssh/config") nil 'silent)
+          (romacs-remote-test--script (concat home "bin/ssh")
+                                      "while [ \"$1\" != -- ]; do shift; done; shift"
+                                      "exec sh -c \"$*\"")
+          (romacs-remote-test--script (concat home "bin/romacs-remote")
+                                      "printf 'RMTR\\001\\000\\000'; exec cat")
+          (romacs-remote-test--script deployed (concat "exec python3 -u " (shell-quote-argument agent)))
+          (should (zerop (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                       "-Q" "--batch" "--eval" (prin1-to-string form))))
+          (should (string-search "speaks protocol version 1" (buffer-string)))
+          (should (string-search "Then /ssh:old:/" (buffer-string))))
+      (delete-directory home t))))
+
 (provide 'romacs-remote-tests)
 ;;; romacs-remote-tests.el ends here

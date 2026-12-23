@@ -231,17 +231,19 @@ Other turns run during the wait, and \\[keyboard-quit] ends it."
       (romacs-remote-refresh))
     (pop-to-buffer buf)))
 
+(defun romacs-remote--read-host ()
+  "Read a Tailscale peer or SSH host, and return its home directory's name."
+  (let ((ts (mapcar (lambda (p) (format "/tailscale:%s:~/" (plist-get p :name)))
+                    (romacs-remote--tailscale-peers)))
+        (ssh (mapcar (lambda (h) (format "/ssh:%s:~/" h)) (romacs--remote-ssh-hosts))))
+    (completing-read "Remote host: " (delete-dups (append ts ssh)) nil nil)))
+
 ;;;###autoload
 (defun romacs-remote-find-file ()
   "Pick a Tailscale peer or SSH host and open `find-file' there."
   (interactive)
-  (let* ((ts (mapcar (lambda (p) (format "/tailscale:%s:~/" (plist-get p :name)))
-                     (romacs-remote--tailscale-peers)))
-         (ssh (mapcar (lambda (h) (format "/ssh:%s:~/" h)) (romacs--remote-ssh-hosts)))
-         (cands (delete-dups (append ts ssh)))
-         (choice (completing-read "Remote host: " cands nil nil)))
-    (let ((default-directory choice))
-      (call-interactively #'find-file))))
+  (let ((default-directory (romacs-remote--read-host)))
+    (call-interactively #'find-file)))
 
 ;;;###autoload
 (defun romacs-remote-grep (pattern &optional directory)
@@ -270,9 +272,13 @@ Other turns run during the wait, and \\[keyboard-quit] ends it."
 
 ;;;###autoload
 (defun romacs-remote-deploy (&optional directory)
-  "Deploy the native `romacs-remote' binary to the remote host of DIRECTORY."
-  (interactive)
-  (let ((res (romacs--remote-deploy (expand-file-name (or directory default-directory)))))
+  "Deploy the native `romacs-remote' binary to the remote host of DIRECTORY.
+Interactively, that is `default-directory', or a host read outside a
+remote one."
+  (interactive (list (if (file-remote-p default-directory) default-directory
+                       (romacs-remote--read-host))))
+  ;; Unexpanded: expanding "~" asks the agent that this may have to replace.
+  (let ((res (romacs--remote-deploy (or directory default-directory))))
     (message "Deployed native agent: %s" res)))
 
 (provide 'romacs-remote-ui)
