@@ -449,6 +449,16 @@ mod tests {
         }
     }
 
+    /// So does a string its properties hold, written in place.
+    #[test]
+    fn a_string_a_plain_header_line_s_properties_hold_makes_it_stale() {
+        for (property, form) in [("'face (list :foreground held)", "(aset held 1 ?f)"), ("'display held", "(aset held 1 ?f)")] {
+            let (mut vm, shown, accepted) = published(&format!("{TEXT} (setq held (copy-sequence \"#102030\")) (setq header-line-format (propertize \"head\" {property}))"));
+            assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), Staleness::Current, "before {property}");
+            assert!(after(&mut vm, &shown, &accepted, form).is_stale(), "{property}");
+        }
+    }
+
     #[test]
     fn another_frame_size_makes_the_frame_stale() {
         let (mut vm, shown, accepted) = published(TEXT);

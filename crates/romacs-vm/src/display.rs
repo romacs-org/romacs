@@ -177,6 +177,8 @@ pub(super) struct DisplayState {
     /// The in-place writes to those strings' characters and properties:
     /// every `aset`, fill and clear of one, and every property change.
     string_writes: u64,
+    /// The same to every string (`Vm::band_stamp`).
+    any_string_writes: u64,
     /// The redisplay trigger's lists, kept empty between checks so a
     /// check allocates nothing (`Vm::display_stale`).
     #[snapshot(fresh)]

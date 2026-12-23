@@ -45,6 +45,7 @@ impl super::DisplayState {
     /// STRING was written in place: windows showing strings are converted
     /// again if one may show it.
     pub(crate) fn string_written(&mut self, string: Value) {
+        self.any_string_writes += 1;
         if self.shown_strings.bits.contains(&string.0) { self.string_writes += 1; }
     }
 }
@@ -349,7 +350,6 @@ impl Vm {
         let snapshot = self.publish_window(Arc::new(snapshot));
         let point = self.window_point_value(window)?.as_integer()?;
         let key = self.shown_key(window, width, height)?;
-        self.show_string(key.header);
         let (read, strings, images) = self.reads_of(&key, &snapshot);
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
@@ -571,10 +571,6 @@ impl Vm {
         let Some(conversion) = &mut self.display_state.conversion else { return };
         conversion.collections.get_or_insert(self.gc.stats.collections);
         conversion.strings = true;
-        self.show_string(string);
-    }
-    /// STRING is one a window shows (`ShownStrings`).
-    fn show_string(&mut self, string: Value) {
         let (now, shown) = (self.gc.stats.collections, &mut self.display_state.shown_strings);
         if shown.collections != now {
             shown.bits.clear();
@@ -666,9 +662,9 @@ impl Vm {
     }
     /// What a plain header line in a window of BUFFER rests on beside its
     /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
-    /// in-place writes to shown strings.
+    /// in-place writes to strings: its own, and those its properties hold.
     pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
-        (self.mode_line_stamp(buffer), self.display_state.string_writes)
+        (self.mode_line_stamp(buffer), self.display_state.any_string_writes)
     }
     /// The new cursor offset when point can move on the published rows.
     fn reused_point(&mut self, window: Value, key: &ShownKey, snapshot: &WindowSnapshot, point: i64) -> Result<Option<usize>> {
