@@ -632,7 +632,7 @@ fn romacs_idioms_tests_pass() {
     lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-idioms-test.el");
 }
 
-/// FILE's ERT tests, in a fresh `--loadup' session.
+/// FILE's ERT tests, in a fresh `--loadup` session.
 fn lisp_tests_pass(file: &'static str) {
     let failures = on_evaluator(move || {
         let mut vm = Vm::new();
