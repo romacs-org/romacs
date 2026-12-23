@@ -735,6 +735,25 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
               (should (string-match-p "resend" (cadr (should-error (message-send) :type 'user-error)))))))
         (should (= (length sent) 1))))))
 
+;; Signing waits inside the user's own send, and the agent's can come then.
+(ert-deftest romacs-agent-mail-send-refuses-a-draft-the-user-is-sending ()
+  (dolist (fails '(nil error quit))
+    (ert-info ((format "Encoding: %s" (or fails "done")))
+      (romacs-agent-mail-tests--with-draft
+        (let ((encode (symbol-function 'message-encode-message-body)) (refused nil))
+          (cl-letf (((symbol-function 'message-encode-message-body)
+                     (lambda ()
+                       (unless refused
+                         (setq refused (condition-case err (progn (funcall send) 'sent)
+                                         (user-error (cadr err)))))
+                       (when fails (signal fails '("no key")))
+                       (funcall encode))))
+            (should (eq fails (condition-case err (progn (message-send) nil) ((error quit) (car err))))))
+          (should (string-match-p "sent already" refused))
+          (should (= (length sent) (if fails 0 1)))
+          ;; One that did not go can go again.
+          (should (eq (and fails t) (and (romacs-agent-mail-tests--drafts) t))))))))
+
 (ert-deftest romacs-agent-mail-send-frees-a-draft-that-did-not-go ()
   (pcase-dolist (`(,kind ,free) '(("smtp" t) ("withdrawn" t) ("unavailable" t) ("unconfirmed" nil) ("disconnected" nil)))
     (ert-info (kind :prefix "Error: ")
