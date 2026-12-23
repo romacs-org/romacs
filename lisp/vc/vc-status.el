@@ -411,12 +411,13 @@ A write under way is never stopped; the read after one is, ending it."
 
 (add-hook 'vc-ops-changed-functions #'vc-status--repository-changed)
 
-(defun vc-status--marks-changed (_file)
-  "Reviewed marks changed: refresh worktree progress in live status buffers."
+(defun vc-status--marks-changed (file)
+  "The reviewed marks FILE changed: show the progress in its repository's
+status buffers."
   (dolist (buffer vc-status--buffers)
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (vc-status-worktrees-summary)
+        (when (and (vc-status-worktrees-summary) (equal (vc-change--marks-file) file))
           (vc-status-worktrees--recompute)
           (vc-status--worktrees-changed))))))
 

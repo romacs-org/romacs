@@ -909,6 +909,21 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-tests--settle)
       (should-not vc-change--writing))))
 
+(ert-deftest vc-status-marks-recompute-only-their-repository ()
+  (vc-status-tests--with-repo
+    (let* ((here root) (linked (file-name-as-directory (expand-file-name "linked" scratch))) (seen nil)
+           (recompute (symbol-function 'vc-status-worktrees--recompute)))
+      (vc-status-tests--git root "worktree" "add" "-q" "-b" "linked" linked)
+      (vc-status-tests--open here)
+      (vc-status-tests--open linked)
+      (vc-status-tests--with-repo
+        (vc-status-tests--open root)
+        (should (vc-status-worktrees-summary))
+        (cl-letf (((symbol-function 'vc-status-worktrees--recompute)
+                   (lambda () (push default-directory seen) (funcall recompute))))
+          (run-hook-with-args 'vc-change-marks-changed-functions (vc-change-marks-file 'Git here))))
+      (should (equal (sort seen #'string<) (sort (list here linked) #'string<))))))
+
 (ert-deftest vc-status-reword-beside-a-tag-of-the-branch-name ()
   (vc-status-tests--with-repo
     (vc-status-tests--git root "tag" "main")
