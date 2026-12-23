@@ -150,8 +150,9 @@ impl ProcManager {
     /// answer, so nobody will take its output.
     pub fn abandon(&self, proc_id: u64) {
         if let Some(proc_entry) = lock(&self.procs).get(&proc_id) {
-            proc_entry.window.close();
+            // The signal first: the closed window drops the pipe it writes to.
             let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), 9);
+            proc_entry.window.close();
         }
     }
 
@@ -159,8 +160,8 @@ impl ProcManager {
     /// for its client.
     pub fn kill_all(&self) {
         for proc_entry in lock(&self.procs).values() {
-            proc_entry.window.close();
             let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), 15);
+            proc_entry.window.close();
         }
     }
 }
