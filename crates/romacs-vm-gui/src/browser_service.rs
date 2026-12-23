@@ -604,11 +604,11 @@ impl BrowserHost for Service {
     }
 
     fn status(&mut self) -> BrowserStatus {
-        let (gone, (pages, _, _)) = { let mirror = self.shared.mirror(); (mirror.gone.is_some(), mirror.sizes()) };
+        let (gone, generation, (pages, _, _)) = { let mirror = self.shared.mirror(); (mirror.gone.is_some(), mirror.generation, mirror.sizes()) };
         let owned = self.owned();
         let running = match &owned.link { Link::Running(connection) if !gone => Some(connection), _ => None };
         let (paints, paints_dropped) = romacs_display_runtime::browser_paint_counts();
-        BrowserStatus { pages, paints, paints_dropped, running: running.is_some(), starting: matches!(owned.link, Link::Starting(_)),
+        BrowserStatus { pages, paints, paints_dropped, running: running.is_some(), starting: matches!(owned.link, Link::Starting(_)), generation,
                         cef_dir: running.map(|c| c.cef_dir.display().to_string()), cef_version: running.map(|c| c.cef_version.clone()),
                         note: running.and_then(|c| c.note.clone()), headless: running.and_then(|c| c.headless.clone()),
                         error: owned.error.clone() }

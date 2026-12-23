@@ -147,7 +147,7 @@ Binds `dir', `port', and `log-file' for BODY."
           (romacs-browser-adblock-lists nil)
           (romacs-browser-adblock-disabled-sites nil)
           (romacs-browser-adblock-cache-directory (expand-file-name "cache" dir))
-          (romacs-browser-adblock--synced t))
+          (romacs-browser-adblock--synced nil))
      (romacs-test-cef-required)
      (romacs-browser-shutdown)
      (let* ((srv (romacs-browser-adblock-tests--start-server log-file))
@@ -202,6 +202,33 @@ Binds `dir', `port', and `log-file' for BODY."
     (let ((badge (romacs-browser-adblock--badge)))
       (should (equal (substring-no-properties badge) " Ad:off"))
       (should (eq (get-text-property 1 'face badge) 'romacs-browser-adblock-off)))))
+
+(ert-deftest romacs-browser-adblock-configures-each-helper-once-and-after-edits ()
+  "A page's state configures its helper unless that helper has the
+current options: not twice, but again in a new helper, after an option
+changed with no page open, and after a call that failed."
+  (let ((romacs-browser--buffers (make-hash-table)) (romacs-browser-page nil)
+        (romacs-browser-adblock--synced nil) (romacs-browser-adblock-enabled t)
+        (generation 1) (fails nil) (sent nil))
+    (cl-letf (((symbol-function 'romacs-browser-status) (lambda () (list :running t :generation generation)))
+              ((symbol-function 'romacs-browser-call)
+               (lambda (_page _method params _timeout)
+                 (push (plist-get params :enabled) sent)
+                 (when fails (error "Page asks"))
+                 nil)))
+      (cl-flet ((state () (setq sent nil) (romacs-browser-adblock--on-event 1 'state nil) sent))
+        (should (equal (state) '(t)))
+        (should-not (state))
+        ;; No page heard this helper end.
+        (setq generation 3)
+        (should (equal (state) '(t)))
+        (should-not (state))
+        (setopt romacs-browser-adblock-enabled nil)
+        (setq fails t)
+        (should (equal (state) '(:false)))
+        (setq fails nil)
+        (should (equal (state) '(:false)))
+        (should-not (state))))))
 
 (ert-deftest romacs-browser-adblock-network-scriptlet-csp-and-trust-cef ()
   "Network blocking, main-world scriptlets, trusted permissions, and CSP-safe CSS work."

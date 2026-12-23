@@ -34,7 +34,8 @@
   :group 'romacs-browser-adblock)
 
 (defvar romacs-browser-adblock--synced nil
-  "Non-nil once adblock configuration has been pushed to the live helper.")
+  "The helper that has the current configuration, as `romacs-browser-status'
+gives its :generation, or nil when none does.")
 
 (defvar-local romacs-browser-adblock--page-status nil
   "Last `Romacs.adblock.status' plist observed for this buffer's page.")
@@ -134,21 +135,21 @@ parsed with trusted scriptlet permissions."
     params))
 
 (defun romacs-browser-adblock--sync (&optional page)
-  "Push the current adblock configuration to the helper through PAGE."
+  "Push the current adblock configuration to the helper through PAGE.
+With no live page, or when the call fails, the next page's state pushes it."
+  (setq romacs-browser-adblock--synced nil)
   (when-let* ((target (or page (romacs-browser-adblock--any-live-page))))
-    (let ((reply (romacs-browser-call target "Romacs.adblock.configure"
-                                      (romacs-browser-adblock--config-params) 5)))
-      (setq romacs-browser-adblock--synced t)
-      reply)))
+    (let ((generation (plist-get (romacs-browser-status) :generation)))
+      (prog1 (romacs-browser-call target "Romacs.adblock.configure"
+                                  (romacs-browser-adblock--config-params) 5)
+        (setq romacs-browser-adblock--synced generation)))))
 
 (defun romacs-browser-adblock--ensure-synced (page)
-  "Push adblock configuration to PAGE's helper once per helper start."
-  (when (and (not romacs-browser-adblock--synced)
-             (plist-get (romacs-browser-status) :running))
-    (when (ignore-errors
-            (romacs-browser-call page "Romacs.adblock.configure"
-                                 (romacs-browser-adblock--config-params) 5))
-      (setq romacs-browser-adblock--synced t))))
+  "Push the adblock configuration to PAGE's helper unless it has it."
+  (let ((status (romacs-browser-status)))
+    (when (and (plist-get status :running)
+               (not (eql romacs-browser-adblock--synced (plist-get status :generation))))
+      (ignore-errors (romacs-browser-adblock--sync page)))))
 
 (defun romacs-browser-adblock--refresh-badge (page)
   "Query PAGE's adblock status and refresh this buffer's mode-line badge."
@@ -162,8 +163,7 @@ parsed with trusted scriptlet permissions."
   "React to PAGE's event TYPE for adblock sync and mode-line updates."
   (pcase type
     ((or 'dead 'start-failed)
-     (setq romacs-browser-adblock--synced nil
-           romacs-browser-adblock--page-status nil))
+     (setq romacs-browser-adblock--page-status nil))
     ('state
      (romacs-browser-adblock--ensure-synced page))
     ('load-finished

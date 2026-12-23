@@ -93,11 +93,13 @@ fn a_gui_start_tells_the_helper_its_display_and_hands_over_its_frames() {
     let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0), (0x3432_5241, 0x0100_0000_0000_0001)]).expect("dmabuf");
     let display = Arc::new(Display::new(proto::Presentation::Dmabuf(dmabuf)));
     let mut service = service(&dir, Some(display.clone()));
-    for _ in 0..2 {
+    let generations = [(); 2].map(|()| {
         let status = started(&mut service, &cef);
         assert!(status.running && status.note.is_none() && status.cef_version.as_deref().is_some_and(|v| v.starts_with("0.0.0+stub-framed ")), "{status:?}");
         service.shutdown();
-    }
+        status.generation
+    });
+    assert_ne!(generations[0], generations[1], "each helper has its own generation");
     let line = "display 57984 0x34325241:0x0 0x34325241:0x100000000000001";
     assert_eq!(*display.seen.lock().expect("the lines"), [line, line]);
     drop(service);

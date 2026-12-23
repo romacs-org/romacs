@@ -148,6 +148,8 @@ pub struct BrowserStatus {
     pub running: bool,
     /// A helper is being started.
     pub starting: bool,
+    /// Which helper this is: another number for each one started.
+    pub generation: u64,
     /// The pages the session holds, live or dead and not yet closed.
     pub pages: usize,
     /// The CEF directory the helper runs from, and its version.

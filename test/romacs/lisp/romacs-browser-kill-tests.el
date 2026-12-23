@@ -36,7 +36,7 @@
             (romacs-browser-helper-program helper)
             (romacs-browser-cef-path (list (romacs-test-cef-directory)))
             (romacs-browser-adblock-lists nil)
-            (romacs-browser-adblock--synced t))
+            (romacs-browser-adblock--synced nil))
        (write-region ,html nil file nil 'silent)
        (romacs-browser-shutdown)
        (unwind-protect
