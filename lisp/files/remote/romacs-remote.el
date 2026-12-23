@@ -203,10 +203,21 @@ The local name is FILE's tail and keeps its text properties."
   "Handle `file-attributes' for remote FILENAME in ID-FORMAT."
   (romacs--remote-stat (expand-file-name filename) nil id-format))
 
+(defun romacs-remote--mode-bits (modes)
+  "Return as a number the permissions MODES lists, as in \"-rwxr-xr-x\"."
+  (let ((bits 0))
+    (dotimes (i 9)
+      (let ((char (aref modes (1+ i))))
+        (unless (memq char '(?- ?S ?T))
+          (setq bits (logior bits (ash #o400 (- i)))))
+        (when (memq char '(?s ?S ?t ?T))
+          (setq bits (logior bits (ash #o4000 (- (/ i 3))))))))
+    bits))
+
 (defun romacs-remote--file-modes (filename &optional flag)
   "Handle `file-modes' for remote FILENAME with optional FLAG."
   (when-let* ((attr (romacs--remote-stat (expand-file-name filename) (not (eq flag 'nofollow)))))
-    (file-modes-symbolic-to-number (nth 8 attr))))
+    (romacs-remote--mode-bits (nth 8 attr))))
 
 (defun romacs-remote--file-newer-than-file-p (file1 file2)
   "Handle `file-newer-than-file-p' for FILE1 and FILE2."

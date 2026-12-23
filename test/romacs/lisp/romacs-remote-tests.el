@@ -476,7 +476,7 @@ VC says that it failed and takes the file for unregistered."
     (unwind-protect
         (with-current-buffer buffer
           (add-hook 'after-save-hook (lambda () (setq ran t)) nil t)
-          (let ((inhibit-read-only t)) (insert "text"))
+          (insert "text")
           (cl-letf (((symbol-function 'romacs--remote-open-probe)
                      (lambda (&rest _) (signal 'file-error '("Probing" "Connection lost")))))
             (save-buffer))
@@ -485,6 +485,76 @@ VC says that it failed and takes the file for unregistered."
       (with-current-buffer buffer (set-buffer-modified-p nil))
       (kill-buffer buffer)
       (delete-file tmp))))
+
+(defmacro romacs-remote-test--visiting (spec &rest body)
+  "Run BODY with (DIR REMOTE) of SPEC a new directory and its remote name.
+Kill the buffers BODY leaves visiting files there."
+  (declare (indent 1) (debug ((symbolp symbolp) body)))
+  (pcase-let ((`(,dir ,remote) spec))
+    `(let* ((,dir (file-name-as-directory (make-temp-file "romacs-remote-visit-" t)))
+            (,remote (concat "/mock:local:" ,dir)))
+       (unwind-protect (progn ,@body)
+         (dolist (buffer (buffer-list))
+           (when (string-prefix-p ,remote (or (buffer-file-name buffer) ""))
+             (with-current-buffer buffer (set-buffer-modified-p nil))
+             (kill-buffer buffer)))
+         (delete-directory ,dir t)))))
+
+(defun romacs-remote-test--contents (file)
+  "The text of the local FILE."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun romacs-remote-test--find-file (file)
+  "Visit FILE as a user at the keyboard does, without the pause for its message."
+  (let ((noninteractive nil) (auto-save-default nil))
+    (cl-letf (((symbol-function 'sit-for) #'always))
+      (find-file-noselect file))))
+
+(ert-deftest romacs-remote-test-modes-are-the-hosts ()
+  "`file-modes' tells every permission bit, and nil of a missing file."
+  (romacs-remote-test--visiting (dir remote)
+    (should-not (file-modes (concat remote "f")))
+    (write-region "" nil (concat dir "f") nil 'silent)
+    (dolist (modes '(#o000 #o444 #o644 #o755 #o4755 #o4644 #o2711 #o2640 #o1777 #o1666))
+      (set-file-modes (concat remote "f") modes)
+      (should (equal (list modes (file-modes (concat dir "f")))
+                     (list (file-modes (concat remote "f")) modes))))))
+
+(ert-deftest romacs-remote-test-visit-edit-and-save ()
+  "A writable file is edited and saved, with a backup, and keeps its modes."
+  (romacs-remote-test--visiting (dir remote)
+    (write-region "old\n" nil (concat dir "f") nil 'silent)
+    (set-file-modes (concat dir "f") #o640)
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "f"))
+      (should-not buffer-read-only)
+      (insert "new ")
+      (let ((make-backup-files t)) (save-buffer))
+      (should (equal (romacs-remote-test--contents (concat dir "f")) "new old\n"))
+      (should (equal (romacs-remote-test--contents (concat dir "f~")) "old\n"))
+      (should (= (file-modes (concat dir "f")) #o640))
+      ;; Changed on the host meanwhile, it is saved only if the user says so.
+      (write-region "theirs\n" nil (concat dir "f") nil 'silent)
+      (set-file-times (concat dir "f") 1000000000)
+      (insert "mine ")
+      (cl-letf (((symbol-function 'yes-or-no-p) #'ignore))
+        (should-error (save-buffer) :type 'user-error))
+      (should (equal (romacs-remote-test--contents (concat dir "f")) "theirs\n")))))
+
+(ert-deftest romacs-remote-test-visit-without-permission ()
+  "A file its user may not write opens read-only, one they may not read not at all."
+  (skip-when (zerop (user-uid)))
+  (romacs-remote-test--visiting (dir remote)
+    (write-region "text" nil (concat dir "f") nil 'silent)
+    (set-file-modes (concat dir "f") #o444)
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "f"))
+      (should buffer-read-only)
+      (should (equal (buffer-string) "text")))
+    (write-region "text" nil (concat dir "g") nil 'silent)
+    (set-file-modes (concat dir "g") #o000)
+    (should (string-search "not readable"
+                           (error-message-string
+                            (should-error (romacs-remote-test--find-file (concat remote "g")) :type 'file-error))))
+    (should-not (get-file-buffer (concat remote "g")))))
 
 (ert-deftest romacs-remote-test-a-process-that-never-started-leaves-nothing ()
   "Neither a missing program nor a quit leaves a process or its stderr pipe."
