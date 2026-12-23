@@ -233,14 +233,14 @@ answer not handled leaves its session starting)."
        (romacs-agent--notes-written session))
       ('refused
        (process-put process 'refused t)
-       (unless (gethash (romacs-agent-id session) romacs-agent--notes-tried)
+       (unless (process-get process 'note-retry)
          (romacs-agent--raise session (list :type 'error :text "another server is attached"))))
       ('unexpected-notes-host
        ;; End the notes host so it releases the lock for the supervisor.
        (when (eq (romacs-agent-connection session) process)
          (setf (romacs-agent-connection session) nil))
        (delete-process process)
-       (run-at-time 0.1 nil #'romacs-agent--attach session romacs-agent--launch-tries))
+       (run-at-time 0.1 nil #'romacs-agent--attach session romacs-agent--launch-tries nil (process-get process 'note-retry)))
       ('attached (romacs-agent--supervisor-attached session process record)))))
 
 (defun romacs-agent--filter-lines (process until)
@@ -363,18 +363,18 @@ nothing listening took a dead one's away."
              (eq (romacs-agent-state session) 'detached))
     (romacs-agent--attach session 0)))
 
-(defun romacs-agent--attach (session &optional tries steal)
+(defun romacs-agent--attach (session &optional tries steal note-retry)
   "Attach to SESSION's supervisor and replay what this server has not seen.
 Retried for a while: a new supervisor takes a moment to listen.  Never a
 second time while it is attached (a retry come late, another caller): a
 second attachment is refused by its supervisor, and the first, no longer
 known, would go on unseen; STEAL takes it over, the first let go.
 One a worker folds still attaches once it is folded, and this is nil:
-its supervisor would replay to the editor every record past its kept
-state, which may be most of its history."
+its supervisor would replay most of its history.  NOTE-RETRY marks a
+background attempt to send held notes, silent on refusal."
   (if (and (not steal) (process-live-p (romacs-agent-connection session)))
       (romacs-agent-connection session)
-    (romacs-agent--connect session tries steal)))
+    (romacs-agent--connect session tries steal note-retry)))
 
 (defun romacs-agent--cut-turn (session)
   "Where the turn SESSION's last supervisor left under way began, its
@@ -412,7 +412,7 @@ giving way to the next."
     (romacs-agent--changed session)
     t))
 
-(defun romacs-agent--connect-failed (session tries steal)
+(defun romacs-agent--connect-failed (session tries steal &optional note-retry)
   "Handle a failed socket connection to SESSION's supervisor."
   (cond ;; Stopped here, its socket left behind: ended, not lost, whatever
         ;; an earlier run's journaled exit replays as.
@@ -430,7 +430,7 @@ giving way to the next."
          (prog1 (romacs-agent--run-ended session)
            (romacs-agent--held-host session)))
         ((> (or tries 0) 0)
-         (run-at-time 0.1 nil #'romacs-agent--attach session (1- tries) steal))
+         (run-at-time 0.1 nil #'romacs-agent--attach session (1- tries) steal note-retry))
         ;; Not a record from any supervisor: none ever ran.
         ((not (romacs-agent--recorded-p session))
          (romacs-agent--raise session (list :type 'unstarted :seq (1+ (romacs-agent-seq session))
@@ -450,7 +450,7 @@ giving way to the next."
            (romacs-agent--reattach-later session)
            nil)))
 
-(defun romacs-agent--connect (session tries steal)
+(defun romacs-agent--connect (session tries steal &optional note-retry)
   "Connect to SESSION's supervisor and ask to attach, TRIES more times
 while it does not yet listen; the connection it replaces is let go."
   (condition-case nil
@@ -461,6 +461,7 @@ while it does not yet listen; the connection it replaces is let go."
                       :coding 'no-conversion :noquery t
                       :filter #'romacs-agent--filter :sentinel #'romacs-agent--sentinel))))
         (process-put process 'romacs-agent session)
+        (process-put process 'note-retry note-retry)
         (setf (romacs-agent-connection session) process (romacs-agent-caught-up session) nil)
         (process-send-string
          process (concat (json-serialize
@@ -469,7 +470,7 @@ while it does not yet listen; the connection it replaces is let go."
                          "\n"))
         (when (and (processp old) (process-live-p old)) (delete-process old))
         process)
-    (file-error (romacs-agent--connect-failed session tries steal))))
+    (file-error (romacs-agent--connect-failed session tries steal note-retry))))
 
 (defun romacs-agent--no-supervisor (session)
   "Stop awaiting SESSION's supervisor and send held notes through another host."
@@ -609,7 +610,7 @@ acknowledged it, else nil."
   (let ((host (gethash (romacs-agent-id session) romacs-agent--note-hosts)))
     (and (processp host) (process-live-p host) (process-get host 'attached) host)))
 
-(defun romacs-agent--ensure-host (session)
+(defun romacs-agent--ensure-host (session &optional note-retry)
   "A host to write SESSION's held notes: its supervisor, attached when one
 may run, else a notes-only host started off the main VM.  Nothing while
 a host is on its way: it takes them as it attaches."
@@ -618,7 +619,7 @@ a host is on its way: it takes them as it attaches."
           ((gethash id romacs-agent--launched))
           ((gethash id romacs-agent--note-hosts))
           ((romacs-agent--supervisor-may-run-p session)
-           (romacs-agent--attach session romacs-agent--launch-tries))
+           (romacs-agent--attach session romacs-agent--launch-tries nil note-retry))
           ;; Its directory removed: the session is gone, and its notes
           ;; with it; no host makes it again.
           ((not (file-directory-p (romacs-agent-dir session)))
@@ -691,7 +692,7 @@ it did not write go through another (`romacs-agent--notes-again')."
         (puthash id t romacs-agent--notes-retrying)
         (run-at-time (if soon 1 5) nil (lambda ()
                                         (remhash id romacs-agent--notes-retrying)
-                                        (romacs-agent--ensure-host session)))))))
+                                        (romacs-agent--ensure-host session t)))))))
 
 (defun romacs-agent--held-hosts ()
   "Start a host for each session's held notes that none is on its way
