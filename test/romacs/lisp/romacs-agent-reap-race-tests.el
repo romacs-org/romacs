@@ -86,7 +86,7 @@
         (should (timerp romacs-agent-tools--reaper))))))
 
 (ert-deftest romacs-agent-reap-race-unloaded-systemctl ()
-  (dolist (status '(0 1))
+  (dolist (case '(success refused loaded pending replaced))
     (romacs-agent-marks-reap-tests--with
       (let* ((id romacs-agent-marks-reap-tests--b)
              (host (car (push (romacs-agent-marks-reap-tests--host id) children)))
@@ -108,12 +108,20 @@
                         (romacs-agent--dispatch session)
                         (should (equal "later" (romacs-agent-item-text (car (romacs-agent-queue session))))))))
           (waiting)
-          (funcall finish-stop status)
-          (if (zerop status)
+          (when (memq case '(loaded pending replaced))
+            (puthash id session romacs-agent--sessions)
+            (pcase case
+              ('pending (puthash session (cons (cons host nil) 1) romacs-agent--pending-stops))
+              ('replaced (let* ((file (expand-file-name "host.json" dir)) (record (romacs-agent--read-json file)))
+                           (puthash "hostRun" "new" record)
+                           (romacs-agent--write-json file record)))))
+          (funcall finish-stop (if (eq case 'success) 0 1))
+          (if (memq case '(success pending replaced))
               (waiting)
             (should-not (romacs-agent-reaped-p session))
             (should (timerp romacs-agent-tools--reaper))
-            (romacs-agent-tools--reap-look)
-            (should (= 2 (length systemctl)))))))))
+            (when (eq case 'refused)
+              (romacs-agent-tools--reap-look)
+              (should (= 2 (length systemctl))))))))))
 
 (provide 'romacs-agent-reap-race-tests)
