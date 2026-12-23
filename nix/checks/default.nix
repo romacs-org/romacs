@@ -53,7 +53,9 @@ let
         test -x ${checkedPackage}/bin/romacs-vm-gui
         test -x ${checkedPackage}/bin/.romacs-vm-gui-wrapped
         test ! -L ${checkedPackage}/bin/romacs-vm
-        test "$(readlink -e ${checkedPackage}/bin/emacs)" = "${checkedPackage}/bin/romacs"
+        for name in romacs emacs; do
+          test "$(readlink -e ${checkedPackage}/bin/$name)" = "${checkedPackage}/bin/romacs-vm-gui"
+        done
         # Inspect launch paths without starting a GUI in the build sandbox.
         grep -Fq '${checkedPackage}/bin/.romacs-vm-gui-wrapped' \
           ${checkedPackage}/bin/romacs-vm-gui
@@ -85,9 +87,8 @@ let
 
         export HOME="$TMPDIR/clean-home"
         mkdir -p "$HOME"
-        # A live launch of the whole Lisp reports the source boot before it
-        # finds no display; one of GNU's Lisp alone does not.
-        for program in romacs romacs-vm-gui; do
+        # A live launch reports the source boot before it finds no display.
+        for program in romacs emacs; do
           if ROMACS_WORLD=off ${checkedPackage}/bin/$program 2>"$program.log"; then
             exit 1
           fi
