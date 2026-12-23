@@ -4,9 +4,9 @@
 
 use std::ops::Range;
 
-use super::{POLL_STRIDE, R, align_byte_ceil, align_byte_floor, read_byte_slice};
+use super::{POLL_STRIDE, R, align_byte_ceil, align_byte_floor, chunk_reader, read_byte_slice};
 use crate::buffer::bulk_runs::{ChunkControl, ChunkVisitError, for_each_text_chunk};
-use crate::org::Index;
+use crate::org::{self, Index};
 use crate::org::elements::{is_blank_line, line_bounds, parse_list_item_start, skip_indent};
 use crate::org::scanner::RangeStart;
 use crate::prim::Fault;
@@ -271,29 +271,13 @@ fn find_line_start(
     pos: usize,
     stop: Option<&NativeStop>,
 ) -> R<usize> {
-    let floor = align_byte_floor(text, floor);
-    let (mut span, mut hi) = (SCAN_STEP, align_byte_floor(text, pos));
-    while hi > floor {
-        let lo = align_byte_floor(text, hi.saturating_sub(span).max(floor));
-        let (mut last_nl, mut cursor) = (None, lo);
-        match for_each_text_chunk(text, lo..hi, stop, |_, bytes| {
-            if let Some(rel) = memchr::memrchr(b'\n', bytes) {
-                last_nl = Some(cursor + rel);
-            }
-            cursor += bytes.len();
-            ChunkControl::Continue
-        }) {
-            Ok(_) => {}
-            Err(ChunkVisitError::Quit) => return Err(Fault::Error("romacs-org: interrupted".into())),
-            Err(ChunkVisitError::Range) => return Err(Fault::Error("romacs-org: invalid byte range".into())),
-        }
-        if let Some(nl) = last_nl {
-            return Ok(nl + 1);
-        }
-        hi = lo;
-        span = span.saturating_mul(2);
+    let mut failed = None;
+    let start = org::find_line_start(align_byte_floor(text, floor), align_byte_floor(text, pos), &mut *chunk_reader(text, stop, &mut failed));
+    match failed {
+        None => Ok(start),
+        Some(ChunkVisitError::Quit) => Err(Fault::Error("romacs-org: interrupted".into())),
+        Some(ChunkVisitError::Range) => Err(Fault::Error("romacs-org: invalid byte range".into())),
     }
-    Ok(floor)
 }
 
 /// Find the byte offset immediately after the first `\n` at or after `pos`,

@@ -47,6 +47,10 @@ impl TextBody {
     fn bump_syntax_gen(&mut self) {
         self.syntax_prop_gen = self.syntax_prop_gen.wrapping_add(1).max(1);
     }
+    /// A `syntax-table` value may enter the text.
+    fn note_syntax_values(&mut self) {
+        self.syntax_value_gen = self.syntax_value_gen.wrapping_add(1).max(1);
+    }
     /// Note byte sub-runs of RANGE whose `syntax-table` value satisfies CHANGED.
     fn note_syntax_runs(&mut self, range: Range<usize>, changed: impl Fn(Option<&StoreVal>) -> bool) {
         self.bump_syntax_gen();
@@ -77,6 +81,7 @@ impl TextBody {
         self.has_uninterned_key |= uninterned;
         let syn_k = store_key(crate::properties::Key::SYNTAX_TABLE);
         if let Some((_, val, _)) = pairs.iter().rev().find(|(k, _, _)| *k == syn_k) {
+            self.note_syntax_values();
             self.note_syntax_runs(range.clone(), |had| had != Some(val));
         }
         self.store.put_props(range, pairs)
@@ -100,6 +105,7 @@ impl TextBody {
         self.has_uninterned_key |= uninterned;
         let syn_k = store_key(crate::properties::Key::SYNTAX_TABLE);
         let new_syn = set.get(syn_k).map(|p| &p.value);
+        if new_syn.is_some() { self.note_syntax_values(); }
         if new_syn.is_some() || self.store.has_prop_key(syn_k) {
             self.note_syntax_runs(range.clone(), |had| had != new_syn);
         }
@@ -113,6 +119,7 @@ impl TextBody {
         let syn_k = store_key(crate::properties::Key::SYNTAX_TABLE);
         let has_new = (runs.summary_mask() & romacs_store::props::key_bit(syn_k)) != 0;
         let has_old = self.store.has_prop_key(syn_k);
+        if has_new { self.note_syntax_values(); }
         if has_new || has_old {
             self.bump_syntax_gen();
             crate::properties::SyntaxChanges::note(&mut self.syntax_changes, range.clone());
@@ -147,6 +154,7 @@ impl TextBody {
         self.had_intervals = true;
         self.has_uninterned_key |= uninterned;
         if pairs.iter().any(|(k, _)| *k == crate::properties::Key::SYNTAX_TABLE) {
+            self.note_syntax_values();
             self.bump_syntax_gen();
             crate::properties::SyntaxChanges::note(&mut self.syntax_changes, range.clone());
         }
