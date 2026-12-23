@@ -48,14 +48,15 @@ pub(crate) fn capitalized(cx: &mut Leaf<'_>, object: Value, initials: bool) -> O
 }
 
 /// `case_character` over CHARS for `capitalize`, or `upcase-initials` when
-/// INITIALS: what each character becomes. In a buffer, a character with
+/// INITIALS: what each character becomes, a byte from 128 up given as its
+/// raw-byte character. In a buffer, a character with
 /// the syntax prefix flag (PREFIXES) starts no word.
 pub(crate) fn capitalized_chars(cx: &mut Leaf<'_>, chars: &[u32], prefixes: Option<&[bool]>, initials: bool) -> std::result::Result<Vec<CaseMapping>, Fault> {
     let words = word_flags(cx, chars)?;
     let (mut inword, mut i) = (false, 0);
     // Polled between chunks, each with its own readers.
     cx.per_code_polled(chars, |cx, part| {
-        let (multibyte, up, down) = cx.capitalization_readers(initials)?;
+        let (up, down) = cx.capitalization_readers(initials)?;
         let mut cased = Vec::with_capacity(part.len());
         for &code in part {
             let special = |full: &'static [u32]| (full.len() > 1).then(|| CaseMapping::Expansion(full.to_vec()));
@@ -63,7 +64,7 @@ pub(crate) fn capitalized_chars(cx: &mut Leaf<'_>, chars: &[u32], prefixes: Opti
             let out = if inword {
                 if let Some(down) = &down {
                     let mapped = row.and_then(|r| special(r.3)).map_or_else(
-                        || down.character(code, multibyte).map(CaseMapping::One), Ok)?;
+                        || down.character(code, true).map(CaseMapping::One), Ok)?;
                     if code == 0x3a3 && mapped.as_slice() != [code] && !words.get(i + 1).copied().unwrap_or(false) {
                         CaseMapping::One(0x3c2)
                     } else {
@@ -74,7 +75,7 @@ pub(crate) fn capitalized_chars(cx: &mut Leaf<'_>, chars: &[u32], prefixes: Opti
                 }
             } else {
                 row.and_then(|r| special(r.2)).map_or_else(
-                    || word_start(code, |code| up.character(code, multibyte)).map(CaseMapping::One), Ok)?
+                    || word_start(code, |code| up.character(code, true)).map(CaseMapping::One), Ok)?
             };
             cased.push(out);
             inword = words[i] && (inword || !prefixes.is_some_and(|p| p[i]));
