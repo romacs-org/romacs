@@ -668,3 +668,38 @@ fn claude_resumed_session_keeps_initial_init_in_handshake_and_tracks_later_unsol
 mod delta;
 mod page;
 mod subagent;
+
+#[test]
+fn claude_cancel_retires_only_the_named_request() {
+    let dir = temp_dir("cancel");
+    let mut ring = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    keep_one(&mut ring, 1, "in", &json!({"type":"user","uuid":"u"}));
+    for (seq, id) in [(2, "one"), (3, "two")] {
+        keep_one(&mut ring, seq, "out", &json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool"}}));
+    }
+    keep_one(&mut ring, 4, "out", &json!({"type":"control_cancel_request","request_id":"one"}));
+    assert_eq!(read_status(&dir)["attention"], 1);
+    keep_one(&mut ring, 5, "out", &json!({"type":"control_cancel_request","request_id":"two"}));
+    assert_eq!(read_status(&dir)["state"], "running");
+    keep_one(&mut ring, 6, "out", &json!({"type":"result"}));
+    assert_eq!(read_status(&dir)["state"], "idle");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn claude_hooks_survive_replay_without_attention() {
+    let dir = temp_dir("hook");
+    let mut ring = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    let hook = json!({"type":"control_request","request_id":"h","request":{"subtype":"hook_callback"}});
+    keep_one(&mut ring, 1, "out", &hook);
+    assert_eq!(ring.chat_snapshot().0, [rec(1, "out", &hook).2]);
+    assert_eq!(read_status(&dir)["attention"], 0);
+    keep_one(&mut ring, 2, "in", &json!({"type":"user","uuid":"u"}));
+    keep_one(&mut ring, 3, "out", &json!({"type":"control_request","request_id":"a","request":{"subtype":"can_use_tool"}}));
+    assert_eq!(read_status(&dir)["attention"], 1);
+    keep_one(&mut ring, 4, "in", &json!({"type":"control_response","response":{"request_id":"a"}}));
+    assert_eq!(read_status(&dir)["state"], "running");
+    keep_one(&mut ring, 5, "out", &json!({"type":"result"}));
+    assert_eq!(read_status(&dir)["state"], "idle");
+    std::fs::remove_dir_all(dir).unwrap();
+}

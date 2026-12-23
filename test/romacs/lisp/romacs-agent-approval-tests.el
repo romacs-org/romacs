@@ -733,5 +733,27 @@ A resume takes up a cut turn.  A message resumes to send a new prompt."
     (romacs-agent--apply-record-event session '(:type approval-withdrawn :request-id "b1"))
     (should (eq (romacs-agent-state session) 'running))))
 
+(ert-deftest romacs-agent-approval-claude-cancel ()
+  (let ((session (romacs-agent-approval-tests--session))
+        (romacs-agent-approval-policy 'ask)
+        events)
+    (let ((romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+      (romacs-agent--record session (romacs-mcp--object "seq" 1 "out" (json-parse-string romacs-agent-approval-tests--ask)))
+      (romacs-agent--record session (romacs-mcp--object "seq" 2 "out"
+                                     (romacs-mcp--object "type" "control_request" "request_id" "hook"
+                                                         "request" (romacs-mcp--object "subtype" "hook_callback"))))
+      (should (member "q1" (romacs-agent-questions session)))
+      (dolist (id '("q1" "hook"))
+        (romacs-agent--record session (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "out"
+                                       (romacs-mcp--object "type" "control_cancel_request" "request_id" id))))
+      (should-not (gethash "q1" (romacs-agent-approvals session)))
+      (should-not (romacs-agent-questions session))
+      (should-not (romacs-agent-asks session))
+      (should-not (eq (romacs-agent-state session) 'waiting-approval))
+      (should-not (plist-get (romacs-agent-driver-state session) :owed))
+      (should (equal (cl-loop for e in events when (eq (plist-get e :type) 'answered)
+                              collect (list (plist-get e :request-id) (plist-get e :how)))
+                     '(("q1" harness)))))))
+
 (provide 'romacs-agent-approval-tests)
 ;;; romacs-agent-approval-tests.el ends here

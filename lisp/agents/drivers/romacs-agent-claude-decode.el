@@ -102,6 +102,8 @@ UNNAMED: LINE's prompt is the first to name the session."
                           ;; but even a refused launch can send one before it is ready.
                           (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
                                 (romacs-agent--claude-result-events line api-error refused))))
+              ("control_cancel_request"
+               (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
                                                    (gethash "request_id" line) (gethash "request" line)))
@@ -296,6 +298,14 @@ its account refused a request of the turn
       (list :type 'approval :request-id id :tool tool :input input
             :description (gethash "description" request) :plan (equal tool "ExitPlanMode")
             :questions (and (equal tool "AskUserQuestion") (romacs-agent--claude-questions input))))))
+
+(defun romacs-agent--claude-cancel (id context)
+  "Retire Claude request ID in CONTEXT without inventing a user answer."
+  (let ((owed (plist-get context :owed)))
+    (cond ((plist-get context :approval)
+           (list (list :type 'answered :request-id id :how 'harness)))
+          ((cl-find id owed :key #'cadr :test #'equal)
+           (list (list :type 'handshake :state (list :owed (cl-remove id owed :key #'cadr :test #'equal))))))))
 
 (defun romacs-agent--claude-control-request (owed id request)
   "Decode Claude Code's control REQUEST with ID and the currently OWED lines."

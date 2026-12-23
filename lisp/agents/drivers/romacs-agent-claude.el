@@ -252,6 +252,9 @@ as LEADING when there is text before that invocation."
                    (list :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
        ("assistant"
         (list :streamed (gethash (gethash "id" (gethash "message" line)) (romacs-agent-streamed session))))
+       ("control_cancel_request"
+        (list :owed (plist-get (romacs-agent-driver-state session) :owed)
+              :approval (and (gethash (gethash "request_id" line) (romacs-agent-approvals session)) t)))
        ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed)))
        ("control_response"
         (let ((id (gethash "request_id" (gethash "response" line))))
