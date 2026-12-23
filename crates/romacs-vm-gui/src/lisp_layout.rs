@@ -85,7 +85,11 @@ pub fn own_load_path(lisp: &std::path::Path) -> Result<Vec<std::path::PathBuf>, 
 /// is relative to each directory, as `load` takes it.
 #[must_use]
 pub fn locate(search: &[std::path::PathBuf], name: &str) -> Option<std::path::PathBuf> {
-    search.iter().flat_map(|dir| [dir.join(format!("{name}.el")), dir.join(name)]).find(|path| path.is_file())
+    let suffixed = format!("{name}.el");
+    search.iter().find_map(|dir| {
+        let names = romacs_vm::host::dir_names(dir, name);
+        [suffixed.as_str(), name].into_iter().filter(|name| names.may_hold(name)).map(|name| dir.join(name)).find(|path| path.is_file())
+    })
 }
 
 #[cfg(test)]
