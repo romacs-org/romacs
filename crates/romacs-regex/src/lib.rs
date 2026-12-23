@@ -65,7 +65,8 @@ pub use engine::pattern::{
 };
 // Match.
 pub use engine::run::Stop;
-pub use engine::search::{Answer, Search, Window};
+pub use engine::subject::Quit;
+pub use engine::search::{Answer, Found, Search, Window};
 // Host boundary: syntax and case.
 pub use engine::class::{char_class_bit, char_in_classes};
 pub use engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
