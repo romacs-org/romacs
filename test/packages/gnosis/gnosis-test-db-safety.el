@@ -309,6 +309,29 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
           (setq gnosis-dir directory)
           (delete-directory other t))))))
 
+(ert-deftest gnosis-db-safety-pull-rechecks-publication-owner ()
+  "A validated candidate must not displace a replacement admitted during open."
+  (gnosis-test-safety
+    (gnosis--ensure-db)
+    (let ((replacement (gnosis-sqlite-open (expand-file-name "gnosis.db" gnosis-dir)))
+          (open (symbol-function 'gnosis-db--open))
+          candidate callback)
+      (unwind-protect
+          (progn
+            (cl-letf (((symbol-function 'gnosis--git-cmd)
+                       (lambda (_args sentinel) (setq callback sentinel))))
+              (gnosis-vc-pull))
+            (cl-letf (((symbol-function 'gnosis-db--open)
+                       (lambda (directory &optional verify)
+                         (setq candidate (funcall open directory verify))
+                         (setq gnosis-db replacement)
+                         candidate)))
+              (gnosis-test-safety-finish-pull callback))
+            (should (eq replacement gnosis-db))
+            (should (equal '((1)) (sqlite-select replacement "SELECT 1")))
+            (should-error (sqlite-select candidate "SELECT 1")))
+        (unless (eq replacement gnosis-db) (sqlite-close replacement))))))
+
 (ert-deftest gnosis-db-safety-pull-failure-preserves-connection ()
   "Failed or killed pulls leave the existing connection usable."
   (dolist (status '(exit signal))

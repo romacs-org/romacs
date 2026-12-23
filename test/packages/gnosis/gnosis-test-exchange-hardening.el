@@ -209,6 +209,31 @@
         (should (equal files (directory-files gnosis-dir)))
         (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list")))))))
 
+(ert-deftest gnosis-exchange-import-checks-after-write-lock-acquisition ()
+  "Catch content changed after file validation but before the write lock."
+  (gnosis-test-with-db
+    (let* ((id (gnosis-test--add-basic-thema "Imported" "Answer"))
+           (file (expand-file-name "source.db" gnosis-dir))
+           (execute (symbol-function 'sqlite-execute))
+           buffer)
+      (unwind-protect
+          (progn
+            (gnosis-export-db file)
+            (gnosis-sqlite-execute gnosis-db "UPDATE themata SET keimenon = ?" '("Reviewed local"))
+            (setq buffer (gnosis-test-exchange--preview file))
+            (let (injected)
+              (cl-letf (((symbol-function 'sqlite-execute)
+                         (lambda (db sql &optional params)
+                           (when (and (equal sql "BEGIN IMMEDIATE") (not injected))
+                             (setq injected t)
+                             (funcall execute db "UPDATE themata SET keimenon = ?"
+                                      '("\"Last local edit\"")))
+                           (funcall execute db sql params))))
+                (should-error (gnosis-test-exchange--apply buffer) :type 'user-error))
+              (should injected)
+              (should (equal "Last local edit" (gnosis-get 'keimenon 'themata `(= id ,id))))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
 (ert-deftest gnosis-exchange-export-rejects-active-companions ()
   "Preserve active SQLite companions and their direct and aliased names."
   (dolist (suffix '("-wal" "-shm" "-journal"))

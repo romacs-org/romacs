@@ -42,6 +42,10 @@
                        (gnosis-import--file-sha256 file))))
           (directory-files gnosis-dir t directory-files-no-dot-files-regexp)))
 
+(defun gnosis-test-import-snapshot--apply (file diff)
+  "Apply reviewed DIFF from FILE."
+  (gnosis-import--apply-changes file nil '(101) (nth 2 diff) (nth 3 diff)))
+
 (defun gnosis-test-import-snapshot--refusal (action)
   "Assert ACTION refuses companions and preserves destination and files."
   (let ((files (gnosis-test-import-snapshot--files))
@@ -78,6 +82,50 @@
                            (gnosis-sqlite-select source
                                                  "SELECT keimenon FROM themata"))))
         (sqlite-close source)))))
+
+(ert-deftest gnosis-import-snapshot-refuses-wal-during-apply ()
+  "Refuse source WAL drift at write-lock acquisition and before commit."
+  (dolist (boundary '(lock write))
+    (gnosis-test-with-db
+      (let* ((file (gnosis-test-import-snapshot--source))
+             (diff (gnosis-import--diff file))
+             (execute (symbol-function 'sqlite-execute))
+             (write (symbol-function 'gnosis-import--write-changes))
+             (before (gnosis-import--file-sha256 gnosis-test--db-file))
+             source source-files)
+        (unwind-protect
+            (cl-labels ((change-source ()
+                          (setq source (sqlite-open file))
+                          (gnosis-test-import-snapshot--wal-update source)
+                          (setq source-files
+                                (mapcar #'gnosis-import--file-sha256
+                                        (list file (concat file "-wal")
+                                              (concat file "-shm"))))))
+              (cl-letf (((symbol-function 'sqlite-execute)
+                         (lambda (db sql &optional params)
+                           (prog1 (funcall execute db sql params)
+                             (when (and (eq boundary 'lock) (eq db gnosis-db)
+                                        (equal sql "BEGIN IMMEDIATE") (not source))
+                               (change-source)))))
+                        ((symbol-function 'gnosis-import--write-changes)
+                         (lambda (&rest args)
+                           (prog1 (apply write args)
+                             (when (eq boundary 'write) (change-source))))))
+                (should-error (gnosis-test-import-snapshot--apply file diff)
+                              :type 'user-error))
+              (should source)
+              (should (equal source-files
+                             (mapcar #'gnosis-import--file-sha256
+                                     (list file (concat file "-wal")
+                                           (concat file "-shm")))))
+              (should (equal before
+                             (gnosis-import--file-sha256 gnosis-test--db-file)))
+              (should (equal "Local" (gnosis-get 'keimenon 'themata '(= id 101))))
+              (should (equal '(("Committed in WAL"))
+                             (gnosis-sqlite-select source
+                                                   "SELECT keimenon FROM themata")))
+              (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list"))))
+          (when source (sqlite-close source)))))))
 
 (provide 'gnosis-test-import-snapshot)
 ;;; gnosis-test-import-snapshot.el ends here

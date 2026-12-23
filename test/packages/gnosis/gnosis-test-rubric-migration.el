@@ -55,5 +55,26 @@ ARCHIVE is before or after for the retained schema-10 column positions."
           (sqlite-close gnosis-db)
           (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))))))
 
+(ert-deftest gnosis-rubric-migration-chain-error-and-quit-roll-back-everything ()
+  (dolist (version '(8 9 10))
+    (dolist (fault '(error quit))
+      (gnosis-test-with-old-db
+        (gnosis-test-rubric--source version)
+        (let ((before (gnosis-test-safety-snapshot gnosis-test--db-file))
+              (set-version (symbol-function 'gnosis--db-set-version)))
+          (cl-letf (((symbol-function 'gnosis--db-set-version)
+                     (lambda (target)
+                       (funcall set-version target)
+                       (when (= target 11)
+                         (should (member "rubric" (mapcar #'cadr
+                                                  (sqlite-select gnosis-db "PRAGMA table_info(themata)"))))
+                         (signal fault '("Rubric migration fault"))))))
+            (should (eq fault (condition-case err (progn (gnosis-db-init) nil)
+                                (error (car err)) (quit 'quit)))))
+          (should (equal before (gnosis-test-safety-snapshot gnosis-test--db-file)))
+          (gnosis-db-init)
+          (should (= gnosis-db-version (gnosis--db-version)))
+          (should-not (gnosis-get 'rubric 'themata '(= id 101))))))))
+
 (provide 'gnosis-test-rubric-migration)
 ;;; gnosis-test-rubric-migration.el ends here
