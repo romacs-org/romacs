@@ -133,8 +133,8 @@ fn outcome_of(forms: &str) -> Outcome {
     })
 }
 
-/// The file of a site called again is the one its last call found, and a
-/// call in the same form that found none takes no other's steps.
+/// A site called again is reported by the file its last call found, with the
+/// forms that ran, though another call in the same form found none.
 #[test]
 fn a_site_called_again_is_reported_once() {
     let gone = outcome_of("(again)\n(delete-file a)\n(again)");

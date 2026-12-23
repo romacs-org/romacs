@@ -24,8 +24,8 @@ use super::listing::READ_AHEAD;
 const DIRECTORIES: usize = 512;
 
 /// The most entries read of one directory. No quit reaches the read, so it
-/// is short: a first search of eighty directories as full as this reads for
-/// some 20 ms. (Romacs's largest holds eighty entries.)
+/// is short: reading eighty directories as full as this takes about 23 ms of
+/// CPU time. (Romacs's largest holds eighty entries.)
 const ENTRIES: usize = 1024;
 
 /// How long a directory must have stood unchanged for its stat to vouch for
