@@ -15,7 +15,8 @@ A name that reads as such codes is given as its own, so no two are one."
   (let ((name (symbol-name symbol)))
     (if (and (not (string-prefix-p "#codes " name)) (ignore-errors (json-serialize name)))
         name
-      (concat "#codes " (mapconcat #'number-to-string name " ")))))
+      (concat "#codes " (unless (multibyte-string-p name) "unibyte ")
+              (mapconcat #'number-to-string name " ")))))
 (defun ert-scoreboard--audit-error (_describe condition type _exclude)
   (when (and (eq (car-safe condition) 'void-function)
              (not (memq 'void-function (if (listp type) type (list type)))))

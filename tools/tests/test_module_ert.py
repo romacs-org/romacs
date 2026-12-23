@@ -650,7 +650,8 @@ signal.pause()
 
     def test_a_name_json_cannot_hold_keeps_the_file_s_counts(self):
         self.fixture.write_text(r''';;; -*- lexical-binding: t -*-
-(dolist (name (list "caf\u00e9" "caf\303\251" "\351" (string-to-multibyte "\351") "#codes 233"))
+(dolist (name (list "caf\u00e9" "caf\303\251" "\351" (string-to-multibyte "\351") "#codes 233"
+                    "#codes \u00e9" "#codes \351"))
   (let ((symbol (intern name)))
     (ert-set-test symbol (make-ert-test :name symbol :body (lambda () (should t))
                                         :file-name (or load-file-name buffer-file-name)))))
@@ -658,9 +659,9 @@ signal.pause()
         logs = self.home / 'logs'
         result = self.invoke('--file', str(self.fixture), '--logs', str(logs))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('selected=5 started=5 completed=5', result.stdout)
+        self.assertIn('selected=7 started=7 completed=7', result.stdout)
         said = next(logs.iterdir()).read_text()
-        for name in ('caf\u00e9', '#codes 99 97 102 195 169', '#codes 233', '#codes 4194281'):
+        for name in ('caf\u00e9', '#codes unibyte 99 97 102 195 169', '#codes unibyte 233', '#codes 4194281'):
             self.assertIn(f'"event":"started","test":"{name}"', said)
 
     def test_empty_requires_a_complete_zero_report_and_clean_exit(self):
