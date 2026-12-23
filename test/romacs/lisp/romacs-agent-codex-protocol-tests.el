@@ -248,5 +248,15 @@
       (changed "readOnly")
       (should (= (hash-table-count (policy)) 1)))))
 
+(ert-deftest romacs-agent-codex-mcp-startup ()
+  (cl-flet ((startup (state error)
+              (car (romacs-agent-codex-protocol--notice "mcpServer/startupStatus/updated"
+                                                        "status" state "name" "relay" "error" error))))
+    (dolist (state '("starting" "ready" "cancelled")) (should-not (startup state :null)))
+    (let ((event (startup "failed" "no socket")))
+      (should (eq (plist-get event :type) 'status))
+      (should (string-match-p "relay.*no socket" (plist-get event :text))))
+    (should (string-match-p "relay" (plist-get (startup "failed" :null) :text)))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here

@@ -342,7 +342,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
 
 (defconst romacs-agent--codex-ignored-notifications
   '("thread/status/changed" "thread/readState/changed" "item/reasoning/summaryPartAdded"
-    "mcpServer/startupStatus/updated" "remoteControl/status/changed" "turn/diff/updated"
+    "remoteControl/status/changed" "turn/diff/updated"
     "item/fileChange/outputDelta" "item/fileChange/patchUpdated" "item/reasoning/textDelta" "item/plan/delta"
     "hook/started" "hook/completed" "turn/moderationMetadata"
     "item/autoApprovalReview/started" "thread/reverted")
@@ -404,6 +404,12 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     ("serverRequest/resolved"
      (when-let* ((id (plist-get context :resolved))) (list (list :type 'answered :request-id id :how 'harness))))
     ("model/rerouted" (list (list :type 'status :text (format "Model rerouted to %s" (gethash "toModel" params)))))
+    ("mcpServer/startupStatus/updated"
+     (when (equal (gethash "status" params) "failed")
+       (let ((why (or (romacs-agent--value (gethash "error" params))
+                      (romacs-agent--value (gethash "failureReason" params)))))
+         (list (list :type 'status :text (concat "MCP server " (gethash "name" params) " failed to start"
+                                                (and (stringp why) (concat " — " why))))))))
     ("item/autoApprovalReview/completed" (romacs-agent--codex-review params))
     ((or "warning" "configWarning" "deprecationNotice" "guardianWarning")
      (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
