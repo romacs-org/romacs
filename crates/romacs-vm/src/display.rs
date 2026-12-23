@@ -27,6 +27,7 @@ mod measure;
 mod options;
 mod prefixes;
 mod publish;
+mod read_copy;
 mod redisplay;
 mod shown_text;
 

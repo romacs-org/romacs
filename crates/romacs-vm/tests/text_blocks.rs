@@ -108,6 +108,21 @@ fn hidden_text_takes_its_block_along() {
 }
 
 #[test]
+fn a_box_with_hidden_fences_is_one_box_over_what_shows() {
+    let mut vm = session();
+    let form = r#"(progn (setq buffer-invisibility-spec '(fence))
+        (insert "say\n" (blk "```c\nint a;\n`b` int;\n```\n" :id 1 :face 'blk-card) "end\n")
+        (dolist (hidden '((5 . 10) (17 . 18) (19 . 20) (26 . 30))) (put-text-property (car hidden) (cdr hidden) 'invisible 'fence)))"#;
+    assert_eq!(texts(&mut vm, form), ["int a;\nb int;\n"]);
+    let shown = window(&mut vm);
+    assert_eq!((shown.text.utf8.as_str(), shown.blocks[0].open), ("say\nint a;\nb int;\nend\n", [false; 2]));
+    // From inside it, its first line scrolled off, and with the fences shown.
+    eval(&mut vm, "(progn (goto-char 17) (set-window-start nil 17))");
+    assert_eq!(blocks(&mut vm)[0].open, [true, false]);
+    assert_eq!(texts(&mut vm, "(progn (setq buffer-invisibility-spec nil) (goto-char 1) (set-window-start nil 1))"), ["```c\nint a;\n`b` int;\n```\n"]);
+}
+
+#[test]
 fn a_malformed_block_draws_nothing_and_signals_nothing() {
     let mut vm = session();
     for value in ["t", "5", "\"s\"", "'(other :face blk-card)", "'(romacs-block)", "'(romacs-block :face)", "'(romacs-block :id 1)", "'(romacs-block . 3)",
