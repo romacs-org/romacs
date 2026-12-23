@@ -197,11 +197,10 @@ take their single row off the queue before launching."
          (romacs-agent--unkeep-items session parts)
          (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts))))))))
 
-(defun romacs-agent--missing-write-p (session group)
-  "Whether SESSION's host proves it never stored GROUP.
+(defun romacs-agent--missing-write-p (session host group)
+  "Whether SESSION's HOST proves it never stored GROUP.
 A ring may prune an input but never lowers its request counter."
   (pcase-let* ((`(,parts ,previous ,request . ,_) group)
-               (host (romacs-agent-connection session))
                (run (process-get previous 'host-run)))
     (and request run (equal run (process-get host 'host-run))
          (if (process-get host 'ring-host)
@@ -210,54 +209,57 @@ A ring may prune an input but never lowers its request counter."
            (and (file-regular-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
                 (equal '(t) (romacs-agent--journal-file-inputs session (mapcar #'romacs-agent-item-id parts))))))))
 
-(defun romacs-agent--keep-unsure (session parts)
-  "Persist PARTS as sending, leaving their live written state intact."
+(defun romacs-agent--save-delivery (session items)
+  "Persist SESSION's recovered or uncertain delivery marks for ITEMS."
   (romacs-agent--after-write
-   "Saving unconfirmed delivery"
-   (lambda ()
-     (let ((rows (mapcar #'copy-sequence (cl-remove-if-not #'romacs-agent-item-kept parts))))
-       (dolist (row rows) (setf (romacs-agent-item-held row) 'sending))
-       (apply #'romacs-agent-store-queued-update (romacs-agent-id session) rows)))))
+   "Saving queued delivery"
+   (lambda () (romacs-agent-store-queued-delivery (romacs-agent-id session) items))))
+
+(defun romacs-agent--undo-write (session group)
+  "Undo the tentative effects of SESSION's missing GROUP."
+  ;; Undo only this write's tentative opening, never a harness
+  ;; turn that started or ended while the message was missing.
+  (when (and (not (nth 4 group)) (eq (plist-get (romacs-agent-driver-state session) :turn-open) 'sent))
+    (romacs-agent--apply-driver-state session '(:turn-open nil)))
+  (when (and (nth 3 group) (not (romacs-agent-brief session)))
+    (setf (romacs-agent-brief session) (nth 3 group)))
+  (dolist (item (car group))
+    (setf (romacs-agent-item-held item) nil)
+    (when-let* ((draft (gethash (romacs-agent-item-id item) romacs-agent--submit-drafts)))
+      (setcar draft 'queued))))
 
 (defun romacs-agent--recover-writes (session)
   "After replay, restore only SESSION's provably missing writes."
   (let* ((host (romacs-agent-connection session))
          (all (gethash session romacs-agent--unconfirmed))
          (groups (cl-remove host all :key #'cadr :test #'eq))
-         retry)
-    ;; Catch-up hooks may already have sent more on the new attachment.
-    (when groups
-      (setf (gethash session romacs-agent--unconfirmed) (cl-remove-if-not (lambda (g) (eq host (cadr g))) all)))
-    (dolist (group groups)
-      (let ((parts (car group)))
-        (cond
-         ((and (not (romacs-agent-cancelled session)) (romacs-agent--missing-write-p session group)
-               (not (memq (car parts) (romacs-agent-queue session)))
-               (not (eq (car (gethash (romacs-agent-item-id (car parts)) romacs-agent--submit-drafts)) 'unconfirmed)))
-          ;; Undo only this write's tentative opening, never a harness
-          ;; turn that started or ended while the message was missing.
-          (when (and (not (nth 4 group)) (eq (plist-get (romacs-agent-driver-state session) :turn-open) 'sent))
-            (romacs-agent--apply-driver-state session '(:turn-open nil)))
-          (when (and (nth 3 group) (not (romacs-agent-brief session)))
-            (setf (romacs-agent-brief session) (nth 3 group)))
-          (dolist (item parts)
-            (setf (romacs-agent-item-held item) nil)
-            (when-let* ((draft (gethash (romacs-agent-item-id item) romacs-agent--submit-drafts)))
-              (setcar draft 'queued)))
-          (when (process-get (cadr group) 'ring-host)
-            (romacs-agent--after-write "Restoring queued messages"
-                                       (lambda () (apply #'romacs-agent-store-queued-update (romacs-agent-id session) parts))))
-          (setq retry (append parts retry)))
-         (t
-          (romacs-agent--keep-unsure session parts)
-          (dolist (item parts) (romacs-agent--draft-unsure (romacs-agent-item-id item)))
-          (romacs-agent--raise session (list :type 'error :unsure t
-                                             :text (concat "Delivery unconfirmed. Use romacs-agent-resolve-queued to review: "
-                                                           (mapconcat #'romacs-agent-item-text parts "\n"))))))))
-    (when retry
-      (romacs-agent--rebuild-queue session (romacs-agent--restored-order (romacs-agent-queue session) retry))
-      ;; Another connection may have finished replay during the store update.
-      (romacs-agent--dispatch-soon session))))
+         ;; Journal reads can wait.  Leave the groups visible until then.
+         (missing (mapcar (lambda (g) (romacs-agent--missing-write-p session host g)) groups))
+         retry unsure marks)
+    (when (and groups (romacs-agent--current-connection-p session host))
+      (setf (gethash session romacs-agent--unconfirmed)
+            (cl-remove-if-not (lambda (g) (eq host (cadr g))) all))
+      (dolist (group groups)
+        (let ((parts (car group)))
+          (if (and (pop missing) (not (romacs-agent-cancelled session))
+                   (not (memq (car parts) (romacs-agent-queue session)))
+                   (not (eq (car (gethash (romacs-agent-item-id (car parts)) romacs-agent--submit-drafts)) 'unconfirmed)))
+              (progn
+                (romacs-agent--undo-write session group)
+                (when (process-get (cadr group) 'ring-host) (setq marks (append parts marks)))
+                (setq retry (append parts retry)))
+            (dolist (item parts) (romacs-agent--draft-unsure (romacs-agent-item-id item)))
+            (setq unsure (append parts unsure)))))
+      ;; Publish the entire queue before a store wait or a change hook.
+      (when retry
+        (let ((romacs-agent--queue-quiet t))
+          (romacs-agent--rebuild-queue session (romacs-agent--restored-order (romacs-agent-queue session) retry))))
+      (romacs-agent--save-delivery session (append marks unsure))
+      (when retry (romacs-agent--changed session))
+      (when unsure
+        (romacs-agent--raise session (list :type 'error :unsure t
+                                           :text (concat "Delivery unconfirmed. Use romacs-agent-resolve-queued to review: "
+                                                         (mapconcat #'romacs-agent-item-text unsure "\n"))))))))
 
 (setq romacs-agent--input-echo-function #'romacs-agent--confirm-input
       romacs-agent--recover-writes-function #'romacs-agent--recover-writes)
@@ -275,7 +277,7 @@ On a persistent connection keep the rows and callbacks until echoed."
               (when (eq (romacs-agent-item-held (car parts)) 'written)
                 (let ((romacs-agent--queue-quiet t))
                   (setq pending (assq parts (gethash session romacs-agent--unconfirmed)))
-                  (when (and pending (null (nth 2 pending))) (romacs-agent--keep-unsure session parts))
+                  (when (and pending (null (nth 2 pending))) (romacs-agent--save-delivery session parts))
                   (unwind-protect (unless pending (romacs-agent--unkeep-items session parts))
                     (dolist (part parts) (romacs-agent--dequeue session part t))
                     (dolist (item stale) (romacs-agent--dequeue session item)))))))
@@ -627,13 +629,11 @@ selection's restart under way brings it back itself."
       order)))
 
 (defun romacs-agent--rebuild-queue (session order)
-  "Put SESSION's messages back in ORDER and notify its views once."
-  (setf (romacs-agent-queue session) nil
-        (romacs-agent-queue-tail session) nil
-        (romacs-agent-queue-length session) 0)
-  (let ((romacs-agent--queue-quiet t))
-    (dolist (item order) (romacs-agent--enqueue session item)))
-  (romacs-agent--changed session))
+  "Install SESSION's already kept messages in ORDER without re-saving them."
+  (setf (romacs-agent-queue session) order
+        (romacs-agent-queue-tail session) (last order)
+        (romacs-agent-queue-length session) (length order))
+  (unless romacs-agent--queue-quiet (romacs-agent--changed session)))
 
 (defun romacs-agent--dequeue (session item &optional skip-unkeep)
   "Take ITEM (by identity) out of SESSION's queue; non-nil when it was there.

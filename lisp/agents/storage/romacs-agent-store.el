@@ -388,6 +388,23 @@ Signal a user error if any kept row is missing or cannot be saved."
       (when (eq (car answer) 'error)
         (user-error "Message still queued unchanged: %s" (error-message-string (cadr answer)))))))
 
+(defun romacs-agent-store-queued-delivery (id items)
+  "Update delivery marks for ITEMS still saved for session ID.
+Read their live state after preparing the file: another attachment
+may already have written the item or retired its row on an echo."
+  (let ((changes (make-hash-table :test #'equal)))
+    (dolist (item items)
+      (when (romacs-agent-item-kept item) (puthash (romacs-agent-item-id item) item changes)))
+    (when (> (hash-table-count changes) 0)
+      (romacs-agent-store--queued-mutate
+       id
+       (lambda (rows)
+         (dolist (row rows rows)
+           (when-let* ((item (gethash (romacs-agent-item-id row) changes)))
+             (setf (romacs-agent-item-held row)
+                   (and (memq (romacs-agent-item-held item) '(sending written)) 'sending)))))
+       (lambda (answer) (when (eq (car answer) 'error) (signal (caadr answer) (cdadr answer))))))))
+
 (defun romacs-agent-store--queued-places (id places &optional sent done)
   "Move PLACES and remove SENT from session ID in one atomic write.
 PLACES pairs kept message IDs with positions.  SENT lists delivered
