@@ -505,7 +505,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let mut vm = vm();
         let usual = getrlimit(Resource::Nproc);
-        let mut none = usual.clone();
+        let mut none = usual;
         none.current = Some(0);
         let form = format!("(setq r (process-status (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port})))");
         setrlimit(Resource::Nproc, none).unwrap();
