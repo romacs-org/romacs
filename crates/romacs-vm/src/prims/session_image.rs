@@ -17,7 +17,7 @@ use crate::prim::leaf::io_text;
 use crate::host;
 use crate::session_writer::{Failure, Image, Landed, MAGIC, SESSION};
 use std::io::{BufRead, BufReader, Read};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Validated text ready to move into a Lisp string. Multibyte parts
 /// carry the character count and UTF-8 validity from validation.
@@ -96,7 +96,7 @@ fn session_image_settle(cx, ticket: Value; optional seconds: Value) {
             .ok_or_else(|| Fault::Wrong("natnump", seconds))?,
     };
     // HOST(Instant::now, pure): how long this wait has gone
-    let begun = Instant::now();
+    let begun = std::time::Instant::now();
     let ended = cx.quittable(|cx| loop {
         let ended = SESSION.take(id).map_err(|_| Fault::Error("No such session image on its way".into()))?;
         let left = patience.saturating_sub(begun.elapsed());

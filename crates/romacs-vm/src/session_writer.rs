@@ -10,7 +10,7 @@ use crate::text::FrozenText;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result, Seek, SeekFrom, Write};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -68,6 +68,7 @@ struct Queue {
 }
 
 pub(crate) struct Writer {
+    // CELL(Plain): tickets, paths and jobs that own text snapshots, no Lisp value
     queue: Mutex<Queue>,
     changed: Condvar,
 }
@@ -121,7 +122,7 @@ impl Writer {
     /// The thread: each job, until none waits. One that panics fails alone.
     fn run(&self) {
         while let Some(Job { ticket, file, work }) = self.next() {
-            let outcome = catch_unwind(AssertUnwindSafe(|| work(self)))
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| work(self)))
                 .unwrap_or_else(|_| Err(Error::other("the image writer failed")));
             let mut queue = self.lock();
             if queue.running.take().is_some_and(|running| !running.dropped) {
