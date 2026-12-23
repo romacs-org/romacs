@@ -521,9 +521,9 @@ there (`romacs-agent-tools--at-limit')."
 selection pending, once that is in effect, waiting at most
 `romacs-agent-start-deadline' since the wait began; with no account left,
 say so: its end then goes to its parent as it would have."
-  ;; A session no longer the one loaded (a load replaced it) is not this
-  ;; one's to move or wake: the one loaded waits for its own.
+  ;; Once on the new account, the commit itself decides where the end goes.
   (when (and (eql (romacs-agent-tools--moving-p session) seq)
+             (equal (romacs-agent-provider session) (plist-get (romacs-agent-limited session) :provider))
              (eq (romacs-agent-loaded (romacs-agent-id session)) session))
     (cond ((not (romacs-agent--limit-allowed-p session))
            (if (plist-get (romacs-agent-limited session) :moving-to)
