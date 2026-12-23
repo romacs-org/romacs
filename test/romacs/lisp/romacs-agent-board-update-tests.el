@@ -525,5 +525,27 @@
           (romacs-agents))
         (should (eq b (romacs-agent-board--session)))))))
 
+(ert-deftest romacs-agent-board-batch-settles-seen-and-stopped-work ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-board-update-tests--with
+      (let ((seen (romacs-agent-board-update-tests--add "seen" harness 10))
+            (lead (romacs-agent-board-update-tests--add "lead" harness 20))
+            (stopped (romacs-agent-board-update-tests--add "stopped" harness 30))
+            (child (romacs-agent-board-update-tests--add "child" harness 40 "lead"))
+            (failed (romacs-agent-board-update-tests--add "failed" harness 50)))
+        (setf (romacs-agent-failed seen) t (romacs-agent-failed failed) t (romacs-agent-seen-seq failed) 0)
+        (dolist (s (list stopped child))
+          (setf (romacs-agent-state s) 'running (romacs-agent-input-seq s) 7 (romacs-agent-cancelled s) t)
+          (romacs-agent--apply-exit-event s '(:type exit :seq 8 :status "signal: 15"))
+          (setf (romacs-agent-seen-seq s) 8 (romacs-agent-ends s) nil))
+        (mapc #'romacs-agent--changed (list stopped child failed seen))
+        (romacs-agent-board-update-tests--flush)
+        (romacs-agent-board--redraw t)
+        (should (= 3 romacs-agent-board--finished-count))
+        (cl-letf (((symbol-function 'y-or-n-p) #'always))
+          (romacs-agent-board-settle-finished))
+        (should (cl-every #'romacs-agent-settled-p (list lead seen stopped)))
+        (should-not (romacs-agent-settled-p failed))))))
+
 (provide 'romacs-agent-board-update-tests)
 ;;; romacs-agent-board-update-tests.el ends here

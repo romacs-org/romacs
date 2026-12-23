@@ -227,7 +227,7 @@ turn after any waits.  PARENTS guards against a malformed cycle."
                 (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
                 (or (and parents (eq (romacs-agent-summary-state-key now) 'settled))
                     (and (memq (romacs-agent-summary-state-key now) '(completed idle ended detached))
-                         (not (or (romacs-agent-tools--settled-p now) (romacs-agent-summary-failed now)
+                         (not (or (romacs-agent-tools--settled-p now)
                                   (romacs-agent-summary-limited now)))))
                 (not (or (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
                          (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
