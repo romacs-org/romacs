@@ -139,18 +139,21 @@ end's reason.  Each replayed is its own launch's."
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
 Replay copies share a path with the recorded session and leave it alone."
-  (unless (romacs-agent--replay-copy-p session)
-    (let* ((file (expand-file-name "manifest.json" (romacs-agent-dir session)))
-           ;; Read with null and false kept: they are written back.
-           (manifest (and (file-readable-p file)
-                          (with-temp-buffer
-                            (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-                            (ignore-errors (json-parse-buffer :object-type 'hash-table
-                                                              :null-object :null :false-object :false))))))
-      (when (and manifest (cl-loop for (name value) on fields by #'cddr
-                                   thereis (not (equal (gethash name manifest) value))))
-        (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
-        (romacs-agent--write-json file manifest)))))
+  (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
+    (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
+      ;; Made before the read: making it lets another turn write FILE.
+      (let ((temporary (romacs-mcp-private-temporary file)))
+        (unwind-protect
+            ;; Read with null and false kept: they are written back.
+            (when-let* ((manifest (with-temp-buffer
+                                    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+                                    (ignore-errors (json-parse-buffer :object-type 'hash-table
+                                                                      :null-object :null :false-object :false))))
+                        ((cl-loop for (name value) on fields by #'cddr
+                                  thereis (not (equal (gethash name manifest) value)))))
+              (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
+              (romacs-agent--write-json file manifest temporary))
+          (when (file-exists-p temporary) (delete-file temporary)))))))
 
 (defun romacs-agent--update-manifest (session &optional then)
   "Write SESSION's title back to its manifest.
