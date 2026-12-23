@@ -297,11 +297,14 @@ through, a refusal of that login is kept no more
 (defun romacs-agent--apply-session-event (session event)
   "Apply the harness identity and permission mode in EVENT to SESSION."
   (let ((native (plist-get event :harness-session))
-        (before (romacs-agent-harness-session session)))
+        (before (romacs-agent-harness-session session))
+        (opens (plist-get event :turn-open)))
     (setf (romacs-agent-model session) (or (plist-get event :model) (romacs-agent-model session))
-          (romacs-agent-harness-session session) native
-          (romacs-agent-state session) 'running)
-    (when (plist-get event :turn-open) (romacs-agent--apply-driver-state session '(:turn-open t)))
+          (romacs-agent-harness-session session) native)
+    ;; Claude also sends init at startup, before this run has had a prompt.
+    (when (or (not opens) (plist-get (romacs-agent-driver-state session) :spoken))
+      (setf (romacs-agent-state session) 'running)
+      (when opens (romacs-agent--apply-driver-state session '(:turn-open t))))
     (when (and native (not (equal native before)))
       ;; Replayed, its segments are kept now and its manifest once caught up.
       (if (romacs-agent--manifest-later session)
