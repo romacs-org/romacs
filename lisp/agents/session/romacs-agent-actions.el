@@ -158,7 +158,10 @@ A presented plan is allowed once: its ALLOW is t, no rule for the session."
           (let ((copy (copy-hash-table note)))
             (puthash "turnUuid" turn-uuid copy)
             (romacs-agent--romacs-log session copy)))))
-    (romacs-agent--line session line)))
+    (let ((connection (romacs-agent-connection session)))
+      (romacs-agent--line session line)
+      (when (gethash request-id (romacs-agent-approvals session))
+        (push (cons request-id connection) (gethash session romacs-agent--posted-answers))))))
 
 (defun romacs-agent-settle-recorded (id &optional undo)
   "Settle the thread ID without loading it, or bring it back with UNDO.

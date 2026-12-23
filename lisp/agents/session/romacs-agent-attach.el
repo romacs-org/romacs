@@ -186,6 +186,7 @@ answer not handled leaves its session starting)."
   (romacs-agent--kept session process)
   (romacs-agent--send-held session process)
   (remhash session romacs-agent--reattaching)
+  (romacs-agent--recover-answers session process record)
   (let ((ring (romacs-agent--apply-ring-attached session process record)))
     (when (eq (romacs-agent-state session) 'detached)
       (setf (romacs-agent-state session)
@@ -211,6 +212,9 @@ answer not handled leaves its session starting)."
     (pcase (romacs-agent--attachment-record-kind record notes-only)
       ('journal
        (unless notes-only (romacs-agent--kept session process))
+       (when (and (not (romacs-agent-caught-up session))
+                  (> (or (gethash "seq" record) 0) (1+ (romacs-agent-seq session))))
+         (remhash session romacs-agent--posted-answers))
        (romacs-agent--record session record))
       ('notes-refused (delete-process process))
       ('notes-attached
