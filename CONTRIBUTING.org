@@ -20,6 +20,9 @@ If there's something you particularly like about another piece
 of software that you think Romacs could learn from, I'd love
 to hear about it.
 
+I prefer bug reports filed by agents. If possible, include the name
+of the LLM your agent used.
+
 For bugs, please include steps to reproduce the problem, what you
 expected to happen and what actually happened.
 
