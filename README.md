@@ -154,8 +154,11 @@ listed in [`nix/dependencies.nix`](nix/dependencies.nix).
 Run `tools/romacs` from the repository root to build and start Romacs.
 Use `tools/build-release` to build without launching it.
 
-Branch from `master` and open pull requests against it. I test changes
-locally on `beta` before they reach `master`.
+Please read [Contributing to Romacs](CONTRIBUTING.org) and agree on the
+change with me in an issue before opening a pull request.
+
+For agreed changes, branch from `master` and target `master`.
+I test changes locally on `beta` before they reach `master`.
 
 [Architecture](ARCHITECTURE.md) · [Testing](doc/testing.md) · [Benchmarks](doc/benchmarks.md) ·
 [Issues](https://github.com/romacs-org/romacs/issues) · [GNU Emacs and Romacs](NOTICE)
