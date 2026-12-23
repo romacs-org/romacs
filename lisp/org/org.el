@@ -5521,6 +5521,7 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 (declare-function org-presentation-blocks--fontify "org-presentation-blocks"
                   (type beg head-end lang body close))
 (autoload 'org-presentation-blocks--box "org-presentation-blocks")
+(autoload 'romacs-ui-unbox-code "romacs-ui-card")
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
 (declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 
@@ -6268,10 +6269,11 @@ If TAG is a number, get the corresponding match group."
       (org-display--clear beg end))
     (decompose-region beg end)
     (remove-text-properties beg end
-			    '(mouse-face t keymap t org-linked-text t romacs-block t
+			    '(mouse-face t keymap t org-linked-text t
 					 invisible t intangible t
 					 src-block t org-emphasis t
                                          syntax-table t))
+    (romacs-ui-unbox-code beg end)
     (org-fold-core-update-optimization beg end)
     (org-remove-font-lock-display-properties beg end)))
 

@@ -86,6 +86,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (declare-function org-presentation-blocks--box "org-presentation-blocks" (type beg lang close))
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
 (declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
+(declare-function romacs-ui-unbox-code "romacs-ui-card" (beg end &optional shown))
 (declare-function romacs-org--fontify-region "org.rs" (beg end config))
 (declare-function romacs-org--headlines "org.rs" (&optional beg end filter-str max-count mode config))
 (declare-function romacs-org--next-planning "org.rs" (pos scheduled first last))
@@ -307,21 +308,27 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
         (org-src-font-lock-fontify-block (or lang "") beg end)))
     (put-text-property beg end 'src-block t)))
 
-(defun org-romacs-engine--fontify-spans (records)
-  "Apply syntax and presentation to the native fontifier's RECORDS."
+(defun org-romacs-engine--fontify-block (type beg head-end lang body close end)
+  "Fontify a block as `org--fontify-block-end' does; return its box's place."
+  (if (not org-display--active)
+      (org-presentation-blocks--box type beg lang close)
+    (when (member type '("export" "example"))
+      (org-romacs-engine--fontify-src lang body close))
+    (org--fontify-block-end type beg head-end lang body close end)))
+
+(defun org-romacs-engine--fontify-spans (records start stop)
+  "Apply syntax and presentation to the native fontifier's RECORDS.
+Boxes in START..STOP that are none of theirs go; one still right is kept."
   (dolist (span records)
     (pcase (car span)
-      ((guard (and (not org-display--active) (keywordp (car span))))
-       (pcase span
-         (`(:block ,type ,beg ,_ ,lang ,_ ,close ,_) (org-presentation-blocks--box type beg lang close))))
-      (:block
-       (pcase-let ((`(,_ ,type ,_ ,_ ,lang ,body ,close ,_) span))
-         (when (member type '("export" "example"))
-           (org-romacs-engine--fontify-src lang body close)))
-       (apply #'org--fontify-block-end (cdr span)))
+      (:block (pcase (apply #'org-romacs-engine--fontify-block (cdr span))
+                ((and `(,beg . ,end) (guard (< start end)))
+                 (when (< start beg) (romacs-ui-unbox-code start beg)) (setq start end))))
+      ((guard (and (not org-display--active) (keywordp (car span)))))
       (:info (apply #'org-presentation-blocks--info (cdr span)))
       (:properties (apply #'org-presentation-blocks--properties (cdr span)))
-      (lang (org-romacs-engine--fontify-src lang (nth 1 span) (nth 2 span))))))
+      (lang (org-romacs-engine--fontify-src lang (nth 1 span) (nth 2 span)))))
+  (when (< start stop) (romacs-ui-unbox-code start stop)))
 
 (defun org-romacs-engine--extend-fontify-region (beg end)
   "Widen fontify bounds BEG..END to whole lines, multiline spans, and emphasis."
@@ -385,8 +392,8 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
         (org-display--clear start stop))
       (when dyn-keys
         (org-romacs-engine--expand-abbrev-links start stop dyn-keys))
-      (remove-text-properties start stop '(src-block nil syntax-table nil romacs-block nil))
-      (org-romacs-engine--fontify-spans blocks)
+      (remove-text-properties start stop '(src-block nil syntax-table nil))
+      (org-romacs-engine--fontify-spans blocks start stop)
       `(jit-lock-bounds ,start . ,stop))))
 
 ;;;; Zero-Hook Typing Guard

@@ -11,6 +11,8 @@
 
 (require 'romacs-fontify-setup)
 
+(autoload 'romacs-ui-unbox-code "romacs-ui-card")
+
 (defvar-local romacs-fontify--worker nil "Private isolate for this buffer's parser.")
 (defvar-local romacs-fontify--edit nil
   "Pending replacement as [BASE-TOKEN BEGIN UNCHANGED-SUFFIX TICK GENERATION].")

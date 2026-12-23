@@ -128,20 +128,26 @@ that line while it is shown as a blank separator, else after its text."
 (defun org-presentation-blocks--box (type beg lang close)
   "Stand the block of TYPE from BEG to its last line, at CLOSE, on one box.
 A face of the user's own for LANG (`org-src-block-faces') is its look
-instead."
+instead.  Return the box's (START . END), or nil for none."
   (when (and (member type '("src" "example" "export"))
              (not (and lang (assoc-string lang (bound-and-true-p org-src-block-faces) t))))
-    (romacs-ui-box-code beg (org-presentation-blocks--box-end close)
-                        (org-presentation-blocks--column beg close)
-                        'org-presentation-blocks-surface)))
+    (let ((end (org-presentation-blocks--box-end close)))
+      (romacs-ui-box-code beg end (org-presentation-blocks--column beg close) 'org-presentation-blocks-surface)
+      (cons beg end))))
+
+(defun org-presentation-blocks--join (beg end block)
+  "Stand the lines BEG..END on BLOCK, the box of the lines above them."
+  (romacs-ui-box-code beg end (or (plist-get (cdr block) :left) 0) (plist-get (cdr block) :face)))
 
 (defun org-presentation-blocks--follow-prefix (pos)
-  "Move the box that starts at POS to where its line's prefix puts its text."
+  "Fit the box of the line at POS, its first or a later one, to the prefix
+the line has just been given."
   (when-let* ((block (get-text-property pos 'romacs-block))
-              ((not (and (> pos (point-min)) (get-text-property (1- pos) 'romacs-block))))
               (end (next-single-property-change pos 'romacs-block nil (point-max))))
-    (romacs-ui-box-code pos end (org-presentation-blocks--column pos end)
-                        'org-presentation-blocks-surface)))
+    (if (and (> pos (point-min)) (get-text-property (1- pos) 'romacs-block))
+        (org-presentation-blocks--join pos (min end (save-excursion (goto-char pos) (pos-bol 2))) block)
+      (romacs-ui-box-code pos end (org-presentation-blocks--column pos end)
+                          'org-presentation-blocks-surface))))
 
 (defun org-presentation-blocks--box-closer (start shown)
   "Take the last line of a block, its text at START, into the block's box
@@ -149,8 +155,9 @@ when SHOWN, else out of it."
   (save-excursion
     (goto-char start)
     (let* ((bol (pos-bol)) (block (and (> bol (point-min)) (get-text-property (1- bol) 'romacs-block))))
-      (when block
-        (put-text-property bol (pos-eol) 'romacs-block (and shown block))))))
+      (cond ((null block))
+            (shown (org-presentation-blocks--join bol (pos-eol) block))
+            (t (romacs-ui-unbox-code bol (pos-eol)))))))
 
 (defun org-presentation-blocks--clear (beg end)
   (let ((pos beg))

@@ -141,26 +141,61 @@ in; at the left edge it stands in from the box."
   (let ((pad (and (zerop left) romacs-ui-card--pad)))
     (add-text-properties beg end `(romacs-block ,(romacs-ui-code-box left) line-prefix ,pad wrap-prefix ,pad))))
 
+(defconst romacs-ui-card--code-pad `(space :width ,(length romacs-ui-card--pad))
+  "What code at the left edge stands in from its box in an edited file.
+The width of `romacs-ui-card--pad', and a value of the box's own: a prefix
+like this is taken off with the box, a string is someone else's and stays.")
+
+(defun romacs-ui-card--same-p (beg end key value)
+  "Whether KEY is VALUE all through BEG..END."
+  (and (equal (get-text-property beg key) value)
+       (= (next-single-property-change beg key nil end) end)))
+
+(defun romacs-ui-card--unpad (beg end)
+  "Take `romacs-ui-card--code-pad' off BEG..END, and no other prefix."
+  (dolist (key '(line-prefix wrap-prefix))
+    (let ((at beg))
+      (while (setq at (text-property-not-all at end key nil))
+        (let ((next (next-single-property-change at key nil end)))
+          (when (equal (get-text-property at key) romacs-ui-card--code-pad)
+            (remove-text-properties at next (list key nil)))
+          (setq at next))))))
+
+(defun romacs-ui-card--prefixed-p (pos)
+  "Whether the line at POS stands in already, by a prefix not a box's."
+  (not (member (or (get-text-property pos 'line-prefix) line-prefix) `(nil "" ,romacs-ui-card--code-pad))))
+
 (defun romacs-ui-box-code (beg end left &optional face)
   "Stand BEG..END of the current buffer, a block of code in an edited file,
 on a box in FACE, writing it only where it is not there.  Its text starts
-LEFT columns in and stays where it is.  END is before the last line break:
-a fold ending there leaves that on its heading's line, and no two boxes
-touch.  So all have one ID, and a box Font Lock's worker hands over in
-pieces is one."
-  (let ((block (romacs-ui-code-box left face 'code)))
-    (unless (or (>= beg end)
-                (and (equal (get-text-property beg 'romacs-block) block)
-                     (= (next-single-property-change beg 'romacs-block nil end) end)))
-      (put-text-property beg end 'romacs-block block))))
+LEFT columns in.  At the left edge it is shown standing in from the box,
+unless its lines have a prefix that does so.  END is before the last line
+break: a fold ending there leaves that on its heading's line, and no two
+boxes touch.  So all have one ID, and a box Font Lock's worker hands over
+in pieces is one."
+  (when (< beg end)
+    (let ((block (romacs-ui-code-box left face 'code))
+          (pad (and (zerop left) (not (romacs-ui-card--prefixed-p beg)) romacs-ui-card--code-pad)))
+      (unless pad (romacs-ui-card--unpad beg end))
+      (unless (and (romacs-ui-card--same-p beg end 'romacs-block block)
+                   (or (null pad)
+                       (and (romacs-ui-card--same-p beg end 'line-prefix pad)
+                            (romacs-ui-card--same-p beg end 'wrap-prefix pad))))
+        (add-text-properties beg end `(romacs-block ,block ,@(and pad (list 'line-prefix pad 'wrap-prefix pad))))))))
 
 (defun romacs-ui-unbox-code (beg end &optional shown)
   "Take the boxes of `romacs-ui-box-code' off BEG..END, or with SHOWN those
-of `romacs-ui-box-shown-code'."
+of `romacs-ui-box-shown-code', and the room they gave their text."
   (while (setq beg (text-property-not-all beg end 'romacs-block nil))
-    (let ((next (next-single-property-change beg 'romacs-block nil end)))
-      (when (eq (plist-get (cdr-safe (get-text-property beg 'romacs-block)) :face) 'romacs-ui-code-surface)
-        (remove-text-properties beg next `(romacs-block nil ,@(and shown '(line-prefix nil wrap-prefix nil)))))
+    (let ((next (next-single-property-change beg 'romacs-block nil end))
+          (look (cdr-safe (get-text-property beg 'romacs-block))))
+      (cond (shown
+             (when (eq (plist-get look :face) 'romacs-ui-code-surface)
+               (remove-text-properties beg next '(romacs-block nil line-prefix nil wrap-prefix nil))))
+            ((eq (plist-get look :id) 'code)
+             (remove-text-properties beg next '(romacs-block nil))
+             ;; One round its text's own indentation gave it no room.
+             (unless (plist-get look :left) (romacs-ui-card--unpad beg next))))
       (setq beg next))))
 
 (provide 'romacs-ui-card)
