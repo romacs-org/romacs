@@ -5,6 +5,7 @@
 //! into the region's text.
 mod markdown_links;
 mod marks;
+mod tables;
 #[cfg(test)]
 mod fontify_tests;
 
@@ -224,18 +225,6 @@ impl Leaf<'_> {
             list = self.cons(entry, list);
         }
         Ok(list)
-    }
-
-    /// SOURCE, a pipe table, with its columns aligned, characters as wide
-    /// as `string-width` counts them; nil when SOURCE holds no table.
-    pub(crate) fn markdown_table_align(&mut self, source: Value) -> R<Value> {
-        let view = self.string_view(source).map_err(|_| Fault::Wrong("stringp", source))?;
-        let text: String = view.chars().filter_map(char::from_u32).collect();
-        let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        Ok(match markdown::align(&text, &|c| rule.width(u32::from(c))) {
-            Some(aligned) => self.make_string(aligned.into_bytes(), true),
-            None => Value::NIL,
-        })
     }
 
     /// The current buffer, once faces may be written to it silently: its
@@ -515,46 +504,6 @@ impl Leaf<'_> {
             [face] => *face,
             _ => faces.iter().rev().fold(Value::NIL, |list, &face| self.cons(face, list)),
         }
-    }
-
-    /// SOURCE, a pipe table, as a grid at most WIDTH columns wide, its
-    /// kinds' faces from FACES as `markdown_fontify` takes them, and
-    /// characters as wide as `string-width` counts them; nil when SOURCE
-    /// holds no table. When LITERAL is nil, labelled links render as their
-    /// label alone. LABELS is a list of normalized reference labels defined
-    /// outside SOURCE. Return the grid with its natural width.
-    pub(crate) fn markdown_table_grid(&mut self, source: Value, width: Value, faces: Value, literal: Value, labels: Value) -> R<Value> {
-        let view = self.string_view(source).map_err(|_| Fault::Wrong("stringp", source))?;
-        let text: String = view.chars().filter_map(char::from_u32).collect();
-        let width = width.integer_value().ok_or_else(|| Fault::Wrong("fixnump", width))?;
-        let label_set = self.markdown_label_set(labels)?;
-        let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        let columns = |c: char| rule.width(u32::from(c));
-        let descriptive_links = literal == Value::NIL;
-        let known = |label: &str| label_set.contains(label);
-        let Some(grid) = markdown::grid(&text, usize::try_from(width).unwrap_or(0), descriptive_links, &known, &columns) else {
-            return Ok(Value::NIL);
-        };
-        let offsets: Vec<usize> = grid.runs.iter().flat_map(|r| [r.start, r.end]).collect();
-        let chars = markdown::char_starts(&grid.text, &offsets, 0);
-        let string = self.make_string(grid.text.into_bytes(), true);
-        let table = self.markdown_face_table(faces);
-        let face = self.intern("face");
-        let mut values: HashMap<Vec<Kind>, Value> = HashMap::new();
-        for (i, run) in grid.runs.iter().enumerate() {
-            let value = if let Some(&value) = values.get(&run.kinds) {
-                value
-            } else {
-                let value = self.markdown_face_value(&table, &run.kinds);
-                values.insert(run.kinds.clone(), value);
-                value
-            };
-            if value != Value::NIL {
-                let (start, end) = (at(0, chars[2 * i])?, at(0, chars[2 * i + 1])?);
-                self.vm.property_edit_now(&PropertyEdit::Put(face, value), start, end, string)?;
-            }
-        }
-        Ok(self.cons(string, at(0, grid.natural_width)?))
     }
 
     /// The blocks of BEG..END of the current buffer, one Markdown document:

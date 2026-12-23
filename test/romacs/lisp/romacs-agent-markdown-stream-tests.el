@@ -180,7 +180,7 @@ A singleton face list compares equal to its sole face."
       ;; Every line a pipe starts is the grid's.
       (should-not (cl-loop for at = (string-match "^ *|" whole) then (string-match "^ *|" whole (1+ at))
                            while at thereis (not (get-text-property at 'romacs-agent-log-table whole))))
-      (should (string-match-p "| e +| f +|" whole)))))
+      (should (string-match-p "^  e    f$" whole)))))
 
 (ert-deftest romacs-agent-markdown-stream-a-table-ends-at-a-whole-line ()
   "While a reply streams its table is drawn once a whole line ends it and
@@ -189,7 +189,7 @@ text follows: the line it ends at can still grow into a row."
                                      ("\n" . nil) ("\n\n" . nil) ("|\n" . t) ("- x\n" . t)
                                      ("\nAfter" . t) ("\n|" . t) ("  \n|" . t)))
     (should (equal (cons tail drawn)
-                   (cons tail (and (string-match-p "^\\+-" (romacs-agent-markdown-stream-tests--whole
+                   (cons tail (and (string-match-p "^  ──" (romacs-agent-markdown-stream-tests--whole
                                                              (concat romacs-agent-markdown-stream-tests--rows tail)))
                                     t))))))
 

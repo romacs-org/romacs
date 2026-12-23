@@ -44,19 +44,26 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
     cx.markdown_blocks(beg, end)
 }}
 
-
-// (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS):
-// SOURCE, a pipe table, drawn as a grid at most WIDTH columns wide: columns
-// share the width by what they hold, cells wrap at spaces, and a table too
-// wide for its narrowest columns is drawn as panels of columns, each with
-// its header. Its kinds' faces come from FACES, as
-// `romacs-markdown--fontify' takes them. When LITERAL is non-nil, keep
-// Markdown link syntax instead of hiding destinations of labelled links.
-// LABELS is a list of normalized reference labels defined outside SOURCE.
-// Return (GRID . NATURAL-WIDTH), or nil when SOURCE holds no table.
+// (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS LINKS):
+// SOURCE, a pipe table, drawn at most WIDTH columns wide: its header, a
+// rule, its rows, and rules between the rows when one takes more lines than
+// one. Columns share the width by what they hold and stand as the source
+// aligns them, cells wrap at spaces, and a table too wide for its narrowest
+// columns is drawn as panels of columns, each with its header. Its kinds'
+// faces come from FACES, as `romacs-markdown--fontify' takes them. When
+// LITERAL is non-nil, keep Markdown link syntax instead of hiding
+// destinations of labelled links. LABELS is a list of normalized reference
+// labels defined outside SOURCE. LINKS are SOURCE's links, each (BEG END
+// LABEL DEST) with offsets from 0: their text gets
+// `romacs-markdown-link-target' (LABEL . DEST), but for an empty DEST.
+// Return (GRID NATURAL-WIDTH PIECES RULES), or nil when SOURCE holds no
+// table: GRID ends in a newline if SOURCE does, PIECES is a vector of each
+// stretch of SOURCE's text it shows, in GRID's order, as three elements,
+// its offset in GRID, its offset in SOURCE and its length, and RULES are
+// its rules' characters, each (BEG . END).
 defsubr! { name = "romacs-markdown--table-grid", gnu = "romacs:markdown", effect = Reads,
-fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value) {
-    cx.markdown_table_grid(source, width, faces, literal, labels)
+fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value, links: Value) {
+    cx.markdown_table_grid([source, width, faces, literal, labels, links])
 }}
 
 // (romacs-markdown--fontify-buffer BEG END FACES): the blocks of the current

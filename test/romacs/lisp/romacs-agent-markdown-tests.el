@@ -40,15 +40,13 @@
   "## Plan\n\nRun `make` then **check**.\n\n```sh\nmake check\n```\n\n- one\n- two\n")
 
 (ert-deftest romacs-agent-markdown-table-grid-keeps-cell-faces ()
-  (let ((grid (romacs-markdown-table-grid "| Name | Cost |\n|---|---|\n| `ls` | **low** |\n" 40)))
-    (should (string-prefix-p "+-" grid))
-    (should-not (string-match-p "|---" grid))
+  (let ((grid (car (romacs-markdown-table-grid "| Name | Cost |\n|---|---|\n| `ls` | **low** |\n" 40))))
+    (should (equal (substring-no-properties grid) "  Name   Cost\n  ───────────  \n  ls     low\n"))
     (let ((name (string-match "Name" grid)) (code (string-match " ls " grid)) (low (string-match "low" grid)))
       (should (memq 'romacs-markdown-table-header (ensure-list (get-text-property name 'face grid))))
-      (should-not (string-match-p "[`*]" grid))
       (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1+ code) 'face grid))))
       (should (memq 'romacs-markdown-strong (ensure-list (get-text-property low 'face grid))))
-      (should (memq 'romacs-markdown-markup (ensure-list (get-text-property 0 'face grid)))))
+      (should (eq 'romacs-ui-rule (get-text-property (string-search "─" grid) 'face grid))))
     (should-not (romacs-markdown-table-grid "no table here" 40))))
 
 (provide 'romacs-agent-markdown-tests)

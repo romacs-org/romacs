@@ -19,7 +19,7 @@
 ;;   `romacs-markdown-code-text' its code and `romacs-markdown-code-mode' the
 ;;   major mode its language names (romacs-markdown-code.el edits it).
 ;; - `romacs-markdown-string' returns a string's fontified copy.
-;; - `romacs-markdown-table-grid' draws a pipe table as a grid within a
+;; - `romacs-markdown-table-grid' draws a pipe table within a
 ;;   width, for text shown rather than edited (an agent's reply).
 ;;
 ;; A code block is coloured as its language: by the language's tree-sitter
@@ -31,7 +31,7 @@
 (declare-function romacs-markdown--fontify "markdown.rs" (beg end faces &optional from hide-links))
 (declare-function romacs-markdown--labels "markdown.rs" (beg end))
 (declare-function romacs-markdown--blocks "markdown.rs" (beg end))
-(declare-function romacs-markdown--table-grid "markdown.rs" (source width faces &optional literal labels))
+(declare-function romacs-markdown--table-grid "markdown.rs" (source width faces &optional literal labels links))
 (declare-function romacs-treesit-code-language-p "romacs-treesit-code" (language))
 (declare-function romacs-treesit-code-mode "romacs-treesit-code" (language))
 (declare-function romacs-markdown--block-at "markdown.rs" (pos))
@@ -42,7 +42,7 @@
 
 (require 'romacs-lexical)
 (require 'seq)
-(require 'romacs-ui-faces)     ; a code block's surface
+(require 'romacs-ui)           ; a code block's surface, a table's rules
 
 (defgroup romacs-markdown nil
   "Markdown, parsed in Rust."
@@ -538,18 +538,24 @@ aliases and autoloads, else `fundamental-mode'."
   "Return normalized link reference definition labels in BEG..END."
   (romacs-markdown--labels beg end))
 
-(defun romacs-markdown-table-grid (source width &optional natural labels)
-  "SOURCE, a pipe table, as a grid at most WIDTH columns wide, faced.
+(defun romacs-markdown-table-grid (source width &optional labels links)
+  "SOURCE, a pipe table, drawn at most WIDTH columns wide, faced.
+Return (GRID NATURAL-WIDTH PIECES), or nil when SOURCE holds no table.
 Columns share the width by what they hold and cells wrap at spaces; a
 table too wide for its narrowest columns is drawn as panels of columns,
 each with its header.  Labelled links render descriptively while
 `romacs-markdown-link-descriptive' is non-nil; LABELS lists normalized
-reference labels defined outside SOURCE.  With NATURAL, return
-\(GRID . NATURAL-WIDTH).  Nil when SOURCE holds no table."
-  (let ((grid (romacs-markdown--table-grid source width romacs-markdown-faces
-                                           (not romacs-markdown-link-descriptive)
-                                           labels)))
-    (if natural grid (car grid))))
+reference labels defined outside SOURCE.  LINKS, SOURCE's as
+`romacs-markdown-links-in-string' returns them, are tagged with
+`romacs-markdown-link-target' where GRID shows them.  PIECES says where
+SOURCE's text is in GRID: a vector of each stretch's offset in GRID, its
+offset in SOURCE and its length."
+  (pcase-let ((`(,grid ,natural ,pieces ,rules)
+               (romacs-markdown--table-grid source width romacs-markdown-faces
+                                            (not romacs-markdown-link-descriptive) labels links)))
+    (pcase-dolist (`(,beg . ,end) rules)
+      (add-text-properties beg end (text-properties-at 0 (romacs-ui-rule :width (- end beg))) grid))
+    (and grid (list grid natural pieces))))
 
 (provide 'romacs-markdown)
 ;;; romacs-markdown.el ends here
