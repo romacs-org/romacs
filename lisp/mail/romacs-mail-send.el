@@ -29,8 +29,9 @@
 
 (defvar gnus-message-archive-group)
 
-(defvar romacs-mail-send--pending-draft nil
-  "Pre-encoding compose buffer text captured before `message-send-hook' runs.")
+(defvar-local message-romacs-mail-pending-draft nil
+  "Pre-encoding text of this message, captured before `message-send-hook' runs.
+Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
 
 (defvar romacs-mail-send--last-failed nil
   "Plist (:spool PATH :from ADDR :draft TEXT) of the last failed send.
@@ -430,7 +431,7 @@ Signal `user-error' when it is not there: a view has not all headers."
 
 (defun romacs-mail-send--capture-draft ()
   "Record the editable pre-encoding draft text before `message-send-hook' runs."
-  (setq romacs-mail-send--pending-draft
+  (setq message-romacs-mail-pending-draft
         (buffer-substring-no-properties (point-min) (point-max))))
 
 ;;;###autoload
@@ -734,8 +735,7 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
   (let* ((mailbuf (current-buffer))
          (from (romacs-mail-send--extract-from mailbuf))
          (replied-id message-romacs-mail-replied-id)
-         (draft (prog1 romacs-mail-send--pending-draft
-                  (setq romacs-mail-send--pending-draft nil)))
+         (draft message-romacs-mail-pending-draft)
          (spool (romacs-mail-send--spool-path)))
     (romacs-mail-send--write-spool mailbuf spool)
     (romacs-mail-send--dispatch-spool spool from draft replied-id)

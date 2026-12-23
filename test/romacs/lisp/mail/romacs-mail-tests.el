@@ -741,6 +741,38 @@ and `fake-toasts'."
             (should (romacs-mail-tests--wait
                      (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
 
+;; One send can run inside another, as while a signature is awaited.
+(ert-deftest romacs-mail-send-keeps-each-draft-its-own ()
+  (ert-with-temp-directory dir
+    :suffix "-rmail"
+    (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+          (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+          (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+          (inhibit-message t) (drafts nil))
+      (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool)
+                 (lambda (_spool _from draft &rest _) (push draft drafts))))
+        (save-window-excursion
+          (let* ((compose (lambda (body)
+                            (romacs-mail-compose "a@example.org" "s")
+                            (message-goto-body)
+                            (insert body)
+                            (current-buffer)))
+                 (inner (funcall compose "inner text"))
+                 (outer (funcall compose "outer text")))
+            (with-current-buffer outer
+              (add-hook 'message-send-hook
+                        (lambda ()
+                          (with-current-buffer inner (message-send))
+                          (goto-char (point-max))
+                          (insert "ENCODED"))
+                        0 t)
+              (message-send))
+            (should (= (length drafts) 2))
+            (cl-loop for draft in drafts
+                     for body in '("outer text" "inner text")
+                     do (should (string-suffix-p body (string-trim-right draft))))
+            (mapc #'kill-buffer (list inner outer))))))))
+
 ;; A failed message can go again from its file or from its reopened draft.
 (ert-deftest romacs-mail-send-retries-a-failed-message-once ()
   (dolist (retry '(resend draft agent))
