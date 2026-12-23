@@ -446,7 +446,8 @@ process this one starts and does not keep."
 
 (defun romacs-mail--try-socket (conn)
   "Attempt a local socket connection for CONN; nil when it is to be retried.
-A full listener makes it wait, and CONN can be given up meanwhile."
+A full listener makes it wait, and CONN can be given up meanwhile.  A
+\\[keyboard-quit] ends that wait alone: CONN has requests of others queued."
   (let ((socket (romacs-mail-socket-path)))
     (setf (romacs-mail--conn-connecting conn) t)
     (unwind-protect
@@ -460,7 +461,7 @@ A full listener makes it wait, and CONN can be given up meanwhile."
                 (process-put proc 'romacs-mail-conn conn)
                 (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn)))
               t)
-          (error (not (eq conn romacs-mail--conn))))
+          ((error quit) (not (eq conn romacs-mail--conn))))
       (setf (romacs-mail--conn-connecting conn) nil))))
 
 (defun romacs-mail--retry-connect ()

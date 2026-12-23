@@ -64,7 +64,7 @@
 ;; A full listener makes the connect wait, and other turns run then.
 (ert-deftest romacs-mail-restart-connect-that-waits-stays-the-one ()
   (dolist (attempt '(first retry))
-    (dolist (meanwhile '(request disconnect))
+    (dolist (meanwhile '(request disconnect quit))
       (ert-info ((format "%s attempt, %s" attempt meanwhile))
         (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil)
               (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
@@ -78,6 +78,7 @@
                        (setq conn romacs-mail--conn)
                        (if (eq meanwhile 'disconnect) (romacs-mail-disconnect)
                          (romacs-mail-request "sync" nil))
+                       (when (eq meanwhile 'quit) (signal 'quit nil))
                        (setq proc (make-pipe-process :name "mail-test" :noquery t)))))
             (unwind-protect
                 (progn
@@ -86,13 +87,14 @@
                     (setq refuse nil)
                     (romacs-mail--retry-connect))
                   (should (= connects 1))
-                  (should-not (romacs-mail--conn-retry-timer conn))
+                  (should (eq (not (romacs-mail--conn-retry-timer conn)) (not (eq meanwhile 'quit))))
                   (if (eq meanwhile 'disconnect)
                       (progn (should-not romacs-mail--conn)
                              (should-not (process-live-p proc))
                              (should (= failed 1)))
                     (should (eq conn romacs-mail--conn))
-                    (should (romacs-mail--socket-live-p conn))
+                    (should (eq (not (romacs-mail--socket-live-p conn)) (eq meanwhile 'quit)))
+                    (should (= failed 0))
                     (should (equal (sort (mapcar #'car (romacs-mail--conn-queued conn)) #'string<)
                                    '("search" "sync")))))
               (when proc (delete-process proc)))))))))
