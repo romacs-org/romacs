@@ -480,6 +480,36 @@ def write_json_atomic(path: Path, payload: dict) -> None:
     os.replace(tmp, path)
 
 
+def _lock_held(lock: Path) -> bool:
+    try:
+        return Path(f'/proc/{int(lock.read_text().strip(chr(0) + chr(10) + " "))}').exists()
+    except (OSError, ValueError):
+        return False
+
+
+def unlocked_x_displays(tmp: Path = Path('/tmp'), sockets: Path = Path('/proc/net/unix')) -> list[str]:
+    """X displays that serve clients but whose lock file no live process holds."""
+    prefix = f'{tmp}/.X11-unix/X'
+    paths = {line.split()[-1] for line in sockets.read_text().splitlines()}
+    numbers = sorted(int(path[len(prefix):]) for path in paths
+                     if path.startswith(prefix) and path[len(prefix):].isdigit())
+    return [f':{n}' for n in numbers if not _lock_held(tmp / f'.X{n}-lock')]
+
+
+def require_locked_x_displays() -> None:
+    """Refuse to start a compositor that would take over a display in use.
+
+    labwc always opens an Xwayland display, the first with no live lock, and
+    replaces the socket it finds there: X clients of the desktop would then
+    open their windows in the private session.
+    """
+    taken = unlocked_x_displays()
+    if taken:
+        raise RuntimeError(
+            f'X display {", ".join(taken)} is in use but has no live /tmp/.X<N>-lock: '
+            'a headless compositor would take it over from the desktop. Ask its owner to restore the lock')
+
+
 def find_wayland_display(runtime_dir: Path) -> str | None:
     for entry in sorted(runtime_dir.glob('wayland-*')):
         if entry.is_socket():
@@ -516,6 +546,7 @@ def start_compositor(
     scale: float = 1.0,
 ) -> tuple[subprocess.Popen, subprocess.Popen, str]:
     """Start headless labwc, configure HEADLESS-1 and hold a virtual keyboard."""
+    require_locked_x_displays()
     labwc_dir.mkdir(parents=True, exist_ok=True)
     (labwc_dir / 'rc.xml').write_text(RC_XML, encoding='utf-8')
     with log_path.open('w') as log_handle:

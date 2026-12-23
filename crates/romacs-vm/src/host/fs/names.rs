@@ -62,7 +62,6 @@ type Names = Rc<HashSet<String>>;
 thread_local! {
     /// Each directory searched, as it was when read, and its names: None
     /// when they cannot answer for it (`read`).
-    // CELL(Plain)
     static KEPT: RefCell<HashMap<PathBuf, (State, Option<Names>)>> = RefCell::default();
 }
 

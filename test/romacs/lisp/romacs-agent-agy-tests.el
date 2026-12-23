@@ -1754,6 +1754,24 @@ a page through `xdg-open' or `gio open'."
         (should-not (cl-find-if (lambda (e) (string-prefix-p (concat var "=") e)) env)))
       (should (member "PATH=/usr/bin" env)))))
 
+;; The poll runs from a timer, in whatever buffer is current: one whose
+;; directory is relative or gone must not fail it.
+(ert-deftest romacs-agent-agy-usage-runs-in-the-users-home ()
+  (let* ((root (make-temp-file "romacs-agy-usage-home-" t))
+         (program (expand-file-name "agy" root))
+         (romacs-agent-agy-program program))
+    (unwind-protect
+        (progn
+          (with-temp-file program (insert "#!/bin/sh\nprintf '{\"error\":\"%s\"}' \"$(pwd -P)\"\n"))
+          (set-file-modes program #o755)
+          (dolist (directory (list "gone/relative/" (expand-file-name "gone/" root)))
+            (let ((default-directory directory) (got nil))
+              (romacs-agent--agy-usage nil (lambda (_report &optional why) (setq got (list why))))
+              (with-timeout (10 (ert-fail "No answer"))
+                (while (not got) (accept-process-output nil 0.05)))
+              (should (equal got (list (directory-file-name (file-truename "~/"))))))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-agy-usage-sign-in-prompt-reports-not-signed-in ()
   "An `agy' that waits on stdin for a sign-in gets its end at once and
 reports not signed in, run without a display and with a failing browser."

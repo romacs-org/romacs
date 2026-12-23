@@ -129,7 +129,7 @@ impl Vm {
         let w = self.window(window)?;
         let (buffer, mini) = (w.buffer, w.mini);
         let mut shown = self.window_text_kept(window, height, None, false, None)?;
-        if mini { self.splice_mini_window(window, buffer, &mut shown)?; }
+        if mini && !shown.has_segments() { self.splice_mini_window(window, buffer, &mut shown)?; }
         Ok(shown)
     }
     /// What a diagnostic says of WINDOW besides its id: its buffer, and

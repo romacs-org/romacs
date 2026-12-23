@@ -694,44 +694,61 @@ a time, `allow' marks it allowed."
 
 ;;; Asking spent accounts again
 
-(ert-deftest romacs-agent-pools-claude-usage-keeps-its-token-off-the-command-line ()
-  (let* ((home (make-temp-file "claude-home" t)) (runs nil) (sent nil) (got 'none)
-         (keep (lambda (expires)
-                 (with-temp-file (expand-file-name ".credentials.json" home)
-                   (insert (format "{\"claudeAiOauth\":{\"accessToken\":\"sekrit\",\"expiresAt\":%d}}"
-                                   (round (* 1000 expires))))))))
-    (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent--claude-run)
-                   (lambda (_name command _environment then) (push (cons command then) runs) 'process))
-                  ((symbol-function 'process-send-string) (lambda (_p text) (push text sent)))
-                  ((symbol-function 'process-send-eof) #'ignore))
-          ;; Fresh: asked at once, the token on curl's stdin.
-          (funcall keep (+ (float-time) 3600))
-          (romacs-agent--claude-usage home (lambda (report &optional _why) (setq got report)))
-          (should (equal (car (car (car runs))) "curl"))
-          (should-not (cl-find "sekrit" (car (car runs)) :test #'string-search))
-          (should (equal sent '("Authorization: Bearer sekrit\n")))
-          (funcall (cdr (car runs)) "{\"seven_day\":{\"utilization\":40.0,\"resets_at\":null}}\n200" 0)
-          (should (equal (mapcar (lambda (w) (list (car w) (plist-get (cdr w) :used))) (plist-get got :windows))
-                         '(("seven_day" 0.4))))
-          ;; Refused: not known, and why.
-          (funcall (cdr (car runs)) "{}\n401" 0)
-          (should-not got)
-          ;; Expired, or about to: never renewed here (only Claude Code's own
-          ;; sessions renew a sign-in), nothing run, not known.
-          (dolist (expires (list (- (float-time) 10) (+ (float-time) 60)))
-            (setq runs nil got 'none)
-            (funcall keep expires)
-            (romacs-agent--claude-usage home (lambda (report &optional why) (setq got (or report why))))
-            (should-not runs)
-            (should (equal got (romacs-agent--claude-renew-due (romacs-agent--claude-token home)))))
-          ;; No sign-in: not known, nothing run.
-          (delete-file (expand-file-name ".credentials.json" home))
-          (setq runs nil got 'none)
-          (romacs-agent--claude-usage home (lambda (report &optional why) (setq got (or report why))))
-          (should-not runs)
-          (should (equal got "not signed in")))
-      (delete-directory home t))))
+(defun romacs-agent-pools-tests--asked (program home)
+  "What asking the usage of the account PROGRAM has at HOME answers."
+  (let ((outcome nil))
+    (romacs-agent--ask-usage (list :name "claude" :harness 'claude :enabled t :program program :config-dir home)
+                             (lambda (said) (setq outcome (list said))))
+    (with-timeout (10 (error "No answer"))
+      (while (not outcome) (accept-process-output nil 0.05)))
+    (car outcome)))
+
+(ert-deftest romacs-agent-pools-claude-says-its-usage-with-no-session ()
+  ;; Its own Claude Code is run on its directory and asked get_usage; its
+  ;; sign-in is Claude Code's alone, never opened, however old.
+  (romacs-agent-pools-tests--with
+    (let* ((home (expand-file-name "claude" root)) (program (expand-file-name "fake-claude" root))
+           (credentials (expand-file-name ".credentials.json" home))
+           (read-file (symbol-function 'insert-file-contents)) (opened nil)
+           (answers (lambda (response)
+                      (with-temp-file program
+                        (insert "#!/bin/sh\nread a; read b\nprintf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" \"$b\" > \"$0.seen\"\n"
+                                "echo '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"romacs-start\",\"response\":{}}}'\n"
+                                "echo '{\"type\":\"control_response\",\"response\":" response "}'\nexec sleep 60\n"))
+                      (set-file-modes program #o755))))
+      (with-temp-file credentials (insert "{\"claudeAiOauth\":{\"accessToken\":\"sekrit\",\"expiresAt\":1}}"))
+      (set-file-times credentials (time-subtract nil 86400))
+      (cl-letf (((symbol-function 'insert-file-contents)
+                 (lambda (file &rest args)
+                   (when (equal (expand-file-name file) credentials) (setq opened t))
+                   (apply read-file file args))))
+        (funcall answers "{\"subtype\":\"success\",\"request_id\":\"romacs-usage-probe\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"seven_day\":{\"utilization\":40,\"resets_at\":null}}}}")
+        (should (eq (car (romacs-agent-pools-tests--asked program home)) :report))
+        (should (= (plist-get (cdr (assoc "seven_day" (plist-get (romacs-agent-room-of "claude") :windows))) :used) 0.4))
+        (let ((seen (with-temp-buffer (insert-file-contents (concat program ".seen")) (buffer-string))))
+          (should (string-prefix-p (concat home "\n") seen))
+          (should (string-search "get_usage" seen))
+          (should-not (string-search "sekrit" seen)))
+        ;; It cannot say: the limits stay, marked paused, and why.
+        (funcall answers "{\"subtype\":\"error\",\"request_id\":\"romacs-usage-probe\",\"error\":\"signed out\"}")
+        (should (string-search "signed out" (cadr (romacs-agent-pools-tests--asked program home))))
+        (should (string-search "signed out" (plist-get (romacs-agent-room-of "claude") :paused)))
+        (should-not opened)))))
+
+;; A turn's report made while a slow probe runs is the newer of the two.
+(ert-deftest romacs-agent-pools-a-probed-report-is-of-when-it-was-asked ()
+  (let ((now 100.0) (got nil))
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now))
+              ((symbol-function 'romacs-agent--probe-process)
+               (lambda (_instance _words done)
+                 (setq now 130.0)
+                 (funcall done '(:report (:type rate-limit))))))
+      (romacs-agent--probe-usage nil (lambda (_) '(:argv ("x"))) (lambda (report &optional _why) (setq got report))))
+    (should (equal got '(:type rate-limit :time 100.0)))))
+
+(ert-deftest romacs-agent-pools-claude-with-its-own-settings-is-not-probed ()
+  ;; Its arguments may name another sign-in: its sessions alone say.
+  (should-not (romacs-agent--claude-usage-probe '(:program "claude" :arguments ("--settings" "s.json")))))
 
 (ert-deftest romacs-agent-pools-a-spent-pool-is-asked-and-resumes-early ()
   ;; Every account spent, the first back days away: asked, one has room
@@ -752,11 +769,11 @@ a time, `allow' marks it allowed."
                 ((symbol-function 'cancel-timer) (lambda (timer) (setq timers (cl-remove (cadr timer) timers :key #'car))))
                 ((symbol-function 'romacs-agent-tools--wake) #'ignore)
                 ((symbol-function 'romacs-agent-move-on) (lambda (_s why) (push why moved)))
-                ((symbol-function 'romacs-agent--claude-usage)
-                 (lambda (home callback) (push (file-name-nondirectory home) asked)
+                ((symbol-function 'romacs-agent--probe-usage)
+                 (lambda (instance _probe callback) (push (plist-get instance :name) asked)
                    ;; The others' usage not known now.
                    (funcall callback
-                            (and (equal (file-name-nondirectory home) "claude")
+                            (and (equal (plist-get instance :name) "claude")
                                  (list :type 'rate-limit :snapshot t
                                        :windows (list (romacs-agent-usage-window "five_hour" 0.0 nil)
                                                       (romacs-agent-usage-window "seven_day" 0.01 nil))

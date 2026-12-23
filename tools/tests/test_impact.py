@@ -45,6 +45,7 @@ def workspace(root):
         'crates/romacs-vm-test-build/Cargo.toml': '[package]\nname = "romacs-vm-test-build"\nversion = "0.0.0"\n'
                                                 '[lib]\nproc-macro = true\n',
         'crates/romacs-vm-test-build/src/lib.rs': 'const LIST: &str = "standalone.txt";\n',
+        **{f'crates/romacs-vm-test-build/tests/{name.partition("::")[2]}.rs': '' for name in impact.SOURCE_RULES},
         'crates/romacs-vm-gui-test-build/Cargo.toml': '[package]\nname = "romacs-vm-gui-test-build"\nversion = "0.0.0"\n'
                                                     '[lib]\nproc-macro = true\n',
         'crates/romacs-vm-gui-test-build/src/lib.rs': '//! Reads the standalone.txt list.\n',
@@ -390,8 +391,12 @@ class Select(unittest.TestCase):
         paths = ['crates/romacs-vm/src/gc.rs', 'crates/romacs-vm-gui/tests/scaling.rs']
         plan, missing = impact.quick_runs(paths, self.root, self.metadata)
         self.assertEqual(missing, [])
+        names = sorted(rule.partition('::')[2] for rule in impact.SOURCE_RULES)
+        rule_flags = [flag for name in names for flag in ('--test', name)]
+        rule_filter = ' | '.join(f'binary_id(=romacs-vm-test-build::{name})' for name in names)
         self.assertEqual(plan, [('romacs-vm', ['--lib'], 'all()'),
-                                ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all) & test(/^(scaling)::/)')])
+                                ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all) & test(/^(scaling)::/)'),
+                                ('romacs-vm-test-build', rule_flags, rule_filter)])
         self.assertEqual(impact.quick_runs(['Cargo.lock'], self.root, self.metadata), ([], []))
 
     def test_quick_rename_uses_only_the_live_folded_module(self):
@@ -410,12 +415,15 @@ class Select(unittest.TestCase):
                  ('src/request_code.rs', 'tests/quit_async.rs', 'tests/pane_header.rs', 'tests/plain.rs')]
         plan, missing = impact.quick_runs(names, self.root, self.metadata)
         self.assertEqual(missing, [])
-        (package, flags, rule), = plan
-        self.assertEqual(package, 'romacs-vm')
+        by_package = {package: (flags, rule) for package, flags, rule in plan}
+        self.assertEqual(set(by_package), {'romacs-vm', 'romacs-vm-test-build'})
+        flags, rule = by_package['romacs-vm']
         self.assertEqual(flags, ['--lib', '--test', 'all', '--test', 'gnu', '--test', 'plain'])
         for term in ('kind(lib)', '::all)', '::gnu)', '::plain)', 'quit_async', 'pane_header'):
             self.assertIn(term, rule)
         self.assertNotIn('lisp_tree_compiles', rule)
+        for name in impact.SOURCE_RULES:
+            self.assertIn(f'binary_id(={name})', by_package['romacs-vm-test-build'][1])
 
     def test_a_crates_source_reaches_its_tests_and_its_dependents(self):
         found = self.select('crates/romacs-vm/src/gc.rs')
@@ -514,7 +522,8 @@ class Select(unittest.TestCase):
                  impact.runs(self.select('crates/romacs-vm-gui/tests/samples.rs'), self.root,
                              leave=('romacs-vm::compile_boundaries',))}
         self.assertNotIn(slow, quick['romacs-vm'])
-        self.assertIn(impact.test_file('romacs-vm::reentry_sites'), quick['romacs-vm'])
+        self.assertIn(impact.test_file('romacs-vm::heap_boundary'), quick['romacs-vm'])
+        self.assertIn(impact.test_file('romacs-vm-test-build::reentry_sites'), quick['romacs-vm-test-build'])
         # A package it reaches runs whole, less the rule left.
         whole = {package: terms for package, _, terms in
                  impact.runs(self.select('crates/romacs-vm/src/gc.rs'), self.root, leave=('romacs-vm::compile_boundaries',))}
@@ -730,12 +739,12 @@ class Select(unittest.TestCase):
     def test_default_and_explicit_non_landing_keep_the_same_json_bytes(self):
         # Digests of the selector's JSON, including field order and whitespace.
         cases = {
-            'crates/romacs-vm/src/gc.rs': '06e632d9106ef6fb04024b9d22e1db2a31741bea0a4dbd12c4e1b50d50cd9b93',
-            'lisp/vm/insdel.el': '6e4cbfdacad9f9d0afe1074e2edc4c6cc3da819117cde601206539c445e33cc7',
-            'crates/romacs-vm-gui/src/loading.rs': 'ce0d94919ad39e0707bb8acfdca0b729e60a4ff847ef43ae2bc9919d86ef6e3b',
+            'crates/romacs-vm/src/gc.rs': 'b7b0d5c35a99b167b785181b85fa9b0484509b25f485911fccfe49048efaa4a1',
+            'lisp/vm/insdel.el': 'eedb5de9be69c93b0e252c2e160fd502b607fe0e6d799b84b27cc79904364400',
+            'crates/romacs-vm-gui/src/loading.rs': 'd55879074c7c58ff0d9c632899250305f470650946e66107daeb9f19b082c258',
             'crates/romacs-vm-gui/harness/live_oracle.py': '85add523a815d87a0618cb009358b603d3f6ccf2fe3bd5d3393ecb92ec65af0b',
-            'lisp/emacs-lisp/macroexp.el': '81629355fd476b4cc5d5ac7f31ec7e57c4395fe2e3054df12a073f64494db652',
-            'crates/romacs-vm/src/compiled_lisp/tree.rs': '0270bb2c39d34e3ef320360d75a120acfea19bc93a0933c2ecade03d8276fe2e',
+            'lisp/emacs-lisp/macroexp.el': 'c012b95f36b8ed3f20b03e765c80c656da600910a88d99c252c3f46d99970d39',
+            'crates/romacs-vm/src/compiled_lisp/tree.rs': 'b17c59a4ceb73a5f89a4abacb500b34c9a84be7c5af94d5b26ed4dc23c0d17ab',
         }
         for path, digest in cases.items():
             with self.subTest(path):
