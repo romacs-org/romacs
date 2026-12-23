@@ -830,26 +830,72 @@ and `fake-toasts'."
                 (romacs-mail-compose "a@example.org" "s")
                 (message-send-and-exit)
                 (funcall (cdar sent) nil (romacs-mail--error kind "why"))
-                (let ((draft (plist-get romacs-mail-send--last-failed :buffer)))
+                (let ((draft (plist-get romacs-mail-send--last-failed :buffer))
+                      (unsure (equal kind "unconfirmed")))
                   (should (buffer-live-p draft))
                   (pcase retry
                     ('resend
-                     (when (equal kind "unconfirmed")
+                     (when unsure
                        (should-error (romacs-mail-resend) :type 'user-error)
                        (should (= (length sent) 1)))
                      (setq answer t)
                      (romacs-mail-resend)
                      (should (equal (caar sent) (caadr sent)))
-                     (should (= asked (if (equal kind "unconfirmed") 2 0)))
+                     (should (= asked (if unsure 2 0)))
                      ;; Its draft is that message, so another send of it asks.
                      (should (memq 'mail (buffer-local-value 'message-sent-message-via draft))))
-                    ('draft (with-current-buffer draft (message-send)))
-                    ('agent (romacs-agent-mail--send
-                             (romacs-agent-rpc-object "draft" (buffer-name draft)))))
+                    ('draft
+                     (setq answer t)
+                     (with-current-buffer draft (message-send))
+                     (should (= asked (if unsure 1 0))))
+                    ('agent
+                     (let ((send (lambda ()
+                                   (romacs-agent-mail--send
+                                    (romacs-agent-rpc-object "draft" (buffer-name draft))))))
+                       (if (not unsure) (funcall send)
+                         ;; It cannot be asked, so the user is left to.
+                         (should-error (funcall send) :type 'user-error)
+                         (should (= (length sent) 1))
+                         (setq answer t)
+                         (with-current-buffer draft (message-send))))))
                   (should (= (length sent) 2))
                   (should-error (romacs-mail-resend) :type 'user-error)
                   (should (= (length sent) 2))
                   (kill-buffer draft))))))))))
+
+;; What is asked can wait, and the message can go again meanwhile.
+(ert-deftest romacs-mail-resend-sends-nothing-gone-while-it-asked ()
+  (let ((sent nil) (inhibit-message t)
+        (romacs-mail-send--last-failed
+         (list :spool (locate-library "romacs-mail") :from "me@example.org" :unconfirmed "why")))
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (setq romacs-mail-send--last-failed nil) t))
+              ((symbol-function 'romacs-mail-send--dispatch-spool) (lambda (&rest args) (push args sent))))
+      (should-error (romacs-mail-resend) :type 'user-error)
+      (should-not sent))))
+
+(ert-deftest romacs-mail-send-ties-each-draft-to-its-own-failure ()
+  (let* ((romacs-mail-send--last-failed nil) (inhibit-message t) (drafts nil)
+         (fail (lambda (spool)
+                 (romacs-mail-send--failed (list :spool spool :from "me@example.org" :draft spool)
+                                           (romacs-mail--error "unavailable" "why")))))
+    (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+              ((symbol-function 'romacs-mail-send--reopen-draft)
+               (lambda (text &rest _)
+                 ;; The second message fails while the first one's draft opens.
+                 (when (equal text "first") (funcall fail "second"))
+                 (let ((buf (generate-new-buffer text)))
+                   (with-current-buffer buf (message-mode))
+                   (push (cons text buf) drafts)
+                   buf))))
+      (funcall fail "first"))
+    (unwind-protect
+        (progn
+          (should (equal (plist-get romacs-mail-send--last-failed :spool) "second"))
+          (should (eq (plist-get romacs-mail-send--last-failed :buffer)
+                      (alist-get "second" drafts nil nil #'equal)))
+          (romacs-mail-send-forget-failed (alist-get "first" drafts nil nil #'equal))
+          (should romacs-mail-send--last-failed))
+      (mapc (lambda (draft) (kill-buffer (cdr draft))) drafts))))
 
 ;; The server took the message: only its Sent copy failed.
 (ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()

@@ -671,7 +671,9 @@ The draft is sent anew, so its first message is not to be resent."
   (let* ((reason (or (gethash "message" err) "unknown error"))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (replied-id (plist-get failed :replied-id)))
-    (setq romacs-mail-send--last-failed (cl-list* :unconfirmed unconfirmed failed))
+    ;; Opening the draft can wait, and another message fail meanwhile.
+    (setq failed (cl-list* :unconfirmed unconfirmed :buffer nil failed)
+          romacs-mail-send--last-failed failed)
     (let ((inhibit-message t))
       (message "%s" (or unconfirmed (concat "Send failed: " reason))))
     (romacs-mail--notify (if unconfirmed "May have been sent · draft kept" "Send failed · draft kept") 'error)
@@ -681,8 +683,10 @@ The draft is sent anew, so its first message is not to be resent."
                   (romacs-mail-send--format-error reason))
                 (or unconfirmed reason))))
       (when buf
-        (setq romacs-mail-send--last-failed (cl-list* :buffer buf romacs-mail-send--last-failed))
+        (plist-put failed :buffer buf)
         (with-current-buffer buf
+          ;; Message asks before it sends this one, and an agent may not.
+          (when unconfirmed (push 'mail message-sent-message-via))
           (message-add-action #'romacs-mail-send-forget-failed 'send)
           (setq-local message-romacs-mail-replied-id replied-id))))))
 
@@ -757,6 +761,9 @@ Ask first when the server may have it.  Its reopened draft counts as sent."
     (when (and (plist-get failed :unconfirmed)
                (not (y-or-n-p "The mail may have been sent.  Send it again? ")))
       (user-error "Not sent again"))
+    ;; It can have gone while that was asked.
+    (unless (eq failed romacs-mail-send--last-failed)
+      (user-error "Not sent again: it went, or another failed, meanwhile"))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer (push 'mail message-sent-message-via)))
     (romacs-mail-send--dispatch-spool spool from draft replied-id)))
