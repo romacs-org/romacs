@@ -14,6 +14,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
+(require 'romacs-mail-point)
 
 (declare-function browse-url-file-url "browse-url" (file))
 (declare-function romacs-browser-cef-runtime "romacs-browser" ())
@@ -392,6 +393,7 @@ daemon-unseen HTML).  ORIGIN guards automatic opens against stale replies."
     (select-window win)
     (goto-char pos)
     (when-let* ((fn (get-text-property pos 'romacs-mail-html-action)))
+      (romacs-mail-point-go)
       (funcall fn))))
 
 (defvar-keymap romacs-mail-html--row-map

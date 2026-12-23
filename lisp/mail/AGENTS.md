@@ -12,7 +12,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   `romacs-mail-author-palette` separates senders of one hue in a thread.
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
   pipe, save, `s`, jump, sync), tag-count cache; views set the buffer-local
-  `romacs-mail-target-function`.
+  `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on.
 - `lisp/mail/romacs-mail-home.el`: the `romacs-mail` dashboard (saved searches, async
   `count`, daemon Tags, `romacs-working` per account); a saved search's `:key`
   works under `j` (a popup of the searches), never as a top-level key.
@@ -32,8 +32,8 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 - Never block on the daemon: async RPCs; startup is detached `make-process` + retry. One from another install retires (`client`).
 - Mail is named as `doc/mail-protocol.org` says, in queries through `romacs-mail-term` alone; the index's numbers only match events and list rows.
-  A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one.
-  Each window stays on its own mail by name, never by position or number, or says it is gone. Commands at point send `change`, bulk ones `query`.
+  A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one. Commands at point send `change`, bulk ones `query`.
+- Commands get the mail at point from `romacs-mail-point` alone: it refuses one the user did not go to, as after a redraw. One that shows other mail calls `romacs-mail-point-reset`.
 - Pass `search`'s SQL (`from`, `where`, `args`, `thread`) on unchanged: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
   `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account` forms in user init.

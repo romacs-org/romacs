@@ -38,6 +38,7 @@
     (insert (propertize "clip" 'romacs-mail-attachment
                         `(:message ,(romacs-agent-rpc-object "mail" "clip@example.org") :part 2)))
     (goto-char (point-min))
+    (setq-local romacs-mail-point-function (lambda () '("clip@example.org" nil "Clip")))
     (let (callback played)
       (cl-letf (((symbol-function 'romacs-media-play) (lambda (file) (setq played file)))
                 ((symbol-function 'romacs-mail-request)

@@ -16,12 +16,13 @@
 (require 'keymap-popup)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
+(require 'romacs-mail-point)
 
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 
 (defvar-local romacs-mail-target-function nil
-  "Function of no argument returning what mail commands act on at point.
-A plist:
+  "Function of no argument returning what mail commands act on, the mail
+`romacs-mail-point' gives.  A plist:
 :query         the messages a tag change applies to (a row's thread, a
                message), by `romacs-mail-term'
 :tags          their tags now
@@ -118,7 +119,8 @@ Return (ADD . REMOVE)."
 
 (defun romacs-mail--tag-target (add remove &optional target)
   "Apply ADD and REMOVE to TARGET, what was at point as tags were read, else is."
-  (romacs-mail-tag-named (plist-get (or target (romacs-mail--target)) :query) add remove t))
+  (romacs-mail-tag-named (plist-get (or target (romacs-mail--target)) :query) add remove t)
+  (romacs-mail-point-changed))
 
 (defun romacs-mail--toggle-tag (tag)
   "Add TAG to what is at point, or remove it when there."

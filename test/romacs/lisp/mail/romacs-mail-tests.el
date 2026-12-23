@@ -1666,6 +1666,7 @@ clean Cc, and point on a dedicated blank reply line."
                     (should (eql (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) 4))
                     (should (eql (save-excursion (goto-char (window-point right)) (romacs-mail-tree--id-at-point)) 80))))))
             (romacs-mail-tree--goto "m3@example.org" t)
+            (romacs-mail-point-reset)   ; From here on by Lisp alone, not by keys.
             ;; Shown read at once, without waiting for the daemon: the
             ;; `changed' that tag causes is not refetched, the next one is.
             (should-not (romacs-mail-tree--unread-p (gethash "m4@example.org" romacs-mail-tree--by-id)))

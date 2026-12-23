@@ -555,7 +555,7 @@ TARGET) once its files are listed, and the files."
       (vc-log-graph-tests--in-log (save-window-excursion (vc-log-graph-show root nil "head"))
         (vc-log-graph-tests--goto "second commit")
         (vc-log-graph-mark)
-        (romacs-list-rows--filter "first" (romacs-list-rows-spots))
+        (romacs-list-rows--filter "first" (romacs-list-rows--window-spots))
         (vc-log-graph-tests--settle (current-buffer))
         (should-not (string-match-p "second commit" (buffer-string)))
         (vc-log-graph-tests--goto "first commit")

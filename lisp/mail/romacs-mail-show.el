@@ -18,6 +18,7 @@
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
+(require 'romacs-mail-point)
 (require 'romacs-mail-find)
 (require 'romacs-mail-html)
 (require 'romacs-mail-message)
@@ -283,7 +284,9 @@ Bodies are decoded and laid out in a buffer apart."
   "Have this view show TEXT under HEADER and be as STATE, in one step.
 Return nil once it is."
   (let ((inhibit-quit t) (inhibit-read-only t))
-    (with-silent-modifications (romacs-mail-desktop-write text))
+    (with-silent-modifications
+      (erase-buffer)
+      (insert text))
     (setq header-line-format header)
     (pcase-dolist (`(,var . ,value) state) (set (make-local-variable var) value))
     (goto-char (point-min))
@@ -291,6 +294,7 @@ Return nil once it is."
 
 (defun romacs-mail-show--open (thread &optional one)
   "Have this buffer be of THREAD, or of its message ONE: neither is read yet."
+  (romacs-mail-point-reset)
   (romacs-mail-show--swap
    (propertize (if one "Loading message...\n" "Loading thread...\n") 'face 'romacs-mail-muted)
    (romacs-mail-show--header-line "(no subject)" (romacs-mail-show--window-width))
@@ -323,18 +327,17 @@ refresh, nor once the buffer is of other mail."
 (defun romacs-mail-show--replace (keep text header state)
   "Show TEXT, HEADER and STATE, the selected window's point on the message
 KEEP.  Every other point, or each without KEEP, and each window's start
-stay where they were in their own message.  Say so when it is gone."
-  (let* ((here (if keep (list keep 0 0) (romacs-mail-desktop-at (point)))) (gone nil)
+stay where they were in their own message while it is there."
+  (let* ((here (if keep (list keep 0 0) (romacs-mail-desktop-at (point))))
          (windows (mapcar (lambda (w) (list w (romacs-mail-desktop-at (window-start w))
                                             (if (eq w (selected-window)) here (romacs-mail-desktop-at (window-point w)))))
                           (get-buffer-window-list nil nil t))))
-    (cl-flet ((find (at) (or (romacs-mail-desktop-find at) (progn (when at (setq gone t)) (point-min)))))
+    (cl-flet ((find (at) (or (romacs-mail-desktop-find at) (point-min))))
       (romacs-mail-show--swap text header state)
       (goto-char (find here))
       (pcase-dolist (`(,w ,start ,at) windows)
-        (set-window-start w (or (romacs-mail-desktop-find start) (point-min)) t)
+        (set-window-start w (find start) t)
         (set-window-point w (find at))))
-    (when (and gone romacs-mail-show--messages) (romacs-mail-desktop-say-gone "message"))
     (when romacs-mail-show-terms (romacs-mail-show-mark-terms romacs-mail-show-terms))))
 
 ;;; Loading and live refresh
@@ -446,10 +449,8 @@ just asked.  The index there is now has numbers of its own."
 ;;; Commands
 
 (defun romacs-mail-show--current-message ()
-  "Return the message hash table at point, or signal `user-error'."
-  (or (get-text-property (point) 'romacs-mail-message)
-      (car (last romacs-mail-show--messages))
-      (user-error "No message at point")))
+  "Return `romacs-mail-point''s message hash table, or signal `user-error'."
+  (or (romacs-mail-point) (user-error "No message at point")))
 
 (defun romacs-mail-show--thread ()
   "The mail naming the thread shown, or a `user-error' when none is."
@@ -515,7 +516,7 @@ Point goes to the fold's first line."
                   (make-hash-table :test #'equal))))
     (puthash key (not (gethash key folds)) folds)
     (romacs-mail-show--render nil `((romacs-mail-show--open-folds . ,folds)))
-    (goto-char (or (romacs-mail-desktop-start key nil 'romacs-mail-fold) (point)))
+    (goto-char (or (romacs-mail-desktop-start key 'romacs-mail-fold) (point)))
     (when-let* ((win (get-buffer-window (current-buffer)))) (set-window-point win (point)))))
 
 (defun romacs-mail-show-next-button ()
@@ -539,6 +540,7 @@ Opens HTML in the browser on an HTML row, fetches an attachment via daemon
 `part', folds or unfolds a quote, else toggles the message at point.
 With a prefix argument PLAY, play the attachment as audio or video."
   (interactive "P" romacs-mail-show-mode)
+  (romacs-mail-point)
   (let ((att (get-text-property (point) 'romacs-mail-attachment)))
     (cond
      ((get-text-property (point) 'romacs-mail-html) (romacs-mail-html-open))
@@ -552,9 +554,17 @@ With a prefix argument PLAY, play the attachment as audio or video."
              (if play (romacs-media-play path) (find-file path)))))))
      (t (romacs-mail-show-toggle)))))
 
+(defun romacs-mail-show--at-point ()
+  "The message at point, as `romacs-mail-point-function' gives it: before
+its body comes, the one this buffer is of."
+  (if-let* ((msg (or (get-text-property (point) 'romacs-mail-message) (car (last romacs-mail-show--messages)))))
+      (list (romacs-mail-name msg) msg (gethash "subject" msg))
+    (and romacs-mail-show--message-id (list romacs-mail-show--message-id nil nil))))
+
 (defun romacs-mail-show--target ()
   "What mail commands act on: the message at point or, before its body comes,
 the one opened from a tree.  One message shown is all: its thread is not seen."
+  (romacs-mail-point)
   (let* ((of-tree (romacs-mail-show--tree-op :target))
          (target (if of-tree (funcall of-tree romacs-mail-show--message-id) (romacs-mail-show--own-target))))
     (if romacs-mail-show--message-id (plist-put target :all (plist-get target :query)) target)))
@@ -733,7 +743,8 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               truncate-lines nil
               romacs-mail-target-function #'romacs-mail-show--target
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
-              revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh))))
+              revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
+  (romacs-mail-point-follow #'romacs-mail-show--at-point))
 
 ;; Across a restart: `romacs-mail-show--take' takes the reply.
 (romacs-desktop-view-define 'romacs-mail-show-mode

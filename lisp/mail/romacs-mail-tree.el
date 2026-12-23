@@ -30,6 +30,7 @@
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
+(require 'romacs-mail-point)
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree-format)
 (require 'romacs-mail-tree-rows)
@@ -202,8 +203,7 @@ tree has not read it, or found it gone."
 (defun romacs-mail-tree--apply (rows first)
   "Take ROWS (a vector) as this tree's; FIRST places point on the first unread row."
   (let ((rows (if (vectorp rows) rows []))
-        (by-id (make-hash-table :test #'equal))
-        (were (and (not first) (mapcar #'cadr (assq-delete-all 'mark (romacs-list-rows-spots))))))
+        (by-id (make-hash-table :test #'equal)))
     (seq-doseq (row rows) (puthash (gethash "id" row) row by-id))
     (romacs-mail-tree--fill-snippets by-id)
     ;; Under a filter, a changed tag can change what matches: what shows
@@ -225,9 +225,7 @@ tree has not read it, or found it gone."
           (romacs-mail-tree--refresh-in-place)
         (romacs-mail-tree--redisplay (not first))
         (when (and first (> (length romacs-mail-tree--visible) 0))
-          (romacs-mail-tree--move-to-index (romacs-mail-tree--first-row romacs-mail-tree--visible))))
-      (when (and (> (length rows) 0) (cl-notevery (lambda (id) (gethash id by-id)) were))
-        (romacs-mail-desktop-say-gone "message")))
+          (romacs-mail-tree--move-to-index (romacs-mail-tree--first-row romacs-mail-tree--visible)))))
     (force-mode-line-update)))
 
 (defun romacs-mail-tree--on-changed (params)
@@ -328,6 +326,7 @@ Show it in VIEWER (else TREE's message buffer); return its id, or nil."
           (progn (message "No such message") nil)
         (let ((next-id (gethash "id" (aref romacs-mail-tree--visible next)))
               (buf (or viewer (romacs-mail-tree--viewer-buffer))))
+          (romacs-mail-point-reset next-id)
           (romacs-mail-tree--goto next-id)
           (dolist (win (get-buffer-window-list tree nil t))
             (set-window-point win (point)))
@@ -347,7 +346,7 @@ Show it in VIEWER (else TREE's message buffer); return its id, or nil."
 (defun romacs-mail-tree--with-message (fn &optional id)
   "Call FN with the full message (as `show' gives it) of message ID, else
 of the row at point."
-  (let* ((id (or id (gethash "id" (romacs-mail-tree--row-at-point))))
+  (let* ((id (or id (gethash "id" (romacs-mail-point))))
          (shown (romacs-mail-tree--viewer-message id)))
     (require 'romacs-mail-send)
     (if shown
@@ -366,11 +365,16 @@ Falls back to TREE's row at point when ID is nil."
   (with-current-buffer tree
     (romacs-mail-tree--target id)))
 
+(defun romacs-mail-tree--at-point ()
+  "The row at point, as `romacs-mail-point-function' gives it."
+  (when-let* ((id (romacs-mail-tree--id-at-point)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
+    (list id row (concat (romacs-mail-tree--name row) ", " (gethash "subject" row)))))
+
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."
   (let* ((row (if id
                   (or (gethash id romacs-mail-tree--by-id) (user-error "No such message here"))
-                (romacs-mail-tree--row-at-point)))
+                (romacs-mail-point)))
          (thread (romacs-mail-term 'thread (romacs-mail-tree--thread)))
          (shown (romacs-mail-tree--viewer-message (gethash "id" row))))
     (list :query (romacs-mail-term 'id (gethash "id" row))
@@ -435,7 +439,7 @@ Falls back to TREE's row at point when ID is nil."
 (defun romacs-mail-tree-toggle-subtree ()
   "Hide or show the replies under the message at point."
   (interactive nil romacs-mail-tree-mode)
-  (let ((id (gethash "id" (romacs-mail-tree--row-at-point))))
+  (let ((id (gethash "id" (romacs-mail-point))))
     (when (and (not (and romacs-mail-tree--collapsed (gethash id romacs-mail-tree--collapsed)))
                (= 0 (romacs-mail-tree--fold-count romacs-mail-tree--rows id)))
       (user-error "No replies to fold"))
@@ -541,6 +545,7 @@ Its words go to the daemon, the tree following its answer."
 and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive (list (romacs-mail-tree--read-filter)) romacs-mail-tree-mode)
   (romacs-mail-tree--thread)
+  (romacs-mail-point-reset)
   (romacs-mail-tree--set-filter text))
 
 (defun romacs-mail-tree-filter-by-tag (tag)
@@ -549,6 +554,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
                                       (delete-dups (mapcan #'romacs-mail-message-tags (append romacs-mail-tree--rows nil)))
                                       nil nil nil 'romacs-mail-tag-history))
                romacs-mail-tree-mode)
+  (romacs-mail-point-reset)
   (let ((tag (string-trim (or tag ""))))
     (romacs-mail-tree--set-filter (and (not (string-empty-p tag)) (concat "tag:" tag)))))
 
@@ -567,7 +573,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-only-author ()
   "Show only the messages from the sender at point; again, show all."
   (interactive nil romacs-mail-tree-mode)
-  (let ((row (romacs-mail-tree--row-at-point)))
+  (let ((row (romacs-mail-point)))
     (setq romacs-mail-tree--only (and (not romacs-mail-tree--only) (gethash "from" row)))
     (romacs-mail-tree--refilter (gethash "id" row))))
 
@@ -575,7 +581,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "Open the message at point in a buffer."
   (interactive nil romacs-mail-tree-mode)
   (let* ((tree (current-buffer))
-         (id (gethash "id" (romacs-mail-tree--row-at-point)))
+         (id (gethash "id" (romacs-mail-point)))
          (terms (romacs-mail-tree--marked-terms))
          (buf (romacs-mail-tree--viewer-buffer)))
     (pop-to-buffer-same-window buf)
@@ -704,6 +710,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))
               revert-buffer-function (lambda (&rest _) (romacs-mail-tree-refresh)))
+  (romacs-mail-point-follow #'romacs-mail-tree--at-point)
   (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)
   (romacs-mail-find-track-row)
   (add-hook 'post-command-hook #'romacs-mail-tree--mark-ancestors nil t)
@@ -726,8 +733,9 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 
 (defun romacs-mail-tree--return (how)
   "Go to the row HOW was left on, and filter as HOW was."
-  (if-let* ((id (plist-get how :row))) (romacs-mail-tree--goto id t)
-    (when (plist-get how :gone) (romacs-mail-desktop-say-gone "message")))
+  (when-let* ((id (plist-get how :row)))
+    (romacs-mail-tree--goto id t)
+    (romacs-mail-point-restore id))
   (romacs-desktop-view-goto (point))
   (romacs-mail-tree--set-filter (plist-get how :filter)))
 
@@ -752,6 +760,7 @@ QUERY, the search it was found by, marks the messages it matches."
                  (get-buffer-create (format "*romacs-mail-tree: %s*" thread)))))
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-tree-mode)
+      (romacs-mail-point-reset)
       (setq romacs-mail-tree--thread-id thread
             romacs-mail-tree--query (and query (not (member (string-trim query) '("" "*"))) query)
             romacs-mail-tree--query-matches nil

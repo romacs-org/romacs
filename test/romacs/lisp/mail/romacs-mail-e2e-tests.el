@@ -79,7 +79,8 @@ On a busy machine an answer can come after the next question."
           (let ((index (and (hash-table-p res) (gethash "index" res))))
             (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
               (setq done t)))))
-       (romacs-mail-e2e--wait (lambda () done) 0.3)))))
+       (romacs-mail-e2e--wait (lambda () done) 0.3))
+     20)))
 
 (defun romacs-mail-e2e--daemon-p (prog)
   "Return non-nil if PROG is the `romacs-mail' daemon executable."

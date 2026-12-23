@@ -9,7 +9,6 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
 (require 'romacs-mail-tree-format)
@@ -358,8 +357,7 @@ its graph drawn at its one of PLACES."
           romacs-list-rows-columns (romacs-mail-tree--columns-for (romacs-mail-tree--narrow-p width))
           romacs-mail-tree--format (romacs-mail-tree--formatter visible width romacs-mail-tree--places))
     (let ((source (romacs-mail-tree--lazy-source visible romacs-mail-tree--format index)))
-      (romacs-mail-desktop-keeping-returns #'romacs-mail-tree--id-at-point #'romacs-list-rows-grow-to
-                                           (lambda () (romacs-list-rows-show source nil keep)))
+      (romacs-list-rows-show source nil keep)
       (setq romacs-mail-tree--source source)))
   (romacs-mail-find-mark-row)
   (romacs-mail-tree--mark-ancestors))
