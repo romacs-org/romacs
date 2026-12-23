@@ -39,6 +39,11 @@ SKIPPED = re.compile(r"(?:^|/)(?:[\w-]*loaddefs|ldefs-boot|cus-load)\.el$|/table
 READ_IN_ETC = ("etc/DOC", "etc/DISTRIB", "etc/HELLO", "etc/manual.org", "etc/tutorial.org")
 # (file, text the string holds): right as it is, and why.
 EXCEPTIONS = {
+    ("lisp/elisp/compiler/bytecomp.el", ";;; in Emacs version "),  # the .elc header packages parse
+    ("lisp/elisp/tools/checkdoc.el", "Free Software Foundation, Inc"),  # matched in licences
+    ("lisp/elisp/tools/lisp-mnt.el", "Free Software Foundation"),
+    ("lisp/elisp/tools/lisp-mnt.el", "NON-FSF-OK"),
+    ("lisp/elisp/tools/lisp-mnt.el", "GNU ident(1)"),
     ("lisp/help/help-mode.el", "\"(emacs)\""),  # the manual a node with no file is in
     ("lisp/help/info-xref.el", "\"(emacs)\""),
     ("lisp/help/info-look.el", "(emacs)"),  # manuals looked up when installed
