@@ -33,8 +33,6 @@ use classify::{
 };
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// High-water reservation stride persisted to `status.json` before advancing
@@ -782,24 +780,6 @@ pub fn initial_seq(dir: &Path, seq_floor: u64) -> Result<u64, String> {
     let previous = previous_status(dir);
     let seq = previous["seq"].as_u64().unwrap_or(0);
     let reserved = previous["seqReserved"].as_u64().unwrap_or(0);
-    let (from_journal, _) = journal_tip(&dir.join("journal.jsonl"))?;
+    let (from_journal, _) = super::host_append::journal_tip(&dir.join("journal.jsonl"))?;
     Ok(seq_floor.max(seq).max(reserved).max(from_journal))
-}
-
-/// The last seq of the journal at PATH and its prompts' last request id,
-/// 0 for none, in one read: a resumed host numbers on above both.
-pub fn journal_tip(path: &Path) -> Result<(u64, u64), String> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    let mut tip = (0, 0);
-    for line in BufReader::new(file).split(b'\n') {
-        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
-        let Ok(doc) = serde_json::from_slice::<Json>(&line) else { continue };
-        tip.0 = tip.0.max(doc.get("seq").and_then(Json::as_u64).unwrap_or(0));
-        tip.1 = tip.1.max(doc.pointer("/in/romacsRequest").and_then(Json::as_u64).unwrap_or(0));
-    }
-    Ok(tip)
 }

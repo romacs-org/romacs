@@ -68,6 +68,24 @@ fn open_journal(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// The last seq of the journal at PATH and its prompts' last request id,
+/// 0 for none, in one read: a resumed host numbers on above both.
+pub(super) fn journal_tip(path: &Path) -> Result<(u64, u64), String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut tip = (0, 0);
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
+        let Ok(doc) = serde_json::from_slice::<super::Json>(&line) else { continue };
+        tip.0 = tip.0.max(doc.get("seq").and_then(Json::as_u64).unwrap_or(0));
+        tip.1 = tip.1.max(doc.pointer("/in/romacsRequest").and_then(Json::as_u64).unwrap_or(0));
+    }
+    Ok(tip)
+}
+
 pub(super) fn replay_journal(path: &Path, from: u64, mut each: impl FnMut(&str) -> bool) -> io::Result<()> {
     let mut file = File::open(path)?;
     super::seek_record(&mut file, from)?;

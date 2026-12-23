@@ -305,7 +305,7 @@ impl Store {
     /// its prompts' last request id, 0 for none.
     fn tip(&self, floor: u64) -> Result<(u64, u64), String> {
         let (seq, request) = match self {
-            Store::Journal { path, .. } => host_ring::journal_tip(path)?,
+            Store::Journal { path, .. } => host_append::journal_tip(path)?,
             Store::Ring(ring) => (ring.last_numbered(), 0),
         };
         Ok((seq.max(floor), request))
@@ -792,7 +792,7 @@ mod tests {
     }
 
     fn last_seq(path: &Path) -> u64 {
-        host_ring::journal_tip(path).unwrap().0
+        host_append::journal_tip(path).unwrap().0
     }
 
     fn test_shared(store: Store) -> Shared {
