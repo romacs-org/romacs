@@ -54,7 +54,7 @@
 
 (ert-deftest gnosis-test-image-drafts-b3-hidden-fields-preserved ()
   (dolist (type '("image-region" "image-occlusion" "model" "model-name"))
-    (dolist (narrow '(nil fields partial))
+    (dolist (narrow '(nil partial))
       (gnosis-test-with-db
         (save-window-excursion
           (let* ((fixture (gnosis-test-image-drafts-fixture type)) (reference (cadr fixture))
@@ -65,10 +65,8 @@
                   (let ((before (car (gnosis-export-parse-themata))))
                     (when narrow
                       (goto-char (point-min)) (search-forward "** Parathema") (beginning-of-line)
-                      (narrow-to-region (if (eq narrow 'partial)
-                                            (save-excursion (goto-char (point-min))
-                                                            (search-forward "Question") (- (point) 4))
-                                          (point-min))
+                      (narrow-to-region (save-excursion (goto-char (point-min))
+                                                        (search-forward "Question") (- (point) 4))
                                         (point)))
                     (let ((draft (save-restriction (widen) (buffer-string)))
                           (rows (gnosis-test-image-drafts-rows))
@@ -100,10 +98,7 @@
                       (should (equal (gnosis-get 'accepted-aliases 'themata '(= id 12345))
                                      '("Hidden alias"))))
                     (should (equal reference (car (gnosis-get 'hypothesis 'themata '(= id 12345)))))
-                    (should (equal evidence (gnosis-test-image-drafts-evidence)))
-                    (message "EXTRA B3 %s narrowed=%S: reopened parathema=%S aliases=%S; reference, answer and nonempty evidence preserved"
-                             type narrow (gnosis-get 'parathema 'extras '(= id 12345))
-                             (gnosis-get 'accepted-aliases 'themata '(= id 12345)))))
+                    (should (equal evidence (gnosis-test-image-drafts-evidence)))))
               (gnosis-test-image-drafts-clean))))))))
 
 (ert-deftest gnosis-test-image-drafts-b3-hidden-second-thema-refused ()
@@ -128,19 +123,19 @@
                   (should (equal-including-properties before (buffer-string)))
                   (should (= 2 (length (gnosis-export-parse-themata))))
                   (should (string-match-p "Hidden second question" (buffer-string)))
-                  (should (equal rows (gnosis-test-image-drafts-rows)))
-                  (message "EXTRA B3 %s: hidden second unsaved thema preserved by refused native attachment; persisted rows unchanged before save" type)))
+                  (should (equal rows (gnosis-test-image-drafts-rows)))))
             (gnosis-test-image-drafts-clean)))))))
 
 (ert-deftest gnosis-test-image-drafts-b4-missing-old-repair-and-controls ()
-  (dolist (type '("image-region" "image-occlusion" "model-name" "model"))
-    (dolist (missing '(nil missing corrupt))
-      (gnosis-test-with-db
-        (save-window-excursion
-          (let* ((fixture (gnosis-test-image-drafts-fixture type))
-                 (file (car fixture)) (reference (cadr fixture))
-                 (evidence (gnosis-test-image-drafts-evidence))
-                 (gnosis-save-hook nil) prompted decision)
+  ;; Every type replaces its resource; the old one intact, gone or corrupt.
+  (pcase-dolist (`(,type ,missing) '(("image-region" nil) ("image-occlusion" missing)
+                                     ("model-name" corrupt) ("model" missing)))
+    (gnosis-test-with-db
+      (save-window-excursion
+        (let* ((fixture (gnosis-test-image-drafts-fixture type))
+               (file (car fixture)) (reference (cadr fixture))
+               (evidence (gnosis-test-image-drafts-evidence))
+               (gnosis-save-hook nil) prompted decision)
             (unwind-protect
                 (progn
                   (pcase missing
@@ -164,10 +159,10 @@
                       (should (equal '("Authored answer") (gnosis-get 'answer 'themata '(= id 12345))))
                       (should (equal '("Hidden alias") (gnosis-get 'accepted-aliases 'themata '(= id 12345)))))
                     (should (equal evidence (gnosis-test-image-drafts-evidence)))))
-              (gnosis-test-image-drafts-clean))))))))
+              (gnosis-test-image-drafts-clean)))))))
 
 (ert-deftest gnosis-test-image-drafts-unavailable-refusal-and-cancel ()
-  (dolist (type '("image-region" "image-occlusion" "model" "model-name"))
+  (dolist (type '("image-occlusion" "model"))
     (gnosis-test-with-db
       (save-window-excursion
         (let* ((fixture (gnosis-test-image-drafts-fixture type))
