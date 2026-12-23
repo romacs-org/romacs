@@ -70,9 +70,8 @@ Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
 ### Experimental macOS support
 
-Apple Silicon only, tested on macOS 15. See the
-[installation guide](doc/getting-started.org#install-on-apple-silicon-experimental)
-for Homebrew requirements and setup.
+Apple Silicon only. See the
+[installation guide](doc/getting-started.org#install-on-apple-silicon-experimental).
 
 ## Romacs 101
 
