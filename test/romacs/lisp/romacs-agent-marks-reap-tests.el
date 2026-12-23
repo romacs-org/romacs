@@ -795,7 +795,7 @@ its watch's ticks.  It runs in `romacs-agent-marks-reap-tests--with'."
           (process-put connection 'romacs-agent session)
           (romacs-agent-watch--change
            session (lambda (_) (list (romacs-agent-watch--interval "check" 900 "look again" (float-time) 1 nil))))
-          (cl-letf (((symbol-function 'make-process) #'ignore)) (romacs-agent-tools--reap-sweep))
+          (romacs-agent-tools--reap-sweep)
           (should (romacs-agent-reaped-p session))
           (cl-flet ((end () (delete-process connection) (romacs-agent--sentinel connection "killed")))
             (when gone (end))

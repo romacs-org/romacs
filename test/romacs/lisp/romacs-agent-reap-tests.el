@@ -183,6 +183,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-agent--input) (lambda (_s text &rest _) (push text written)))
                     ((symbol-function 'romacs-agent-resume) (lambda (s &optional _) (push s resumed)))
+                    ((symbol-function 'romacs-agent--systemctl-stop) (lambda (_unit then) (funcall then t)))
                     ((symbol-function 'romacs-agent--continue) (lambda (s &optional _) (push s continued) s)))
             ;; Stopping, its harness still attached: kept for after.
             (romacs-agent--set-stopped review t)
@@ -553,7 +554,8 @@ sessions are left to look at; (fire) runs the timer due."
           (process-put process 'romacs-agent session)
           (setf (romacs-agent-connection session) process (romacs-agent-unit session) "romacs-agent-s")
           (write-region "" nil (romacs-agent-host-socket session))
-          (cl-letf (((symbol-function 'make-process) #'ignore)) (romacs-agent-stop session t))
+          (cl-letf (((symbol-function 'romacs-agent--systemctl-stop) (lambda (_unit then) (funcall then t))))
+            (romacs-agent-stop session t))
           (delete-process process)
           (romacs-agent--sentinel process "killed")
           (should (romacs-agent-reaped-p session))
@@ -595,7 +597,8 @@ sessions are left to look at; (fire) runs the timer due."
           (process-put process 'romacs-agent session)
           (setf (romacs-agent-connection session) process (romacs-agent-unit session) "romacs-agent-s")
           (write-region "" nil (romacs-agent-host-socket session))
-          (cl-letf (((symbol-function 'make-process) #'ignore)) (romacs-agent-stop session))
+          (cl-letf (((symbol-function 'romacs-agent--systemctl-stop) (lambda (_unit then) (funcall then t))))
+            (romacs-agent-stop session))
           (delete-process process)
           (romacs-agent--sentinel process "killed")
           ;; Its supervisor journaled no end, yet it ended: not detached,

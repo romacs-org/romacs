@@ -483,13 +483,14 @@ keep counting down TRIES even if the attachment disappears."
   (if connection (romacs-agent--current-connection-p session connection)
     (null (romacs-agent-connection session))))
 
-(defun romacs-agent--finish-reap (session)
-  "Finish a shared reap of SESSION unless already stopping this attachment."
+(defun romacs-agent--finish-reap (session &optional asked)
+  "Finish a shared reap of SESSION once per attachment.
+When ASKED by a message, retry even a refused user stop."
   (let ((request (gethash session romacs-agent--pending-stops))
         (connection (romacs-agent-connection session)))
     (when (process-live-p connection)
       (cond ((eq (caar request) 'wait) (setcar (car request) connection))
-            ((and (not (eq (caar request) connection)) (romacs-agent-reaped-p session)
+            ((and (not (eq (caar request) connection)) (or asked (romacs-agent-reaped-p session))
                   (romacs-agent--current-connection-p session connection))
              (romacs-agent--stop-harness session))))))
 

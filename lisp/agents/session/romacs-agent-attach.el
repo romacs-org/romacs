@@ -290,8 +290,9 @@ the lines after it waiting."
       (funcall romacs-agent--settle-function session)))
   (if refused (romacs-agent--notes-again session t) (romacs-agent--held-host session)))
 
-(defun romacs-agent--resume-promised (session &optional tries)
+(defun romacs-agent--resume-promised (session &optional tries refused)
   "Resume stopped SESSION for queued messages once its supervisor is gone.
+Report a REFUSED unit stop, keeping the messages queued.
 Wait TRIES more tenths for a tracked supervisor.  A selection or
 relaunch owns its own resume (romacs#313)."
   (when (and romacs-agent--resume-function
@@ -301,7 +302,13 @@ relaunch owns its own resume (romacs#313)."
              (not (gethash session romacs-agent--relaunching))
              (not (process-live-p (romacs-agent-connection session)))
              (not (eq (romacs-agent-state session) 'starting)))
-    (cond ((romacs-agent--relaunch-gone-p session) (funcall romacs-agent--resume-function session t))
+    (cond (refused
+           (romacs-agent--raise session '(:type error :text "Could not stop the harness. Messages still queued.")))
+          ((gethash (romacs-agent-unit session) romacs-agent--unit-stops)
+           (romacs-agent--systemctl-stop
+            (romacs-agent-unit session)
+            (lambda (ok) (romacs-agent--resume-promised session nil (not ok)))))
+          ((romacs-agent--relaunch-gone-p session) (funcall romacs-agent--resume-function session t))
           ((eql tries 0) (message "Supervisor still running for session %s" (romacs-agent-id session)))
           (t (run-at-time 0.1 nil #'romacs-agent--resume-promised session (1- (or tries romacs-agent--exit-tries)))))))
 

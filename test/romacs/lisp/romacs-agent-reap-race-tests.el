@@ -180,7 +180,7 @@
     (romacs-agent--open session)
     (romacs-agent--systemctl-stop (romacs-agent-unit session) (lambda (ok) (push ok told)))
     (pcase outcome
-      ('resumed (romacs-agent-reap-race-tests--resume session))
+      ('resumed (romacs-agent-reap-race-tests--resume session t))
       ('gone (delete-process (romacs-agent-connection session))
              (romacs-agent--connection-closed session)))
     (funcall retry)
@@ -229,7 +229,7 @@
             ('gone (should-not (gethash session romacs-agent--pending-stops))))
           (should-not (gethash unit romacs-agent--unit-stops)))))))
 
-(defun romacs-agent-reap-race-tests--resume (session)
+(defun romacs-agent-reap-race-tests--resume (session &optional explicit)
   (let ((romacs-agent--resume-function
          (lambda (s &optional _)
            (cl-letf (((symbol-function 'romacs-agent--session-host-tracking) (lambda (_) 'unit))
@@ -237,10 +237,17 @@
                      ((symbol-function 'romacs-agent--launch-unit) #'always)
                      ((symbol-function 'romacs-agent--manifest) #'ignore))
              (romacs-agent--launch s '("fake")))
-           (setf (romacs-agent-connection s) (make-pipe-process :name "resumed" :noquery t))
+           (setf (romacs-agent-state s) 'idle (romacs-agent-connection s) (make-pipe-process :name "resumed" :noquery t))
            (romacs-agent--dispatch s))))
     (delete-process (romacs-agent-connection session))
-    (unwind-protect (romacs-agent--connection-closed session)
+    (unwind-protect
+        (progn
+          (romacs-agent--connection-closed session)
+          ;; Only an explicit launch may retire a pending stop.
+          (when explicit
+            (should-not (romacs-agent-connection session))
+            (setf (romacs-agent-state session) 'starting)
+            (funcall romacs-agent--resume-function session t)))
       (when (process-live-p (romacs-agent-connection session))
         (delete-process (romacs-agent-connection session))))))
 
