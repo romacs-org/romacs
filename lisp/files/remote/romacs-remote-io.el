@@ -234,7 +234,7 @@ directory name and COPY-CONTENTS is nil, when the copy goes inside it."
 
 (defun romacs-remote--rename-file (file newname &optional ok-if-already-exists)
   "Rename FILE to NEWNAME, staying remote-side when both share a host.
-As GNU's, but a link does not replace the last name of the file it leads to."
+A link does not replace the last name of the file it leads to."
   (let ((from (expand-file-name file))
         (to (expand-file-name newname)))
     (if (romacs-remote--same-host-p from to)
