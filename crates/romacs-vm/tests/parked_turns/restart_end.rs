@@ -20,7 +20,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 fn session(root: &Path, server: &str) -> Vm {
     std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let run = root.join("systemd-run");
-    std::fs::write(&run, "#!/bin/sh\nsleep 0.05\n").unwrap();
+    std::fs::write(&run, "#!/bin/sh\nsleep 0.05\ntouch \"$STARTED\"\n").unwrap();
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(root.join("file.txt"), "on disk\n").unwrap();
     let mut vm = bootstrap(false, false, 0);
@@ -36,7 +36,11 @@ fn session(root: &Path, server: &str) -> Vm {
             auto-save-list-file-name nil
             exec-path (cons root exec-path) romacs-restart-command '("/bin/true"))
       (setenv "INVOCATION_ID" "a unit's")
+      (setenv "XDG_STATE_HOME" root)
+      (setenv "STARTED" (concat root "started"))
       (advice-add 'warm-restart--check-first :override #'ignore)
+      ;; Elsewhere a supervisor is started without a wait: none here.
+      (unless (eq system-type 'gnu/linux) (advice-add 'romacs-restart--supervise :override #'ignore))
       (advice-add 'romacs-restart--spawn :before (lambda (&rest _) (setq t-phase 'spawn)))
       (advice-add 'romacs-restart--spawn :after (lambda (&rest _) (setq t-phase 'hooks)))
       (advice-add 'romacs-checkpoint--at-handover :before (lambda (&rest _) (setq t-phase 'last)))
@@ -89,8 +93,8 @@ fn lost(root: &Path, typed: &[(String, String)]) -> Vec<(String, String)> {
     typed.iter().filter(|(token, _)| !images.iter().any(|image| image.contains(token.as_str()))).cloned().collect()
 }
 
-/// The supervisor's start is one wait, `call-process`'s; without a server
-/// nothing waits there. A hook may wait before and after the checkpoint's,
+/// The supervisor's start is one wait, `systemd-run`'s, on Linux; without a
+/// server nothing waits there. A hook may wait before and after the checkpoint's,
 /// and `auto-save-hook` past them all. From the last look on no other turn
 /// runs, though what it asks a package waits.
 #[test]
@@ -101,9 +105,11 @@ fn what_is_typed_while_the_successor_starts_is_not_lost() {
         let root = dir.path().canonicalize().unwrap();
         let typed = typed_while_restarting(&mut session(&root, server), buffer);
         let phases: Vec<&str> = typed.iter().map(|(_, phase)| phase.as_str()).collect();
+        assert_eq!(root.join("started").exists(), cfg!(target_os = "linux") && server != "nil", "the stand-in ran");
         said.push((server, buffer, phases.contains(&"spawn"), phases.contains(&"hooks"), phases.contains(&"last"), lost(&root, &typed)));
     }
-    assert_eq!(said, [("\"rend\"", "late", true, true, false, vec![]), ("\"rend\"", "file.txt", true, true, false, vec![]),
+    let starting = cfg!(target_os = "linux");
+    assert_eq!(said, [("\"rend\"", "late", starting, true, false, vec![]), ("\"rend\"", "file.txt", starting, true, false, vec![]),
                       ("nil", "late", false, true, false, vec![])]);
 }
 

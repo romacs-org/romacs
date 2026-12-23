@@ -487,9 +487,12 @@ text's tick, its file gone.  Packages are asked first and not after."
                                            (with-current-buffer buffer (cons (warm-restart--tick) (warm-restart--file-gone-p)))))))))
 
 (defun warm-restart--held-in (form seen)
-  "What image FORM, true to SEEN (`warm-restart--look'), holds: each text's
-buffer id and tick, a text it could not take not among them."
-  (let ((ids (mapcar (lambda (record) (plist-get record :id)) (plist-get form :buffers))))
+  "What texts image FORM, true to SEEN (`warm-restart--look'), holds: each
+one's buffer id and tick, a clone's when its base's record has the text."
+  (let* ((records (plist-get form :buffers))
+         (texts (cl-loop for r in records when (plist-get r :blob) collect (plist-get r :id)))
+         (ids (cl-loop for r in records when (member (or (plist-get r :base) (plist-get r :id)) texts)
+                       collect (plist-get r :id))))
     (cl-loop for (entry _ text) in seen
              for id = (and text (with-current-buffer (plist-get entry :buffer) (warm-restart--buffer-id)))
              when (member id ids) collect (list id (car text)))))

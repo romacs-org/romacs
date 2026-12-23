@@ -152,17 +152,9 @@
         (with-current-buffer buffer (insert " late"))
         (romacs-checkpoint--at-exit)
         (should (string-search "again late" (rct--bytes own)))
-        ;; A planned restart's end decides after every hook: the image has
-        ;; the text as it is, or an older one, and only then it stays.
+        ;; A planned restart's end decides later (romacs-checkpoint-handover-tests.el).
         (let ((romacs-keeper-restarting t)) (romacs-checkpoint--at-exit))
         (should (file-exists-p own))
-        (let ((held (with-current-buffer buffer (list (list (warm-restart--buffer-id) (warm-restart--tick))))))
-          (with-current-buffer buffer (insert " later"))
-          (romacs-checkpoint--at-handover held)
-          (should (string-search "again late later" (rct--bytes own))))
-        (romacs-checkpoint--at-handover
-         (with-current-buffer buffer (list (list (warm-restart--buffer-id) (warm-restart--tick)))))
-        (should-not (file-exists-p own))
         ;; So it does once the user, asked, let the text go; this session's only.
         (should (plist-get (romacs-checkpoint-now) :file))
         (write-region "someone else's" nil (expand-file-name "checkpoint-1-1.image" romacs-checkpoint-directory))

@@ -448,7 +448,7 @@ successor started, and may edit: what they left unsaved is looked at last
   ;; A turn holding a window configuration waits in place
   ;; (`Vm::turn_blocks_at'): from here to the end no other turn runs.
   (save-window-excursion
-    (romacs-checkpoint--at-handover held)
+    (let ((inhibit-interaction t)) (romacs-checkpoint--at-handover held))
     (let ((kill-emacs-hook nil) (auto-save-hook nil) (file-name-handler-alist nil)) (kill-emacs 0))))
 
 (defun warm-restart--handover (force)

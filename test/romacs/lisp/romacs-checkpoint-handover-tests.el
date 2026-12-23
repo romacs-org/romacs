@@ -38,7 +38,8 @@ its image, its buffers gone and its checkpoint a dead process's."
       (rename-file romacs-checkpoint--file
                    (expand-file-name (format "checkpoint-%d-1.image" rct--dead-pid) romacs-checkpoint-directory)))
     (rct--disown)
-    (dolist (buffer (buffer-list)) (unless (memq buffer rct-before) (rct--forget buffer)))
+    (dolist (buffer (seq-difference (buffer-list) rct-before)) ; a clone goes with its base
+      (when (buffer-live-p buffer) (rct--forget buffer)))
     image))
 
 (defun rch--left ()
@@ -91,6 +92,30 @@ restart makes, and `add' adding a text to `notes'."
           (should-not (rct--claims))
           (should (string-search "first late" (rct--bytes romacs-checkpoint--file))))))))
 
+(ert-deftest romacs-checkpoint-handover-what-was-typed-in-a-file-comes-back-beside-it ()
+  (rch--with
+    (let* ((file (rct--file "f.txt" "disk\n")) (buffer (find-file-noselect file)) image)
+      (with-current-buffer buffer (insert "first "))
+      (setq image (rch--restart "rch" (lambda () (with-current-buffer buffer (insert "late ")))))
+      (warm-restart-restore-image image)
+      (rch--take-up)
+      (should (equal (rch--texts) '("first" "first disk\n" "first late disk\n" "other")))
+      (should (equal (with-current-buffer "f.txt" (list buffer-file-name (buffer-string))) (list file "first disk\n")))
+      (should (equal (rct--bytes file) "disk\n"))
+      (should-not (rch--left)))))
+
+(ert-deftest romacs-checkpoint-handover-a-clones-text-is-held-once ()
+  ;; By its base's record, or by its own when its base is a view.
+  (dolist (view '(nil t))
+    (rch--with
+      (let ((base (rct--text "rch-base" "typed")))
+        (with-current-buffer base
+          (when view (rct-view-mode) (setq-local desktop-save-buffer (lambda (_) '(view)))))
+        (with-current-buffer (make-indirect-buffer base "rch-clone") (text-mode) (setq buffer-read-only nil))
+        (let ((image (rch--restart "rch" #'ignore)))
+          (should (string-search "typed" (rct--bytes image)))
+          (should-not (rch--left)))))))
+
 (ert-deftest romacs-checkpoint-handover-an-image-with-every-text-leaves-no-checkpoint ()
   (rch--with
     (romacs-checkpoint-now)
@@ -105,8 +130,8 @@ restart makes, and `add' adding a text to `notes'."
   (rch--with
     (let ((id (with-current-buffer notes (warm-restart--buffer-id))) (tick (with-current-buffer notes (warm-restart--tick)))
           (seen (list (list (list :buffer notes) nil (list (with-current-buffer notes (warm-restart--tick)))))))
-      (should (equal (warm-restart--held-in (list :buffers (list (list :id id))) seen) (list (list id tick))))
-      (should-not (warm-restart--held-in (list :buffers (list (list :id "another"))) seen))
+      (should (equal (warm-restart--held-in (list :buffers (list (list :id id :blob 0))) seen) (list (list id tick))))
+      (should-not (warm-restart--held-in (list :buffers (list (list :id "another" :blob 0) (list :id id))) seen))
       (romacs-checkpoint--at-handover nil)
       (should (member "rch-notes" (rct--names romacs-checkpoint--file))))))
 
