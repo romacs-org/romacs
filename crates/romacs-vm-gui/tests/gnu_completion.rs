@@ -158,7 +158,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
                             (with-current-buffer buffer (insert \"edit\"))
                             (setq romacs-gui-quit-requested nil)
                             (with-current-buffer \"*scratch*\" (romacs-gui-quit))
-                            (prog1 (list romacs-gui-quit-requested (car romacs-gui-pending))
+                            (prog1 (list romacs-gui-quit-requested (consp romacs-gui-pending))
                               (romacs-gui-answer-no)
                               (with-current-buffer buffer (set-buffer-modified-p nil))))
                           (list a (find-file-noselect \"uq/raw.txt\" nil t)))))", quoted(&work))));
@@ -187,7 +187,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
         "None", r#""(zqab-x ((fzf) (\"zqab-x\" \"zq-alpha-beta\" \"xzqab\")))""#,
         "None", "(ran \"gc-probe-command\")", "true true", "true", "true",
         "None", r#"("sub/notes.txt" "notes\n")"#, "true true", "true",
-        r#"("notes.org<a>" "notes.org<b>" t ((nil quit) (nil quit)))"#,
+        r#"("notes.org<a>" "notes.org<b>" t ((nil t) (nil t)))"#,
         "None", "(\"zqab.txt\" (fzf))",
         "None", "(\"alpha-kt-buffer\" \"alpha-kt-buffer\")", "true",
     ]);

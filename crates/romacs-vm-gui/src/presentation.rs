@@ -283,7 +283,6 @@ impl Presentation {
         // The display clears only now, so the message a command leaves
         // again keeps it (a toast stays up, unbuilt).
         crate::echo::show_current_message(vm)?;
-        crate::eval_last_sexp::after_command(vm)?;
         outcome
     }
 

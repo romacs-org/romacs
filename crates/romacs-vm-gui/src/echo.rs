@@ -471,7 +471,6 @@ mod tests {
         assert!(loadup.rows.iter().any(|r| std::path::Path::new(&r.site.name).file_name().is_some_and(|name| name == "backquote")
             && matches!(r.outcome, crate::loadup::Outcome::Complete { .. })), "{}", loadup.table());
         assert!(loadup.rows.iter().flat_map(|r| &r.nested).any(|n| n.0 == "elisp/pcase.el"), "{}", loadup.table());
-        assert!(started.bindings.is_empty(), "--gnu-lisp installs no stand-ins");
         let (mut commands, mut presentation) = (crate::command::Commands::default(), crate::presentation::Presentation::default());
         // GNU's global-map is subr.el's, not Romacs's built-in one.
         let map = vm.eval_source("(eq (lookup-key global-map [6]) 'forward-char)").unwrap();

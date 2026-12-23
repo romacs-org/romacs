@@ -113,13 +113,6 @@ fn report(started: &startup::Started) {
     if diagnostics() {
         for line in started.loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
     }
-    // Per journey key: whose command it runs. The journey judge reads these
-    // so a reply can never pass a stand-in off as GNU's command.
-    for (key, gnu, romacs) in startup::STAND_INS.into_iter().filter(|_| diagnostics()) {
-        if let Some(b) = started.bindings.iter().find(|b| b.key == key) {
-            diagnostic_line(&format!("romacs-binding: {key}\t{gnu}\t{}", if b.gnu_defined { gnu } else { romacs }));
-        }
-    }
 }
 
 /// An init read may have consumed the server window's configure before

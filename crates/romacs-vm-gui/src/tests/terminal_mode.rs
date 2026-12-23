@@ -434,7 +434,7 @@ fn plain_passthrough_keys_skip_the_command_loop_when_the_keymaps_agree() {
                           ("(make-local-variable 'pre-command-hook) (setq pre-command-hook '(ignore t))", "(kill-local-variable 'pre-command-hook)"),
                           ("(setq input-method-function 'ignore)", "(setq input-method-function 'list)"),
                           ("(romacs--term-follow romacs-term-session nil)", "(romacs--term-follow romacs-term-session t)"),
-                          ("(romacs-gui-confirm 'quit)", "(romacs-gui-answer-no)"),
+                          ("(romacs-gui-confirm-quit)", "(romacs-gui-answer-no)"),
                           ("(let ((inhibit-read-only t)) (put-text-property 1 3 'keymap (make-sparse-keymap)))", "(let ((inhibit-read-only t)) (remove-text-properties 1 3 '(keymap nil)))")] {
         vm.eval_source(setup).unwrap();
         assert!(!fast(&mut vm, ch('a')), "{setup} SENDS_THROUGH_THE_LOOP");
@@ -486,7 +486,7 @@ fn terminal_c_g_cancels_prefix_and_does_not_send_interrupt() {
 #[test]
 fn a_confirmation_in_the_terminal_takes_its_answer_keys() {
     let (mut vm,state)=setup(); open(&mut vm);
-    vm.eval_source("(romacs-gui-confirm 'quit)").unwrap();
+    vm.eval_source("(romacs-gui-confirm-quit)").unwrap();
     type_keys(&mut vm, &state, keys(&[ch('n')]), 1);
     assert_eq!(printed(&mut vm, "(list romacs-gui-pending (eq (current-local-map) romacs-term-mode-map))"), "(nil t)", "N_ANSWERS_THE_CONFIRMATION");
     assert!(sent(&state).is_empty(), "AN_ANSWER_IS_NOT_SENT");
@@ -498,7 +498,7 @@ fn a_confirmation_in_the_terminal_takes_its_answer_keys() {
 fn terminal_close_protects_running_sessions_and_confirmed_kill_closes() {
     let (mut vm,state)=setup(); open(&mut vm);
     vm.eval_source("(romacs-gui-quit)").unwrap();
-    assert_eq!(printed(&mut vm,"(list romacs-gui-quit-requested (car romacs-gui-pending))"),"(nil quit)","RUNNING_TERMINAL_REQUIRES_CLOSE_CONSENT");
+    assert_eq!(printed(&mut vm,"(list romacs-gui-quit-requested (consp romacs-gui-pending))"),"(nil t)","RUNNING_TERMINAL_REQUIRES_CLOSE_CONSENT");
     vm.eval_source("(romacs-gui-answer-no)").unwrap();
     assert_eq!(printed(&mut vm,"(romacs--term-running-p romacs-term-session)"),"t");
     vm.eval_source("(setq use-short-answers t) (advice-add 'yes-or-no-p :before (lambda (prompt) (setq terminal-kill-question prompt)))").unwrap();

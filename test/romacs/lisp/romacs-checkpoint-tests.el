@@ -1178,12 +1178,12 @@ kept: (CLAIM . IMAGE)."
     (let ((own (plist-get (romacs-checkpoint-now) :file)) (romacs-gui-quit-requested nil)
           (romacs-gui-pending nil))
       (with-temp-buffer
-        (romacs-gui-confirm 'quit)
+        (romacs-gui-confirm-quit)
         (romacs-gui-answer-no))
       (should (file-exists-p own))
       (should-not romacs-gui-quit-requested)
       (with-temp-buffer
-        (romacs-gui-confirm 'quit)
+        (romacs-gui-confirm-quit)
         (romacs-gui-answer-yes))
       (should romacs-gui-quit-requested)
       (should-not (file-exists-p own)))))

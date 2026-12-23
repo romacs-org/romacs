@@ -1,7 +1,6 @@
 //! Runtime selection, load-path precedence and bootstrap diagnostics.
 use super::*;
 use super::super::runtime::{is_lisp_tree, lisp_dir_from};
-use super::super::definitions::{define_gnu_editing, gnu_source};
 
 #[test]
 fn installed_runtime_root_selects_its_gnu_lisp() {
@@ -178,9 +177,8 @@ fn loadup_autoloads_bundled_package_commands_without_loading_them() {
 /// `--loadup` loads Romacs's own Lisp from its runtime tree as `load'
 /// does, none of it signalling: each file has its `load-history' entry,
 /// so a world keys what it read and `find-function' reaches its
-/// definitions. The chain left no
-/// GNU editing function to fill in, and the kill ring's are the tree's
-/// simple.el's, not the VM's native `kill-new'.
+/// definitions. The kill ring's are the tree's simple.el's, not the VM's
+/// native `kill-new'.
 #[test]
 fn loadup_loads_romacs_lisp_from_its_tree() {
     let dir = lisp_root(&lisp_dir()).unwrap();
@@ -193,9 +191,6 @@ fn loadup_loads_romacs_lisp_from_its_tree() {
             let file = lisp_string(&dir.join(super::tree_file(name)).to_string_lossy());
             printed(&mut vm, &format!("(and (assoc {file} load-history) t)")) != "t"
         }).collect::<Vec<_>>();
-        // Nothing of GNU's editing is missing after the chain: no GNU file
-        // is read, so a tree with none of them serves.
-        define_gnu_editing(&mut vm, &["/nonexistent-romacs-tree".into()]).unwrap();
         let simple = lisp_string(&dir.join(super::tree_file("simple")).to_string_lossy());
         let kill_ring = printed(&mut vm, &format!("(mapcar (lambda (f) (and (not (subrp (symbol-function f)))
                                                                                (equal (symbol-file f) {simple})))
@@ -228,24 +223,6 @@ fn loadup_runs_the_romacs_lisp_its_tree_holds_now() {
     }
 }
 
-/// GNU's source is read as the file holds it now, though an edit kept
-/// its length and its modification time; the same text is not scanned
-/// again.
-#[test]
-fn gnu_source_reads_a_file_as_it_is_now() {
-    let dir = scratch_lisp("gnu-source", &[("x.el", "(defun a () 1)\n")]);
-    let search = [dir.clone()];
-    let (first, _) = gnu_source(&search, "x").unwrap();
-    let modified = std::fs::metadata(dir.join("x.el")).unwrap().modified().unwrap();
-    std::fs::write(dir.join("x.el"), "(defun b () 2)\n").unwrap();
-    std::fs::File::options().write(true).open(dir.join("x.el")).unwrap().set_modified(modified).unwrap();
-    let (second, scanned) = gnu_source(&search, "x").unwrap();
-    let (_, again) = gnu_source(&search, "x").unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!((first.as_str(), second.as_str()), ("(defun a () 1)\n", "(defun b () 2)\n"));
-    assert!(std::rc::Rc::ptr_eq(&scanned, &again), "the same text keeps its scan");
-}
-
 /// `ROMACS_LISP_DIR` may name GNU's original Lisp apart from the runtime
 /// tree's lisp/: a --loadup launch then takes Romacs's files, its layout
 /// and its bootstrap from that lisp/, never from GNU's directory, whose
@@ -259,9 +236,6 @@ fn loadup_takes_romacs_lisp_from_the_runtime_tree_beside_gnu_lisp() {
     let root = lisp.parent().unwrap().to_path_buf();
     let gnu = root.join("gnu");
     std::fs::create_dir_all(&gnu).unwrap();
-    for (library, _) in GNU_EDITING {
-        std::os::unix::fs::symlink(source.join(super::tree_file(library)), gnu.join(format!("{library}.el"))).unwrap();
-    }
     std::fs::write(gnu.join("loadup.el"), "").unwrap();
     std::fs::write(gnu.join("bundled.json"), "not json").unwrap();
     let ran = on_evaluator(move || {
@@ -272,39 +246,6 @@ fn loadup_takes_romacs_lisp_from_the_runtime_tree_beside_gnu_lisp() {
     });
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(ran, "(t nil)");
-}
-
-/// A chain that stopped before `simple.el`: the launch takes the GNU
-/// editing functions romacs-editing.el calls from the GNU files of its
-/// tree, here a simple.el of the tree's own, so C-SPC sets the mark and
-/// `mark-whole-buffer` selects the buffer.
-#[test]
-fn loadup_after_a_short_chain_takes_gnu_editing_from_its_tree() {
-    let simple = "(defun mark (&optional _force) 'from-the-tree)
-(defun set-mark (position) (set-marker (mark-marker) position))
-(defun push-mark (&optional location _nomsg _activate) (set-marker (mark-marker) (or location (point))) nil)
-(defun pop-mark () nil)
-(defun push-mark-command (_arg &optional _nomsg) nil)
-(defun pop-to-mark-command () nil)
-(defun set-mark-command (_arg) (interactive \"P\") (push-mark))
-(defun beginning-of-buffer (&optional _arg) (interactive) (goto-char (point-min)))
-(defun kill-new (string &optional _replace) string)
-(defun current-kill (_n &optional _do-not-move) nil)
-(defun backward-word (&optional _arg) (interactive) nil)
-(defun kill-word (_arg) (interactive \"p\") nil)
-(defun backward-kill-word (_arg) (interactive \"p\") nil)
-";
-    let dir = scratch_runtime("short-chain", "", &[("simple.el", simple)]);
-    let marked = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        initialize_loadup_from(&mut vm, Launch::Loadup, None, &dir).unwrap();
-        printed(&mut vm, "(progn (set-buffer (get-buffer-create \"marked\")) (insert \"abc\") (goto-char 2)
-                                (mark-whole-buffer)
-                                (list (key-binding [0]) (point) (marker-position (mark-marker))
-                                      (subrp (symbol-function 'kill-new)) (mark)))")
-    });
-    assert_eq!(marked, "(set-mark-command 1 4 nil from-the-tree)");
 }
 
 /// A noted error's file and line, from the loader's message; a message
