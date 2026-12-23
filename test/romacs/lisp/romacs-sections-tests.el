@@ -210,4 +210,14 @@ changes, keeping point's column and the folded parent's invisibility."
     (should (equal (romacs-sections-tests--shown) "a\nb\n"))))
 
 (provide 'romacs-sections-tests)
+(ert-deftest romacs-sections-backward-reaches-a-heading-at-the-buffer-s-start ()
+  (with-temp-buffer
+    (romacs-sections-mode)
+    (romacs-sections-insert "one" :body (lambda () (romacs-sections-insert "two")))
+    (goto-char (point-min))
+    (romacs-sections-forward)
+    (romacs-sections-backward)
+    (should (bobp))
+    (should-error (romacs-sections-backward) :type 'user-error)))
+
 ;;; romacs-sections-tests.el ends here

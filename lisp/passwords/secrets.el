@@ -149,12 +149,8 @@
 
 (require 'dbus)
 
-(autoload 'tree-widget-set-theme "tree-widget")
-(autoload 'widget-create-child-and-convert "wid-edit")
-(autoload 'widget-default-value-set "wid-edit")
-(autoload 'widget-field-end "wid-edit")
-(autoload 'widget-member "wid-edit")
-(defvar tree-widget-after-toggle-functions)
+(require 'romacs-tree)
+(require 'romacs-key-hint)
 
 (defvar secrets-enabled nil
   "Whether there is a daemon offering the Secret Service API.")
@@ -768,23 +764,23 @@ ITEM can also be an object path, which is used if contained in COLLECTION."
 
 (defvar-keymap secrets-mode-map
   :doc "Keymap used in `secrets-mode' buffers."
-  :parent (make-composed-keymap special-mode-map
-                                widget-keymap)
-  "n" #'next-line
-  "p" #'previous-line
+  :parent romacs-tree-mode-map
+  "v" #'secrets-toggle-password
   "z" #'kill-current-buffer)
 
-(define-derived-mode secrets-mode special-mode "Secrets"
+(define-derived-mode secrets-mode romacs-tree-mode "Secrets"
   "Major mode for presenting password entries retrieved by Security Service.
-In this mode, widgets represent the search results.
+Collections open to their items, an item to its attributes.  Its password
+is read only when asked for, and shows only while point stays in the item.
 
 \\{secrets-mode-map}"
-  (setq buffer-undo-list t)
-  (setq-local revert-buffer-function
-              #'secrets-show-collections)
-  ;; When we toggle, we must set temporary widgets.
-  (add-hook 'tree-widget-after-toggle-functions
-            #'secrets-tree-widget-after-toggle-function nil t))
+  (setq-local revert-buffer-function #'secrets-show-collections
+              romacs-tree-open-function #'secrets--open
+              header-line-format
+              '((:eval (romacs-key-hints-after
+                        " " '((romacs-sections-toggle . "unfold") (secrets-toggle-password . "show password")
+                              (revert-buffer . "refresh") (quit-window . "quit"))
+                        'shadow)))))
 
 ;; It doesn't make sense to call it interactively.
 (put 'secrets-mode 'disabled t)
@@ -795,9 +791,8 @@ In this mode, widgets represent the search results.
 
 (defun secrets-show-secrets ()
   "Display a list of collections from the Secret Service API.
-The collections are in tree view, that means they can be expanded
-to the corresponding secret items, which could also be expanded
-to their attributes."
+The collections are a tree: each opens to its secret items, and an item
+to its attributes.  A password shows only when asked for."
   (interactive)
 
   ;; Check, whether the Secret Service API is enabled.
@@ -811,95 +806,94 @@ to their attributes."
       (secrets-mode)
       (secrets-show-collections))))
 
+(defvar secrets--shown nil
+  "The section of the item whose password shows, or nil.")
+
 (defun secrets-show-collections (&optional _ignore _noconfirm)
   "Show all available collections."
-  (let ((inhibit-read-only t))
-    (erase-buffer)
-    (tree-widget-set-theme "folder")
-    (dolist (coll (secrets-list-collections))
-      (widget-create
-     `(tree-widget
-       :tag ,coll
-       :collection ,coll
-       :open nil
-       :sample-face bold
-       :expander secrets-expand-collection)))))
+  (secrets--hide)
+  (romacs-tree-draw
+   (lambda ()
+     (dolist (coll (secrets-list-collections))
+       (romacs-tree-insert (propertize coll 'face 'romacs-ui-section-heading) 0 (list coll)
+                           #'secrets--insert-items)))))
 
-(defun secrets-expand-collection (widget)
-  "Expand items of collection shown as WIDGET."
-  (let ((coll (widget-get widget :collection)))
-    (mapcar
-     (lambda (item)
-       `(tree-widget
-	 :tag ,item
-	 :collection ,coll
-	 :item ,item
-	 :open nil
-	 :sample-face bold
-	 :expander secrets-expand-item))
-     (secrets-list-items coll))))
+(defun secrets--insert-items (section)
+  "Insert the items of the collection SECTION is."
+  (let ((coll (car (romacs-section-data section))))
+    (romacs-tree-fill section
+                      (lambda ()
+                        (dolist (item (secrets-list-items coll))
+                          (romacs-tree-insert item 1 (list coll item) #'secrets--insert-attributes))))))
 
-(defun secrets-expand-item (widget)
-  "Expand password and attributes of item shown as WIDGET."
-  (let* ((coll (widget-get widget :collection))
-	 (item (widget-get widget :item))
-	 (attributes (secrets-get-attributes coll item))
-	 ;; padding is needed to format attribute names.
-	 (padding
-	  (apply
-	   #'max
-	   (cons
-	    (1+ (length "password"))
-	    (mapcar
-	     ;; Attribute names have a leading ":", which will be suppressed.
-	     (lambda (attribute) (length (symbol-name (car attribute))))
-	     attributes)))))
-    (cons
-     ;; The password widget.
-     `(editable-field :tag "password"
-		      :secret ?*
-		      :value ,(secrets-get-secret coll item)
-		      :sample-face widget-button-pressed
-		      ;; We specify :size in order to limit the field.
-		      :size 0
-		      :format ,(concat
-				"%{%t%}:"
-				(make-string (- padding (length "password")) ? )
-				"%v\n"))
-     (mapcar
-      (lambda (attribute)
-	(let ((name (substring (symbol-name (car attribute)) 1))
-	      (value (cdr attribute)))
-	  ;; The attribute widget.
-	  `(editable-field :tag ,name
-			   :value ,value
-			   :sample-face widget-documentation
-			   ;; We specify :size in order to limit the field.
-			   :size 0
-			   :format ,(concat
-				     "%{%t%}:"
-				     (make-string (- padding (length name)) ? )
-				     "%v\n"))))
-      attributes))))
+(defconst secrets--hidden (propertize "••••••••" 'face 'shadow)
+  "What shows for a password not asked for.")
 
-(defun secrets-tree-widget-after-toggle-function (widget &rest _ignore)
-  "Add a temporary widget to show the password."
-  (dolist (child (widget-get widget :children))
-    (when (widget-member child :secret)
-      (goto-char (widget-field-end child))
-      (widget-insert " ")
-      (widget-create-child-and-convert
-       child 'push-button
-       :notify 'secrets-tree-widget-show-password
-       "Show password")))
-  (widget-setup))
+(defun secrets--insert-attributes (section)
+  "Insert the attributes of the item SECTION is, its password hidden."
+  (romacs-tree-fill
+   section
+   (lambda ()
+     (insert (romacs-ui-kv-block
+              (cl-loop with indent = (make-string 6 ?\s)
+                       for (name . value) in (cons (cons :password (propertize secrets--hidden 'secrets-password t))
+                                                   (apply #'secrets-get-attributes (romacs-section-data section)))
+                       collect (cons (concat indent (substring (symbol-name name) 1)) value)))))))
 
-(defun secrets-tree-widget-show-password (widget &rest _ignore)
-  "Show password, and remove temporary widget."
-  (let ((parent (widget-get widget :parent)))
-    (widget-put parent :secret nil)
-    (widget-default-value-set parent (widget-get parent :value))
-    (widget-setup)))
+(defun secrets--write-password (section text)
+  "Make TEXT what shows as the password of the item SECTION is."
+  (save-excursion
+    (let* ((inhibit-read-only t)
+           (start (text-property-any (romacs-section-body section) (romacs-section-end section)
+                                     'secrets-password t))
+           (end (next-single-property-change start 'secrets-password))
+           (invisible (get-text-property start 'invisible)))
+      (goto-char end)
+      (insert (propertize text 'secrets-password t 'romacs-section section 'invisible invisible))
+      (delete-region start end))))
+
+(defun secrets--hide ()
+  "Take the password that shows out of its buffer."
+  (remove-hook 'post-command-hook #'secrets--hide-left)
+  (when-let* ((section secrets--shown))
+    (setq secrets--shown nil)
+    (when (romacs-sections-live-p section)
+      (with-current-buffer (marker-buffer (romacs-section-start section))
+        (secrets--write-password section secrets--hidden)))))
+
+(defun secrets--shown-p ()
+  "Whether the password that shows is still looked at: its buffer shows,
+point there is in its item, and the item is open."
+  (when-let* ((buffer (and secrets--shown (marker-buffer (romacs-section-start secrets--shown))))
+              (_ (get-buffer-window buffer t)))
+    (with-current-buffer buffer
+      (and (eq (romacs-sections-at) secrets--shown) (not (romacs-section-hidden secrets--shown))))))
+
+(defun secrets--hide-left ()
+  "Hide the password that shows once it is no more looked at."
+  (unless (secrets--shown-p) (secrets--hide)))
+
+(defun secrets-toggle-password ()
+  "Show the password of the item at point, or hide it again.
+It goes back into hiding when point leaves the item, the item is folded
+or no window shows the buffer."
+  (interactive nil secrets-mode)
+  (let* ((section (romacs-sections-at)) (data (and section (romacs-section-data section)))
+         (showing (eq section secrets--shown)))
+    (unless (cdr data) (user-error "No item here"))
+    (secrets--hide)
+    (unless showing
+      (when (romacs-section-hidden section) (romacs-sections-expand section))
+      (let ((secret (apply #'secrets-get-secret data)))
+        (secrets--write-password section (if secret (propertize secret 'romacs-secret t)
+                                           (propertize "none" 'face 'shadow))))
+      (setq secrets--shown section)
+      (add-hook 'post-command-hook #'secrets--hide-left))))
+
+(defun secrets--open (section)
+  "On a password show or hide it, elsewhere fold or unfold SECTION."
+  (if (text-property-any (pos-bol) (pos-eol) 'secrets-password t) (secrets-toggle-password)
+    (if (romacs-sections-heading-p section) (romacs-sections-toggle) (user-error "Nothing to open here"))))
 
 ;;; Initialization.
 
