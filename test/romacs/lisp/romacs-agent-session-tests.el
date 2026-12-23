@@ -44,7 +44,8 @@
     (romacs-agent-session-tests--with 'claude
       (setf (romacs-agent-context-window session) 100 (romacs-agent-context-used session) 85)
       (cl-letf (((symbol-function 'romacs-agent-tools--lossless-p) (lambda (_) move))
-                ((symbol-function 'romacs-agent--earliest-reset) (lambda (&rest _) (+ 600 (float-time)))))
+                ((symbol-function 'romacs-agent--wait-accounts)
+                 (lambda (_) `(("claude" :status rejected :resets ,(+ 600 (float-time)))))))
         (romacs-agent--raise session '(:type done :seq 20 :error t :limit (:provider "claude")))
         (should (if move (romacs-agent-tools--moving-p session) (romacs-agent-resume-time session)))
         (should-not (romacs-agent-renew--holder session))

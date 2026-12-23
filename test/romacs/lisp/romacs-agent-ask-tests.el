@@ -283,7 +283,7 @@
                   (should-not (buffer-live-p first))
                   (should (string-search "New?" (buffer-string)))
                   (romacs-agent-ask-pick)))
-              (should (equal sent '(:answers (("New?" . "new"))))))
+              (should (equal sent '(:answers (("New?" . "new")) :chosen (("New?" "new"))))))
           (romacs-agent-ask-close-all session))))))
 
 (ert-deftest romacs-agent-ask-reasked-from-chat-uses-new-row ()
@@ -306,7 +306,7 @@
                          (lambda (_session _id answer &rest _) (setq sent answer))))
                 (search-forward "Other")
                 (romacs-agent-ask-pick)))
-            (should (equal sent '(:answers (("New?" . "later")))))
+            (should (equal sent '(:answers (("New?" . "later")) :chosen (("New?" "later")))))
             (should (= (length romacs-agent-log--asks) 1)))
         (romacs-agent-ask-close-all session)))))
 
