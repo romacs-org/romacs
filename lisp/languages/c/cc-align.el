@@ -1007,7 +1007,7 @@ Works with: template-args-cont."
     (vector (+ (current-column) c-basic-offset))))
 
 (defun c-lineup-ObjC-method-call (langelem)
-  "Line up selector args as Emacs Lisp mode does with function args:
+  "Line up selector args as Romacs Lisp mode does with function args:
 Go to the position right after the message receiver, and if you are at
 the end of the line, indent the current line `c-basic-offset' columns
 from the opening bracket; otherwise you are looking at the first

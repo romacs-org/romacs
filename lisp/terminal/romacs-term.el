@@ -59,7 +59,7 @@
 (defvar romacs-term-close-hook nil "Normal hook run in a terminal buffer when its native session closes.")
 (defvar romacs-term-title-functions nil "Abnormal hook run with (TITLE) when a terminal's window title changes.")
 (defvar romacs-term-track-directory t "Non-nil updates `default-directory' when the terminal directory changes.")
-(defvar romacs-term-osc52-clipboard t "Non-nil stores OSC 52 clipboard writes in Emacs's kill ring.")
+(defvar romacs-term-osc52-clipboard t "Non-nil stores OSC 52 clipboard writes in Romacs's kill ring.")
 (defvar romacs-term-bell-function nil "Optional function of zero arguments called when a terminal rings the bell.")
 (defvar romacs-term-attach-failed-functions nil "Abnormal hook run with (ERROR) when a terminal helper handshake fails.")
 

@@ -1,4 +1,4 @@
-;;; eglot.el --- The Emacs Client for LSP servers  -*- lexical-binding: t; -*-
+;;; eglot.el --- The Romacs client for LSP servers  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2018-2026 Free Software Foundation, Inc.
 
@@ -473,7 +473,7 @@ as 0, i.e. don't block at all."
   :type 'boolean)
 
 (defcustom eglot-send-changes-idle-time 0.5
-  "Don't tell server of changes before Emacs's been idle for this many seconds."
+  "Don't tell server of changes until Romacs is idle for this many seconds."
   :type 'number)
 
 (defcustom eglot-events-buffer-config
@@ -514,7 +514,7 @@ in buffers.  Finally, a nil value means all changes are applied
 directly without any confirmation.
 
 This variable's value can also be an alist ((KEY . ACTION) ...)
-where KEY is either a symbol designating the invoked Emacs command
+where KEY is either a symbol designating the invoked Romacs command
 (such as `eglot-rename', `eglot-code-actions',
 `eglot-code-action-quickfix', etc.), or a list of file operation
 kinds (`create', `rename', `delete') contained in the edit.
@@ -655,7 +655,7 @@ Note additionally:
   :package-version '(Eglot . "1.19"))
 
 (defvar eglot-withhold-process-id nil
-  "If non-nil, Eglot will not send the Emacs process id to the language server.
+  "If non-nil, Eglot will not send the Romacs process id to the language server.
 This can be useful when using docker to run a language server.")
 
 
@@ -732,7 +732,7 @@ This can be useful when using docker to run a language server.")
 (defconst eglot--{} (make-hash-table :size 0) "The empty JSON object.")
 
 (defun eglot--executable-find (command &optional remote)
-  "Like Emacs 27's `executable-find', ignore REMOTE on Emacs 26."
+  "Like `executable-find', but ignore REMOTE if it is not supported."
   (if (>= emacs-major-version 27) (executable-find command remote)
     (executable-find command)))
 
@@ -1369,7 +1369,7 @@ If optional MARKERS, make markers instead."
                                               &rest body)
   "Iterate over OBJECTS, binding each element and its region.
 For each element in OBJECTS, bind OBJECT-SYM to the element and
-REGION-SYM to its computed Emacs region (a cons of buffer positions).
+REGION-SYM to its computed Romacs region (a cons of buffer positions).
 Evaluate BODY and collect the result into a list.  Return that list.
 
 KEY, if non-nil, should be a function to extract the LSP range from each
@@ -2216,7 +2216,7 @@ and Eglot will set this variable automatically.")
   (goto-char (min (+ (eglot--bol) n) (line-end-position))))
 
 (defun eglot--lsp-position-to-point (pos-plist &optional marker)
-  "Convert LSP position POS-PLIST to Emacs point.
+  "Convert LSP position POS-PLIST to Romacs point.
 If optional MARKER, return a marker instead"
   (eglot--widening
    (goto-char (point-min))
@@ -2341,19 +2341,19 @@ and just return it.  PROMPT shouldn't end with a question mark."
   "Bindings saved by `eglot--setq-saving'.")
 
 (defvar eglot-stay-out-of '()
-  "List of Emacs things that Eglot should try to stay of.
+  "List of Romacs things that Eglot should try to stay of.
 Each element is a string, a symbol, or a regexp which is matched
 against a variable's name.  Examples include the string
 \"company\" or the symbol `xref'.
 
 Before Eglot starts \"managing\" a particular buffer, it
-opinionatedly sets some peripheral Emacs facilities, such as
+opinionatedly sets some peripheral Romacs facilities, such as
 Flymake, Xref and Company.  These overriding settings help ensure
 consistent Eglot behavior and only stay in place until
 \"managing\" stops (usually via `eglot-shutdown'), whereupon the
 previous settings are restored.
 
-However, if you wish for Eglot to stay out of a particular Emacs
+However, if you wish for Eglot to stay out of a particular Romacs
 facility that you'd like to keep control of add an element to
 this list and Eglot will refrain from setting it.
 
@@ -2732,7 +2732,7 @@ Uses THING, FACE, DEFS and PREPEND."
    eglot-menu-string
    'face 'eglot-mode-line
    'mouse-face 'mode-line-highlight
-   'help-echo "Eglot: Emacs LSP client\nmouse-1: Display minor mode menu"
+   'help-echo "Eglot: Romacs LSP client\nmouse-1: Display minor mode menu"
    'keymap eglot--main-menu-map)
   "Eglot mode line construct for Eglot's main menu.")
 
@@ -3139,8 +3139,7 @@ converted to JSON also understood by that server.
 Instead of a plist, an alist ((SECTION . VALUE) ...) can be used
 instead, but this variant is less reliable and not recommended.
 
-This variable should be set as a directory-local variable.  See
-info node `(emacs)Directory Variables' for various ways to do that.
+This variable should be set as a directory-local variable.
 
 Here's an example value that establishes two sections relevant to
 the Pylsp and Gopls LSP servers:
@@ -5440,7 +5439,7 @@ If NOERROR, return predicate, else erroring function."
 
 (defun eglot-momentary-inlay-hints ()
   "Display inlay hints while holding down a key.
-Emacs doesn't support binding to \"key up\" events, but this function
+Romacs doesn't support binding to \"key up\" events, but this function
 offers an approximation.  When bound to a key it will arrange for inlay
 hints to be displayed as long as the key is held down, and then hidden
 shortly after it is released.  This relies on measuring your keyboard
@@ -6032,10 +6031,9 @@ lock machinery calls us again."
 (progn
   (put 'eglot--debbugs-or-github-bug-uri 'bug-reference-url-format t)
   (defun eglot--debbugs-or-github-bug-uri ()
-    (format (if (string= (match-string 2) "github")
-                "https://github.com/joaotavora/eglot/issues/%s"
-              "https://debbugs.gnu.org/%s")
-            (match-string 3))))
+    (when (string= (match-string 2) "github")
+      (format "https://github.com/joaotavora/eglot/issues/%s"
+              (match-string 3)))))
 
 ;; Add command-mode property manually for compatibility with Emacs < 28.
 (dolist (sym '(eglot-clear-status

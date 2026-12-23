@@ -1,4 +1,4 @@
-;;; make-mode.el --- makefile editing commands for Emacs -*- lexical-binding:t -*-
+;;; make-mode.el --- makefile editing commands -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1992-2026 Free Software Foundation, Inc.
 
@@ -76,7 +76,7 @@
 ;;; ------------------------------------------------------------
 
 (defgroup makefile nil
-  "Makefile editing commands for Emacs."
+  "Makefile editing commands."
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
   :group 'tools
   :prefix "makefile-")

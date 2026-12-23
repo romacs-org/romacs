@@ -1,4 +1,4 @@
-;;; simula.el --- SIMULA 87 code editing commands for Emacs  -*- lexical-binding: t; -*-
+;;; simula.el --- SIMULA 87 code editing commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1992-2026 Free Software Foundation, Inc.
 

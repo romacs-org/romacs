@@ -77,8 +77,9 @@
       (c-populate-syntax-table table)
       (modify-syntax-entry ?@ "_" table)
       table))
+  ;; Workaround for Emacs bug#57065.
   (defvar csharp--make-mode-syntax-table #'csharp--make-mode-syntax-table
-    "Workaround for Emacs bug#57065."))
+    "Function that makes the C# mode syntax table."))
 
 (c-lang-defconst c-make-mode-syntax-table
   csharp #'csharp--make-mode-syntax-table)

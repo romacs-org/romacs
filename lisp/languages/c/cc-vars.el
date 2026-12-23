@@ -1529,7 +1529,7 @@ The list of variables to buffer localize are:
 
 (defcustom c-initialization-hook nil
   "Hook called when the CC Mode package gets initialized.
-This hook is only run once per Emacs session and can be used as a
+This hook is only run once per Romacs session and can be used as a
 `load-hook' or in place of using `eval-after-load'."
   :type 'hook
   :group 'c)
@@ -1539,7 +1539,7 @@ This hook is only run once per Emacs session and can be used as a
 For styles that hang top-level opening braces (as is common with JDK
 Java coding styles) this can improve performance between 3 and 60
 times for core indentation functions (e.g. `c-parse-state').  For
-styles that conform to the Emacs recommendation of putting these
+styles that conform to the Romacs recommendation of putting these
 braces in column zero, this can degrade performance about as much.
 This variable only has effect in XEmacs."
   :type 'boolean

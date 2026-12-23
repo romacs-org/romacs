@@ -39,7 +39,7 @@
 
 ;; Define core `PostScript' group.
 (defgroup PostScript nil
-  "PostScript mode for Emacs."
+  "PostScript mode."
   :group 'languages)
 
 (defgroup PostScript-edit nil
