@@ -176,26 +176,42 @@ loaded, and those that wait on the user or a worker with all above them."
   "FIRST the ids the open board shows as it paints, waiting for nothing and
 saying so when READING; NOW those it shows once its own look is over."
   (cl-flet ((ids () (mapcar (lambda (row) (string-to-number (substring (plist-get row :id) 0 8) 16)) (romacs-list-shown-rows))))
-    (let ((schedule (symbol-function 'run-with-idle-timer))
-          (compare (symbol-function 'romacs-agent-index-compare)) comparisons)
-      ;; Keep the real callback pending until we inspect the first paint.
-      (cl-letf (((symbol-function 'run-with-idle-timer)
-                 (lambda (delay repeat fn &rest args)
-                   (let ((timer (apply schedule delay repeat fn args)))
-                     (when (eq fn #'romacs-agent-board--know) (cancel-timer timer))
-                     timer)))
-                ((symbol-function 'romacs-agent-index-compare)
-                 (lambda (&optional wait) (push wait comparisons) (funcall compare wait))))
-        (romacs-agent-board--show))
-      (should (equal comparisons '(nil)))
-      (should (equal (ids) (if romacs-agent-board--unread first now)))
-      (should (eq (and (string-search "reading" header-line-format) t) (and romacs-agent-board--unread reading)))
-      (let ((timer romacs-agent-board--know-timer))
-        (should (timerp timer))
-        (apply (timer--function timer) (timer--args timer))))
+    (should (equal (ids) first))
+    (should (eq (and (string-search "reading" header-line-format) t) reading))
+    (let ((timer romacs-agent-board--know-timer))
+      (should (timerp timer))
+      (cancel-timer timer)
+      (apply (timer--function timer) (timer--args timer)))
     (should (equal (ids) now))
     (should-not (string-search "reading" header-line-format))
     (should-not romacs-agent-board--know-timer)))
+
+(defun romacs-agent-index-window-tests--known ()
+  "What the open board's question of the store is answered now, unwaited."
+  (let ((romacs-agent-index-held t)) (romacs-agent-index-window romacs-agent-board-window-limit)))
+
+(defun romacs-agent-index-window-tests--show ()
+  "Open the board, which waits for no look at the store before it paints."
+  (let ((compare (symbol-function 'romacs-agent-index-compare)))
+    (cl-letf (((symbol-function 'romacs-agent-index-compare)
+               (lambda (&optional wait) (should-not wait) (funcall compare))))
+      (romacs-agent-board--show))))
+
+(defun romacs-agent-index-window-tests--show-before (look known)
+  "Open the board, which paints before LOOK, `reading' or `comparing', is
+over; KNOWN is what the store answered before it, nil when never read.
+The look is a worker's, and as well over before the paint: the board then
+hears of it after, as of a slower one."
+  (let ((ask (symbol-function 'romacs-agent-index-window))
+        (known (and known (plist-put (copy-sequence known) :stale look))))
+    (cl-letf (((symbol-function 'romacs-agent-index-window)
+               (lambda (&rest args)
+                 (should romacs-agent-index-held)
+                 (let ((answer (condition-case nil (apply ask args) (romacs-agent-store-unread nil))))
+                   ;; The look under way still, the store itself says so.
+                   (when (or (null answer) (plist-get answer :stale)) (should (equal answer known))))
+                 (or known (signal 'romacs-agent-store-unread nil)))))
+      (romacs-agent-index-window-tests--show))))
 
 (ert-deftest romacs-agent-index-window-a-board-paints-then-fills-by-itself ()
   (skip-unless (/= (user-uid) 0))
@@ -215,14 +231,20 @@ saying so when READING; NOW those it shows once its own look is over."
                       (romacs-agent-board-mode)
                       (dotimes (n 3) (romacs-agent-test-index-seed root n 'claude 'idle :at (+ 1700000000 n)))
                       ;; The first use: nothing is known yet.
+                      (romacs-agent-index-window-tests--show-before 'reading nil)
                       (romacs-agent-index-window-tests--fill nil '(2 1) t)
                       ;; Another process adds one.  Told of it, the board has it as
                       ;; it opens; else it compares the files after it paints.
-                      (romacs-agent-test-index-seed root 3 'claude 'idle :at 1700000003)
+                      (let ((known (romacs-agent-index-window-tests--known)))
+                        (romacs-agent-test-index-seed root 3 'claude 'idle :at 1700000003)
+                        (if watched (romacs-agent-index-window-tests--show)
+                          (romacs-agent-index-window-tests--show-before 'comparing known)))
                       (romacs-agent-index-window-tests--fill (if watched '(3 2) '(2 1)) '(3 2))
                       ;; So many that the store is read again: what is known shows.
-                      (cl-loop for n from 4 below 140 do
-                               (romacs-agent-test-index-seed root n 'claude 'idle :at (+ 1700000000 n)))
+                      (let ((known (romacs-agent-index-window-tests--known)))
+                        (cl-loop for n from 4 below 140 do
+                                 (romacs-agent-test-index-seed root n 'claude 'idle :at (+ 1700000000 n)))
+                        (romacs-agent-index-window-tests--show-before (if watched 'reading 'comparing) known))
                       (romacs-agent-index-window-tests--fill '(3 2) '(139 138) watched))))
               (set-file-modes marks #o700))))))))
 
