@@ -200,9 +200,7 @@ This is expected to be bound to a mouse event."
  "Convert MENU to the right thing to return from a menu filter.
 MENU is a menu as computed by `easy-menu-define' or `easy-menu-create-menu' or
 a symbol whose value is such a menu.
-Here a menu filter must return a menu (a keymap), in XEmacs a filter must
-return a menu items list (without menu name and keywords).
-This function returns the right thing in the two cases.
+Here a menu filter must return a menu (a keymap).
 If NAME is provided, it is used for the keymap."
  (cond
   ((and (not (keymapp menu)) (consp menu))

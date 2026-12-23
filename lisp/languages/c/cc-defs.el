@@ -2392,8 +2392,8 @@ non-nil, a caret is prepended to invert the set."
   "A list of certain features Romacs has, as needed by CC Mode.
 The following values might be present:
 
-`8-bit'             8 bit syntax entry flags (XEmacs style).
-`1-bit'             1 bit syntax entry flags (Emacs style).
+`8-bit'             8 bit syntax entry flags.
+`1-bit'             1 bit syntax entry flags.
 `argumentative-bod-function'    beginning-of-defun and end-of-defun pass
 		    ARG through to beginning/end-of-defun-function.
 `syntax-properties' It works to override the syntax for specific characters
@@ -2412,7 +2412,7 @@ The following values might be present:
 `posix-char-classes' The regexp engine understands POSIX character classes.
 `col-0-paren'       It's possible to turn off the ad-hoc rule that a paren
 		    in column zero is the start of a defun.
-`infodock'           This is Infodock (based on XEmacs).
+`infodock'           This is Infodock.
 
 `8-bit' and `1-bit' are mutually exclusive.")
 
