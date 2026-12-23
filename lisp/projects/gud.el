@@ -135,7 +135,7 @@ Check it when `gud-running' is t")
 
 ;; Use existing Info buffer, if possible.
 (defun gud-goto-info ()
-  "Go to relevant Emacs info node."
+  "Go to the relevant Info node."
   (interactive)
   (info-other-window (if (eq gud-minor-mode 'gdbmi)
                          "(emacs)GDB Graphical Interface"
@@ -1297,7 +1297,7 @@ Used in `repeat-mode'."
 
 (defun gud-perldb-massage-args (_file args)
   "Convert a command line as would be typed normally to run perldb
-into one that invokes an Emacs-enabled debugging session.
+into one whose debugging session reports source positions.
 \"-emacs\" is inserted where it will be $ARGV[0] (see perl5db.pl)."
   ;; FIXME: what if the command is `make perldb' and doesn't accept those extra
   ;; arguments ?

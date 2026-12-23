@@ -851,7 +851,7 @@ Also, the variable `eshell-this-command-hook' is available for the
 duration of OBJECT's evaluation.  Note that functions should be added
 to this hook using `nconc', and *not* `add-hook'.
 
-Someday, when Scheme will become the dominant Emacs language, all of
+Someday, when Scheme will become the dominant Romacs language, all of
 this grossness will be made to disappear by using `call/cc'..."
   `(eshell-condition-case err
        (let ((eshell-this-command-hook '(ignore)))

@@ -1,4 +1,4 @@
-;;; etags.el --- etags facility for Emacs  -*- lexical-binding: t -*-
+;;; etags.el --- etags facility  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-2026 Free Software Foundation, Inc.
 
@@ -176,7 +176,7 @@ is the symbol being selected.
 
 Example value:
 
-   ((\"Emacs Lisp\" Info-goto-emacs-command-node obarray)
+   ((\"Lisp\" Info-goto-emacs-command-node obarray)
     (\"Common Lisp\" common-lisp-hyperspec common-lisp-hyperspec-obarray)
     (\"SCWM\" scwm-documentation scwm-obarray))"
   :type '(repeat (list (string :tag "Title")

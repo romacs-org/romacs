@@ -219,7 +219,7 @@ address for root variables.")
 
 (defvar gdb-location-alist nil
   "Alist of breakpoint numbers and full filenames.
-Only used for files that Emacs can't find.")
+Only used for files that Romacs can't find.")
 (defvar gdb-active-process nil
   "GUD tooltips display variable values when t, and macro definitions otherwise.")
 (defvar gdb-macro-info nil
@@ -297,7 +297,7 @@ Possible values are:
 (defcustom gdb-discard-unordered-replies t
   "Non-nil means discard any out-of-order GDB replies.
 This protects against lost GDB replies, assuming that GDB always
-replies in the same order as Emacs sends commands.  When receiving a
+replies in the same order as Romacs sends commands.  When receiving a
 reply with a given token-number, assume any pending messages with a
 lower token-number are out-of-order."
   :type 'boolean
@@ -386,7 +386,7 @@ by the reception of this reply."
   "Remove all pending triggers from gdb-handler-list.
 The handlers are left in gdb-handler-list so that replies received
 from GDB could still be handled.  However, removing the pending triggers
-allows Emacs to send new commands even if replies of previous commands
+allows Romacs to send new commands even if replies of previous commands
 were not yet received."
   (dolist (handler gdb-handler-list)
     (setf (gdb-handler-pending-trigger handler) nil)))
@@ -447,7 +447,6 @@ valid signal handlers.")
 (defgroup gdb nil
   "GDB graphical interface."
   :group 'tools
-  :link '(info-link "(emacs)GDB Graphical Interface")
   :version "23.2")
 
 (defgroup gdb-non-stop nil
@@ -518,12 +517,12 @@ Otherwise, only current thread is affected."
   :version "23.2")
 
 (defcustom gdb-switch-reasons t
-  "List of stop reasons for which Emacs should switch thread.
+  "List of stop reasons for which Romacs should switch thread.
 When t, switch to stopped thread no matter what the reason was.
 When nil, never switch to stopped thread automatically.
 
 This setting is used in non-stop mode only.  In all-stop mode,
-Emacs always switches to the thread which caused the stop."
+Romacs always switches to the thread which caused the stop."
   ;; exited, exited-normally and exited-signaled are not
   ;; thread-specific stop reasons and therefore are not included in
   ;; this list
@@ -648,7 +647,7 @@ Most recent commands are listed first.  This list stores only the last
 
 ;;;###autoload
 (define-minor-mode gdb-enable-debug
-  "Toggle logging of transaction between Emacs and Gdb.
+  "Toggle logging of transaction between Romacs and Gdb.
 The log is stored in `gdb-debug-log' as an alist with elements
 whose cons is send, send-item or recv and whose cdr is the string
 being transferred.  This list may grow up to a size of
@@ -898,9 +897,6 @@ The following commands help control operation :
 
 `gdb-many-windows'    - Toggle the number of windows gdb uses.
 `gdb-restore-windows' - To restore the window layout.
-
-See Info node `(emacs)GDB Graphical Interface' for a more
-detailed description of this mode.
 
 
 +----------------------------------------------------------------------+
@@ -2085,7 +2081,7 @@ All embedded quotes, newlines, and backslashes are preceded with a backslash."
   "Send COMMAND to GDB via the MI interface.
 Run the function HANDLER-FUNCTION, with no arguments, once the command is
 complete.  Do not send COMMAND to GDB if TRIGGER-NAME is non-nil and
-Emacs is still waiting for a reply from another command previously
+Romacs is still waiting for a reply from another command previously
 sent with the same TRIGGER-NAME."
   (when (or (not trigger-name)
             (not (gdb-pending-handler-p trigger-name)))

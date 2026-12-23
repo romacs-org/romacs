@@ -173,7 +173,7 @@ or `eshell-printn' for display."
                (- #o777 mask))))
        (set-default-file-modes modes)
        (eshell-print
-        "Warning: umask changed for all new files created by Emacs.\n")))
+        "Warning: umask changed for all new files created by Romacs.\n")))
     (symbolic-p
      (let ((mode (default-file-modes)))
        (eshell-printn

@@ -272,11 +272,11 @@ environment variable PAGER; if that variable is not defined, they use
 some fixed default, such as \"less\".
 
 The interactive browsing aspects of pagination are not needed, and get
-in the way, when the output of the program is directed to an Emacs
+in the way, when the output of the program is directed to a
 buffer, so in those cases pagination might need to be disabled.
 Disabling pagination means that some programs will produce large
 amounts of output, but most such programs have other ways to limit
-their output, such as additional arguments or Emacs interfaces.
+their output, such as additional arguments or Romacs interfaces.
 To disable pagination, this variable's value should be a string that
 names a program, such as \"cat\", which passes through all of the
 output without any filtering or delays.  Comint will then set the
@@ -503,7 +503,7 @@ See `comint-send-input'."
 (defcustom comint-use-prompt-regexp nil
   "If non-nil, use `comint-prompt-regexp' to recognize prompts.
 If nil, then program output and user-input are given different `field'
-properties, which Emacs commands can use to distinguish them (in
+properties, which Romacs commands can use to distinguish them (in
 particular, common movement commands such as `beginning-of-line'
 respect field boundaries in a natural way)."
   :type 'boolean
@@ -665,7 +665,7 @@ via PTYs.")
 (defvar-local comint-ptyp t
   ;; FIXME: What bug and how does this work around that bug?
   "Non-nil if communications via pty; false if by pipe.  Buffer local.
-This is to work around a bug in Emacs process signaling.")
+This is to work around a bug in Romacs process signaling.")
 
 (defvar comint-input-ring nil)
 (defvar comint-last-input-start nil)
@@ -1402,7 +1402,7 @@ Expansion is dependent on the value of `comint-input-autoexpand'.
 This function depends on the buffer's idea of the input history, which may not
 match the command interpreter's idea, assuming it has one.
 
-Assumes history syntax is like typical Un*x shells'.  However, since Emacs
+Assumes history syntax is like typical Un*x shells'.  However, since Romacs
 cannot know the interpreter's idea of input line numbers, assuming it has one,
 it cannot expand absolute input line number references.
 
