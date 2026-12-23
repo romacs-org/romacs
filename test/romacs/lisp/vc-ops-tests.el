@@ -1119,6 +1119,25 @@ READ is the backend function reading it."
     (should (file-directory-p (expand-file-name "d" root)))
     (should (equal (vc-ops-tests--read root "f") "theirs\n"))))
 
+(ert-deftest vc-ops-remove-sees-every-untracked-file-and-looks-at-head-last ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)) (asked nil) (steps nil) (step (symbol-function 'vc-ops-step)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (make-directory (expand-file-name "d" tree))
+      (vc-ops-tests--write tree "d/one.txt" "1\n")
+      (dolist (shown '("normal" "no"))
+        (vc-ops-tests--git root "config" "status.showUntrackedFiles" shown)
+        (should (string-match-p "other files of it are changed now"
+                                (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree (concat "d/" shown) "2\n") t)
+                                                  #'vc-ops-worktree-remove tree)))
+        (should (file-exists-p (expand-file-name (concat "d/" shown) tree))))
+      (cl-letf (((symbol-function 'vc-ops-step)
+                 (lambda (finish root fn &rest args) (when asked (push fn steps)) (apply step finish root fn args))))
+        (should-not (vc-ops-tests--do (lambda (_) (setq asked t)) #'vc-ops-worktree-remove tree)))
+      (should (string-match-p "3 changed or untracked files" (car vc-ops-tests--questions)))
+      (should (equal (seq-take steps 2) '(ops-worktree-remove ops-worktrees)))
+      (should-not (file-exists-p tree)))))
+
 (ert-deftest vc-ops-remove-refuses-a-worktree-with-another-file-changed ()
   (vc-ops-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)))

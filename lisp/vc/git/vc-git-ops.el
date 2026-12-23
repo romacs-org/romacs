@@ -172,6 +172,17 @@ nil or git's error.  Return a stopper."
                                   (list path branch)))
                    callback))
 
+(defun vc-git-ops-worktree-changes (root callback)
+  "Start listing the files changed in the worktree at ROOT, each untracked
+one too, whatever the configuration hides, sorted.  CALLBACK gets them
+and nil, or nil and an error.  Return a stopper."
+  (vc-git--async root '("status" "--porcelain=v2" "-z" "--untracked-files=all" "--ignore-submodules=none")
+                 (vc-git--change-output
+                  callback (lambda (text)
+                             (sort (seq-uniq (mapcar (lambda (f) (plist-get f :file))
+                                                     (plist-get (vc-git-status-parse text) :files)))
+                                   #'string<)))))
+
 (cl-defun vc-git-ops-worktree-remove (root path callback &key force)
   "Start removing the worktree at PATH of ROOT's repository, even with
 changes with FORCE; CALLBACK gets nil or git's error.  Return a stopper."
