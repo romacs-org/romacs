@@ -299,11 +299,11 @@ headers a view has are not all of them."
 
 (defun romacs-mail-attachment-name (name)
   "The last part of NAME, which a sender chose, as a name in any directory.
-What a file prompt, a terminal or a remote file name reads as more is a _."
+What a file prompt, the display or a remote file name reads as more is a _."
   (let* ((file-name-handler-alist nil)
          (leaf (file-name-nondirectory name)))
     (if (member leaf '("" "." "..")) "attachment"
-      (replace-regexp-in-string "\\`~\\|[$:\0-\x1f\x7f-\u009f]" "_" leaf t t))))
+      (replace-regexp-in-string "\\`~\\|[$:\0-\x1f\x7f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]" "_" leaf t t))))
 
 (defun romacs-mail-attachment-file (name dest)
   "The file to save the attachment NAME as: DEST, or one in it when a directory.

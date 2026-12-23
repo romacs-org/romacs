@@ -633,6 +633,9 @@ and `fake-toasts'."
   '(("a b.txt" . "a b.txt") ("../victim" . "victim") ("sub/../../victim" . "victim")
     ("/etc/victim" . "victim") ("/ssh:h:/f" . "f") ("~" . "_") ("~x" . "_x") ("a~" . "a~") ("$HOME" . "_HOME")
     ("${HOME}" . "_{HOME}") ("a\nb\e[31m\177" . "a_b_[31m_") ("Re: x: y.pdf" . "Re_ x_ y.pdf") ("ssh:h:f" . "ssh_h_f")
+    ;; What reorders or breaks the line can hide the real extension.
+    ("a\u202egnp.exe" . "a_gnp.exe") ("\u202a\u202b\u202c\u202d\u2066\u2067\u2068\u2069" . "________")
+    ("\u200e\u200f\u061c\u2028\u2029" . "_____") ("\u05d0\u200d\u0639.txt" . "\u05d0\u200d\u0639.txt")
     ("" . "attachment") ("." . "attachment") (".." . "attachment") ("x/.." . "attachment") ("x/" . "attachment"))
   "Names a sender may give, with the file each is saved as in a directory.")
 
