@@ -229,6 +229,24 @@ PARATHEMA is its explanation."
             (should (equal inbox (gnosis-inbox--read (gnosis-inbox-file))))
             (should (equal rows (gnosis-test-content--evidence)))))))))
 
+(ert-deftest gnosis-test-leech-revision-covers-each-field ()
+  "A change of any single content field makes an earlier rework stale."
+  (pcase-dolist (`(,table ,column ,value)
+                 '((themata "type" "cloze") (themata "keimenon" "Other")
+                   (themata "hypothesis" ("Other")) (themata "answer" ("Other"))
+                   (themata "accepted_aliases" ("Other")) (themata "rubric" "Other")
+                   (extras "parathema" "Other") (extras "review_image" "other.png")
+                   (thema_tag "tag" "other")))
+    (ert-info (column)
+      (gnosis-test-leech
+        (gnosis-test--add-basic-thema "Deltoid nerve?" "axillary" '("anatomy") "C5-C6." 101)
+        (let ((stale (gnosis-test-leech--split-drafts)))
+          (gnosis-sqlite-execute gnosis-db (format "UPDATE %s SET %s = ?" table column)
+                                 (list value))
+          (should-error (gnosis-leech-propose 101 stale :kind "rework-split" :agent "a" :reason "r")
+                        :type 'user-error)
+          (should-not (file-exists-p (gnosis-inbox-file))))))))
+
 (ert-deftest gnosis-test-leech-propose-distinct-repairs ()
   "Distinct additions are distinct proposals; history does not close requests."
   (gnosis-test-leech

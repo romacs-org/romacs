@@ -37,8 +37,8 @@
 (ert-deftest gnosis-test-links-plans-drift-refused ()
   "A change made while the confirmation is open defeats the stale plan."
   (dolist (case '((bulk edit delete)
-                  (gnosis-links-cleanup text index node new-edge)
-                  (gnosis-links-sync text index node new-edge)))
+                  (gnosis-links-cleanup text context index node journal new-edge node-edge)
+                  (gnosis-links-sync text context index node journal new-edge node-edge)))
     (dolist (change (cdr case))
       (ert-info ((format "%s after %s" (car case) change))
         (gnosis-test-with-db
@@ -55,6 +55,9 @@
                            ('text (gnosis-update 'themata '(= keimenon "Drug [[id:valid]]") '(= id 1)))
                            ('index (gnosis-sqlite-execute gnosis-db "DELETE FROM thema_links WHERE dest = ?" '("lost")))
                            ('node (gnosis-test-links-plans--node "lost"))
+                           ('context (gnosis-update 'extras '(= parathema "P [[id:valid]]") '(= id 1)))
+                           ('journal (gnosis-test-links-plans--node "lost" t))
+                           ('node-edge (gnosis--insert-into 'node-links '(["valid" "lost"])))
                            ('new-edge (gnosis--insert-into 'thema-links '([2 "lost"]))))
                          (setq after-prompt (gnosis-test-draft--rows))
                          t)))

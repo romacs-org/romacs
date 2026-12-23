@@ -103,8 +103,9 @@ SQL NULL stays distinct from the ID \"nil\"."
                    (("node" "journal")) (0 0 0 0 0))
                   ("[[id:node]] [[id:gone]] [[id:node]]" "[[id:journal]] [[id:gone]]"
                    ((1 "node") (1 "orphan") (nil "orphan") (nil nil) (nil nil))
-                   (("node" "gone") ("node" "journal") (nil "gone") (nil "node"))
-                   (2 4 2 2 2))))
+                   (("node" "gone") ("node" "journal") (nil "gone") (nil "node")
+                    (nil "journal"))
+                   (2 4 2 2 3))))
     (ert-info ((format "%S" case))
       (pcase-let ((`(,text ,context ,links ,node-links ,counts) case))
         (gnosis-test-with-db

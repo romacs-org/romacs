@@ -140,8 +140,11 @@
       (should (eql (plist-get source :year) 2001))
       (make-symbolic-link node-file link)
       (should (equal "Ann" (funcall author)))
+      ;; An edit that keeps the size is still a change.
+      (gnosis-test-library--replace node-file ":AUTHOR: Ann" ":AUTHOR: Eve")
+      (should (equal "Eve" (funcall author)))
       (pcase-dolist (`(,from ,to)
-                     `((":AUTHOR: Ann" ":AUTHOR: Bob\n:EDITION: 2nd")
+                     `((":AUTHOR: Eve" ":AUTHOR: Bob\n:EDITION: 2nd")
                        (":YEAR: 2001" ":YEAR: c. 1900")
                        (":IDENTIFIER: isbn" ":IDENTIFIER:  ")
                        ("#+title: Old" "#+title: New")
