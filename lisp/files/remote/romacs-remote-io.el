@@ -141,10 +141,11 @@ past it as `ls' does; its name is a pattern only with WILDCARD."
        (signal (car err) (cdr err))))))
 
 (defun romacs-remote--same-host-p (a b)
-  "Return non-nil when A and B reside on the same remote connection."
-  (let ((pa (nth 5 (romacs--remote-parse a)))
-        (pb (nth 5 (romacs--remote-parse b))))
-    (and pa pb (equal pa pb))))
+  "Return non-nil when A and B reside on the same remote connection.
+Methods such as `ssh' and `scp' are names of one."
+  (let ((ka (nth 6 (romacs--remote-parse a)))
+        (kb (nth 6 (romacs--remote-parse b))))
+    (and ka kb (equal ka kb))))
 
 (defun romacs-remote--replace-p (to ok)
   "Return non-nil if OK permits replacing TO, or signal on refusal.

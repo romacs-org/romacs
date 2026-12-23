@@ -408,3 +408,25 @@ fn a_visit_is_answered_alike_by_either_agent() {
         conn.close();
     }
 }
+
+/// A copy onto the same file, by whichever name, is refused and spares it.
+fn a_copy_onto_itself_is_refused(conn: &RemoteConn, dir: &Path) {
+    let name = |file: &str| dir.join(file).to_string_lossy().into_owned();
+    for to in ["file", "symbolic", "hard"] {
+        let copy = Request::Copy { from: name("file"), to: name(to), replace: true, preserve_time: false };
+        assert_eq!(conn.call(copy).map_err(|e| e.code), Err(ErrorCode::Io), "{to}");
+        assert_eq!(fs::read_to_string(dir.join("file")).expect("read"), "text", "{to}");
+    }
+}
+
+#[test]
+fn a_copy_onto_itself_is_refused_by_either_agent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("file"), "text").expect("write");
+    std::os::unix::fs::symlink("file", dir.path().join("symbolic")).expect("symlink");
+    fs::hard_link(dir.path().join("file"), dir.path().join("hard")).expect("link");
+    for conn in [native(), python()] {
+        a_copy_onto_itself_is_refused(&conn, dir.path());
+        conn.close();
+    }
+}

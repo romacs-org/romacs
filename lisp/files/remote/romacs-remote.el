@@ -231,14 +231,12 @@ The local name is FILE's tail and keeps its text properties."
 
 (defun romacs-remote--file-equal-p (file1 file2)
   "Handle `file-equal-p' for FILE1 and FILE2."
-  (let ((p1 (romacs-remote--prefix (expand-file-name file1)))
-        (p2 (romacs-remote--prefix (expand-file-name file2))))
-    (and (equal p1 p2)
-         (let ((a1 (file-attributes file1))
-               (a2 (file-attributes file2)))
-           (and a1 a2
-                (equal (file-attribute-inode-number a1) (file-attribute-inode-number a2))
-                (equal (file-attribute-device-number a1) (file-attribute-device-number a2)))))))
+  (and (romacs-remote--same-host-p (expand-file-name file1) (expand-file-name file2))
+       (let ((a1 (file-attributes file1))
+             (a2 (file-attributes file2)))
+         (and a1 a2
+              (equal (file-attribute-inode-number a1) (file-attribute-inode-number a2))
+              (equal (file-attribute-device-number a1) (file-attribute-device-number a2))))))
 
 (defun romacs-remote--file-in-directory-p (file dir)
   "Handle `file-in-directory-p' for FILE and DIR."
