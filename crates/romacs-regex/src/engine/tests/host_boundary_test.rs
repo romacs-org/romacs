@@ -7,7 +7,7 @@ use crate::engine::pattern::{CompiledPattern, regex_compile};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
 use crate::engine::translate::CaseTranslation;
 use crate::engine::run::Stop;
-use crate::engine::search::{Search, Window};
+use crate::engine::search::{STARTS, Search, Window};
 use crate::test_utils::{find, lab, re_search};
 use std::cell::Cell;
 
@@ -81,6 +81,30 @@ fn short_searches_together_look_for_a_quit() {
     assert_eq!(looks.get(), 0);
     repeat(100_000);
     assert!((25..=250).contains(&looks.get()), "{}", looks.get());
+}
+
+/// How much text lies ahead costs a match nearby no look. A scan that long
+/// looks, and so do windows that make it up together.
+#[test]
+fn only_what_a_search_passes_over_owes_a_look() {
+    let pattern = regex_compile("b", false, false).unwrap();
+    let looks = Cell::new(0);
+    let quit = || { looks.set(looks.get() + 1); false };
+    let run = "a".repeat(4 * STARTS);
+    let (text, near) = (run.as_bytes(), format!("ab{run}"));
+    let window = |text| Window { text, stop: usize::MAX, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &quit };
+    for size in [STARTS - 1, STARTS, STARTS + 1, 4 * STARTS] {
+        assert!(Search::default().find(&pattern, window(&near.as_bytes()[..size]), 0, size).is_ok_and(|found| found.is_some()));
+        assert_eq!(looks.take(), 0, "{size} bytes ahead");
+    }
+    assert_eq!(Search::default().find(&pattern, window(text), 0, text.len()), Ok(None));
+    assert!(looks.take() >= 3, "one long scan");
+    let mut search = Search::default();
+    for part in text.chunks(STARTS / 4) { assert_eq!(search.find(&pattern, window(part), 0, part.len()), Ok(None)); }
+    assert!(looks.take() >= 3, "sixteen windows of a quarter each");
+    let stop = quits_after(2);
+    let search = || find(&pattern, text, 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false);
+    assert_eq!(lab(|lab| lab.quit = stop, search).0, Err(Stop::Quit));
 }
 
 /// What a search answers and spends does not depend on the searches before
