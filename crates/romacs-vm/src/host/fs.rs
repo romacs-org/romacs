@@ -20,6 +20,7 @@ mod chunks;
 pub(super) mod listing;
 #[cfg(test)]
 mod metered_tests;
+pub(super) mod names;
 pub(super) mod output;
 
 // Reads and probes.
