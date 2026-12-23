@@ -27,14 +27,12 @@ pub(super) fn facts(records: &[Json]) -> (Vec<Json>, BTreeMap<String, Vec<String
 }
 
 /// The directory and name of the file FACT found absent, when a listing
-/// can answer for it: its path absolute, and its name one every file
-/// system lists as it is asked for, but for its case. (An alias, `A~1` or
-/// `a.`, opens a file listed under another name.)
+/// can answer for it: its path absolute, and its name plain
+/// (`host::plain_name`).
 fn absent_file(fact: &Json) -> Option<(&str, &str)> {
     let (dir, name) = fact["path"].as_str()?.rsplit_once('/')?;
-    let plain = name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)) && !name.is_empty() && !name.ends_with('.');
     let absent = fact["kind"] == "probe" && fact["probe"] == "IsFile" && fact["result"] == false;
-    (absent && plain && dir.starts_with('/')).then_some((dir, name))
+    (absent && host::plain_name(name.as_ref()) && dir.starts_with('/')).then_some((dir, name))
 }
 
 /// Ok while every file ABSENT names, a manifest's, still is; else why not.

@@ -2,9 +2,12 @@
 //! GNU's files.el supplies the public `locate-file` wrapper.
 use super::{Fault, Leaf, Next, Step, Value, expand_file_name};
 use super::fileio::{find_file_name_handler, open_for_reading};
+use crate::host::dir_names;
 use crate::prim::Then;
 use crate::quit::Steps;
 use crate::tails::{next_tail, tail_poll_due};
+use std::cell::LazyCell;
+use std::path::Path;
 
 defsubr! { name = "locate-file-internal", gnu = "lread.c:1590", effect = Global,
 fn locate_file_internal(cx, filename: Value, path: Value; optional suffixes: Value, predicate: Value) -> Next {
@@ -131,13 +134,16 @@ impl Search {
         let mut path = cx.string_text(name)?;
         let base = path.len();
         let prefix = if path.starts_with("/:") && base > 2 { 2 } else { 0 };
+        let (dir, stem) = path[prefix..].rsplit_once('/').map_or_else(Default::default, |(dir, stem)| (format!("{dir}/"), stem.to_owned()));
+        let names = LazyCell::new(|| dir_names(Path::new(&dir), &stem));
         // On resumption NAME already holds a private copy of the base.
         let private = (walk.steps != 0).then_some(name);
         while let Some((suffix, _)) = cx.pair(walk.tail) {
             if steps.tick() { cx.quittable(Leaf::native_poll)?; }
             let view = cx.string_ref(suffix).ok_or_else(|| Fault::Wrong("stringp", suffix))?;
             path.push_str(view.as_str().ok_or_else(|| Fault::NotUnicode(suffix))?);
-            let result = probe(cx, &path[prefix..], multibyte, self.predicate)?;
+            let listed = || names.may_hold(&path[prefix + dir.len()..]);
+            let result = probe(cx, &path[prefix..], multibyte, self.predicate, listed)?;
             path.truncate(base);
             match result {
                 Candidate::Miss => walk.advance(cx),
@@ -164,8 +170,9 @@ enum Candidate {
 }
 
 /// A natural number requests access(2) without handlers. For nil and t,
-/// select a handler on the suffixed name before trying the local file.
-fn probe(cx: &mut Leaf<'_>, path: &str, multibyte: bool, predicate: Value) -> Result<Candidate, Fault> {
+/// select a handler on the suffixed name before trying the local file, and
+/// ask LISTED, whether its directory may hold it, before the disk.
+fn probe(cx: &mut Leaf<'_>, path: &str, multibyte: bool, predicate: Value, listed: impl FnOnce() -> bool) -> Result<Candidate, Fault> {
     let candidate = |cx: &mut Leaf<'_>| cx.make_string(path.as_bytes().to_vec(), multibyte || !path.is_ascii());
     if let Some(mode) = predicate.integer_value().filter(|&n| n >= 0) {
         let accessible = i32::try_from(mode).is_ok_and(|mode| Leaf::filesave_access(std::ffi::OsStr::new(path), mode).is_ok());
@@ -181,7 +188,7 @@ fn probe(cx: &mut Leaf<'_>, path: &str, multibyte: bool, predicate: Value) -> Re
     if find_file_name_handler(cx, value, exists)? != Value::NIL {
         return Ok(Candidate::Call(cx.intern("file-readable-p"), verdict, value));
     }
-    let readable = crate::host::probe(crate::host::Probe::IsFile, path) && open_for_reading(std::path::Path::new(path)).is_ok();
+    let readable = listed() && crate::host::probe(crate::host::Probe::IsFile, path) && open_for_reading(Path::new(path)).is_ok();
     Ok(if readable { Candidate::Found(value) } else { Candidate::Miss })
 }
 
