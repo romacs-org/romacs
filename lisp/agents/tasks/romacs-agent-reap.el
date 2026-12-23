@@ -306,14 +306,9 @@ counts as waiting."
 A slow manager or a killed client may still leave a stop in progress."
   (pcase-let ((`(,unit ,pid ,harness) found))
     (if unit
-        (make-process
-         :name "romacs-agent-stop" :noquery t :connection-type 'pipe
-         :command (list "systemctl" "--user" "stop" unit)
-         :sentinel (lambda (process _event)
-                     (when (and (eq (process-status process) 'exit)
-                                (not (zerop (process-exit-status process))))
-                       (funcall failed))))
-      (romacs-agent--term-detached pid harness))))
+        (romacs-agent--systemctl-stop unit (lambda (result) (unless result (funcall failed))))
+      (or (ignore-errors (romacs-agent--term-detached pid harness))
+          (progn (funcall failed) nil)))))
 
 (defun romacs-agent-tools--stop-host (session found temp run)
   "Mark unloaded SESSION asleep via TEMP and ask FOUND to stop RUN."
@@ -324,8 +319,7 @@ A slow manager or a killed client may still leave a stop in progress."
     (remhash id romacs-agent--quiet)
     (remhash id romacs-agent--settled-live)
     (romacs-agent--summary-stale id)
-    (or (ignore-errors (romacs-agent-tools--signal-host found failed))
-        (progn (funcall failed) nil))))
+    (romacs-agent-tools--signal-host found failed)))
 
 (defun romacs-agent-tools--time-up (manifest status)
   "Whether an unsettled unloaded session, by its MANIFEST and STATUS, has

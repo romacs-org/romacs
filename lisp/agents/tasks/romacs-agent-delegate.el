@@ -312,11 +312,13 @@ all, those left unloaded as their rows have them."
       (romacs-agent-page-fit
        (length rows)
        (lambda (n)
-         (romacs-mcp--object "tasks" (substring rows 0 n) "total" total
-                             "restart" (if restart t :false)
-                             "nextPrefixId" (if (< (+ offset n) total)
-                                                (romacs-agent-tools--prefix-id sorted (+ offset n)) :null)
-                             "nextOffset" (if (< (+ offset n) total) (+ offset n) :null)))))))
+         (let* ((end (+ offset n))
+                (reply (romacs-mcp--object "tasks" (substring rows 0 n) "total" total
+                                           "nextOffset" (if (< end total) end :null))))
+           (when (< end total)
+             (puthash "nextPrefixId" (romacs-agent-tools--prefix-id sorted end) reply))
+           (when restart (puthash "restart" t reply))
+           reply))))))
 
 (defconst romacs-agent-tools--list-page 50
   "The rows romacs_task_list answers by default: a page, not every task.")

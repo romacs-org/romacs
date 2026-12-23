@@ -218,7 +218,8 @@ Return nil to commit it, or `wait', `restart' or `driver'."
                 route)))
     (pcase how
       ('wait t)
-      ('nil (romacs-agent--commit-switch session))
+      ('nil (romacs-agent--commit-switch session)
+            (unless route (romacs-agent--resume-promised session)))
       ('restart (romacs-agent--restart session))
       (_ (romacs-agent--write-switch session switch how)))))
 
@@ -350,9 +351,7 @@ A live attachment owns the next settle, however late it closes."
          (if (process-live-p (romacs-agent-connection session))
              (setf (plist-get (romacs-agent-pending-selection session) :awaiting) nil)
            (romacs-agent--release-restart session restart)
-           (setf (romacs-agent-pending-selection session)
-                 (append '(:state armed) (romacs-agent--without (romacs-agent-pending-selection session)
-                                                               '(:state :stopped :restart :awaiting :waiting))))
+           (romacs-agent--rearm-switch session)
            (romacs-agent--keep-switch session)
            (romacs-agent--changed session))
          (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
