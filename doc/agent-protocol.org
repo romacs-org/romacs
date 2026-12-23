@@ -55,7 +55,11 @@ The editor can still read older records in the =events= table of
     the harness's stdin, journal first.
   - ={"note":OBJ}= is journaled as =note=.
   - The host may also say ={"refused":"attached"}= and
-    ={"storage":"failing"}=.
+    ={"storage":"failing"}=.  Replay reports ={"storage":"gap"}= once
+    if it encounters malformed records.  The host preserves the damaged
+    bytes, separates an unterminated tail from the next record with a
+    newline and continues past unreadable records.  An I/O error aborts
+    replay without an acknowledgement.
 - *One attachment at a time.*  Another is refused unless it steals, which
   closes the first.
 - *Around it:* notes-only hosts, =--input= per-turn runs, =--seq-floor=
@@ -217,7 +221,10 @@ started by older builds keep working.
   retries only if the journal or the ring’s highest request number proves
   the write was never recorded.  If the editor restarts before a ring
   echoes a write, it keeps the messages
-  on disk and reports the uncertainty.  It never resends them on its own.
+  on disk and reports the uncertainty.  A gap in a journal also leaves
+  missing IDs uncertain.  =M-x romacs-agent-resolve-queued= shows the
+  full text and lets the user discard a saved message or explicitly
+  queue it again, at the risk of sending it twice.
 - *The restarted service recovers.*  It restores every session, attaches
   to each live host, and replays from each session's folded state.  An
   unanswered request in the records is pending again.  The command table

@@ -472,4 +472,44 @@ attach."
         (delete-process old)
         (delete-process (romacs-agent-connection session))))))
 
+(ert-deftest romacs-agent-reattach-reports-storage-controls ()
+  (dolist (harness '(claude codex agy))
+    (dolist (notes '(nil t))
+      (romacs-agent-reattach-tests--with
+        (setf (romacs-agent-harness session) harness)
+        (let ((process (make-pipe-process :name "storage-control" :noquery t))
+              (seen nil))
+          (process-put process 'notes-only notes)
+          (unwind-protect
+              (let ((romacs-agent-event-functions (list (lambda (_ event) (push event seen)))))
+                (dolist (kind '("gap"))
+                  (romacs-agent--apply-attachment-record session process (romacs-mcp--object "storage" kind))
+                  (should (eq (plist-get (car seen) :type) 'error))
+                  (should (string-search (romacs-agent-dir session) (plist-get (pop seen) :text)))
+                  (should-not (process-get process 'romacs-agent-kept))
+                  (should-not (romacs-agent-caught-up session))
+                  (should (zerop (romacs-agent-seq session)))))
+            (delete-process process)))))))
+
+(ert-deftest romacs-agent-reattach-damaged-journal-allows-explicit-resolution ()
+  (dolist (action '(resend discard))
+    (romacs-agent-test-with-store
+      (let* ((id (romacs-agent--uuid))
+             (dir (expand-file-name id (romacs-agent--state-root)))
+             (s (romacs-agent--make :id id :dir dir :state 'ended :harness 'agy))
+             (text "missing\nsecond line"))
+        (make-directory dir t)
+        (write-region "torn\n{\"seq\":3,\"in\":{\"romacsQueued\":\"sent\"}}\n"
+                      nil (expand-file-name "journal.jsonl" dir) nil 'silent)
+        (romacs-agent-store-queued-put id (romacs-agent-item "already" :id "sent" :position 1))
+        (romacs-agent-store-queued-put id (romacs-agent-item text :id "missing" :position 2))
+        (romacs-agent--restore-queue s nil)
+        (should-not (romacs-agent-queue s))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) (list text)))
+        (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages s)) (list text)))
+        (romacs-agent-resolve-queued s "missing" action)
+        (should (equal (mapcar #'car (romacs-agent-queue s)) (and (eq action 'resend) (list text))))
+        (should-not (romacs-agent-unconfirmed-messages s))
+        (should-error (romacs-agent-resolve-queued s "missing" action) :type 'user-error)))))
+
 ;;; romacs-agent-reattach-tests.el ends here

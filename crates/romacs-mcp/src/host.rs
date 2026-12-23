@@ -244,12 +244,6 @@ impl Store {
         Ok(Store::Journal { file, path, cut: None, len, ring: None })
     }
 
-    fn open(dir: &Path) -> Result<Store, String> {
-        let path = dir.join("journal.jsonl");
-        let file = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Store::journal(file, path)
-    }
-
     /// Keep RECORDS with their metadata, in order, all or none: one write of
     /// the journal; on disk before this returns when SYNC.
     fn keep(&mut self, records: &[Record], sync: bool) -> Result<(), String> {
@@ -307,33 +301,25 @@ impl Store {
 
     /// The seq to number on from, its last record's or FLOOR if higher, and
     /// its prompts' last request id, 0 for none.
-    fn tip(&self, floor: u64) -> (u64, u64) {
+    fn tip(&self, floor: u64) -> Result<(u64, u64), String> {
         let (seq, request) = match self {
-            Store::Journal { path, .. } => host_ring::journal_tip(path),
+            Store::Journal { path, .. } => host_ring::journal_tip(path)?,
             Store::Ring(ring) => (ring.last_numbered(), 0),
         };
-        (seq.max(floor), request)
+        Ok((seq.max(floor), request))
     }
 
     /// Call EACH with every kept record from seq FROM on, in order; false
     /// when EACH does or the journal cannot be read.  A journal's hot tail
     /// serves a cold attach (FROM 0, its summary alone) and one past its last
     /// record; the journal the rest.
-    fn replay(&mut self, from: u64, mut each: impl FnMut(&str) -> bool) -> bool {
+    fn replay(&mut self, from: u64, each: impl FnMut(&str) -> bool) -> bool {
         match self {
             Store::Journal { file, path, ring, .. } => {
                 if let Some(ring) = ring.as_mut().filter(|ring| from == 0 || from > ring.last_numbered()) {
                     return ring.replay(from, each);
                 }
-                let _ = file.flush();
-                let Ok(mut read) = File::open(&*path) else { return false };
-                let Ok(()) = seek_record(&mut read, from) else { return false };
-                for line in BufReader::new(read).lines() {
-                    let Ok(line) = line else { return false };
-                    let seq = serde_json::from_str::<Json>(&line).ok().and_then(|r| r.get("seq")?.as_u64()).unwrap_or(0);
-                    if seq >= from && !each(&line) { return false; }
-                }
-                true
+                file.flush().is_ok() && host_append::replay_journal(path, from, each).is_ok()
             }
             Store::Ring(ring) => ring.replay(from, each),
         }
@@ -584,7 +570,7 @@ fn resolve_harness(config: &Config) -> String {
 fn open_store(config: &Config) -> Result<(Store, String), String> {
     let host_run = host_run_id();
     let store = if config.ring {
-        let base = host_ring::initial_seq(&config.dir, config.seq_floor);
+        let base = host_ring::initial_seq(&config.dir, config.seq_floor)?;
         Store::Ring(host_ring::RingStore::open_unwritten(&config.dir, config.log.clone(), base, 0, resolve_harness(config), host_run.clone()))
     } else {
         Store::open(&config.dir)?
@@ -624,7 +610,7 @@ fn run(config: &Config) -> Result<i32, String> {
     let (mut store, host_run) = open_store(config)?;
     // A journal begun anew (its records in an old SQLite store) numbers on
     // from the editor's last seq: the session's seqs go on, never start again.
-    let (seq, request) = store.tip(config.seq_floor);
+    let (seq, request) = store.tip(config.seq_floor)?;
     if config.notes_only { return run_notes(config, listener, store, seq); }
     let stderr = OpenOptions::new().create(true).append(true).open(config.dir.join("harness.stderr")).map_err(|e| e.to_string())?;
     let mut child = Command::new(&config.argv[0]).args(&config.argv[1..])
@@ -787,6 +773,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod recovery;
 
     fn test_session(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("romacs-splice-{name}-{}", std::process::id()));
@@ -795,11 +782,11 @@ mod tests {
     }
 
     fn last_seq(path: &Path) -> u64 {
-        host_ring::journal_tip(path).0
+        host_ring::journal_tip(path).unwrap().0
     }
 
     fn test_shared(store: Store) -> Shared {
-        Shared { seq: store.tip(0).0, store, attached: None, next_attachment: 0,
+        Shared { seq: store.tip(0).unwrap().0, store, attached: None, next_attachment: 0,
                  stdin: Arc::new(Mutex::new(None)), closed: false }
     }
 
@@ -993,7 +980,7 @@ mod tests {
         let config = parse(["--dir", dir.to_str().unwrap(), "--socket", socket.to_str().unwrap(), "--seq-floor", "40",
                             "--notes-only"].map(String::from).to_vec()).unwrap();
         let (store, _) = open_store(&config).unwrap();
-        let seq = store.tip(config.seq_floor).0;
+        let seq = store.tip(config.seq_floor).unwrap().0;
         let shared = Arc::new(Mutex::new(Shared { seq, store, attached: None, next_attachment: 0,
                                                   stdin: Arc::new(Mutex::new(None)), closed: false }));
         let (server, mut ours) = UnixStream::pair().unwrap();
@@ -1237,7 +1224,7 @@ mod tests {
         let mut shared = Shared { seq: 0, store, attached: Some((1, server)), next_attachment: 1,
                                   stdin: Arc::new(Mutex::new(None)), closed: false };
         shared.output(&lines);
-        assert_eq!(shared.store.tip(0).0, kept as u64);
+        assert_eq!(shared.store.tip(0).unwrap().0, kept as u64);
         let mut replayed = Vec::new();
         shared.store.replay(1, |line| { replayed.push(line.to_owned()); true });
         client.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
@@ -1317,7 +1304,7 @@ mod tests {
         std::fs::write(dir.join("journal.jsonl"), format!("{}\n{}\n", record(1, "out", "{}").text, record(2, "out", "{}").text)).unwrap();
         let config = parse(["--dir", dir.to_str().unwrap(), "--socket", "/k", "--", "agy"].map(String::from).to_vec()).unwrap();
         let mut store = Store::open(&dir).unwrap();
-        write_host_meta(&config, 0, store.tip(0), "run-t", &mut store).unwrap();
+        write_host_meta(&config, 0, store.tip(0).unwrap(), "run-t", &mut store).unwrap();
         let read = |file: &str| serde_json::from_str::<Json>(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
         assert_eq!((read("host.json")["coldAttach"].clone(), read("status.json")["seq"].clone()), (json!(true), json!(2)));
         let mut shared = test_shared(store);
@@ -1411,7 +1398,7 @@ mod tests {
         for (status, last, done) in [(None, 7, 0), (Some(r#"{"lastRequest":9,"doneSeq":5}"#), 9, 5)] {
             if let Some(text) = status { std::fs::write(dir.join("status.json"), text).unwrap(); }
             let mut store = Store::open(&dir).unwrap();
-            write_host_meta(&config, 0, store.tip(0), "run-t", &mut store).unwrap();
+            write_host_meta(&config, 0, store.tip(0).unwrap(), "run-t", &mut store).unwrap();
             let status: Json = serde_json::from_str(&std::fs::read_to_string(dir.join("status.json")).unwrap()).unwrap();
             assert_eq!((status["lastRequest"].clone(), status["doneSeq"].clone()), (json!(last), json!(done)));
             let ack = store.ack_json(1, true, true);
@@ -1425,7 +1412,7 @@ mod tests {
         let dir = test_session("settings");
         let config = parse(["--dir", dir.to_str().unwrap(), "--socket", "/k", "--", "agy"].map(String::from).to_vec()).unwrap();
         let mut store = Store::open(&dir).unwrap();
-        write_host_meta(&config, 0, store.tip(0), "run-t", &mut store).unwrap();
+        write_host_meta(&config, 0, store.tip(0).unwrap(), "run-t", &mut store).unwrap();
         let shared = Arc::new(Mutex::new(test_shared(store)));
         let options = |ids: &[&str]| ids.iter().map(|id| json!({"id": id, "currentValue": "v"})).collect::<Vec<_>>();
         let update = |ids: &[&str]| json!({"method": "session/update", "params": {"update": {"sessionUpdate": "config_option_update", "configOptions": options(ids)}}});

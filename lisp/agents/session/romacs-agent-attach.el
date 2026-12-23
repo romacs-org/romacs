@@ -216,6 +216,10 @@ answer not handled leaves its session starting)."
                   (> (or (gethash "seq" record) 0) (1+ (romacs-agent-seq session))))
          (remhash session romacs-agent--posted-answers))
        (romacs-agent--record session record))
+      ('storage-gap
+       (remhash session romacs-agent--posted-answers)
+       (romacs-agent--raise session (list :type 'error :text (format "Unreadable journal records skipped in %s"
+                                                                    (romacs-agent-dir session)))))
       ('notes-refused (delete-process process))
       ('notes-attached
        (process-put process 'attached t)

@@ -2,13 +2,60 @@
 //! until the write succeeds or the session itself is gone.
 
 use super::{Record, Shared, Store, record_lines, session_removed};
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const STORE_RETRY: Duration = Duration::from_millis(100);
 const STORE_FAILING: Duration = Duration::from_secs(30);
 
+/// Preserve both complete JSON and damaged evidence inherited under the host lock.
+fn open_journal(path: &Path) -> io::Result<File> {
+    let mut file = OpenOptions::new().create(true).read(true).append(true).open(path)?;
+    if file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last != [b'\n'] {
+            file.write_all(b"\n")?;
+        }
+    }
+    Ok(file)
+}
+
+pub(super) fn replay_journal(path: &Path, from: u64, mut each: impl FnMut(&str) -> bool) -> io::Result<()> {
+    let mut file = File::open(path)?;
+    super::seek_record(&mut file, from)?;
+    let mut warned = false;
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line?;
+        let valid = std::str::from_utf8(&line).ok().and_then(|text| {
+            let seq = serde_json::from_str::<super::Json>(text).ok()?["seq"].as_u64()?;
+            Some((seq, text))
+        });
+        let send = match valid {
+            Some((seq, text)) if seq >= from => text,
+            None if !warned => {
+                warned = true;
+                r#"{"storage":"gap"}"#
+            }
+            _ => continue,
+        };
+        if !each(send) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+    }
+    Ok(())
+}
+
 impl Store {
+    pub(super) fn open(dir: &Path) -> Result<Self, String> {
+        let path = dir.join("journal.jsonl");
+        let file = open_journal(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::journal(file, path)
+    }
+
     fn removed(&self) -> bool {
         match self {
             Self::Journal { path, .. } => path.parent().is_some_and(session_removed),

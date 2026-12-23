@@ -403,7 +403,7 @@ impl RingStore {
         harness: String,
         host_run: String,
     ) -> Result<Self, String> {
-        let store = Self::open_unwritten(dir, log_path, initial_seq(dir, seq_floor), 0, harness, host_run);
+        let store = Self::open_unwritten(dir, log_path, initial_seq(dir, seq_floor)?, 0, harness, host_run);
         store.publish_status()?;
         Ok(store)
     }
@@ -758,22 +758,28 @@ fn previous_status(dir: &Path) -> Json {
         .unwrap_or_default()
 }
 
-pub fn initial_seq(dir: &Path, seq_floor: u64) -> u64 {
+pub fn initial_seq(dir: &Path, seq_floor: u64) -> Result<u64, String> {
     let previous = previous_status(dir);
     let seq = previous["seq"].as_u64().unwrap_or(0);
     let reserved = previous["seqReserved"].as_u64().unwrap_or(0);
-    let (from_journal, _) = journal_tip(&dir.join("journal.jsonl"));
-    seq_floor.max(seq).max(reserved).max(from_journal)
+    let (from_journal, _) = journal_tip(&dir.join("journal.jsonl"))?;
+    Ok(seq_floor.max(seq).max(reserved).max(from_journal))
 }
 
 /// The last seq of the journal at PATH and its prompts' last request id,
 /// 0 for none, in one read: a resumed host numbers on above both.
-pub fn journal_tip(path: &Path) -> (u64, u64) {
-    let Ok(file) = File::open(path) else { return (0, 0) };
+pub fn journal_tip(path: &Path) -> Result<(u64, u64), String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
     let mut tip = (0, 0);
-    for doc in BufReader::new(file).lines().map_while(Result::ok).filter_map(|line| serde_json::from_str::<Json>(&line).ok()) {
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
+        let Ok(doc) = serde_json::from_slice::<Json>(&line) else { continue };
         tip.0 = tip.0.max(doc.get("seq").and_then(Json::as_u64).unwrap_or(0));
         tip.1 = tip.1.max(doc.pointer("/in/romacsRequest").and_then(Json::as_u64).unwrap_or(0));
     }
-    tip
+    Ok(tip)
 }
