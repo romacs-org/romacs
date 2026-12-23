@@ -343,15 +343,17 @@ current value of the variable, otherwise `symbol-value' does.
 If optional COMMENT argument is non-nil, also prompt for a comment and return
 it as the third element in the list."
   (let* ((var (read-variable prompt-var))
+	 ;; An alias has no type of its own.
+	 (option (indirect-variable var))
 	 (minibuffer-help-form `(describe-variable ',var))
 	 (prop (get var 'variable-interactive))
-	 (type (get var 'custom-type))
+	 (type (progn (custom-load-symbol option) (get option 'custom-type)))
 	 (prompt (format prompt-val var))
 	 (val (cond (prop (call-interactively `(lambda (arg) (interactive ,prop) arg)))
 		    (type (custom-type-read
 			   type prompt
 			   (and (boundp var)
-				(funcall (or (get var 'custom-get) #'symbol-value) var))
+				(funcall (or (get option 'custom-get) #'symbol-value) option))
 			   (not (boundp var))))
 		    (t (eval-minibuffer prompt)))))
     (if comment

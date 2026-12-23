@@ -4736,7 +4736,7 @@ replace TYPE's.
 (fn TYPE VALUE)")
 (autoload 'custom-type-secret-p "custom-type"
 "Whether a value of TYPE, a `defcustom' :type, may be a password.
-It is one of a :secret type, or of a choice with such a member.
+It is one of a :secret type, or of a choice with such a member at any depth.
 
 (fn TYPE)")
 (autoload 'custom-type-read "custom-type"

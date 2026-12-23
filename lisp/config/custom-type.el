@@ -448,14 +448,17 @@ The one VALUE fits, unless UNBOUND, is the default."
     (unless chosen (user-error "Nothing chosen"))
     (widget-apply (cdr chosen) :prompt-value prompt value (not (eq chosen current)))))
 
+(defun custom-type--secret-p (widget)
+  "Whether WIDGET, a resolved type, is :secret or a choice that may lead to one."
+  (or (widget-get widget :secret)
+      (and (eq (widget-get widget :prompt-value) #'custom-type--read-choice)
+           (cl-some #'custom-type--secret-p (widget-get widget :args)))))
+
 ;;;###autoload
 (defun custom-type-secret-p (type)
   "Whether a value of TYPE, a `defcustom' :type, may be a password.
-It is one of a :secret type, or of a choice with such a member."
-  (let ((secret-p (lambda (widget) (widget-get widget :secret))) (widget (widget-convert type)))
-    (or (funcall secret-p widget)
-        (and (eq (widget-get widget :prompt-value) #'custom-type--read-choice)
-             (cl-some secret-p (widget-get widget :args))))))
+It is one of a :secret type, or of a choice with such a member at any depth."
+  (custom-type--secret-p (widget-convert type)))
 
 ;;;###autoload
 (defun custom-type-read (type prompt &optional value unbound)

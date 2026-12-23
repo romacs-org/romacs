@@ -274,6 +274,12 @@ Return (RESULT . INITIAL-OR-DEFAULT), what VALUE offered unless UNBOUND."
     (setopt--set option value)
     (custom-declare-variable option 1 "." :type 'integer :group 'lisp)))
 
+(defvaralias 'custom-type-tests--password-alias 'sql-password)
+
+(defcustom custom-type-tests--nested nil "An option with a password two choices down."
+  :type '(choice (const nil) (radio :tag "Password" (integer :tag "Pin") (string :tag "Password" :secret ?*)))
+  :group 'lisp)
+
 (defun custom-type-tests--set-password (command option new)
   "Give OPTION the password NEW as COMMAND asks for it.
 Return what each prompt offered."
@@ -290,7 +296,8 @@ Return what each prompt offered."
 (ert-deftest custom-type-reads-the-shipped-passwords-unseen ()
   (dolist (library '(sql org-mobile canlock url-gw server)) (require library))
   (dolist (option '(sql-password org-mobile-encryption-password canlock-password canlock-password-for-verify
-                                 url-gateway-telnet-password server-auth-key))
+                                 url-gateway-telnet-password server-auth-key
+                                 custom-type-tests--password-alias custom-type-tests--nested))
     (dolist (command '(customize-set-variable customize-set-value customize-save-variable set-variable))
       (ert-info ((format "%s of %s" command option))
         (let ((plist (copy-sequence (symbol-plist option))))

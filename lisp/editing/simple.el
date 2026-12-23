@@ -9839,6 +9839,8 @@ makes it easier to edit it."
 		   (read-variable (format-prompt "Set variable" default-var)
 				  default-var)
 		 (read-variable "Set variable: ")))
+          ;; An alias has no type of its own.
+          (option (indirect-variable var))
 	  (minibuffer-help-form `(describe-variable ',var))
 	  (prop (get var 'variable-interactive))
           (obsolete (car (get var 'byte-obsolete-variable)))
@@ -9855,15 +9857,15 @@ makes it easier to edit it."
                                     (if (symbolp obsolete) "use `%S' instead" "%s"))
                             var obsolete)
                    (sit-for 3))
-                 (custom-load-symbol var)
+                 (custom-load-symbol option)
                  (cond
                   ;; Use VAR's `variable-interactive' property
                   ;; as an interactive spec for prompting.
                   (prop (call-interactively `(lambda (arg)
                                                (interactive ,prop)
                                                arg)))
-                  ((custom-type-secret-p (get var 'custom-type))
-                   (custom-type-read (get var 'custom-type) prompt nil t))
+                  ((custom-type-secret-p (get option 'custom-type))
+                   (custom-type-read (get option 'custom-type) prompt nil t))
                   (t (read-from-minibuffer
                       prompt nil
                       read-expression-map t
