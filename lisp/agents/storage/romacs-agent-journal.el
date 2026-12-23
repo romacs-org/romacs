@@ -201,6 +201,7 @@ THEN, when given, is called once written."
                  (let ((streamed (romacs-agent-streamed session)))
                    (puthash value (or parent (gethash value streamed) t) streamed)))
                 (:compacting (setf (romacs-agent-compacting session) value))
+                (:driver-state (romacs-agent--apply-driver-state session value))
                 (:resume-at (setf (romacs-agent-driver-state session)
                                   (plist-put (romacs-agent-driver-state session) :resume-at value))))))
 

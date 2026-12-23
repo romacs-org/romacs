@@ -384,11 +384,11 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
          (list (list :type 'tool-output :id (gethash "itemId" params) :text (concat message "\n")))))
       ("turn/plan/updated" (list (list :type 'status :text (romacs-agent--codex-plan params (plist-get context :marks)))))
       ("skills/changed" '((:type skills-changed)))
-      ("account/updated" '((:type handshake :state (:usage-read nil :usage-account nil))))
+      ("account/updated" '((:type record-state :state (:driver-state (:usage-read nil :usage-account nil)))))
       ("account/rateLimits/updated"
        (when-let* ((events (romacs-agent--codex-rate-limits-events params)))
          (if (plist-get state :usage-read)
-             (cons '(:type handshake :state (:usage-read nil)) events)
+             (cons '(:type record-state :state (:driver-state (:usage-read nil))) events)
            events)))
       ("thread/tokenUsage/updated" (romacs-agent--codex-token-usage-events state params))
       ((or "thread/name/updated" "thread/started") (romacs-agent--codex-title-events params))
@@ -497,7 +497,8 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
                         (unless (and (hash-table-p result) (eq (gethash "ordinaryUsageAllowed" result) t))
                           "Codex did not confirm ordinary usage")))
              (report (and (not error) (car (romacs-agent--codex-rate-limits-events result)))))
-        (list (list :type 'handshake :state (list :usage-read nil :usage-account (or known account)))
+        (list (list :type 'record-state
+                    :state (list :driver-state (list :usage-read nil :usage-account (or known account))))
               (if report (append report '(:snapshot t))
                 (list :type 'rate-limit :paused (or error "No Codex usage windows"))))))))
 
