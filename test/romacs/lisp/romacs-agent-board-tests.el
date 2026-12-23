@@ -403,6 +403,19 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (should (= (length answered) 1))
           (should (= (length shown) 2)))))))
 
+;; Defect: `a' allowing a tool of a thread whose row showed its worker's question.
+(ert-deftest romacs-agent-board-approves-only-what-its-row-shows ()
+  (romacs-agent-board-tests--with
+    (let ((parent (mk "p" "Parent" 'running 10)) (answered nil))
+      (mk "w" "Worker" 'waiting-approval 5 :options '(:parent "p") :driver-state '(:asks ("q") :questions ("q")))
+      (romacs-agent-board-tests--board
+        (romacs-list-goto "p")
+        (setf (romacs-agent-driver-state parent) '(:asks ("r")))
+        (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (&rest args) (push args answered))))
+          (romacs-agent-board-approve))
+        (should-not answered)
+        (should (equal (mapcar #'car shown) (list parent)))))))
+
 (ert-deftest romacs-agent-board-filter-matches-across-projects ()
   (romacs-agent-board-tests--with
     (mk "a" "Fix the parser" 'idle 10)

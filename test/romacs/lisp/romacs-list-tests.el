@@ -315,14 +315,21 @@ level, that colour's alone."
           ;; An unfocused window's box goes with the last row, and leaves no
           ;; face over the ones that come after.
           (save-window-excursion
+            (delete-other-windows)
             (switch-to-buffer (current-buffer))
-            (let ((look (lambda (rows)
-                          (romacs-list-render (current-buffer) rows 24)
-                          (let ((overlay (romacs-list--inactive-overlay (selected-window))))
-                            (setf (alist-get (selected-window) romacs-list--inactive-ovs) overlay)
-                            (list (overlay-get overlay 'romacs-block) (overlay-get overlay 'face))))))
+            (let* ((list (current-buffer)) (window (selected-window)) (overlays nil)
+                   (look (lambda (rows)
+                           (with-current-buffer list
+                             (romacs-list-render list rows 24)
+                             (romacs-list--unfocus (romacs-list--other-windows))
+                             (let ((overlay (cdr (assq window romacs-list--inactive-ovs))))
+                               (cl-pushnew overlay overlays)
+                               (list (overlay-get overlay 'romacs-block) (overlay-get overlay 'face)))))))
+              (select-window (split-window))
+              (switch-to-buffer "*scratch*")
               (should (equal (mapcar look '(((:kind item :id one)) nil ((:kind item :id two))))
-                             '(((romacs-block :id one) nil) (nil nil) ((romacs-block :id two) nil)))))))
+                             '(((romacs-block :id one) nil) (nil nil) ((romacs-block :id two) nil))))
+              (should (= (length overlays) 1)))))
       (romacs-working-stop (romacs-list--banner-id)))))
 
 (ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()
