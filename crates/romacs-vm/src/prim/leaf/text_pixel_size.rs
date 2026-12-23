@@ -367,7 +367,7 @@ impl Leaf<'_> {
     fn measure_from(&mut self, from: Value, begv: i64, zv: i64) -> std::result::Result<(i64, i64), Fault> {
         if from == Value::NIL { return Ok((begv, 0)); }
         if from == Value::TRUE {
-            return self.accessible_scan(|text| {
+            return self.accessible_scan(usize::MAX, |text| {
                 let mut at = text.iter().position(|b| !b" \t\n\r".contains(b)).unwrap_or(text.len());
                 while at > 0 {
                     at -= 1;
@@ -390,26 +390,38 @@ impl Leaf<'_> {
     fn measure_to(&mut self, to: Value, start: i64, zv: i64) -> std::result::Result<i64, Fault> {
         if to == Value::NIL { return Ok(zv); }
         if to != Value::TRUE { return Ok(self.fix_position(to)?.clamp(start, zv)); }
-        self.accessible_scan(|text| {
-            let mut at = text.iter().rposition(|b| !b" \t\n\r".contains(b)).map_or(0, |i| i + 1);
-            while at < text.len() {
-                let blank = b" \t".contains(&text[at]);
-                at += 1;
-                if !blank { break; }
-            }
-            at
-        })
+        // The buffer's last 64 KiB, or all of it when those are blank.
+        let mut tail = 1 << 16;
+        loop {
+            let mut found = tail == usize::MAX;
+            let end = self.accessible_scan(tail, |text| {
+                let last = text.iter().rposition(|b| !b" \t\n\r".contains(b));
+                found |= last.is_some();
+                let mut at = last.map_or(0, |i| i + 1);
+                while at < text.len() {
+                    let blank = b" \t".contains(&text[at]);
+                    at += 1;
+                    if !blank { break; }
+                }
+                at
+            })?;
+            if found { return Ok(end); }
+            tail = usize::MAX;
+        }
     }
 
-    /// The position SCAN finds in the current buffer's accessible bytes.
+    /// The position SCAN finds in the last TAIL of the current buffer's
+    /// accessible bytes, from the start of a character.
     /// It tests only ASCII blanks; a byte inside a character it passed
     /// becomes the end of that character, as `fetch_char_advance` leaves it.
-    fn accessible_scan(&mut self, scan: impl FnOnce(&[u8]) -> usize) -> std::result::Result<i64, Fault> {
+    fn accessible_scan(&mut self, tail: usize, scan: impl FnOnce(&[u8]) -> usize) -> std::result::Result<i64, Fault> {
         let text = self
             .vm
             .text(self.vm.buffer_cell())
             .map_err(|_| unsupported("in a unibyte buffer"))?;
-        let r = text.accessible();
+        let mut r = text.accessible();
+        r.start.0 = r.start.0.max(r.end.0.saturating_sub(tail));
+        while !text.is_boundary(r.start) { r.start.0 -= 1; }
         let bytes = text.internal_bytes(r.clone()).map_err(Fault::Error)?;
         let mut at = scan(&bytes).min(bytes.len());
         if text.multibyte() {
