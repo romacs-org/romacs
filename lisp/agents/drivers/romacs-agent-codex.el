@@ -319,6 +319,11 @@ steers): each (TEXT IMAGES), oldest first."
   (cl-loop for owed in (plist-get (romacs-agent-driver-state session) :owed)
            when (eq (car owed) :turn) collect (list (nth 2 owed) (nth 3 owed))))
 
+(defun romacs-agent--codex-held-messages (session)
+  "The texts of SESSION's user's steers that missed their turn, not sent again yet."
+  (cl-loop for (kind _ text _ messages) in (plist-get (romacs-agent-driver-state session) :owed)
+           when (and (eq kind :turn) (not messages)) collect text))
+
 (defun romacs-agent--codex-startup-action (state)
   "Return the next Codex startup action from the echoed driver STATE."
   (let ((sent (plist-get state :sent)))
@@ -492,6 +497,7 @@ thread: its rollout, wherever its day put it, compressed or not."
                (let ((state (romacs-agent-driver-state session)))
                  (and (not (plist-get state :compact-turn)) (plist-get state :turn))))
   :interrupt #'romacs-agent--codex-interrupt
+  :held-messages #'romacs-agent--codex-held-messages
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event
   :decode #'romacs-agent--codex-decode

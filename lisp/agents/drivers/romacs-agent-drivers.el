@@ -117,6 +117,9 @@ instances) is derived again when it changes.")
       conversation;
   :input (SESSION TEXT ID)   the object a persistent harness reads as the
       user's message, ID its request id;
+  :held-messages (SESSION)   optional: the texts of the user's messages it
+      was sent and has yet to take, oldest first
+      (`romacs-agent--held-messages');
   :background-waiting (SESSION)   optional: whether SESSION's open turn is
       parked waiting on background workers
       (`romacs-agent--background-waiting-p');
@@ -483,6 +486,15 @@ drawing them optimistically on submit."
               (driver (or (romacs-agent-driver session)
                           (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
     (and (plist-get driver :steer-deferred) t)))
+
+(defun romacs-agent--held-messages (session)
+  "The texts of the user's messages SESSION's harness holds, oldest first.
+Its driver's `:held-messages' says, from what the harness reported."
+  (when-let* ((session)
+              (driver (or (romacs-agent-driver session)
+                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table))))
+              (held (plist-get driver :held-messages)))
+    (funcall held session)))
 
 (defun romacs-agent--background-waiting-p (session)
   "Whether SESSION's open turn is parked waiting on background workers.
