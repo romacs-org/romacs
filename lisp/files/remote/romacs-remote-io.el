@@ -27,7 +27,7 @@
 (declare-function ls-lisp--insert-directory "ls-lisp" (file switches wildcard full-directory-p))
 
 (defun romacs-remote--decode-bytes (bytes filename)
-  "Decode unibyte BYTES for FILENAME using Emacs coding settings."
+  "Decode unibyte BYTES for FILENAME using coding settings."
   (let ((coding (or coding-system-for-read
                     (car (find-operation-coding-system 'insert-file-contents filename))
                     'utf-8-unix)))
@@ -157,7 +157,7 @@ An integer asks only if TO already exists."
 
 (defun romacs-remote--copy-directory (directory newname &optional keep-time parents copy-contents)
   "Recursively copy DIRECTORY to NEWNAME across local or remote hosts.
-As GNU's `copy-directory': NEWNAME becomes the copy, unless it is a
+As with `copy-directory', NEWNAME becomes the copy, unless it is a
 directory name and COPY-CONTENTS is nil, when the copy goes inside it."
   (let* ((src (file-name-as-directory (expand-file-name directory)))
          (to (expand-file-name newname))
@@ -192,7 +192,7 @@ directory name and COPY-CONTENTS is nil, when the copy goes inside it."
     tmp))
 
 (defun romacs-remote--load (file &optional noerror nomessage nosuffix must-suffix)
-  "Load remote Emacs Lisp FILE by streaming it into a temporary local copy."
+  "Load remote Lisp FILE by streaming it into a temporary local copy."
   (let ((local (condition-case err
                    (romacs-remote--file-local-copy file)
                  (error (if noerror nil (signal (car err) (cdr err)))))))

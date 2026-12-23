@@ -288,7 +288,7 @@ The following values can be set:
 - `never'
     Never cleanup the list automatically.
 - A number
-    Cleanup each time Emacs has been idle that number of seconds.
+    Cleanup each time Romacs has been idle that number of seconds.
 - A time string
     Cleanup at specified time string daily, for example at \"11:00pm\".
 
@@ -351,7 +351,7 @@ used as shortcuts to open the Nth file."
 (defcustom recentf-show-messages t
   "Whether to show verbose messages about low-level recentf actions.
 nil means to not show messages related to the recentf machinery.
-t means show messages that were printed by default on Emacs <= 31.1."
+t means show those messages."
   :group 'recentf
   :type 'boolean
   :version "31.1")
@@ -1509,7 +1509,7 @@ That is, remove duplicates, non-kept, and excluded files."
   "Toggle keeping track of opened files (Recentf mode).
 This mode maintains a list of recently opened files and makes it
 easy to visit them.  The recent files list is automatically saved
-across Emacs sessions.
+across sessions.
 
 You can use `recentf-open' or `recentf-open-files' to visit
 files.

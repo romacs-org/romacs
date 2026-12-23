@@ -225,7 +225,7 @@ symbolic link targets, and filenames permission."
 \\<wdired-mode-map>
 In WDired mode, you can edit the names of the files in the
 buffer, the target of the links, and the permission bits of the
-files.  After typing \\[wdired-finish-edit], Emacs modifies the files and
+files.  After typing \\[wdired-finish-edit], Romacs modifies the files and
 directories to reflect your edits.
 
 See `wdired-mode'."
