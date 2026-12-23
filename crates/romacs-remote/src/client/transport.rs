@@ -47,8 +47,7 @@ impl Serve {
     }
 }
 
-/// What every remote script starts with. SSH joins the words after `sh -c`
-/// with spaces, so that `sh` runs only this and the login shell the rest.
+/// What every remote script starts with, as the host may export a BIN.
 const NO_AGENT: &str = "BIN=\"\"; ";
 
 /// Sets BIN to the host's `romacs-remote`. A deployed one comes first, so
@@ -386,8 +385,13 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Result<Command, RpcError
         }
         cmd.arg(format_ssh_dest(target));
     }
-    cmd.args(["--", "sh", "-c", remote_cmd]);
+    cmd.args(["--", &login_command(remote_cmd)]);
     Ok(cmd)
+}
+
+/// What has any login shell run SCRIPT in `sh`: SSH hands it one line.
+fn login_command(script: &str) -> String {
+    format!("exec sh -c '{}'", script.replace('\'', r"'\''"))
 }
 
 fn format_ssh_dest(hop: &Hop) -> String {
@@ -424,8 +428,8 @@ mod tests {
             let sink: EventSink = Arc::new(|_| {});
             let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::default() };
             let mut shell = Command::new("/bin/sh");
-            shell.args(["-c", &format!("sh -c {}", bootstrap_script(serve))]);
-            shell.env("HOME", &dir).env("PATH", format!("{}:{path}", dir.display()));
+            shell.args(["-c", &login_command(&bootstrap_script(serve))]);
+            shell.env("HOME", &dir).env("PATH", format!("{}:{path}", dir.display())).env("BIN", "/bin/false");
             connect_stdio_child(&dial, "test".into(), shell)
         })
     }
