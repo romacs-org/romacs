@@ -80,6 +80,19 @@
           (should (= (romacs-agent-turns session) turns)))
         (should (equal (hash-table-keys pending) (list detached)))))))
 
+(ert-deftest romacs-agent-agy-late-text-leaves-the-queue-open ()
+  (dolist (stop '("cancelled" "end_turn"))
+    (romacs-agent-agy-request-tests--with
+      (let ((id (prompt 10)))
+        (update "sessionUpdate" "agent_message_chunk" "content" (romacs-mcp--object "type" "text" "text" "hel"))
+        (should-not (romacs-agent--goes-p session (romacs-agent-item "next" :kind 'next)))
+        (out "id" id "result" (romacs-mcp--object "stopReason" stop))
+        (update "sessionUpdate" "agent_message_chunk" "content" (romacs-mcp--object "type" "text" "text" "lo"))
+        (should (eq (romacs-agent-state session) 'idle))
+        (romacs-agent-send-later session "next")
+        (should (equal (gethash "method" (last-written)) "session/prompt"))
+        (should-not (romacs-agent-queue session))))))
+
 (defun romacs-agent-agy-request-tests--check-answer (reply)
   (let ((content (gethash "content" (gethash "result" reply))))
     (should (equal (gethash "q1" content) ["Lint, format" "Tests"]))

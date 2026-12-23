@@ -178,7 +178,9 @@
             ((symbol-function 'romacs-agent--kept) #'ignore)
             ((symbol-function 'romacs-agent--send-held) #'ignore))
     (let ((romacs-agent-caught-up-functions nil) (romacs-agent--advance-function (and status #'romacs-agent--advance)))
-      (romacs-agent--supervisor-attached session 'proc (romacs-mcp--object "ring" t "state" (or status "ask") "seq" seq)))))
+      (romacs-agent--supervisor-attached
+       session 'proc (unless (eq (romacs-agent-harness session) 'agy)
+                       (romacs-mcp--object "ring" t "state" (or status "ask") "seq" seq))))))
 
 (defun romacs-agent-approval-tests--reply (session)
   (let ((romacs-agent--sessions (make-hash-table :test #'equal))
@@ -214,8 +216,13 @@
           (should (eq (null (romacs-agent-asks session)) (eq romacs-agent-approval-policy 'allow)))
           (feed "in" (romacs-agent-approval-tests--reply session))
           (should (zerop (hash-table-count (romacs-agent-approvals session))))
-          (should (eq (romacs-agent-state session) 'running))
-          (should-not (romacs-agent--goes-p session (romacs-agent-item "queued" :kind 'next)))
+          ;; Agy can emit detached text with no further update or open prompt.
+          (let ((next (romacs-agent-item "queued" :kind 'next)))
+            (if (eq harness 'agy)
+                (progn (should (eq (romacs-agent-state session) 'idle))
+                       (should (romacs-agent--goes-p session next)))
+              (should (eq (romacs-agent-state session) 'running))
+              (should-not (romacs-agent--goes-p session next))))
           (feed "out" (if (eq harness 'agy) (romacs-agent-approval-tests--wake harness t)
                         (romacs-agent-approval-tests--end harness prompt)))
           (romacs-agent--apply-event session '(:type answered :request-id "own"))

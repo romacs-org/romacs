@@ -561,10 +561,8 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
 (defun romacs-agent--apply-handshake (session patch)
   "Fold PATCH and reflect turns the harness starts without a local input."
   (romacs-agent--apply-driver-state session patch)
-  (when (and (plist-member patch :turn-open) (memq (romacs-agent-state session) '(idle running)))
-    (setf (romacs-agent-state session)
-          (romacs-agent--attached-state nil (romacs-agent-input-seq session) (romacs-agent-completed-seq session)
-                                        (plist-get patch :turn-open)))))
+  (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
+    (setf (romacs-agent-state session) 'running)))
 
 (defun romacs-agent--attached-state (approvals-p input-seq completed-seq &optional turn-open)
   "Derive state from APPROVALS-P, INPUT-SEQ, COMPLETED-SEQ and TURN-OPEN.

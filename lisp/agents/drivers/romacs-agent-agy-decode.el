@@ -194,9 +194,7 @@ any non-plan mode under bypass is reported as `bypass'."
     (append (unless (and (stringp reply) (string-suffix-p "\n" reply))
               (list (list :type 'delta :text "\n" :message msg)))
             (list (list :type 'message-end :message msg)
-                  (list :type 'handshake :state (if (eq (plist-get state :turn-open) 'wake)
-                                                    '(:msg-open nil :turn-open nil)
-                                                  '(:msg-open nil)))))))
+                  (list :type 'handshake :state (list :msg-open nil))))))
 
 (defun romacs-agent--agy-session-subagent-patch (context state)
   "Build `:seen-subagents', `:seen-seeded', and `:retired-subagents' patch."
@@ -441,8 +439,6 @@ message with words, as Codex's: `:reply-msg', else an open message (live load)."
              (reply (cond (own (concat (plist-get context :reply) text)) (words text) (t (plist-get context :reply))))
              (notice (romacs-agent--agy-quota-notice text))
              (patch (append (unless open (list :msg-open msg-id :msg-part part))
-                            (unless (or open (plist-get state :prompt) (plist-get state :turn-open))
-                              '(:turn-open wake))
                             (when (and words (not (equal msg-id (plist-get state :reply-msg)))) (list :reply-msg msg-id))
                             (romacs-agent--agy-promote-bg-tools state)
                             (when (plist-get state :waiting-bg) '(:waiting-bg nil))
