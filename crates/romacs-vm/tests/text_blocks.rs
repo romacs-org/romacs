@@ -44,13 +44,15 @@ fn a_block_carries_its_plist() {
     let card = plain.blocks[0].face.expect("a face");
     assert_eq!(plain.faces[card.0 as usize].background, [0x10, 0x20, 0x30]);
     assert_eq!(plain.blocks, [Block { bytes: 0..4, depth: 0, face: Some(card), edge: false, rail: None, extent: Extent::Full, radius: 8.0, left: 0.0,
-                                      inset_right: 0.0, bleed: (0.0, 0.0), open: [false; 2] }]);
+                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), open: [false; 2] }]);
     // Columns of ten pixels, or pixels in a list, as a `space' display's.
     eval(&mut vm, r#"(progn (erase-buffer) (insert (blk "one\n" :face '(:inherit blk-card :weight bold) :edge t :rail 'blk-rail :radius 3.5 :extent 'fit
                                                        :left 1.5 :inset-right '(7) :bleed '(14 . 6))))"#);
     let full = window(&mut vm);
     let block = &full.blocks[0];
-    assert_eq!((block.edge, block.extent, block.radius.to_bits(), block.bleed), (true, Extent::Fit, 3.5f32.to_bits(), (14.0, 6.0)));
+    assert_eq!((block.edge, block.extent, block.radius.to_bits(), block.bleed), (true, Extent::Fit, 3.5f32.to_bits(), (14.0, [6.0; 2])));
+    eval(&mut vm, r#"(progn (erase-buffer) (insert (blk "one\n" :face 'blk-card :bleed '(0 -3 . 1))))"#);
+    assert_eq!(window(&mut vm).blocks[0].bleed, (0.0, [-3.0, 1.0]));
     assert_eq!((block.left.to_bits(), block.inset_right.to_bits()), (15.0f32.to_bits(), 7.0f32.to_bits()));
     assert_eq!(full.faces[block.face.unwrap().0 as usize].weight, 700);
     assert_eq!(full.faces[block.rail.unwrap().0 as usize].foreground, [255, 0, 0]);
@@ -127,7 +129,7 @@ fn a_malformed_block_draws_nothing_and_signals_nothing() {
     let mut vm = session();
     for value in ["t", "5", "\"s\"", "'(other :face blk-card)", "'(romacs-block)", "'(romacs-block :face)", "'(romacs-block :id 1)", "'(romacs-block . 3)",
                   "'(romacs-block :face blk-card . 4)", "'((romacs-block :face blk-card :radius big))", "'(romacs-block :face blk-card :radius -1)",
-                  "'(romacs-block :face blk-card :bleed 3)", "'(romacs-block :face blk-card :left (a))", "'(romacs-block :face blk-card :extent wide)",
+                  "'(romacs-block :face blk-card :bleed 3)", "'(romacs-block :face blk-card :bleed (0 1 . x))", "'(romacs-block :face blk-card :left (a))", "'(romacs-block :face blk-card :extent wide)",
                   "(let ((v (list 'romacs-block :face 'blk-card))) (nconc v v))", "'(romacs-block . romacs-block)", "[romacs-block]"] {
         assert!(texts(&mut vm, &format!("(progn (erase-buffer) (insert (propertize \"ab\" 'romacs-block {value})) nil)")).is_empty(), "{value}");
     }

@@ -34,8 +34,9 @@ pub struct Block {
     pub radius: f32,
     pub left: f32,
     pub inset_right: f32,
-    /// How far the box grows past its rows, on each side and up and down.
-    pub bleed: (f32, f32),
+    /// How far the box grows past its rows: on each side, then up and
+    /// down. Negative, how far it stands inside them.
+    pub bleed: (f32, [f32; 2]),
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
@@ -46,7 +47,7 @@ pub struct Block {
 #[must_use]
 pub fn blocks_fit(blocks: &[Block], text: &str, faces: usize) -> bool {
     blocks.iter().all(|block| {
-        let sizes = [block.radius, block.left, block.inset_right, block.bleed.0, block.bleed.1];
+        let sizes = [block.radius, block.left, block.inset_right, block.bleed.0, block.bleed.1[0], block.bleed.1[1]];
         block.bytes.start < block.bytes.end
             && text.is_char_boundary(block.bytes.start)
             && text.is_char_boundary(block.bytes.end)

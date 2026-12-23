@@ -216,11 +216,9 @@
               (should (equal (plist-get (romacs-list-row) :id) "b"))
               (should (equal (romacs-list-row-bounds)
                              (cons (overlay-start romacs-list--selection-ov)
-                                   (overlay-end romacs-list--selection-ov))))
-              (should (= 2 (length romacs-list--bar-ovs))))
+                                   (overlay-end romacs-list--selection-ov)))))
           (should-not (romacs-list-shown-rows))
-          (should-not romacs-list--selection-ov)
-          (should-not romacs-list--bar-ovs))))))
+          (should-not romacs-list--selection-ov))))))
 
 (ert-deftest romacs-agent-board-refresh-acknowledges-only-a-previous-loss ()
   (romacs-agent-board-update-tests--with

@@ -351,14 +351,16 @@ Nord's frost cyan on info.")
       (cl-loop for (h . rest) on hues do (should (romacs-ui-faces--apart-p h rest 35))))))
 
 (ert-deftest romacs-ui-faces-tint-cards-at-one-weight ()
-  ;; One Oklch lightness step off the background (up on a dark theme, at
-  ;; least to 0.2 near black; down on a light one), one low chroma, a hue
-  ;; of its own per tone.
+  ;; One Oklch lightness step: up from the lighter of background and
+  ;; floating glass on a dark theme, at least to 0.25 near black, so a card
+  ;; stands out on either; down from the background on a light one.  One
+  ;; low chroma, a hue of its own per tone.
   (pcase-dolist (`(,name . ,colours) (append (list (assq 'dark romacs-ui-tests--themes))
                                              romacs-ui-tests--accent-themes romacs-ui-tests--collapsing-themes))
     (ert-info ((format "%s" name))
       (let* ((specs (romacs-ui-faces-derive colours))
              (bg (car (romacs-color-oklab (plist-get colours :bg))))
+             (base (max bg (car (romacs-color-oklab (plist-get colours :glass)))))
              (tints (mapcar (lambda (tone) (romacs-ui-tests--attr specs (romacs-ui-surface-face tone) :background))
                             '(info warning note error))))
         (should (= (length (delete-dups (copy-sequence tints))) (length tints)))
@@ -366,7 +368,9 @@ Nord's frost cyan on info.")
           (pcase-let ((`(,l ,a ,b) (romacs-color-oklab tint)))
             (should (< (sqrt (+ (* a a) (* b b))) 0.045))
             (if (< bg 0.5)
-                (should (< (abs (- l (max (+ bg 0.045) 0.2))) 0.012))
+                ;; Less only where the text needs it.
+                (should (or (< (abs (- l (max (+ base 0.045) 0.25))) 0.012)
+                            (and (< (+ bg 0.03) l (+ base 0.045)) (< (romacs-color-contrast (plist-get colours :fg) tint) 8.0))))
               (should (< (abs (- l (- bg 0.035))) 0.006)))))))))
 
 (ert-deftest romacs-ui-faces-cover-every-face-and-tint-cards ()

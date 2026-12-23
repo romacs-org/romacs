@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, 0.0), open: [false; 2] }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), open: [false; 2] }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -56,11 +56,22 @@ fn a_full_box_spans_the_text_area_over_its_rows() {
     assert_eq!(made.len(), 1);
     assert_eq!(cells(made[0].bounds), at([0.0, 20.0, 1.0, 3.0]));
     assert_eq!((made[0].fill, made[0].base, made[0].edge), (Some(Color::from_pixel(0x0028_3c5a)), Color::from_pixel(0), None));
-    let inset = Block { left: column, inset_right: 2.0 * column, bleed: (column, cell().0), edge: true, rail: Some(FaceHandle(1)), ..block(3..9, Extent::Full) };
+    let inset = Block { left: column, inset_right: 2.0 * column, bleed: (column, [cell().0; 2]), edge: true, rail: Some(FaceHandle(1)), ..block(3..9, Extent::Full) };
     let made = boxes(&window(text, 6, vec![inset]));
     assert_eq!(cells(made[0].bounds), at([0.0, 19.0, 0.0, 4.0]));
     let ink = Some(Color::from_pixel(0x00c8_6432));
     assert_eq!((made[0].edge, made[0].rail), (ink, ink));
+}
+
+#[test]
+fn a_box_stands_inside_its_rows_and_its_corners_stay_out_of_sight() {
+    let within = |bytes| Block { bleed: (0.0, [-3.0, 1.0]), ..block(bytes, Extent::Full) };
+    let made = boxes(&window("ab\ncd\nef\ngh\n", 6, vec![within(3..9)]));
+    assert_eq!((made[0].bounds.y, made[0].bounds.height), (cell().0 + 3.0, 2.0 * cell().0 - 2.0));
+    // Cut by the window's end, no corner shows there.
+    let inside = Block { bleed: (0.0, [-9.0; 2]), ..block(3..9, Extent::Full) };
+    let made = boxes(&window("ab\ncd\nef\ngh\n", 2, vec![inside]));
+    assert!(made[0].bounds.bottom() >= 2.0 * cell().0 + made[0].radius);
 }
 
 #[test]
@@ -159,7 +170,7 @@ fn a_scrolled_full_box_stays_and_the_others_move_with_their_text() {
 fn a_block_moves_no_row_and_no_glyph() {
     let text = format!("abc\n{}\n\nxyz\n", "words of text ".repeat(6));
     let bare = window(&text, 8, vec![]);
-    let nested = vec![Block { bleed: (9.0, 7.0), ..block(0..60, Extent::Full) }, block(4..30, Extent::Fit), block(6..9, Extent::Inline)];
+    let nested = vec![Block { bleed: (9.0, [7.0; 2]), ..block(0..60, Extent::Full) }, block(4..30, Extent::Fit), block(6..9, Extent::Inline)];
     let (plain, plain_end) = lay_out(&mut LayoutEngine::new().unwrap(), &bare);
     let (boxed, boxed_end) = lay_out(&mut LayoutEngine::new().unwrap(), &WindowSnapshot { blocks: nested, ..bare });
     assert_eq!(plain_end, boxed_end);
