@@ -56,26 +56,26 @@ runs.  Resume an ended session with `romacs-agent-resume'."
   "Interrupt SESSION's turn; queued messages stay.  A per-turn harness's
 run ends (its supervisor journals the exit): the next message continues
 its thread."
-  (let ((connection (romacs-agent-connection session))
-        (how (funcall (romacs-agent--harness-get session :interrupt) session))
-        (turn (and (memq (romacs-agent-state session) '(running waiting-approval))
-                   (romacs-agent-turns session))))
-    (pcase how
-      ;; The harness alone: the supervisor goes on to journal its exit.
-      ('signal (when-let* (((process-live-p (romacs-agent-connection session)))
-                           (pid (romacs-agent-harness-pid session)))
-                 (signal-process pid 'TERM)))
-      ('nil (user-error "Session %s has no turn to interrupt yet" (romacs-agent-title session)))
-      (_ (unless (romacs-agent--control-ready-p session connection)
-           (unless (or (process-live-p connection) (and (romacs-agent-host-socket session)
-                                                        (processp (romacs-agent--attach session 0))))
-             (romacs-agent--message-ended session))
-           (user-error "Try interrupting again once the session catches up"))
-         (prog1 (romacs-agent--line session how)
-           (when (and turn (romacs-agent--control-ready-p session connection)
-                      (memq (romacs-agent-state session) '(running waiting-approval))
-                      (eql (romacs-agent-turns session) turn))
-             (romacs-agent--apply-driver-state session (list :stopping-turn turn))))))))
+  (let ((connection (romacs-agent-connection session)))
+    (unless (or (romacs-agent--per-turn-p session) (romacs-agent--control-ready-p session connection))
+      (unless (or (process-live-p connection) (and (romacs-agent-host-socket session)
+                                                   (processp (romacs-agent--attach session 0))))
+        (romacs-agent--message-ended session))
+      (user-error "Try interrupting again once the session catches up"))
+    (let ((how (funcall (romacs-agent--harness-get session :interrupt) session))
+          (turn (and (memq (romacs-agent-state session) '(running waiting-approval))
+                     (romacs-agent-turns session))))
+      (pcase how
+        ;; The harness alone: the supervisor goes on to journal its exit.
+        ('signal (when-let* (((process-live-p (romacs-agent-connection session)))
+                             (pid (romacs-agent-harness-pid session)))
+                   (signal-process pid 'TERM)))
+        ('nil (user-error "Session %s has no turn to interrupt yet" (romacs-agent-title session)))
+        (_ (prog1 (romacs-agent--line session how)
+             (when (and turn (romacs-agent--control-ready-p session connection)
+                        (memq (romacs-agent-state session) '(running waiting-approval))
+                        (eql (romacs-agent-turns session) turn))
+               (romacs-agent--apply-driver-state session (list :stopping-turn turn)))))))))
 
 ;;; Attachment framing, draining and sentinel
 

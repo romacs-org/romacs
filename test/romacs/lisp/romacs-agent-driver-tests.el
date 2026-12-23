@@ -20,6 +20,19 @@
      (dolist (cell romacs-agent--drivers) (puthash (car cell) cell romacs-agent--driver-table))
      ,@body))
 
+(ert-deftest romacs-agent-driver-per-turn-interrupt-during-replay ()
+  (romacs-agent-driver-test--registry
+    (romacs-agent-define-harness 'testdrv :lifetime 'per-turn :interrupt (lambda (_) 'signal))
+    (let ((session (romacs-agent-test-attach (romacs-agent--make :id "signal" :harness 'testdrv)))
+          sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-agent-harness-pid) (lambda (_) 123))
+                    ((symbol-function 'signal-process) (lambda (pid sig) (setq sent (list pid sig)))))
+            (setf (romacs-agent-caught-up session) nil)
+            (romacs-agent-interrupt session)
+            (should (equal sent '(123 TERM))))
+        (delete-process (romacs-agent-connection session))))))
+
 (ert-deftest romacs-agent-driver-registry ()
   (romacs-agent-driver-test--registry
     (romacs-agent-define-harness 'testdrv :lifetime 'per-turn :config-variable "TESTDRV_HOME"

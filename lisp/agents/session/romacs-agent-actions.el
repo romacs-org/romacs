@@ -28,6 +28,12 @@
   (unless (romacs-agent--harness-free-p session)
     (user-error "Session %s is busy: switch to %s once this turn ends" (romacs-agent-title session) mode)))
 
+(defun romacs-agent--check-mode-note (session)
+  "Check SESSION before building a mode or plan request consumes an id."
+  (romacs-agent--check-note session)
+  (when (and (process-live-p (romacs-agent-connection session)) (not (romacs-agent-caught-up session)))
+    (user-error "Try changing mode again once the session catches up")))
+
 (defun romacs-agent--change-mode (session options action note)
   "Apply OPTIONS and ACTION to SESSION, journal NOTE and save the result.
 ACTION is a live mode line, `restart', or nil for a change by options alone."
@@ -35,8 +41,6 @@ ACTION is a live mode line, `restart', or nil for a change by options alone."
          (live (process-live-p connection))
          (line (and live (hash-table-p action) action))
          (restart (and live (eq action 'restart))))
-    (when (and line (not (romacs-agent--control-ready-p session connection)))
-      (user-error "Try changing mode again once the session catches up"))
     (when restart (romacs-agent--check-mode-relaunch session (plist-get options :mode)))
     ;; A mode report during the send can fill in :plan-from.  The manifest
     ;; write can wait for a reattachment, so save the current options last.
@@ -70,7 +74,7 @@ effect on the next turn."
              (was-plan (plist-get options :plan))
              (now (romacs-agent-permission-mode session)))
         (unless (and (not was-plan) (equal mode now) (equal mode (plist-get options :mode)))
-          (romacs-agent--check-note session)
+          (romacs-agent--check-mode-note session)
           (let* ((setter (romacs-agent--harness-get session :set-mode))
                  (plan-fn (and was-plan (not setter) (romacs-agent--harness-get session :plan)))
                  (action (cond (setter (funcall setter session mode))
@@ -93,7 +97,7 @@ launch."
          (from (or (plist-get options :plan-from) (and now (not (equal now "plan")) now)
                    (plist-get options :mode))))
     (unless (eq (and (plist-get options :plan) t) (and on t))
-      (romacs-agent--check-note session)
+      (romacs-agent--check-mode-note session)
       (romacs-agent--change-mode
        session (append (and on (list :plan t)) (and on from (list :plan-from from))
                        (romacs-agent--without options '(:plan :plan-from)))

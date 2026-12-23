@@ -565,10 +565,11 @@
             (romacs-agent-harness-session session) "thread"
             (romacs-agent-driver-state session) '(:turn "turn" :prompt "prompt"))
       (should-error (romacs-agent-interrupt session) :type 'user-error)
-      (when (eq driver 'claude)
+      (when (memq driver '(claude agy))
         (should-error (romacs-agent-set-mode session "default") :type 'user-error)
         (should-error (romacs-agent-set-plan session t) :type 'user-error)
         (should-not (romacs-agent-options session)))
+      (should (= (romacs-agent-requests session) (romacs-agent-inputs session)))
       (should-not written))))
 
 (ert-deftest romacs-agent-plan-selection-stays-on-its-attachment ()
