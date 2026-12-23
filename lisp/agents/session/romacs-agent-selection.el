@@ -352,16 +352,23 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
     ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
     ;; journal is this server's to note the switch in.
     (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
-    (let (launched)
+    ;; Moving clears the limit.  Looking up the files or writing the
+    ;; manifest can let Stop run, even after the continuation was queued.
+    (let ((limited (romacs-agent-limited session)) launched)
       (unwind-protect
           (progn
             (romacs-agent--commit-switch session)
-            (when romacs-agent--resume-function
-              ;; Its turn is over: what waits is next, not that turn again.
-              (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
-              (setq launched t)))
+            (cond ((and limited (not (romacs-agent--limit-allowed-p session)))
+                   (when-let* ((item (cl-find romacs-agent--limit-continue (romacs-agent-queue session)
+                                              :key #'romacs-agent-item-own :test #'equal)))
+                     (romacs-agent--dequeue session item)))
+                  (romacs-agent--resume-function
+                   ;; Its turn is over: what waits is next, not that turn again.
+                   (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
+                   (setq launched t))))
         (when (and (not launched) (romacs-agent--finish-selection-resume session))
-          (romacs-agent--changed session))))))
+          (romacs-agent--changed session)))
+      (unless launched (romacs-agent--resume-promised session)))))
 
 ;;; Another instance of its harness
 
