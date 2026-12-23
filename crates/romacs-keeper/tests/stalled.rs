@@ -8,10 +8,11 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use romacs_keeper::proto::{self, kind};
+use romacs_keeper::proto::{self, kind, Row};
+use romacs_keeper::spawn::Status;
 use romacs_keeper::client::WaitError;
 use romacs_keeper::Client;
-use romacs_record::{Decoder, Hello, Writer};
+use romacs_record::{Decoder, Handle, Hello, Writer};
 
 /// Well under the ten seconds a wait would otherwise last.
 const PROMPT: Duration = Duration::from_millis(250);
@@ -114,6 +115,41 @@ fn a_stopped_request_breaks_the_link_until_it_heals() {
     client.heal().unwrap();
     assert_eq!(client.broken(), None);
     assert_eq!(client.info().unwrap().pid, 2, "the answer comes from the new connection");
+    drop(keeper.join().unwrap());
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A connection that ends with no exec's notice breaks the link, so the
+/// session heals it. A change of state read before the end is kept.
+#[test]
+fn a_connection_that_ends_while_pumped_heals_and_keeps_its_events() {
+    let (path, listener) = socket("eof");
+    let row = Row { handle: Handle::from_raw(3).unwrap(), tag: "t".into(), version: 1, metadata: Vec::new(), kept: true, deadline: 0,
+                    pid: 9, status: Status::Exited(0), owner: 1, owner_alive: true, open: 0 };
+    let sent = row.clone();
+    let keeper = std::thread::spawn(move || {
+        let (mut first, _) = listener.accept().unwrap();
+        hello(&mut first);
+        records(&mut first, 1);
+        let mut wire = Vec::new();
+        romacs_record::record::encode(1, proto::CLASS, kind::EVENT, &sent.write(Writer::default().u8(0)).finish(), &mut wire);
+        first.write_all(&wire).unwrap();
+        drop(first);
+        let (mut second, _) = listener.accept().unwrap();
+        hello(&mut second);
+        second
+    });
+    let mut client = Client::attach(&path).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    let gone = loop {
+        match client.pump() {
+            Err(why) => break why,
+            Ok(_) => assert!(Instant::now() < end, "the end was never seen"),
+        }
+    };
+    assert_eq!(client.broken(), Some(gone.as_str()));
+    client.heal().unwrap();
+    assert_eq!(client.pump().unwrap(), [romacs_keeper::Event::Status(row)]);
     drop(keeper.join().unwrap());
     let _ = std::fs::remove_file(&path);
 }

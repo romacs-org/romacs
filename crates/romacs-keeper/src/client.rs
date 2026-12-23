@@ -359,7 +359,9 @@ impl Client {
         error
     }
 
-    /// Take what arrived unasked, without waiting.
+    /// Take what arrived unasked, without waiting. A connection that ends
+    /// with no exec's notice breaks the link ([`Self::heal`]), and the
+    /// events read before its end stay queued.
     ///
     /// # Errors
     /// The keeper's death, by pid, or the link broken.
@@ -367,15 +369,15 @@ impl Client {
         if let Some(why) = &self.broken { return Err(format!("the link to the keeper (pid {}) broke ({why}); heal it first", self.keeper.pid)); }
         let result = loop {
             match self.take() {
-                Ok(Some(record)) if record.kind == kind::EVENT => self.event(&record)?,
+                Ok(Some(record)) if record.kind == kind::EVENT => if let Err(e) = self.event(&record) { break Err(e) },
                 Ok(Some(_)) => {}
                 Ok(None) => break Ok(()),
                 Err(e) => break Err(e),
             }
         };
         // An exec's notice is the last thing an old keeper sends.
-        if self.events.back() == Some(&Event::Exec) { return Ok(self.events.drain(..).collect()); }
-        result.map(|()| self.events.drain(..).collect())
+        if let Err(e) = result && self.events.back() != Some(&Event::Exec) { return Err(self.break_link(WaitError::Failed(e)).into()); }
+        Ok(self.events.drain(..).collect())
     }
 
     /// Become the connection FRESH, which must reach the same incarnation
