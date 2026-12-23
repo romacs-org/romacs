@@ -323,7 +323,7 @@ RET on the rule shows the cost."
           (text (concat " " (string-join facts " · "))))
      (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
      (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
-                 'romacs-agent-log-full (and cost (cons nil (format "This turn cost $%.2f." cost))))))
+                 'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost))))))
   (romacs-agent-log-rounds-end))
 
 (defun romacs-agent-log--retire-offer ()
