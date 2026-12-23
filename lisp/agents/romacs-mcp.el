@@ -578,8 +578,8 @@ The printed value is bounded; effects are not rolled back on failure."
  (romacs-mcp--schema nil nil) (lambda (_) (romacs-mcp-identity))
  (romacs-mcp--object "readOnlyHint" t))
 (romacs-mcp-register-tool
- "romacs_help" "Every tool, by group, with one line each. With query (a topic or question, as \"restart\" \
-or \"mail accounts\"): what the Romacs manual says of it, with the commands' current keys and the options' values."
+ "romacs_help" "Every tool, by group, with one line each. With query (part of a \
+heading, as \"restarting\" or \"mail\"): that section of the Romacs manual, with current keys. No match lists the headings."
  (romacs-mcp--schema '(("query" . "string")) nil) #'romacs-mcp--help
  (romacs-mcp--object "readOnlyHint" t))
 ;; The editor's own, until a layer registers a richer one (romacs-agent-tools's,
