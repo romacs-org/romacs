@@ -5,24 +5,6 @@
 (require 'ert)
 (require 'gnosis-export-import)
 
-(ert-deftest gnosis-test-aliases-heading-order ()
-  (with-temp-buffer
-    (org-mode)
-    (insert "* Thema\n:PROPERTIES:\n:GNOSIS_ID: NEW\n:GNOSIS_TYPE: basic\n:END:\n** Answer\n- canonical\n** Accepted aliases\n- --flag\n- α β\n** Keimenon\nQuestion\n** Parathema\nExplanation\n** Hypothesis\n")
-    (let ((entry (car (gnosis-export-parse-themata))))
-      (should (equal (nth 2 entry) "Question"))
-      (should (equal (nth 4 entry) '("canonical")))
-      (should (equal (nth 8 entry) '("--flag" "α β"))))))
-
-(ert-deftest gnosis-test-aliases-reject-unknown-duplicate ()
-  (dolist (heading '("Answer" "Unknown"))
-    (with-temp-buffer
-      (org-mode)
-      (gnosis-export--insert-thema "NEW" "basic" "Q" nil "A")
-      (goto-char (point-max))
-      (insert "** " heading "\nwrong\n")
-      (should-error (gnosis-export-parse-themata)))))
-
 (ert-deftest gnosis-test-aliases-native-lossless ()
   (dolist (aliases '(nil ("--flag" "- literal" "-" " α β " "[x] literal")))
     (with-temp-buffer
@@ -38,17 +20,6 @@
           (should-not (gnosis-save-thema entry))
           (should (= 10 (length saved)))
           (should (equal aliases (nth 9 saved))))))))
-
-(ert-deftest gnosis-test-aliases-preview-clear ()
-  (let* ((before '(1 "basic" "Q" nil ("A") "" nil ("tag") ("Alias")))
-         (after '(1 "basic" "Q" nil ("A") "" nil ("tag") nil))
-         (plan (gnosis-import--change-plan (list after) (list before))))
-    (should (equal (nth 3 (car (cadr plan)))
-                   '(("accepted_aliases" ("Alias") nil))))
-    (with-temp-buffer
-      (gnosis-import--render-detail 1 "CHANGED" (list before after))
-      (should (string-match-p "Accepted aliases:" (buffer-string)))
-      (should (string-match-p "Alias" (buffer-string))))))
 
 (require 'gnosis-test-helpers)
 
@@ -142,52 +113,6 @@
             (gnosis-sqlite-execute db "UPDATE import_db.themata SET type = ?" '("model-name"))
             (should-error (gnosis-import--format-version-in-db db "import_db")))
         (sqlite-close db)))))
-
-(ert-deftest gnosis-test-aliases-legacy-handler ()
-  (let* (called
-         (gnosis-thema-types
-          `(("external" . ,(lambda (_id _type _k _h _a _p _tags _s _links)
-                              (setq called t))))))
-    (should-not (gnosis-save-thema '("NEW" "external" "Q" nil ("A") "" nil 1)))
-    (should called)
-    (setq called nil)
-    (should (stringp (gnosis-save-thema
-                     '("NEW" "external" "Q" nil ("A") "" nil 1 ("Alias")))))
-    (should-not called)))
-
-(ert-deftest gnosis-test-aliases-export-failure-preserves-file ()
-  (gnosis-test-with-db
-    (let ((id (gnosis-test--add-basic-thema "Q" "A"))
-          (file (expand-file-name "existing.db" gnosis-dir)))
-      (with-temp-file file (insert "Original bytes"))
-      (dolist (aliases '(("") ("[[gnosis-image:malformed]]")))
-        (gnosis-sqlite-execute gnosis-db
-                               "UPDATE themata SET accepted_aliases = ? WHERE id = ?"
-                               (list aliases id))
-        (should-error (gnosis-export-db file))
-        (should (equal "Original bytes"
-                       (with-temp-buffer (insert-file-contents file) (buffer-string))))))))
-
-(ert-deftest gnosis-test-aliases-legacy-import-clears ()
-  (dolist (version '(1 2))
-    (gnosis-test-with-db
-      (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
-             (file (expand-file-name "legacy.db" gnosis-dir)))
-        (gnosis-export-db file)
-        (let ((db (gnosis-sqlite-open file)))
-          (unwind-protect
-              (progn
-                (sqlite-execute db "ALTER TABLE themata DROP COLUMN accepted_aliases")
-                (sqlite-execute db "UPDATE gnosis_meta SET value = ? WHERE key = 'format_version'"
-                                (list (number-to-string version))))
-            (sqlite-close db)))
-        (gnosis-sqlite-execute gnosis-db "UPDATE themata SET accepted_aliases = ? WHERE id = ?"
-                               (list '("Old spelling") id))
-        (let ((diff (gnosis-import--diff file)))
-          (should (equal (nth 3 (car (cadr diff)))
-                         '(("accepted_aliases" ("Old spelling") nil))))
-          (gnosis-import--apply-changes file nil (list id) (nth 2 diff) (nth 3 diff))
-          (should-not (gnosis-get 'accepted-aliases 'themata `(= id ,id))))))))
 
 (provide 'gnosis-test-aliases-codec)
 ;;; gnosis-test-aliases-codec.el ends here

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -121,6 +122,30 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("--config", command)
         self.assertEqual(command[command.index("--cargo-profile") + 1], "gate")
         self.assertEqual(command[command.index("--test") + 1], "regression")
+
+    def test_stage_leaves_code_generation_tests_to_gate_and_says_so(self):
+        entries = (("small", "a::cost"), ("small::all", "regression::deep"), ("small::other", "one"), ("else", "c"))
+        library = "binary_id(=small) & test(=a::cost)"
+        alone = "binary_id(=small::regression) & test(=deep)"
+        own = "binary_id(=small::other) & test(=one)"
+        with patch.dict(sys.modules, impact=SimpleNamespace(NONINCREMENTAL_TESTS="LIST", nonincremental_tests=lambda root: entries)):
+            for chosen, expected in (((), f"not (({library}))"),
+                                     (("--test", "regression"), f"not (({alone}))"),
+                                     (("--test", "regression", "--test", "other", "--lib"), f"not (({library}) | ({alone}) | ({own}))"),
+                                     (("-E", "test(x) | test(y)"), f"(test(x) | test(y)) & not (({library}))")):
+                result, calls, text, _ = self.invoke(["--profile", "stage", *chosen])
+                command = calls[0][0]
+                self.assertEqual((result, command[4], command[command.index("-E") + 1]), (0, "stage", expected))
+                self.assertIn("NOT RUN: any selected test of LIST", text)
+            self.assertNotIn("-E", self.invoke(["--profile", "gate"])[1][0][0])
+        self.assertEqual(loop.incremental_filter("small", ["--test", "all"], None, entries),
+                         "not ((binary_id(=small::all) & test(=regression::deep)))")
+        self.assertEqual(loop.incremental_filter("small", ["--lib"], None, entries[1:]), None)
+
+    def test_gate_is_not_incremental_whatever_is_inherited(self):
+        for profile, value in (("gate", "0"), ("dev-fast", "1")):
+            calls = self.invoke(["--profile", profile], extra_env={"CARGO_INCREMENTAL": "1"})[1]
+            self.assertEqual(calls[0][1]["CARGO_INCREMENTAL"], value)
 
     def test_list_and_invalid_target_never_build(self):
         result, calls, text, _ = self.invoke(["--test", "regression", "--list"])
