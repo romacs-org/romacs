@@ -99,12 +99,12 @@ pub(crate) fn word_flags(cx: &mut Leaf<'_>, chars: &[u32]) -> std::result::Resul
 
 defsubr! { name = "capitalize", gnu = "casefiddle.c:400", effect = Reads,
 fn capitalize(cx, object: Value) {
-    capitalized(cx, object, false)
+    cx.quittable(|cx| capitalized(cx, object, false))
 }}
 
 defsubr! { name = "upcase-initials", gnu = "casefiddle.c:418", effect = Reads,
 fn upcase_initials(cx, object: Value) {
-    capitalized(cx, object, true)
+    cx.quittable(|cx| capitalized(cx, object, true))
 }}
 
 /// `case_character`'s one-character titlecase of CODE at a word start: its
