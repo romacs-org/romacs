@@ -44,6 +44,7 @@ EXCEPTIONS = {
     ("lisp/elisp/tools/lisp-mnt.el", "Free Software Foundation"),
     ("lisp/elisp/tools/lisp-mnt.el", "NON-FSF-OK"),
     ("lisp/elisp/tools/lisp-mnt.el", "GNU ident(1)"),
+    ("lisp/help/finder-inf.el", "GNU tools for C/C++"),  # as in flymake-cc.el
     ("lisp/help/help-mode.el", "\"(emacs)\""),  # the manual a node with no file is in
     ("lisp/help/info-xref.el", "\"(emacs)\""),
     ("lisp/help/info-look.el", "(emacs)"),  # manuals looked up when installed
