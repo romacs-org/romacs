@@ -236,9 +236,8 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
       (romacs-agent-log-queue--change 'hold item t)
       ;; A draft put aside for an earlier prompt, since cleared, is none of
       ;; the message's: it waits for the end of the edit.
-      (when romacs-agent-log--recalled
-        (setq romacs-agent-log--draft-loose romacs-agent-log--draft-kept)
-        (romacs-agent-log--recall-end))
+      (setq romacs-agent-log--draft-loose (romacs-agent-log--draft-unsent))
+      (romacs-agent-log--recall-end)
       (setq romacs-agent-log-queue--editing item)
       ;; Its row says it is held, and the line under the rows how it goes
       ;; back, whatever tells views of the change.
@@ -250,12 +249,10 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
        :show 'open))))
 
 (defun romacs-agent-log-queue--let-go ()
-  "The composer holds no queued message any more: a draft that waited for
-it comes back, and the edit kept meanwhile is given up, also for an older
-image, before a redraw that may fail."
+  "The composer holds no queued message any more: what is unsent comes
+back to it, before a redraw that may fail."
   (setq romacs-agent-log-queue--editing nil)
-  (romacs-agent-log--draft-put-back (current-buffer))
-  (romacs-agent-log--draft-take (romacs-agent-log--draft-unsent))
+  (romacs-agent-log--draft-put-back)
   (romacs-agent-log--separator t))
 
 (defun romacs-agent-log-queue-put-back ()

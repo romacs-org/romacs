@@ -261,7 +261,7 @@ timers left, those they leave too; `floating' says which."
         (romacs-agent-log--draft-from-image " image" 3000.0)
         (should-error (romacs-agent-log-queue-put-back) :type 'user-error)
         (should-not romacs-agent-log-queue--editing))
-      (should (equal (draft chat) "gone image")))))
+      (should (equal (draft chat) "gone\n\n image")))))
 
 (ert-deftest romacs-agent-draft-of-an-image-comes-though-the-redraw-fails ()
   ;; The message is back in its queue, or it went.
@@ -278,7 +278,7 @@ timers left, those they leave too; `floating' says which."
             (should (equal (should-error (romacs-agent-log-queue-put-back)) '(error "No redraw"))))
           (should-not romacs-agent-log-queue--editing)
           (should-not romacs-agent-log--draft-loose))
-        (should (equal (draft chat) (if gone "queued image" " image")))))))
+        (should (equal (draft chat) (if gone "queued\n\n image" " image")))))))
 
 (ert-deftest romacs-agent-draft-a-directory-out-of-reach-is-tried-again ()
   (skip-unless (/= (user-uid) 0))
@@ -541,8 +541,8 @@ back, and `put-back' ends the edit as RET does."
       (should (equal (draft (romacs-agent-log-desktop-restore nil nil image)) "")))))
 
 (ert-deftest romacs-agent-draft-edited-queued-message-discarded-stays-so ()
-  ;; Also one behind an earlier prompt, and with a draft waiting for it.
-  (dolist (how '(edited recalled waiting))
+  ;; Also one behind an earlier prompt.
+  (dolist (how '(edited recalled))
     (romacs-agent-draft-tests--editing
       (when floating
         (type chat ", edited")
@@ -639,7 +639,9 @@ back, and `put-back' ends the edit as RET does."
     ;; An own draft M-p put aside, its prompt cleared, then a queue edit.
     ('aside (funcall type "mine") (romacs-agent-log-history-previous)
             (romacs-agent-log--edit-draft (lambda () (delete-region romacs-agent-log--input (point-max))))
-            (romacs-agent-log-queue-edit))))
+            (romacs-agent-log-queue-edit))
+    ('aside-edited (romacs-agent-draft-tests--state 'aside type) (funcall type "!"))
+    ('aside-recalled (romacs-agent-draft-tests--state 'aside-edited type) (romacs-agent-log-history-previous))))
 
 (defun romacs-agent-draft-tests--act (act)
   "Do ACT in this chat; t when it is an error of the user's."
@@ -679,7 +681,12 @@ back, and `put-back' ends the edit as RET does."
     (edited-recalled m-n "queued!" "queued!" "queued" t)
     (aside none "queued" "mine" "queued" t)
     (aside ret "mine" "mine" "queued" nil)
-    (aside m-p "old" "mine" "queued" t)))
+    (aside m-p "old" "mine" "queued" t)
+    (aside-edited none "queued!" "queued!\n\nmine" "queued" t)
+    (aside-edited ret "mine" "mine" "queued!" nil)
+    (aside-edited m-p "old" "queued!\n\nmine" "queued" t)
+    (aside-recalled ret "mine" "mine" "old" nil)
+    (aside-recalled m-n "queued!" "queued!\n\nmine" "queued" t)))
 
 (defmacro romacs-agent-draft-tests--in-state (state &rest body)
   "BODY in a chat with a queued message, its composer brought to STATE.
@@ -731,7 +738,8 @@ back, and `put-back' ends the edit as RET does."
   ;; The chat killed: by an agent what is unsent comes back, by the user it
   ;; is asked about once, and given up; the message waits as it was.
   (pcase-dolist (`(,state ,saved) '((own "mine") (recalled "mine") (unedited "") (edited "queued!")
-                                    (edited-recalled "queued!") (aside "mine")))
+                                    (edited-recalled "queued!") (aside "mine")
+                                    (aside-edited "queued!\n\nmine") (aside-recalled "queued!\n\nmine")))
     (dolist (how '(agent killed-just agent-both user))
       (ert-info ((format "%s %s" state how))
         (romacs-agent-draft-tests--in-state state
@@ -745,9 +753,52 @@ back, and `put-back' ends the edit as RET does."
           (setq chat (open))
           (let ((want (if (eq how 'user) "" saved))) (check want want "queued" nil)))))))
 
+(ert-deftest romacs-agent-draft-table-of-a-message-gone ()
+  ;; The message under edit leaves its queue: RET says so, and all that is
+  ;; unsent is in the composer, the prompt M-p showed no part of it.
+  (pcase-dolist (`(,state ,want) '((unedited "queued") (edited "queued!") (edited-recalled "queued!")
+                                   (aside "queued\n\nmine") (aside-edited "queued!\n\nmine")
+                                   (aside-recalled "queued!\n\nmine")))
+    (dolist (killed '(nil again just))
+      (ert-info ((format "%s, killed %s" state killed))
+        (romacs-agent-draft-tests--in-state state
+          (romacs-agent--dequeue session item)
+          (when killed (kill-composer))
+          (when (eq killed 'again) (later))
+          (with-current-buffer chat
+            (should (romacs-agent-draft-tests--act 'ret))
+            (should-not romacs-agent-log-queue--editing)
+            (should (romacs-agent-draft-tests--act 'm-n)))
+          (later)
+          (should (equal (draft chat) want))
+          (should (equal (kept) want))
+          (should-not sent))))))
+
+(ert-deftest romacs-agent-draft-table-of-images-restored-in-an-edit ()
+  ;; An image's draft held already, whole or as a piece, comes once; any
+  ;; other waits for the edit's end, however alike.
+  (pcase-dolist (`(,state ,image ,saved ,after)
+                 '((edited "queue" "queued!\n\nqueue" "queue")
+                   (edited "queued!" "queued!" "")
+                   (aside "image" "mine\n\nimage" "mine\n\nimage")
+                   (aside-edited "image" "queued!\n\nmine\n\nimage" "mine\n\nimage")
+                   (aside-edited "mine" "queued!\n\nmine" "mine")
+                   (aside-edited "queued!\n\nmine" "queued!\n\nmine" "mine")))
+    (ert-info ((format "%s %S" state image))
+      (romacs-agent-draft-tests--in-state state
+        (with-current-buffer chat
+          (romacs-agent-log--draft-from-image image (+ (float-time) 1000))
+          (should (equal (romacs-agent-log--draft-saved) saved))
+          (romacs-agent-log--edit-draft (lambda () (delete-region romacs-agent-log--input (point-max))))
+          (romacs-agent-draft-tests--act 'ret))
+        (later)
+        (check after after "queued" nil)))))
+
 (ert-deftest romacs-agent-draft-table-of-discarding ()
-  ;; The composer killed by the user: nothing typed asks nothing.
-  (dolist (state '(own recalled edited edited-recalled aside))
+  ;; The composer killed by the user: what is typed in it goes, asked about
+  ;; once, and an own draft waiting for the edit's end comes back.
+  (pcase-dolist (`(,state ,after) '((own "") (recalled "") (edited "") (edited-recalled "")
+                                    (aside-edited "mine") (aside-recalled "mine")))
     (ert-info ((format "%s" state))
       (romacs-agent-draft-tests--in-state state
         (when floating
@@ -757,14 +808,26 @@ back, and `put-back' ends the edit as RET does."
                       ((symbol-function 'romacs-agent--run-hook) (lambda (&rest call) (push call late))))
               (kill-composer)
               (should (= asked 1))
-              (check "" "" "queued" nil)
-              (setf (romacs-agent-queue session) (list item next))
-              (cl-letf (((symbol-function 'romacs-agent-log-queue--target) (lambda () next)))
-                (with-current-buffer chat (romacs-agent-log-queue-edit))))
+              (later)
+              (check after after "queued" nil)
+              (when (equal after "")
+                (setf (romacs-agent-queue session) (list item next))
+                (cl-letf (((symbol-function 'romacs-agent-log-queue--target) (lambda () next)))
+                  (with-current-buffer chat (romacs-agent-log-queue-edit)))))
             (dolist (call late) (apply #'run-hook-with-args call))
-            (should (eq (romacs-agent-item-held next) t))
-            (should (eq (buffer-local-value 'romacs-agent-log-queue--editing chat) next))
-            (should (equal (draft chat) "next"))))))))
+            (when (equal after "")
+              (should (eq (romacs-agent-item-held next) t))
+              (should (eq (buffer-local-value 'romacs-agent-log-queue--editing chat) next))
+              (should (equal (draft chat) "next")))))))))
+
+(ert-deftest romacs-agent-draft-composer-with-only-a-draft-waiting-asks-nothing ()
+  ;; Nothing typed in it is lost: the edit goes on, and the draft waits.
+  (romacs-agent-draft-tests--in-state 'aside
+    (when floating
+      (let ((noninteractive nil) (this-command 'kill-buffer))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (ert-fail "Asked")))) (kill-composer)))
+      (later)
+      (check "queued" "mine" "queued" t))))
 
 (provide 'romacs-agent-log-draft-keep-tests)
 ;;; romacs-agent-log-draft-keep-tests.el ends here
