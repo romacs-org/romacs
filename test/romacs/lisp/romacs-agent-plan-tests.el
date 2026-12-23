@@ -371,6 +371,7 @@
 (defun romacs-agent-plan-tests--during-save (driver close check)
   "Run CHECK on DRIVER with a reattachment or CLOSE during manifest save."
   (let* ((kill-emacs-hook nil)
+         (romacs-agent--notes-host #'ignore)
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (romacs-agent--held-notes (make-hash-table :test #'equal))
          (dir (make-temp-file "agent-mode-" t))
