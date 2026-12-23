@@ -6,7 +6,7 @@
 use super::spans::spans_with;
 use super::runs::{runs, Run};
 use super::{Kind, Span};
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
 
 /// A grid's text and runs, and its width with room for every column.
@@ -209,14 +209,23 @@ fn carry(spans: &mut Vec<Span>, runs: &[Run], piece: Range<usize>, at: usize) {
     }
 }
 
+/// Why a source has no aligned table.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unaligned {
+    NoTable,
+    /// Row ROW, the header the first, has cells past the header's last,
+    /// which the parser drops.
+    ExtraCells { row: usize },
+}
+
 /// SOURCE, a pipe table, with its columns aligned: each cell padded to its
 /// column's widest as COLUMNS counts characters, on the side its delimiter
-/// row's colons say, and the delimiter row as wide. None when SOURCE holds
-/// no table. The source's other lines (around the table) are left out.
-pub(crate) fn align(source: &str, columns: &dyn Fn(char) -> usize) -> Option<String> {
+/// row's colons say, and the delimiter row as wide. The source's other
+/// lines (around the table) are left out.
+pub(crate) fn align(source: &str, columns: &dyn Fn(char) -> usize) -> Result<String, Unaligned> {
     let source = &source[super::FrontMatter::read(source).end()..];
     let (aligns, rows) = align_rows(source)?;
-    let count = rows.iter().map(Vec::len).max()?.max(aligns.len());
+    let count = aligns.len();
     let width = |s: &str| s.chars().map(columns).sum::<usize>();
     let widths: Vec<usize> = (0..count)
         .map(|i| rows.iter().filter_map(|r| r.get(i)).map(|c| width(c)).max().unwrap_or(0).max(3))
@@ -250,31 +259,40 @@ pub(crate) fn align(source: &str, columns: &dyn Fn(char) -> usize) -> Option<Str
             out.push_str(&line(rule));
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 /// Alignments and trimmed cell texts of SOURCE's first table, in one parse.
-fn align_rows(source: &str) -> Option<(Vec<pulldown_cmark::Alignment>, Vec<Vec<String>>)> {
+fn align_rows(source: &str) -> Result<(Vec<pulldown_cmark::Alignment>, Vec<Vec<String>>), Unaligned> {
     let mut aligns = None;
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut in_table = false;
+    let mut cells_end = 0;
     for (event, range) in Parser::new_ext(source, super::spans::options()).into_offset_iter() {
         match event {
             Event::Start(Tag::Table(a)) if aligns.is_none() => {
                 aligns = Some(a);
                 in_table = true;
             }
-            Event::End(pulldown_cmark::TagEnd::Table) if in_table => break,
+            Event::End(TagEnd::Table) if in_table => break,
             Event::Start(Tag::TableHead | Tag::TableRow) if in_table => rows.push(Vec::new()),
             Event::Start(Tag::TableCell) if in_table => {
+                cells_end = range.end;
                 if let Some(row) = rows.last_mut() {
                     row.push(cell_text(source, range).1);
+                }
+            }
+            Event::End(TagEnd::TableRow) if in_table => {
+                // Only the last cell's closing pipe may follow it.
+                let rest = source[cells_end..range.end].trim();
+                if !rest.strip_prefix('|').unwrap_or(rest).is_empty() {
+                    return Err(Unaligned::ExtraCells { row: rows.len() });
                 }
             }
             _ => {}
         }
     }
-    Some((aligns?, rows))
+    Ok((aligns.ok_or(Unaligned::NoTable)?, rows))
 }
 
 /// SOURCE's table rows, header first: each cell's text and inline runs.
@@ -288,7 +306,7 @@ fn rows(source: &str, known: &dyn Fn(&str) -> bool) -> Vec<Vec<Cell>> {
     for (event, range) in Parser::new_ext(source, super::spans::options()).into_offset_iter() {
         match event {
             Event::Start(Tag::Table(_)) if rows.is_empty() => in_table = true,
-            Event::End(pulldown_cmark::TagEnd::Table) if in_table => {
+            Event::End(TagEnd::Table) if in_table => {
                 in_table = false;
                 if !rows.is_empty() {
                     break;
@@ -389,7 +407,24 @@ mod tests {
             aligned,
             "| a   | b c |  d  |\n| :-- | --: | :-: |\n| 1   | 222 |     |\n"
         );
-        assert!(align("no table here\n", &narrow).is_none());
+        assert_eq!(align("no table here\n", &narrow), Err(Unaligned::NoTable));
+    }
+
+    #[test]
+    fn align_refuses_cells_past_the_header() {
+        let table = |row: &str| align(&format!("| A | B |\n|---|---|\n| 1 | 2 |\n{row}\n"), &narrow);
+        for row in ["| x | y | KEEP |", "| x | y | KEEP", "x | y | KEEP", "| x | y | |"] {
+            assert_eq!(table(row), Err(Unaligned::ExtraCells { row: 3 }), "{row}");
+        }
+        for (row, aligned) in [
+            ("| x | y\\|z |", "| x   | y\\|z |"),
+            ("| x |", "| x   |     |"),
+            ("| x | y", "| x   | y   |"),
+            ("x | y |  ", "| x   | y   |"),
+        ] {
+            let text = table(row).expect(row);
+            assert_eq!(text.lines().last(), Some(aligned), "{row}");
+        }
     }
 
     #[test]

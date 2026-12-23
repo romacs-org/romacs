@@ -227,15 +227,17 @@ impl Leaf<'_> {
     }
 
     /// SOURCE, a pipe table, with its columns aligned, characters as wide
-    /// as `string-width` counts them; nil when SOURCE holds no table.
+    /// as `string-width` counts them; nil when SOURCE holds no table, an
+    /// error when a row has more cells than the header.
     pub(crate) fn markdown_table_align(&mut self, source: Value) -> R<Value> {
         let view = self.string_view(source).map_err(|_| Fault::Wrong("stringp", source))?;
         let text: String = view.chars().filter_map(char::from_u32).collect();
         let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        Ok(match markdown::align(&text, &|c| rule.width(u32::from(c))) {
-            Some(aligned) => self.make_string(aligned.into_bytes(), true),
-            None => Value::NIL,
-        })
+        match markdown::align(&text, &|c| rule.width(u32::from(c))) {
+            Ok(aligned) => Ok(self.make_string(aligned.into_bytes(), true)),
+            Err(markdown::Unaligned::NoTable) => Ok(Value::NIL),
+            Err(markdown::Unaligned::ExtraCells { row }) => Err(Fault::Error(format!("Table row {row} has more cells than its header"))),
+        }
     }
 
     /// The current buffer, once faces may be written to it silently: its

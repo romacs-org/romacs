@@ -90,7 +90,7 @@ fn markdown_links(cx, beg: Value, end: Value) {
 
 // (romacs-markdown--table-align SOURCE): SOURCE, a pipe table, its columns
 // padded to their widest cell on the side its delimiter row names; nil when
-// SOURCE holds no table.
+// SOURCE holds no table, an error when a row has more cells than its header.
 defsubr! { name = "romacs-markdown--table-align", gnu = "romacs:markdown", effect = Reads,
 fn markdown_table_align(cx, source: Value) {
     cx.markdown_table_align(source)
