@@ -117,7 +117,7 @@
   "Whether to increment the SOA serial number automatically.
 
 If this variable is t, the serial number is incremented upon each save of
-the file.  If it is `ask', Emacs asks for confirmation whether it should
+the file.  If it is `ask', Romacs asks for confirmation whether it should
 increment the serial upon saving.  If nil, serials must be incremented
 manually with \\[dns-mode-soa-increment-serial]."
   :type '(choice (const :tag "Always" t)

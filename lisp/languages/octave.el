@@ -970,7 +970,7 @@ output is passed to the filter `inferior-octave-output-digest'."
 
 (defun inferior-octave-directory-tracker (string)
   "Tracks `cd' commands issued to the inferior Octave process.
-Use \\[inferior-octave-resync-dirs] to resync if Emacs gets confused."
+Use \\[inferior-octave-resync-dirs] to resync if Romacs gets confused."
   (when inferior-octave-directory-tracker-resync
     (or (inferior-octave-resync-dirs 'noerror)
         (setq inferior-octave-directory-tracker-resync nil)))

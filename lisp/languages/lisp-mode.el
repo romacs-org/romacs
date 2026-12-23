@@ -452,7 +452,7 @@ This will generate compile-time constants from BINDINGS."
         ;; forms used by mh-e, calendar, etc.
         (,lisp-mode-autoload-regexp (3 'font-lock-warning-face prepend)
                                     (2 'font-lock-function-name-face prepend t)))
-      "Subdued level highlighting for Emacs Lisp mode.")
+      "Subdued level highlighting for Romacs Lisp mode.")
 
     (defconst lisp-cl-font-lock-keywords-1
       `( ;; Definitions.
@@ -537,7 +537,7 @@ This will generate compile-time constants from BINDINGS."
           0 '(face font-lock-warning-face
                     help-echo "Confusable character"))
          ))
-      "Gaudy level highlighting for Emacs Lisp mode.")
+      "Gaudy level highlighting for Romacs Lisp mode.")
 
     (defconst lisp-cl-font-lock-keywords-2
       (append
@@ -586,19 +586,19 @@ This will generate compile-time constants from BINDINGS."
 (define-obsolete-variable-alias 'lisp-font-lock-keywords
   'lisp-el-font-lock-keywords "24.4")
 (defvar lisp-el-font-lock-keywords lisp-el-font-lock-keywords-1
-  "Default expressions to highlight in Emacs Lisp mode.")
+  "Default expressions to highlight in Romacs Lisp mode.")
 (defvar lisp-cl-font-lock-keywords lisp-cl-font-lock-keywords-1
   "Default expressions to highlight in Lisp modes.")
 
 ;; Support backtrace mode.
 (defconst lisp-el-font-lock-keywords-for-backtraces lisp-el-font-lock-keywords
-  "Default highlighting from Emacs Lisp mode used in Backtrace mode.")
+  "Default highlighting from Romacs Lisp mode used in Backtrace mode.")
 (defconst lisp-el-font-lock-keywords-for-backtraces-1 lisp-el-font-lock-keywords-1
-  "Subdued highlighting from Emacs Lisp mode used in Backtrace mode.")
+  "Subdued highlighting from Romacs Lisp mode used in Backtrace mode.")
 (defconst lisp-el-font-lock-keywords-for-backtraces-2
   (remove (assoc 'lisp--match-hidden-arg lisp-el-font-lock-keywords-2)
           lisp-el-font-lock-keywords-2)
-  "Gaudy highlighting from Emacs Lisp mode used in Backtrace mode.")
+  "Gaudy highlighting from Romacs Lisp mode used in Backtrace mode.")
 
 (defun lisp-string-in-doc-position-p (listbeg startpos)
   "Return non-nil if a doc string may occur at STARTPOS inside a list.
@@ -1459,7 +1459,7 @@ Any non-integer value means do not use a different value of
 
 (defvar lisp-fill-paragraphs-as-doc-string t
   "Whether `lisp-fill-paragraph' should fill strings as Elisp doc strings.
-The default behavior of `lisp-fill-paragraph' is tuned for filling Emacs
+The default behavior of `lisp-fill-paragraph' is tuned for filling Romacs
 Lisp doc strings, with their special treatment for the first line.
 Specifically, strings are filled in a narrowed context to avoid filling
 surrounding code, which means any leading indent is disregarded, which
@@ -1467,12 +1467,10 @@ can cause the filled string to extend passed the configured
 `fill-column' variable value.  If you would rather fill the string in
 its original context, disregarding the special conventions of Elisp doc
 strings, and want to ensure the `fill-column' value is more strictly
-respected, set this variable to nil.  Doing so makes
-`lisp-fill-paragraph' behave as it used to in Emacs 27 and prior
-versions.")
+respected, set this variable to nil.")
 
 (defun lisp-fill-paragraph (&optional justify)
-  "Like \\[fill-paragraph], but handle Emacs Lisp comments and docstrings.
+  "Like \\[fill-paragraph], but handle Romacs Lisp comments and docstrings.
 If any of the current line is a comment, fill the comment or the
 paragraph of it that point is in, preserving the comment's indentation
 and initial semicolons."

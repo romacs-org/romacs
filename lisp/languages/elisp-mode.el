@@ -1,4 +1,4 @@
-;;; elisp-mode.el --- Emacs Lisp mode  -*- lexical-binding:t -*-
+;;; elisp-mode.el --- Romacs Lisp mode  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-1986, 1999-2026 Free Software Foundation, Inc.
 
@@ -34,7 +34,7 @@
 (eval-when-compile (require 'subr-x))
 
 (define-abbrev-table 'emacs-lisp-mode-abbrev-table ()
-  "Abbrev table for Emacs Lisp mode.
+  "Abbrev table for Romacs Lisp mode.
 It has `lisp-mode-abbrev-table' as its parent."
   :parents (list lisp-mode-abbrev-table))
 
@@ -48,7 +48,7 @@ It has `lisp-mode-abbrev-table' as its parent."
   "Syntax table used in `emacs-lisp-mode'.")
 
 (defvar-keymap emacs-lisp-mode-map
-  :doc "Keymap for Emacs Lisp mode.
+  :doc "Keymap for Romacs Lisp mode.
 All commands in `lisp-mode-shared-map' are inherited by this map."
   :parent lisp-mode-shared-map
   "M-TAB" #'completion-at-point
@@ -59,8 +59,8 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
   "C-M-q" #'indent-pp-sexp)
 
 (easy-menu-define emacs-lisp-mode-menu emacs-lisp-mode-map
-  "Menu for Emacs Lisp mode."
-  '("Emacs-Lisp"
+  "Menu for Romacs Lisp mode."
+  '("Emacs-Lisp" :label "Elisp"
     ["Indent Line" lisp-indent-line]
     ["Indent Region" indent-region
      :help "Indent each nonblank line in the region"
@@ -77,7 +77,7 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
     ["Evaluate Buffer" eval-buffer
      :help "Execute the current buffer as Lisp code"]
     ["Interactive Expression Evaluation" ielm
-     :help "Interactively evaluate Emacs Lisp expressions"]
+     :help "Interactively evaluate Romacs Lisp expressions"]
     "---"
     ["Byte-compile This File" emacs-lisp-byte-compile
      :help "Byte compile the file containing the current buffer"]
@@ -279,7 +279,7 @@ Comments in the form will be lost."
             (string-to-syntax "'")))))
      start end)))
 
-(defgroup elisp nil "Emacs Lisp editing support." :version "31.1" :group 'lisp)
+(defgroup elisp nil "Romacs Lisp editing support." :version "31.1" :group 'lisp)
 
 (defcustom elisp-fontify-semantically nil
   "Whether to highlight symbols according to their semantic meaning.
@@ -313,47 +313,47 @@ code analysis."
 (defface elisp-symbol-at-mouse
   '((((background light)) :background "#fff6d8")
     (((background dark))  :background "#00422a"))
-  "Face for highlighting the symbol at mouse in Emacs Lisp code."
+  "Face for highlighting the symbol at mouse in Lisp code."
   :version "31.1")
 
 (defface elisp-free-variable
   '((t :underline t :foreground reset :inherit font-lock-variable-use-face))
-  "Face for highlighting free (special) variables in Emacs Lisp code."
+  "Face for highlighting free (special) variables in Lisp code."
   :version "31.1")
 
 (defface elisp-special-variable-declaration '((t :inherit elisp-free-variable))
-  "Face for highlighting free variable declarations in Emacs Lisp code."
+  "Face for highlighting free variable declarations in Lisp code."
   :version "31.1")
 
 (defface elisp-condition '((t :foreground "red"))
-  "Face for highlighting `condition-case' conditions in Emacs Lisp code."
+  "Face for highlighting `condition-case' conditions in Lisp code."
   :version "31.1")
 
 (defface elisp-major-mode-name
   '((((background light)) :foreground "#006400")
     (((background dark))  :foreground "#4ade80"))
-  "Face for highlighting major mode names in Emacs Lisp code.")
+  "Face for highlighting major mode names in Lisp code.")
 
 (defface elisp-face '((t :inherit font-lock-type-face))
-  "Face for highlighting face names in Emacs Lisp code."
+  "Face for highlighting face names in Lisp code."
   :version "31.1")
 
 (defface elisp-symbol-role
   '((default :inherit font-lock-function-call-face)
     (((background light)) :foreground "#00008b")
     (((background dark))  :foreground "#5c9cff"))
-  "Face for highlighting symbol role names in Emacs Lisp code."
+  "Face for highlighting symbol role names in Lisp code."
   :version "31.1")
 
 (defface elisp-symbol-role-definition
   '((default :inherit font-lock-function-name-face)
     (((background light)) :foreground "#00008b")
     (((background dark))  :foreground "#5c9cff"))
-  "Face for highlighting symbol role definitions in Emacs Lisp code."
+  "Face for highlighting symbol role definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-function '((t :inherit font-lock-function-call-face))
-  "Face for highlighting function calls in Emacs Lisp code."
+  "Face for highlighting function calls in Lisp code."
   :version "31.1")
 
 (defface elisp-non-local-exit '((t :inherit elisp-function :underline "red"))
@@ -364,43 +364,43 @@ code analysis."
   '((default :inherit elisp-function)
     (((background light)) :foreground "#2f4f4f")
     (((background dark))  :foreground "#7fa9a9"))
-  "Face for highlighting unknown functions/macros in Emacs Lisp code."
+  "Face for highlighting unknown functions/macros in Lisp code."
   :version "31.1")
 
 (defface elisp-macro '((t :inherit font-lock-keyword-face))
-  "Face for highlighting macro calls in Emacs Lisp code."
+  "Face for highlighting macro calls in Lisp code."
   :version "31.1")
 
 (defface elisp-special-form '((t :inherit elisp-macro))
-  "Face for highlighting special forms in Emacs Lisp code."
+  "Face for highlighting special forms in Lisp code."
   :version "31.1")
 
 (defface elisp-throw-tag '((t :inherit font-lock-constant-face))
-  "Face for highlighting `catch'/`throw' tags in Emacs Lisp code."
+  "Face for highlighting `catch'/`throw' tags in Lisp code."
   :version "31.1")
 
 (defface elisp-feature '((t :inherit font-lock-constant-face))
-  "Face for highlighting feature names in Emacs Lisp code."
+  "Face for highlighting feature names in Lisp code."
   :version "31.1")
 
 (defface elisp-rx
   '((((background light)) :foreground "#00008b")
     (((background dark))  :foreground "#5c9cff"))
-  "Face for highlighting `rx' constructs in Emacs Lisp code."
+  "Face for highlighting `rx' constructs in Lisp code."
   :version "31.1")
 
 (defface elisp-theme '((t :inherit font-lock-constant-face))
-  "Face for highlighting custom theme names in Emacs Lisp code."
+  "Face for highlighting custom theme names in Lisp code."
   :version "31.1")
 
 (defface elisp-binding-variable
   '((t :slant italic :inherit font-lock-variable-name-face))
-  "Face for highlighting binding occurrences of variables in Emacs Lisp code."
+  "Face for highlighting binding occurrences of variables in Lisp code."
   :version "31.1")
 
 (defface elisp-bound-variable
   '((t :slant italic :foreground reset :inherit font-lock-variable-use-face))
-  "Face for highlighting bound occurrences of variables in Emacs Lisp code."
+  "Face for highlighting bound occurrences of variables in Lisp code."
   :version "31.1")
 
 (defface elisp-shadowing-variable
@@ -418,7 +418,7 @@ code analysis."
   :version "31.1")
 
 (defface elisp-warning-type '((t :inherit font-lock-type-face))
-  "Face for highlighting byte-compilation warning type names in Emacs Lisp."
+  "Face for highlighting byte-compilation warning type names in Lisp."
   :version "31.1")
 
 (defface elisp-function-property-declaration '((t :inherit font-lock-variable-use-face))
@@ -426,7 +426,7 @@ code analysis."
   :version "31.1")
 
 (defface elisp-thing '((t :inherit font-lock-type-face))
-  "Face for highlighting `thing-at-point' \"thing\" names in Emacs Lisp."
+  "Face for highlighting `thing-at-point' \"thing\" names in Lisp."
   :version "31.1")
 
 (defface elisp-slot '((t :inherit font-lock-builtin-face))
@@ -434,19 +434,19 @@ code analysis."
   :version "31.1")
 
 (defface elisp-widget-type '((t :inherit font-lock-type-face))
-  "Face for highlighting widget type names in Emacs Lisp code."
+  "Face for highlighting widget type names in Lisp code."
   :version "31.1")
 
 (defface elisp-type '((t :inherit font-lock-type-face))
-  "Face for highlighting object type names in Emacs Lisp code."
+  "Face for highlighting object type names in Lisp code."
   :version "31.1")
 
 (defface elisp-group '((t :inherit font-lock-type-face))
-  "Face for highlighting customization group names in Emacs Lisp code."
+  "Face for highlighting customization group names in Lisp code."
   :version "31.1")
 
 (defface elisp-nnoo-backend '((t :inherit font-lock-type-face))
-  "Face for highlighting `nnoo' backend names in Emacs Lisp code."
+  "Face for highlighting `nnoo' backend names in Lisp code."
   :version "31.1")
 
 (defface elisp-ampersand '((t :inherit font-lock-type-face))
@@ -454,64 +454,64 @@ code analysis."
   :version "31.1")
 
 (defface elisp-constant '((t :inherit font-lock-builtin-face))
-  "Face for highlighting self-evaluating symbols in Emacs Lisp code."
+  "Face for highlighting self-evaluating symbols in Lisp code."
   :version "31.1")
 
 (defface elisp-defun '((t :inherit font-lock-function-name-face))
-  "Face for highlighting function definitions in Emacs Lisp code."
+  "Face for highlighting function definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-defmacro '((t :inherit elisp-defun))
-  "Face for highlighting macro definitions in Emacs Lisp code."
+  "Face for highlighting macro definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-defvar '((t :inherit font-lock-variable-name-face))
-  "Face for highlighting variable definitions in Emacs Lisp code."
+  "Face for highlighting variable definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-defface '((t :inherit font-lock-variable-name-face))
-  "Face for highlighting face definitions in Emacs Lisp code."
+  "Face for highlighting face definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-icon '((t :inherit font-lock-type-face))
-  "Face for highlighting icon names in Emacs Lisp code."
+  "Face for highlighting icon names in Lisp code."
   :version "31.1")
 
 (defface elisp-deficon '((t :inherit elisp-icon))
-  "Face for highlighting icon definitions in Emacs Lisp code."
+  "Face for highlighting icon definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-oclosure '((t :inherit font-lock-type-face))
-  "Face for highlighting OClosure type names in Emacs Lisp code."
+  "Face for highlighting OClosure type names in Lisp code."
   :version "31.1")
 
 (defface elisp-defoclosure '((t :inherit elisp-oclosure))
-  "Face for highlighting OClosure type definitions in Emacs Lisp code."
+  "Face for highlighting OClosure type definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-coding '((t :inherit font-lock-type-face))
-  "Face for highlighting coding system names in Emacs Lisp code."
+  "Face for highlighting coding system names in Lisp code."
   :version "31.1")
 
 (defface elisp-defcoding '((t :inherit elisp-coding))
-  "Face for highlighting coding system definitions in Emacs Lisp code."
+  "Face for highlighting coding system definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-charset '((t :inherit font-lock-type-face))
-  "Face for highlighting charset names in Emacs Lisp code."
+  "Face for highlighting charset names in Lisp code."
   :version "31.1")
 
 (defface elisp-defcharset '((t :inherit elisp-charset))
-  "Face for highlighting charset definitions in Emacs Lisp code."
+  "Face for highlighting charset definitions in Lisp code."
   :version "31.1")
 
 (defface elisp-completion-category '((t :inherit font-lock-type-face))
-  "Face for highlighting completion category names in Emacs Lisp code."
+  "Face for highlighting completion category names in Lisp code."
   :version "31.1")
 
 (defface elisp-completion-category-definition
   '((t :inherit elisp-completion-category))
-  "Face for highlighting completion category definitions in Emacs Lisp code."
+  "Face for highlighting completion category definitions in Lisp code."
   :version "31.1")
 
 (defun elisp-local-references (pos)
@@ -546,7 +546,7 @@ code analysis."
                      'elisp-highlight-variable t)))
 
 (defun elisp-cursor-sensor (pos)
-  "Return `cursor-sensor-functions' for Emacs Lisp symbol at POS."
+  "Return `cursor-sensor-functions' for Lisp symbol at POS."
   (list
    (lambda (_win old dir)
      (cl-case dir
@@ -666,7 +666,7 @@ use with `elisp-scope-analyze-form' as its CALLBACK argument."
       search-success)))
 
 (defcustom emacs-lisp-mode-hook nil
-  "Hook run when entering Emacs Lisp mode."
+  "Hook run when entering Romacs Lisp mode."
   :options '(eldoc-mode imenu-add-menubar-index checkdoc-minor-mode)
   :type 'hook
   :group 'lisp)
@@ -690,7 +690,7 @@ dynamic binding instead.
 In addition to setting the value of `lexical-binding' in the buffer,
 this function adds the lexbind cookie to the first line of the buffer,
 if it is not already there, so that saving the buffer to its file
-will cause Emacs to use the specified value of `lexical-binding'
+will cause Romacs to use the specified value of `lexical-binding'
 when the file is loaded henceforth.
 INTERACTIVE non-nil means ask the user for confirmation; this
 happens in interactive invocations.
@@ -733,7 +733,7 @@ mouse-1: Enable lexical-binding mode"
 		      face warning
 		      mouse-face mode-line-highlight
                       local-map ,elisp--dynlex-modeline-map)))
-  "Major mode for editing Lisp code to run in Emacs.
+  "Major mode for editing Lisp code to run in Romacs.
 \\<emacs-lisp-mode-map>
 - \\[backward-delete-char-untabify] converts tabs to spaces as it moves back.
 - Blank lines separate paragraphs.
@@ -1746,7 +1746,7 @@ namespace but with lower confidence."
 
 (cl-defstruct (xref-elisp-location
                (:constructor xref-make-elisp-location (symbol type file)))
-  "Location of an Emacs Lisp symbol definition."
+  "Location of a Romacs Lisp symbol definition."
   symbol type file)
 
 (cl-defmethod xref-location-marker ((l xref-elisp-location))

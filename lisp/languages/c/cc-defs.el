@@ -124,8 +124,8 @@ not known.")
     "Like `progn', but evaluates the body at compile time.
 The result of the body appears to the compiler as a quoted constant.
 
-This variant works around bugs in `eval-when-compile' in various
-\(X)Emacs versions.  See cc-defs.el for details."
+This variant works around bugs in `eval-when-compile'.
+See cc-defs.el for details."
     (declare (indent 0) (debug (&rest def-form)))
     (if c-inside-eval-when-compile
 	;; XEmacs 21.4.6 has a bug in `eval-when-compile' in that it
@@ -231,8 +231,7 @@ This variant works around bugs in `eval-when-compile' in various
       `(cl-delete-duplicates ,cl-seq ,@cl-keys))))
 
 (defmacro c-font-lock-flush (beg end)
-  "Declare the region BEG...END's fontification as out-of-date.
-On XEmacs and older Emacsen, this refontifies that region immediately."
+  "Declare the region BEG...END's fontification as out-of-date."
   (declare (debug t))
   (if (fboundp 'font-lock-flush)
       `(font-lock-flush ,beg ,end)
@@ -525,7 +524,7 @@ to it is returned.  This function does not modify the point or the mark."
    ((cc-bytecomp-fboundp 'set-keymap-parent)
     `(set-keymap-parent ,map ,parent))
    ;; incompatible
-   (t (error "CC Mode is incompatible with this version of Emacs"))))
+   (t (error "CC Mode is incompatible with this version of Romacs"))))
 
 (defmacro c-delete-and-extract-region (start end)
   "Delete the text between START and END and return it."
@@ -2256,7 +2255,7 @@ non-nil, a caret is prepended to invert the set."
        ((fboundp 'get-char-table)
 	(setq entry (get-char-table ?a table)))
        ;; incompatible
-       (t (error "CC Mode is incompatible with this version of Emacs")))
+       (t (error "CC Mode is incompatible with this version of Romacs")))
       (setq list (cons (if (= (logand (ash entry -16) 255) 255)
 			   '8-bit
 			 '1-bit)
@@ -2305,7 +2304,7 @@ non-nil, a caret is prepended to invert the set."
 	  (if (= (point) (+ 4 (point-min)))
 	      (setq list (cons 'syntax-properties list))
 	    (error (concat
-		    "CC Mode is incompatible with this version of Emacs - "
+		    "CC Mode is incompatible with this version of Romacs - "
 		    "support for the `syntax-table' text property "
 		    "is required.")))
 
@@ -2331,7 +2330,7 @@ non-nil, a caret is prepended to invert the set."
 		  (c-safe (string-match "\\_<.*\\_>"  s))
 		  (equal (match-string 0 s) "aaa_aaa"))
 	       (error (concat
-		       "CC Mode is incompatible with this version of Emacs - "
+		       "CC Mode is incompatible with this version of Romacs - "
 		       "support for \"\\_<\" and \"\\_>\" in regular expressions "
 		       "is required."))))
 
@@ -2385,15 +2384,13 @@ non-nil, a caret is prepended to invert the set."
        ((>= ppss-size 10))
        (t (error
 	   (concat
-	    "CC Mode is incompatible with this version of Emacs - "
+	    "CC Mode is incompatible with this version of Romacs - "
 	    "`parse-partial-sexp' has to return at least 10 elements.")))))
 
     ;;(message "c-emacs-features: %S" list)
     list)
-  "A list of certain features in the (X)Emacs you are using.
-There are many flavors of Emacs out there, each with different
-features supporting those needed by CC Mode.  The following values
-might be present:
+  "A list of certain features Romacs has, as needed by CC Mode.
+The following values might be present:
 
 `8-bit'             8 bit syntax entry flags (XEmacs style).
 `1-bit'             1 bit syntax entry flags (Emacs style).

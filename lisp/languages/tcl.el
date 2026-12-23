@@ -1,4 +1,4 @@
-;;; tcl.el --- Tcl code editing commands for Emacs  -*- lexical-binding: t; -*-
+;;; tcl.el --- Tcl code editing commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1994, 1998-2026 Free Software Foundation, Inc.
 
@@ -114,7 +114,7 @@
 ;;
 
 (defgroup tcl nil
-  "Major mode for editing Tcl source in Emacs."
+  "Major mode for editing Tcl source."
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
   :group 'languages)
 
