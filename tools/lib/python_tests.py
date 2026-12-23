@@ -37,8 +37,6 @@ ELSEWHERE = {
     'crates/romacs-vm-gui/harness/test_perkey_ab.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_perkey_live.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_scaling_live.py': 'crates/romacs-vm-gui/tests/scaling.rs',
-    # Needs a built host, which only Cargo can promise.
-    'tools/tests/test_elisp_runner.py': 'crates/romacs-vm/tests/elisp_runner.rs',
 }
 RAN = re.compile(r'^Ran (\d+) tests? in ', re.M)
 SKIPPED = re.compile(r'^(?:OK|FAILED) \(.*?\bskipped=(\d+)', re.M)
