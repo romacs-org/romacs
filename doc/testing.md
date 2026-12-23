@@ -131,7 +131,8 @@ Check new lint findings with
   `make check-MODULE`. The selectors are `SELECTOR=` and `TEST_FILES=`.
   Set `JOBS=` and `EMACS_TEST_TIMEOUT=` (seconds per file) to bound work.
   Each file starts a fresh process with a private HOME. Pass `--logs DIR`
-  to `tools/test-ert` to keep individual logs. The broader targets are
+  to `tools/test-ert` to keep individual logs. Its summary names each test
+  that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
 - Check the runner with `make check-runner` and the GNU report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.

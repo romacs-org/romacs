@@ -140,3 +140,29 @@ fn a_relative_tmpdir_still_carries_the_record() {
     assert!(left.is_empty(), "records left behind: {left:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `tools/test-ert --compiled` runs ERT's own compiled code: a world with
+/// ERT in it would hold what its build read as source. Without it, source.
+#[test]
+fn a_compiled_ert_run_loads_ert_compiled() {
+    let root = library_root("ert");
+    let suite = root.join("suite-tests.el");
+    std::fs::write(&suite, ";;; -*- lexical-binding: t -*-
+(ert-deftest which-ert ()
+  (let ((stats (romacs-compiled-lisp-stats)))
+    (message \"ERT-CODE %S\" (list (> (+ (plist-get stats :taken) (plist-get stats :compiled)) 0)
+                                  (plist-get stats :misses)))))
+").unwrap();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    for (switch, code) in [(Some("--compiled"), "ERT-CODE (t nil)"), (None, "ERT-CODE (nil nil)")] {
+        let output = Command::new("python3").arg(checkout.join("tools/test-ert")).args(switch)
+            .arg("--binary").arg(env!("CARGO_BIN_EXE_romacs-vm-gui")).arg("--store").arg(root.join("store"))
+            .arg("--logs").arg(root.join("logs")).arg("--file").arg(&suite)
+            .envs([("MODULE", ""), ("TEST_FILES", ""), ("SELECTOR", ""), ("ROMACS_TEST_COMPILED", "")]).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let log = std::fs::read_dir(root.join("logs")).unwrap().next().unwrap().unwrap().path();
+        let log = std::fs::read_to_string(log).unwrap();
+        assert!(output.status.success() && log.contains(code), "{switch:?}: {said}{log}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
