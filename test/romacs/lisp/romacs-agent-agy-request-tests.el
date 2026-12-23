@@ -71,6 +71,39 @@
               (should-not (buffer-live-p kept)))
           (romacs-agent-ask-close-all session))))))
 
+(ert-deftest romacs-agent-agy-replay-reconciles-question-layers ()
+  (dolist (end '(cancel answered exit run))
+    (romacs-agent-agy-request-tests--with
+      (let* ((romacs-agent-event-functions '(romacs-agent-ask--on-event))
+             (romacs-agent--advance-function nil)
+             (romacs-agent-approval-policy 'ask)
+             (pipe (make-pipe-process :name "replay" :noquery t))
+             (questions (romacs-agent--agy-elicitation-questions (romacs-agent-agy-request-tests--form)))
+             (detached (ask "detached"))
+             (kept (romacs-agent-ask-open session detached questions))
+             (p (prompt 10))
+             (active (romacs-agent-ask-open session (ask "active") questions)))
+        (unwind-protect
+            (progn
+              (with-current-buffer kept (setq romacs-agent-ask--picks '((0 "Tests"))))
+              (when (eq end 'answered) (cancel p))
+              (setf (romacs-agent-connection session) pipe (romacs-agent-caught-up session) nil
+                    (romacs-agent-state session) 'detached)
+              (pcase end
+                ('answered (feed "in" (romacs-agent--agy-respond session detached nil nil)))
+                ('cancel (cancel p))
+                ('exit (feed "exit" 0))
+                ('run (feed "note" (romacs-mcp--object "type" "run" "harness" "agy"))))
+              (romacs-agent--supervisor-attached session pipe)
+              (should (equal (hash-table-keys (romacs-agent-approvals session))
+                             (and (eq end 'cancel) (list detached))))
+              (should-not (buffer-live-p active))
+              (should (eq (buffer-live-p kept) (eq end 'cancel)))
+              (when (buffer-live-p kept)
+                (should (equal (buffer-local-value 'romacs-agent-ask--picks kept) '((0 "Tests"))))))
+          (romacs-agent-ask-close-all session)
+          (delete-process pipe))))))
+
 (ert-deftest romacs-agent-agy-cancel-keeps-detached-and-later-requests ()
   (romacs-agent-agy-request-tests--with
     (let* ((detached (ask "detached"))
