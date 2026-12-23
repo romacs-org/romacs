@@ -119,15 +119,16 @@ pub fn install() {
         *LAST_PANIC.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(format!("thread {thread} panicked at {site}: {}", truncate(&payload, 300)));
     }));
-    // An option the display ignored, and the root glyph pass's GPU durations,
-    // which ROMACS_GPU_FRAME_TIMING asks for.
-    let mut asked = tracing_subscriber::filter::Targets::new().with_target("romacs_options", tracing::Level::WARN);
-    if std::env::var_os("ROMACS_GPU_FRAME_TIMING").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        asked = asked.with_target("romacs_gpu_frame_timing", tracing::Level::WARN);
-    }
+    // The root glyph pass's GPU durations, which ROMACS_GPU_FRAME_TIMING asks for.
+    let gpu_timing = (std::env::var_os("ROMACS_GPU_FRAME_TIMING").as_deref() == Some(std::ffi::OsStr::new("1"))).then(|| {
+        tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false)
+            .with_filter(tracing_subscriber::filter::Targets::new().with_target("romacs_gpu_frame_timing", tracing::Level::WARN))
+    });
+    let options = tracing_subscriber::filter::Targets::new().with_target("romacs_options", tracing::Level::WARN);
     let _ = tracing_subscriber::registry()
         .with(ErrorLines.with_filter(tracing_subscriber::filter::LevelFilter::ERROR))
-        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false).with_filter(asked))
+        .with(gpu_timing)
+        .with(OptionLines.with_filter(options))
         .try_init();
 }
 
@@ -182,6 +183,17 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ErrorLines {
             romacs_vm_gui::stderr::diagnostic_line(&format!("romacs-error: {error}"));
         }
         *LAST_ERROR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!("{target}: {}", truncate(&message.0, 500)));
+    }
+}
+
+/// Display options ignored, on stderr: no error an end could name.
+struct OptionLines;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OptionLines {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let mut message = Fields(String::new());
+        event.record(&mut message);
+        romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: {}", message.0));
     }
 }
 
@@ -276,25 +288,67 @@ mod tests {
         assert!(report.contains("thread: helper\n") && !report.contains("helper failed"), "{report}");
     }
 
-    /// In a child process, as above: a display option that is ignored is said
-    /// once, and is no error an end could name.
+    /// In a child process, as above: each display option that is ignored is
+    /// said once, also when the display starts again, and is no error an end
+    /// could name.
     #[test]
     fn an_ignored_display_option_is_said_once() {
-        const CHILD: &str = "ROMACS_EXIT_TEST_OPTION_CHILD";
-        if std::env::var_os(CHILD).is_some() {
+        if std::env::var_os(OPTION_CHILD).is_some() {
             install();
-            assert!(!romacs_display_protocol::present_trace::enabled() && !romacs_display_protocol::present_trace::enabled());
+            ignored_options();
             tracing::warn!("another warning");
             assert_eq!(with_last_error("end".into()), "end");
             return;
         }
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "exit::tests::an_ignored_display_option_is_said_once", "--nocapture"])
-            .env(CHILD, "1").env("ROMACS_PRESENT_TRACE", "relative.jsonl").output().unwrap();
+        let output = option_child("an_ignored_display_option_is_said_once").output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
-        assert_eq!(stderr.matches("ROMACS_PRESENT_TRACE requires an absolute path").count(), 1, "{stderr}");
+        for said in ["romacs: ROMACS_PRESENT_TRACE requires an absolute path", "romacs: ROMACS_GPU=fast: unrecognized"] {
+            assert_eq!(stderr.matches(said).count(), 1, "{stderr}");
+        }
         assert!(!stderr.contains("another warning"), "{stderr}");
+    }
+
+    /// The same child with its stderr a full pipe that nobody reads: the
+    /// lines are lost and the display goes on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_ignored_display_option_never_waits_for_a_full_pipe() {
+        if std::env::var_os(OPTION_CHILD).is_some() {
+            romacs_vm_gui::stderr::prepare_diagnostics();
+            install();
+            for _ in 0..512 { romacs_vm_gui::stderr::diagnostic(&[b'.'; 4096]); }
+            ignored_options();
+            return;
+        }
+        let mut child = option_child("an_ignored_display_option_never_waits_for_a_full_pipe")
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() { break Some(status); }
+            if std::time::Instant::now() > deadline { break None; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(status.is_some_and(|status| status.success()), "{status:?}");
+    }
+
+    const OPTION_CHILD: &str = "ROMACS_EXIT_TEST_OPTION_CHILD";
+
+    fn option_child(test: &str) -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", &format!("exit::tests::{test}"), "--nocapture"])
+            .env(OPTION_CHILD, "1").env("ROMACS_PRESENT_TRACE", "relative.jsonl").env("ROMACS_GPU", "fast");
+        command
+    }
+
+    /// What reads the two options, twice each, as a rebuilt display does.
+    fn ignored_options() {
+        for _ in 0..2 {
+            assert!(!romacs_display_protocol::present_trace::enabled());
+            assert!(romacs_renderer_wgpu::choose_adapter(vec![], None).is_none());
+        }
     }
 
     #[test]
