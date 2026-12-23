@@ -74,29 +74,30 @@ impl Vm {
         Ok(self.list_prefix(value).any(|s| s == key.symbol()))
     }
 
-    fn annotation_nonsticky(&self, key: Key) -> Result<Option<bool>> {
-        let Some(slot) = self.names.get("text-property-default-nonsticky") else {
-            return Ok(["composition", "syntax-table", "display"]
+    /// `text-property-default-nonsticky` as the current buffer has it; None
+    /// while nothing has named it, when it has its first value.
+    fn annotation_defaults(&mut self) -> Result<Option<Value>> {
+        let slot = self.names.get("text-property-default-nonsticky").copied();
+        slot.map(|slot| self.variable_value(slot)).transpose()
+    }
+
+    fn annotation_nonsticky(&self, key: Key, defaults: Option<Value>) -> Option<bool> {
+        let Some(defaults) = defaults else {
+            return ["composition", "syntax-table", "display"]
                 .iter()
                 .any(|name| self.property_key(name) == Some(key))
-                .then_some(true));
+                .then_some(true);
         };
-        let defaults = self.var(*slot);
-        self.conses().checked_list_length(defaults)?;
-        for entry in self.list_prefix(defaults) {
-            let (symbol, flag) = self.cons_pair(entry)?;
-            if symbol == key.symbol() { return Ok(Some(flag != Value::NIL)); }
-        }
-        Ok(None)
+        self.assq_cdr(key.symbol(), defaults).map(|flag| flag != Value::NIL)
     }
 
     /// A sticky interior run may keep its original plist.
-    fn keep_sticky_run(&self, side: &Side) -> Result<bool> {
+    fn keep_sticky_run(&self, side: &Side, defaults: Option<Value>) -> Result<bool> {
         if side.rear != Value::NIL && !side.rear.tag_is(3) { return Ok(false); }
         if side.front == Value::NIL || side.front.tag_is(3) {
             for &(key, _) in &side.pairs {
                 if !self.annotation_member(key, side.front)?
-                    && (self.annotation_member(key, side.rear)? || self.annotation_nonsticky(key)?.is_some())
+                    && (self.annotation_member(key, side.rear)? || self.annotation_nonsticky(key, defaults).is_some())
                 {
                     return Ok(false);
                 }
@@ -113,14 +114,15 @@ impl Vm {
             Ok(Side { pairs, front, rear })
         };
         let (left, right) = (side(left)?, side(right)?);
-        if matches!(join, Join::Interior) && left.pairs == right.pairs && self.keep_sticky_run(&left)? {
+        let defaults = self.annotation_defaults()?;
+        if matches!(join, Join::Interior) && left.pairs == right.pairs && self.keep_sticky_run(&left, defaults)? {
             return Ok(left.pairs);
         }
         let mut out = Inherited::default();
         let left_only = left.pairs.iter().filter(|(key, _)| right.pairs.property(*key).is_none());
         for &(key, _) in right.pairs.iter().chain(left_only) {
             if key == Key::FRONT_STICKY || key == Key::REAR_NONSTICKY { continue; }
-            out.include(key, &left, &right, self.annotation_nonsticky(key)?, |list| self.annotation_member(key, list))?;
+            out.include(key, &left, &right, self.annotation_nonsticky(key, defaults), |list| self.annotation_member(key, list))?;
         }
         if !out.rears.is_empty() {
             out.pairs.insert(0, (Key::REAR_NONSTICKY, self.list_value(&out.rears)));
