@@ -164,11 +164,16 @@ stay apart from it."
 (defun flyspell--set-languages ()
   "Check the current buffer against its dictionaries from now on.
 A dictionary not found turns `flyspell-mode' off, saying why: in
-*Messages* alone for the global mode, which nobody may have asked for."
+*Messages* alone where the global mode, on by default, looked for the
+default dictionary, as the user then asked for neither."
   (condition-case err
       (romacs-spell-set-languages (ispell--languages))
     (error (flyspell-mode -1)
-           (let ((inhibit-message (or inhibit-message flyspell--global)))
+           (let ((inhibit-message
+                  (or inhibit-message
+                      (and flyspell--global
+                           (not (or ispell-local-dictionary ispell-dictionary
+                                    (eq this-command 'global-flyspell-mode)))))))
              (message "Flyspell: %s" (error-message-string err))))))
 
 (defun flyspell--on ()
