@@ -524,13 +524,14 @@ of its parent is not drawn."
 
 (defun romacs-complete--place (frame rows)
   "Move and size FRAME for ROWS candidate rows (`romacs-complete--placement')."
-  (pcase-let ((`(,left ,top ,width ,height)
-               (romacs-complete--fit
-                (or (and (eq romacs-complete-position 'window) (romacs-complete--window-placement frame rows))
-                    (romacs-complete--placement frame rows))
-                (or (frame-parameter frame 'child-frame-border-width) 0)
-                (frame-native-width (frame-parent frame))
-                (frame-native-height (frame-parent frame)))))
+  (pcase-let* ((root (frame-parent frame))
+               (border (or (frame-parameter frame 'child-frame-border-width) 0))
+               (`(,left ,top ,width ,height)
+                (romacs-complete--fit
+                 (or (and (eq romacs-complete-position 'window) (romacs-complete--window-placement frame rows))
+                     (romacs-complete--placement frame rows))
+                 border (frame-native-width root) (frame-native-height root))))
+    (setq left (romacs-popup-clear-drawers root left (+ width (* 2 border))))
     (unless (equal (frame-position frame) (cons left top))
       (set-frame-position frame left top))
     (unless (and (= (frame-text-width frame) width) (= (frame-text-height frame) height))
@@ -547,7 +548,10 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
     (romacs-complete--refit-panel frame rows)
     (set-window-start window (with-current-buffer buffer (point-min)))
     (unless (frame-visible-p frame)
-      (make-frame-visible frame) (run-hook-with-args 'romacs-floater-show-functions frame 'palette))))
+      (make-frame-visible frame)
+      ;; There may be no room beside a drawer on a narrow frame.
+      (raise-frame frame)
+      (run-hook-with-args 'romacs-floater-show-functions frame 'palette))))
 
 (defvar romacs-complete--preview-state nil
   "The selection last considered for preview, and where it would fit.")
