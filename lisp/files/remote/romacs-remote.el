@@ -42,6 +42,7 @@
 (declare-function romacs--remote-deploy "remote.rs" (filename &optional local-bin))
 (declare-function romacs--remote-system-processes "remote.rs" (dir))
 (declare-function romacs-remote--insert-file-contents "romacs-remote-io" (filename &optional visit beg end replace))
+(declare-function romacs-remote--visited-attributes "romacs-remote-io" (file))
 (declare-function romacs-remote--write-region "romacs-remote-io" (start end filename &optional append visit lockname mustbenew))
 (declare-function romacs-remote--insert-directory "romacs-remote-io" (filename switches &optional wildcard full-directory-p))
 (declare-function romacs-remote--copy-file "romacs-remote-io" (file newname &optional ok-if-already-exists keep-time preserve-uid-gid preserve-permissions))
@@ -317,11 +318,6 @@ again, with a message: saving it asks too, and has more to do after."
     (unless (romacs--remote-access expanded 4)
       (signal 'file-error (list string "Permission denied" expanded))))
   nil)
-
-(defun romacs-remote--visited-attributes (file)
-  "Read fresh target attributes for FILE even when its link is cached."
-  (romacs--remote-invalidate file)
-  (romacs--remote-stat file t))
 
 (defun romacs-remote--verify-visited-file-modtime (&optional buf)
   "Handle `verify-visited-file-modtime' for remote buffer BUF."

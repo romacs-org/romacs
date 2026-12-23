@@ -24,6 +24,7 @@
 (declare-function romacs--remote-delete "remote.rs" (filename &optional recursive is-dir))
 (declare-function romacs--remote-file-p "remote.rs" (filename))
 (declare-function romacs--remote-parse "remote.rs" (filename))
+(declare-function romacs--remote-invalidate "remote.rs" (filename))
 (declare-function ls-lisp--insert-directory "ls-lisp" (file switches wildcard full-directory-p))
 
 (defun romacs-remote--decode-bytes (bytes filename)
@@ -34,6 +35,11 @@
     (if (or (eq coding 'no-conversion) (eq coding 'raw-text) (not enable-multibyte-characters))
         (cons bytes coding)
       (cons (decode-coding-string bytes coding) coding))))
+
+(defun romacs-remote--visited-attributes (file)
+  "Read fresh target attributes for FILE even when its link is cached."
+  (romacs--remote-invalidate file)
+  (romacs--remote-stat file t))
 
 (defun romacs-remote--set-visited (file mtime)
   "Make the current buffer visit FILE, unmodified since MTIME."
@@ -48,7 +54,7 @@ file its host says is missing is visited all the same, before the error."
   (condition-case err
       (romacs--remote-read-file-text file offset max-bytes want-utf8)
     (file-error
-     (when (and visit (not (file-exists-p file)))
+     (when (and visit (not (romacs-remote--visited-attributes file)))
        (romacs-remote--set-visited file -1))
      (signal (car err) (cdr err)))))
 

@@ -596,6 +596,18 @@ Kill the buffers BODY leaves visiting files there."
         (should-error (save-buffer) :type 'file-error))
       (should (equal (romacs-remote-test--contents (concat dir "sub/f")) "text")))))
 
+(ert-deftest romacs-remote-test-visit-a-file-lately-missing ()
+  "A file made on the host since it was found missing does not pass for missing."
+  (skip-when (zerop (user-uid)))
+  (romacs-remote-test--visiting (dir remote)
+    (let ((file (concat remote "sub/f")))
+      (should-not (file-exists-p file))
+      (make-directory (concat dir "sub"))
+      (write-region "theirs" nil (concat dir "sub/f") nil 'silent)
+      (set-file-modes (concat dir "sub/f") #o200)
+      (should-error (romacs-remote-test--find-file file) :type 'file-error)
+      (should-not (get-file-buffer file)))))
+
 (ert-deftest romacs-remote-test-a-lost-host-names-no-buffer ()
   "A read that fails for want of a host does not pass for a missing file."
   (with-temp-buffer
