@@ -102,17 +102,12 @@ impl Leaf<'_> {
     }
 
     /// Decode a Lisp list of normalized label strings into a lookup set.
-    pub(super) fn markdown_label_set(&self, labels: Value) -> R<HashSet<String>> {
+    pub(super) fn markdown_label_set(&mut self, labels: Value) -> R<HashSet<String>> {
         let mut set = HashSet::new();
-        let mut tail = labels;
-        while let Some((head, rest)) = self.pair(tail) {
+        for head in self.list_elements(labels)? {
             let view = self.string_view(head).map_err(|_| Fault::Wrong("stringp", head))?;
             let text: String = view.chars().filter_map(char::from_u32).collect();
             set.insert(markdown::label_key(&text));
-            tail = rest;
-        }
-        if tail != Value::NIL {
-            return Err(Fault::Wrong("listp", labels));
         }
         Ok(set)
     }

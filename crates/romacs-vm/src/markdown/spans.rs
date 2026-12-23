@@ -41,6 +41,8 @@ pub(crate) struct Parsed {
 pub(crate) struct Code {
     pub language: Option<String>,
     pub body: Range<usize>,
+    /// All of the block, a fence's lines included; none for front matter.
+    pub block: Option<Range<usize>>,
     /// Whether a fence opens it: neither indented nor front matter.
     pub fenced: bool,
 }
@@ -107,7 +109,7 @@ pub(crate) fn spans_until(text: &str, document_start: bool, known: &dyn Fn(&str)
             out.tops.push(0);
             markup(&mut out.spans, 0, body.start);
             markup(&mut out.spans, body.end, end);
-            out.codes.push(Code { language: Some("yaml".into()), body, fenced: false });
+            out.codes.push(Code { language: Some("yaml".into()), body, block: None, fenced: false });
         }
         FrontMatter::Unclosed => out.body_start = None,
         FrontMatter::Absent => {}
@@ -250,7 +252,7 @@ fn close(text: &str, frame: Frame, out: &mut Parsed) {
     match frame {
         Frame::Around { range, children, suffix } => close_around(text, range, children, suffix, out),
         Frame::Fenced { range, children } => close_fence(text, range, children, out),
-        Frame::Indented(body) => out.codes.push(Code { language: None, body, fenced: false }),
+        Frame::Indented(body) => out.codes.push(Code { language: None, block: Some(body.clone()), body, fenced: false }),
         Frame::Table { range, mut cells, delimiter } => {
             table_pipe_markup(text, range, &mut cells, &mut out.spans);
             markup(&mut out.spans, delimiter.start, delimiter.end);
@@ -264,20 +266,19 @@ fn close_fence(text: &str, range: Range<usize>, children: Option<(usize, usize)>
     let first_line = line_end(text, start).min(end);
     let (body_start, body_end) = children.unwrap_or((first_line, first_line));
     let body = body_start..body_end.max(body_start);
-    let fence_end = body.start.max(first_line);
     let line = &text[start..first_line];
     let spans = &mut out.spans;
     let language = if let Some(info) = fence_info(line) {
         markup(spans, start, start + info.start);
         spans.push(Span { start: start + info.start, end: start + info.end, kind: Kind::Language, depth: MARKUP });
-        markup(spans, start + info.end, fence_end);
+        markup(spans, start + info.end, first_line);
         line[info].split_whitespace().next().map(str::to_owned)
     } else {
-        markup(spans, start, fence_end);
+        markup(spans, start, first_line);
         None
     };
     markup(spans, body.end, end);
-    out.codes.push(Code { language, body, fenced: true });
+    out.codes.push(Code { language, body, block: Some(start..end), fenced: true });
 }
 
 /// Mark every pipe byte in RANGE of TEXT that lies outside all CELLS as markup.

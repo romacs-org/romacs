@@ -62,6 +62,9 @@ def _record(row, started, results, require):
     if 'defined_here' in row:
         require(type(row['defined_here']) is bool, 'invalid ERT suite ownership')
         result['defined_here'] = row['defined_here']
+    if 'cpu' in row:
+        require(type(row['cpu']) in (int, float), 'invalid ERT CPU time')
+        result['cpu'] = row['cpu']
     if vacuous:
         result['vacuous_void_function'] = vacuous
     results[name] = result

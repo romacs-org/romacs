@@ -37,7 +37,6 @@
 
 (defconst romacs-theme-default-slots
   '((bg-mode-line "#1b1814") (comment "#a99c84") (fg-dim "#a99c84")
-    (bg-block "#18141d") (bg-block-delimiter "#18141d")
     (keyword "#c9a2f2") (function "#e3b56a") (type "#5fb0a8") (variable "#a8c6bf") (constant "#e8a070"))
   "What `default' changes of Rum's slots.")
 

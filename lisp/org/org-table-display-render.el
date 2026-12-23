@@ -31,7 +31,7 @@
 (defface romacs-org-table-header-ruled '((t :inherit romacs-org-table-header)) "Header row surface with a flush bottom accent rule.")
 (defface romacs-org-table-cell '((t :inherit default)) "Default foreground for styled Org table body cells.")
 (defface romacs-org-table-row-alt '((t :inherit default)) "Alternating zebra row surface of a styled Org table.")
-(defface romacs-org-table-row-active '((t :inherit romacs-ui-callout-info)) "Subtle high-contrast highlight for the table row at point while navigating.")
+(defface romacs-org-table-row-active '((t :inherit romacs-ui-band)) "Subtle high-contrast highlight for the table row at point while navigating.")
 (defface romacs-org-table-bottom-rule '((t :inherit default)) "Quiet bottom border applied to the final visual line of a styled table.")
 (defface romacs-org-table-rule '((t :inherit romacs-ui-rule)) "Horizontal rule colour for interior table separators.")
 (defface romacs-org-table-arrow '((t :inherit romacs-ui-rule-label)) "Prettified directional arrow inside a styled Org table cell.")

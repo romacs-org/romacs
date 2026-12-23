@@ -1,4 +1,4 @@
-;;; romacs-ui.el --- Shared in-buffer UI kit: rules, pills, chips, callouts  -*- lexical-binding: t -*-
+;;; romacs-ui.el --- Shared in-buffer UI kit: rules, pills, chips  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -14,16 +14,14 @@
 ;;   `romacs-ui-hue-assign'       hues for keys shown together, apart while they last
 ;;   `romacs-ui-kv-block'         aligned key-value header lines
 ;;   `romacs-ui-section-heading'  chevron, icon, title, count, trailing rule
-;;   `romacs-ui-callout'          a tinted band with a continuous left rail
 ;;   `romacs-ui-state-slots'      fixed two-column state glyphs
 ;;
 ;; A rule is a `(space ... :rule STYLE)' stretch the GPU draws as a
 ;; pixel-snapped 1px line in its face's foreground (STYLE `hairline',
 ;; `accent', `double' or `dashed').  Under a rule of a fixed width are as
 ;; many box-drawing characters, what copying the buffer shows; under one
-;; reaching an edge, one space.  A callout's rail is `(space :width 1
-;; :rule rail)' on a graphic display: a 3px bar the row's full height, so
-;; the rails of its lines meet as one; its text, and batch's, is `▌'.
+;; reaching an edge, one space.
+;; Cards and bubbles are lisp/ui/romacs-ui-card.el's.
 ;; Animated marks, sweeps, beacons and flashes are lisp/ui/romacs-ui-motion.el's.
 ;;
 ;; The kit is a mechanism: it never requires a domain package.
@@ -178,24 +176,12 @@ no newline: `romacs-sections-insert' takes it as a heading."
           (if rule (concat " " (romacs-ui-rule :align-to (if (eq rule t) 'right rule))) "")))
 
 (defun romacs-ui-rail (face)
-  "A callout line's rail in FACE: `▌', which a graphic display draws as a
+  "A line's rail in FACE: `▌', which a graphic display draws as a
 crisp 3px bar the row's full height (`(space :width 1 :rule rail)'), so
 rails on lines one under another meet with no notch."
   (if (display-graphic-p)
       (propertize "▌" 'face face 'display '(space :width 1 :rule rail))
     (propertize "▌" 'face face)))
-
-(cl-defun romacs-ui-callout (text &key (tone 'info) title)
-  "TEXT as a callout: each line on a band tinted toward TONE (one of
-`romacs-ui-callout-tones'), after a rail in TONE's colour
-\(`romacs-ui-rail'); TITLE, bold in that colour, as its first line.
-Lines end in newlines; the band extends to the window's edge."
-  (let ((band (romacs-ui-faces--tone-face 'callout tone))
-        (rail (romacs-ui-faces--tone-face 'callout-rail tone)))
-    (mapconcat (lambda (line)
-                 (romacs-ui--muted (concat (romacs-ui-rail rail) " " line "\n") band))
-               (append (and title (list (propertize title 'face rail))) (split-string text "\n"))
-               "")))
 
 (defun romacs-ui-state-slots (glyphs)
   "Lay GLYPHS (strings or nil) in fixed two-column slots from column 1.
