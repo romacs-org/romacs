@@ -7,6 +7,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'custom-type)
+(require 'cus-edit)
 
 (defun custom-type-tests--check (rows)
   "Check ROWS, each (TYPE FITTING NOT-FITTING), two lists of values."
@@ -112,6 +113,14 @@
                                 (widget-put widget :args (list (widget-convert '(const a))))
                                 widget))
       (a) (b)))))
+
+(ert-deftest custom-type-a-list-of-c-doc-styles-ends ()
+  "GNU's matcher never returned for a list of symbols."
+  (require 'cc-vars)
+  (custom-type-tests--check
+   `((c-symbol-list (javadoc (javadoc) (javadoc gtkdoc)) ("javadoc" (javadoc "gtkdoc")))
+     (,(custom-variable-type 'c-doc-comment-style)
+      (javadoc (javadoc) ,(eval (car (get 'c-doc-comment-style 'standard-value)) t)) (("javadoc"))))))
 
 (ert-deftest custom-type-a-validator-does-not-decide-a-match ()
   (should (custom-type-match-p '(integer :validate (lambda (widget) widget)) 1)))
