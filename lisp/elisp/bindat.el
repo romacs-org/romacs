@@ -960,7 +960,7 @@ Big-endian if LE is nil and little-endian if not."
                :unpack-val (if (>= n ,max) (- n ,wrap) n)))))
 
 (bindat-defmacro uintr (bitlen)
-  "(deprecated since Emacs-29) Little-endian unsigned integer."
+  "(deprecated) Little-endian unsigned integer."
   `(uint ,bitlen t))
 
 (bindat-defmacro repeat (count &rest type)

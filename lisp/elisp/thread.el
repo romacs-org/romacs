@@ -1,4 +1,4 @@
-;;; thread.el --- Thread support in Emacs Lisp -*- lexical-binding: t -*-
+;;; thread.el --- Thread support in Lisp -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2018-2026 Free Software Foundation, Inc.
 

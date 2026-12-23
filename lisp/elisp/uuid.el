@@ -197,7 +197,7 @@ integer between 0 and that number.  To be valid according to RFC 9562,
 the random numbers should be cryptographically secure, which the default
 random number generator typically is not, so if these UUIDs are
 important, it's advised to use a better random number function, which
-typically requires getting random numbers from outside of Emacs."
+typically requires getting random numbers from outside of Romacs."
   (uuid--from-parts (uuid--random-bits 48 rng)
                     (uuid--random-bits 12 rng)
                     (uuid--random-bits 62 rng)
