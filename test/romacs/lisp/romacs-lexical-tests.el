@@ -80,5 +80,29 @@
     (should (romacs-lexical-colour 'nix (point-min) (point-max)))
     (should (memq 'font-lock-string-face (ensure-list (get-text-property 1 'face))))))
 
+(ert-deftest romacs-lexical-resumes-before-a-moving-newline ()
+  (pcase-dolist (`(,language ,source)
+                 '((emacs-lisp "(defun f (x)\n  (list \"one\ntwo\" x))\n\n")
+                   (diff "@@ -1 +1 @@\n-old\n+new\n same\n")
+                   (nix "{ name = \"first\nsecond\"; }\n")))
+    (with-temp-buffer
+      (insert "\n")
+      (let ((lex (symbol-function 'romacs-lexical--lex)) (work 0)
+            (text (concat (apply #'concat (make-list 32 source)) "(f")))
+        (cl-letf (((symbol-function 'romacs-lexical--lex)
+                   (lambda (family beg end &rest rest)
+                     (cl-incf work (- end beg))
+                     (apply lex family beg end rest))))
+          (cl-loop for i from 0 below (length text) by 17 do
+                   (goto-char (1- (point-max)))
+                   (let ((grown (pos-bol)))
+                     (insert (substring text i (min (+ i 17) (length text))))
+                     (put-text-property grown (point-max) 'face 'default)
+                     (should (romacs-lexical-colour-grown language (point-min) (point-max) grown 'default)))))
+        (message "%s lexed %d characters for %d" language work (length text))
+        (let ((whole (romacs-lexical-string language (propertize (concat text "\n") 'face 'default))))
+          (should (equal-including-properties (buffer-string) whole)))
+        (should (< work (* 6 (length text))))))))
+
 (provide 'romacs-lexical-tests)
 ;;; romacs-lexical-tests.el ends here
