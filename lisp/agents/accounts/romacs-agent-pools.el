@@ -227,15 +227,53 @@ account's is said."
 
 ;;; Moving to another account
 
+(defun romacs-agent--limit-file (session)
+  "SESSION's refusal chain survives a move, which rewrites the manifest."
+  (when-let* ((dir (romacs-agent-dir session)))
+    (expand-file-name "limit.json" dir)))
+
+(defun romacs-agent--refused-accounts (session)
+  "Accounts that already refused SESSION's current chain of continuations.
+A fresh prompt never inherits an earlier turn's refusals."
+  (when-let* (((romacs-agent-limited session))
+              ((equal (romacs-agent-own-turn session) romacs-agent--limit-continue))
+              (file (romacs-agent--limit-file session))
+              (names (romacs-agent--read-json file))
+              ((vectorp names)))
+    (append names nil)))
+
+(defun romacs-agent--limit-model (session)
+  "Model whose quota stopped SESSION, if known."
+  (plist-get (romacs-agent-limited session) :model))
+
+(defun romacs-agent--next-account (session &optional reset)
+  "Take the first account for SESSION that can take this turn.
+While waiting, only consider accounts spent when the wait began.
+Outside a RESET skip the current account and any that refused this turn."
+  (let ((tried (unless reset (cons (romacs-agent-provider session) (romacs-agent--refused-accounts session))))
+        (spent (plist-get (romacs-agent-limited session) :spent)))
+    (cl-loop for instance in (romacs-agent-pool (romacs-agent-harness session))
+             for name = (plist-get instance :name)
+             when (and (not (member name tried)) (or (not spent) (member name spent))
+                       (not (memq (plist-get (romacs-agent--limit-room name (romacs-agent--limit-model session)) :status)
+                                  '(unavailable rejected))))
+             return name)))
+
+(defun romacs-agent--wait-accounts (session)
+  "Accounts whose reports can establish that SESSION's limit has reset."
+  (cl-loop for i in (romacs-agent-pool (romacs-agent-harness session))
+           for name = (plist-get i :name)
+           when (eq (plist-get (romacs-agent--limit-room name (romacs-agent--limit-model session)) :status) 'rejected)
+           collect name))
+
 (defun romacs-agent-move-on (session &optional why)
   "Move SESSION, its conversation as is, to the next account of its pool
-with room (`romacs-agent-alternatives'), from its next turn on, journaling
+with room for this turn (`romacs-agent--next-account'), journaling
 the move and WHY (default: asked).  Once it takes effect, a session whose
 last turn stopped at its limit is told to go on there.  Return the
 account; with none, a `user-error' saying when the first resets."
   (let* ((harness (romacs-agent-harness session))
-         (target (or (plist-get (cl-find-if (lambda (a) (plist-get a :lossless)) (romacs-agent-alternatives session))
-                                :provider)
+         (target (or (romacs-agent--next-account session)
                      (let ((resets (romacs-agent--earliest-reset harness)))
                        (user-error "Every %s account is at its limit%s" harness
                                    (if resets (format-time-string ": the first resets at %a %H:%M" resets) "")))))
@@ -244,6 +282,10 @@ account; with none, a `user-error' saying when the first resets."
          (wanted (romacs-agent--wanted session)))
     ;; The same move asked again while it is pending: nothing new.
     (unless (equal (plist-get wanted :provider) target)
+      (when-let* ((limit (romacs-agent-limited session))
+                  ((not (plist-get limit :spent)))
+                  (file (romacs-agent--limit-file session)))
+        (romacs-agent--write-json file (vconcat (cons from (romacs-agent--refused-accounts session)))))
       (romacs-agent--note session (romacs-mcp--object "type" "handoff" "from" from "to" target "why" (or why "asked")
                                                       "window" (or (plist-get room :window) :null)
                                                       "resets" (or (plist-get room :resets) :null)))

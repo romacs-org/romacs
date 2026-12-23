@@ -342,4 +342,94 @@ conversation is in `one'; `told' collects what a task is told."
                       :type 'user-error)))))
 
 (provide 'romacs-agent-instance-tests)
+(defun romacs-agent-instance-tests--refuse (session seq)
+  "End SESSION's turn at SEQ with a driver refusal outside general usage."
+  (let ((out (pcase (romacs-agent-harness session)
+               ('claude (romacs-mcp--object "type" "result" "is_error" t "api_error" "model_requires_usage_credits"
+                                            "result" "Needs credits"))
+               ('codex (romacs-mcp--object
+                        "method" "turn/completed" "params"
+                        (romacs-mcp--object "turn" (romacs-mcp--object
+                                                    "id" (number-to-string seq) "status" "failed" "error"
+                                                    (romacs-mcp--object "message" "limited"
+                                                                        "codexErrorInfo" "usageLimitExceeded")))))
+               ('agy (romacs-mcp--object "jsonrpc" "2.0" "id" "session/prompt:1"
+                                         "result" (romacs-mcp--object "stopReason" "refusal"))))))
+    (dolist (event (romacs-agent--decode-driver-record session 'out out))
+      (romacs-agent--raise session (append (list :seq seq) event)))
+    (should (eql seq (romacs-agent-done-seq session)))
+    (should (romacs-agent-limited session))))
+
+(defun romacs-agent-instance-tests--chain (harness count)
+  "Try COUNT accounts on HARNESS, reloading after a move."
+  (romacs-agent-instance-tests--with
+    (let* ((name (symbol-name harness))
+           (names (list name (concat name "2") (concat name "3")))
+           (romacs-agent-providers (cl-mapcar #'cons (take count names) (list one two codex-home)))
+           (romacs-agent-room-check-interval nil)
+           (romacs-agent--held-notes (make-hash-table :test #'equal))
+           (romacs-agent-tools--scheduled (make-hash-table :test #'equal))
+           (romacs-agent-tools--resumes (make-hash-table :test #'eq))
+           (seq 5) sent)
+      (setf (romacs-agent-harness session) harness (romacs-agent-provider session) name
+            (romacs-agent-model session) "fable" (romacs-agent-state session) 'idle)
+      (puthash "lead" (romacs-agent--make :id "lead" :state 'running) romacs-agent--sessions)
+      (cl-letf (((symbol-function 'romacs-agent--enqueue-first)
+                 (lambda (_s item &optional done) (push item sent) (when done (funcall done '(ok t))))))
+        (cl-loop for expected in names for i below count do
+          (should (equal (romacs-agent-provider session) expected))
+          (romacs-agent-instance-tests--refuse session seq)
+          (romacs-agent-tools--wake session)
+          (when (< (1+ i) count)
+            (should (romacs-agent-tools--moving-p session))
+            (romacs-agent-tools--hand-over session seq)
+            (should (equal (romacs-agent-item-own (pop sent)) romacs-agent--limit-continue))
+            (should-not (gethash "lead" romacs-agent-tools--pending))
+            (romacs-agent--manifest session nil)
+            (setq session (romacs-agent--of-manifest (romacs-agent-dir session) (romacs-agent--manifest-of session)))
+            (puthash (romacs-agent-id session) session romacs-agent--sessions)
+            (setf (romacs-agent-caught-up session) t (romacs-agent-model session) "fable")
+            (romacs-agent--raise session (list :type 'input :own romacs-agent--limit-continue :seq (cl-incf seq)))
+            (cl-incf seq)))
+        (should-not (romacs-agent-tools--moving-p session))
+        (should (gethash "lead" romacs-agent-tools--pending))
+        (should-not (romacs-agent-resume-time session))
+        (romacs-agent--raise session (list :type 'input :seq (cl-incf seq) :text "new work"))
+        (romacs-agent-instance-tests--refuse session (cl-incf seq))
+        (should (romacs-agent-tools--moving-p session))))))
+
+(ert-deftest romacs-agent-instance-refusal-chain ()
+  (dolist (harness '(claude codex agy))
+    (dolist (count '(2 3)) (romacs-agent-instance-tests--chain harness count))))
+
+(ert-deftest romacs-agent-instance-reset-reopens-only-spent-accounts ()
+  (romacs-agent-instance-tests--with
+    (let ((romacs-agent-tools--resumes (make-hash-table :test #'eq))
+          (romacs-agent-providers (list (cons "claude" one) (cons "claude3" codex-home) (cons "claude2" two)))
+          sent)
+      (setf (romacs-agent-limited session) '(:provider "claude" :spent ("claude2"))
+            (romacs-agent-own-turn session) romacs-agent--limit-continue
+            (romacs-agent-done-seq session) 9)
+      (romacs-agent--write-json (romacs-agent--limit-file session) ["claude2" "claude3"])
+      (cl-letf (((symbol-function 'romacs-agent--enqueue-first)
+                 (lambda (_s item &optional done) (push item sent) (when done (funcall done '(ok t))))))
+        (romacs-agent-tools--arm-resume session 1)
+        (romacs-agent-tools--resume session 1)
+        (should (equal (romacs-agent-provider session) "claude2"))
+        (should (equal (romacs-agent-item-own (car sent)) romacs-agent--limit-continue))
+        (should-not (file-exists-p (romacs-agent--limit-file session)))))))
+
+(ert-deftest romacs-agent-instance-model-reset ()
+  (romacs-agent-instance-tests--with
+    (let ((romacs-agent-providers (list (cons "claude" one)))
+          (romacs-agent-room-check-interval nil)
+          (romacs-agent-tools--resumes (make-hash-table :test #'eq)))
+      (setf (romacs-agent-model session) "fable")
+      (romacs-agent-note-room
+       "claude" (list :time 1.0 :snapshot t
+                      :windows (list (romacs-agent-usage-window "five_hour" 0.1 4000000000)
+                                     (romacs-agent-usage-window "weekly" 1.0 4100000000 :scope "Fable"))))
+      (romacs-agent-instance-tests--refuse session 9)
+      (should (= (romacs-agent-resume-time session) (+ 4100000000 romacs-agent-resume-margin))))))
+
 ;;; romacs-agent-instance-tests.el ends here

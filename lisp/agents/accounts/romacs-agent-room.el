@@ -385,10 +385,28 @@ conversation moves), then the others (a handoff), each a plist of
                       (not (romacs-agent-room (plist-get i :name))))
            collect (list :provider (plist-get i :name) :lossless (eq (plist-get i :harness) harness))))
 
-(defun romacs-agent--earliest-reset (harness)
-  "When the first of HARNESS's spent accounts gets room again, or nil."
-  (let ((resets (delq nil (mapcar (lambda (i) (plist-get (romacs-agent-room-of (plist-get i :name)) :resets))
-                                  (romacs-agent-pool harness)))))
+(defun romacs-agent--scope-matches-p (scope model)
+  "Whether SCOPE names MODEL, without guessing at display labels."
+  (and (stringp model) (stringp scope) (equal (downcase model) (downcase scope))))
+
+(defun romacs-agent--limit-room (name model)
+  "Like `romacs-agent-room-of' for NAME, including MODEL's own windows."
+  (let ((room (romacs-agent-room-of name)))
+    (if (or (not model) (eq (plist-get room :status) 'unavailable)) room
+      (romacs-agent-usage-summary
+       (list :windows
+             (cl-loop for (id . window) in (plist-get room :windows)
+                      for scope = (plist-get window :scope)
+                      when (or (not scope) (romacs-agent--scope-matches-p scope model))
+                      collect (cons id (romacs-agent--without window '(:scope)))))
+       (float-time)))))
+
+(defun romacs-agent--earliest-reset (harness &optional model)
+  "When the first of HARNESS's spent accounts gets room for MODEL again."
+  (let ((resets (cl-loop for i in (romacs-agent-pool harness)
+                         for room = (romacs-agent--limit-room (plist-get i :name) model)
+                         when (and (eq (plist-get room :status) 'rejected) (plist-get room :resets))
+                         collect (plist-get room :resets))))
     (and resets (apply #'min resets))))
 
 (provide 'romacs-agent-room)

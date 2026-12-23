@@ -457,12 +457,16 @@ split across accounts."
 spent, and when the first resets."
   (romacs-agent--note session (romacs-mcp--object
                                "type" "handoff" "from" (romacs-agent-provider session) "to" :null
-                               "why" (format "every %s account is at its limit" (romacs-agent-harness session))
-                               "resets" (or (romacs-agent--earliest-reset (romacs-agent-harness session)) :null))))
+                               "why" (if (romacs-agent-room (romacs-agent-provider session))
+                                         "no other account can take this turn"
+                                       (format "every %s account is at its limit" (romacs-agent-harness session)))
+                               "resets" (or (romacs-agent--earliest-reset
+                                             (romacs-agent-harness session) (romacs-agent--limit-model session))
+                                            :null))))
 
 (defun romacs-agent-tools--lossless-p (session)
   "Whether SESSION has an account of its own harness with room to move to."
-  (and (cl-find-if (lambda (a) (plist-get a :lossless)) (romacs-agent-alternatives session)) t))
+  (and (romacs-agent--next-account session) t))
 
 (defun romacs-agent-tools--moving-p (session)
   "The turn end SESSION waits at its usage limit from to move on, or nil
@@ -618,8 +622,10 @@ at the earliest reset plus the margin, journaled, unless that is unknown
 or `romacs-agent-resume-at-reset' is off."
   (when-let* (((and romacs-agent-resume-at-reset (not (romacs-agent-settled-p session))
                     (not (romacs-agent-resume-time session))))
-              (resets (romacs-agent--earliest-reset (romacs-agent-harness session)))
+              (resets (romacs-agent--earliest-reset (romacs-agent-harness session) (romacs-agent--limit-model session)))
               ((> resets (gethash session romacs-agent-tools--resets-used 0))))
+    (setf (romacs-agent-limited session)
+          (plist-put (copy-sequence (romacs-agent-limited session)) :spent (romacs-agent--wait-accounts session)))
     (puthash session resets romacs-agent-tools--resets-used)
     (let ((time (max (+ resets romacs-agent-resume-margin) (+ (float-time) romacs-agent-switch-delay))))
       (romacs-agent-tools--arm-resume session time)
@@ -656,15 +662,15 @@ reset, once."
     (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session) (not (romacs-agent-cancelled session))
                (not (romacs-agent-stopped session)) (romacs-agent-limited session)
                (<= (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session)))
-      (let ((target (romacs-agent-pool-pick (romacs-agent-harness session))))
-        (if (not (and target (romacs-agent-room (plist-get target :name))))
+      (let ((target (romacs-agent--next-account session t)))
+        (if (not target)
             (romacs-agent-tools--schedule-resume session)
-          (romacs-agent--note session (romacs-mcp--object "type" "resume" "state" "fired" "on" (plist-get target :name)))
-          (if (equal (plist-get target :name) (romacs-agent-provider session))
+          (when-let* ((file (romacs-agent--limit-file session))) (delete-file file))
+          (romacs-agent--note session (romacs-mcp--object "type" "resume" "state" "fired" "on" target))
+          (if (equal target (romacs-agent-provider session))
               ;; An ended harness, resumed to take it.
               (romacs-agent--admit (romacs-agent--continue session)
-                                   (romacs-agent--limit-continuation (plist-get target :name) (plist-get target :name)
-                                                                     (romacs-agent-done-seq session))
+                                   (romacs-agent--limit-continuation target target (romacs-agent-done-seq session))
                                    t)
             (romacs-agent-move-on session "limit reset"))))))))
 
