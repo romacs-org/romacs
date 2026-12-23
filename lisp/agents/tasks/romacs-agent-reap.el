@@ -513,7 +513,7 @@ say so: its end then goes to its parent as it would have."
   ;; one's to move or wake: the one loaded waits for its own.
   (when (and (eql (romacs-agent-tools--moving-p session) seq)
              (eq (romacs-agent-loaded (romacs-agent-id session)) session))
-    (cond ((or (romacs-agent-cancelled session) (romacs-agent-settled-p session))
+    (cond ((not (romacs-agent--limit-allowed-p session))
            (romacs-agent-tools--not-moved session nil))
           ;; One asked meanwhile (romacs_task_switch, or a move a restart
           ;; cut): it decides first, unless it never comes to it.
@@ -607,7 +607,8 @@ its own record, written as asked, so a restarted server arms it again."
   ;; Marked before it is kept, unmarked after: a stop between leaves a mark
   ;; too many, never a resume unmarked.
   (when time (romacs-agent-mark (romacs-agent-id session) 'resume t))
-  (romacs-agent--manifest-put session "resumeAt" (or time :null))
+  (romacs-agent--manifest-put session "resumeAt" (or time :null)
+                              "resumeLimit" (if time (romacs-agent--resume-limit session) :null))
   (unless time (romacs-agent-mark (romacs-agent-id session) 'resume nil)))
 
 (defun romacs-agent-tools--arm-resume (session time)
@@ -659,8 +660,8 @@ reset, once."
    (t
     (romacs-agent-tools--put-resume session nil)
     (romacs-agent-tools--keep-resume session nil)
-    (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session) (not (romacs-agent-cancelled session))
-               (not (romacs-agent-stopped session)) (romacs-agent-limited session)
+    (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session) (romacs-agent--limit-allowed-p session)
+               (romacs-agent-limited session)
                (<= (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session)))
       (let ((target (romacs-agent--next-account session t)))
         (if (not target)
@@ -679,7 +680,9 @@ reset, once."
 kept, if any; with `romacs-agent-resume-at-reset' off, that is forgotten."
   (when-let* ((time (gethash "resumeAt" manifest)) ((numberp time)))
     (if (and romacs-agent-resume-at-reset (not (romacs-agent-settled-p session)))
-        (romacs-agent-tools--arm-resume session time)
+        (progn
+          (romacs-agent--restore-limit session (gethash "resumeLimit" manifest))
+          (romacs-agent-tools--arm-resume session time))
       (romacs-agent-tools--keep-resume session nil))))
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent-tools--rearm-resume)

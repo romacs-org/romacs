@@ -294,6 +294,32 @@ account; with none, a `user-error' saying when the first resets."
 
 ;;; Sessions waiting for an account's limit to reset
 
+(defun romacs-agent--resume-limit (session)
+  "Record the refusal behind SESSION's reset for a status-only restore."
+  (let ((limit (romacs-agent-limited session)))
+    (romacs-mcp--object "provider" (romacs-agent-provider session)
+                        "doneSeq" (romacs-agent-done-seq session)
+                        "model" (or (plist-get limit :model) :null)
+                        "resets" (or (plist-get limit :resets) :null)
+                        "spent" (vconcat (plist-get limit :spent)))))
+
+(defun romacs-agent--restore-limit (session saved)
+  "Recover SAVED only for SESSION's same sleeping turn and account.
+A cold host status reports completion but omits the refusal."
+  (when-let* (((hash-table-p saved))
+              (provider (gethash "provider" saved))
+              ((equal provider (romacs-agent-provider session)))
+              (seq (gethash "doneSeq" saved))
+              ((and (integerp seq) (> seq 0) (= seq (romacs-agent-done-seq session))))
+              ((romacs-agent-reaped-p session))
+              (status (romacs-agent--read-status session))
+              ((eql seq (gethash "doneSeq" status)))
+              ((<= (or (gethash "turnSeq" status) 0) seq))
+              ((not (romacs-agent-limited session))))
+    (setf (romacs-agent-limited session)
+          (list :provider provider :model (gethash "model" saved) :resets (gethash "resets" saved)
+                :spent (append (gethash "spent" saved) nil)))))
+
 (defvar romacs-agent-tools--resumes (make-hash-table :test #'eq :weakness 'key)
   "Each session waiting to resume to (TIME . TIMER).")
 
