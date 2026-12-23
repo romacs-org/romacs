@@ -464,16 +464,15 @@ split across accounts."
   :type 'number :group 'romacs-agent)
 
 (defun romacs-agent-tools--spent (session)
-  "Journal that SESSION stays at its limit, every account of its pool
-spent, and when the first resets."
-  (romacs-agent--note session (romacs-mcp--object
-                               "type" "handoff" "from" (romacs-agent-provider session) "to" :null
-                               "why" (if (romacs-agent-room (romacs-agent-provider session))
-                                         "no other account can take this turn"
-                                       (format "every %s account is at its limit" (romacs-agent-harness session)))
-                               "resets" (or (romacs-agent--earliest-reset
-                                             (romacs-agent-harness session) (romacs-agent--limit-model session))
-                                            :null))))
+  "Journal why SESSION stays at its limit and when it can retry."
+  (let ((reset (romacs-agent--earliest-reset (romacs-agent--wait-accounts session))))
+    (romacs-agent--note session (romacs-mcp--object
+                                 "type" "handoff" "from" (romacs-agent-provider session) "to" :null
+                                 "why" (cond ((not reset) "reset time unknown, no automatic retry scheduled")
+                                             ((romacs-agent-room (romacs-agent-provider session))
+                                              "no other account can take this turn")
+                                             (t (format "every %s account is at its limit" (romacs-agent-harness session))))
+                                 "resets" (or reset :null)))))
 
 (defun romacs-agent-tools--lossless-p (session)
   "Whether SESSION has an account of its own harness with room to move to."
@@ -634,10 +633,11 @@ at the earliest reset plus the margin, journaled, unless that is unknown
 or `romacs-agent-resume-at-reset' is off."
   (when-let* (((and romacs-agent-resume-at-reset (not (romacs-agent-settled-p session))
                     (not (romacs-agent-resume-time session))))
-              (resets (romacs-agent--earliest-reset (romacs-agent-harness session) (romacs-agent--limit-model session)))
+              (accounts (romacs-agent--wait-accounts session))
+              (resets (romacs-agent--earliest-reset accounts))
               ((> resets (gethash session romacs-agent-tools--resets-used 0))))
     (setf (romacs-agent-limited session)
-          (plist-put (copy-sequence (romacs-agent-limited session)) :spent (romacs-agent--wait-accounts session)))
+          (plist-put (copy-sequence (romacs-agent-limited session)) :spent (mapcar #'car accounts)))
     (puthash session resets romacs-agent-tools--resets-used)
     (let ((time (max (+ resets romacs-agent-resume-margin) (+ (float-time) romacs-agent-switch-delay))))
       (romacs-agent-tools--arm-resume session time)

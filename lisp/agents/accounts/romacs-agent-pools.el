@@ -289,11 +289,22 @@ Outside a RESET skip the current account and unexpired refusals."
              return name)))
 
 (defun romacs-agent--wait-accounts (session)
-  "Accounts whose reports can establish that SESSION's limit has reset."
-  (cl-loop for i in (romacs-agent-pool (romacs-agent-harness session))
-           for name = (plist-get i :name)
-           when (eq (plist-get (romacs-agent--limit-room name (romacs-agent--limit-model session)) :status) 'rejected)
-           collect name))
+  "Accounts that can reset SESSION's refusal and their known reset times.
+An account-wide refusal can precede its full usage report.  In that
+case use the last known reset on that account alone."
+  (let ((account (unless (plist-get (romacs-agent-limited session) :model)
+                   (plist-get (romacs-agent-limited session) :provider))))
+    (cl-loop for i in (romacs-agent-pool (romacs-agent-harness session))
+             for name = (plist-get i :name)
+             for room = (romacs-agent--limit-room name (romacs-agent--limit-model session))
+             for reset = (plist-get room :resets)
+             when (or (eq (plist-get room :status) 'rejected)
+                      (and (equal name account) reset (> reset (float-time))))
+             collect (cons name reset))))
+
+(defun romacs-agent--earliest-reset (accounts)
+  "First known reset in ACCOUNTS from `romacs-agent--wait-accounts'."
+  (when-let* ((times (delq nil (mapcar #'cdr accounts)))) (apply #'min times)))
 
 (defun romacs-agent-move-on (session &optional why)
   "Move SESSION, its conversation as is, to the next account of its pool
@@ -303,7 +314,7 @@ last turn stopped at its limit is told to go on there.  Return the
 account; with none, a `user-error' saying when the first resets."
   (let* ((harness (romacs-agent-harness session))
          (target (or (romacs-agent--next-account session)
-                     (let ((resets (romacs-agent--earliest-reset harness)))
+                     (let ((resets (romacs-agent--earliest-reset (romacs-agent--wait-accounts session))))
                        (user-error "Every %s account is at its limit%s" harness
                                    (if resets (format-time-string ": the first resets at %a %H:%M" resets) "")))))
          (from (romacs-agent-provider session))

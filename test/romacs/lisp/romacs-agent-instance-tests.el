@@ -341,10 +341,11 @@ conversation is in `one'; `told' collects what a task is told."
         (should-error (romacs-agent-tools--switch (romacs-mcp--object "taskId" romacs-agent-instance-tests--id "provider" "claude2"))
                       :type 'user-error)))))
 
-(defun romacs-agent-instance-tests--refuse (session seq)
-  "End SESSION's turn at SEQ with a driver refusal outside general usage."
+(defun romacs-agent-instance-tests--refuse (session seq &optional account)
+  "End SESSION's turn at SEQ with a refusal, ACCOUNT for a general Claude limit."
   (let ((out (pcase (romacs-agent-harness session)
-               ('claude (romacs-mcp--object "type" "result" "is_error" t "api_error" "model_requires_usage_credits"
+               ('claude (romacs-mcp--object "type" "result" "is_error" t "api_error"
+                                            (if account "usage_limit_reached" "model_requires_usage_credits")
                                             "result" "Needs credits"))
                ('codex (romacs-mcp--object
                         "method" "turn/completed" "params"
@@ -423,7 +424,7 @@ conversation is in `one'; `told' collects what a task is told."
     (let ((romacs-agent-providers (list (cons "claude" one)))
           (romacs-agent-room-check-interval nil)
           (romacs-agent-tools--resumes (make-hash-table :test #'eq)))
-      (setf (romacs-agent-model session) "fable")
+      (setf (romacs-agent-model session) "claude-fable-5-2")
       (romacs-agent-note-room
        "claude" (list :time 1.0 :snapshot t
                       :windows (list (romacs-agent-usage-window "five_hour" 0.1 4000000000)
@@ -593,6 +594,27 @@ conversation is in `one'; `told' collects what a task is told."
           (should (romacs-agent-tools--moving-p session))
           (should-not (romacs-agent-resume-time session))
           (should (equal (romacs-agent-move-on session) name)))))))
+
+(ert-deftest romacs-agent-instance-account-refusal-below-full ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-instance-tests--with
+      (let* ((name (symbol-name harness)) (romacs-agent-providers (list (cons name one)))
+             (romacs-agent-room-check-interval nil)
+             (romacs-agent-tools--resumes (make-hash-table :test #'eq)))
+        (setf (romacs-agent-harness session) harness (romacs-agent-provider session) name)
+        (romacs-agent-note-room name (list :windows (list (romacs-agent-usage-window "five" 0.97 4100000000))))
+        (romacs-agent-instance-tests--refuse session 9 t)
+        (should (equal (romacs-agent-resume-time session) (+ 4100000000 romacs-agent-resume-margin)))
+        (should (equal (plist-get (romacs-agent-limited session) :spent) (list name)))))))
+
+(ert-deftest romacs-agent-instance-refusal-without-reset-is-explained ()
+  (romacs-agent-instance-tests--with
+    (let ((romacs-agent-providers (list (cons "claude" one))) note)
+      (cl-letf (((symbol-function 'romacs-agent--note) (lambda (_ object) (setq note object))))
+        (romacs-agent-instance-tests--refuse session 9 t)
+        (should-not (romacs-agent-resume-time session))
+        (should (eq (romacs-agent-ui--state-key session) 'limited))
+        (should (string-match-p "reset time unknown" (gethash "why" note)))))))
 
 (provide 'romacs-agent-instance-tests)
 ;;; romacs-agent-instance-tests.el ends here

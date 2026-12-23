@@ -398,9 +398,11 @@ conversation moves), then the others (a handoff), each a plist of
   (and (stringp model) (member (car (split-string (downcase model) "-")) '("claude" "gpt"))))
 
 (defun romacs-agent--scope-matches-p (scope model)
-  "Whether SCOPE names MODEL, without guessing at display labels."
+  "Whether SCOPE names MODEL, its Claude family, or its shared Agy group."
   (and (stringp model) (stringp scope)
        (or (equal (downcase model) (downcase scope))
+           (and (string-match-p "\\`[[:alpha:]]+\\'" scope)
+                (string-prefix-p (concat "claude-" (downcase scope) "-") (downcase model)))
            (and (equal scope "Claude & GPT") (romacs-agent--agy-shared-quota-p model)))))
 
 (defun romacs-agent--model-room-p (name model)
@@ -423,14 +425,6 @@ conversation moves), then the others (a handoff), each a plist of
                       when (or (not scope) (romacs-agent--scope-matches-p scope model))
                       collect (cons id (romacs-agent--without window '(:scope)))))
        (float-time)))))
-
-(defun romacs-agent--earliest-reset (harness &optional model)
-  "When the first of HARNESS's spent accounts gets room for MODEL again."
-  (let ((resets (cl-loop for i in (romacs-agent-pool harness)
-                         for room = (romacs-agent--limit-room (plist-get i :name) model)
-                         when (and (eq (plist-get room :status) 'rejected) (plist-get room :resets))
-                         collect (plist-get room :resets))))
-    (and resets (apply #'min resets))))
 
 (provide 'romacs-agent-room)
 ;;; romacs-agent-room.el ends here
