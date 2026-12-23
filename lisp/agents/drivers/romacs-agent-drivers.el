@@ -118,7 +118,8 @@ instances) is derived again when it changes.")
   :input (SESSION TEXT ID)   the object a persistent harness reads as the
       user's message, ID its request id;
   :held-messages (SESSION)   optional: the texts of the user's messages it
-      was sent and has yet to take, oldest first (`romacs-agent--held-messages');
+      was sent and has yet to take, oldest first
+      (`romacs-agent--held-messages');
   :background-waiting (SESSION)   optional: whether SESSION's open turn is
       parked waiting on background workers
       (`romacs-agent--background-waiting-p');
