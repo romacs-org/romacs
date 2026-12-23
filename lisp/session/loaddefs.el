@@ -5,9 +5,8 @@
 
 ;;; Commentary:
 
-;; This file will be copied to ldefs-boot.el and checked in
-;; periodically.  Note: When checking in ldefs-boot.el, don't include
-;; changes to any other files in the commit.
+;; tools/lisp-loaddefs makes this file, which stays in the repository
+;; because loadup.el loads it before anything could make it.
 
 ;;; Code:
 
