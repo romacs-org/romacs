@@ -69,13 +69,14 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
-/// where it goes on beyond what the window shows, by more than its corners.
+/// where it goes on beyond what the window shows, by more than its corners
+/// and what it stands inside them.
 fn tall(block: &Block, lines: &[Line], covered: Range<usize>) -> (f32, f32) {
     let (first, last) = (&lines[covered.start], &lines[covered.end - 1]);
-    let past = block.radius + 2.0;
+    let [above_by, below_by] = block.bleed.1.map(|reach| block.radius + 2.0 + (-reach).max(0.0));
     let above = block.bytes.start < first.bytes.start || (block.open[0] && covered.start == 0);
     let below = block.bytes.end > last.bytes.end || (block.open[1] && covered.end == lines.len());
-    (first.top - if above { past } else { 0.0 }, last.bottom + if below { past } else { 0.0 })
+    (first.top - if above { above_by } else { 0.0 }, last.bottom + if below { below_by } else { 0.0 })
 }
 
 /// The width of BLOCK as its widest line of COVERED has it: from its left,
@@ -149,8 +150,8 @@ fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f
 
 /// BLOCK's box on what it covers, grown by its bleed.
 fn grown(block: &Block, (left, right): (f32, f32), (top, bottom): (f32, f32)) -> Rect {
-    let (h, v) = block.bleed;
-    Rect::new(left - h, top - v, right - left + 2.0 * h, bottom - top + 2.0 * v)
+    let (h, [up, down]) = block.bleed;
+    Rect::new(left - h, top - up, right - left + 2.0 * h, bottom - top + up + down)
 }
 
 /// BLOCK as BOUNDS paints it in WINDOW's text AREA. A face with the

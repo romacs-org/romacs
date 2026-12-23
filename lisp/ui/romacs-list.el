@@ -110,9 +110,9 @@ follows a compact Romacs mark animated under that ID.")
   "Non-nil when rows may span multiple lines.
 Uses a whole-row selection overlay instead of single-line `hl-line-mode'.")
 
-(defvar-local romacs-list-selection-bar nil
-  "Optional 1-cell display string shown in a list-owned left gutter on
-selected rows.")
+(defvar-local romacs-list-selection-box nil
+  "A function of the row at point giving the `romacs-block' drawn behind
+it in a multi-line list, or nil for `hl-line-face' across its lines.")
 
 (defvar-local romacs-list-banner nil
   "Whether the list's first line is a banner: the chat's working thread
@@ -330,7 +330,6 @@ its text as it is typed and once read.  Quitting shows INITIAL again."
   "Width in columns of the last list draw in this buffer, or nil before drawing.")
 (defvar-local romacs-list--ticker nil "The timer asking the list's live cells again.")
 (defvar-local romacs-list--selection-ov nil "Whole-row selection overlay for multi-line lists.")
-(defvar-local romacs-list--bar-ovs nil "Left-edge bar overlays for multi-line lists.")
 (defvar-local romacs-list--inactive-ovs nil
   "The row at point of each unfocused window showing the list, shown in
 that window alone: ((WINDOW . OVERLAY) ...).")
@@ -338,10 +337,6 @@ that window alone: ((WINDOW . OVERLAY) ...).")
 (defun romacs-list--level ()
   "The list's level."
   (symbol-value romacs-list-level-variable))
-
-(defun romacs-list--with-gutter (text)
-  "Prepend a 1-cell gutter space to every line of TEXT."
-  (concat " " (string-replace "\n" "\n " text)))
 
 (defun romacs-list--insert-empty ()
   "Insert the text shown when there is no row, after a blank line and the
@@ -356,11 +351,8 @@ the first start where the first's text does."
     (insert (string-replace "\n" indent (funcall romacs-list-empty-function)) "\n")))
 
 (defun romacs-list--insert-row (row width)
-  "Insert ROW at WIDTH including the selection-bar gutter."
-  (let* ((content-w (max 1 (- width (if romacs-list-selection-bar 1 0))))
-         (raw (funcall romacs-list-line-function row content-w))
-         (text (if romacs-list-selection-bar (romacs-list--with-gutter raw) raw)))
-    (insert (propertize text 'romacs-list-row row) "\n")))
+  "Insert ROW at WIDTH."
+  (insert (propertize (funcall romacs-list-line-function row width) 'romacs-list-row row) "\n"))
 
 (defun romacs-list--insert-rows (rows width)
   "Insert ROWS as lines WIDTH wide, a rule before each group but the first."
@@ -459,29 +451,16 @@ single-line lists keep emoji slack."
     (max 1 (- raw (if multi 1 3)))))
 
 (defun romacs-list--clear-selection ()
-  "Remove whole-row selection and left-bar overlays in the current buffer."
+  "Remove the whole-row selection overlay in the current buffer."
   (when (overlayp romacs-list--selection-ov) (delete-overlay romacs-list--selection-ov))
-  (mapc #'delete-overlay romacs-list--bar-ovs)
-  (setq romacs-list--selection-ov nil romacs-list--bar-ovs nil))
+  (setq romacs-list--selection-ov nil))
 
-(defun romacs-list--sync-bars (start end)
-  "Place left-edge bar overlays on each line in START..END when configured."
-  (mapc #'delete-overlay romacs-list--bar-ovs)
-  (setq romacs-list--bar-ovs nil)
-  (when romacs-list-selection-bar
-    (save-excursion
-      (goto-char start)
-      (while (< (point) end)
-        (let ((bol (pos-bol)) (eol (pos-eol)))
-          (when (< bol eol)
-            (let ((ov (make-overlay bol (1+ bol) nil t nil)))
-              ;; A bar the GPU draws is a display spec its text carries.
-              (overlay-put ov 'display (or (get-text-property 0 'display romacs-list-selection-bar)
-                                           romacs-list-selection-bar))
-              (overlay-put ov 'face (get-text-property 0 'face romacs-list-selection-bar))
-              (overlay-put ov 'priority 10)
-              (push ov romacs-list--bar-ovs))))
-        (forward-line 1)))))
+(defun romacs-list--show-selected (overlay face)
+  "Give OVERLAY the look of the row at point: the list's
+`romacs-list-selection-box', none off a row, or FACE in a list without."
+  (let ((row (get-text-property (overlay-start overlay) 'romacs-list-row)))
+    (overlay-put overlay 'romacs-block (and row romacs-list-selection-box (funcall romacs-list-selection-box row)))
+    (overlay-put overlay 'face (unless romacs-list-selection-box face))))
 
 (defun romacs-list--sync-selection ()
   "Update the multi-line row selection overlay at point."
@@ -490,10 +469,9 @@ single-line lists keep emoji slack."
         (if (overlayp romacs-list--selection-ov)
             (move-overlay romacs-list--selection-ov (car bounds) (cdr bounds))
           (setq romacs-list--selection-ov (make-overlay (car bounds) (cdr bounds) nil t nil)))
-        (overlay-put romacs-list--selection-ov 'face hl-line-face)
+        (romacs-list--show-selected romacs-list--selection-ov hl-line-face)
         (overlay-put romacs-list--selection-ov 'window (selected-window))
-        (overlay-put romacs-list--selection-ov 'priority -50)
-        (romacs-list--sync-bars (car bounds) (cdr bounds)))
+        (overlay-put romacs-list--selection-ov 'priority -50))
     (romacs-list--clear-selection))
   (force-mode-line-update))
 
@@ -512,7 +490,7 @@ lines in a multi-line list."
     (move-overlay overlay (car row) (cdr row) (current-buffer))
     (overlay-put overlay 'window window)
     (overlay-put overlay 'priority -50)
-    (overlay-put overlay 'face (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
+    (romacs-list--show-selected overlay (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
     overlay))
 
 (defun romacs-list--highlights-p ()
@@ -612,7 +590,7 @@ fresh rows instead of mutating them."
           (set-window-point window (romacs-list--back at t))
           (set-window-start window (save-excursion (goto-char (romacs-list--back start)) (line-beginning-position))
                             t)))
-      ;; A multi-line list's bar goes on the row at point of the first
+      ;; A multi-line list's selection goes on the row at point of the first
       ;; window showing it, when the selected window does not.
       (when (and romacs-list-multiline windows (not (memq (selected-window) windows)))
         (goto-char (window-point (car windows))))
@@ -637,13 +615,14 @@ while the list shows one; else stop."
                 (let* ((end (next-single-property-change at 'romacs-list-live nil (point-max)))
                        (spec (get-text-property at 'romacs-list-live))
                        (row (get-text-property at 'romacs-list-row))
+                       (block (get-text-property at 'romacs-block))
                        (fresh (with-memoization (gethash row now) (funcall romacs-list-fresh-function row)))
                        (cell (romacs-list-cell (funcall (car spec) fresh) (cadr spec))))
                   (setq live t)
                   (unless (equal (buffer-substring-no-properties at end) (substring-no-properties cell))
                     (goto-char at)
                     (delete-region at end)
-                    (insert (propertize cell 'romacs-list-live spec 'romacs-list-row row)))
+                    (insert (propertize cell 'romacs-list-live spec 'romacs-list-row row 'romacs-block block)))
                   (setq at (+ at (length cell))))))))
         (unless live (romacs-list--stop-ticker))))))
 

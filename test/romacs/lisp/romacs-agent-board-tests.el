@@ -151,8 +151,8 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
       (should (= (length lines) 2))
       (should (= (string-width (car lines)) 99))
       (should (<= (string-width (cadr lines)) 99))
-      (should (string-match-p "\\`Working +▌Port the theme +now\\'" (car lines)))
-      (should (string-match-p "\\` +▌one · claude · opus-5-5 *\\'" (cadr lines))))))
+      (should (string-match-p "\\` Working +Port the theme +now\\'" (car lines)))
+      (should (string-match-p "\\` +one · claude · opus-5-5 *\\'" (cadr lines))))))
 
 (ert-deftest romacs-agent-board-project-subtitle-disambiguates-same-basenames ()
   (romacs-agent-board-tests--with
@@ -396,7 +396,25 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (romacs-list-next 1)
           (romacs-agent-board-approve)
           (should (= (length answered) 1))
-          (should (= (length shown) 1)))))))
+          (should (= (length shown) 1))
+          ;; Nor is a tool allowed that came since the question was drawn.
+          (setf (romacs-agent-driver-state (gethash "ask" romacs-agent--sessions)) '(:asks ("r2" "q1") :questions ("q1")))
+          (romacs-agent-board-approve)
+          (should (= (length answered) 1))
+          (should (= (length shown) 2)))))))
+
+;; Defect: `a' allowing a tool of a thread whose row showed its worker's question.
+(ert-deftest romacs-agent-board-approves-only-what-its-row-shows ()
+  (romacs-agent-board-tests--with
+    (let ((parent (mk "p" "Parent" 'running 10)) (answered nil))
+      (mk "w" "Worker" 'waiting-approval 5 :options '(:parent "p") :driver-state '(:asks ("q") :questions ("q")))
+      (romacs-agent-board-tests--board
+        (romacs-list-goto "p")
+        (setf (romacs-agent-driver-state parent) '(:asks ("r")))
+        (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (&rest args) (push args answered))))
+          (romacs-agent-board-approve))
+        (should-not answered)
+        (should (equal (mapcar #'car shown) (list parent)))))))
 
 (ert-deftest romacs-agent-board-filter-matches-across-projects ()
   (romacs-agent-board-tests--with
@@ -481,7 +499,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (eq (get-text-property 0 'face (romacs-agent-board-title (funcall by-id "archived" t))) 'romacs-agent-board-settled))
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
-          (should (string-prefix-p (concat (romacs-agent-glyph 'chip-you) " ▌Approve build") (car lines)))
+          (should (string-prefix-p (concat " " (romacs-agent-glyph 'chip-you) "  Approve build") (car lines)))
           (should (string-search "approval" (cadr lines))))
         (let ((archived-mark (romacs-agent-board-state (funcall by-id "archived" t))))
           (should (equal (substring-no-properties archived-mark) (romacs-agent-glyph 'board-settled)))
@@ -557,27 +575,62 @@ Record each chat shown in `shown' as (SESSION ACTION)."
             (romacs-list--tick (current-buffer)))
           (should-not romacs-list--ticker))))))
 
-(ert-deftest romacs-agent-board-highlights-both-lines-and-bar ()
+(defun romacs-agent-board-tests--box-face (blocks)
+  "The face filling the outermost of BLOCKS, a `romacs-block' or a list of them."
+  (plist-get (cdr (if (eq (car blocks) 'romacs-block) blocks (car blocks))) :face))
+
+(ert-deftest romacs-agent-board-selects-both-lines-in-one-box ()
   (romacs-agent-board-tests--with
     (mk "a" "Alpha" 'idle 10)
     (mk "b" "Beta" 'idle 20 :cwd "/p/two/")
     (romacs-agent-board-tests--board
       (romacs-list-highlight)
       (should (overlayp romacs-list--selection-ov))
-      (should (eq (overlay-get romacs-list--selection-ov 'face) 'romacs-agent-board-row))
+      (should (eq (romacs-agent-board-tests--box-face (overlay-get romacs-list--selection-ov 'romacs-block)) 'romacs-agent-board-row))
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Alpha" span))
         (should (string-search "one" span))
         (should-not (string-search "Beta" span)))
-      (should (= (length romacs-list--bar-ovs) 2))
-      ;; Moving next highlights both lines of Beta.
+      ;; Moving next boxes both lines of Beta.
       (romacs-list-next 1)
       (romacs-list-highlight)
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Beta" span))
         (should (string-search "two" span))))))
+
+;; Defects: a box lost as a live cell is asked again each second, which
+;; cuts it in two; a selection that hides what waits for the user.
+(ert-deftest romacs-agent-board-boxes-what-needs-you-while-it-works ()
+  (romacs-agent-board-tests--with
+    (let ((parent (mk "p" "Parent" 'running 10)))
+      (mk "w" "Worker" 'waiting-approval 5 :options '(:parent "p") :driver-state '(:asks ("r")))
+      (mk "b" "Beta" 'running 20)
+      (romacs-agent-board-tests--board
+        (setq romacs-list--ticker (run-at-time 3600 nil #'ignore))
+        (romacs-agent--raise parent '(:type tool :state started :name "Bash"))
+        (setf (romacs-agent-turn-start parent) (- (float-time) 7200))
+        (cl-letf (((symbol-function 'romacs-list-windows) (lambda (_) (list (selected-window)))))
+          (romacs-list--tick (current-buffer)))
+        (romacs-list-goto "p")
+        (romacs-list-highlight)
+        (pcase-let ((`(,start . ,end) (romacs-list-row-bounds))
+                    (warning (romacs-ui-surface-face 'warning)))
+          (should-not (text-property-any start (1- end) 'romacs-block nil))
+          (should (string-search "2h" (buffer-substring start end)))
+          (should (eq (romacs-agent-board-tests--box-face (get-text-property start 'romacs-block)) warning))
+          (pcase-let ((`((,_ . ,box) (,_ . ,rail)) (overlay-get romacs-list--selection-ov 'romacs-block)))
+            (should (plist-get box :edge))
+            (should (plist-get rail :rail)))
+          (should (eq (romacs-agent-board-tests--box-face (overlay-get romacs-list--selection-ov 'romacs-block))
+                      (romacs-ui-selected-face 'warning))))
+        ;; The state is what the worker waits for.
+        (let ((row (copy-sequence (romacs-list-row))))
+          (should (string-search "Needs approval" (romacs-agent-board-state row)))
+          (should (string-search "Asks you" (romacs-agent-board-state (plist-put row :worker-asks '((question "w" "Worker")))))))
+        (romacs-list-goto "b")
+        (should-not (romacs-agent-board-tests--box-face (get-text-property (point) 'romacs-block)))))))
 
 (ert-deftest romacs-agent-board-empty-is-two-calm-lines-under-a-blank-one ()
   ;; Room under the rule, the state in the text's own colour, one quiet

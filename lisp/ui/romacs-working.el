@@ -31,28 +31,28 @@
 ;; motion over them.  Each state's colour is a
 ;; face's.  At rest (idle, failed) the display draws nothing for it.
 ;;
-;; Running and waiting are colours of the theme's own that cannot read as
-;; an error: running its accent, else its blue or cyan, else what links
-;; are drawn in; waiting its warning colour, else its yellow or orange;
-;; each the first far from what `error' is drawn in and from the
-;; background (`romacs-working--derive', on every theme change).  So
-;; whatever the theme's syntax faces are, neither looks failed, and each
-;; shows on a light theme as on a dark one.
+;; Waiting and failed are the kit's warning and error
+;; (lisp/ui/romacs-ui-faces.el), which keep apart on any theme.  Running is
+;; a colour of the theme's own that cannot read as an error: its accent,
+;; else its blue or cyan, else what links are drawn in, the first far from
+;; what `error' is drawn in and from the background
+;; (`romacs-working--derive', on every theme change).
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-animate)
 (require 'romacs-theme)
+(require 'romacs-ui-faces)
 
 (defface romacs-working-idle '((t :inherit shadow)) "The working thread, idle.")
 (defface romacs-working-running '((t :inherit link :underline nil))
   "Work that runs: the working thread, and every view's running mark.
 Its colour is derived from the theme (`romacs-working--derive').")
-(defface romacs-working-waiting '((t :inherit warning))
+(defface romacs-working-waiting '((t :inherit romacs-ui-warning))
   "Work that waits on its user: the working thread, and every view's
-mark of it.  Its colour is derived from the theme (`romacs-working--derive').")
-(defface romacs-working-failed '((t :inherit error)) "The working thread, failed.")
+mark of it, in the colour that tints the card it is on.")
+(defface romacs-working-failed '((t :inherit romacs-ui-error)) "The working thread, failed.")
 
 (defconst romacs-working-fps 30 "Frames a second of a moving thread.")
 
@@ -119,25 +119,15 @@ error's, so a warm theme keeps its amber for waiting."
    (lambda (hue) (and hue (<= 160 hue 290)))
    #'null))
 
-(defun romacs-working--waiting-colour ()
-  "The theme's colour for work waiting on its user: of its warning and
-warm colours, an amber first (hue 30-70), else any whose hue stands off
-its error's."
-  (romacs-working--colour
-   (cons (face-foreground 'warning nil t)
-         (romacs-working--palette 'yellow 'orange 'bright-yellow 'accent 'green 'bright-green))
-   (lambda (hue) (and hue (<= 30 hue 70)))))
-
 (declare-function romacs-color-floor "romacs-theme" (fg bg minimum))
 
 (defun romacs-working--derive (&rest _)
-  "Make the running and waiting faces the theme's colours for them, each
-readable on its background, as their default specs: a theme's or the
-user's own spec still wins."
-  (pcase-dolist (`(,face . ,colour) `((romacs-working-running . ,(romacs-working--running-colour))
-                                     (romacs-working-waiting . ,(romacs-working--waiting-colour))))
-    (let ((colour (romacs-color-legible colour)))
-      (face-spec-set face (if colour `((t :foreground ,colour)) '((t :inherit default))) 'face-defface-spec))))
+  "Make the running face the theme's colour for it, readable on its
+background, as its default spec: a theme's or the user's own spec still
+wins."
+  (let ((colour (romacs-color-legible (romacs-working--running-colour))))
+    (face-spec-set 'romacs-working-running (if colour `((t :foreground ,colour)) '((t :inherit default)))
+                   'face-defface-spec)))
 
 (add-hook 'enable-theme-functions #'romacs-working--derive)
 (add-hook 'disable-theme-functions #'romacs-working--derive)

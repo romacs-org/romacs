@@ -29,12 +29,14 @@
 colour, which no theme's syntax faces can make read as an error.")
 (defface romacs-agent-dim '((t :inherit shadow))
   "Settled rows, thinking, folded output and metadata.")
-(defface romacs-agent-done '((t :inherit success))
+(defface romacs-agent-done '((t :inherit romacs-ui-success))
   "A settled mark.")
 (defface romacs-agent-approval '((t :inherit romacs-working-waiting :weight bold))
   "An approval the harness waits for.")
-(defface romacs-agent-error '((t :inherit error))
+(defface romacs-agent-error '((t :inherit romacs-ui-error))
   "A failed tool call or turn.")
+(defface romacs-agent-failed '((t :inherit romacs-agent-error :weight bold))
+  "A session that failed: as strong as one that waits for the user.")
 (defface romacs-agent-limited '((t :inherit warning))
   "A session stopped at its account's usage limit.")
 
@@ -106,7 +108,7 @@ plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
 ;;; A state's mark
 
 ;; One mark for each kind of state, the same in every view of agents (the
-;; board's rows, a chat's chips): what waits for the user ◆, failed ✗,
+;; board's rows, a chat's chips): what waits for the user ◆, failed ✘,
 ;; at its usage limit ⏰, working ●, done ✓, nothing more ·.
 
 (defface romacs-agent-chip '((t :weight bold :inverse-video t))
@@ -123,7 +125,7 @@ plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
   "A chip of something stopped at its account's usage limit.")
 (defconst romacs-agent-ui--marks
   '((you chip-you romacs-agent-approval romacs-agent-chip-you "needs you")
-    (failed failed romacs-agent-error romacs-agent-chip-failed "failed")
+    (failed chip-failed romacs-agent-failed romacs-agent-chip-failed "failed")
     (limited limited romacs-agent-limited romacs-agent-chip-limited "at its limit")
     (working chip-working romacs-agent-running romacs-agent-chip-working "working")
     (done ok romacs-agent-done romacs-agent-chip-done "done")
@@ -152,7 +154,7 @@ well and unseen, `idle' says nothing more."
 
 (defun romacs-agent-ui--kind-counts (keys)
   "State KEYS as each kind's mark and count, what wants the user first
-\(◆1 ●2 ✗1 ✓3), or nil when none counts; `idle' is not counted."
+\(◆1 ●2 ✘1 ✓3), or nil when none counts; `idle' is not counted."
   (let ((kinds (mapcar #'romacs-agent-ui--chip-kind keys)))
     (and-let* ((parts (delq nil (mapcar (lambda (entry)
                                           (let ((count (cl-count (car entry) kinds)))
