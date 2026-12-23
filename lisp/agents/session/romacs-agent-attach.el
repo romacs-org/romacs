@@ -233,7 +233,8 @@ answer not handled leaves its session starting)."
        (romacs-agent--notes-written session))
       ('refused
        (process-put process 'refused t)
-       (romacs-agent--raise session (list :type 'error :text "another server is attached")))
+       (unless (gethash (romacs-agent-id session) romacs-agent--notes-tried)
+         (romacs-agent--raise session (list :type 'error :text "another server is attached"))))
       ('unexpected-notes-host
        ;; End the notes host so it releases the lock for the supervisor.
        (when (eq (romacs-agent-connection session) process)
@@ -723,13 +724,13 @@ lets it go and looks again; notes it did not echo stay held."
 
 (defun romacs-agent--notes-written (session)
   "Let SESSION's notes-only host go after all held notes are written."
-  (when-let* (((null (gethash (romacs-agent-id session) romacs-agent--held-notes)))
-              (host (gethash (romacs-agent-id session) romacs-agent--note-hosts))
-              ((processp host)))
-    (run-at-time 0 nil (lambda ()
-                         ;; A note made meanwhile went to it: kept.
-                         (when (and (process-live-p host) (null (gethash (romacs-agent-id session) romacs-agent--held-notes)))
-                           (delete-process host))))))
+  (let ((id (romacs-agent-id session)))
+    (unless (gethash id romacs-agent--held-notes)
+      (remhash id romacs-agent--notes-tried)
+      (when-let* ((host (gethash id romacs-agent--note-hosts)) ((processp host)))
+        (run-at-time 0 nil (lambda ()
+                             (when (and (process-live-p host) (null (gethash id romacs-agent--held-notes)))
+                               (delete-process host))))))))
 
 (defun romacs-agent--held-echoed (session record)
   "RECORD, SESSION's, is a held note come back from its supervisor: let

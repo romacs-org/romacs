@@ -150,6 +150,28 @@
           (should (= (romacs-agent-held-notes-count) 1)))
       (delete-process host))))
 
+(ert-deftest romacs-agent-held-notes-refusal-warns-once-per-retry-series ()
+  (let* ((romacs-agent--held-notes (make-hash-table :test #'equal))
+         (romacs-agent--notes-tried (make-hash-table :test #'equal))
+         (romacs-agent--notes-retrying (make-hash-table :test #'equal))
+         (s (romacs-agent--make :id "t" :state 'ended :harness 'claude))
+         (host (make-pipe-process :name "refused" :noquery t))
+         (warnings 0)
+         (romacs-agent-event-functions
+          (list (lambda (_ event) (when (equal (plist-get event :text) "another server is attached") (cl-incf warnings))))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'run-at-time) #'ignore))
+          (dotimes (series 2)
+            (puthash "t" '(held) romacs-agent--held-notes)
+            (dotimes (_ 8)
+              (romacs-agent--apply-attachment-record s host (romacs-mcp--object "refused" "attached"))
+              (romacs-agent--notes-again s t)
+              (clrhash romacs-agent--notes-retrying))
+            (should (= warnings (1+ series)))
+            (clrhash romacs-agent--held-notes)
+            (romacs-agent--notes-written s)))
+      (delete-process host))))
+
 (ert-deftest romacs-agent-held-notes-refusal-keeps-a-slow-retry ()
   (let ((romacs-agent--held-notes (make-hash-table :test #'equal))
         (romacs-agent--notes-tried (make-hash-table :test #'equal))
