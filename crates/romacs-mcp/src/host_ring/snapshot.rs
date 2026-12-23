@@ -449,6 +449,9 @@ impl RingStore {
         if self.status.state != HostState::Unstarted
             && self.status.asks.is_empty()
             && self.turns.len() == 1
+            // A late resolution in the turn can follow a pending note.
+            && self.turns[0].records.last().zip(self.pending_notes.front())
+                .is_none_or(|(last, note)| last.seq < note.seq)
         {
             return self.turns[0]
                 .records

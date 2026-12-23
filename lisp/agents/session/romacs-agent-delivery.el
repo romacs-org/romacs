@@ -112,6 +112,11 @@ the turn it was sent into.  The driver decides when it can steer."
   "What a refusal of SESSION, its harness ended, says."
   (format "Session %s has ended. Resume it to continue." (romacs-agent-title session)))
 
+(defun romacs-agent--control-ready-p (session connection)
+  "Whether SESSION still has the caught-up CONNECTION a control line targets."
+  (and (eq connection (romacs-agent-connection session))
+       (process-live-p connection) (romacs-agent-caught-up session)))
+
 (defun romacs-agent--message-ended (session)
   "Refuse a message or a control line to SESSION until its harness is resumed."
   (user-error "%s" (romacs-agent--ended-text session)))

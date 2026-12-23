@@ -91,6 +91,8 @@ call's input, or nil for a plan, shown above it."
          (romacs-agent-log--keys 'romacs-agent-log-allow "choose" 'romacs-agent-log-deny "decline"))
         ((plist-get event :plan)
          (romacs-agent-log--keys 'romacs-agent-log-allow "proceed" 'romacs-agent-log-deny "keep planning, saying why"))
+        ((plist-get event :once-only)
+         (romacs-agent-log--keys 'romacs-agent-log-allow "allow" 'romacs-agent-log-deny "deny"))
         (t (romacs-agent-log--keys 'romacs-agent-log-allow "allow" 'romacs-agent-log-allow-always "allow for this session"
                                    'romacs-agent-log-deny "deny"))))
 
@@ -120,6 +122,7 @@ call's input, or nil for a plan, shown above it."
                                        'romacs-agent-log-request id
                                        'romacs-agent-log-full (list (plist-get event :input))
                                        'romacs-agent-log-questions (plist-get event :questions)
+                                       'romacs-agent-log-once-only (plist-get event :once-only)
                                        'romacs-agent-log-plan (plist-get event :plan)
                                        'keymap romacs-agent-log-ask-map))
     (push (romacs-agent-log-ask--make :id id :start start :end (copy-marker romacs-agent-log--end))
@@ -138,6 +141,7 @@ call's input, or nil for a plan, shown above it."
                         (at (text-property-any start end 'romacs-agent-log-keys t)))
               (let* ((props (text-properties-at at))
                      (event (list :questions (plist-get props 'romacs-agent-log-questions)
+                                  :once-only (plist-get props 'romacs-agent-log-once-only)
                                   :plan (plist-get props 'romacs-agent-log-plan)))
                      (row (concat "  " (romacs-agent-log--ask-keys event))))
                 ;; Keep the newline so point and window markers stay on this request.
@@ -319,7 +323,7 @@ RET on the rule shows the cost."
           (text (concat " " (string-join facts " · "))))
      (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
      (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
-                 'romacs-agent-log-full (and cost (cons nil (format "This turn cost $%.2f." cost))))))
+                 'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost))))))
   (romacs-agent-log-rounds-end))
 
 (defun romacs-agent-log--retire-offer ()

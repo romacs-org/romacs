@@ -409,7 +409,7 @@ them inherits."
       (should-not (string-search "339" text)))
     (goto-char (point-min))
     (search-forward "✻")
-    (should (string-search "339.42" (cdr (get-text-property (1- (point)) 'romacs-agent-log-full))))))
+    (should (string-search "Reported cost so far $339.42" (cdr (get-text-property (1- (point)) 'romacs-agent-log-full))))))
 
 (provide 'romacs-agent-eye-tests)
 ;;; romacs-agent-eye-tests.el ends here

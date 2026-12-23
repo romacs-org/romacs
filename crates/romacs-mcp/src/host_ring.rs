@@ -32,7 +32,7 @@ use classify::{
     parse_field, resolved_ask_id, result_error, rpc_error_message, rpc_id_prefix,
 };
 use serde_json::{Value as Json, json};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// High-water reservation stride persisted to `status.json` before advancing
@@ -139,6 +139,7 @@ pub struct StatusTracker {
     superseded_prompts: VecDeque<String>,
     plan_offer: Option<u64>,
     asks: BTreeMap<String, PendingAsk>,
+    attention: BTreeSet<String>,
     failed: Option<String>,
     exit_code: Option<i32>,
     model: Option<String>,
@@ -166,6 +167,7 @@ impl StatusTracker {
             superseded_prompts: VecDeque::new(),
             plan_offer: None,
             asks: BTreeMap::new(),
+            attention: BTreeSet::new(),
             failed: None,
             exit_code: None,
             model: None,
@@ -216,7 +218,13 @@ impl StatusTracker {
         // Even a superseded prompt closes its own requests. An ask made
         // while detached has no prompt and survives every turn boundary.
         if self.harness == "agy" && let Some(id) = id {
-            self.asks.retain(|_, ask| ask.prompt.as_deref() != Some(id));
+            self.asks.retain(|key, ask| {
+                let keep = ask.prompt.as_deref() != Some(id);
+                if !keep {
+                    self.attention.remove(key);
+                }
+                keep
+            });
             self.refresh_attention();
         }
         if let Some(id) = id
@@ -257,8 +265,14 @@ impl StatusTracker {
         let resolved_ask = resolved_ask_id(method, payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
         if let Some(id) = ask_id(kind, payload) {
+            // Automatic replies also need replay, even outside a turn.
+            if classify::needs_attention(payload) {
+                self.attention.insert(id.clone());
+                self.state = HostState::Ask;
+            } else {
+                self.clear_attention(&id);
+            }
             self.asks.insert(id, PendingAsk { entry: rec.into(), prompt: self.active_prompt.clone() });
-            self.state = HostState::Ask;
             dirty = true;
         }
         dirty |= self.apply_out_handshake(seq, payload, handshake);
@@ -303,6 +317,7 @@ impl StatusTracker {
         self.active_prompt = None;
         self.superseded_prompts.clear();
         self.asks.clear();
+        self.attention.clear();
         if let Some(c) = code
             && c != 0
             && self.failed.is_none()
@@ -317,7 +332,7 @@ impl StatusTracker {
         self.in_turn = true;
         self.failed = None;
         self.plan_offer = None;
-        self.state = if self.asks.is_empty() { HostState::Running } else { HostState::Ask };
+        self.state = if self.attention.is_empty() { HostState::Running } else { HostState::Ask };
     }
 
     fn finish_turn(&mut self, seq: u64, payload: &Json) {
@@ -328,17 +343,22 @@ impl StatusTracker {
         }
         self.in_turn = false;
         self.init = ClaudeInit::Seen;
-        self.state = if self.asks.is_empty() { HostState::Idle } else { HostState::Ask };
+        self.state = if self.attention.is_empty() { HostState::Idle } else { HostState::Ask };
     }
 
     fn resolve_ask(&mut self, id: &str) -> Option<RingEntry> {
         let removed = self.asks.remove(id)?;
-        self.refresh_attention();
+        self.clear_attention(id);
         Some(removed.entry)
     }
 
+    fn clear_attention(&mut self, id: &str) {
+        self.attention.remove(id);
+        self.refresh_attention();
+    }
+
     fn refresh_attention(&mut self) {
-        if self.asks.is_empty() && self.state == HostState::Ask {
+        if self.attention.is_empty() && self.state == HostState::Ask {
             self.state = if self.in_turn { HostState::Running } else { HostState::Idle };
         }
     }
@@ -358,7 +378,7 @@ impl StatusTracker {
             "turnSeq": self.last_turn_seq,
             "doneSeq": self.done_seq,
             "turns": self.turns,
-            "attention": self.asks.len(),
+            "attention": self.attention.len(),
             "asksBytes": asks_bytes,
             "failed": self.failed,
             "planOffer": self.plan_offer,
@@ -654,13 +674,16 @@ impl RingStore {
                 self.begin_turn_ring(None);
             }
             self.finish_turn_ring(rec, method, payload);
+        } else if let Some(ask) = resolved_ask {
+            // A cancellation can follow the result, even after the turn reached the log.
+            if let Some(turn) = self.turns.back_mut().or(self.last_finished.as_mut()) {
+                turn.anchors.note_resolved_ask(rec.seq, ask);
+                push_entry(&mut turn.records, rec.into());
+            } else {
+                push_pending(&mut self.pending_notes, rec);
+            }
         } else {
             self.track_turn(rec.seq, kind, method, payload);
-            if let Some(ask) = resolved_ask
-                && let Some(active) = self.active_turn_mut()
-            {
-                active.anchors.note_resolved_ask(rec.seq, ask);
-            }
             let startup = matches!(handshake, Handshake::FirstInit | Handshake::Reply)
                 || (idle && (is_handshake_error(payload) || rpc_id_prefix(payload, "initialize:")));
             self.retain_output(rec, kind, payload, startup);

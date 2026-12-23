@@ -35,6 +35,8 @@ ACTION is a live mode line, `restart', or nil for a change by options alone."
          (live (process-live-p connection))
          (line (and live (hash-table-p action) action))
          (restart (and live (eq action 'restart))))
+    (when (and line (not (romacs-agent--control-ready-p session connection)))
+      (user-error "Try changing mode again once the session catches up"))
     (when restart (romacs-agent--check-mode-relaunch session (plist-get options :mode)))
     ;; A mode report during the send can fill in :plan-from.  The manifest
     ;; write can wait for a reattachment, so save the current options last.
@@ -164,16 +166,21 @@ its policy, or another machine's through its service."
            (turn-uuid (gethash session romacs-agent--turn-uuids)))
       (unless (eq request (gethash request-id (romacs-agent-approvals session)))
         (user-error "Answer not sent. That request has expired"))
-      (unless (and (eq connection (romacs-agent-connection session)) (process-live-p connection)
-                   (romacs-agent-caught-up session))
+      (unless (romacs-agent--control-ready-p session connection)
         (signal 'romacs-agent-answer-not-sent '("Check the request again once the session catches up")))
-      (romacs-agent--answer session request-id connection line note)
-      (when (and plan allow (eq connection (romacs-agent-connection session))
-                 (process-live-p connection) (romacs-agent-caught-up session))
-        (romacs-agent-set-plan session nil))
-      (when (and note turn-uuid)
-        (puthash "turnUuid" turn-uuid note)
-        (romacs-agent--romacs-log session note)))))
+      (let ((claim (romacs-agent--answer session request-id connection line note)))
+        (when (and plan allow (romacs-agent--answer-current-p session connection claim request))
+          (romacs-agent-set-plan session nil))
+        (when (and note turn-uuid (romacs-agent--answer-current-p session connection claim request))
+          (puthash "turnUuid" turn-uuid note)
+          (romacs-agent--romacs-log session note))))))
+
+(defun romacs-agent--answer-current-p (session connection claim request)
+  "Whether SESSION still owns CLAIM for REQUEST on CONNECTION after a wait.
+An echo removes the request.  Cancellation or a new run also removes the claim."
+  (and (romacs-agent--control-ready-p session connection)
+       (memq claim (plist-get (romacs-agent-driver-state session) :answered))
+       (eq request (gethash claim (romacs-agent-approvals session) request))))
 
 (defun romacs-agent--answer-note (request-id allow message actor)
   "Build ACTOR's attribution note for REQUEST-ID, ALLOW and MESSAGE."
@@ -188,14 +195,14 @@ its policy, or another machine's through its service."
      "reason" (or message :null) "answers" answers)))
 
 (defun romacs-agent--answer (session request-id connection line note)
-  "Claim SESSION's REQUEST-ID while writing LINE and NOTE to CONNECTION."
+  "Return SESSION's claim for REQUEST-ID after writing LINE and NOTE to CONNECTION."
   ;; Sending can park.  A failed send must not release a newer run's claim.
   (let ((claim (copy-sequence request-id)))
     (setf (romacs-agent-driver-state session)
           (plist-put (romacs-agent-driver-state session) :answered
                      (cons claim (plist-get (romacs-agent-driver-state session) :answered))))
     (condition-case err
-        (romacs-agent--send-answer connection line note)
+        (progn (romacs-agent--send-answer connection line note) claim)
       ;; A quit leaves queued bytes for the next send on this connection.
       (quit
        (message "The answer may still be delivered")

@@ -34,6 +34,7 @@ fn out_needs_parse(text: &str, idle: bool) -> bool {
     text.contains("\"result\"")
         || text.contains("\"error\"")
         || text.contains("\"control_request\"")
+        || text.contains("\"control_cancel_request\"")
         || text.contains("requestApproval\"")
         || text.contains("\"mcpServer/elicitation/request\"")
         || text.contains("requestUserInput\"")
@@ -164,9 +165,16 @@ pub(super) fn handshake_model(payload: &Json) -> Option<String> {
 }
 
 pub(super) fn resolved_ask_id(method: Option<&str>, payload: &Json) -> Option<String> {
+    if payload.get("type").and_then(Json::as_str) == Some("control_cancel_request") {
+        return payload.get("request_id").and_then(json_id_str);
+    }
     (method == Some("serverRequest/resolved"))
         .then(|| payload.pointer("/params/requestId").and_then(json_id_str))
         .flatten()
+}
+
+pub(super) fn needs_attention(payload: &Json) -> bool {
+    !matches!(payload.pointer("/request/subtype").and_then(Json::as_str), Some("hook_callback" | "elicitation"))
 }
 
 pub(super) fn ask_id(kind: Option<&str>, payload: &Json) -> Option<String> {

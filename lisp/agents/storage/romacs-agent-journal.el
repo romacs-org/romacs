@@ -369,10 +369,11 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
   (romacs-agent--dir-status (romacs-agent-dir session)))
 
 (defun romacs-agent--status-active-p (status)
-  "Whether host STATUS hash table shows running, starting, or attention."
+  "Whether host STATUS reports work, including requests only the editor answers."
   (and (hash-table-p status)
        (or (member (gethash "state" status) '("starting" "running" "ask"))
-           (> (or (gethash "attention" status) 0) 0))))
+           (not (eql (gethash "attention" status 0) 0))
+           (not (eql (gethash "asksBytes" status 0) 0)))))
 
 (defun romacs-agent--status-state (name)
   "Map host status string NAME to a `romacs-agent' state symbol, or nil."
@@ -601,7 +602,11 @@ REATTACH-EVENT)' for either, or nil.  Only a ring marks PROCESS and has a
                    (= done (romacs-agent-completed-seq session))
                    (eq (plist-get (romacs-agent-driver-state session) :turn-open) t))
           (setq state 'running))
-        (cons state
+        ;; Older Claude hosts count automatic replies as user requests.
+        ;; Let the turn cursors decide when there is no approval to show.
+        (cons (unless (and (eq state 'waiting-approval) (eq (romacs-agent-harness session) 'claude)
+                           (zerop (hash-table-count (romacs-agent-approvals session))))
+                state)
               (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0))))))))
 
 (defun romacs-agent--attach-from (session)
