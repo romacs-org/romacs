@@ -204,6 +204,21 @@ fn a_positioned_symbol_is_signalled_as_its_condition() {
     }
 }
 
+/// An error the signal hook raises was searched where it arose: its handlers
+/// run once, and the clause chosen then stands though its ancestry changes.
+#[test]
+fn an_error_from_the_signal_hook_is_searched_once() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let mut value = |source: &str| vm.eval_source(source).and_then(romacs_vm::Local::display).unwrap_or_else(|error| panic!("{source}: {error}"));
+    assert_eq!(value("(let ((n 0) (signal-hook-function (lambda (&rest _) (let ((signal-hook-function nil)) (signal 'arith-error nil)))))
+        (condition-case nil (handler-bind-1 (lambda () (car 1)) 'arith-error (lambda (_) (setq n (1+ n)))) (error n)))"), "1");
+    value("(put 'moved 'error-conditions '(moved first))");
+    assert_eq!(value("(let ((signal-hook-function (lambda (&rest _) (let ((signal-hook-function nil))
+          (unwind-protect (signal 'moved nil) (put 'moved 'error-conditions '(moved second)))))))
+        (condition-case nil (car 1) (second 'second) (first 'first)))"), "first");
+}
+
 /// `aref` and `aset` check the index's type, the array's, then the range.
 #[test]
 fn array_access_blames_the_index_then_the_array_then_the_range() {

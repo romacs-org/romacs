@@ -177,7 +177,8 @@ fn prepare<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, hooked: bool, faile
     let signalled = m.leaf((), |e, ()| {
         let (condition, object) = match e.escape {
             Some(Escape::Signal(condition, data)) => (condition, e.vm.alloc_cons(condition, data)),
-            Some(Escape::Error { condition, object, .. }) => (condition, object),
+            // The hook's own error arrives searched: its handlers have run.
+            Some(Escape::Error { condition, object, conditions: Value::NIL, .. }) => (condition, object),
             _ => return false,
         };
         let conditions = e.vm.signal_conditions(condition);
