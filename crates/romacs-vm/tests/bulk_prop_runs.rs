@@ -230,15 +230,23 @@ fn text_chunks_stream_the_buffers_bytes() {
     let (all, chunks, done) = vm.test_stream_buffer_chunks(Some("utf8"), 0..len, None).unwrap();
     assert!(all == bytes && done && chunks >= 4, "{chunks} chunks");
     let within = text.char_indices().nth(10_000).unwrap().0..text.char_indices().nth(70_000).unwrap().0;
-    assert!(vm.test_stream_buffer_chunks(Some("utf8"), within.clone(), None).unwrap().0 == bytes[within]);
+    let (part, _, done) = vm.test_stream_buffer_chunks(Some("utf8"), within.clone(), None).unwrap();
+    assert!(done && part == bytes[within], "a subrange");
     let (part, visited, done) = vm.test_stream_buffer_chunks(Some("utf8"), 0..len, Some(1024)).unwrap();
     assert!(!done && visited < chunks && part == bytes[..part.len()], "stopped after {visited} of {chunks}");
     assert_eq!(vm.test_stream_buffer_chunks(Some("utf8"), 0..0, None).unwrap(), (vec![], 0, true));
     assert!(vm.test_stream_buffer_chunks(Some("utf8"), 0..text.find('α').unwrap() + 1, None).is_err(), "inside a character");
 
-    vm.eval_source(r#"(progn (set-buffer (get-buffer-create "raw")) (dotimes (_ 1500) (insert "hi" (unibyte-string 128 191 255) "é\n")))"#).unwrap();
-    let raw = b"hi\xC0\x80\xC0\xBF\xC1\xBF\xC3\xA9\n".repeat(1500);
-    assert!(vm.test_stream_buffer_chunks(Some("raw"), 0..raw.len(), None).unwrap().0 == raw);
+    // Among UTF-8, then one insertion, a slice that expands past what is visited at once (4 KiB).
+    for (name, insert, unit) in [("raw", r#"(dotimes (_ 1500) (insert "hi" (unibyte-string 128 191 255) "é\n"))"#, &b"hi\xC0\x80\xC0\xBF\xC1\xBF\xC3\xA9\n"[..]),
+                                 ("octets", "(insert (apply 'concat (make-list 1500 (unibyte-string 128 191 255))))", b"\xC0\x80\xC0\xBF\xC1\xBF")] {
+        vm.eval_source(&format!("(progn (set-buffer (get-buffer-create {name:?})) {insert})")).unwrap();
+        let raw = unit.repeat(1500);
+        for range in [0..raw.len(), 5 * unit.len()..raw.len() - unit.len()] {
+            let (part, _, done) = vm.test_stream_buffer_chunks(Some(name), range.clone(), None).unwrap();
+            assert!(done && part == raw[range.clone()], "{name} {range:?}");
+        }
+    }
 
     let signal = Arc::new(QuitSignal::new());
     vm.share_quit_signal(signal.clone());
@@ -292,26 +300,31 @@ fn quit_mid_build_leaves_buffer_untouched_on_both_fast_and_merge_paths() {
 }
 
 /// Writing many runs at once, over a buffer without properties and then one
-/// with them, takes under half the instructions of writing each: neither
-/// path's cost may grow with the runs already passed.
-// Linux's: it counts instructions, which macOS gives no thread (`romacs-instructions` is nil there).
-#[cfg(target_os = "linux")]
+/// with them, leaves what writing each does, in under half the instructions:
+/// neither path's cost may grow with the runs already passed. The runs, their
+/// values and the kept values each outnumber what a build holds before a
+/// flush or in a cache (4,096), and the kept objects a chunk of handles (1,024).
 #[test]
 fn bulk_writes_of_many_runs_beat_writing_each() {
-    const RUNS: usize = 30_000;
+    const RUNS: usize = 30_001;
     const LINE: &str = "* TODO Heading αβγ :tag: body text for org line!!\n";
-    let count = || romacs_vm::host::instruction_count().expect("no instruction counter");
+    // Linux's: macOS gives no thread an instruction counter, so there only the text is compared.
+    let count = || if cfg!(target_os = "linux") { romacs_vm::host::instruction_count().expect("no instruction counter") } else { 0 };
     let (step, chars) = (LINE.len(), LINE.chars().count());
     let keys = ["face", "font-lock-multiline", "help-echo"];
     let spans: Vec<_> = (0..RUNS).map(|i| (i * step, i * step + 21, i * 3, i * 3 + 2 + (i + 1) % 2)).collect();
-    let pairs: Vec<(u16, u16)> = (0..RUNS).flat_map(|i| [(0, u16::try_from(i % 5).unwrap()), (1, 5), (2, 6)]).collect();
+    let pairs: Vec<(u16, u16)> = (0..RUNS).flat_map(|i| [(0, u16::try_from(i % 5).unwrap()), (1, 5), (2, u16::try_from(6 + i).unwrap())]).collect();
     let [mut bulk, mut each] = [(); 2].map(|()| {
         let mut vm = Vm::new();
         vm.eval_source(&format!("(progn (dotimes (_ {RUNS}) (insert {LINE:?})) (setq buffer-undo-list t inhibit-modification-hooks t inhibit-read-only t))")).unwrap();
         vm
     });
-    for faces in [["org-level-1", "org-level-2", "org-level-3", "org-todo", "org-done"], ["org-level-2", "org-level-3", "org-level-4", "org-done", "org-todo"]] {
-        let values = [&faces[..], &["t", "tip"]].concat();
+    let runs = "(let ((p 1) (out nil)) (garbage-collect) (while p (setq out (cons (cons p (text-properties-at p)) out) p (next-property-change p))) out)";
+    // The last line's properties after a collection, the newest first.
+    for (tip, faces, last) in [(0, ["org-level-1", "org-level-2", "org-level-3", "org-todo", "org-done"], "(help-echo 30000 font-lock-multiline t face org-level-1)"),
+                               (7, ["org-level-2", "org-level-3", "org-level-4", "org-done", "org-todo"], "(help-echo 30007 font-lock-multiline t face org-level-2 kept (30000))")] {
+        let tips: Vec<String> = (0..RUNS).map(|i| format!("#{}", i + tip)).collect();
+        let values: Vec<&str> = faces.into_iter().chain(["t"]).chain(tips.iter().map(String::as_str)).collect();
         let start = count();
         assert!(bulk.test_bulk_write_props(None, 0..RUNS * step, &keys, &keys, &values, &spans, &pairs).unwrap().0);
         let at_once = count() - start;
@@ -322,10 +335,15 @@ fn bulk_writes_of_many_runs_beat_writing_each() {
                 (let* ((s (1+ (* i {chars}))) (e (+ s 18)))
                   (put-text-property s e 'face (aref faces (% i 5)))
                   (put-text-property s e 'font-lock-multiline t)
-                  (when (= (% i 2) 0) (put-text-property s e 'help-echo 'tip)))
+                  (when (= (% i 2) 0) (put-text-property s e 'help-echo (+ i {tip}))))
                 (setq i (1+ i)))))", faces.join(" "))).unwrap();
         let one_by_one = count() - start;
-        assert!(at_once * 2 < one_by_one, "at once {at_once} instructions, one by one {one_by_one}");
-        for vm in [&mut bulk, &mut each] { vm.eval_source("(put-text-property (point-min) (point-max) 'fontified t)").unwrap(); }
+        let [written, expected] = [&mut bulk, &mut each].map(|vm| value(vm, runs));
+        assert!(written == expected, "runs differ at byte {:?} of their list, last first", written.bytes().zip(expected.bytes()).position(|(a, b)| a != b));
+        assert_eq!(value(&mut bulk, &format!("(text-properties-at {})", (RUNS - 1) * chars + 1)), last);
+        if cfg!(target_os = "linux") { assert!(at_once * 2 < one_by_one, "at once {at_once} instructions, one by one {one_by_one}"); }
+        for vm in [&mut bulk, &mut each] {
+            vm.eval_source(&format!("(dotimes (i {RUNS}) (put-text-property (1+ (* i {chars})) (1+ (* (1+ i) {chars})) 'kept (list i)))")).unwrap();
+        }
     }
 }

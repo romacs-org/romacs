@@ -181,6 +181,16 @@ const ROWS: &[&str] = &[
                 (progn (remove-text-properties 6 7 '(syntax-table nil)) (condition-case e (scan-sexps 1 1) (error (car e))))
                 (progn (set-text-properties 6 7 (list 'syntax-table delimiter)) (scan-sexps 1 1))
                 (progn (set-text-properties 1 9 nil) (scan-sexps 1 1)))))"#,
+    // More changes than are logged apart (64), the last ones far before the first.
+    r#"(with-temp-buffer (dotimes (_ 80) (insert "(" (make-string 299 ?x))) (setq syntax-propertize--done most-positive-fixnum)
+        (let ((parse-sexp-lookup-properties t))
+          (list (car (parse-partial-sexp 1 24001))
+                (progn (dotimes (i 79) (let ((at (1+ (* 300 (- 79 i))))) (put-text-property at (1+ at) 'syntax-table (string-to-syntax ".")))) (car (parse-partial-sexp 1 24001))))))"#,
+    // Walks and a face write over more runs than one stretch between polls takes (1,024 and 4,096).
+    r#"(with-temp-buffer (dotimes (i 5000) (insert (propertize "a" 'category (if (= (% i 2) 0) 'tpw-even 'tpw-odd)))) (put-text-property 5000 5001 'far 1) (put-text-property 1 2 'near 2)
+        (list (next-single-property-change 1 'far) (next-single-char-property-change 1 'far) (previous-single-property-change 5000 'near)
+              (previous-single-char-property-change 5000 'near) (text-property-any 1 5001 'far 1) (add-face-text-property 1 5001 'bold)
+              (mapcar #'text-properties-at '(1 1025 4096 4097 5000))))"#,
     r#"(with-temp-buffer (insert "abcdef") (put-text-property 2 4 'face 'bold)
         (list (add-face-text-property 1 5 'italic) (add-face-text-property 3 6 'underline t)
               (add-face-text-property 1 2 'italic) (tpw-plists)))"#,
