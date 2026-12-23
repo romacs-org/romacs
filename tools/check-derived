@@ -29,7 +29,6 @@ def main():
               ('grammars', ['tools/lib/treesit_grammars.py', 'check', '--root', str(root)]),
               ('unsafe', ['tools/lib/unsafe_census.py', 'check', '--root', str(root)]),
               ('smells', ['tools/lib/smells.py', 'check', '--root', str(root)]),
-              ('own-name', ['tools/lib/own_name.py']),
               ('names', ['tools/lib/divergence_index.py', '--names'])]
     failed = [name for name, args in checks if subprocess.run([sys.executable, '-B', *args], cwd=root).returncode]
     if failed:

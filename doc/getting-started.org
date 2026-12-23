@@ -76,8 +76,7 @@ you add one. Put its =.aff= and =.dic= files, such as =en_US.aff= and
 
 * Next
 
-The [[file:../etc/manual.org][Romacs manual]] covers the first steps, agents, mail, settings and bug
-reports. In Romacs, ~romacs-manual~ opens it with your own keys.
+The [[file:../etc/manual.org][Romacs manual]] covers agents, mail, settings and bug reports. In Romacs, ~romacs-manual~ opens it with your own keys.
 
 * Upgrade
 
