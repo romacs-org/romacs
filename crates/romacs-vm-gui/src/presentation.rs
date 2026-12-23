@@ -154,6 +154,19 @@ pub struct Presentation {
     warned: bool,
 }
 
+/// Whether FORM, Lisp's answer to a window close, says yes. One that signals
+/// is no answer: the error shows and the session goes on, its unsaved text
+/// with it.
+///
+/// # Errors
+/// Returns an error if the echo area cannot show FORM's.
+pub fn close_answer(vm: &mut romacs_vm::Vm, form: &str) -> Result<bool, String> {
+    match vm.eval_source(form) {
+        Ok(answer) => Ok(!answer.is_nil()),
+        Err(error) => crate::echo::show(vm, &error).map(|()| false),
+    }
+}
+
 impl Presentation {
     pub fn changed(&mut self) { self.dirty = true; self.changes += 1; }
 
@@ -289,12 +302,11 @@ impl Presentation {
     /// Ask Lisp whether the window may close.
     ///
     /// # Errors
-    /// Returns a Lisp error if the quit command or its confirmation state cannot be evaluated.
+    /// As [`close_answer`].
     pub fn window_close(&mut self, vm: &mut romacs_vm::Vm) -> Result<bool, String> {
         if vm.eval_source("(fboundp 'romacs-gui-quit)")?.is_nil() { return Ok(true); }
         self.changed();
-        vm.eval_source("(set-buffer (window-buffer (selected-window))) (romacs-gui-quit)")?;
-        let quit = vm.eval_source("romacs-gui-quit-requested")? != romacs_vm::Fixed::NIL;
+        let quit = close_answer(vm, "(set-buffer (window-buffer (selected-window))) (romacs-gui-quit) romacs-gui-quit-requested")?;
         if !quit && vm.variable_non_nil("romacs-gui-pending") == Some(true) {
             vm.clear_unread_events();
         }
@@ -448,6 +460,19 @@ mod tests {
         assert_eq!(vm.eval_source("romacs-gui-pending").unwrap().display().unwrap(), "nil", "N_ANSWERS");
         crate::echo::sync_current_message(&mut vm).unwrap();
         assert_eq!(crate::echo::text(&mut vm).unwrap(), "Cancelled", "THE_ANSWER_STAYS_AFTER_THE_IDLE_SYNC");
+    }
+
+    /// A quit question that signals ends no session: the window stays, with
+    /// the error shown.
+    #[test]
+    fn a_close_whose_question_signals_keeps_the_session() {
+        let mut vm = workspace();
+        vm.set_echo_area_host(true);
+        vm.eval_source("(setq buffer-file-name \"/nonexistent/close-signals\") (insert \"unsaved\")
+                        (defun substitute-command-keys (&rest _) (error \"No question\"))").unwrap();
+        assert!(!Presentation::default().window_close(&mut vm).unwrap(), "the session goes on");
+        assert!(crate::echo::text(&mut vm).unwrap().contains("No question"));
+        assert_eq!(vm.eval_source("(buffer-string)").unwrap().display().unwrap(), "\"unsaved\"");
     }
 
     fn native_key(code: char) -> InputEvent {
