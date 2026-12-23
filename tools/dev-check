@@ -394,10 +394,10 @@ def build_errors(log, limit=4):
     return list(dict.fromkeys(found))[:limit]
 
 
-def log_path(root):
+def log_path(root, name='tests'):
     cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/dev-check'
     cache.mkdir(parents=True, exist_ok=True)
-    return cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + '-tests.log')
+    return cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + f'-{name}.log')
 
 
 def tests(root, names, threads, *, focused=False):
@@ -522,10 +522,10 @@ def execute(root, runs, threads, separate, target):
         'CARGO_INCREMENTAL': '0', 'CARGO_TARGET_DIR': str(sibling)})])
 
 
-def run_builds(root, builds):
+def run_builds(root, builds, name='tests'):
     """Run BUILDS, each its commands and what they change in the tests'
-    environment. Return (FAILED, LOG, SPENT)."""
-    log, started = log_path(root), time.monotonic()
+    environment, logged as NAME. Return (FAILED, LOG, SPENT)."""
+    log, started = log_path(root, name), time.monotonic()
     with log.open('w', encoding='utf-8', errors='replace') as sink, \
          tempfile.TemporaryDirectory(prefix='rdc-', dir=log.parent) as scratch:
         env = test_environment(scratch)
@@ -586,11 +586,11 @@ def quick_host(root):
     build = [companion_build([(HOST, [], '')], 'stage'),
              ['cargo', 'build', '--profile', 'stage', '--locked', '--offline', '-p', HOST, '--bin', HOST]]
     print('quick: building the editor for lint and ERT', flush=True)
-    failed, log, spent = run_builds(root, [(build, {'CARGO_INCREMENTAL': '1'})])
+    failed, log, spent = run_builds(root, [(build, {'CARGO_INCREMENTAL': '1'})], 'editor')
     if failed:
         return None, [f'{error}; fix: make it compile' for error in build_errors(log.read_text(errors='replace'))] or [f'fix: read {log}']
     print(f'quick: the editor is built ({spent})', flush=True)
-    return str(Path(os.environ.get('CARGO_TARGET_DIR', root / 'target')) / 'stage' / HOST), []
+    return str(Path(impact.metadata_of(root)['target_directory']) / 'stage' / HOST), []
 
 
 def quick_rust(root, names, threads):
