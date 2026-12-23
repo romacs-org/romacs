@@ -143,9 +143,10 @@ fn acquire_frame(
             mapping.presentation(),
         );
         romacs_display_protocol::meter::spent(crate::render_thread::frame_cost::ACQUIRE, || {
-            surface::acquire_current_texture(surface, &mut native.failed_acquisitions, device_lost, render.emacs_frame_id)
+            surface::acquire_current_texture(surface, device_lost, render.emacs_frame_id)
         })?
     };
+    native.renewed_at = None;
     let frame = render
         .take_current_frame_for_render(&acquired, renderer.frame_sample())
         .ok_or(FrameRenderFailure::AwaitingContent)?;

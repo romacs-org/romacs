@@ -9,6 +9,7 @@
 //! produced a [`RenderedFrameSurface`] or given up with a typed failure.
 
 use super::{FrameLifecycle, FrameRenderFailure, GuiFrameWindowState, RenderApp, RenderedFrameSurface};
+use super::surface::after_renewal;
 use crate::presentation_feedback::PresentationObserver;
 use romacs_display_protocol::PresentationId;
 use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
@@ -89,7 +90,7 @@ impl RenderApp {
         renderer.finish_frame_submission();
         let RenderedFrameSurface { output, frame, models } = match draw {
             Ok(surface) => surface,
-            Err(FrameRenderFailure::SurfaceOutdated { again }) => return self.renew_surface(emacs_frame_id, again),
+            Err(FrameRenderFailure::SurfaceOutdated) => return self.renew_surface(emacs_frame_id),
             Err(failure) => {
                 let result = failure.submission_result();
                 if result == SubmissionResult::Occluded {
@@ -121,25 +122,24 @@ impl RenderApp {
 
 impl RenderApp {
     /// Configure FRAME's outdated surface anew at the size its window has
-    /// now. A window that changed size is moving on, not stuck: it draws
-    /// again at once, resized as `SurfaceResized` would have it. One
-    /// outdated AGAIN at its own size waits, and is not marked dirty, which
-    /// would ask for a redraw at once.
-    fn renew_surface(&mut self, frame: u64, again: bool) -> SubmissionResult {
-        let retry = |again| FrameRenderFailure::SurfaceOutdated { again }.submission_result();
+    /// now, resized as `SurfaceResized` would have it when that changed. At
+    /// the same size the window is not marked dirty, which would ask for a
+    /// redraw at once.
+    fn renew_surface(&mut self, frame: u64) -> SubmissionResult {
         let state = self.frame_windows.get_mut(frame).map(|state| &mut state.lifecycle);
         let (Some(gpu), Some(FrameLifecycle::Active { native })) = (self.gpu.as_ref(), state) else {
-            return retry(again);
+            return SubmissionResult::Timeout;
         };
         let size = native.window.surface_size();
-        if (size.width, size.height) == native.content_size() {
+        let live = (size.width, size.height);
+        let next = after_renewal(&mut native.renewed_at, live);
+        if live == native.content_size() {
             native.surface_configure_or_rebuild(&gpu.device, &gpu.instance);
-            return retry(again);
+        } else {
+            let window = native.window.id();
+            self.apply_native_surface_resize(window, size);
         }
-        native.failed_acquisitions = 0;
-        let window = native.window.id();
-        self.apply_native_surface_resize(window, size);
-        retry(false)
+        next
     }
 }
 

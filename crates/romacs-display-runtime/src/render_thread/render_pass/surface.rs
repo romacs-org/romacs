@@ -3,7 +3,7 @@
 //!
 //! Owns: the call to `wgpu::Surface::get_current_texture`, the mapping from
 //! every `CurrentSurfaceTexture` variant to a [`FrameRenderFailure`], and the
-//! device-loss streak bookkeeping that a repeated `Lost` or `Outdated` feeds.
+//! device-loss streak bookkeeping that a repeated `Lost` feeds.
 //!
 //! Must not: draw, sample motion, touch the compositor, or advance any
 //! retained state. Everything here runs *before* the frame is composed, and
@@ -23,8 +23,8 @@ pub(super) enum FrameRenderFailure {
     WindowNotReady,
     SurfaceLost,
     /// The window changed under its swapchain, which must be configured
-    /// anew. AGAIN: so did the acquisition before this one fail.
-    SurfaceOutdated { again: bool },
+    /// anew (`RenderApp::renew_surface`).
+    SurfaceOutdated,
     SurfaceTimeout,
     SurfaceOccluded,
 }
@@ -33,11 +33,19 @@ impl FrameRenderFailure {
     pub(super) const fn submission_result(self) -> SubmissionResult {
         match self {
             Self::AwaitingContent => SubmissionResult::AwaitingContent,
-            Self::WindowNotReady | Self::SurfaceTimeout | Self::SurfaceOutdated { again: true } => SubmissionResult::Timeout,
-            Self::SurfaceLost | Self::SurfaceOutdated { again: false } => SubmissionResult::SurfaceLost,
+            Self::WindowNotReady | Self::SurfaceTimeout => SubmissionResult::Timeout,
+            Self::SurfaceLost | Self::SurfaceOutdated => SubmissionResult::SurfaceLost,
             Self::SurfaceOccluded => SubmissionResult::Occluded,
         }
     }
+}
+
+/// What follows an outdated surface configured anew at SIZE, RENEWED_AT being
+/// the size it was last so configured at since it drew. At a new size it draws
+/// at once; outdated again at the same one, it waits as after a timeout, for
+/// as long as that lasts.
+pub(super) fn after_renewal(renewed_at: &mut Option<(u32, u32)>, size: (u32, u32)) -> SubmissionResult {
+    if renewed_at.replace(size) == Some(size) { SubmissionResult::Timeout } else { SubmissionResult::SurfaceLost }
 }
 
 /// Acquire the swapchain texture for `surface`, classifying every non-success
@@ -67,48 +75,42 @@ pub(in crate::render_thread) struct AcquiredSurface {
 
 pub(super) fn acquire_current_texture(
     surface: &wgpu::Surface<'static>,
-    failures: &mut u32,
     device_lost: &mut DeviceLossDetector,
     emacs_frame_id: u64,
 ) -> Result<AcquiredSurface, FrameRenderFailure> {
-    admit(surface.get_current_texture(), failures, device_lost, emacs_frame_id)
-}
-
-/// What the platform ANSWERED, FAILURES in a row before it on this surface.
-fn admit(
-    answered: wgpu::CurrentSurfaceTexture,
-    failures: &mut u32,
-    device_lost: &mut DeviceLossDetector,
-    emacs_frame_id: u64,
-) -> Result<AcquiredSurface, FrameRenderFailure> {
-    match answered {
+    match surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(output)
         | wgpu::CurrentSurfaceTexture::Suboptimal(output) => {
-            *failures = 0;
+            device_lost.record_surface_acquired();
             Ok(AcquiredSurface {
                 output,
                 acquired: SurfaceAcquired(()),
             })
         }
-        wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-            let failure = if matches!(answered, wgpu::CurrentSurfaceTexture::Lost) {
-                FrameRenderFailure::SurfaceLost
-            } else {
-                FrameRenderFailure::SurfaceOutdated { again: *failures > 0 }
-            };
-            // A one-off is a swapchain hiccup; an unbroken streak
-            // means the device itself is gone (TDR) and only a full
-            // GPU rebuild brings frames back.
-            if device_lost.record_surface_lost(failures) {
+        wgpu::CurrentSurfaceTexture::Lost => {
+            // A one-off Lost is a swapchain hiccup; an unbroken
+            // streak means the device itself is gone (TDR) and only
+            // a full GPU rebuild brings frames back.
+            if device_lost.record_surface_lost() {
                 tracing::error!(
-                    "Surface for frame 0x{:x} lost or outdated {} times in a row: treating the wgpu device as lost",
+                    "Surface for frame 0x{:x} lost {} times in a row: treating the wgpu device as lost",
                     emacs_frame_id,
                     CONSECUTIVE_SURFACE_LOST_THRESHOLD
                 );
             } else {
-                tracing::info!("Skipping redraw for frame 0x{:x}: {:?}", emacs_frame_id, failure);
+                tracing::info!(
+                    "Skipping redraw for frame 0x{:x}: surface lost",
+                    emacs_frame_id
+                );
             }
-            Err(failure)
+            Err(FrameRenderFailure::SurfaceLost)
+        }
+        wgpu::CurrentSurfaceTexture::Outdated => {
+            tracing::info!(
+                "Skipping redraw for frame 0x{:x}: surface outdated",
+                emacs_frame_id
+            );
+            Err(FrameRenderFailure::SurfaceOutdated)
         }
         wgpu::CurrentSurfaceTexture::Timeout => Err(FrameRenderFailure::SurfaceTimeout),
         wgpu::CurrentSurfaceTexture::Occluded => Err(FrameRenderFailure::SurfaceOccluded),
