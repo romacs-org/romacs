@@ -9,16 +9,16 @@
 ;; copied at idle and written as an image (crates/romacs-vm/src/world/save.rs):
 ;; a worker adopts it in place of the world the session booted from, so
 ;; what the session loaded and set up, its children have too.
-;; On Linux the image is a file of `romacs-live-image-directory'; on
-;; Darwin an unlinked memory file only the session holds, handed by
+;; The image is an unlinked memory file only the session holds, handed by
 ;; descriptor to a worker whose spawn asks for its generation
-;; (`romacs--isolate-handoff'): no session's copy reaches a disk.
+;; (`romacs--isolate-handoff'): no session's copy reaches a disk, or
+;; outlives the session and its workers.
 ;;
 ;; When one is due is native (`Vm::live_image_due'): the session restored
 ;; from a world, idle for `romacs-live-image-idle-delay' seconds, and a
 ;; feature loaded since the last image.  The GUI's wait then waits for a
-;; quiet moment, asks here where the image goes (`romacs--live-image-ask'),
-;; and steps its pass; input, process output or a timer due abandons it.
+;; quiet moment, asks here (`romacs--live-image-ask') and steps its pass;
+;; input, process output or a timer due abandons it.
 ;; A worker starts from the image unless what it requires names a feature
 ;; the image lacks (`romacs--live-image-for'); one that adopts it drops
 ;; what the session's process held (`romacs--live-image-adopted').
@@ -34,16 +34,7 @@
   "Seconds of idleness after which the session copies itself into a live
 image, when it loaded a feature since its last one; nil never does.  A copy
 reads the whole heap, in steps short enough that a key is read at once,
-and writes it to `romacs-live-image-directory' from another thread.")
-
-(defvar romacs-live-image-directory nil
-  "Where the session's live image is written, one at a time; nil for
-\"romacs-UID/live-images\" in /dev/shm, which is in memory, else
-\"romacs/live-images\" in the user's state directory (XDG_STATE_HOME, else
-~/.local/state).  An image serves only the session that wrote it: it is
-never synced, and the session removes it as it ends.  The directory is
-made private (0700), and one that another user could change is refused.
-Darwin writes no image here: its images are private memory.")
+and writes it to memory from another thread.")
 
 (defvar romacs--live-image-asked-features nil
   "The features when the last pass was asked for: the next image's.")
@@ -55,19 +46,11 @@ Darwin writes no image here: its images are private memory.")
   "The generation of a live image a worker could not adopt
 \(`romacs--isolate-forget-world'): no worker starts from it again.")
 
-(defun romacs--live-image-directory ()
-  "Where live images go: `romacs-live-image-directory', or its default."
-  (cond (romacs-live-image-directory)
-        ((file-directory-p "/dev/shm") (format "/dev/shm/romacs-%d/live-images" (user-uid)))
-        (t (expand-file-name "romacs/live-images"
-                             (or (getenv "XDG_STATE_HOME") (expand-file-name "~/.local/state"))))))
-
 (defun romacs--live-image-last ()
   "The session's last live image, as `romacs--live-image-state' says it
-under :last: its :file (nil for a :private one), :at, :generation and
-:pass; nil before the
-first.  Its features are noted in `romacs--live-image-features': those of
-the pass asked for last, as no pass is asked for while one runs."
+under :last: its :at, :generation and :pass; nil before the first.  Its
+features are noted in `romacs--live-image-features': those of the pass
+asked for last, as no pass is asked for while one runs."
   (let ((last (plist-get (romacs--live-image-state) :last)))
     (when (and last (not (eql (car romacs--live-image-features) (plist-get last :generation))))
       (setq romacs--live-image-features (cons (plist-get last :generation) romacs--live-image-asked-features)))
@@ -75,13 +58,13 @@ the pass asked for last, as no pass is asked for while one runs."
 
 (defun romacs--live-image-ask ()
   "Ask for the session's next live image, of `features' as they are now,
-written to `romacs--live-image-directory' and derived from the world the
-session restored.  The GUI's wait calls it once an image is due
-\(`Vm::live_image_due') and the session is quiet, and begins its pass at
-once.  The last image's features are noted first (`romacs--live-image-last')."
+derived from the world the session restored.  The GUI's wait calls it once
+an image is due (`Vm::live_image_due') and the session is quiet, and begins
+its pass at once.  The last image's features are noted first
+\(`romacs--live-image-last')."
   (romacs--live-image-last)
   (setq romacs--live-image-asked-features (copy-sequence features))
-  (romacs--live-image-start (romacs--live-image-directory) (cdr isolate-world))
+  (romacs--live-image-start (cdr isolate-world))
   t)
 
 (defun romacs--live-image-for (require)
@@ -137,6 +120,7 @@ image was restored, no sentinel run (`Vm::live_reinit')."
     (when (and (boundp table) (hash-table-p (symbol-value table)))
       (clrhash (symbol-value table))))
   (dolist (variable '(file-notify--pending-rename auto-revert--polled
+                      auto-revert--queue-timer auto-revert-remaining-buffers
                       romacs-agent-service--listeners romacs-agent-service--peers))
     (when (boundp variable) (set variable nil))))
 

@@ -1,14 +1,14 @@
-//! Filesystem queries, reads (`Input`) and directory listings (`ReadDir`).
+//! Filesystem queries and reads (`Input`). Directory listings live in `listing`.
 //! File writes live in `output` and file notifications in `host::notify`.
 use serde_json::{Value as Json, json};
-use std::ffi::{CStr, OsStr, OsString};
+use std::ffi::{CStr, OsStr};
 use std::fs::{File, FileType, Metadata, OpenOptions};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::blocking::blocking;
+use super::blocking::{blocking, host_call};
 use super::record::{
     Fact, building, capturing, encoded, errno, file_read, gate, keyed_path, p_read, path_json, probed, record, reseed_reads, stat_json,
 };
@@ -17,6 +17,9 @@ use super::{bytes, os, sys};
 #[cfg(target_os = "macos")]
 pub(super) mod acl;
 mod chunks;
+pub(super) mod listing;
+#[cfg(test)]
+mod metered_tests;
 pub(super) mod output;
 
 // Reads and probes.
@@ -34,7 +37,7 @@ pub fn read_file(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
 /// `read_file` past its count: for a host function that counts its own.
 pub(super) fn read_path(path: &Path) -> io::Result<Vec<u8>> {
     credential_in_build(path)?;
-    let result = crate::host_calls::counted("read-file", || blocking("read-file", "block", || std::fs::read(path)));
+    let result = host_call("read-file", "block", || std::fs::read(path));
     if building() {
         file_read(path, &result);
     }
@@ -49,7 +52,7 @@ pub(super) fn read_path(path: &Path) -> io::Result<Vec<u8>> {
 // HOST(block): reads by path: a FIFO, socket or device can block
 pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
     credential_in_build(path.as_ref())?;
-    let result = crate::host_calls::counted("read-file", || blocking("read-file", "block", || std::fs::read_to_string(&path)));
+    let result = host_call("read-file", "block", || std::fs::read_to_string(&path));
     if building() {
         file_read(path.as_ref(), &result);
     }
@@ -67,7 +70,7 @@ pub enum Probe {
 // HOST(pure): a stat, a listing or a path query
 pub fn probe(kind: Probe, path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
-    let observed = crate::host_calls::counted("probe", || match kind {
+    let observed = host_call("probe", "pure", || match kind {
         Probe::Exists => path.exists(),
         Probe::IsFile => path.is_file(),
         Probe::IsDir => path.is_dir(),
@@ -84,7 +87,7 @@ pub fn probe(kind: Probe, path: impl AsRef<Path>) -> bool {
 /// Propagates `stat` errors, including a missing symlink target.
 // HOST(pure): a stat
 pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
-    let result = crate::host_calls::counted("stat", || std::fs::metadata(&path));
+    let result = host_call("stat", "pure", || std::fs::metadata(&path));
     if building() {
         probed("stat", path.as_ref(), stat_json(&result));
     }
@@ -102,7 +105,7 @@ pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
 pub fn names_working_directory(dir: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let stat = |path: &Path| {
-        crate::host_calls::counted("stat", || std::fs::metadata(path))
+        host_call("stat", "pure", || std::fs::metadata(path))
     };
     matches!((stat(dir), stat(Path::new("."))), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
 }
@@ -113,7 +116,7 @@ pub fn names_working_directory(dir: &Path) -> bool {
 /// Propagates `lstat` errors if the directory entry cannot be reached.
 // HOST(pure): a stat
 pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
-    let result = crate::host_calls::counted("lstat", || std::fs::symlink_metadata(&path));
+    let result = host_call("lstat", "pure", || std::fs::symlink_metadata(&path));
     if building() {
         probed("lstat", path.as_ref(), stat_json(&result));
     }
@@ -126,7 +129,7 @@ pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
 /// Propagates `fstat` errors on FILE.
 // HOST(pure): an fstat
 pub fn file_metadata(file: &File) -> io::Result<Metadata> {
-    crate::host_calls::counted("fstat", || file.metadata())
+    host_call("fstat", "pure", || file.metadata())
 }
 
 /// A file opened for reading. Its reads and queries go through this module,
@@ -164,7 +167,7 @@ impl Captured {
 pub fn open_input(path: impl AsRef<Path>, flags: i32) -> io::Result<Input> {
     use std::os::unix::fs::OpenOptionsExt;
     credential_in_build(path.as_ref())?;
-    let result = crate::host_calls::counted("open", || blocking("open", "block", || OpenOptions::new().read(true).custom_flags(flags).open(&path)));
+    let result = host_call("open", "block", || OpenOptions::new().read(true).custom_flags(flags).open(&path));
     if !building() {
         return result.map(|file| Input(file, None, None));
     }
@@ -245,7 +248,7 @@ impl Input {
     /// Propagates `fstat` errors on the open input.
     // HOST(pure): an fstat
     pub fn stat(&self) -> io::Result<Metadata> {
-        let result = crate::host_calls::counted("fstat", || self.0.metadata());
+        let result = host_call("fstat", "pure", || self.0.metadata());
         if let Some(path) = &self.1 {
             probed("fstat", path, stat_json(&result));
         }
@@ -346,7 +349,7 @@ impl Input {
     // HOST(pure): a stat, a listing or a path query
     #[must_use]
     pub fn has_acl(&self) -> bool {
-        crate::host_calls::counted("has-acl", || cfg!(target_os = "linux") && [c"system.posix_acl_access", c"system.nfs4_acl"].iter().any(|attribute| {
+        host_call("has-acl", "pure", || cfg!(target_os = "linux") && [c"system.posix_acl_access", c"system.nfs4_acl"].iter().any(|attribute| {
             rustix::fs::fgetxattr_query(&self.0, *attribute).is_ok()
         }))
     }
@@ -369,7 +372,7 @@ impl Input {
     // HOST(escape): closes a descriptor, with no inverse (the closing rule); a regular file's read
     // end refines to pure
     pub fn close(self) -> io::Result<()> {
-        sys::close_owned(self.0.into())
+        host_call("close", "escape", || sys::close_owned(self.0.into()))
     }
 }
 
@@ -381,7 +384,7 @@ impl Input {
 // HOST(acquisition): opens a file a child reads as its standard input: a descriptor made
 pub fn open_child_input(path: impl AsRef<Path>) -> io::Result<OwnedFd> {
     gate(|| format!("child input {}", bytes(path.as_ref())))?;
-    File::open(path).map(OwnedFd::from)
+    host_call("open", "acquisition", || File::open(path)).map(OwnedFd::from)
 }
 
 /// Read the target stored in a symlink without resolving it.
@@ -390,111 +393,12 @@ pub fn open_child_input(path: impl AsRef<Path>) -> io::Result<OwnedFd> {
 /// Returns the `readlink` error, including `EINVAL` for a non-symlink.
 // HOST(pure): a stat, a listing or a path query
 pub fn read_link(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    let result = crate::host_calls::counted("readlink", || std::fs::read_link(&path));
+    let result = host_call("readlink", "pure", || std::fs::read_link(&path));
     if building() {
         let observed = match &result { Ok(target) => path_json(target), Err(e) => errno(e) };
         probed("readlink", path.as_ref(), observed);
     }
     result
-}
-
-/// The entries of PATH, as the host yields them. In build mode the listing
-/// records the names in enumeration order and how it ended (§6.3 `DirList`).
-///
-/// # Errors
-/// Returns the directory open error. Later enumeration errors appear as items
-/// of the iterator.
-// HOST(pure): a stat, a listing or a path query
-pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
-    let result = crate::host_calls::counted("opendir", || std::fs::read_dir(&path));
-    if !building() {
-        return result.map(|entries| ReadDir(entries, None));
-    }
-    let path = path.as_ref();
-    match result {
-        Ok(entries) if keyed_path(path, "listing") => Ok(ReadDir(entries, Some(Listing { path: path_json(path), names: Vec::new(), end: None }))),
-        Ok(entries) => Ok(ReadDir(entries, None)),
-        Err(e) => {
-            if keyed_path(path, "listing") {
-                record("dir-list", json!({"path": path_json(path), "open": errno(&e)}));
-            }
-            Err(e)
-        }
-    }
-}
-
-/// A directory listing whose entries answer their queries here.
-pub struct ReadDir(std::fs::ReadDir, Option<Listing>);
-
-/// A listing as far as it was read: `end` is None while it may continue.
-struct Listing {
-    path: Json,
-    names: Vec<Json>,
-    end: Option<Json>,
-}
-
-impl Iterator for ReadDir {
-    type Item = io::Result<DirEntry>;
-    // HOST(pure): a stat, a listing or a path query
-    fn next(&mut self) -> Option<Self::Item> {
-        let next = crate::host_calls::counted("readdir", || self.0.next());
-        if let Some(listing) = self.1.as_mut().filter(|l| l.end.is_none()) {
-            match &next {
-                Some(Ok(entry)) => listing.names.push(encoded(entry.file_name().as_bytes())),
-                Some(Err(e)) => listing.end = Some(errno(e)),
-                None => listing.end = Some(json!("end")),
-            }
-        }
-        next.map(|entry| entry.map(|entry| DirEntry(entry, self.1.is_some())))
-    }
-}
-
-impl Drop for ReadDir {
-    // HOST(escape): ends a directory stream, which std's own drop closes: no inverse (the closing rule)
-    fn drop(&mut self) {
-        if let Some(listing) = self.1.take() {
-            let terminal = listing.end.unwrap_or_else(|| json!("stopped"));
-            record("dir-list", json!({"path": listing.path, "open": "ok", "names": listing.names, "terminal": terminal}));
-        }
-    }
-}
-
-/// An entry of a listing; it records its type query when its listing does.
-pub struct DirEntry(std::fs::DirEntry, bool);
-
-impl DirEntry {
-    // HOST(pure): vnode identity from the listing, without another stat
-    #[cfg(target_os = "macos")]
-    pub(crate) fn inode(&self) -> u64 {
-        use std::os::unix::fs::DirEntryExt;
-        self.0.ino()
-    }
-
-    // HOST(pure): a stat, a listing or a path query
-    #[must_use]
-    pub fn file_name(&self) -> OsString {
-        self.0.file_name()
-    }
-
-    // HOST(pure): a stat, a listing or a path query
-    #[must_use]
-    pub fn path(&self) -> PathBuf {
-        self.0.path()
-    }
-
-    /// The type the listing gave, else an lstat's.
-    ///
-    /// # Errors
-    /// Returns the metadata error if the directory entry lacks type information
-    /// and the lookup fails.
-    // HOST(pure): a stat, a listing or a path query
-    pub fn file_type(&self) -> io::Result<FileType> {
-        let result = crate::host_calls::counted("entry-type", || self.0.file_type());
-        if self.1 {
-            probed("entry-type", &self.0.path(), entry_type_json(&result));
-        }
-        result
-    }
 }
 
 /// The type of the entry PATH names, not following a symlink: an lstat
@@ -505,7 +409,7 @@ impl DirEntry {
 /// Returns the `lstat` error if the entry cannot be reached.
 // HOST(pure): a stat, a listing or a path query
 pub fn entry_type(path: &Path) -> io::Result<FileType> {
-    let result = crate::host_calls::counted("entry-type", || std::fs::symlink_metadata(path).map(|m| m.file_type()));
+    let result = host_call("entry-type", "pure", || std::fs::symlink_metadata(path).map(|m| m.file_type()));
     if building() {
         probed("entry-type", path, entry_type_json(&result));
     }
@@ -526,7 +430,7 @@ fn entry_type_json(result: &io::Result<FileType>) -> Json {
 /// loops.
 // HOST(pure): a stat, a listing or a path query
 pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    let result = crate::host_calls::counted("canonicalize", || std::fs::canonicalize(&path));
+    let result = host_call("canonicalize", "pure", || std::fs::canonicalize(&path));
     if building() {
         let observed = match &result { Ok(p) => path_json(p), Err(e) => errno(e) };
         if keyed_path(path.as_ref(), "canonicalize") {
@@ -570,7 +474,7 @@ pub fn access(path: &CStr, mode: i32, ids: Ids) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     let bits = mode;
     let access = || rustix::fs::accessat(rustix::fs::CWD, path, rustix::fs::Access::from_bits_retain(bits), flags).map_err(os);
-    let result = crate::host_calls::counted("access", access);
+    let result = host_call("access", "pure", access);
     if building() {
         let observed = match &result { Ok(()) => json!("ok"), Err(e) => errno(e) };
         probed(&format!("access {mode} {ids:?}"), Path::new(OsStr::from_bytes(path.to_bytes())), observed);
@@ -596,7 +500,7 @@ pub struct FsUsage {
 /// Returns the `statvfs` error if the filesystem cannot be queried.
 // HOST(pure): a stat, a listing or a path query
 pub fn statvfs(path: &CStr) -> io::Result<FsUsage> {
-    let result = crate::host_calls::counted("statvfs", || {
+    let result = host_call("statvfs", "pure", || {
         rustix::fs::statvfs(path).map_err(os)
             .map(|u| FsUsage { block: u.f_bsize, fragment: u.f_frsize, blocks: u.f_blocks, free: u.f_bfree, available: u.f_bavail })
     });
@@ -618,7 +522,7 @@ pub fn statvfs(path: &CStr) -> io::Result<FsUsage> {
 // HOST(pure): a stat, a listing or a path query
 #[cfg(target_os = "linux")]
 pub fn filesystem_type(path: &Path) -> io::Result<u32> {
-    let result = crate::host_calls::counted("fs-type", || {
+    let result = host_call("fs-type", "pure", || {
         let name = path_c_string(path)?;
         let stat = rustix::fs::statfs(&*name).map_err(os)?;
         Ok(crate::repr::low_word(stat.f_type.cast_unsigned()))
@@ -637,7 +541,7 @@ pub fn filesystem_type(path: &Path) -> io::Result<u32> {
 // HOST(pure): a stat, a listing or a path query
 #[cfg(target_os = "macos")]
 pub fn case_sensitive(directory: &Path) -> io::Result<bool> {
-    let result = crate::host_calls::counted("case-sensitive", || path_c_string(directory).and_then(|name| sys::case_sensitive(&name)));
+    let result = host_call("case-sensitive", "pure", || path_c_string(directory).and_then(|name| sys::case_sensitive(&name)));
     if building() {
         probed("case-sensitive", directory, result.as_ref().map_or_else(errno, |f| json!(f)));
     }
@@ -653,7 +557,7 @@ pub fn case_sensitive(directory: &Path) -> io::Result<bool> {
 // HOST(pure): a stat, a listing or a path query
 #[cfg(target_os = "linux")]
 pub fn directory_flags(directory: &Path) -> io::Result<u32> {
-    let result = crate::host_calls::counted("dir-flags", || read_directory_flags(directory));
+    let result = host_call("dir-flags", "pure", || read_directory_flags(directory));
     if building() {
         probed("dir-flags", directory, result.as_ref().map_or_else(errno, |f| json!(f)));
     }
@@ -679,7 +583,7 @@ fn posix_acl_name() -> io::Result<&'static CStr> {
 /// the size query yields `Ok(None)`.
 // HOST(pure): a stat, a listing or a path query
 pub fn posix_acl(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let result = (|| {
+    let result = host_call("acl", "pure", || {
         let attr = posix_acl_name()?;
         let name = path_c_string(path)?;
         loop {
@@ -696,12 +600,12 @@ pub fn posix_acl(path: &Path) -> io::Result<Option<Vec<u8>>> {
                 Err(error) => return Err(os(error)),
             }
         }
-    })();
+    });
     if building() {
         let observed = match &result { Ok(Some(value)) => encoded(value), Ok(None) => json!(null), Err(e) => errno(e) };
         probed("acl", path, observed);
     }
-    crate::host_calls::counted("acl", || result)
+    result
 }
 
 #[cfg(target_os = "linux")]

@@ -3,10 +3,11 @@
 ;; N buffers already visiting distinct files. A new local visit misses all
 ;; three keys. Also change one binding each round to reject stale indexes
 ;; and whole-list invalidation on a normal visit.
-;; Fifty rounds clear the 1M instruction floor.  Five runs measured
-;; -2.2 to 3 instructions per extra buffer.  Allow up to 0.4 per
-;; round for hash probe variation.  A scan cost over 187,000.
-(scaling-probe file-visits :n 500 :k 4 :slope 20
+;; Fifty rounds clear the 1M instruction floor.  Clean runs vary by up to
+;; ~43k instructions per session across 2.1M (~29 per extra buffer at
+;; N=500, k=4) from hash-probe and allocator variation; allow 100 (2 per
+;; round).  A scan cost over 187,000.
+(scaling-probe file-visits :n 500 :k 4 :slope 100
   :setup (let (target)
            (dotimes (i n)
              (let ((name (format "/tmp/scaling-file-%d" i)))

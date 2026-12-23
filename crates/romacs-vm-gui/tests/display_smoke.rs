@@ -189,11 +189,13 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
 }
 
-/// Wait for a paint from the replacement device, independent of focus.
+/// Wait for a frame drawn on the replacement device, independent of focus:
+/// the renderer draws its last scene again, and the evaluator paints anew
+/// only for the images that were lost.
 fn repainted(log: &str) -> bool {
     let Some((_, rest)) = log.split_once("wgpu device lost") else { return false };
     let Some((_, rest)) = rest.split_once("romacs: gpu ") else { return false };
-    rest.contains("\"diagnostic\":\"paint\"")
+    rest.lines().any(|line| line.contains("\"diagnostic\":\"frame-cost\"") && line.contains("\"result\":\"Submitted\""))
 }
 
 const MODIFY: &str = r#"(progn

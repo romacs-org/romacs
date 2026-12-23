@@ -1,10 +1,12 @@
 use super::*;
 
+mod wire;
+
 fn viewport() -> Viewport { Viewport { width: 1280, height: 720, scale: 1.5 } }
 
-#[test]
-fn every_request_reads_back() {
-    let requests = [
+/// One or more of each request, every field its own value.
+fn requests() -> Vec<Request> {
+    vec![
         Request::Open { page: 1, url: "https://example.org/".into(), viewport: viewport(), hidden: true, load: 1 },
         Request::Navigate { page: 2, url: "about:blank".into(), load: 2 },
         Request::Go { page: 3, go: Go::Reload, load: 3 },
@@ -15,6 +17,8 @@ fn every_request_reads_back() {
         Request::Close { page: 8 },
         Request::Shutdown,
         Request::PopupIds { base: 3 << 32 },
+        Request::Watched { page: 12, watched: true },
+        Request::Watched { page: 12, watched: false },
         Request::Display { render_node: 0xe280, formats: vec![(0x3432_5241, 0), (0x3432_5258, 0x0200_0000_1876_7b03)] },
         Request::SoftwareDisplay,
         Request::Key { page: 9, key: 0x41, mods: modifier::SHIFT | modifier::CONTROL, text: String::new(), commands: vec![] },
@@ -30,17 +34,21 @@ fn every_request_reads_back() {
         Request::PromptReply { prompt: 4, ok: false, values: vec![] },
         Request::Download { download: 7, action: DownloadAction::Cancel },
         Request::Download { download: 7, action: DownloadAction::Resume },
-    ];
-    for request in requests {
+    ]
+}
+
+#[test]
+fn every_request_reads_back() {
+    for request in requests() {
         let (kind, payload) = request.encode();
         assert_eq!(Request::decode(kind, &payload), Ok(Some(request)));
     }
 }
 
-#[test]
-fn every_push_reads_back() {
+/// One or more of each push, every field its own value.
+fn pushes() -> Vec<Push> {
     let state = PageState { url: "https://example.org/".into(), title: "Example".into(), loading: true, progress: 0.5, can_go_back: true, can_go_forward: false, editable_focus: true };
-    let pushes = [
+    vec![
         Push::Ready { cef: "158.0.6".into(), chromium: "158.0.8127.89".into(), api: 15100 },
         Push::State { page: 1, state },
         Push::Event { page: 1, event: PageEvent::LoadFinished, status: 200, load: 4 },
@@ -59,8 +67,13 @@ fn every_push_reads_back() {
         Push::PopupOpened { opener: POPUP_BASE + 1, page: POPUP_BASE + 2, url: String::new(), disposition: PopupDisposition::ForegroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 3, url: "about:blank".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 4, url: "x".into(), disposition: PopupDisposition::NewWindow },
-    ];
-    for push in pushes {
+        Push::Mailto { page: 1, url: "mailto:a%2Bb@example.org?subject=x%20y".into() },
+    ]
+}
+
+#[test]
+fn every_push_reads_back() {
+    for push in pushes() {
         let (kind, payload) = push.encode();
         assert_eq!(Push::decode(kind, &payload), Ok(Some(push)));
     }
@@ -181,7 +194,7 @@ mod stage {
         }
         let copied = staged.join(HELPER).symlink_metadata().unwrap();
         assert!(copied.file_type().is_file(), "the helper is a copy, not a link");
-        assert_eq!(stage(&runtime, &helper, &root.join("stage")).unwrap(), staged, "a second call reuses it");
+        assert_eq!(*stage(&runtime, &helper, &root.join("stage")).unwrap(), *staged, "a second call reuses it");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -197,7 +210,7 @@ mod stage {
         let before = stage(&runtime, &helper, &root.join("stage")).unwrap();
         touch(&flat.join("chrome_100_percent.pak"));
         let after = stage(&runtime, &helper, &root.join("stage")).unwrap();
-        assert_ne!(after, before, "the new file gets a new stage");
+        assert_ne!(*after, *before, "the new file gets a new stage");
         assert!(after.join("chrome_100_percent.pak").symlink_metadata().is_ok(), "and is linked in it");
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -262,13 +275,13 @@ fn software_display_and_dmabuf_display_startup_requests_validate_and_round_trip(
 }
 
 #[test]
-fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
+fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     let dmabuf = Presentation::Dmabuf(DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
     let v5 = [romacs_record::ClassRange::new(CLASS, NAME, 5..=5)];
     let v6 = [class()];
-    let v6_v7 = [control_class()];
+    let every = [control_class()];
     let v7 = [presentation_class()];
-    let v8 = [romacs_record::ClassRange::new(CLASS, NAME, 8..=8)];
+    let v9 = [romacs_record::ClassRange::new(CLASS, NAME, 9..=9)];
 
     // Legacy v6 peer supports Headless and Dmabuf, and is explicitly refused for Shm.
     assert_eq!(Presentation::Headless.agree_control(&v6), Ok(VERSION));
@@ -276,18 +289,18 @@ fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
     let shm_v6 = Presentation::Shm.agree_control(&v6).expect_err("v6 cannot do shm");
     assert!(shm_v6.contains("v6") && shm_v6.contains("v7") && shm_v6.contains("shared-memory"), "{shm_v6}");
 
-    // v7 peers negotiate v7 for every presentation mode.
-    for peer in [&v6_v7, &v7] {
-        assert_eq!(Presentation::Headless.agree_control(peer), Ok(PRESENTATION_VERSION));
-        assert_eq!(Presentation::Shm.agree_control(peer), Ok(PRESENTATION_VERSION));
-        assert_eq!(dmabuf.agree_control(peer), Ok(PRESENTATION_VERSION));
+    // Later peers negotiate their highest for every presentation mode.
+    for (peer, highest) in [(&every, WATCHED_VERSION), (&v7, PRESENTATION_VERSION)] {
+        for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
+            assert_eq!(presentation.agree_control(peer), Ok(highest));
+        }
     }
 
     // Incompatible versions and missing/renamed classes are rejected explicitly.
     let renamed = [romacs_record::ClassRange::new(CLASS, "other", 6..=7)];
     for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
         assert!(presentation.agree_control(&v5).is_err());
-        assert!(presentation.agree_control(&v8).is_err());
+        assert!(presentation.agree_control(&v9).is_err());
         assert!(presentation.agree_control(&[]).is_err());
         assert!(presentation.agree_control(&renamed).is_err());
     }
@@ -300,7 +313,11 @@ fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
     let req6 = dmabuf.startup_request(VERSION).expect("v6 dmabuf").expect("request");
     assert_eq!(Presentation::from_startup_request(VERSION, req6), Ok(dmabuf.clone()));
     let req7 = dmabuf.startup_request(PRESENTATION_VERSION).expect("v7 dmabuf").expect("request");
-    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf));
+    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf.clone()));
+    for presentation in [Presentation::Shm, dmabuf] {
+        let request = presentation.startup_request(WATCHED_VERSION).expect("v8").expect("request");
+        assert_eq!(Presentation::from_startup_request(WATCHED_VERSION, request), Ok(presentation));
+    }
 
     // Frame class v5 and popup wire contract remain unchanged.
     assert_eq!(FRAME_VERSION, 5);

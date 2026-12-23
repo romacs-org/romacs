@@ -209,21 +209,6 @@ and the keys that fit."
                   (romacs-agent-composer--hints room editing (cdddr slash)))))
     (romacs-input-format-header left (and right (concat right "   ")) width)))
 
-(defun romacs-agent-composer--attach-lines (buffer columns)
-  "Visual text rows occupied by BUFFER's attachment chip tray at COLUMNS.
-Thumbnail chips use a 2-em + 2px-margin image (~2.2 text rows per wrapped
-row); non-image file chips occupy 1 text row per wrapped line."
-  (if (not (buffer-live-p buffer))
-      0
-    (with-current-buffer buffer
-      (if-let* ((items (bound-and-true-p romacs-attach-items)))
-          (let* ((thumbs (cl-count-if (lambda (item) (plist-get item :pixels)) items))
-                 (tray (and (fboundp 'romacs-attach-tray-string) (romacs-attach-tray-string)))
-                 (width (string-width (string-chop-newline (or tray ""))))
-                 (rows (ceiling (+ 1 width (* 4 thumbs)) (max 1 columns))))
-            (if (zerop thumbs) rows (1+ (* rows 2))))
-        0))))
-
 (defvar-local romacs-agent-composer-resume-hint
   " · type or \\<romacs-agent-log-transcript-map>\\[romacs-agent-log-composer] to resume "
   "A chat's draft pill hint: a `romacs-key-hint' template saying how the
@@ -352,8 +337,10 @@ ending in HINT, a `romacs-key-hint' template, or the default resume hint."
   (when-let* ((s (romacs-agent-composer--session-of (current-buffer))))
     (romacs-input-destroy s)
     (setq romacs-agent-composer--session nil))
-  (when (buffer-live-p romacs-agent-log--composer)
-    (kill-buffer romacs-agent-log--composer)))
+  ;; Let go first: a composer killed alone gives up the chat's draft.
+  (when-let* ((composer romacs-agent-log--composer) ((buffer-live-p composer)))
+    (setq romacs-agent-log--composer nil)
+    (kill-buffer composer)))
 (put 'romacs-agent-composer--chat-killed 'permanent-local-hook t)
 
 ;;; Draft edits
@@ -393,13 +380,19 @@ Keep it during history recall and let undo restore it with the text."
     (setq romacs-agent-log--draft-id id)))
 
 (defun romacs-agent-log--composer-plain (beg end _length)
-  "Strip properties from text inserted between BEG and END in the draft."
+  "Strip properties from text inserted between BEG and END in the draft.
+A secret stays marked, so no save writes it (`romacs-agent-log--draft-saved');
+what is typed after it is no part of it."
   (when (and (markerp romacs-agent-log--input) (< beg end) (>= beg romacs-agent-log--input)
              (or (text-properties-at beg)
                  (and (< (1+ beg) end)
                       (< (next-property-change beg nil end) end))))
     (let ((inhibit-modification-hooks t) (inhibit-read-only t))
-      (set-text-properties beg end nil))))
+      (while (< beg end)
+        (let ((next (next-single-property-change beg 'romacs-secret nil end)))
+          (set-text-properties beg next (and (get-text-property beg 'romacs-secret)
+                                             '(romacs-secret t rear-nonsticky (romacs-secret))))
+          (setq beg next))))))
 
 (defun romacs-agent-composer--open-p ()
   "Whether the current composer has an open input session."
@@ -607,7 +600,6 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
                   :header-fn (lambda (w) (romacs-agent-composer-refresh-header chat w))
                   :rim-fn (lambda () (romacs-agent-composer--session-rim chat))
                   :pill-fn (lambda () (romacs-agent-composer--session-pill chat))
-                  :extra-lines-fn #'romacs-agent-composer--attach-lines
                   :on-pill-click (lambda (_s win) (romacs-agent-composer-open chat win)))))
     (with-current-buffer chat
       (setq romacs-agent-composer--session session))

@@ -62,13 +62,31 @@ fn a_block_needs_a_text_cell_of_its_own_window() {
 #[test]
 fn pointer_tilt_tracks_the_mark_and_holds_while_paused() {
     let mut tilt = Tilt::default();
-    let mark = Rect::new(100.0, 100.0, 400.0, 300.0);
     let at = Some(Point::new(375.0, 145.0));
-    let pose = tilt.sample(0.04, at, mark);
+    assert!(!tilt.leans(at), "not drawn yet");
+    tilt.mark = Some((Rect::new(100.0, 100.0, 400.0, 300.0), None));
+    let pose = tilt.sample(0.04, at);
     assert!(pose[0] > 0.0 && pose[0] < 8.0 && pose[1] < 0.0);
-    assert_eq!(tilt.sample(0.04, None, mark).map(f32::to_bits), pose.map(f32::to_bits));
-    let away = tilt.sample(0.08, Some(Point::new(30.0, 40.0)), mark);
+    assert_eq!(tilt.sample(0.04, None).map(f32::to_bits), pose.map(f32::to_bits));
+    let away = tilt.sample(0.08, Some(Point::new(30.0, 40.0)));
     assert!(away[0] > 0.0 && away[0] < pose[0]);
+}
+
+#[test]
+fn the_mark_leans_to_the_pointer_and_stands_once_it_is_there() {
+    let mark = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let mut tilt = Tilt { mark: Some((mark, None)), ..Tilt::default() };
+    let at = Some(Point::new(375.0, 145.0));
+    assert!(tilt.leans(at) && !tilt.leans(None) && !tilt.leans(Some(Point::new(30.0, 40.0))));
+    let mut frames = 0_u8;
+    while tilt.leans(at) {
+        frames += 1;
+        tilt.sample(f64::from(frames) / 60.0, at);
+        assert!(frames < 60, "it stands within a second");
+    }
+    assert!(tilt.leans(None), "and turns back once the pointer leaves");
+    tilt.mark = Some((mark, Some(romacs_display_protocol::Rect::new(100.0, 100.0, 50.0, 50.0))));
+    assert!(tilt.leans(at), "a pointer over what its window clips away is elsewhere");
 }
 
 fn draw_placement(app: &mut crate::render_thread::RenderApp, id: u64, scale: f64) -> (u32, u32) {

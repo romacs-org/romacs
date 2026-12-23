@@ -60,7 +60,7 @@ pub(super) fn recipe_differences(was: &[&str], now: &[&str]) -> Vec<Json> {
 
 /// The lines of RECIPE that say which consumer, launch and executable a
 /// world is for: its family.
-fn family<'a>(recipe: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn family<'a>(recipe: impl Iterator<Item = &'a str>) -> String {
     recipe.filter(|line| ["consumer ", "launch ", "exe "].iter().any(|p| line.starts_with(p))).collect::<Vec<_>>().join("\n")
 }
 
@@ -72,8 +72,14 @@ impl World {
     /// neither evicts the other's.
     pub(super) fn family(&self, key: &str) -> String {
         if key == hex(&self.key) { return family(self.recipe.iter().map(String::as_str)); }
-        let Ok(text) = host::read_store_file(self.store.join(format!("{key}.json"))) else { return String::new() };
-        let manifest: Json = serde_json::from_str(&text).unwrap_or_default();
-        family(manifest["recipe"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(Json::as_str))
+        family(self.manifest_recipe(key).unwrap_or_default().iter().map(String::as_str))
+    }
+
+    /// The recipe the manifest of the world KEY names in this store holds;
+    /// None without one that can be read.
+    pub(super) fn manifest_recipe(&self, key: &str) -> Option<Vec<String>> {
+        let text = host::read_store_file(self.store.join(format!("{key}.json"))).ok()?;
+        let manifest: Json = serde_json::from_str(&text).ok()?;
+        Some(manifest["recipe"].as_array()?.iter().filter_map(Json::as_str).map(str::to_owned).collect())
     }
 }

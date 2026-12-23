@@ -76,6 +76,7 @@
 pub mod address;
 pub mod client;
 pub mod exec;
+pub mod process;
 pub mod proto;
 pub mod run;
 pub mod server;
@@ -86,4 +87,4 @@ pub mod table;
 pub use client::{Client, Event};
 pub use server::Build;
 #[cfg(target_os = "macos")]
-pub use sys::peer_uid;
+pub use sys::{bsd_info, peer_uid};

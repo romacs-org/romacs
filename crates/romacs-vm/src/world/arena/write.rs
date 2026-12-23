@@ -5,7 +5,6 @@ use super::{
     AsFd, BACKING, BINS, BorrowedFd, CLASSES, FIRST_ARENA, Heap, IMAGE_ARENA, ImageFields, Locked,
     PAGE, RUN_HEAD, Run, active, class_size, map,
 };
-use std::os::fd::AsRawFd;
 
 /// Write the arena to FILE as an image with FIELDS (its length is set
 /// here), with holes where the arena never touched a page. The caller
@@ -145,37 +144,6 @@ pub(super) unsafe fn copy_mapped(base: usize, data: usize, to: BorrowedFd<'_>, l
     // the window is writable and DATA <= LEN.
     unsafe { window.copy_in(base, data.min(len)) };
     Ok(())
-}
-
-/// Write the image of a private arena at BASE to TO, a regular file opened
-/// for writing, LEN bytes long after: DATA bytes from BASE by pwrite(2)
-/// straight from the arena (no slice of it is made: it holds bytes no Rust
-/// value initialized), holes above.
-///
-/// # Safety
-/// BASE..BASE+DATA is mapped readable and nothing writes it meanwhile.
-// UNSAFE(only the caller knows the arena's range is mapped and its copy done)
-pub(super) unsafe fn write_raw(base: usize, data: usize, to: BorrowedFd<'_>, len: usize) -> std::io::Result<()> {
-    let mut done = 0;
-    while done < data {
-        let at = libc::off_t::try_from(done).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        // HOST(thread, escape): writes an explicit session image file the caller opened
-        // UNSAFE(a slice of arena bytes would read padding no value initialized; the kernel reads them)
-        // SAFETY: BASE+DONE..BASE+DATA is readable by the contract.
-        let n = unsafe { libc::pwrite(to.as_raw_fd(), (base + done) as *const libc::c_void, data - done, at) };
-        match n {
-            0 => return Err(std::io::ErrorKind::WriteZero.into()),
-            n if n < 0 => {
-                let error = std::io::Error::last_os_error();
-                if error.kind() != std::io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
-            n => done += n.unsigned_abs(),
-        }
-    }
-    // HOST(rustix::file, thread, escape): sizes the explicit session image file, its tail a hole
-    Ok(rustix::fs::ftruncate(to, len as u64)?)
 }
 
 /// Copy the data extents of FROM's first LEN bytes to the same offsets

@@ -91,20 +91,9 @@ nil while it is drawn.")
 
 ;;; Pure row formatting
 
-(defun romacs-mail-search--query-tags (query)
-  "Return positive `tag:NAME' values searched by QUERY."
-  (let ((tags nil)
-        (pos 0)
-        (q (or query "")))
-    (while (string-match "\\(?:\\`\\|[[:space:](\"]\\)tag:\\([^[:space:])\"]+\\)" q pos)
-      (let ((tag (match-string 1 q)))
-        (unless (member tag tags) (push tag tags)))
-      (setq pos (match-end 0)))
-    (nreverse tags)))
-
 (defun romacs-mail-search--hidden-tags (query)
   "Return tags hidden from search chips for QUERY."
-  (append romacs-mail-search--state-tags (romacs-mail-search--query-tags query)))
+  (append romacs-mail-search--state-tags (romacs-mail-find-query-tags query)))
 
 (defun romacs-mail-search--author (authors hit unread narrow column)
   "Fit the sender of HIT or AUTHORS before COLUMN in a NARROW or wide row.
@@ -114,17 +103,6 @@ Use the first name in narrow lists, and the heavier face when UNREAD."
          (name (if narrow (romacs-mail-find-first-name who) who)))
     (propertize (romacs-mail-truncate-width name (- column romacs-mail-search--lead 2))
                 'face (if unread 'romacs-mail-author 'romacs-mail-author-read))))
-
-(defun romacs-mail-search--fit-subject (subject count-str budget char-px)
-  "Fit SUBJECT and COUNT-STR within BUDGET columns (using CHAR-PX when graphic)."
-  (let* ((cnt-w (string-width count-str))
-         (subj-budget (max 4 (- budget cnt-w)))
-         (fitted (if (and char-px (> char-px 0) (fboundp 'string-pixel-width))
-                     (let ((max-px (max char-px (- (* budget char-px)
-                                                   (string-pixel-width count-str)))))
-                       (romacs-mail-find-truncate-px subject max-px))
-                   (romacs-mail-truncate-width subject subj-budget))))
-    (concat fitted count-str)))
 
 (defun romacs-mail-search--narrow-p (width)
   "Whether a list WIDTH columns wide is narrow: one state glyph, short
@@ -144,7 +122,7 @@ cell width."
                     (+ (string-width subject) (string-width count))))
          (hit (and hit (>= (- budget room) (if narrow 14 20)) hit))
          (room (if hit room budget)))
-    (concat (romacs-mail-search--fit-subject subject count room char-px)
+    (concat (romacs-mail-find-fit-subject subject count room char-px)
             (if hit (concat "  " (romacs-mail-find-excerpt hit (- budget room 2))) ""))))
 
 (defun romacs-mail-search--format-row (raw sql-key &optional hidden width char-px hit)
@@ -182,14 +160,6 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
     (vector id state (propertize (romacs-mail-compact-date newest) 'face 'romacs-mail-date)
             author body chips meta sql-key)))
 
-(defun romacs-mail-search--buffer-metrics (buf)
-  "Return (WIDTH . CHAR-PX) for search buffer BUF."
-  (let* ((win (and (buffer-live-p buf) (get-buffer-window buf)))
-         (width (if (buffer-live-p buf) (romacs-list-columns buf) 100))
-         (char-px (and win (display-graphic-p (window-frame win))
-                       (window-font-width win))))
-    (cons width char-px)))
-
 (defun romacs-mail-search--format-page (page key-fn &optional buf hidden hits)
   "Return PAGE with its `:rows' formatted using KEY-FN for BUF and HIDDEN tags.
 HITS maps a thread id to why it matched."
@@ -198,7 +168,7 @@ HITS maps a thread id to why it matched."
          (n (plist-get page :n))
          (slice (if n (seq-subseq raw-rows start (+ start n))
                   (if (> start 0) (seq-subseq raw-rows start) raw-rows)))
-         (metrics (romacs-mail-search--buffer-metrics buf))
+         (metrics (romacs-mail-find-buffer-metrics buf))
          (first-key (plist-get page :first))
          (idx 0)
          (formatted (vconcat
@@ -216,6 +186,10 @@ HITS maps a thread id to why it matched."
           :less (plist-get page :less)
           :more (plist-get page :more)
           :stamp (plist-get page :stamp))))
+
+(defconst romacs-mail-search--ages-last 300
+  "The seconds the ages in a list's rows (`12m', `3h') stand as they were
+read when the list is shown again.")
 
 (defun romacs-mail-search--wrap-source (sql-source &optional query terms hits)
   "Wrap `romacs-rows-sql' SQL-SOURCE to yield formatted mail thread rows for QUERY.
@@ -236,6 +210,9 @@ HITS keeps why each row matched the TERMS of QUERY."
            page)))
      :id 0
      :key (lambda (row &rest _) (aref row 7))
+     :current (lambda (stamp read)
+                (and (< (- (float-time) read) romacs-mail-search--ages-last)
+                     (romacs-rows-current-p sql-source stamp read)))
      :cancel (lambda (ticket) (romacs-rows-cancel sql-source ticket)))))
 
 ;;; Why rows matched
@@ -312,6 +289,29 @@ those not in HITS yet; draw them again when it answers."
     (when (romacs-list-goto id)
       (dolist (w (get-buffer-window-list nil nil t)) (set-window-point w (point))))))
 
+(defun romacs-mail-search--aged ()
+  "The ids of the rows whose date reads otherwise by now than when drawn.
+The newest are first: past the ages, a week back, the dates stay."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (cl-loop for row = (and (not (eobp)) (romacs-list-row)) while row
+               for cells = (plist-get row :cells)
+               for newest = (plist-get (aref cells 6) :newest)
+               for aged = (not (equal (aref cells 2) (romacs-mail-compact-date newest)))
+               while (or aged (not newest) (< (- (float-time) newest) (* 7 86400)))
+               when aged collect (plist-get row :id)
+               do (forward-line 1)))))
+
+(defun romacs-mail-search--freshen (source)
+  "Draw anew what is not as SOURCE, the shown rows, has it now; return SOURCE.
+Shown again a moment ago, the list may have been drawn from these rows."
+  (if (not (romacs-list-rows-current-p)) (romacs-rows-changed source)
+    (when-let* ((aged (romacs-mail-search--aged)))
+      (romacs-rows-changed source aged)))
+  source)
+
 (defun romacs-mail-search--apply-reply (query filter result)
   "Show RESULT, the reply to a `search' for QUERY as narrowed by FILTER.
 The same query's rows again, as after changed mail or a whole search
@@ -329,7 +329,7 @@ list's filter stay.  The list is QUERY's once its rows show."
          (terms (and (vectorp terms) (append terms nil)))
          (source (if (and romacs-mail-search--source (equal shown romacs-mail-search--shown)
                           (not (romacs-list-rows-filter-text)))
-                     (progn (romacs-rows-changed romacs-mail-search--source) romacs-mail-search--source)
+                     (romacs-mail-search--freshen romacs-mail-search--source)
                    (romacs-mail-search--show-source shown terms hits (romacs-mail-search--left query)))))
     (let ((inhibit-quit t))
       (setq romacs-mail-search--source source romacs-mail-search--shown shown
@@ -677,6 +677,7 @@ It persists in the image, as `romacs-option-save' does."
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-columns romacs-mail-search--columns
+              romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-search-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-search--target

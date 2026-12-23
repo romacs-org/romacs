@@ -11,18 +11,18 @@
 
 (defmacro romacs-agent-board-desktop-tests--with (&rest body)
   "BODY with the board of `romacs-agent-board-store-tests--with', drawn,
-the store having answered `stored' rows of ids s0 to s3; `asked' counts
-what reads sessions or transcripts."
+the store having answered `stored' rows of ids s0 to s3; `listed' counts
+the readings of sessions and transcripts."
   (declare (indent 0) (debug t))
   `(romacs-agent-board-store-tests--with
-     (let ((warm-restart-activate-functions nil) (asked 0))
+     (let ((warm-restart-activate-functions nil) (listed 0))
        (rename-buffer "*board under test*" t)
        (setq romacs-agent-board--name (buffer-name)
              stored (mapcar (lambda (i) (romacs-agent-board-store-tests--row (format "s%d" i) (- 1e9 i))) '(0 1 2 3)))
-       (cl-letf* ((summary (symbol-function 'romacs-agent-summary))
-                  ((symbol-function 'romacs-agent-summary)
-                   (lambda (&rest args) (cl-incf asked) (apply summary args)))
-                  ((symbol-function 'romacs-agent-history-list) (lambda () (cl-incf asked))))
+       (cl-letf* ((window (symbol-function 'romacs-agent-summary-window))
+                  ((symbol-function 'romacs-agent-summary-window)
+                   (lambda (&rest args) (cl-incf listed) (apply window args)))
+                  ((symbol-function 'romacs-agent-history-list) (lambda () (cl-incf listed))))
          (romacs-agent-board--show)
          (romacs-agent-board-store-tests--after-paint)
          (unwind-protect (progn ,@body)
@@ -67,28 +67,30 @@ what reads sessions or transcripts."
   (romacs-agent-board-desktop-tests--with
     (romacs-agent-board-desktop-tests--goto "s2")
     (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
-      (setq asked 0 reads nil known 0)
+      (setq listed 0 known 0)
       ;; Unseen: sessions change, unload and settle, and it asks nothing.
       (run-hooks 'romacs-agent-ui-changed-hook)
       (run-hook-with-args 'romacs-agent-event-functions (gethash "live1" romacs-agent--sessions) '(:type title))
-      (romacs-agent-board--unloaded)
+      (run-hooks 'romacs-agent-unloaded-hook)
       (with-current-buffer board
         (format-mode-line mode-line-format)
-        (should-not romacs-agent-board--store-timer))
-      (should (equal (list asked reads known) '(0 nil 0)))
+        (should-not romacs-agent-board--know-timer))
+      (should (equal (list listed known) '(0 0)))
       ;; Shown: painted from the loaded sessions, the store read once after.
+      (setq unread t)
       (romacs-agent-board-desktop-tests--show board)
       (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0")))
-      (should-not reads)
+      (should (= known 0))
       (should (equal (plist-get (cdr (romacs-desktop-view-save nil)) :row) "s2"))
       (romacs-agent-board-store-tests--after-paint)
-      (should (equal reads '(64)))
+      (should (= known 1))
       (should (equal (romacs-agent-board-desktop-tests--at) "s2"))
       (should-not (romacs-desktop-view-recipe))
       ;; Once there, point is the user's.
       (romacs-agent-board-desktop-tests--goto "live2")
       (push (romacs-agent-board-store-tests--row "s9" 2e8) stored)
-      (romacs-agent-board--refresh-soon board)
+      (setq unread 'stale)
+      (romacs-agent-board--refresh)
       (romacs-agent-board-store-tests--after-paint)
       (should (equal (romacs-agent-board-desktop-tests--at) "live2")))))
 
@@ -97,6 +99,7 @@ what reads sessions or transcripts."
     (clrhash romacs-agent--sessions)
     (romacs-agent-board--refresh)
     (romacs-agent-board-desktop-tests--goto "s3")
+    (setq unread t)
     (romacs-agent-board-desktop-tests--show (romacs-agent-board-desktop-tests--restart (current-buffer)))
     (should-not (romacs-list-row))
     (romacs-agent-board-store-tests--after-paint)
@@ -105,6 +108,7 @@ what reads sessions or transcripts."
 (ert-deftest romacs-agent-board-desktop-leaves-point-the-user-moved ()
   (romacs-agent-board-desktop-tests--with
     (romacs-agent-board-desktop-tests--goto "s2")
+    (setq unread t)
     (romacs-agent-board-desktop-tests--show (romacs-agent-board-desktop-tests--restart (current-buffer)))
     (romacs-agent-board-desktop-tests--goto "live1")
     (romacs-agent-board-store-tests--after-paint)
@@ -114,7 +118,7 @@ what reads sessions or transcripts."
   (romacs-agent-board-desktop-tests--with
     (romacs-agent-board-desktop-tests--goto "s2")
     (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
-      (setq stored nil)
+      (setq stored nil unread t)
       (romacs-agent-board-desktop-tests--show board)
       (romacs-agent-board-store-tests--after-paint)
       (should (equal (romacs-agent-board-desktop-tests--at) "live2")))))
@@ -125,19 +129,81 @@ what reads sessions or transcripts."
     (push (romacs-agent-board-store-tests--row "done" 9e8 t) stored)
     (romacs-agent-board--redraw t)
     (romacs-agent-board-desktop-tests--goto "done")
-    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
+    (romacs-agent-board-narrow-project)
+    (let ((project romacs-agent-board--project)
+          (board (romacs-agent-board-desktop-tests--restart (current-buffer))))
+      (should (stringp project))
       ;; Opened by its command: filled once, its view kept.
-      (setq drawn nil asked 0)
+      (setq drawn nil listed 0)
       (romacs-agent-board--show)
       (should (eq (window-buffer) board))
       (romacs--run-window-change-functions)
       (set-buffer board)
-      (should (equal (romacs-agent-board--view) '(:settled t :words ("stored") :all-history t)))
+      (romacs-agent-board-store-tests--after-paint)
+      (should (equal (romacs-agent-board--view)
+                     `(:settled t :words ("stored") :reading nil :project ,project :all-history t)))
       (should (equal (romacs-agent-board-desktop-tests--at) "done"))
       (should (string-search "Settled" header-line-format))
-      (let ((before asked))
+      (let ((before listed))
         (romacs--run-window-change-functions)
-        (should (= asked before))))))
+        (should (= listed before))))))
+
+(defmacro romacs-agent-board-desktop-tests--with-settled (&rest body)
+  "BODY with BOARD, a Settled board of d0 to d2 restored from d2, unseen."
+  (declare (indent 0) (debug t))
+  `(romacs-agent-board-desktop-tests--with
+     (setq romacs-agent-board--settled t
+           stored (mapcar (lambda (i) (romacs-agent-board-store-tests--row (format "d%d" i) (- 9e8 i) t)) '(0 1 2)))
+     (romacs-agent-board--redraw t)
+     (romacs-agent-board-store-tests--after-paint)
+     (romacs-agent-board-desktop-tests--goto "d2")
+     (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer)))) ,@body)))
+
+;; The store, then the transcripts: each read draws, and its draw moves point.
+(ert-deftest romacs-agent-board-desktop-settled-returns-once-read ()
+  (romacs-agent-board-desktop-tests--with-settled
+    (setq unread t)
+    (romacs-agent-board-desktop-tests--show board)
+    (should-not (equal (plist-get (romacs-list-row) :kind) 'thread))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (romacs-agent-board-desktop-tests--at) "d2"))
+    (should-not romacs-agent-board--wanted)))
+
+(ert-deftest romacs-agent-board-desktop-settled-returns-past-a-newer-thread ()
+  (romacs-agent-board-desktop-tests--with-settled
+    (setq unread 'stale stored (butlast stored))
+    (romacs-agent-board-desktop-tests--show board)
+    (should (equal (romacs-agent-board-desktop-tests--at) "d0"))
+    (setq stored `(,(romacs-agent-board-store-tests--row "new" 9.5e8 t) ,@stored
+                   ,(romacs-agent-board-store-tests--row "d2" 8e8 t)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (romacs-agent-board-desktop-tests--at) "d2"))))
+
+(ert-deftest romacs-agent-board-desktop-returns-past-a-session-that-starts-meanwhile ()
+  (romacs-agent-board-desktop-tests--with
+    (romacs-agent-board-desktop-tests--goto "s2")
+    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))) (live (gethash "live1" romacs-agent--sessions)))
+      (clrhash romacs-agent--sessions)
+      (setq unread t)
+      (romacs-agent-board-desktop-tests--show board)
+      (puthash "live1" live romacs-agent--sessions)
+      (romacs-agent-board--redraw t)
+      (should (equal (romacs-agent-board-desktop-tests--at) "live1"))
+      (romacs-agent-board-store-tests--after-paint)
+      (should (equal (romacs-agent-board-desktop-tests--at) "s2")))))
+
+(ert-deftest romacs-agent-board-desktop-a-view-chosen-before-the-read-stays-put ()
+  (romacs-agent-board-desktop-tests--with
+    (romacs-agent-board-desktop-tests--goto "s3")
+    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
+      (clrhash romacs-agent--sessions)
+      (setq unread t)
+      (romacs-agent-board-desktop-tests--show board)
+      (cl-letf (((symbol-function 'read-from-minibuffer) (lambda (&rest _) "s")))
+        (romacs-agent-board-filter))
+      (should-not romacs-agent-board--wanted)
+      (romacs-agent-board-store-tests--after-paint)
+      (should-not (equal (plist-get (romacs-list-row) :id) "s3")))))
 
 ;; A full view has read everything: no later read brings the row.
 (ert-deftest romacs-agent-board-desktop-saves-the-row-the-user-moved-to ()
@@ -154,6 +220,7 @@ what reads sessions or transcripts."
 (ert-deftest romacs-agent-board-desktop-saves-a-move-made-before-the-read ()
   (romacs-agent-board-desktop-tests--with
     (romacs-agent-board-desktop-tests--goto "s2")
+    (setq unread t)
     (romacs-agent-board-desktop-tests--show (romacs-agent-board-desktop-tests--restart (current-buffer)))
     (romacs-agent-board-desktop-tests--goto "live1")
     (should (equal (plist-get (cdr (romacs-desktop-view-save nil)) :row) "live1"))))
@@ -183,12 +250,12 @@ what reads sessions or transcripts."
       (setq romacs-agent-board--settled settled)
       (romacs-agent-board--redraw t)
       (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
-        (setq asked 0 reads nil known 0)
+        (setq listed 0 known 0)
         (with-current-buffer board
           (revert-buffer nil t)
           (should (romacs-desktop-view-unseen-p))
-          (should-not romacs-agent-board--store-timer))
-        (should (equal (list asked reads known) '(0 nil 0)))
+          (should-not romacs-agent-board--know-timer))
+        (should (equal (list listed known) '(0 0)))
         (romacs-agent-board-desktop-tests--show board)
         (should-not (romacs-desktop-view-recipe))))))
 

@@ -602,7 +602,7 @@ error event raised on a session, newest first, and `sent' each line written."
                                                                 (push (plist-get event :text) said))))))
     ;; Its stop answered, the old attachment there past its wait.
     (cl-letf (((symbol-function 'romacs-agent--stop-then) #'ignore)
-              ((symbol-function 'romacs-agent-resume) (lambda (_) (setq resumed t))))
+              ((symbol-function 'romacs-agent-resume) (lambda (&rest _) (setq resumed t))))
       (romacs-agent--relaunch session)
       (romacs-agent--resume-when-gone session 0))
     (should-not resumed)
@@ -852,9 +852,9 @@ error event raised on a session, newest first, and `sent' each line written."
       (write-region "{\"seq\":1,\"in\":{\"romacsQueued\":\"first\",\"romacsJoined\":[\"second\",\"third\"]}}\n"
                     nil (expand-file-name "journal.jsonl" dir) nil 'silent)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (path items)
+                 (lambda (path items &rest more)
                    (cl-incf writes)
-                   (funcall write-queue path items))))
+                   (apply write-queue path items more))))
         (romacs-agent--restore-queue session nil))
       (should-not (romacs-agent-queue session))
       (should-not (romacs-agent-store-queued id))
@@ -872,7 +872,7 @@ error event raised on a session, newest first, and `sent' each line written."
       (write-region "{\"seq\":1,\"in\":{\"romacsQueued\":\"sent\"}}\n"
                     nil (expand-file-name "journal.jsonl" dir) nil 'silent)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (_path _items) (error "Disk full"))))
+                 (lambda (&rest _) (error "Disk full"))))
         (romacs-agent--restore-queue session nil))
       (should (file-exists-p mark))
       (should-not (romacs-agent-queue session))
@@ -895,7 +895,7 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "retry")
       (setf (romacs-agent-state session) 'idle)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (_path _items) (error "Disk full"))))
+                 (lambda (&rest _) (error "Disk full"))))
         (romacs-agent-queue-tests--writing sent
           (should-error (romacs-agent--dispatch session) :type 'user-error)))
       (should-not sent)
@@ -1277,7 +1277,7 @@ error event raised on a session, newest first, and `sent' each line written."
 (defmacro romacs-agent-queue-tests--resuming (resumed &rest body)
   "BODY with each session the resume rule resumes pushed onto RESUMED."
   (declare (indent 1))
-  `(let ((romacs-agent--resume-function (lambda (session) (push session ,resumed))))
+  `(let ((romacs-agent--resume-function (lambda (session &optional _) (push session ,resumed))))
      (cl-letf (((symbol-function 'romacs-agent-relay-detached) #'ignore)
                ((symbol-function 'romacs-agent--held-host) #'ignore))
        ,@body)))

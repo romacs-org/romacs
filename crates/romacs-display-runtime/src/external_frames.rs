@@ -11,8 +11,9 @@
 //! - `surface-frames` ([`romacs_record::surface`]): pictures in shared
 //!   memory regions the peer maps, or in DMA-BUFs.
 //!
-//! A peer's hello that shares neither class ends the thread; records of
-//! another class or kind are passed over. A paint names its producer (a
+//! A peer's hello that shares neither class ends the thread, as does a
+//! record of a class the hellos did not agree on; an unknown kind is passed
+//! over. A paint names its producer (a
 //! page, a view); Lisp binds a (stream, producer) to a surface
 //! ([`Shared::bind`]), and a paint of a producer bound to nothing is
 //! dropped. Every paint is acked in its own class, dropped or not, once

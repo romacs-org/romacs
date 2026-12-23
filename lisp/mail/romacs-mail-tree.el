@@ -270,7 +270,7 @@ just asked.  The index there is now has numbers of its own."
               ;; A filter matches snippets too: what shows is worked out again.
               (if (or romacs-mail-tree--filter romacs-mail-tree--only)
                   (romacs-mail-tree--redisplay (romacs-mail-tree--id-at-point))
-                (romacs-mail-tree--refresh-in-place)))))))))
+                (romacs-mail-tree--refresh-in-place (hash-table-keys snippets))))))))))
 
 (add-hook 'romacs-mail-snippets-functions #'romacs-mail-tree--on-snippets)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-tree--on-reconnect)
@@ -695,6 +695,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-columns romacs-mail-tree--columns
+              romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-tree--target

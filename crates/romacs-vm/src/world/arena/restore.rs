@@ -306,6 +306,20 @@ pub fn mapped_image() -> Option<ImageFields> {
     Locked::take().heap(&IMAGE_ARENA).map(|heap| heap.image)
 }
 
+/// Copy the adopted image into this process's own memory, but for the free
+/// runs it gave back, returning how many of its bytes are; for a thread
+/// beside the VM's, which goes on meanwhile. The kernel drops a file's
+/// pages first when memory is short, and reading one again waits behind
+/// the disk's other work: seconds on a busy machine, in the middle of a key
+/// or a collection.
+#[must_use]
+pub fn own_image() -> usize {
+    const STEP: usize = 4 << 20;
+    let (Some((base, _)), Some(image)) = (IMAGE_ARENA.get(), mapped_image()) else { return 0 };
+    let owned = (0..image.len).step_by(STEP).take_while(|at| map::own_pages(base + at, STEP.min(image.len - at))).count();
+    (owned * STEP).min(image.len).saturating_sub(super::reclaim::discard_released())
+}
+
 #[test]
 fn an_image_must_fill_its_file_and_fit_its_address_window() {
     use bytemuck::Zeroable;
@@ -377,24 +391,6 @@ mod live {
         source[0] ^= 1;
         let header: Header = bytemuck::pod_read_unaligned(&source[..size_of::<Header>()]);
         assert!(!admits(&header, i64::try_from(page).unwrap(), Some(&[1; 32])));
-    }
-
-    #[test]
-    fn a_private_arena_writes_a_regular_file_with_a_hole_above_its_data() {
-        let page = map::os_page();
-        let (len, data) = (3 * page, page + 10);
-        let source = image(len, data, [2; 32]);
-        let dir = std::env::temp_dir().join(format!("romacs-arena-write-raw-{}", std::process::id()));
-        let file = std::fs::File::options().read(true).write(true).create_new(true).open(&dir).unwrap();
-        std::fs::remove_file(&dir).unwrap();
-        let base = source.as_ptr() as usize;
-        // UNSAFE(the writers take raw arena addresses)
-        // SAFETY: SOURCE's bytes are this test's, and nothing writes them.
-        unsafe { write::write_raw(base, write::touched(base, base + data, len), file.as_fd(), len) }.unwrap();
-        let mut back = vec![0_u8; len];
-        rustix::io::pread(&file, &mut back, 0).unwrap();
-        assert_eq!(file.metadata().unwrap().len(), len as u64);
-        assert!(back == source);
     }
 
     #[test]

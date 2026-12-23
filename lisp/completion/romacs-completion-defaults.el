@@ -25,9 +25,6 @@
 ;; Where available, `fzf' is the default style for every category.
 ;; Fido uses it too when the global styles begin with fzf.
 ;; See ledger/divergences VM2-FZF-DEFAULT.
-;;
-;; The workspace regime has no GNU Lisp and keeps its own readers
-;; (romacs-workspace-completion.el).
 
 ;;; Code:
 

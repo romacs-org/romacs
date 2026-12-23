@@ -82,6 +82,14 @@ impl Helper {
     }
 }
 
+/// The helper on SOCKET, its hello sent: it speaks both classes.
+fn greeted(socket: UnixStream) -> Helper {
+    let mut hello = Vec::new();
+    Hello { epoch: 0, pid: 1, classes: vec![romacs_browser_proto::frame_class(), romacs_record::surface::surface_class()] }.record().encode_into(&mut hello);
+    romacs_record::channel::send_all(&socket, &hello, &[]).expect("hello");
+    Helper { socket, decoder: Decoder::default(), seq: 0 }
+}
+
 /// An import thread on GPU reading one end of a socketpair; the helper's
 /// end, the shared state and the count of wakes.
 fn start(gpu: Gpu) -> (Helper, Arc<Shared>, Arc<AtomicUsize>, std::thread::JoinHandle<romacs_display_protocol::SurfaceStreamEnd>) {
@@ -91,7 +99,7 @@ fn start(gpu: Gpu) -> (Helper, Arc<Shared>, Arc<AtomicUsize>, std::thread::JoinH
     let wakes = Arc::new(AtomicUsize::new(0));
     let (thread_shared, thread_wakes) = (Arc::clone(&shared), Arc::clone(&wakes));
     let thread = std::thread::spawn(move || run(STREAM, &theirs, thread_shared, move || { thread_wakes.fetch_add(1, Ordering::Relaxed); }));
-    (Helper { socket: ours, decoder: Decoder::default(), seq: 0 }, shared, wakes, thread)
+    (greeted(ours), shared, wakes, thread)
 }
 
 #[test]
@@ -233,6 +241,7 @@ fn a_paint_short_of_descriptors_ends_the_thread() {
     let thread = std::thread::spawn(move || run(STREAM, &theirs, Arc::new(Shared::default()), || {}));
     let paint = Paint { page: 1, seq: 1, width: 4, height: 4, format: AR24, modifier: 0, planes: vec![Plane { stride: 16, offset: 0, size: 64 }] };
     let mut bytes = Vec::new();
+    Hello { epoch: 0, pid: 1, classes: vec![romacs_browser_proto::frame_class()] }.record().encode_into(&mut bytes);
     romacs_record::record::encode(1, FRAME_CLASS, frame::PAINT, &paint.encode(), &mut bytes);
     romacs_record::channel::send_all(&ours, &bytes, &[]).expect("sent");
     thread.join().expect("ended");

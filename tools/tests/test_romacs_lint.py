@@ -27,7 +27,7 @@ class EnvironmentTest(unittest.TestCase):
             options = ['--root', str(lint.ROOT)] if root != lint.ROOT else []
             with patch.object(lint.subprocess, 'run') as run:
                 run.return_value = lint.subprocess.CompletedProcess([], 0, 'romacs-lint: 1 file, 0 errors', '')
-                lint.lint_each(binary, options, [file], 10, root)
+                lint.lint_each(binary, options, [file], 10, [root])
                 return run.call_args.kwargs['env']
 
     def test_checkout_and_base_copy_start_with_the_lisp_the_linter_will_search(self):
@@ -92,7 +92,7 @@ class BoundaryReportingTest(unittest.TestCase):
         runs = [([[self.lower], [self.upper]], ''), ([[self.lower], []], '')]
         files = [str(lint.ROOT / 'tools/romacs-lint'), __file__]
         with (patch.object(sys, 'argv', ['lint', '--binary', sys.executable, '--base', 'HEAD', *files]),
-              patch.object(lint, 'base_files', return_value=files),
+              patch.object(lint, 'base_files', return_value=[(file, Path('/')) for file in files]),
               patch.object(lint, 'lint_each', side_effect=runs), contextlib.redirect_stdout(output)):
             self.assertEqual(lint.main(), 1)
         self.assertEqual(output.getvalue().splitlines()[0], self.upper)
@@ -150,6 +150,15 @@ class AddedTest(unittest.TestCase):
         now = 'lisp/a.el:1: error: does not load: Category a is already defined; fix: load it in a batch machine'
         then = 'lisp/a.el:1: error: does not load: (file-missing "romacs-mule"); fix: load it in a batch machine'
         self.assertEqual(lint.added([now], [then]), [])
+
+    def test_a_base_copy_has_no_other_changed_file_beside_it(self):
+        # It would load that one's old text over the new one the machine has.
+        names = ['lisp/projects/eglot.el', 'lisp/projects/flymake.el']
+        with tempfile.TemporaryDirectory() as tmp:
+            had = lint.base_files(lint.ROOT, 'HEAD', [lint.ROOT / n for n in names] + [Path('/tmp/x.el')], Path(tmp))
+            self.assertEqual([n for n, _ in had], names)
+            for n, home in had:
+                self.assertEqual([str(p.relative_to(home)) for p in home.rglob('*.el')], [n])
 
     def test_a_moved_file_is_compared_with_its_old_path(self):
         status = 'M\0lisp/a.el\0R087\0lisp/b.el\0lisp/ui/b.el\0C100\0lisp/c.el\0lisp/d.el\0D\0lisp/e.el\0'

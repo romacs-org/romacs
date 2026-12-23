@@ -28,22 +28,14 @@ fn file_identity_native_aliases_and_replacement() {
     assert_ne!(format!("{:?}", rooted.get(&vm).unwrap()), bits, "IDENTITY_BUFFER_ACTUALLY_MOVED");
     for alias in [&hard, &sym] {
         assert_eq!(eval(&mut vm, &format!("(get-file-buffer {})", quote(alias))), "nil", "IDENTITY_GNU_GET_FILE_BUFFER_IS_PATH_ONLY");
-        assert_eq!(eval(&mut vm, &format!("(eq (romacs-find-buffer-visiting {}) identity-buffer)", quote(alias))), "t", "IDENTITY_NATIVE_INODE_ALIAS: {}", alias.display());
     }
-    // An atomic replacement must not bind the surviving old hardlink to the
-    // buffer now visiting a different inode at its original name.
+    // The name is what counts, whichever inode it now leads to.
     let replacement = root.join("replacement");
     std::fs::write(&replacement, "new").unwrap();
     std::fs::rename(&replacement, &file).unwrap();
-    assert_eq!(eval(&mut vm, &format!("(romacs-find-buffer-visiting {})", quote(&hard))), "nil", "IDENTITY_REPLACED_VISITED_INODE");
-    let new_alias = root.join("new-hard");
-    std::fs::hard_link(&file, &new_alias).unwrap();
-    assert_eq!(eval(&mut vm, &format!("(romacs-find-buffer-visiting {})", quote(&new_alias))), "nil", "IDENTITY_NEW_INODE_IS_NOT_OLD_VISIT");
     assert_eq!(eval(&mut vm, &format!("(eq (get-file-buffer {}) identity-buffer)", quote(&file))), "t", "IDENTITY_EXACT_NAME_SURVIVES_REPLACEMENT");
-    assert_eq!(eval(&mut vm, &format!("(eq (romacs-find-buffer-visiting {}) identity-buffer)", quote(&sym))), "t", "IDENTITY_TRUENAME_SURVIVES_REPLACEMENT");
     std::fs::remove_file(&file).unwrap();
-    assert_eq!(eval(&mut vm, &format!("(romacs-find-buffer-visiting {})", quote(&hard))), "nil", "IDENTITY_REMOVED_VISITED_NAME");
-    assert_eq!(eval(&mut vm, "(progn (setq buffer-file-name nil) (romacs-find-buffer-visiting \"nonexistent\"))"), "nil", "IDENTITY_CLEARED_VISIT");
+    assert_eq!(eval(&mut vm, &format!("(progn (setq buffer-file-name nil) (get-file-buffer {}))", quote(&file))), "nil", "IDENTITY_CLEARED_VISIT");
     assert_eq!(eval(&mut vm, &format!("(with-temp-buffer (insert-file-contents {} t) (eq (get-file-buffer {}) (current-buffer)))", quote(&hard), quote(&hard))), "t", "IDENTITY_CURRENT_ANONYMOUS_BUFFER");
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -89,6 +81,46 @@ fn visits_follow_shared_mutation_order_and_reused_nodes() {
                   (visit-matches nil "/v2" '(1 3)))"#,
     ] {
         assert_eq!(eval(&mut vm, check), "t", "{check}");
+    }
+}
+
+#[test]
+fn visits_update_one_key_and_keep_the_others() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_gc_moving(true);
+    assert_eq!(eval(&mut vm, r#"
+        (progn
+          (defvar buffer-file-number nil)
+          (make-variable-buffer-local 'buffer-file-number)
+          (setq va (get-buffer-create "keep-A") vb (get-buffer-create "keep-B")
+                name (copy-sequence "/k1"))
+          (dolist (b (list va vb))
+            (with-current-buffer b
+              (setq buffer-file-name name buffer-file-truename name
+                    buffer-file-number (list 1 2))))
+          (defun visit-owners (name number)
+            (mapcar (lambda (b) (cond ((eq b va) 'a) ((eq b vb) 'b)))
+                    (list (get-file-buffer name) (get-truename-buffer name)
+                          (find-buffer 'buffer-file-number number))))
+          (visit-owners "/k1" '(1 2)))"#), "(a a a)");
+    for (change, name, number, owners) in [
+        ("(with-current-buffer va (setq buffer-file-number (list 3 4)))", "/k1", "(3 4)", "(a a a)"),
+        ("nil", "/k1", "(1 2)", "(a a b)"),
+        // The kept name must still be watched after a number-only change.
+        ("(aset name 2 ?2)", "/k2", "(3 4)", "(a a a)"),
+        ("nil", "/k1", "(1 2)", "(nil nil b)"),
+        ("(with-current-buffer va (setq buffer-file-name nil))", "/k2", "(3 4)", "(b a a)"),
+        // One deferred update carries both a new rank and a new number.
+        ("(with-current-buffer va
+            (setq buffer-file-name name buffer-file-number (list 1 2))
+            (bury-buffer-internal va))", "/k2", "(1 2)", "(b b b)"),
+        ("(kill-buffer vb)", "/k2", "(1 2)", "(a a a)"),
+        ("(kill-buffer va)", "/k2", "(1 2)", "(nil nil nil)"),
+    ] {
+        eval(&mut vm, change);
+        vm.collect_garbage();
+        assert_eq!(eval(&mut vm, &format!("(visit-owners {name:?} '{number})")), owners, "{change}");
     }
 }
 

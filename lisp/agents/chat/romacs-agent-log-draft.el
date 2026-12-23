@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent-composer)
+(require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-render)
@@ -51,16 +52,21 @@ stealing focus if the user switched away)."
         ('hide (romacs-agent-composer-hide chat nil))))
     result))
 
-(defun romacs-agent-log--draft-raw ()
-  "Untrimmed composer text of this chat, wherever its composer lives."
+(defun romacs-agent-log--draft-text ()
+  "Untrimmed composer text of this chat, wherever its composer lives, with
+its properties: a secret in it is still marked `romacs-secret'."
   (if romacs-agent-log--floating
       (if (buffer-live-p romacs-agent-log--composer)
           (with-current-buffer romacs-agent-log--composer
-            (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max))))
+            (save-restriction (widen) (buffer-string)))
         "")
     (save-restriction
       (widen)
-      (buffer-substring-no-properties romacs-agent-log--input (point-max)))))
+      (buffer-substring romacs-agent-log--input (point-max)))))
+
+(defun romacs-agent-log--draft-raw ()
+  "The composer's text as it is sent: `romacs-agent-log--draft-text' alone."
+  (substring-no-properties (romacs-agent-log--draft-text)))
 
 (defun romacs-agent-log--draft ()
   "The composer's text, trimmed, all of it however the chat is narrowed."
@@ -122,10 +128,9 @@ turn under way."
     (unless (or (plist-get answer :queued) (plist-get answer :command) slash-name
                 (not (romacs-agent-log--commands-p)) (romacs-agent--per-turn-p session)
                 (and steer (romacs-agent--steer-deferred-p session)))
-      (let ((start (copy-marker romacs-agent-log--end)))
-        (romacs-agent-log--prompt-own (list :text (romacs-agent-log--draft) :steer steer))
-        (push (cons (plist-get answer :draft-id) (cons start (copy-marker romacs-agent-log--end)))
-              romacs-agent-log--drawn-ahead)))))
+      (let ((text (romacs-agent-log--draft)))
+        (romacs-agent-log-ahead-draw (plist-get answer :draft-id) text
+                                     (lambda () (romacs-agent-log--prompt-own (list :text text :steer steer))))))))
 
 (defun romacs-agent-log--draft-answered (chat answer &optional slash-name steer)
   "CHAT's draft has ANSWER (`romacs-agent-submit'), when it is still the
@@ -135,7 +140,8 @@ It keeps its id, so a retry is the same draft, but
 for a `conflict': its id's earlier text was sent, so this text takes a
 new one.  SLASH-NAME names a recognized slash command sent directly;
 STEER, that it was sent into a turn under way."
-  (when (buffer-live-p chat)
+  (if (not (buffer-live-p chat))
+      (romacs-agent--run-hook 'romacs-agent-log-draft-answered-closed-functions answer)
     (with-current-buffer chat
       (when (and romacs-agent-log--sending (equal romacs-agent-log--sending (plist-get answer :draft-id)))
         (romacs-agent-log--sending-ended)
@@ -186,7 +192,7 @@ queued message the composer holds to edit goes back in its place instead
 nothing while the draft is sent (`romacs-agent-log--sending')."
   (unless romacs-agent-log--sending
     (unless romacs-agent-log--recalled
-      (setq romacs-agent-log--draft-kept (romacs-agent-log--draft-raw)))
+      (setq romacs-agent-log--draft-kept (romacs-agent-log--draft-text)))
     (setq romacs-agent-log--recalled cells)
     (let ((text (if cells (caar cells) (or romacs-agent-log--draft-kept "")))
           (romacs-agent-log--recalling t))

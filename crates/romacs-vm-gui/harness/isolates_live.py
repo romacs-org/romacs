@@ -290,7 +290,6 @@ def main():
     parser.add_argument('--sessions', type=int, default=1)
     parser.add_argument('--settle', type=float, default=3)
     parser.add_argument('--timeout', type=float, default=240)
-    parser.add_argument('--regime', default='loadup')
     parser.add_argument('--tools')
     args = parser.parse_args()
     args.binary = args.binary.resolve()

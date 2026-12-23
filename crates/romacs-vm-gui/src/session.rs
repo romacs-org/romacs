@@ -54,7 +54,8 @@ pub(super) fn evaluate(
 ) -> Result<exit::Exit, String> {
     let options = &evaluator.session;
     let world::Boot { restored, isolate_world, store_problem, writable } = boot;
-    let (mut vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take(), options.launch)?;
+    let (vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take())?;
+    let mut vm = romacs_vm::SessionVm::new(vm);
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
     let size = if options.live {
         lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)
@@ -142,8 +143,9 @@ impl<'a> Session<'a> {
         if let Some(ready) = early_window.take() {
             host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
         }
-        // The session's first paint takes the window from the launch screen.
-        host.borrow_mut().end_loading();
+        // The session's first paint takes the window from the launch screen,
+        // which a restart keeps until its layout is (prompt/discard.rs).
+        if !host.borrow().screen_waits() { host.borrow_mut().end_loading(); }
         let paints = self.paints();
         if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
         let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);
@@ -159,7 +161,7 @@ impl<'a> Session<'a> {
         // A windowless daemon listens immediately. The oracle transport
         // has already waited for presentation activation.
         let keyboard = live && (self.options.server.name.is_none() || self.options.server.frame);
-        host.borrow_mut().on_launch(keyboard.then_some(self.sender), writable.map(|current| move || world::prune(current)))?;
+        host.borrow_mut().on_launch(keyboard.then_some(self.sender), (live || writable.is_some()).then_some(move || world::settle(writable)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.

@@ -1,4 +1,4 @@
-//! Choose the standalone workspace or load GNU Lisp. `--loadup` shares
+//! Load GNU Lisp and open the session. `--loadup` shares
 //! the batch runner's bootstrap (lisp/session/romacs-loadup-bootstrap.el)
 //! and supplies stand-ins for missing commands. `--gnu-lisp` runs GNU's
 //! loadup.el alone.
@@ -12,9 +12,9 @@ mod phases;
 mod runtime;
 
 use arguments::{take_queued, visit_startup_files};
-use commands::{bind_journey_keys, screen_text, snapshot_gnu_commands};
-use definitions::{CHAIN_LISP, initialize_coding, initialize_editing};
-pub use arguments::{StartupOption, lisp_string, visit_at_startup, visit_files};
+use commands::{bind_journey_keys, snapshot_gnu_commands};
+use definitions::CHAIN_LISP;
+pub use arguments::{StartupOption, lisp_string, visit_at_startup};
 pub use commands::{Binding, STAND_INS};
 pub use definitions::install_session_definitions;
 pub use phases::{Phases, begin_phases, mark_phase};
@@ -31,7 +31,7 @@ pub enum Launch {
     /// session (lisp/session/romacs-gui-loadup.el), Romacs's completion defaults
     /// (lisp/completion/romacs-completion-defaults.el), then a romacs stand-in for each
     /// journey key whose GNU command the chain did not define, then the Rum
-    /// workspace. Not the default: see main.rs.
+    /// workspace. The default.
     Loadup,
     /// `--gnu-lisp`: GNU's `loadup.el` and nothing romacs adds: no stand-ins,
     /// no Rum faces, no workspace. Shows what GNU's Lisp alone gives today.
@@ -39,19 +39,17 @@ pub enum Launch {
     /// own steps of it before the command line ([`GNU_SESSION_STEPS`]), under
     /// its own HOME and locale, and none of `command-line`.
     GnuOnly,
-    /// Standalone default (`--no-gnu-lisp`). Use every stand-in.
-    Workspace,
 }
 
 /// What the launch did, for the status line and the log.
 #[derive(Debug)]
 pub struct Started {
     pub launch: Launch,
-    pub loadup: Option<crate::loadup::Loadup>,
+    pub loadup: crate::loadup::Loadup,
     pub bindings: Vec<Binding>,
     /// True when loadup replaced `mode-line-format`'s buffer.c default "%-",
     /// with nil or any other value, which is left alone; false when the
-    /// workspace shows the labelled [`STAND_IN_MODE_LINE`] (or, under
+    /// session shows the labelled [`STAND_IN_MODE_LINE`] (or, under
     /// --gnu-lisp, GNU's bare "%-").
     pub gnu_mode_line: bool,
     /// --loadup's file arguments, which [`finish_loadup`] visits once the
@@ -62,11 +60,8 @@ pub struct Started {
 impl Started {
     #[must_use]
     pub fn status(&self) -> String {
-        let mut text = match &self.loadup {
-            Some(l) => l.status(),
-            None => "GNU Lisp not loaded (the default; --loadup runs loadup.el); every journey key is a romacs stand-in".into(),
-        };
-        if let Some(stop) = self.loadup.as_ref().and_then(super::loadup::Loadup::gnu_would_stop) {
+        let mut text = self.loadup.status();
+        if let Some(stop) = self.loadup.gnu_would_stop() {
             let _ = write!(text, "; GNU's own dump would have stopped at {stop}");
         }
         if self.launch != Launch::GnuOnly {
@@ -169,89 +164,6 @@ const GUI_SUPPORT: &str = "(setq romacs-gui-quit-requested nil)
         (setq child (window-next-sibling child)))
       leaves)))";
 
-/// Set up the bare workspace (`--no-gnu-lisp`) with its faces, editing
-/// commands and initial buffers. The host sets frame geometry first,
-/// then checks `romacs-gui-quit-requested` after each command.
-/// The command line (`romacs FILE...`, `-l`, `-f`, `--eval`) is kept in
-/// `Started::files` for [`finish_workspace`], after the user's init.
-///
-/// # Errors
-/// Fails if the runtime tree cannot be resolved or workspace setup fails.
-pub fn initialize(vm: &mut Vm) -> Result<Started, String> {
-    let args = take_queued();
-    let started = set_up_workspace(vm, &own_lisp(&lisp_root(&lisp_dir())?), args.is_empty())?;
-    Ok(Started { files: args, ..started })
-}
-
-/// The command line [`initialize`] kept, run once the user's init has, as
-/// startup.el `command-line-1` runs it.
-///
-/// # Errors
-/// Propagates [`visit_files`] errors while running the saved command line.
-pub fn finish_workspace(vm: &mut Vm, started: &Started) -> Result<(), String> {
-    visit_files(vm, &started.files)
-}
-
-/// [`initialize`] visiting FILES (`romacs FILE...`) instead of the queue.
-///
-/// # Errors
-/// Fails if the runtime cannot be located or [`initialize_files_from_sources`] fails.
-pub fn initialize_files(vm: &mut Vm, files: &[std::path::PathBuf]) -> Result<Started, String> {
-    initialize_files_from_sources(vm, files, &own_lisp(&lisp_root(&lisp_dir())?))
-}
-
-/// [`initialize_files`] with Romacs's Lisp tree ROOT, whatever it is named
-/// (`--batch DIR`): Romacs's files and GNU's forms both come from it.
-///
-/// # Errors
-/// Returns an error if workspace setup fails or [`visit_files`] cannot run the arguments.
-pub fn initialize_files_from_sources(vm: &mut Vm, files: &[std::path::PathBuf], root: &std::path::Path) -> Result<Started, String> {
-    let started = set_up_workspace(vm, root, files.is_empty())?;
-    visit_files(vm, files)?;
-    Ok(started)
-}
-
-/// The stock look where there is no Custom, the workspace: romacs-theme.el
-/// declares the `default' theme's faces as the faces' own specs. A launch
-/// with Custom enables the theme itself, at the end of its chain
-/// (romacs-loadup-bootstrap.el); `--gnu-lisp' shows GNU's Lisp alone.
-fn declare_stock_theme(vm: &mut Vm, dir: &std::path::Path, search: &[std::path::PathBuf]) -> Result<(), String> {
-    load_lisp(vm, search, "romacs-theme")?;
-    for theme in ["romacs-theme-rum.el", "default-theme.el"] {
-        load_source(vm, &dir.join("../etc/themes").join(theme))?;
-    }
-    Ok(())
-}
-
-/// The workspace with its showcase when SHOWCASE, before any file is
-/// visited: Romacs's Lisp and the GNU forms it uses, from the Lisp tree DIR
-/// (its load path, `lisp_layout::own_load_path`).
-fn set_up_workspace(vm: &mut Vm, dir: &std::path::Path, showcase: bool) -> Result<Started, String> {
-    let search = crate::lisp_layout::own_load_path(dir)?;
-    // Romacs's own runtime (its Lisp-written primitives), as every GUI path installs.
-    vm.install_lisp_prelude()?;
-    load_lisp(vm, &search, "romacs-startup")?;
-    declare_stock_theme(vm, dir, &search)?;
-    load_lisp(vm, &search, "romacs-find-file")?;
-    load_lisp(vm, &search, "romacs-buffer-switch")?;
-    initialize_editing(vm, &search)?;
-    // No GNU minibuffer.el here: the workspace's own readers.
-    load_lisp(vm, &search, "romacs-workspace-completion")?;
-    initialize_coding(vm, &search)?;
-    for name in WORKSPACE_LISP.into_iter().chain(definitions::FONTIFY_LISP) { load_lisp(vm, &search, name)?; }
-    crate::eval_last_sexp::define(vm)?;
-    let bindings = bind_journey_keys(vm, false)?;
-    let started = Started { launch: Launch::Workspace, loadup: None, bindings, gnu_mode_line: false, files: vec![] };
-    workspace(vm, &started, showcase)?;
-    load_gui_extensions(vm, &lisp_dir())?;
-    Ok(started)
-}
-
-/// Romacs's Lisp the workspace takes after its file coding, in order, as
-/// `load` names it on the tree's load path.
-const WORKSPACE_LISP: [&str; 7] = ["romacs-dired", "romacs-key-hint", "romacs-term", "romacs-term-events",
-                                   "vm/process", "romacs-install-command", "romacs-project"];
-
 /// `--loadup` and `--gnu-lisp`: run GNU's Lisp (the shared chain, or
 /// loadup.el). `font` is the launch font's native `defface default` source,
 /// declared before GNU's Lisp, so GNU's own `defface` leaves it, and the Rum
@@ -352,9 +264,7 @@ const GNU_SESSION_STEPS: &str = r#"(when (fboundp 'normal-top-level)
   (set-locale-environment nil))"#;
 
 /// Load the library NAME where `load` finds it on SEARCH, the load path of
-/// Romacs's Lisp tree ([`bundled_load_path`] for a launch of GNU's Lisp;
-/// the tree it was given for a workspace, `--batch DIR`); a library SEARCH
-/// lacks is noted as a file that signals is. See [`load_source`].
+/// Romacs's Lisp tree ([`bundled_load_path`]); a library SEARCH lacks is noted as a file that signals is. See [`load_source`].
 fn load_lisp(vm: &mut Vm, search: &[std::path::PathBuf], name: &str) -> Result<(), String> {
     match crate::lisp_layout::locate(search, name) {
         Some(file) => load_source(vm, &file),
@@ -525,11 +435,11 @@ pub fn start_session(vm: &mut Vm, launch: Launch, loadup: crate::loadup::Loadup,
     let gnu_mode_line = vm.eval_source("(not (equal (default-value 'mode-line-format) \"%-\"))")? != romacs_vm::Fixed::NIL;
     if launch == Launch::GnuOnly {
         vm.eval_source(GNU_SESSION_STEPS)?;
-        return Ok(Started { launch, loadup: Some(loadup), bindings: vec![], gnu_mode_line, files: vec![] });
+        return Ok(Started { launch, loadup, bindings: vec![], gnu_mode_line, files: vec![] });
     }
-    let bindings = bind_journey_keys(vm, true)?;
+    let bindings = bind_journey_keys(vm)?;
     mark_phase("journey-keys");
-    Ok(Started { launch, loadup: Some(loadup), bindings, gnu_mode_line, files: vec![] })
+    Ok(Started { launch, loadup, bindings, gnu_mode_line, files: vec![] })
 }
 
 /// The launch after [`start_session`]: the GUI's extensions and the
@@ -557,7 +467,6 @@ pub fn open_workspace(vm: &mut Vm, started: Started, files: &[std::path::PathBuf
     // Without bindings.el's `mode-line-format' every buffer shows the
     // labelled stand-in, which the user's init may replace; with it, a
     // visited file keeps GNU's.
-    vm.eval_source(&format!("(setq romacs-gui-preserve-mode-line {})", if started.gnu_mode_line { "t" } else { "nil" }))?;
     if !started.gnu_mode_line {
         vm.eval_source(&format!("(set-default 'mode-line-format (append {STAND_IN_MODE_LINE} '(\"   Rum / VM\")))"))?;
     }
@@ -647,91 +556,13 @@ fn mode_line_note(gnu: bool) -> String {
 }
 
 /// The mode line used when `mode-line-format` keeps buffer.c's default
-/// after loadup: the default launch loads no GNU Lisp, and under `--loadup`
-/// bindings.el can stop before its default (see ledger/divergences GUI-ML1). Built from GNU's own
+/// after loadup: bindings.el can stop before its default (see
+/// ledger/divergences GUI-ML1). Built from GNU's own
 /// %-constructs in GNU's order (coding, modified, remote, buffer name,
 /// position, line) and expanded by GNU's `display_mode_element`/`decode_mode_spec`;
-/// the label says on screen that bindings.el did not load. [`workspace`] gives
-/// each of its buffers its own copy with that buffer's tag appended.
+/// the label says on screen that bindings.el did not load.
 pub const STAND_IN_MODE_LINE: &str =
     r#"'("-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" mode-line-process "   " "[stand-in: no bindings.el]")"#;
-
-/// The scratch buffer lists the commands bound at startup. SHOWCASE adds
-/// an evaluations buffer beside it. A file argument gets the whole window.
-fn workspace(vm: &mut Vm, started: &Started, showcase: bool) -> Result<(), String> {
-    vm.eval_source(&format!("(setq romacs-gui-preserve-mode-line {})", if started.gnu_mode_line { "t" } else { "nil" }))?;
-    let mode_line = if started.gnu_mode_line { "nil" } else { "t" };
-    vm.eval_source(&format!(
-        r#"(progn
-  (set-buffer (get-buffer-create "*scratch*"))
-  (erase-buffer)
-  {screen}
-  (setq romacs-gui-scratch-start (point))
-  (when {mode_line}
-    (set-default 'mode-line-format (append @STAND_IN_MODE_LINE@ '("   Rum / VM")))
-    (make-local-variable 'mode-line-format)
-    (setq mode-line-format (append @STAND_IN_MODE_LINE@ '("   Rum / VM"))))
-  (set-window-buffer nil (current-buffer))
-  (setq romacs-gui-welcome-window (selected-window))
-  (set-window-point romacs-gui-welcome-window romacs-gui-scratch-start))"#,
-        screen = screen_text(started, "\nType below; multibyte text works.\n\n"),
-    ).replace("@STAND_IN_MODE_LINE@", STAND_IN_MODE_LINE))?;
-    if !showcase {
-        return Ok(());
-    }
-    show_evaluations(vm, started.launch, mode_line)
-}
-
-fn show_evaluations(vm: &mut Vm, launch: Launch, mode_line: &str) -> Result<(), String> {
-    vm.eval_source(&format!(
-        r#"(progn
-  (setq romacs-gui-results-window (romacs-gui-split t))
-  (set-buffer (get-buffer-create "*VM evaluations*"))
-  (erase-buffer)
-  (when {mode_line}
-    (make-local-variable 'mode-line-format)
-    (setq mode-line-format (append @STAND_IN_MODE_LINE@ '("   evaluated at startup"))))
-  (romacs-gui-line "Evaluated by VM" 'font-lock-function-name-face)
-  (insert "\n")
-  (set-window-buffer romacs-gui-results-window (current-buffer)))"#,
-    ).replace("@STAND_IN_MODE_LINE@", STAND_IN_MODE_LINE))?;
-    for source in [
-        "(+ 20 22)",
-        "(let ((n 7)) (list (* n n) (+ n 1) (- n 1)))",
-        "(substring \"Hello, κόσμε!\" 0)",
-        "(progn (defun romacs-demo-sum (xs) (if xs (+ (car xs) (romacs-demo-sum (cdr xs))) 0)) (romacs-demo-sum '(3 5 8 13)))",
-    ] {
-        // Convert immediately to Rust-owned text. No unrooted Value survives an
-        // allocation or another evaluation, including under a small GC floor.
-        // The default launch aborts on a failing showcase form, as before
-        // this lane; after loadup a form may reach GNU code the VM cannot
-        // run yet, and the window shows the error instead.
-        let printed = match vm.eval_source(source) {
-            Ok(result) => format!("=> {}", result.display()?),
-            Err(error) if launch != Launch::Workspace => format!("=> error: {error}"),
-            Err(error) => return Err(format!("showcase evaluation {source}: {error}")),
-        };
-        let label = if source.starts_with("(progn") {
-            "(romacs-demo-sum '(3 5 8 13))"
-        } else {
-            source
-        };
-        vm.eval_source(&format!(
-            "(progn (romacs-gui-line {} 'romacs-code) (romacs-gui-line {} 'romacs-result) (insert \"\\n\"))",
-            lisp_string(label), lisp_string(&printed),
-        ))?;
-    }
-    let stats = vm.heap_stats();
-    let sample = format!(
-        "Heap sample after evaluation\n  {} live objects / {} bytes\n  {} allocations / {} collections\n",
-        stats.live_objects, stats.live_bytes, stats.allocations, stats.collections,
-    );
-    vm.eval_source(&format!(
-        "(progn (romacs-gui-line {} 'romacs-comment) (goto-char 1) (set-window-point romacs-gui-results-window 1) (select-window romacs-gui-welcome-window) (set-buffer (window-buffer (selected-window))) (goto-char romacs-gui-scratch-start) (set-window-point romacs-gui-welcome-window romacs-gui-scratch-start))",
-        lisp_string(&sample),
-    ))?;
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests;

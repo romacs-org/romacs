@@ -90,7 +90,7 @@ screen's `init' stage ends `failed'."
      (concat (format-message "An error occurred while loading your init file:\n\n%s\n\nTo ensure normal operation, you should investigate and remove the cause of the error in your initialization file." message)
              (if trace (concat "\n\n" (buttonize "Show the backtrace" #'romacs-init--show-trace trace)) ""))
      :error))
-  (romacs-startup-progress 'init "Your init stopped with an error" (list :status 'failed :error message)))
+  (romacs-startup-progress 'init "Your init stopped with an error" (list :status 'failed :error message :warned t)))
 
 (defun romacs-init--show-trace (trace)
   "Show TRACE, the init's backtrace, in place of its button in *Warnings*."

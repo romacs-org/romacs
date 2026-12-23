@@ -134,6 +134,16 @@ class Lint(unittest.TestCase):
         self.assertEqual(check.loaddefs(ROOT, {'crates/romacs-vm/src/gc.rs', 'lisp/GENERATED'}),
                          ('ok', 'no Lisp or theme file changed', []))
 
+    def test_the_macos_stage_checks_native_changes_and_never_passes_unrun(self):
+        done = lambda code, stderr='': subprocess.CompletedProcess([], code, '', stderr)
+        with patch.object(check.sys, 'platform', 'linux'), patch.object(check.subprocess, 'run') as run:
+            self.assertEqual(check.macos(ROOT, {'lisp/browser/romacs-browser.el'})[:2], ('ok', 'no native source changed'))
+            run.assert_not_called()
+            for code, status in ((0, 'ok'), (1, 'FAIL'), (2, 'SKIP')):
+                run.return_value = done(code, 'error[E0425]: cannot find it\n  --> crates/a/src/b.rs:1:2\n')
+                with self.subTest(code=code):
+                    self.assertEqual(check.macos(ROOT, {'crates/romacs-vm/src/gc.rs'})[0], status)
+
     def test_the_lint_is_given_the_base_the_paths_came_from(self):
         # Left to itself the lint compares with beta, whatever trunk was asked for.
         command = check.lint_command(ROOT, ['lisp/session/a.el'], 'abc123', '/x/romacs-vm-gui')
@@ -496,9 +506,35 @@ class Quick(unittest.TestCase):
         with patch('builtins.print'):
             return check.quick(ROOT, names, 'HEAD', None, 1)
 
+    def setUp(self):
+        # The inventories read the whole tree: each has its own tests.
+        for stage in ('python_stage', 'gaps'):
+            patcher = patch.object(check, stage, return_value=('ok', '', []))
+            setattr(self, stage, patcher.start())
+            self.addCleanup(patcher.stop)
+
     def test_docs_and_missing_lisp_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
+        self.python_stage.assert_not_called()
+        self.gaps.assert_not_called()
         self.assertEqual(self.quick('lisp/deleted.el'), 2)
+
+    def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
+        with patch.object(check, 'lint', return_value=('ok', '', [])), \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])), \
+             patch.object(check, 'tests', return_value=('ok', '', [])) as tests:
+            self.assertEqual(self.quick('lisp/editing/simple.el'), 0)
+            tests.assert_not_called()
+            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el'):
+                self.assertEqual(self.quick(path, 'lisp/editing/simple.el'), 0)
+                tests.assert_called_with(ROOT, {path}, 1, focused=True)
+
+    def test_a_stale_inventory_fails_the_edit_loop(self):
+        with patch.object(check, 'lint', return_value=('ok', '', [])), \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])):
+            self.gaps.return_value = ('FAIL', '1 call', ['x'])
+            self.assertEqual(self.quick('lisp/editing/simple.el'), 1)
+            self.gaps.assert_called_once_with(ROOT)
 
     def test_suite_edit_runs_ert_without_rust(self):
         path = 'test/romacs/lisp/line-move-tests.el'
@@ -738,7 +774,7 @@ class Threads(unittest.TestCase):
                  patch.object(check.git_changes, 'changed', return_value=names), \
                  patch.object(check, 'quick', return_value=0) as quick, \
                  patch.multiple(check, forecast=stage, generated=stage, agents=stage, gaps=stage, gate_git_roots=stage,
-                                functions=stage, epoch=stage, lint=stage, loaddefs=stage), \
+                                functions=stage, epoch=stage, lint=stage, loaddefs=stage, macos=stage), \
                  patch.object(check.impact, 'python_files', return_value=[]), \
                  patch.object(check, 'tests', return_value=('ok', 'stub', [])) as tests:
                 with patch.object(sys, 'argv', ['dev-check', '--quick', *argv]):

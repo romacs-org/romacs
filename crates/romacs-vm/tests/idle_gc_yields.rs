@@ -158,3 +158,33 @@ fn the_property_root_scan_yields_and_the_next_collection_is_complete() {
     assert_eq!(value.display().unwrap(), "((119999 . live) (0 . live))");
     assert!(first <= FRAME, "time before the first input check was {first:?}");
 }
+
+/// Counting what a big dead region's strings own looks for a key within a
+/// frame too. Ended there, the region stays; the next collection frees it.
+#[test]
+fn a_dead_regions_property_scan_yields_and_the_next_collection_frees_it() {
+    let mut vm = Vm::new();
+    vm.set_gc_threads(1);
+    vm.eval_source("(progn (defvar kept nil) (let ((i 0) all) (while (< i 200000)
+                      (setq all (cons (propertize \"x\" 'face (list i)) all) i (1+ i)))
+                      (setq kept (freeze all))))").unwrap();
+    vm.collect_garbage();
+    vm.eval_source("(setq kept nil)").unwrap();
+    let regions = |vm: &mut Vm| vm.eval_source("(length (romacs--frozen-regions))").unwrap().as_integer().unwrap();
+    // Its strings and their runs take 400,000 of the mark's steps, some 195 looks.
+    for at in [20, 100, 180] {
+        vm.set_host_input(Some(Box::new(KeyAt { looks: 0, at, came: Rc::default() })));
+        assert!(!vm.collect_garbage_until_key(), "a key at look {at} ends it");
+        vm.set_host_input(None);
+        assert_eq!(regions(&mut vm), 1, "ended at look {at}");
+    }
+    let looks = Rc::new(RefCell::new(vec![romacs_vm::host::thread_cpu_time()]));
+    vm.set_host_input(Some(Box::new(Timed(looks.clone()))));
+    assert!(vm.collect_garbage_until_key(), "no key: it collects");
+    vm.set_host_input(None);
+    assert_eq!(regions(&mut vm), 0);
+    let gaps: Vec<Duration> = looks.borrow().windows(2).map(|w| w[1].checked_sub(w[0]).expect("thread CPU time is monotonic")).collect();
+    let (_, mark) = gaps.split_last().expect("the record looks");
+    let longest = mark.iter().max().expect("the mark looks");
+    assert!(gaps.len() > 180 && *longest <= FRAME, "{} looks, longest gap {longest:?}", gaps.len());
+}

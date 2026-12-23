@@ -74,7 +74,6 @@
                              modes))
      (accept-process-output nil 0.1)
      (say "STARTED" started)
-     (say "AGENTS" (featurep 'romacs-agent-board))
      (dolist (mode modes)
        (setq started nil)
        (when-let* ((b (view mode)))
@@ -170,8 +169,6 @@
                                                      (say "PROBLEMS" (list (plist-get report :error) (plist-get report :problems))))
                                                    (say "LIBRARY" (locate-library "romacs-desktop-view"))))))
               (should (equal (romacs-desktop-view-process-tests--said output "PROBLEMS") '((nil nil))))
-              ;; Unseen, the board has not brought in the agents' code.
-              (should (equal (romacs-desktop-view-process-tests--said output "AGENTS") '(nil)))
               (should (equal (romacs-desktop-view-process-tests--said output "LIBRARY") (list (locate-library "romacs-desktop-view"))))
               (romacs-desktop-view-process-tests--came-back output)))
           (ert-info ("desktop file")

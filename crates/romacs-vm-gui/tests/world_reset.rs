@@ -10,7 +10,7 @@ fn store(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     // By its true name: a store opens no symlink (macOS's /var is one).
     let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-reset-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
-    let store = home.join("cache/romacs/worlds");
+    let store = home.join("cache/romacs/worlds-2");
     std::fs::create_dir_all(store.join("ids")).unwrap();
     // As Romacs makes a store: private, and marked.
     std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();

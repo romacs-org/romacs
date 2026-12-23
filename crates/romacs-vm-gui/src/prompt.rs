@@ -20,6 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod blocked;
+mod discard;
+pub(crate) use discard::Discard;
 
 /// A painted frame: snapshot, selected window, presentation, window ends, text animations.
 pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Rc<[romacs_vm::WindowEnd]>,
@@ -53,6 +55,8 @@ pub struct Shared {
     /// Set when a prompt's drawn paint settled the outer loop's in-flight
     /// one (a later presentation drawn settles every earlier).
     pub settled: Option<u64>,
+    /// During a planned restart, which input acts (discard.rs).
+    pub(super) discard: Option<Discard>,
     /// Latest frame geometry seen by the prompt.
     pub size: Option<(u32, u32)>,
     pub closed: bool,
@@ -199,7 +203,7 @@ impl Shared {
     }
 
     pub fn can_paint(&self) -> bool {
-        self.server.as_ref().is_none_or(|server| matches!(server.state, ServerState::Shown))
+        !self.screen_waits() && self.server.as_ref().is_none_or(|server| matches!(server.state, ServerState::Shown))
     }
 
     fn can_show_prompt(&self, frame: &HostFrame<'_>) -> bool {
@@ -468,6 +472,7 @@ impl GuiHost {
     /// here too, before returning to the input wait.
     fn show_prompt(&self, frame: &HostFrame<'_>) -> Result<bool, String> {
         let mut shared = self.shared.borrow_mut();
+        if frame.asks_for_input { shared.yield_screen(); }
         if !shared.can_show_prompt(frame) { return Ok(false); }
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {
@@ -496,10 +501,12 @@ impl GuiHost {
 pub(super) fn take_arrivals(shared: &mut Shared, input: &crossbeam_channel::Receiver<InputEvent>, cutoff: Option<&InputCutoff>) {
     let available = input.len();
     let arrivals = input.try_iter().take(available).filter(|event| !cutoff.is_some_and(|c| c.is_discarded(event)));
-    if let Some(blocked) = &mut shared.blocked {
-        crate::presentation::admit(&mut shared.pending, arrivals.filter_map(|event| blocked.route(event)), available);
+    let Shared { pending, blocked, discard, .. } = shared;
+    let arrivals = arrivals.filter(|event| discard.as_mut().is_none_or(|discard| discard.passes(event)));
+    if let Some(blocked) = blocked {
+        crate::presentation::admit(pending, arrivals.filter_map(|event| blocked.route(event)), available);
     } else {
-        crate::presentation::admit(&mut shared.pending, arrivals, available);
+        crate::presentation::admit(pending, arrivals, available);
     }
 }
 
@@ -587,6 +594,10 @@ impl HostInput for GuiHost {
 
     fn keep_reading(&mut self) {
         self.shared.borrow_mut().closed = false;
+    }
+
+    fn asks(&mut self, prompt: Option<u64>) {
+        self.shared.borrow_mut().asks(prompt);
     }
 
     fn focus_frame(&mut self, frame: u64) {
@@ -684,6 +695,7 @@ impl HostInput for GuiHost {
         romacs_layout_input::cancel::check()?;
         if !self.show_prompt(&frame)? { return Ok(Vec::new()); }
         self.shared.borrow_mut().end_loading();
+        if frame.asks_for_input { self.shared.borrow_mut().prompt_painted(); }
         let unchanged = self.shared.borrow().unchanged(&frame.frame, frame.selected, &frame.text_animations);
         if let Some(ends) = unchanged && !self.images.borrow().must_repaint(self.sender.as_ref(), frame.frame.id) {
             self.shared.borrow_mut().roots.clear_peer(frame.frame.id);
@@ -737,7 +749,7 @@ impl HostInput for GuiHost {
         // A paint drawn while the prompt waited woke the wait as background
         // work (`PaintSender::on_render'): each read settles it, so nothing
         // polls for it.
-        self.settle_drawn();
+        if !self.settle_drawn() { self.shared.borrow_mut().prompt_drawn(); }
         self.shared.borrow_mut().roots.retire(&self.sender)?;
         next_event(&self.shared, self.sender.input(), Some(self.sender.input_cutoff()), &self.native_ready, timeout, &processes)
     }

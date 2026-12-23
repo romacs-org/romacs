@@ -10,20 +10,32 @@
 (require 'cl-lib)
 (require 'romacs-lint)
 (require 'romacs-call)
+(require 'romacs-lint-read)
+
+(defvar romacs-lint-snippet--site nil
+  "The draft form being judged as (FORM . UNKNOWN), or nil for a whole definition.
+UNKNOWN are the unknown functions around it: were one a macro, FORM might
+be no call.")
+
+(defun romacs-lint-snippet--unfinished-p (form)
+  "Whether FORM is a `defun' without a name or arguments, as one being typed is."
+  (and (eq (car-safe form) 'defun)
+       (not (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
+                 (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form))))))
 
 (defun romacs-lint-snippet--definition (form)
-  "Return (NAME . ARITY) for a plain defun FORM."
+  "Return (NAME . ARITY) for a plain defun FORM; one unfinished may take any."
   (when (eq (car-safe form) 'defun)
-    (unless (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
-                 (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form)))
-      (user-error "Expected (defun NAME (ARGS...) BODY...)"))
-    (cons (cadr form) (romacs-call-arglist-arity (nth 2 form)))))
+    (if (not (romacs-lint-snippet--unfinished-p form))
+        (cons (cadr form) (romacs-call-arglist-arity (nth 2 form)))
+      (let ((name (car-safe (cdr form))))
+        (and name (symbolp name) (cons name 'unknown))))))
 
 (defun romacs-lint-snippet--arity-message (name argc arity local)
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
   (let ((args (unless local (romacs-call-parameters (indirect-function name))))
         (print-length nil) (print-level nil))
-    (format "Got %d arguments, expected %s%s." argc (romacs-call-range arity)
+    (format "Got %d argument%s, expected %s%s." argc (if (= argc 1) "" "s") (romacs-call-range arity)
             (if args (format " for %S" (cons name args)) ""))))
 
 (defun romacs-lint-snippet--guidance (name)
@@ -62,7 +74,8 @@
                   ((consp arity))
                   ((not (romacs-call-takes-p arity argc))))
         (funcall emit "arity" "error" name
-                 (romacs-lint-snippet--arity-message name argc arity local)))
+                 (romacs-lint-snippet--arity-message name argc arity local)
+                 (list :argc argc :own (and local t))))
       (unless (gethash name targets)
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
@@ -79,8 +92,13 @@ DECLARED is what the form's source declares dynamic, as returned by
                             "Check binding and assignment syntax. Variable names must be symbols.")
                    nil)))
         (name (and (eq (car-safe form) 'defun) (cadr form)))
-        opaque)
+        romacs-lint-snippet--site opaque)
     (dolist (event events)
+      (setq romacs-lint-snippet--site
+            (pcase event
+              (`(site ,form ,unknown) (cons form unknown))
+              (`(unexpanded ,_ ,form . ,_) (list form))
+              (`(,(or 'call 'function 'draft-call) . ,_) romacs-lint-snippet--site)))
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('accumulator
@@ -92,6 +110,7 @@ DECLARED is what the form's source declares dynamic, as returned by
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
          (funcall emit "unexpanded" "hint" (cadr event) "Macro body unchecked. Keep the idiom. Use tools/romacs-lint for trusted files."))))
+    (setq romacs-lint-snippet--site nil)
     (when (and name (not opaque) (not (eq declared t)))
       (when-let* ((calls (romacs-lint--inner-callees events))
                   ((not (cl-some (lambda (fn) (gethash fn own)) calls)))
@@ -210,25 +229,64 @@ LIVE maps the session's signatures, or is nil."
                (not (and live (gethash (cadr form) live))))
       (puthash (cadr form) 'unknown own))))
 
-(defun romacs-lint-sources (sources &optional context observations)
-  "Check direct calls across SOURCES without evaluating or expanding them.
-OBSERVATIONS lists (NAME LIVE WORKER) function signatures for comparison.
-Each entry is (PATH . CODE), with string CODE and string PATH or nil
-for inline code.  Index CONTEXT after SOURCES without checking its bodies.
-Repeated file hints and warnings carry all occurrence lines in :lines.
-Return a plist with :findings (a vector) and :truncated (:false).  File findings
-include :file.  Line numbers refer to top-level forms."
+(defun romacs-lint-snippet--file (file own targets live declared places)
+  "What is wrong in FILE, a source read, in order, each (PLACE . FINDING).
+OWN, TARGETS, LIVE and DECLARED are as `romacs-lint-snippet--form' takes them.
+PLACE is a plist of what `romacs-lint-places' adds, from the table PLACES
+and `romacs-lint-snippet--site', or nil."
+  (pcase-let ((`(,path ,line ,problem ,forms ,start ,level) file) (items nil))
+    (cl-flet ((emit (rule level name message &optional counted)
+                (when (and path (equal rule "variable-as-function"))
+                  (setq level "warning"
+                        message "Variable bound in worker. Check for a separate function in dependencies."))
+                (push (cons (pcase-let* ((`(,form . ,unknown) romacs-lint-snippet--site)
+                                         (`(,beg . ,end) (gethash form places)))
+                              (and beg (append (list :beg beg :end end)
+                                               (and unknown (list :unknown unknown))
+                                               counted)))
+                            (append (list :rule rule :level level :line line
+                                          :symbol (symbol-name name) :message message)
+                                    (and path (list :file path))))
+                      items)))
+      (when problem
+        (emit "read" level 'read problem)
+        (when start (setcar (car items) (list :beg start :end (1+ start)))))
+      (dolist (entry forms)
+        (setq line (car entry))
+        (if (not (romacs-lint-snippet--unfinished-p (cdr entry)))
+            (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit)
+          (let ((romacs-lint-snippet--site (list (cdr entry))))
+            (emit "malformed" "error" 'defun "Expected (defun NAME (ARGS...) BODY...)."))))
+      (romacs-lint-reach-check (cl-remove-if #'romacs-lint-snippet--unfinished-p forms :key #'cdr)
+                               (lambda (at rule level name message)
+                                 (setq line at)
+                                 (emit rule level name message))))
+    (nreverse items)))
+
+(defun romacs-lint-snippet--lines (items text)
+  "Give each finding of ITEMS that has a place in TEXT the line of that place."
+  (when (cl-some #'car items)
+    (with-temp-buffer
+      (insert text)
+      (pcase-dolist (`(,place . ,finding) items)
+        (when place (plist-put finding :line (line-number-at-pos (plist-get place :beg)))))))
+  items)
+
+(defun romacs-lint-snippet--check (sources context observations)
+  "Check SOURCES as `romacs-lint-sources' does with CONTEXT and OBSERVATIONS.
+Return (COMPARISONS . ITEMS), each occurrence an item (PLACE . FINDING)."
   (unless (and (proper-list-p sources) (proper-list-p context)) (user-error "Expected a list of sources"))
   (save-match-data
-    (let* ((files (mapcar #'romacs-lint-modules-source sources))
+    (let* ((places (make-hash-table :test #'eq))
+           (reader (romacs-lint-read-placed places))
+           (files (mapcar (lambda (source) (romacs-lint-modules-source source reader)) sources))
            (explicit (mapcar #'romacs-lint-modules-source context))
            (auto (romacs-lint-modules-dependencies (append files explicit)))
            (romacs-lint-modules--catalog (romacs-lint-modules-catalog (append files explicit auto)))
            (targets (romacs-lint-snippet--index files (make-hash-table :test #'eq)))
-           (declared (cl-mapcar #'romacs-lint-snippet--declared sources files))
            (own (if (or explicit auto observations) (copy-hash-table targets) targets))
            (live (and observations (make-hash-table :test #'eq)))
-           comparisons items)
+           comparisons)
       (dolist (dep explicit)
         (when (nth 2 dep) (user-error "Cannot index %s: %s" (car dep) (nth 2 dep)))
         (romacs-lint-snippet--index (list dep) own))
@@ -236,24 +294,37 @@ include :file.  Line numbers refer to top-level forms."
         (condition-case nil (romacs-lint-snippet--index (list dep) own) (user-error nil)))
       (setq comparisons (romacs-lint-snippet--compare observations own live))
       (dolist (file files) (romacs-lint-snippet--declare (nth 3 file) own live))
-      (pcase-dolist (`(,path ,line ,problem ,forms) files)
-        (cl-labels ((emit (rule level name message)
-                      (when (and path (equal rule "variable-as-function"))
-                        (setq level "warning"
-                              message "Variable bound in worker. Check for a separate function in dependencies."))
-                      (push (append (list :rule rule :level level :line line
-                                          :symbol (symbol-name name) :message message)
-                                    (and path (list :file path)))
-                            items)))
-          (when problem (emit "read" "error" 'read problem))
-          (dolist (entry forms)
-            (setq line (car entry))
-            (romacs-lint-snippet--form (cdr entry) own targets live (car declared) #'emit))
-          (romacs-lint-reach-check forms (lambda (at rule level name message)
-                                           (setq line at)
-                                           (emit rule level name message)))
-          (pop declared)))
-      (list :findings (vconcat comparisons (romacs-lint-snippet--group (nreverse items))) :truncated :false))))
+      (cons comparisons
+            (cl-loop for file in files for source in sources
+                     for declared = (romacs-lint-snippet--declared source file)
+                     nconc (romacs-lint-snippet--lines
+                            (romacs-lint-snippet--file file own targets live declared places)
+                            (cdr source)))))))
+
+(defun romacs-lint-sources (sources &optional context observations)
+  "Check direct calls across SOURCES without evaluating or expanding them.
+OBSERVATIONS lists (NAME LIVE WORKER) function signatures for comparison.
+Each entry is (PATH . CODE), with string CODE and string PATH or nil
+for inline code.  Index CONTEXT after SOURCES without checking its bodies.
+Repeated file hints and warnings carry all occurrence lines in :lines.
+Return a plist with :findings (a vector) and :truncated (:false).  File findings
+include :file.  A finding about a call has that call's line, others the
+line of their top-level form."
+  (pcase-let ((`(,comparisons . ,items) (romacs-lint-snippet--check sources context observations)))
+    (list :findings (vconcat comparisons (romacs-lint-snippet--group (mapcar #'cdr items)))
+          :truncated :false)))
+
+(defun romacs-lint-places (path text)
+  "What is wrong in TEXT, the draft of the file PATH, for marking it there.
+A list of plists as in `romacs-lint-sources', each occurrence apart.  A
+finding about a call has :beg and :end, the positions of the function's
+name in a buffer holding TEXT from 1; one about a form that does not read
+has those of its first character.  :unknown lists the functions around it
+this machine does not know: if one is a macro, the finding may be wrong.
+:argc is the number of arguments an \"arity\" finding counted, and :own is t
+if the definition is the draft's or a library's, not this machine's."
+  (cl-loop for (place . finding) in (cdr (romacs-lint-snippet--check (list (cons path text)) nil nil))
+           collect (append finding place)))
 
 (defun romacs-lint-code (code)
   "Check direct calls in Lisp CODE without running it.

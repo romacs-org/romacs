@@ -37,6 +37,15 @@ fn renderers(listing: &str, group: u32) -> Vec<u32> {
     in_group(listing, group).into_iter().filter(|(_, command)| command.split_whitespace().any(|arg| arg == "--type=renderer")).map(|(pid, _)| pid).collect()
 }
 
+/// The CPU seconds used so far by the GPU process of the helper whose
+/// process group is GROUP, and by the whole group.
+#[cfg(target_os = "linux")]
+pub(crate) fn cpu(group: u32) -> (f64, f64) {
+    let times: Vec<(bool, f64)> = linux::group(group).into_iter().filter_map(|pid| Some((linux::composites(pid), linux::cpu_seconds(pid)?))).collect();
+    assert_eq!(times.iter().filter(|(gpu, _)| *gpu).count(), 1, "one GPU process in group {group}: {}", leftovers(group));
+    (times.iter().filter(|(gpu, _)| *gpu).map(|(_, time)| time).sum(), times.iter().map(|(_, time)| time).sum())
+}
+
 /// What is left of group GROUP, one process a line, for a failure message.
 pub(crate) fn leftovers(group: u32) -> String {
     in_group(&listing(), group).iter().map(|(pid, command)| [pid.to_string(), " ".into(), (*command).to_owned(), "\n".into()].concat()).collect()
@@ -86,8 +95,27 @@ mod macos {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    /// The kernel's `USER_HZ`, the unit of a process's times in `/proc`.
+    const TICKS: f64 = 100.0;
+
+    /// Whether PID is Chromium's GPU process: the one with its compositor's
+    /// thread. A zygote forks it, whose command line it keeps.
+    pub(super) fn composites(pid: u32) -> bool {
+        std::fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten()
+            .any(|task| std::fs::read_to_string(task.path().join("comm")).is_ok_and(|name| name.starts_with("VizCompositor")))
+    }
+
+    /// The user and system CPU seconds of process PID, if it lives.
+    pub(super) fn cpu_seconds(pid: u32) -> Option<f64> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // pid (comm) state ppid ... utime stime: comm may hold spaces, and
+        // the times are the 12th and 13th after it.
+        let ticks = stat[stat.rfind(')')? + 2..].split(' ').skip(11).take(2).map(str::parse::<f64>).sum::<Result<f64, _>>().ok()?;
+        Some(ticks / TICKS)
+    }
+
     /// The processes of process group GROUP still alive.
-    fn group(group: u32) -> Vec<u32> {
+    pub(super) fn group(group: u32) -> Vec<u32> {
         let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
         entries
             .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())

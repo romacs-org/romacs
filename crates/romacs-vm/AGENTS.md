@@ -20,6 +20,16 @@ for the route from source to a running function.
 - A call that can collect or reenter Lisp without taking `brand::Gc` needs
   `// REENTRY(callee, class): reason` directly above the call. Explain how
   live values stay rooted. See `crates/romacs-vm/tests/reentry_sites.rs`.
+- An image, store unit or message holds a function only as address-free IR,
+  valid for one build. Lowered or machine code belongs to one process, lives
+  in at-rest state and is made again at first use. Never put an address in a
+  copied field, even as an integer: `SnapshotSafe` accepts `usize`.
+- `Function::key` answers `equal` and never names code: two different bodies
+  can share it. A function id means something only in one VM and the images
+  copied from it. Key anything derived from code by the body's content and
+  the exact executable, and keep it safe to delete.
+- The session image crosses builds, so it carries data, never code. A live
+  image serves only its own session's workers.
 
 ## Tests
 - `cargo test --profile gate --locked --offline -p romacs-vm --test TARGET`

@@ -28,6 +28,7 @@
 (require 'romacs-agent-reap)
 (require 'romacs-agent-delegate)
 (require 'romacs-agent-diagnose)
+(require 'warm-restart-paths)
 
 (setq romacs-mcp-call-function #'romacs-agent-tools--call)
 
@@ -210,8 +211,8 @@ known: a harness not asked yet in this run is asked in the background."
 
 ;;; Restart requests (the agents-develop-Romacs-live loop)
 
-(defvar warm-restart-last-result)
 (declare-function warm-restart-request "warm-restart")
+(declare-function warm-restart-request-state "warm-restart" ())
 (declare-function romacs-session-reset-target "romacs-live" ())
 
 (defun romacs-agent-tools--restart-wake-file (session)
@@ -245,25 +246,50 @@ editor is between commands; tell the calling session its verdict."
                             (setq romacs-restart-requester id)
                             (romacs-agent-mark id 'wake t)
                             (write-region "verdict" nil (romacs-agent-tools--restart-wake-file session) nil 'silent)))
+     ;; Else the next restart, somebody else's, would be told this session.
+     :undo (and session (lambda ()
+                          (setq romacs-restart-requester nil)
+                          (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session)))
+                          (romacs-agent-mark id 'wake nil)))
      :failed (and session (lambda (why)
-                            (setq romacs-restart-requester nil)
-                            (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session)))
-                            (romacs-agent-mark id 'wake nil)
                             (romacs-agent-tools--deliver session (format "Romacs restart did not start, this session goes on: %s" why)
                                                          #'ignore))))
-    (romacs-mcp--object
-     "status" (symbol-name (plist-get warm-restart-last-result :status))
-     "target" (or target :null)
-     "waitsFor" "this call's reply, then the editor between commands"
-     "verdict" "told this session when the new Romacs is judged; romacs_restart_status reads the record")))
+    (let ((state (warm-restart-request-state)))
+      (romacs-mcp--object
+       "status" (symbol-name (plist-get state :status))
+       "target" (or target :null)
+       "check" (symbol-name (plist-get state :check))
+       "waitsFor" "this call's reply, then the editor between commands and the target's check"
+       "verdict" "told this session when the new Romacs is judged, or why it did not restart; \
+romacs_restart_status reads the request and the record"))))
+
+(defun romacs-agent-tools--restart-request-object ()
+  "The last restart request of this process as a JSON object, or null."
+  (if-let* ((state (warm-restart-request-state)))
+      (let ((failure (plist-get state :failure)))
+        (romacs-mcp--object
+         "status" (symbol-name (plist-get state :status))
+         "target" (or (plist-get state :target) :null)
+         "check" (if-let* ((check (plist-get state :check))) (symbol-name check) :null)
+         "obstacles" (vconcat (plist-get state :obstacles))
+         "error" (or (plist-get state :error) :null)
+         "failure" (if failure (romacs-mcp--object "step" (symbol-name (plist-get failure :step))
+                                                   "exit" (or (plist-get failure :exit) :null)
+                                                   "output" (plist-get failure :output))
+                     :null)))
+    :null))
 
 (defun romacs-agent-tools--restart-status (arguments)
-  "The record of a restart: its plan, its phases with times, its verdict."
+  "The record of a restart: its plan, its phases with times, its verdict.
+Unless ARGUMENTS name a restart, also the last request, which has no
+record before it starts or when it is refused."
   (romacs-mcp-check-instance arguments)
   (require 'warm-restart)
-  (or (romacs-restart-record (gethash "restart" arguments))
-      (romacs-mcp--object "state" "none" "restart" (or (gethash "restart" arguments) :null)
-                          "message" "No restart record")))
+  (let* ((id (gethash "restart" arguments))
+         (answer (or (romacs-restart-record id)
+                     (romacs-mcp--object "state" "none" "restart" (or id :null) "message" "No restart record"))))
+    (unless id (puthash "request" (romacs-agent-tools--restart-request-object) answer))
+    answer))
 
 (defun romacs-agent-tools--build-text ()
   "Which build this process runs, for the restarted sessions' message."
@@ -279,12 +305,13 @@ wake file says `verdict' is told by the restart's supervisor instead
   (let ((text nil))
     (dolist (session (romacs-agent-sessions))
       (let ((file (romacs-agent-tools--restart-wake-file session)))
-        (when (and (file-exists-p file)
-                   (not (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "verdict")))
-          (romacs-agent-tools--deliver session (or text (setq text (romacs-agent-tools--build-text)))
-                                       (lambda () (ignore-errors (delete-file file))
+        (when (warm-restart-locally
+                (and (file-exists-p file)
+                     (not (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "verdict"))))
+          (romacs-agent-tools--deliver session (or text (setq text (warm-restart-locally (romacs-agent-tools--build-text))))
+                                       (lambda () (warm-restart-locally (ignore-errors (delete-file file)))
                                          (romacs-agent-mark (romacs-agent-id session) 'wake nil))
-                                       (lambda () (file-exists-p file))))))))
+                                       (lambda () (warm-restart-locally (file-exists-p file)))))))))
 
 (add-hook 'romacs-agent-restored-hook #'romacs-agent-tools--restart-wakes)
 ;; A session that asked to be told of a restart is loaded as a restore
@@ -328,7 +355,8 @@ wake file says `verdict' is told by the restart's supervisor instead
 (defun romacs-agent-tools--option-value (arguments)
   "The value ARGUMENTS give, Lisp syntax read and never evaluated."
   (let* ((text (gethash "value" arguments))
-         (parsed (condition-case failure (read-from-string text)
+         ;; The user's buffer is current: its shorthands are not the client's.
+         (parsed (condition-case failure (let ((read-symbol-shorthands nil)) (read-from-string text))
                    (error (user-error "Value does not read as Lisp: %s"
                                       (error-message-string failure)))))
          (rest (substring text (cdr parsed))))
@@ -525,8 +553,9 @@ they hold as the log grows."
  "romacs_task_send"
  "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
 boundary, or queues behind it (while starting, waiting on approval, or unsteerable). Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
-next wake, never woken for it). Between independent root sessions, only the user's final line /contact ID permits one \
-attempt for this request to that exact taskId, mode auto without inReplyTo. A failed delivery spends the attempt. \
+next wake, never woken for it). An independent root session may message another one about work they share (romacs_task_list with independent lists them), any mode but interrupt, unless the user \
+set romacs-agent-contact to nil: then only the user's final line /contact ID permits one \
+attempt for this request to that exact taskId, mode auto without inReplyTo, and a failed delivery spends it. \
 Use romacs_task_reply for replies. \
 The recipient reads a <romacs-message> naming you, and \
 answers as its last line says: your own task by its turn's reply when that wakes you (wake end or all), else by romacs_task_reply; inReplyTo links this one to a message it answers. An idle task gets \
@@ -566,7 +595,8 @@ Answers the reply's messageId and the sender's short record, as romacs_task_send
 
 (romacs-mcp-register-tool
  "romacs_task_list"
- "The tasks you delegated (with all, every session's; with parent, that task's own), most recently active first: \
+ "The tasks you delegated (with all, every session's; with parent, that task's own; with independent, the sessions no \
+other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
 one given (active: running, waiting or watching); titleContains those whose title has it, in any case. They are kept \
@@ -577,6 +607,7 @@ romacs_task_status, its history with romacs_task_read; talk to one with romacs_t
   "type" "object"
   "properties" (romacs-mcp--object
                 "instance" (romacs-mcp--object "type" "string") "all" (romacs-mcp--object "type" "boolean")
+                "independent" (romacs-mcp--object "type" "boolean")
                 "parent" (romacs-mcp--object "type" "string" "description" "A task id: list the tasks it delegated.")
                 "status" (romacs-mcp--object
                           "anyOf" (vector (romacs-mcp--object "type" "string")
@@ -650,11 +681,14 @@ chat instead; a request answered already is refused."
 
 (romacs-mcp-register-tool
  "romacs_restart"
- "Restart Romacs into a new process, supervised: the session (buffers, windows, histories) and its agent sessions \
-carry over, and the new process must show its socket, a window, its init done and its restore done within \
-deadlines, or the old build is started again with the same session. target is a build directory (one holding \
+ "Restart Romacs into a new process, supervised: the session (buffers, windows) and its agent sessions \
+carry over, histories and recent files as savehist-mode and recentf-mode save them, live Lisp files too when it is \
+this build again, and the new process must show its socket, a window, \
+its init done and its restore done within deadlines, or the old build is started again with the same session. target is a build directory (one holding \
 romacs-vm-gui and lisp/) or a binary; omitted, this build again. It starts once this call's reply is out and the \
-editor is between commands. This session is told the verdict (verified, rolled back and why) when it is known; \
+editor is between commands. Another build is checked first, in the background: it must start and, unless \
+ROMACS_WORLD=off or its launch mode has none, have a world (a missing one is built), or the restart is refused and \
+this session told why. This session is told the verdict (verified, rolled back and why) when it is known; \
 romacs_restart_status reads the record."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number") ("expiry" . "number")) nil)
  #'romacs-agent-tools--restart)
@@ -662,22 +696,27 @@ romacs_restart_status reads the record."
 (romacs-mcp-register-tool
  "romacs_restart_status"
  "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
-checks that failed and the verdict (verified, rolled-back, rollback-failed)."
+checks that failed and the verdict (verified, rolled-back, rollback-failed, superseded by another session). With restart omitted, request is \
+this process's last request, null when it made none: its status (scheduled, deferred, expired, restarting, \
+cancelled, failed), target (null: the session's own restart command), what it waits for (obstacles), error (null \
+unless failed) and check, null once it ended for another reason: checking, building (its world), rechecking, ready \
+or failed. failure is null unless the check failed: its step, exit (null: it did not start) and output."
  (romacs-mcp--schema '(("instance" . "string") ("restart" . "string")) nil)
  #'romacs-agent-tools--restart-status
  (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-tool
  "romacs_restart_request"
- "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows, histories) \
-and its agent sessions: after an install, the new build runs. target is a build directory (one holding \
-romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
+ "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows; \
+histories and recent files as savehist-mode and recentf-mode save them) and its agent sessions: after an install, the \
+new build runs, without the live Lisp files. target is a build \
+directory (one holding romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
 command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
-when target is omitted, carrying no live Lisp files, kill ring, registers, histories or kept globals, only \
-unsaved text and agent sessions; keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is BLOCKED (unsaved work that cannot be \
-carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
-to expiry seconds (default 900). The same supervised restart as romacs_restart, whose verdict this session is \
-told."
+when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \
+keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is \
+BLOCKED (unsaved work that cannot be carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
+to expiry seconds (default 900). The same check of the target and supervised restart as romacs_restart, whose verdict \
+this session is told."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")
                        ("expiry" . "number") ("force" . "boolean") ("fresh" . "boolean")
                        ("keepBuffers" . "boolean"))

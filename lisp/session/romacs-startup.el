@@ -1,4 +1,4 @@
-;;; romacs-startup.el --- Bare GUI workspace -*- lexical-binding: t -*-
+;;; romacs-startup.el --- GUI session support -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
@@ -25,12 +25,7 @@
 (setq romacs-gui-quit-requested nil)
 ;; Pending confirmation consumes future GUI keys, not read-string's macro input.
 (defvar romacs-gui-pending nil)
-(defvar romacs-gui-visits nil)
-(defvar romacs-gui-preserve-mode-line nil)
-(defvar romacs-term--closing nil)
 (declare-function romacs-checkpoint--clear "romacs-checkpoint-write" ())
-(defun romacs-gui-running-terminal-p ()
-  (and (fboundp 'romacs-term-running-p) (romacs-term-running-p)))
 (defun romacs-gui-dirty-p ()
   (and buffer-file-name (buffer-modified-p)))
 (defun romacs-gui-echo (text)
@@ -40,10 +35,12 @@ next command (crates/romacs-vm-gui/src/echo.rs): text put in the
 minibuffer's buffer behind its back is erased by the next idle pass."
   (let ((message-log-max nil)) (message "%s" text)))
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
+(declare-function romacs-layer-question "romacs-layer" (text))
 (defun romacs-gui-confirm (action)
-  "Ask to confirm ACTION (`save', `quit' or `kill') with `y'/`n' in the
+  "Ask to confirm ACTION (`save' or `quit') with `y'/`n' in the
 current buffer's local map, dismissing first a menu taking keys, whose
-map over every key would take the answer."
+map over every key would take the answer.  The question shows until
+`romacs-gui-answer-no', which every answer runs."
   (when (fboundp 'romacs-popup-dismiss) (romacs-popup-dismiss))
   (when romacs-gui-pending (romacs-gui-answer-no))
   (setq romacs-gui-pending (list action (current-buffer) (if (fboundp 'current-local-map) (current-local-map) nil)))
@@ -52,20 +49,23 @@ map over every key would take the answer."
     (define-key map [110] 'romacs-gui-answer-no)
     (define-key map [7] 'romacs-gui-answer-no)
     (use-local-map map))
-  (romacs-gui-echo
-   (substitute-command-keys
-    (concat
-     (if (eq action 'save)
-         "File changed on disk; overwrite it?"
-       (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
-           "Running terminals exist; close processes and discard changes?"
-         "Modified file buffers exist; discard unsaved changes?"))
-     " (\\`y'/\\`n'; \\`C-g' cancels)"))))
+  (let ((question
+         (substitute-command-keys
+          (concat
+           (if (eq action 'save)
+               "File changed on disk; overwrite it?"
+             (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
+                 "Running terminals exist; close processes and discard changes?"
+               "Modified file buffers exist; discard unsaved changes?"))
+           " (\\`y'/\\`n'; \\`C-g' cancels)"))))
+    (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
+    (romacs-gui-echo question)))
 (defun romacs-gui-answer-no ()
   (interactive)
   (when romacs-gui-pending
     (let ((pending romacs-gui-pending))
       (setq romacs-gui-pending nil)
+      (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
       (when (buffer-live-p (car (cdr pending)))
         (with-current-buffer (car (cdr pending))
           (use-local-map (car (cdr (cdr pending))))))))
@@ -85,27 +85,7 @@ keep it when ANSWER is non-nil and that buffer is current."
       (if (eq (car pending) 'save)
           (with-current-buffer (car (cdr pending))
             (romacs-gui-write-visited-buffer))
-        (if (eq (car pending) 'quit)
-          (romacs-gui-quit-confirmed)
-        (let ((romacs-term--closing t))
-          (romacs-gui-kill-confirmed (car (cdr pending)))))))))
-(defun romacs-gui-live-visits ()
-  "Remove dead buffers from the GUI visit registry."
-  (let ((buffers romacs-gui-visits) (live nil))
-    (while buffers
-      (when (buffer-live-p (car buffers))
-        (setq live (cons (car buffers) live)))
-      (setq buffers (cdr buffers)))
-    (setq romacs-gui-visits (nreverse live))))
-(defun romacs-gui-kill-confirmed (buffer)
-  "Kill captured BUFFER if live, honoring native query vetoes."
-  (unwind-protect
-      (when (buffer-live-p buffer)
-        (unless (kill-buffer buffer)
-          (romacs-gui-echo "Buffer retained: kill vetoed"))
-        (unless (buffer-live-p buffer)
-          (romacs-gui-echo "Buffer killed")))
-    (romacs-gui-live-visits)))
+        (romacs-gui-quit-confirmed)))))
 (defun romacs-gui-quit-confirmed ()
   "End the session at the GUI's next turn, its unsaved text let go: the
 crash checkpoint holding it goes too (romacs-checkpoint-write.el), as
@@ -136,11 +116,6 @@ this end runs no `kill-emacs-hook'."
     (if (or dirty (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
         (romacs-gui-confirm 'quit)
       (romacs-gui-quit-confirmed))))
-(defun romacs-gui-kill-buffer ()
-  (interactive)
-  (if (or (and buffer-file-name (romacs-gui-dirty-p)) (romacs-gui-running-terminal-p))
-      (romacs-gui-confirm 'kill)
-    (romacs-gui-kill-confirmed (current-buffer))))
 (defun romacs-gui-root ()
   (let ((w (selected-window)))
     (while (window-parent w) (setq w (window-parent w)))
@@ -245,23 +220,6 @@ this end runs no `kill-emacs-hook'."
       (goto-char (min (+ start romacs-gui-goal-column) (point))))))
 (defun romacs-gui-next-line () (interactive) (romacs-gui-vertical-motion 1))
 (defun romacs-gui-previous-line () (interactive) (romacs-gui-vertical-motion -1))
-(defun romacs-gui-line (text face)
-  (let ((start (point)))
-    (insert text "\n")
-    (put-text-property start (point) 'face face)))
-(declare-function romacs-gui--visit-error "romacs-install-command" (file err))
-(defun romacs-gui-visit-file (file name)
-  "Report failed native lookup/adoption without aborting the session."
-  (condition-case err
-      (romacs-gui--visit-file file name)
-    (error
-     (romacs-gui--visit-error file err)
-     (set-window-buffer (selected-window) (current-buffer))
-     (current-buffer))))
-(defun romacs-gui--visit-file (file name)
-  "Select the shared file visitor's result, preserving native visit identity."
-  (let ((buffer (romacs-find-file-noselect file name)))
-    (romacs-select-buffer buffer)))
 (defun romacs-gui-write-visited-buffer ()
   "Write after supersession verification or explicit overwrite consent."
   (write-region nil nil buffer-file-name nil t)
@@ -279,10 +237,9 @@ this end runs no `kill-emacs-hook'."
     (if (verify-visited-file-modtime (current-buffer))
         (romacs-gui-write-visited-buffer)
       (romacs-gui-confirm 'save))))
-;; The workspace's keys, which a session with GNU's Lisp binds to GNU's
-;; commands, and a confirmation's two answers: M-x has GNU's names for the
+;; The keys a session binds to GNU's commands where it has them, and a confirmation's two answers: M-x has GNU's names for the
 ;; first, and nothing to answer for the second.
-(let ((commands '(romacs-gui-answer-yes romacs-gui-answer-no romacs-gui-quit romacs-gui-kill-buffer
+(let ((commands '(romacs-gui-answer-yes romacs-gui-answer-no romacs-gui-quit
                   romacs-gui-other-window romacs-gui-split-below romacs-gui-split-right
                   romacs-gui-delete-window romacs-gui-delete-other-windows romacs-gui-next-line
                   romacs-gui-previous-line romacs-gui-save-buffer)))

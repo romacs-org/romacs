@@ -778,7 +778,7 @@ the one that took its number has its own.")
 (ert-deftest romacs-mail-ui-review-r1-contracts ()
   "Verify B1, B2/H1/H2, L1/L2, T1/T2 and X1 UI review contracts."
   ;; L1: query tags + state tags hidden, remaining user tags sorted whole with +N overflow.
-  (should (equal (romacs-mail-search--query-tags "tag:inbox and tag:work") '("inbox" "work")))
+  (should (equal (romacs-mail-find-query-tags "tag:inbox and tag:work") '("inbox" "work")))
   (let* ((hidden (romacs-mail-search--hidden-tags "tag:inbox"))
          (tags-str (substring-no-properties
                     (romacs-mail-format-tags-bounded
@@ -1051,6 +1051,79 @@ the one that took its number has its own.")
     (should (equal (substring-no-properties
                     (car (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
                    "1 message"))))
+
+(ert-deftest romacs-mail-tree-formats-only-the-rows-shown ()
+  "Opened on a message far down, and when some of its snippets come."
+  (let ((rows (vconcat (cl-loop for i from 1 to 600
+                                collect (romacs-mail-tests--tree-row
+                                         i (and (> i 1) 1) (if (= i 1) 0 1) "Ann <a@x>" (if (= i 590) '("inbox" "unread") '("inbox"))
+                                         (format "Row %d" i) "Topic" nil))))
+        (made nil))
+    (with-temp-buffer
+      (romacs-mail-tree-mode)
+      (setq romacs-mail-tree--thread-id 7)
+      (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
+                 ((symbol-function 'romacs-mail-tree--format-row)
+                  (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
+        (save-window-excursion
+          (set-window-buffer nil (current-buffer))
+          (romacs-mail-name-rows (romacs-agent-rpc-object "rows" rows))
+          (romacs-mail-tree--apply rows t)
+          (should (equal (romacs-mail-tree--id-at-point) "m590@example.org"))
+          (should (< (length made) 200))
+          (setq made nil)
+          (romacs-mail-tree--on-snippets
+           (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m589@example.org" "come late" "m3@example.org" "far away")))
+          (romacs-list-rows--freshen t)
+          (should (equal (sort made #'string<) '("m3@example.org" "m589@example.org")))
+          (should (string-search "come late" (buffer-string)))
+          (romacs-mail-tree--goto "m3@example.org" t)
+          (should (string-search "far away" (buffer-string))))))))
+
+(ert-deftest romacs-mail-search-shown-again-dates-its-rows-by-now ()
+  "The same rows answered again: only those whose date moved on are written."
+  (let* ((db (sqlite-open)) (start 1798000000.0) (now start) (made nil)
+         (clock (symbol-function 'float-time))
+         (format-row (symbol-function 'romacs-mail-search--format-row))
+         (reply (romacs-agent-rpc-object "from" "threads" "mail" "name" "where" "" "args" [] "terms" []))
+         (dates (lambda () (mapcar (lambda (row) (substring-no-properties (aref (plist-get row :cells) 2)))
+                                   (romacs-list-shown-rows)))))
+    (unwind-protect
+        (with-temp-buffer
+          (sqlite-execute db "create table threads (id integer primary key, newest integer, subject text, authors text, total integer, unread integer, tags text, attach integer, name text)")
+          (cl-loop for ago in (list 30 7200 (- (* 7 86400) 60) (* 30 86400) (* 40 86400)) for id from 1
+                   do (sqlite-execute db "insert into threads values (?, ?, 'Topic', 'Ann', 1, 0, 'inbox', 0, ?)"
+                                      (list id (truncate (- start ago)) (format "m%d@example.org" id))))
+          (romacs-mail-search-mode)
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (if time (funcall clock time) now)))
+                    ((symbol-function 'romacs-mail-index-db) (lambda () db))
+                    ((symbol-function 'romacs-mail-request)
+                     (lambda (method _params then &rest _) (when (equal method "search") (funcall then reply nil))))
+                    ((symbol-function 'romacs-mail-search--format-row)
+                     (lambda (raw &rest more) (push (car raw) made) (apply format-row raw more))))
+            (save-window-excursion
+              (set-window-buffer nil (current-buffer))
+              (setq romacs-mail-search--base-query "*")
+              (romacs-mail-search-refresh)
+              (let ((old (nthcdr 3 (funcall dates))))
+                (should (equal (take 3 (funcall dates)) '("now" "2h" "6d")))
+                (setq made nil)
+                (romacs-mail-search-refresh)
+                (romacs-list-rows--freshen t)
+                (should-not made)
+                ;; Narrowed to end where a row starts, all rows are still looked at.
+                (narrow-to-region (point-min) (pos-bol 2))
+                (should-not (romacs-mail-search--aged))
+                (should (= (count-lines (point-min) (point-max)) 1))
+                (widen)
+                (cl-incf now 90)
+                (romacs-mail-search-refresh)
+                (romacs-list-rows--freshen t)
+                (should (equal (sort made #'<) '(1 3)))
+                (should (equal (take 2 (funcall dates)) '("2m" "2h")))
+                (should-not (equal (nth 2 (funcall dates)) "6d"))
+                (should (equal (nthcdr 3 (funcall dates)) old))))))
+      (sqlite-close db))))
 
 (ert-deftest romacs-mail-tree-topology-lanes-and-path ()
   "Forks take a lane right of their parent's, whose rail runs down to its
@@ -3138,6 +3211,29 @@ multi-message threads and explicit tree commands still open tree view."
         (puthash "message" "busy" params)
         (romacs-mail--handle-event "error" params)))
     (should (equal seen '(("Mail spam-train failed: busy" error))))))
+
+;; A daemon the session kept as its process would end with the session.
+(ert-deftest romacs-mail-daemon-outlives-the-session-without-setsid ()
+  (let* ((dir (make-temp-file "mail-daemon-" t))
+         (program (expand-file-name "daemon" dir))
+         (before (process-list))
+         pid)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mail--program) (lambda () program))
+                  ((symbol-function 'executable-find) #'ignore))
+          (with-temp-file program
+            (insert "#!/bin/sh\ncd \"${0%/*}\"\necho \"$1 $$\" > new\nmv new started\nexec sleep 60\n"))
+          (set-file-modes program #o700)
+          (should (romacs-mail--spawn-daemon))
+          (should (equal (process-list) before))
+          (with-timeout (10 (ert-fail "The daemon did not start"))
+            (while (not (file-exists-p (expand-file-name "started" dir))) (sleep-for 0.05)))
+          (with-temp-buffer
+            (insert-file-contents (expand-file-name "started" dir))
+            (should (looking-at "serve \\([0-9]+\\)"))
+            (setq pid (string-to-number (match-string 1)))))
+      (when pid (signal-process pid 'TERM))
+      (delete-directory dir t))))
 
 (provide 'romacs-mail-tests)
 ;;; romacs-mail-tests.el ends here

@@ -47,6 +47,13 @@
 its folder under `sessions'."
   (file-expand-wildcards (expand-file-name (format "sessions/%s/rollout-*-%s.jsonl" (or day "*/*/*") id) dir)))
 
+(defun romacs-agent-codex-history--files (dir id)
+  "The files under DIR that hold thread ID's rollout, as Codex reads it:
+the .jsonl.zst it made of one it had not written for a while only when
+no plain one is there."
+  (or (romacs-agent-codex-history--rollouts dir id)
+      (file-expand-wildcards (expand-file-name (format "sessions/*/*/*/rollout-*-%s.jsonl.zst" id) dir))))
+
 (defun romacs-agent-codex-history--day (id)
   "The folder of the day thread ID, a version 7 UUID, was made; else nil."
   (when (string-match "\\`\\([[:xdigit:]]\\{8\\}\\)-\\([[:xdigit:]]\\{4\\}\\)-7" id)
@@ -121,13 +128,13 @@ there."
       (list :type 'meta :context-used (gethash "input_tokens" usage)
             :context-window (romacs-agent--value (gethash "model_context_window" info))))))
 
-(defun romacs-agent-codex-history--turn-start (payload)
-  "Events beginning a turn from PAYLOAD, or nil."
+(defun romacs-agent-codex-history--turn-start (payload stamp)
+  "Events beginning a turn from PAYLOAD at STAMP, or nil."
   (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
     (if-let* ((incoming (romacs-agent-incoming-of prompt)))
         (mapcar (lambda (note) (append (list :type 'arrival) note)) incoming)
       (when (romacs-agent-transcript-title prompt)
-        (list (list :type 'input :text prompt))))))
+        (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp)))))))
 
 (defun romacs-agent-codex-history--tag (event at)
   "Attach transcript coordinate AT to EVENT when AT is non-nil."
@@ -167,7 +174,7 @@ may go on."
                  (pcase type
                    ("task_complete" (close))
                    ("token_count" (when-let* ((u (romacs-agent-codex-history--usage payload))) (push u events)))
-                   (_ (when-let* ((begun (romacs-agent-codex-history--turn-start payload)))
+                   (_ (when-let* ((begun (romacs-agent-codex-history--turn-start payload time)))
                         (close)
                         (setq turn time)
                         (dolist (ev begun) (push (romacs-agent-codex-history--tag ev at) events))))))

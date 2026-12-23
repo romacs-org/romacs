@@ -22,23 +22,49 @@
 (defun romacs-agent--claude-decode (direction line context)
   "Decode Claude's LINE in DIRECTION using CONTEXT."
   (if (eq direction 'in)
-      (romacs-agent--claude-decode-input line (plist-get context :owed))
+      (romacs-agent--claude-decode-input line (plist-get context :owed) (plist-get context :unnamed))
     (romacs-agent--claude-decode-output line context)))
+
+;;; Naming a new session
+
+(defconst romacs-agent--claude-title-prefix "romacs-title-"
+  "How the id of a request for a session's title starts.")
+
+(defconst romacs-agent--claude-title-source 2000
+  "The most characters of a first prompt sent to be named.")
+
+(defun romacs-agent--claude-naming (text)
+  "The driver state asking for a title from first prompt TEXT, if it says any."
+  (let ((text (string-trim (or text ""))))
+    (unless (string-empty-p text)
+      (list :naming (substring text 0 (min (length text) romacs-agent--claude-title-source))))))
+
+(defun romacs-agent--claude-title-answer (response)
+  "The title RESPONSE gives, as events; none leaves the prompt as the title."
+  (let* ((answer (romacs-agent--value (gethash "response" response)))
+         (title (and (hash-table-p answer) (romacs-agent--value (gethash "title" answer)))))
+    (and (stringp title) (list (list :type 'title :title title)))))
+
+;;; Romacs's lines
 
 ;; A record's image files are trusted as what the user attached: the journal
 ;; is this user's private state, whoever can rewrite it can read those files
 ;; anyway, and a recalled image shows in the tray before anything is sent.
-(defun romacs-agent--claude-decode-input (line owed)
-  "Decode outbound LINE with the currently OWED requests."
+(defun romacs-agent--claude-decode-input (line owed unnamed)
+  "Decode outbound LINE with the currently OWED requests.
+UNNAMED: LINE's prompt is the first to name the session."
   (pcase (gethash "type" line)
-    ("user" (list (list :type 'input :text (romacs-agent--text-of (gethash "content" (gethash "message" line)))
-                        :images (append (gethash "images" line) nil))
-                  ;; Spoken to before any initialize: a run of before, ready as
-                  ;; it is.  A refusal reported before it was another turn's.
-                  (list :type 'handshake :state (list :spoken t :refused nil))))
+    ("user" (let ((text (romacs-agent--text-of (gethash "content" (gethash "message" line)))))
+              (list (list :type 'input :text text :images (append (gethash "images" line) nil))
+                    ;; Spoken to before any initialize: a run of before, ready as
+                    ;; it is.  A refusal reported before it was another turn's.
+                    (list :type 'handshake
+                          :state (append (list :spoken t :refused nil)
+                                         (and unnamed (romacs-agent--claude-naming text)))))))
     ("control_request"
      (pcase (gethash "subtype" (gethash "request" line))
        ("initialize" (list (list :type 'handshake :state (list :initialize (gethash "request_id" line)))))
+       ("generate_session_title" (list (list :type 'handshake :state '(:naming nil))))
        ("set_permission_mode"
         (list (list :type 'handshake
                     :state (list :mode-asked (gethash "mode" (gethash "request" line))
@@ -82,7 +108,8 @@
                                                    (gethash "request_id" line) (gethash "request" line)))
               ("control_response"
                (romacs-agent--claude-control-response (gethash "response" line) (plist-get context :state)
-                                                      (plist-get context :selection) (plist-get context :approval)))
+                                                      (plist-get context :selection) (plist-get context :approval)
+                                                      (plist-get context :interrupted)))
               ("rate_limit_event" (romacs-agent--claude-rate-limit-event line))
               ((or "custom-title" "ai-title" "summary")
                (when-let* ((title (or (romacs-agent--value (gethash "customTitle" line))
@@ -300,8 +327,17 @@ its account refused a request of the turn
                              :state (list :owed (append (plist-get state :owed)
                                                         (list (list :line (format "romacs-mode-default-%s" id) "default")))))))))))
 
-(defun romacs-agent--claude-control-response (response state selection approval)
-  "Decode RESPONSE with driver STATE and its known SELECTION or APPROVAL."
+(defun romacs-agent--claude-started (answer cut)
+  "Decode ANSWER, what Claude Code says to `initialize'.  CUT: it was
+resumed for a message, and does not go on with the turn its end cut."
+  (let ((models (and (hash-table-p answer) (romacs-agent--claude-models answer))))
+    (append (when models (list (list :type 'model-inventory :models models)))
+            (list (list :type 'handshake :state (list :initialized t)))
+            (when cut (list (list :type 'done :error t :interrupted t :reason "Cut short when Claude Code stopped"))))))
+
+(defun romacs-agent--claude-control-response (response state selection approval interrupted)
+  "Decode RESPONSE with driver STATE and its known SELECTION or APPROVAL.
+INTERRUPTED says a prior turn was cut."
   (let ((id (gethash "request_id" response))
         (subtype (gethash "subtype" response)))
     (when id
@@ -309,13 +345,11 @@ its account refused a request of the turn
        (selection
         (list (list :type 'selection-ack :request-id id :ok (equal subtype "success"))))
        ((equal id (plist-get state :initialize))
-        (let* ((answer (gethash "response" response))
-               (models (and (hash-table-p answer) (romacs-agent--claude-models answer))))
-          (append (when models (list (list :type 'model-inventory :models models)))
-                  '((:type handshake :state (:initialized t))))))
+        (romacs-agent--claude-started (gethash "response" response) (and interrupted (plist-get state :for-message))))
        (approval
         (list (list :type 'approval-withdrawn :request-id id)))
        ((string-prefix-p "romacs-usage-" id) (list (romacs-agent--claude-usage-answer response)))
+       ((string-prefix-p romacs-agent--claude-title-prefix id) (romacs-agent--claude-title-answer response))
        ((and (string-prefix-p "romacs-mode-" id) (equal subtype "error"))
         (romacs-agent--claude-mode-refused state id response))))))
 

@@ -1,7 +1,6 @@
-//! Headless editor host for source-loaded Lisp tests and development probes,
-//! and GNU's `emacs --batch`.
+//! GNU's `emacs --batch`.
 //!
-//! A GNU batch session boots from its own world (`romacs_vm::world`): the
+//! A batch session boots from its own world (`romacs_vm::world`): the
 //! VM at GNU's dump point, the batch chain's loadup without its startup
 //! steps ([`chain`], `romacs--dumping`), keyed by this executable and
 //! [`recipe`], in `--world-store`, else `ROMACS_WORLD_STORE` ([`STORE_ENV`]),
@@ -26,43 +25,7 @@
 use romacs_vm::Vm;
 use romacs_vm::world::store::{Launch, World};
 use std::ffi::OsString;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-
-/// Whether ARGS, all of a command line after `--batch` with nothing before
-/// it, ask for Romacs's own batch session: `ROMACS_LISP_DIRECTORY
-/// [--init-file FILE]`.
-pub fn own(args: &[String]) -> bool {
-    matches!(args, [dir] | [dir, _, _] if std::path::Path::new(dir).is_dir())
-        && (args.len() == 1 || args[1] == "--init-file")
-}
-
-/// Run stdin forms over Romacs's own Lisp with the arguments matched by [`own`].
-pub fn run_forms(args: &[String]) -> Result<(), String> {
-    let init = args.get(2).map(PathBuf::from);
-    let root = PathBuf::from(&args[0]).canonicalize().map_err(|error| error.to_string())?;
-    let mut source = String::new();
-    std::io::stdin().read_to_string(&mut source).map_err(|error| error.to_string())?;
-    if source.trim().is_empty() { return Err("batch input is empty".into()); }
-    super::spawn_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1000, 700, 20, 10)?;
-        attach_cells(&mut vm);
-        super::startup::initialize_files_from_sources(&mut vm, &[], &root)?;
-        // A file of Romacs's Lisp that signalled, which a session goes on
-        // without, fails a headless run: each, with its file and line.
-        let noted = super::startup::noted_lisp_errors(&mut vm)?;
-        if !noted.is_empty() {
-            return Err(noted.iter().filter_map(|error| error["error"].as_str()).collect::<Vec<_>>().join("\n"));
-        }
-        if let Some(path) = init && !super::user_init::load(&mut vm, &path)? {
-            return Err(format!("Explicit init file does not exist: {}", path.display()));
-        }
-        let value = vm.eval_source(&source)?.display()?;
-        println!("{value}");
-        vm.shutdown_background_processes()
-    })?.join().map_err(|_| "batch evaluator panicked".to_owned())?
-}
 
 /// Lay VM's windows out as paint does, in its frame's character cells
 /// (`LayoutEngine::cells`): a batch session's rows, columns and motion
@@ -89,7 +52,7 @@ pub(super) fn attach_cells(vm: &mut Vm) {
 /// does: a throw out of that loop ends the session normally. The VM up to
 /// the chain's end is the batch world's ([`boot`]).
 pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), String> {
-    let store = batch_store(store, |name| std::env::var_os(name));
+    let store = store.or_else(environment_store);
     configure_compiled_lisp(store.as_deref(), false, None);
     super::spawn_evaluator(move || -> Result<(), String> {
         let mut vm = boot(store, false)?;
@@ -116,12 +79,17 @@ pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Resu
     })?.join().map_err(|_| "batch evaluator panicked".to_owned())?
 }
 
-/// The world store a batch session that names none on its command line
-/// takes from its environment: what a test runner hands the sessions its
-/// tests start, which inherit it, as its hosts take `--world-store`.
+/// The world store a session, live or batch, that names none on its command
+/// line takes from its environment: what a test runner hands the sessions
+/// its tests start, which inherit it, so that one world serves every HOME.
 const STORE_ENV: &str = "ROMACS_WORLD_STORE";
 
-/// A batch session's store: GIVEN by `--world-store`, else the one
+/// The store this process's environment names, if any.
+pub fn environment_store() -> Option<PathBuf> {
+    batch_store(None, |name| std::env::var_os(name))
+}
+
+/// A session's store: GIVEN by `--world-store`, else the one
 /// [`STORE_ENV`] names in GET's environment, absolute as `--world-store`
 /// makes it; none when that is unset or empty.
 fn batch_store(given: Option<PathBuf>, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -193,7 +161,7 @@ fn compiled_store(worlds: Option<&Path>, interactive: bool) -> Option<(PathBuf, 
 /// it is asked for (by default in an INTERACTIVE session) and worlds can
 /// be made ([`worlds_unavailable`]), from the store [`compiled_store`] finds (WORLDS is a
 /// `--world-store` given). A compile process restores the compile world,
-/// the batch world of the compile environment in the store's `worlds/`,
+/// the batch world of the compile environment in the store's `worlds-2/`,
 /// and that world's identity keys every artifact. An interactive session
 /// never waits for a compile: a load with no artifact reads source and the
 /// session compiles the file in the background (lisp/session/romacs-precompile.el).
@@ -260,7 +228,7 @@ fn configure_store(store: PathBuf, writable: bool, defer_misses: bool, compiling
     let runtime = installation_lisp(&dir, &romacs_vm::host::runtime_root());
     let environment = compile_environment(&store);
     let recipe = recipe(&dir);
-    let worlds = store.join("worlds");
+    let worlds = store.join(super::world::STORE_DIR);
     let made = |name| { use std::os::unix::fs::DirBuilderExt; std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(name)).is_ok() };
     let compiler = if writable && made("home") && made("tmp") {
         vec![exe.into(), "--world-store".into(), worlds.clone().into(), "--compile-lisp".into()]
@@ -471,8 +439,8 @@ fn boot(store: Option<PathBuf>, wait: bool) -> Result<Vm, String> {
         }
         Launch::Build => {
             // Room for this world among its family's (its lock file there
-            // makes it the current one), before the build begins; no other
-            // family's world goes.
+            // makes it the current one), before the build begins; of other
+            // families, only the unused worlds of a missing executable go.
             match world.prune_family() {
                 Ok(deleted) if deleted.is_empty() => {}
                 Ok(deleted) => romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "pruned", "worlds": deleted})),

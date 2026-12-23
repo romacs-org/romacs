@@ -94,6 +94,9 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
   (dotimes (i (length romacs-ui-hue-faces))
     (custom-declare-face (aref romacs-ui-hue-faces i) `((t :inherit ,(aref fallbacks i)))
                          (format "Hue %d of the Oklch wheel, legible on the background." i)
+                         :group 'romacs-ui)
+    (custom-declare-face (intern (format "romacs-ui-hue-%d-quiet" i)) `((t :inherit ,(aref romacs-ui-hue-faces i)))
+                         (format "Hue %d, calmed for what is at rest." i)
                          :group 'romacs-ui)))
 
 (defface romacs-ui-kv-label '((t :inherit shadow))
@@ -324,6 +327,17 @@ a warning amber on every theme, never an error's red nor a grey."
     ('muted (or (plist-get colours :muted) (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.45)))
     (_ (or (plist-get colours (intern (format ":%s" tone))) (plist-get colours :accent)))))
 
+(defun romacs-ui-faces--problems (colours)
+  "The faces of an error, a warning and a note in the buffer from COLOURS:
+the wave under each, and the glyph beside its text."
+  (let ((bg (plist-get colours :bg)) (glass (plist-get colours :glass)))
+    (cl-loop for (wave echo tone) in '((flymake-error flymake-error-echo error)
+                                       (flymake-warning flymake-warning-echo warning)
+                                       (flymake-note flymake-note-echo info))
+             for colour = (romacs-ui-faces--tone colours tone)
+             collect `(,wave :underline (:style wave :color ,(romacs-ui-faces--on colour (list bg) 3.0)))
+             collect `(,echo :foreground ,(romacs-ui-faces--on colour (list bg glass) 4.5)))))
+
 (defun romacs-ui-faces--rules (colours)
   "The rule faces' attributes from COLOURS."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
@@ -376,6 +390,16 @@ teal) reads at 4.5:1, lighter, so lightness keeps it from its neighbours."
                   (setq colour (romacs-ui-hue-colour hue bg fg 4.5)))
                 (list (aref romacs-ui-hue-faces (setq i (1+ i))) :foreground colour)))
             romacs-ui-hues)))
+
+(defun romacs-ui-faces--quiet-hues (colours)
+  "The quiet hues' attributes from COLOURS: each hue halfway to the muted
+text, at 4.5:1 on the background and on glass: calmer, not fainter."
+  (let* ((bg (plist-get colours :bg)) (on (list bg (plist-get colours :glass)))
+         (muted (romacs-ui-faces--on (romacs-ui-faces--tone colours 'muted) on 4.5)))
+    (mapcar (pcase-lambda (`(,face :foreground ,colour))
+              (list (intern (format "%s-quiet" face)) :foreground
+                    (and colour (romacs-ui-faces--on (romacs-color-mix colour muted 0.5) on 4.5))))
+            (romacs-ui-faces--hues colours))))
 
 (defun romacs-ui-faces--callouts (colours)
   "The callout bands' and rails' attributes from COLOURS."
@@ -515,9 +539,9 @@ it is drawn on."
                     (if (plist-get colours :accent) colours
                       (plist-put (copy-sequence colours) :accent (plist-get colours :fg))))))
       (append (romacs-ui-faces--rules colours) (romacs-ui-faces--pills colours)
-              (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours)
+              (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours) (romacs-ui-faces--quiet-hues colours)
               (romacs-ui-faces--callouts colours) (romacs-ui-faces--structure colours)
-              (romacs-ui-faces--tables colours)))))
+              (romacs-ui-faces--tables colours) (romacs-ui-faces--problems colours)))))
 
 ;;;; The theme's colours
 
@@ -555,6 +579,7 @@ a display without colours (batch) keeps their inherited specs."
 (add-hook 'romacs-chrome-faces-functions #'romacs-ui-faces-refresh)
 ;; `hl-line' is defined as a list first highlights a row.
 (with-eval-after-load 'hl-line (romacs-ui-faces-refresh))
+(with-eval-after-load 'flymake (romacs-ui-faces-refresh))
 (romacs-ui-faces-refresh)
 
 (provide 'romacs-ui-faces)

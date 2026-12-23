@@ -4,6 +4,7 @@
 //! sizes and widths. What the host does not lay out as GNU displays
 //! it answers as the host paints it.
 use super::*;
+use crate::test_world::{Boot, editor};
 use romacs_display_protocol::{px, FrameGlyph, frame_glyphs::GlyphRowRole};
 use romacs_vm::Vm;
 
@@ -32,8 +33,7 @@ fn hosted_in(size: Option<(u32, u32)>, family: Option<&str>) -> Hosted {
     static FONTS: std::sync::Once = std::sync::Once::new();
     FONTS.call_once(|| assert_eq!(crate::fonts::register_bundled_fonts(), Vec::<String>::new()));
     let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
-    let mut vm = Vm::new();
-    crate::startup::initialize(&mut vm).unwrap();
+    let mut vm = editor(Boot::LOADUP.frame, "measure");
     if let Some(family) = family {
         vm.eval_source(&format!("(internal-set-lisp-face-attribute 'default :family {family:?} (selected-frame))")).unwrap();
     }
@@ -46,6 +46,7 @@ fn hosted_in(size: Option<(u32, u32)>, family: Option<&str>) -> Hosted {
           (defface hosted-big '((t :height 280)) "Taller.")
           (defface hosted-small '((t :height 90)) "Shorter.")
           (defface hosted-sans '((t :family "Sans")) "Proportional.")
+          (set-window-buffer (split-window-right) (get-buffer-create "hosted-other"))
           (set-buffer (get-buffer-create "hosted")) (set-window-buffer nil (current-buffer))
           (setq romacs-display-check t))"#).unwrap();
     let mut hosted = Hosted { vm, engine, width, height };

@@ -394,11 +394,14 @@ JSON-RPC errors with numeric codes and =data.kind=:
   - with one, the rows changed after it and the ids removed (tombstones,
     kept for the generation).
   A row changes when its session raises an event, when the store's row
-  is written by another process, and on a whole pass each minute.
+  is written by another process, and on a look at the sessions loaded
+  each minute.
 - *More.*  When the reply is cut, =more= is a token.
   =agents/page {more}= continues any paged reply: the list's at the same
-  revision, from the copy the service keeps for the token's life, a
-  session's, a catalog's.  A client reads notifications meanwhile and
+  revision, a session's, a catalog's.  The list comes with the sessions
+  loaded first, then the newest, and the service makes a page's rows as
+  it is asked for, for some 25 ms: a client may show the first page at
+  once.  A client reads notifications meanwhile and
   applies them once it holds the whole reply.
 - *Notifications.*  =agents/sessions.changed {revision, rows, removed}=.
 - *Row (normative):*
@@ -499,7 +502,10 @@ paging ever holds live delivery back.
 - *Reply.*  ={"cursor": {seq, epoch, adapter}, "units": [{seq, events}],
   "from", "reset", "more"}=, paged by units; =from=, for a read without
   =after=, is the seq its records begin at, =null= at the session's start.  Past 8 MiB of units it stops, its
-  cursor's seq where: the client asks on from there.  The epoch is read
+  cursor's seq where: the client asks on from there.  A page of a live
+  ring keeps its last units instead, =from= where they begin, so the
+  client has the turn's end and asks further back; once that turn has
+  ended, such a page is =reset=.  The epoch is read
   before and after the replay: moved, the reply is =reset=.  A client
   compares a reply's epoch and adapter with those its history was read
   under, and draws afresh on any other.  History is served from legacy
@@ -900,9 +906,9 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   handshake.  The master's socket is in the agents' runtime directory;
   where its name would not fit a socket's, there is no master.  When the
   pipe ends the client connects again, after 0.25 s, doubled each time
-  up to 30 s until the machine answers; it says hello and watches the
-  list and the sessions it follows afresh.  A service that has not
-  listed the sessions 20 s after the connection is made, or that leaves
+  up to 30 s until the machine has listed its sessions; it says hello and watches the
+  list and the sessions it follows afresh.  A service that has sent
+  no part of its list 20 s after the connection is made, or that leaves
   a check unanswered 20 s, is given up on the same way: a live ssh link
   does not mean a live service.  The check is a request any service
   answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's

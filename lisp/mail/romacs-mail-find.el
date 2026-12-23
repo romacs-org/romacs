@@ -22,12 +22,16 @@
 (require 'romacs-mail)
 
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
+(declare-function romacs-list-columns "romacs-list" (buffer))
 (declare-function romacs-mail-known-tags "romacs-mail-commands" ())
 (defvar romacs-mail--folders)
 (defvar romacs-complete-preselect)
 (defvar romacs-complete-position)
 (defvar romacs-complete-count-format)
 (defvar romacs-mail-query-history)
+
+(defconst romacs-mail-find-slice 20
+  "The rows a mail list grows by at once: each is fitted by its pixels.")
 
 (defconst romacs-mail-find-live-delay 0.12
   "Idle seconds after a key before the query typed so far is acted on.")
@@ -107,6 +111,17 @@ values; anything else to the prefixes it is part of."
   "The text a `from:'/`to:' FIELD asks people for, or nil."
   (and (string-match "\\`-?\\(?:from\\|to\\):\\(.+\\)" field)
        (match-string 1 field)))
+
+(defun romacs-mail-find-query-tags (query)
+  "Return positive `tag:NAME' values searched by QUERY."
+  (let ((tags nil)
+        (pos 0)
+        (q (or query "")))
+    (while (string-match "\\(?:\\`\\|[[:space:](\"]\\)tag:\\([^[:space:])\"]+\\)" q pos)
+      (let ((tag (match-string 1 q)))
+        (unless (member tag tags) (push tag tags)))
+      (setq pos (match-end 0)))
+    (nreverse tags)))
 
 ;;; People, fetched as they are typed
 
@@ -390,6 +405,14 @@ or \"...\" while that is asked."
 
 ;;; Search and tree rows
 
+(defun romacs-mail-find-buffer-metrics (buf)
+  "Return (WIDTH . CHAR-PX) for mail list BUF."
+  (let* ((win (and (buffer-live-p buf) (get-buffer-window buf)))
+         (width (if (buffer-live-p buf) (romacs-list-columns buf) 100))
+         (char-px (and win (display-graphic-p (window-frame win))
+                       (window-font-width win))))
+    (cons width char-px)))
+
 (defun romacs-mail-find-secondary-mark (tags &optional attachments)
   "Return the highest priority state mark for TAGS and ATTACHMENTS count."
   (cond ((member "spam" tags) (romacs-mail-icon 'mail-spam 'romacs-mail-spam-mark))
@@ -401,6 +424,17 @@ or \"...\" while that is asked."
 (defun romacs-mail-find-subject (subject unread)
   "Style SUBJECT for a thread or message according to UNREAD."
   (propertize subject 'face (if unread 'romacs-mail-subject-unread 'romacs-mail-subject)))
+
+(defun romacs-mail-find-fit-subject (subject count-str budget char-px)
+  "Fit SUBJECT and COUNT-STR within BUDGET columns (using CHAR-PX when graphic)."
+  (let* ((cnt-w (string-width count-str))
+         (subj-budget (max 4 (- budget cnt-w)))
+         (fitted (if (and char-px (> char-px 0) (fboundp 'string-pixel-width))
+                     (let ((max-px (max char-px (- (* budget char-px)
+                                                   (string-pixel-width count-str)))))
+                       (romacs-mail-find-truncate-px subject max-px))
+                   (romacs-mail-truncate-width subject subj-budget))))
+    (concat fitted count-str)))
 
 (defun romacs-mail-find-chips-pad (width &optional spaces)
   "Align WIDTH columns of chips to the right, with SPACES fallback spaces."

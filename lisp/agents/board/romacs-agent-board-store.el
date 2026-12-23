@@ -1,102 +1,116 @@
-;;; romacs-agent-board-store.el --- The board's last store read  -*- lexical-binding: t; -*-
+;;; romacs-agent-board-store.el --- What the board reads, after it paints  -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; The local board paints from the loaded sessions and its last read of
-;; the store's unloaded rows, then reads the store once it has painted:
-;; opening it, or a loaded session's event, waits on no disk.  A read
-;; that waits lets other work run; one outdated meanwhile is dropped.
+;; The local board lists the loaded sessions and, from the index of the
+;; store (`romacs-agent-index-window'), the first of the view shown.  It
+;; never waits for the index: it paints the sessions as the store was last
+;; read, or the loaded alone in an editor that just started, says so, and
+;; draws again once it is read.  The harness transcripts of the Settled view
+;; are listed after a paint too.
 
 ;;; Code:
 (require 'cl-lib)
+(require 'romacs-agent-fold)
 (require 'romacs-agent-index)
 (require 'romacs-agent-summary)
+(require 'romacs-agent-history-read)
+(require 'romacs-agent-source)
 
-(defvar-local romacs-agent-board--unloaded nil
-  "The last store read of unloaded rows as (SOURCE LIMIT MORE . ROWS).
-LIMIT is how many roots it asked for, 0 when none was read yet.")
+(declare-function romacs--release-claim "crates/romacs-vm/src/prims/turn_claims.rs" (buffer))
 
-(defvar-local romacs-agent-board--store-epoch 0
-  "Bumped as each store read is kept: a read that began earlier is dropped.")
+(defvar romacs-agent-board-source romacs-agent-log-local
+  "Whose sessions the board shows and opens: this editor's or a remote's.")
 
-(defvar-local romacs-agent-board--store-timer nil
-  "The pending read of the store after the board paints, `reading' while
-it runs.")
+(defvar-local romacs-agent-board--settled nil "Non-nil: the Settled view shows.")
 
-(defvar-local romacs-agent-board--store-stale nil
-  "Non-nil when the store may have changed since the last read: the board
-reads it after its next paint while shown.")
+(defvar-local romacs-agent-board--know-timer nil
+  "The pending `romacs-agent-board--know' of the board.")
 
-(defvar romacs-agent-board--after-paint 'interactive
-  "Whether the local board paints from its last store read and reads the
-store after it paints.  `interactive' means unless `noninteractive';
-nil reads the store before every paint whose listing changed.")
+(defvar-local romacs-agent-board--unread nil
+  "What the store holds past the board drawn (`romacs-agent-index-window'):
+`reading' while it is read, `comparing' while it is looked at for changes.")
 
-(defun romacs-agent-board--after-paint-p ()
-  "Whether the board reads the store after it paints."
-  (if (eq romacs-agent-board--after-paint 'interactive)
-      (not noninteractive)
-    romacs-agent-board--after-paint))
+(defvar-local romacs-agent-board--history-stale t
+  "Non-nil when the transcripts are to be listed after the next paint.")
 
-(defun romacs-agent-board--store-rows (source target)
-  "SOURCE's newest TARGET unloaded roots read from the store now, as
-\(SOURCE TARGET MORE . ROWS), through `romacs-agent-summary'."
-  (let ((romacs-agent-summary--window-more 0)
-        (romacs-agent-summary--unloaded-rows nil))
-    (romacs-agent-summary nil source target)
-    (cl-list* source target romacs-agent-summary--window-more romacs-agent-summary--unloaded-rows)))
+(defvar-local romacs-agent-board--history-listed nil
+  "Non-nil once the transcripts were listed for this board.")
 
-(defun romacs-agent-board--read-window (source target)
-  "Read SOURCE's newest TARGET unloaded roots from the store and keep them."
-  (romacs-agent-board--keep-unloaded (romacs-agent-board--store-rows source target)))
+(defun romacs-agent-board--now-p ()
+  "Whether the board paints what is held rather than wait for the store."
+  (not noninteractive))
 
-(defun romacs-agent-board--keep-unloaded (unloaded)
-  "Keep UNLOADED as the last store read, outdating any read under way."
-  (cl-incf romacs-agent-board--store-epoch)
-  (setq romacs-agent-board--store-stale nil
-        romacs-agent-board--unloaded unloaded))
+(defun romacs-agent-board--history-p ()
+  "Whether the view shown lists this machine's transcripts."
+  (and romacs-agent-board--settled (romacs-agent-log-local-source-p romacs-agent-board-source)))
 
-(defun romacs-agent-board--store-wanted (&optional outdated)
-  "Read the store after the board's next paint while shown.  OUTDATED: a
-read under way may have missed the change, and is read again."
-  (when outdated (cl-incf romacs-agent-board--store-epoch))
-  (setq romacs-agent-board--store-stale t))
+(defun romacs-agent-board--history-wanted-p ()
+  "Whether the view shown has transcripts to be listed."
+  (and romacs-agent-board--history-stale (romacs-agent-board--history-p)))
 
-(defun romacs-agent-board--store-stop ()
-  "Cancel the board's pending store read: its buffer goes or changes mode."
-  (when (timerp romacs-agent-board--store-timer) (cancel-timer romacs-agent-board--store-timer))
-  (setq romacs-agent-board--store-timer nil))
+(defun romacs-agent-board--reading-p ()
+  "Whether what the board shows is still being read."
+  (or (eq romacs-agent-board--unread 'reading)
+      (and (not romacs-agent-board--history-listed) (romacs-agent-board--history-p))))
 
-(defun romacs-agent-board--window-rows (source target)
-  "SOURCE's newest TARGET unloaded roots as (SOURCE LIMIT MORE . ROWS).
-After paint, the last store read while it covers TARGET, or none yet;
-a larger window is read now, as the user scrolled for it."
-  (let ((kept romacs-agent-board--unloaded))
-    (cond ((not (romacs-agent-board--after-paint-p)) (romacs-agent-board--read-window source target))
-          ((not (and kept (eq (car kept) source))) (list source 0 0))
-          ((or (<= target (nth 1 kept)) (and (> (nth 1 kept) 0) (zerop (nth 2 kept)))) kept)
-          (t (romacs-agent-board--read-window source target)))))
+(defun romacs-agent-board--list-history ()
+  "List the transcripts the current board wants; non-nil when that changed
+what it shows.  Once for whatever asks meanwhile; quit, it is asked again."
+  (when (romacs-agent-board--history-wanted-p)
+    (let ((board (current-buffer)) (before romacs-agent-history--listing) (done nil))
+      (setq romacs-agent-board--history-stale nil)
+      (unwind-protect (progn (romacs-agent-history-list) (setq done t))
+        (when (buffer-live-p board)
+          (with-current-buffer board
+            (if done (setq done (not (and romacs-agent-board--history-listed (equal before romacs-agent-history--listing)))
+                           romacs-agent-board--history-listed t)
+              (setq romacs-agent-board--history-stale t)))))
+      done)))
 
-(defun romacs-agent-board--store-read (read)
-  "Keep READ (`romacs-agent-board--store-rows'); non-nil when it changed."
-  (let ((old romacs-agent-board--unloaded))
-    (romacs-agent-board--keep-unloaded read)
-    (not (equal old read))))
+(defun romacs-agent-board--compare ()
+  "Look at the store for changes the system cannot tell of, off this thread
+where the board paints first (`romacs-agent-index-compare')."
+  (when (romacs-agent-log-local-source-p romacs-agent-board-source)
+    (romacs-agent-index-compare)
+    (unless (romacs-agent-board--now-p) (romacs-agent-index-compare t))))
 
-(defun romacs-agent-board--reread-row (id)
-  "Read unloaded session ID's row afresh into the last store read: one
-session's files, never the history, after a user acted on it unloaded.
-The window is read again after paint, refilling what settling emptied."
-  (when-let* ((kept romacs-agent-board--unloaded) ((> (nth 1 kept) 0)))
-    (pcase-let* ((`(,source ,limit ,more . ,rows) kept)
-                 (row (romacs-agent-index-one id))
-                 (rest (cl-remove id rows :key #'car :test #'equal)))
-      (when (and row (null (romacs-agent-store-row-parent row)))
-        (setq rest (romacs-agent-index--sort-desc (cons row rest))))
-      (romacs-agent-board--keep-unloaded (cl-list* source limit more rest))))
-  (romacs-agent-board--store-wanted t))
+(defun romacs-agent-board--know-soon (redraw)
+  "Know what others recorded once the current board has painted, then call
+REDRAW in it when that, or what was read meanwhile, changed it."
+  (unless (or (timerp romacs-agent-board--know-timer) (not (romacs-agent-board--now-p)))
+    (setq romacs-agent-board--know-timer
+          (run-with-idle-timer 0 nil #'romacs-agent-board--know (current-buffer) redraw))))
+
+(defun romacs-agent-board--know (buffer redraw)
+  "Wait for the store, load the sessions recorded since the last look, and
+list the transcripts the board BUFFER wants, calling REDRAW there after
+each that showed more: what was read waits for no session to load.  The
+board drawn is no longer this turn's, which holds up no key as it waits."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer (setq romacs-agent-board--know-timer nil))
+    (cl-flet ((draw-if (changed)
+                (when (romacs-agent-board--buffer-p buffer)
+                  (with-current-buffer buffer (when (funcall changed) (funcall redraw)))
+                  (romacs--release-claim buffer))))
+      (ignore-error romacs-agent-store-unread (romacs-agent-index-compare t))
+      (draw-if (lambda () romacs-agent-board--unread))
+      (let ((loaded (hash-table-count romacs-agent--sessions)))
+        (romacs-agent-know-sessions)
+        (draw-if (lambda () (/= loaded (hash-table-count romacs-agent--sessions)))))
+      (draw-if #'romacs-agent-board--list-history))))
+
+(defun romacs-agent-board--buffer-p (buffer)
+  "Whether BUFFER, whose look this is, is live and a board still after a
+wait: another mode would have forgotten its timer."
+  (and (buffer-live-p buffer) (local-variable-p 'romacs-agent-board--know-timer buffer)))
+
+(defun romacs-agent-board--know-stop ()
+  "Cancel the board's pending timer: its buffer goes or changes mode."
+  (when (timerp romacs-agent-board--know-timer) (cancel-timer romacs-agent-board--know-timer))
+  (setq romacs-agent-board--know-timer nil romacs-agent-board--unread nil))
 
 (provide 'romacs-agent-board-store)
 ;;; romacs-agent-board-store.el ends here

@@ -131,8 +131,9 @@ shell it started runs among its processes."
   "Seconds between the reaper's looks, while a task's harness runs.")
 
 (defvar romacs-agent-tools--reaper nil
-  "The reaper, one timer for every task: it runs while some task's harness
-does (`romacs-agent-tools--reap-sweep'), and none runs at rest.")
+  "The reaper, one for every task: the timer of its next look, `looking'
+during one (`romacs-agent-tools--reap-look'), nil at rest, when no task's
+harness runs.")
 
 (defvar romacs-agent-tools--reap-asked nil
   "Non-nil once the reaper is asked to run during its look: it runs on.")
@@ -189,21 +190,34 @@ loaded for it (`romacs-agent-tools--reap-unloaded')."
     (dolist (session due)
       (when (and (romacs-agent-tools--reap-watched-p session) (romacs-agent-tools--reap-due-p session))
         (romacs-agent-stop session t)))
-    (when (and (zerop watched) (not romacs-agent-tools--reap-asked) (timerp romacs-agent-tools--reaper))
-      (cancel-timer romacs-agent-tools--reaper)
-      (setq romacs-agent-tools--reaper nil))))
+    (when (and (zerop watched) (not romacs-agent-tools--reap-asked))
+      (romacs-agent-tools--reap-rest))))
+
+(defun romacs-agent-tools--reap-rest ()
+  "Stop the reaper: no look is due, nor follows one under way."
+  (when (timerp romacs-agent-tools--reaper) (cancel-timer romacs-agent-tools--reaper))
+  (setq romacs-agent-tools--reaper nil))
+
+(defun romacs-agent-tools--reap-look ()
+  "Sweep, then set the next look unless the reaper was stopped meanwhile.
+A sweep left early (a quit, a throw) is followed by one too: a repeating
+timer left so never runs again."
+  (setq romacs-agent-tools--reaper 'looking)
+  (unwind-protect (romacs-agent-tools--reap-sweep)
+    (when romacs-agent-tools--reaper
+      (setq romacs-agent-tools--reaper nil)
+      (romacs-agent-tools--reap-watch))))
 
 (defun romacs-agent-tools--reap-watch (&optional anew)
   "Run the reaper, unless it runs; ANEW, stopped first, at the period the
-idle times now ask (`romacs-agent-tools--reap-period')."
+idle times now ask (`romacs-agent-tools--reap-period').  Asked during a
+look, it sets the next one when that look ends, never two at once."
   (setq romacs-agent-tools--reap-asked t)
   (when (and anew (timerp romacs-agent-tools--reaper))
-    (cancel-timer romacs-agent-tools--reaper)
-    (setq romacs-agent-tools--reaper nil))
-  (unless (timerp romacs-agent-tools--reaper)
+    (romacs-agent-tools--reap-rest))
+  (unless romacs-agent-tools--reaper
     (setq romacs-agent-tools--reaper
-          (let ((every (romacs-agent-tools--reap-period)))
-            (run-at-time every every #'romacs-agent-tools--reap-sweep)))))
+          (run-at-time (romacs-agent-tools--reap-period) nil #'romacs-agent-tools--reap-look))))
 
 (defun romacs-agent-tools--reap-period ()
   "Seconds between the reaper's looks: `romacs-agent-tools--reap-every',

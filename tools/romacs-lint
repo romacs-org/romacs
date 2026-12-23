@@ -209,15 +209,16 @@ def lint(binary, options, file, timeout, root=ROOT):
             None if finished else f'exit {done.returncode}')
 
 
-def lint_each(binary, options, files, timeout, root=ROOT, jobs=4):
+def lint_each(binary, options, files, timeout, roots=None, jobs=4):
     """Lint each of FILES in a machine of its own, with the lint's OPTIONS:
     (RESULTS, ERRORS), one per file in order: its findings with each file
-    given from ROOT, or, when that file's lint gave no result, its cause
+    given from the file's root in ROOTS, all ROOT by default, or, when that file's lint gave no result, its cause
     (`timeout' or `exit N', see `lint')."""
     if not files:
         return [], ''
     with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(files)))) as pool:
-        runs = list(pool.map(lambda file: lint(binary, options, file, timeout, root), files))
+        runs = list(pool.map(lambda file, root: lint(binary, options, file, timeout, root),
+                             files, roots or [ROOT] * len(files)))
     errors = ''.join(errors for _, _, errors, _ in runs)
     return [findings(output) if cause is None else cause for _, output, _, cause in runs], errors
 
@@ -244,7 +245,9 @@ def renames(status):
 
 
 def base_files(root, base, files, into):
-    """Write each of FILES as BASE has it under INTO, at its path from ROOT; the ones BASE has.
+    """Write each of FILES that BASE has as it is there: [(NAME, HOME)], its path from ROOT and
+    the directory of its own under INTO that has it at that path. Beside another of FILES it
+    would load that one's old text, where the machine may have the new one already.
     A file the change moved is BASE's file at its old path, so its findings compare as one file's."""
     status = subprocess.run(['git', '-C', str(root), 'diff', '-z', '--name-status', '-M', base],
                             capture_output=True, text=True, errors='replace').stdout
@@ -258,9 +261,10 @@ def base_files(root, base, files, into):
         source = moved.get(relative.as_posix(), relative.as_posix())
         shown = subprocess.run(['git', '-C', str(root), 'show', f'{base}:{source}'], capture_output=True)
         if shown.returncode == 0:
-            (into / relative).parent.mkdir(parents=True, exist_ok=True)
-            (into / relative).write_bytes(shown.stdout)
-            written.append(str(relative))
+            home = into / str(len(written))
+            (home / relative).parent.mkdir(parents=True)
+            (home / relative).write_bytes(shown.stdout)
+            written.append((str(relative), home))
     return written
 
 
@@ -315,9 +319,9 @@ def main():
     if base and not args.all and not all(failed(found) for found in results):
         with tempfile.TemporaryDirectory(prefix='romacs-lint-base-') as directory:
             had = base_files(ROOT, base, files, Path(directory))
-            before, base_errors = lint_each(binary, ['--root', str(ROOT)], [Path(directory) / n for n in had],
-                                            args.timeout, Path(directory))
-        based = dict(zip(had, before))
+            before, base_errors = lint_each(binary, ['--root', str(ROOT)], [home / n for n, home in had],
+                                            args.timeout, [home for _, home in had])
+        based = dict(zip((n for n, _ in had), before))
     shown, older, quiet, broken, unbased = judged(names, results, based)
     causes = dict(zip(names, results))
     if broken:

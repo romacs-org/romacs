@@ -238,7 +238,7 @@ fn the_last_take_records_a_stall_that_ended_since_the_last_look() {
 fn a_late_cooperative_answer_for_another_span_is_dropped() {
     let _guard = lock_tests();
     let g1 = romacs_vm::host::inspect_raise();
-    let mut stall = Stall { since: 1_000, requests: 1, asked: Some(g1), asked_in: Some("lisp"), ..Stall::default() };
+    let mut stall = Stall { since: 1_000, requests: 1, asked: Some((g1, Want::Sample("lisp"))), ..Stall::default() };
     let report = |stall: &Stall| serde_json::from_str::<serde_json::Value>(&record(stall, 1_000, false, None)).unwrap();
     assert_eq!(report(&stall)["sample_missing"], "no-answer-yet");
     romacs_vm::host::set_span(2_000);
@@ -251,8 +251,7 @@ fn a_late_cooperative_answer_for_another_span_is_dropped() {
     assert_eq!(report(&stall)["sample_answers"], 0);
     stall.requests += 1;
     let g2 = romacs_vm::host::inspect_raise();
-    stall.asked = Some(g2);
-    stall.asked_in = Some("lisp");
+    stall.asked = Some((g2, Want::Sample("lisp")));
     romacs_vm::host::set_span(1_000);
     romacs_vm::host::inspect_publish(g2, r#"{"frames":[{"fn":"own-cmd"}]}"#.into());
     stall.collect();
@@ -387,6 +386,58 @@ fn passes_and_waits_end_spans_and_count() {
     let after = counted();
     assert_eq!([after[0] - before[0], after[1] - before[1], after[2] - before[2]], [2, 1, 1]);
     THRESHOLD.store(u64::MAX, Ordering::Relaxed);
+}
+
+/// A wait's sample is kept at once and asks for its stack, once until that
+/// is answered.  Only an answer from a wait that had begun by the sample
+/// names it, below the primitive it was seen in; any other, a later wait's
+/// too, is kept apart.  A sample in a primitive that runs asks nothing.
+#[test]
+fn a_waiting_sample_takes_the_stack_only_its_own_wait_gives() {
+    let _guard = lock_tests();
+    let mut stall = Stall { since: 1_000, ..Stall::default() };
+    let stack = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let wait = |native: &[&str], ms| busy::Glance::Waiting(stack(native), serde_json::json!({"in": "waiting"}), at(ms));
+    // An answer to a request raised after the sample's, as another
+    // inspector's is, replaces the sample's own.
+    let answer = |stall: &mut Stall, json: &str, began: Option<Instant>| {
+        romacs_vm::host::set_span(1_000);
+        romacs_vm::host::inspect_publish_waiting(romacs_vm::host::inspect_raise(), json.into(), began);
+        romacs_vm::host::set_span(0);
+        stall.collect();
+    };
+    stall.take(wait(&["accept-process-output"], 10), None);
+    stall.take(wait(&[], 20), None);
+    assert!(matches!(stall.asked, Some((_, Want::Stack(0, _)))), "{:?}", stall.asked);
+    assert_eq!((stall.requests, stall.samples.len()), (1, 2), "one request a wait");
+    answer(&mut stall, r#"{"frames":[{"fn":"caller"},{"fn":"command"}]}"#, Some(at(5)));
+    assert_eq!(stall.samples[0], stack(&["accept-process-output", "caller", "command"]));
+    assert!(stall.sample_info[0].get("next").is_none());
+
+    for (later, began) in [("ran", None), ("waited", Some(at(40)))] {
+        stall.take(wait(&["file-exists-p"], 30), None);
+        answer(&mut stall, &format!(r#"{{"frames":[{{"fn":"{later}"}}]}}"#), began);
+        assert_eq!(stall.samples.last(), Some(&stack(&["file-exists-p"])), "what {later} after a wait is not that wait");
+        assert_eq!(stall.sample_info.last().unwrap()["next"], serde_json::json!([later]));
+        assert!(stall.sample_info.last().unwrap()["next_ms"].is_u64());
+    }
+    stall.name_wait(2, stack(&["file-exists-p", "caller"]));
+    assert_eq!(stall.samples[2], stack(&["file-exists-p", "caller"]), "a primitive its stack holds is not said twice");
+
+    stall.take(busy::Glance::Ask("lisp"), None);
+    answer(&mut stall, r#"{"frames":[{"fn":"waiter"}]}"#, Some(at(45)));
+    assert_eq!(stall.sample_info.last().unwrap()["in"], "waiting", "Lisp asked for its stack had begun to wait");
+
+    while stall.samples.len() < SAMPLES { stall.commit(Vec::new(), serde_json::json!({}), None); }
+    for (ms, requests) in [(50, 5), (60, 6)] {
+        stall.take(wait(&[], ms), None);
+        assert!(matches!(stall.asked, Some((_, Want::Stack(sample, seen))) if (sample, seen) == (SAMPLES - 1, at(ms))));
+        assert_eq!(stall.requests, requests, "a sample that takes the last place asks for itself");
+    }
+    stall.take(busy::Glance::Now(stack(&["sort"]), serde_json::json!({"in": "native"})), None);
+    assert!(stall.asked.is_none());
 }
 
 /// Raising an unanswered cooperative inspection leaves `cpu_last` intact;

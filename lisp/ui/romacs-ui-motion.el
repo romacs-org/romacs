@@ -195,9 +195,11 @@ major mode clears the locals that track them."
   (let ((id (list 'romacs-ui-flash (current-buffer))))
     (when (romacs-animate-buffer id) (romacs-ui-motion-stop id))))
 
-(cl-defun romacs-ui-flash (start end &key face (duration-ms 240))
+(cl-defun romacs-ui-flash (start end &key face (duration-ms 240) cols)
   "Wash the text from START to END in FACE (`romacs-ui-flash') once, over
 DURATION-MS milliseconds, drawn by the GPU over the text where it is.
+COLS is its width, by default the text's.  When START is a marker the
+flash follows it, and is not drawn while it points nowhere.
 A buffer has one flash and one cleanup: a new flash replaces the last
 and its cleanup, and is forgotten once it settles.  Return the flash's
 animation ID."
@@ -206,7 +208,7 @@ animation ID."
          (extent (romacs-ui-motion--extent start (max start end)))
          (epoch (cl-incf romacs-ui-motion--flash-count)))
     (setf (alist-get id romacs-ui-motion--epochs nil nil #'equal) epoch)
-    (romacs-ui-motion-start id (copy-marker start) (car extent) (cdr extent)
+    (romacs-ui-motion-start id (if (markerp start) start (copy-marker start)) (or cols (car extent)) (cdr extent)
                             (lambda (e) (list 'flash e face duration-ms))
                             (lambda (marker) (marker-buffer marker)))
     (romacs-ui-motion--schedule-settle id epoch (+ 0.25 (/ duration-ms 1000.0)))

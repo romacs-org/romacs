@@ -180,6 +180,23 @@ impl Mapping {
     }
 }
 
+/// Make the LEN bytes from AT, whole pages of a private file mapping, this
+/// process's own memory, as a write to each page would, writing none: the
+/// kernel no longer drops them to read the file again. False when it could
+/// not own them all (none before Linux 5.14), their bytes the same.
+#[cfg(target_os = "linux")]
+pub(super) fn own_pages(at: usize, len: usize) -> bool {
+    // UNSAFE(madvise on a mapping has no safe wrapper: rustix's is unsafe)
+    // SAFETY: the callers' range stays mapped for the call: an adopted
+    // image's for the life of the process. POPULATE_WRITE changes no byte
+    // the process can read: the kernel breaks copy-on-write itself,
+    // atomically with other threads' reads and writes.
+    unsafe { rustix::mm::madvise(at as *mut _, len, rustix::mm::Advice::LinuxPopulateWrite) }.is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn own_pages(_at: usize, _len: usize) -> bool { false }
+
 /// Map LEN bytes of OF at AT, within PLACE's span, as PLACE says.
 pub(super) fn map(place: &Place, at: usize, len: usize, of: &Of<'_>) -> Result<Mapping, Refused> {
     let (low, span) = place.span;
@@ -334,6 +351,29 @@ mod tests {
         assert!(!within_reservation(WINDOW.1 + CHUNK, PAGE) && !within_reservation(WINDOW.0 - PAGE, PAGE));
         // The parts a range is chosen from fit whole chunks, and FIRST is above BUILD.
         assert!(BUILD.0.is_multiple_of(CHUNK) && BUILD.1 == FIRST.0 && FIRST.0.is_multiple_of(CHUNK) && FIRST.1 == WINDOW.1 && RESERVE < CHUNK);
+    }
+
+    /// A page still the file's shows a later write to the file, one of the
+    /// process's own does not.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn owned_pages_no_longer_come_from_the_file() {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::FileExt;
+        let (at, page) = (WINDOW.0 + CHUNK, os_page());
+        let file = tempfile::tempfile().unwrap();
+        file.write_all_at(&vec![1; 2 * page], 0).unwrap();
+        let of = Of::File { fd: file.as_fd(), shared: false };
+        let Ok(mapping) = map(&place(at, 2 * page), at, 2 * page, &of) else { panic!("the range is free") };
+        let first = |nth: usize| {
+            // UNSAFE(a byte of the test's own mapping)
+            // SAFETY: AT's two pages are mapped above and read as plain bytes.
+            unsafe { ((at + nth * page) as *const u8).read_volatile() }
+        };
+        assert!(own_pages(at, page));
+        file.write_all_at(&vec![2; 2 * page], 0).unwrap();
+        assert_eq!((first(0), first(1)), (1, 2));
+        mapping.undo();
     }
 
     #[test]

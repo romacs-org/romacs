@@ -19,6 +19,7 @@
 (eval-when-compile (require 'cl-lib))
 ;; The chrome faces, and where a layer ends (`romacs-chrome-bottom').
 (require 'romacs-chrome)
+(require 'romacs-layer-text)
 
 (defgroup romacs-layer nil
   "Buffers shown in a layer over the frame."
@@ -377,7 +378,7 @@ outer position in its parent, and text size in columns and lines."
 (defcustom romacs-layer-toast-timeout 2.5
   "Seconds a message toast shows before it hides, unless the next command
 clears the echo area first.  A command that leaves the same message
-again keeps it up this long from then."
+again keeps it up this long from then.  A question stays until answered."
   :type 'number)
 
 (defcustom romacs-layer-toast-max 1
@@ -393,10 +394,6 @@ message replaces the shown one in place."
   "Widest a toast is, in pixels; never wider than its pane less 24."
   :type 'natnum)
 
-(defcustom romacs-layer-toast-lines 2
-  "Most rows a toast shows; longer text ends in an ellipsis (*Messages* has it all)."
-  :type 'natnum)
-
 (defcustom romacs-layer-toast-position 'window
   "Where message toasts stack.
 `window': from the top-right corner of the selected window's text, inside
@@ -408,10 +405,6 @@ its pane, following the selection and the window's size.
   "Functions offered the echo area's new message before it shows as a
 toast, each called with the text; one returning non-nil has shown it
 otherwise (an eval chip, romacs-eval-chip.el), and no toast shows.")
-
-(defconst romacs-layer--toast-tab-width 8
-  "The tab stops of a toast's text: its buffer's `tab-width', and its
-shaping's, whatever the buffer the message came from.")
 
 (defvar romacs-layer--toast-lasting nil
   "The buffers of toasts the echo area's clearing leaves (`romacs-layer-notify').")
@@ -432,154 +425,6 @@ as `romacs-layer-toast' took it.")
                   tab-width romacs-layer--toast-tab-width)
       (romacs-layer-wrap-words))
     buffer))
-
-(defconst romacs-layer--toast-path-regexp
-  "\\(?:\\`\\|[[:space:]\"'`(]\\)\\(\\(?:/\\|~[^/[:space:]\"'`)]*/\\)[^[:space:]\"'`)]*\\)"
-  "A file name in a message: an absolute or home-relative one (`~/',
-`~USER/'), after a space, a quote or a parenthesis.")
-
-(defun romacs-layer--toast-width (string)
-  "STRING's width in the root frame's columns as the display paints it:
-a glyph the font draws wider than a cell counts as
-painted, which `string-width' does not know; ASCII, and anything where
-the display cannot measure, by `string-width'."
-  (or (and (string-match-p "[^[:ascii:]]" string) (display-graphic-p) (fboundp 'string-pixel-width)
-           (ignore-errors (ceiling (string-pixel-width string) (float (frame-char-width (romacs-chrome-root-frame))))))
-      (string-width string)))
-
-(defun romacs-layer--toast-shorten (name room)
-  "NAME, a file name, at most ROOM columns where it can be: its
-directories dropped from the front behind an ellipsis, then, for a basename
-wider than that, the basename's middle, keeping its end."
-  (if (<= (romacs-layer--toast-width name) room) name
-    (let* ((head (if (string-match "\\`\\(?:/\\|~[^/]*/\\)" name) (match-string 0 name) ""))
-           (dots (truncate-string-ellipsis))
-           (base (file-name-nondirectory name))
-           (dirs (split-string (substring (or (file-name-directory name) head) (length head)) "/" t))
-           (fixed (+ (romacs-layer--toast-width head) (romacs-layer--toast-width (concat dots "/")) (romacs-layer--toast-width base)))
-           (widths (mapcar (lambda (d) (1+ (romacs-layer--toast-width d))) dirs))
-           (total (apply #'+ widths)))
-      ;; Drop directories from the front, each measured once.
-      (while (and dirs (> (+ fixed total) room))
-        (setq total (- total (pop widths)) dirs (cdr dirs)))
-      (if (<= (+ fixed total) room)
-          (concat head dots "/" (mapconcat (lambda (d) (concat d "/")) dirs "") base)
-        (let* ((lead (concat head dots "/"))
-               (left (- room (romacs-layer--toast-width lead) (romacs-layer--toast-width dots)))
-               (suffix (romacs-layer--toast-tail base (max 1 (/ (* 2 left) 3))))
-               (front (truncate-string-to-width base (max 0 (- left (romacs-layer--toast-width suffix))))))
-          (concat lead front dots suffix))))))
-
-(defun romacs-layer--toast-tail (string columns)
-  "The longest end of STRING at most COLUMNS wide as painted (one
-character at least)."
-  (let ((i (length string)) (used 0))
-    (while (and (> i 0) (<= (+ used (char-width (aref string (1- i)))) columns))
-      (setq used (+ used (char-width (aref string (1- i)))) i (1- i)))
-    (substring string (min i (max 0 (1- (length string)))))))
-
-(defun romacs-layer--untab (line)
-  "LINE with each tab as the spaces to its next stop
-\(`romacs-layer--toast-tab-width'), as the toast's window shows it."
-  (if (not (string-search "\t" line)) line
-    (let ((column 0) (width romacs-layer--toast-tab-width))
-      (mapconcat (lambda (c)
-                   (if (eq c ?\t)
-                       (let ((n (- width (% column width)))) (setq column (+ column n)) (make-string n ?\s))
-                     (setq column (+ column (char-width c))) (string c)))
-                 line ""))))
-
-(defun romacs-layer--toast-path-word-p (word)
-  "Whether WORD, a word of a message, is a file name (a quote or a
-parenthesis before it allowed)."
-  (string-match-p "\\`[\"'`(]?\\(?:/\\|~[^/[:space:]]*/\\)" word))
-
-(defun romacs-layer--toast-rows (line columns)
-  "LINE's rows as a window COLUMNS wide wraps it at words: a list of
-strings.  A file name too wide for a row is shortened to fit
-\(`romacs-layer--toast-shorten'); another word too wide is broken across
-rows, as the window breaks it."
-  (let ((words (split-string line " ")) rows (row nil) (used 0))
-    ;; A line one file name's directories make too wide for a row: cut
-    ;; them there, so the line keeps one row with its basename whole.
-    (let ((total -1) (widest -1) path)
-      (cl-loop for tail on words
-               for width = (romacs-layer--toast-width (car tail))
-               do (setq total (+ total 1 width))
-               when (and (> width widest) (romacs-layer--toast-path-word-p (car tail)))
-               do (setq path tail widest width))
-      (when (and path (> total columns))
-        (let* ((word (car path))
-               (room (- columns (- total widest)))
-               (lead (if (string-match "\\`[\"'`(]" word) (match-string 0 word) ""))
-               (base (file-name-nondirectory (substring word (length lead)))))
-          (when (>= room (+ (length lead) (romacs-layer--toast-width (concat (truncate-string-ellipsis) "/")) (romacs-layer--toast-width base)))
-            (setcar path (concat lead (romacs-layer--toast-shorten (substring word (length lead)) (- room (length lead)))))))))
-    (dolist (word words)
-      (let* ((word (if (and (> (romacs-layer--toast-width word) columns) (romacs-layer--toast-path-word-p word))
-                       (let ((lead (if (string-match "\\`[\"'`(]" word) (match-string 0 word) "")))
-                         (concat lead (romacs-layer--toast-shorten (substring word (length lead)) (- columns (length lead)))))
-                     word))
-             (width (romacs-layer--toast-width word)))
-        (cond
-         ((and row (<= (+ used 1 width) columns))
-          (setq row (concat row " " word) used (+ used 1 width)))
-         (t (when row (push row rows))
-            (while (> (romacs-layer--toast-width word) columns)
-              (let ((piece (truncate-string-to-width word columns)))
-                (push piece rows)
-                (setq word (substring word (length piece)))))
-            (setq row word used (romacs-layer--toast-width word))))))
-    (nreverse (if row (cons row rows) rows))))
-
-(defun romacs-layer--toast-text (text columns)
-  "TEXT as a toast COLUMNS wide shows it: its file names abbreviated
-\(`abbreviate-file-name'), its lines wrapped at words into rows as the
-window wraps them, a file name too wide for a row cut in its
-directories, and at most `romacs-layer-toast-lines' rows, the last ending
-in an ellipsis where more follow, never inside a file name.  TEXT itself when it
-fits unchanged; else the rows, one per line."
-  (let* ((abbreviated (replace-regexp-in-string
-                       romacs-layer--toast-path-regexp
-                       (lambda (match) (let ((name (match-string 1 match)))
-                                         (replace-match (if (file-name-absolute-p name) (abbreviate-file-name name) name)
-                                                        t t match 1)))
-                       text t t))
-         (lines (mapcar #'romacs-layer--untab (split-string abbreviated "\n")))
-         (rows (mapcan (lambda (line) (or (romacs-layer--toast-rows line columns) (list ""))) lines))
-         (budget (max 1 romacs-layer-toast-lines)))
-    (cond
-     ((and (equal abbreviated text) (<= (length rows) budget)
-           (seq-every-p (lambda (line) (<= (romacs-layer--toast-width line) columns)) lines))
-      text)
-     ((<= (length rows) budget) (string-join rows "\n"))
-     (t
-      (let* ((kept (seq-take rows budget))
-             (last (car (last kept)))
-             (dots (truncate-string-ellipsis))
-             (ellipsis (romacs-layer--toast-width dots))
-             (words (split-string last " ")))
-        ;; The last row, its words dropped from the end until the ellipsis fits;
-        ;; a file name is dropped whole, never cut.
-        (while (and (cdr words) (> (+ (romacs-layer--toast-width (string-join words " ")) 1 ellipsis) columns))
-          (setq words (butlast words)))
-        (let* ((row (string-join words " "))
-               (row (if (> (+ (romacs-layer--toast-width row) 1 ellipsis) columns)
-                        (if (romacs-layer--toast-path-word-p row)
-                            (romacs-layer--toast-shorten row (- columns 1 ellipsis))
-                          (truncate-string-to-width row (- columns 1 ellipsis)))
-                      row)))
-          ;; A narrow toast has no room for the ellipsis, or a path for its own.
-          (string-join (append (butlast kept)
-                               (list (if (> columns (1+ ellipsis))
-                                         (concat (truncate-string-to-width row (- columns 1 ellipsis)) " " dots)
-                                       (truncate-string-to-width row columns))))
-                       "\n")))))))
-
-(defun romacs-layer--toast-columns (text columns)
-  "The columns a toast of TEXT takes, at most COLUMNS: its widest line's,
-as painted."
-  (min columns (max 1 (apply #'max (mapcar #'romacs-layer--toast-width (split-string text "\n"))))))
 
 (defun romacs-layer--toast-lines (frame text columns)
   "The rows TEXT takes in toast FRAME as its window wraps it, at most
@@ -641,14 +486,16 @@ size), when FRAME is the root frame and where they go moved."
 
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
-downward, newest on top; a toast that would pass its bottom waits hidden."
+downward, the question then the newest on top; a toast that would pass
+its bottom waits hidden, but the question shows past it."
   (pcase-let* ((root (romacs-chrome-root-frame))
                (cw (frame-char-width root)) (ch (frame-char-height root))
                (`(,_ ,area-top ,right ,bottom ,most) (romacs-layer--toast-area))
                (margin 12) (gap 8) (top (+ area-top margin)))
     (romacs-layer--toast-hooks romacs-layer--toasts)
     (setq romacs-layer--toast-placed (cons (romacs-layer--toast-area) romacs-layer--toasts))
-    (dolist (toast romacs-layer--toasts)
+    (dolist (toast (append (seq-filter #'romacs-layer--question-p romacs-layer--toasts)
+                           (seq-remove #'romacs-layer--question-p romacs-layer--toasts)))
       (let* ((frame (romacs-layer--frame (car toast)))
              (border (or (frame-parameter frame 'child-frame-border-width) 0))
              (columns (max 1 (min most (nth 4 toast))))
@@ -668,7 +515,7 @@ downward, newest on top; a toast that would pass its bottom waits hidden."
                        (< top (+ hy (frame-pixel-height host))) (< hy (+ top height (* 2 border))))
               (setq top (+ hy (frame-pixel-height host) gap)))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
-        (if (> (+ top height (* 2 border)) bottom)
+        (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
             (when (frame-visible-p frame) (make-frame-invisible frame))
           ;; A new toast shows above every other layer, the panel too.
           (unless (frame-visible-p frame) (make-frame-visible frame) (raise-frame frame)))
@@ -681,12 +528,42 @@ downward, newest on top; a toast that would pass its bottom waits hidden."
   (romacs-layer-hide buffer)
   (romacs-layer--toast-stack))
 
+(defvar romacs-layer--question nil
+  "The question the next key answers, or nil.  Its toast stays, on top.")
+
+(defun romacs-layer-question (text)
+  "Keep TEXT's toast up as the question the next key answers.
+With TEXT nil it is answered, and its toast goes."
+  (let ((old romacs-layer--question))
+    (setq romacs-layer--question text)
+    (when old (romacs-layer-toast-hide-text old))))
+
+(defun romacs-layer--question-p (toast)
+  "Whether TOAST shows the question the next key answers."
+  (and romacs-layer--question (equal romacs-layer--question (nth 3 toast))))
+
+(defun romacs-layer--toast-time-up (buffer)
+  "Hide the toast showing BUFFER, whose time is up, but not the question's."
+  (unless (romacs-layer--question-p (assq buffer romacs-layer--toasts))
+    (romacs-layer--toast-expire buffer)))
+
+(defun romacs-layer--toast-make-room ()
+  "Take down the toasts a new one leaves no room for, the question aside.
+Return the buffer of the newest taken, its layer still up for reuse, or nil."
+  (let ((gone (nthcdr (1- (max 1 romacs-layer-toast-max))
+                      (seq-remove #'romacs-layer--question-p romacs-layer--toasts))))
+    (mapc (lambda (toast) (cancel-timer (nth 2 toast))) gone)
+    (mapc (lambda (toast) (romacs-layer-hide (car toast))) (cdr gone))
+    (setq romacs-layer--toasts (seq-difference romacs-layer--toasts gone #'eq)
+          romacs-layer--toast-lasting (delq (caar gone) romacs-layer--toast-lasting))
+    (caar gone)))
+
 (defun romacs-layer-toast-clear ()
-  "Hide every toast but the lasting ones (`romacs-layer-notify') as the
-echo area clears.  Nothing to do when none shows: the echo area clears
-after every command that leaves no message."
+  "Hide every toast but the lasting ones (`romacs-layer-notify') and the
+question's as the echo area clears.  Nothing to do when none shows: the
+echo area clears after every command that leaves no message."
   (when romacs-layer--toasts
-    (let ((toasts (seq-remove (lambda (toast) (memq (car toast) romacs-layer--toast-lasting))
+    (let ((toasts (seq-remove (lambda (toast) (or (memq (car toast) romacs-layer--toast-lasting) (romacs-layer--question-p toast)))
                               romacs-layer--toasts)))
       (setq romacs-layer--toasts (seq-difference romacs-layer--toasts toasts #'eq)
             romacs-layer--toast-placed nil)
@@ -719,33 +596,24 @@ TEXT in its place."
   (if (and (equal-including-properties text (nth 3 (car romacs-layer--toasts))) (eq kind (nth 5 (car romacs-layer--toasts))))
       (timer-set-time (nth 2 (car romacs-layer--toasts))
                       (timer-relative-time nil romacs-layer-toast-timeout))
-    (let ((reused nil))
-      (while (>= (length romacs-layer--toasts) (max 1 romacs-layer-toast-max))
-        (let ((oldest (car (last romacs-layer--toasts))))
-          (cancel-timer (nth 2 oldest))
-          (setq romacs-layer--toasts (butlast romacs-layer--toasts))
-          (if (or reused (> (length romacs-layer--toasts) (1- (max 1 romacs-layer-toast-max))))
-              (romacs-layer-hide (car oldest))
-            (setq reused (car oldest)
-                  romacs-layer--toast-lasting (delq reused romacs-layer--toast-lasting)))))
-      (let* ((buffer (or reused (romacs-layer--toast-buffer)))
-             (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
-             (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
-             (columns (nth 4 (romacs-layer--toast-area)))
-             ;; An error leads with the error glyph, shaped with its text in
-             ;; one budget; the text keeps the toast's foreground.
-             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
-        (with-current-buffer buffer
-          (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
-        (let ((frame (romacs-layer--frame buffer)))
-          (modify-frame-parameters frame `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-layer-toast)
-                                           (romacs-layer-glow-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))
-                                           (romacs-layer-outline-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))))
-          (set-window-start (frame-root-window frame) 1))
-        (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-expire buffer) text
-                    (romacs-layer--toast-columns shown columns) kind)
-              romacs-layer--toasts)
-        (romacs-layer--toast-stack)))))
+    (let* ((buffer (or (romacs-layer--toast-make-room) (romacs-layer--toast-buffer)))
+           (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
+           (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
+           (columns (nth 4 (romacs-layer--toast-area)))
+           ;; An error leads with the error glyph, shaped with its text in
+           ;; one budget; the text keeps the toast's foreground.
+           (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
+      (let ((frame (romacs-layer--frame buffer)))
+        (modify-frame-parameters frame `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-layer-toast)
+                                         (romacs-layer-glow-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))
+                                         (romacs-layer-outline-face . ,(and (eq kind 'error) 'romacs-layer-toast-error))))
+        (set-window-start (frame-root-window frame) 1))
+      (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text
+                  (romacs-layer--toast-columns shown columns) kind)
+            romacs-layer--toasts)
+      (romacs-layer--toast-stack))))
 
 ;; A command's error, reported by the command loop, and an undefined key's
 ;; message show as error toasts (`romacs-complete--message').

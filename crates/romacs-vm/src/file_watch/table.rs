@@ -188,6 +188,11 @@ impl Table {
         self.watches.get(&id).is_some_and(Watch::is_dir_watch)
     }
 
+    /// Whether a watch still needs directory WD.
+    pub(super) fn has_dir(&self, wd: i32) -> bool {
+        self.dirs.contains_key(&wd)
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn watches_file(&self, wd: i32, name: &[u8]) -> bool {
         self.dirs.get(&wd).is_some_and(|entry| entry.by_name.contains_key(name))
@@ -196,11 +201,6 @@ impl Table {
     #[cfg(target_os = "macos")]
     pub(super) fn watches_directory(&self, wd: i32) -> bool {
         self.dirs.get(&wd).is_some_and(|entry| !entry.dir_watches.is_empty())
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn directory_of(&self, id: WatchId) -> Option<i32> {
-        self.watches.get(&id).map(|watch| watch.wd)
     }
 
     #[cfg(target_os = "macos")]
@@ -245,8 +245,8 @@ impl Table {
         id
     }
 
-    /// Remove watch ID, returning `(rm_wd, pending_deleted, deadline_changed)`:
-    /// the kernel WD to remove when that directory's last watch left, an
+    /// Remove watch ID, returning `(wd, pending_deleted, deadline_changed)`:
+    /// the directory the watch was under, for the backend to release, an
     /// already-read pending `moved-from` for ID converted to `deleted` (matching
     /// GNU `file-notify--pending-rename`), and whether the rename deadline was
     /// cleared.
@@ -271,8 +271,9 @@ impl Table {
                 deadline_changed = true;
             }
         }
-        let rm_wd = self.unlink_watch(id);
-        (rm_wd, pending_deleted, deadline_changed)
+        let wd = self.watches.get(&id).map(|watch| watch.wd);
+        self.unlink_watch(id);
+        (wd, pending_deleted, deadline_changed)
     }
 
     /// Snapshot of `(wd, path, kernel_mask)` for every active directory watch,

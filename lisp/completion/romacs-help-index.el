@@ -8,9 +8,12 @@
 ;; definition in a library not loaded yet is no symbol it can list.  This
 ;; index names them: every definition of the libraries
 ;; `definition-prefixes' names, by kind, read from their sources without
-;; loading them.  A worker VM makes it (`romacs-help-index-build'), so the
+;; loading them.  A worker VM makes it (`romacs-help-index-pieces'), so the
 ;; main VM never waits: the first help listing asks for it
-;; (`romacs-help-index-request') and lists without it until it arrives.
+;; (`romacs-help-index-request') and lists without it until it arrives, as
+;; text the main VM reads in short steps (`romacs-help-index--take'): the
+;; same index sent as one frozen table took it 56 to 90 ms to decode, all
+;; at once.
 ;; The worker keeps it in a file under the user's cache directory, keyed
 ;; by each source's name, size and modification time, and reads it from
 ;; there while no source changed; a library registered since, or a
@@ -183,6 +186,24 @@ kept there.  Runs in a worker (`romacs-help-index-request')."
           (romacs-help-index--write-cache cache key index)
           index))))
 
+(defconst romacs-help-index--piece-names 100
+  "The most names in one piece of an index (`romacs-help-index-pieces').")
+
+(defun romacs-help-index-pieces (libraries path cache)
+  "`romacs-help-index-build's index of LIBRARIES, PATH and CACHE as text:
+a list of strings, each a printed ((KIND . LIBRARY) NAME...), which reads
+in a fraction of a millisecond.  Runs in a worker."
+  (let ((names (make-hash-table :test 'equal)) (pieces nil)
+        (print-length nil) (print-level nil))
+    (maphash (lambda (name entry)
+               (dolist (definition entry) (push name (gethash definition names))))
+             (romacs-help-index-build libraries path cache))
+    (maphash (lambda (definition names)
+               (dolist (some (seq-partition names romacs-help-index--piece-names))
+                 (push (prin1-to-string (cons definition some)) pieces)))
+             names)
+    pieces))
+
 ;;;; The index in the main VM
 
 (defvar romacs-help-index nil
@@ -194,6 +215,13 @@ made it, else nil.")
 
 (defvar romacs-help-index--future nil
   "The job making the index, while it runs.")
+
+(defvar romacs-help-index--taking nil
+  "What the latest job made, while it is read: (PIECES . INDEX), the
+pieces left (`romacs-help-index-pieces') and the table so far.")
+
+(defvar romacs-help-index--waiting nil
+  "Functions to call once the latest job has ended (`romacs-help-index-then').")
 
 (defvar romacs-help-index-last-error nil
   "The last error a job making the index ended with.")
@@ -223,8 +251,9 @@ Leave absolute names to the worker, avoiding their file name handlers here."
 
 (defun romacs-help-index--start (libraries dirs)
   "Remember and submit the snapshot of LIBRARIES and DIRS."
-  (setq romacs-help-index--asked (list libraries dirs))
-  (let ((future (isolate-spawn 'romacs-help-index-build libraries dirs
+  (setq romacs-help-index--asked (list libraries dirs)
+        romacs-help-index--taking nil)
+  (let ((future (isolate-spawn 'romacs-help-index-pieces libraries dirs
                                (romacs-help-index--cache-file)
                                :name "help-index" :require '(romacs-help-index))))
     (setq romacs-help-index--future future)
@@ -243,14 +272,62 @@ makes none."
                                       (mapcar #'copy-sequence dirs))))
       (error (setq romacs-help-index-last-error err romacs-help-index--asked nil)))))
 
+(defconst romacs-help-index--step 0.001
+  "Seconds of an index's pieces the main VM reads at a time.")
+
+(defun romacs-help-index--take (taking)
+  "Read pieces of TAKING (`romacs-help-index--taking') for one step, and
+the rest from a timer, so no key waits for more than a step.  The index
+is the session's once whole.  A job asked for since ends this.  TAKING is
+emptied as it is read: a timer that ran may be kept, its arguments too."
+  (if (not (eq taking romacs-help-index--taking))
+      (setcar taking nil)
+    (condition-case err
+        (let ((end (+ (float-time) romacs-help-index--step)) (index (cdr taking))
+              ;; A timer runs in the user's buffer, whose shorthands are not the text's.
+              (read-symbol-shorthands nil))
+          (while (when (car taking)
+                   (pcase-let ((`(,definition . ,names) (car (read-from-string (pop (car taking))))))
+                     (dolist (name names) (push definition (gethash name index))))
+                   (< (float-time) end)))
+          (if (car taking)
+              (run-at-time 0.01 nil #'romacs-help-index--take taking)
+            (setq romacs-help-index index)
+            (romacs-help-index--ended)))
+      ((error quit) (setcar taking nil) (romacs-help-index--fail err)))))
+
+(defun romacs-help-index--fail (err)
+  "The latest job ended with ERR: a later listing asks again."
+  (setq romacs-help-index-last-error err romacs-help-index--asked nil)
+  (romacs-help-index--ended))
+
+(defun romacs-help-index--ended ()
+  "The latest job has ended, its index whole or lost: tell who waits."
+  (let ((waiting (nreverse romacs-help-index--waiting)))
+    (setq romacs-help-index--taking nil romacs-help-index--waiting nil)
+    (dolist (function waiting)
+      (with-demoted-errors "Help index: %S" (funcall function)))))
+
+(defun romacs-help-index-then (function)
+  "Return the index, or `pending' and call FUNCTION once the job making it
+has ended, its index read.  Return nil without a job to wait for, as when
+one failed."
+  (or romacs-help-index
+      (progn (unless romacs-help-index-last-error (romacs-help-index-request))
+             (when (or romacs-help-index--future romacs-help-index--taking)
+               (push function romacs-help-index--waiting)
+               'pending))))
+
 (defun romacs-help-index--done (future)
   "FUTURE, a job making the index, has resolved: take its index."
   (when (eq future romacs-help-index--future)
     (setq romacs-help-index--future nil)
     (condition-case err
-        (setq romacs-help-index (isolate-await future 0))
-      ;; A later listing asks again.
-      ((error quit) (setq romacs-help-index-last-error err romacs-help-index--asked nil)))))
+        (let ((pieces (isolate-await future 0)))
+          (setq romacs-help-index--taking
+                (cons pieces (make-hash-table :test 'equal :size (* 20 (length pieces))))))
+      ((error quit) (romacs-help-index--fail err)))
+    (when romacs-help-index--taking (romacs-help-index--take romacs-help-index--taking))))
 
 (provide 'romacs-help-index)
 ;;; romacs-help-index.el ends here

@@ -9,6 +9,7 @@
 //! file is done (`C-x #`), as emacsclient does. Options it does not know
 //! are the server's launch options, used only when it starts one.
 use romacs_display_runtime::render_thread::DisplaySelection;
+use romacs_vm::host::LAUNCH_COLOURS;
 use serde_json::{Value as Json, json};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
@@ -172,8 +173,9 @@ fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
 pub(crate) fn unit(name: &str) -> String { format!("romacs-server-{name}") }
 
 /// The `systemd-run` command that starts server NAME's transient unit:
-/// EXE serving NAME with LAUNCH, in HOME, without the variables UNSET.
-fn unit_command(name: &str, exe: &Path, home: &Path, unset: &[&str], launch: &[String]) -> std::process::Command {
+/// EXE serving NAME with LAUNCH, in HOME, without the variables UNSET and
+/// with a restart's COLOURS.
+fn unit_command(name: &str, exe: &Path, home: &Path, unset: &[&str], colours: Option<&std::ffi::OsStr>, launch: &[String]) -> std::process::Command {
     let mut command = romacs_vm::host::child("systemd-run");
     command.args(["--user", "--quiet", "--collect", "-p", "OOMPolicy=continue"])
         .args(["-p", &format!("UnsetEnvironment={}", unset.join(" "))])
@@ -205,6 +207,7 @@ fn unit_command(name: &str, exe: &Path, home: &Path, unset: &[&str], launch: &[S
         setting.push(&key);
         command.arg(setting);
     }
+    if let Some(colours) = colours { command.env(LAUNCH_COLOURS, colours).arg(format!("--setenv={LAUNCH_COLOURS}")); }
     command.arg("--").arg(exe).args(["--serve", name]).args(launch);
     command
 }
@@ -218,6 +221,9 @@ fn start(request: &Request) -> Result<Option<Started>, String> {
     // Absent client variables must not come back from the user manager.
     let display_vars = ["DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"];
     let mut unset = romacs_vm::host::LAUNCH_MARKERS.to_vec();
+    // A restart gave them for the server.
+    let colours = std::env::var_os(LAUNCH_COLOURS);
+    if colours.is_some() { unset.retain(|name| *name != LAUNCH_COLOURS); }
     unset.extend(display_vars.into_iter().filter(|name| std::env::var_os(name).is_none()));
     if display.wayland_socket().is_none() && !unset.contains(&"WAYLAND_DISPLAY") {
         unset.push("WAYLAND_DISPLAY");
@@ -225,11 +231,11 @@ fn start(request: &Request) -> Result<Option<Started>, String> {
     unset.push("WAYLAND_SOCKET");
     let exe = std::env::current_exe().map_err(|e| format!("own executable: {e}"))?;
     let home = std::env::var_os("HOME").unwrap_or_else(|| "/".into());
-    let mut launch = server_launch(&request.launch);
+    let mut launch = request.launch.clone();
     launch.extend(window_options(request).iter().map(ToString::to_string));
     // A systemd user unit is Linux's; macOS goes straight to the detached server.
     if cfg!(target_os = "linux") {
-        let output = unit_command(&request.name, &exe, Path::new(&home), &unset, &launch)
+        let output = unit_command(&request.name, &exe, Path::new(&home), &unset, colours.as_deref(), &launch)
             .stdin(std::process::Stdio::null()).output();
         match output {
             Ok(output) if output.status.success() => return Ok(None),
@@ -269,6 +275,7 @@ struct Started {
 fn launch_detached(launch: &Launch<'_>) -> Result<Option<i32>, String> {
     let mut detached = detached(launch.exe);
     for name in launch.unset { detached.env_remove(name); }
+    if let Some(colours) = std::env::var_os(LAUNCH_COLOURS) { detached.env(LAUNCH_COLOURS, colours); }
     detached.args(launch.args)
         .current_dir(launch.home).stdin(std::process::Stdio::null())
         .stdout(launch.log.try_clone().map_err(|e| e.to_string())?).stderr(launch.log.try_clone().map_err(|e| e.to_string())?);
@@ -374,13 +381,6 @@ fn crash_notice(name: &str, result: &str, code: &str, status: &str) -> Option<(S
         _ => result.to_owned(),
     };
     Some((format!("Romacs exited ({how})"), format!("Log: journalctl --user -u {}", unit(name))))
-}
-
-/// LAUNCH as a server's: GNU's Lisp (`--loadup`) unless it names a mode,
-/// since a server runs server.el.
-fn server_launch(launch: &[String]) -> Vec<String> {
-    let mode = launch.iter().any(|a| ["--loadup", "--gnu-lisp", "--no-gnu-lisp"].contains(&a.as_str()));
-    (!mode).then(|| "--loadup".to_owned()).into_iter().chain(launch.iter().cloned()).collect()
 }
 
 /// The unit's last journal lines, for a server that did not start.
@@ -600,12 +600,25 @@ mod tests {
     /// command still follows systemd-run's options.
     #[test]
     fn the_server_unit_never_swaps() {
-        let command = unit_command("work", Path::new("/bin/romacs"), Path::new("/home/u"), &["DISPLAY"], &args(&["-Q"]));
+        let command = unit_command("work", Path::new("/bin/romacs"), Path::new("/home/u"), &["DISPLAY"], None, &args(&["-Q"]));
         let argv: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         let options = &argv[..argv.iter().position(|arg| arg == "--").unwrap()];
         assert!(options.windows(2).any(|pair| pair == ["-p", "MemorySwapMax=0"]), "{options:?}");
         assert!(options.contains(&"--unit=romacs-server-work".to_string()));
         assert!(argv.ends_with(&args(&["--", "/bin/romacs", "--serve", "work", "-Q"])), "{argv:?}");
+    }
+
+    /// A restart's client gives its colours to the server's unit, by name:
+    /// the value stays out of the command line, as every other variable's.
+    #[test]
+    fn a_restarts_colours_reach_the_server_unit() {
+        let given = |colours: Option<&str>| {
+            let command = unit_command("work", Path::new("/bin/romacs"), Path::new("/home/u"), &[], colours.map(std::ffi::OsStr::new), &[]);
+            let value = command.get_envs().find(|(name, _)| *name == LAUNCH_COLOURS).and_then(|(_, value)| value.map(ToOwned::to_owned));
+            (value, command.get_args().any(|arg| arg == "--setenv=ROMACS_LAUNCH_COLOURS"))
+        };
+        assert_eq!(given(Some("#eff1f5")), (Some("#eff1f5".into()), true));
+        assert_eq!(given(None), (None, false));
     }
 
     #[test]
@@ -650,12 +663,6 @@ mod tests {
         let request = parse(&args(&["--server=s", "--stop=all", "-e", "(+ 1 2)"]), Path::new("/")).unwrap();
         assert_eq!((request.stop.as_deref(), request.eval.as_deref()), (Some("all"), Some("(+ 1 2)")));
         assert!(parse(&args(&["--server=s", "--stop=maybe"]), Path::new("/")).is_err());
-    }
-
-    #[test]
-    fn a_server_runs_gnu_lisp_unless_told_a_mode() {
-        assert_eq!(server_launch(&args(&["-Q"])), args(&["--loadup", "-Q"]));
-        assert_eq!(server_launch(&args(&["--gnu-lisp"])), args(&["--gnu-lisp"]));
     }
 
     #[test]

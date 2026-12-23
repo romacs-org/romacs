@@ -3,16 +3,31 @@
 //! engine may not park, the same wait is made in place. Only the turn
 //! that started a job takes its answer: the continuation keeps its id.
 //! Each kind says where its tickets are kept and how its answer reads.
+//!
+//! A quick file call is no wait to the Lisp that makes it: it is held in
+//! place first (`HOLDS`), so a check and the act on it stay in one turn.
+//! A slow disk still parks it, once the turn has held its peers `HOLD`,
+//! and so does a key, which waits for nothing but the turn.
 use super::{Fault, Leaf, Value};
 use crate::prim::{Next, Step};
 use crate::quit::{Quit, WaitRecord};
 use crate::worker_jobs::{Ticket, JobTickets};
+use std::time::Duration;
+
+/// How often a hold looks for a key, which ends it: under a frame.
+const KEY_LOOK: Duration = Duration::from_millis(4);
+
+/// The longest a turn holds its peers for quick answers, in all, each time
+/// it runs: a walk of a slow disk may not add its calls' holds up.
+pub(crate) const HOLD: Duration = Duration::from_millis(50);
 
 /// A job's answer, its tickets kept in the VM, its value made on its turn.
 pub(crate) trait Parked: Sized + Send + 'static {
     /// The wait's site, and what a failed wait says.
     const SITE: &'static str;
     const WAITING: &'static str;
+    /// Whether the turn waits in place for a quick answer before it parks.
+    const HOLDS: bool = false;
     /// When starting WORK commits a side effect, a quit may stop a
     /// queued job. Once it starts, hold the press until the call returns.
     fn commits(_args: &[Value]) -> bool { false }
@@ -21,6 +36,21 @@ pub(crate) trait Parked: Sized + Send + 'static {
 }
 
 impl Leaf<'_> {
+    /// Hold the turn on FD while its share of `HOLD` lasts and no key
+    /// waits. A press waits it out: the look before the park takes it.
+    pub(in crate::prim) fn job_hold(&mut self, fd: std::os::fd::RawFd) {
+        let began = crate::host::monotonic();
+        let share = HOLD.saturating_sub(self.vm.owner_turns.held);
+        let mut held = Duration::ZERO;
+        while held < share && !self.vm.host_key_pending() {
+            // A failed poll is the park's to report.
+            let polled = crate::subprocess::poll_retrying(&[(fd, libc::POLLIN)], Some(KEY_LOOK.min(share.saturating_sub(held))), || false);
+            held = crate::host::monotonic().saturating_duration_since(began);
+            if polled.is_err() || polled.is_ok_and(|revents| revents[0] != 0) { break; }
+        }
+        self.vm.owner_turns.held += held;
+    }
+
     /// Park on TICKET until its answer is in. Keep ARGS on the
     /// turn's stack, for finish. The worker never sees them.
     pub(crate) fn job_park<T: Parked>(&mut self, ticket: Ticket<T>, args: &[Value]) -> Next {

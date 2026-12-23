@@ -144,23 +144,54 @@ buffer."
   (let ((window-restore-killed-buffer-windows t))
     (window-state-put state (frame-root-window frame) 'safe)))
 
-(defun warm-restart--put-again-on-resize (frame state saved)
-  "Lay STATE out in FRAME again if its size changes before the first
+(defvar warm-restart--layouts nil
+  "What the last restore laid out, until the first command: a list of
+\(FRAME SIZE SHOWN STATE SAVED), FRAME's pixel size and windows
+\(`warm-restart--frame-shown') after STATE was put in it, and SAVED, the
+image's state, for the windows' histories (`warm-restart--put-noted').")
+
+(defun warm-restart--frame-size (frame)
+  "FRAME's width and height in pixels."
+  (cons (frame-pixel-width frame) (frame-pixel-height frame)))
+
+(defun warm-restart--frame-shown (frame)
+  "FRAME's windows in order, each with its buffer."
+  (mapcar (lambda (window) (cons window (window-buffer window)))
+          (window-list frame 'never (frame-first-window frame))))
+
+(defun warm-restart--lay-out-frame (frame state saved)
+  "Lay STATE out in FRAME, and again if its size changes before the first
 command: a new window gets its size from the compositor only after
-startup, and the layout's sizes were the old frame's.  SAVED is the
-image's state, for the windows' histories (`warm-restart--put-noted')."
-  (let ((size (list (frame-pixel-width frame) (frame-pixel-height frame)))
-        again stop)
-    (setq stop (lambda ()
-                 (remove-hook 'window-size-change-functions again)
-                 (remove-hook 'pre-command-hook stop))
-          again (lambda (changed)
-                  (when (and (eq changed frame) (frame-live-p frame)
-                             (not (equal size (list (frame-pixel-width frame) (frame-pixel-height frame)))))
-                    (funcall stop)
-                    (warm-restart--put-noted frame state saved))))
-    (add-hook 'window-size-change-functions again)
-    (add-hook 'pre-command-hook stop)))
+startup, and the layout's sizes were the old frame's.  SAVED is as in
+`warm-restart--layouts'."
+  (warm-restart--put-noted frame state saved)
+  (push (list frame (warm-restart--frame-size frame) (warm-restart--frame-shown frame) state saved)
+        warm-restart--layouts)
+  (add-hook 'window-size-change-functions #'warm-restart--resized)
+  (add-hook 'pre-command-hook #'warm-restart--forget-layouts))
+
+(defun warm-restart--forget-layouts ()
+  "The windows are the user's: no layout is put again."
+  (setq warm-restart--layouts nil warm-restart--history-names nil)
+  (remove-hook 'window-size-change-functions #'warm-restart--resized)
+  (remove-hook 'pre-command-hook #'warm-restart--forget-layouts))
+
+(defun warm-restart--resized (_frame)
+  "Put the layout again in a frame whose size changed.  Not while a restore
+is under way: a handler may be waiting in a window that would go.  Its
+end does it (`warm-restart--report')."
+  (unless (eq warm-restart--operation 'restore) (warm-restart--put-again)))
+
+(defun warm-restart--put-again ()
+  "Lay out again, once, each frame whose size is not the one it was laid
+out at, unless its windows are no longer those: one was deleted, or
+shows what the user, a warning or the command line asked for."
+  (dolist (layout warm-restart--layouts)
+    (pcase-let ((`(,frame ,size ,shown ,state ,saved) layout))
+      (when (and (frame-live-p frame) (not (equal size (warm-restart--frame-size frame))))
+        (setq warm-restart--layouts (remq layout warm-restart--layouts))
+        (when (equal shown (warm-restart--frame-shown frame))
+          (warm-restart--put-noted frame state saved))))))
 
 (defvar warm-restart--histories nil
   "Each window a restore laid out before all its buffers were back, with
@@ -169,9 +200,8 @@ the buffers it had shown before and after as its image saved them:
 
 (defvar warm-restart--history-names nil
   "Once a restore laid out early has every buffer back, its names
-\(`warm-restart--names'): a layout put again
-\(`warm-restart--put-again-on-resize') gives its windows their histories
-at once.")
+\(`warm-restart--names'): a layout put again (`warm-restart--put-again')
+gives its windows their histories at once.")
 
 (defun warm-restart--put-noted (frame state saved)
   "Lay STATE out in FRAME and note the histories SAVED, its image's state,
@@ -215,30 +245,28 @@ showed since."
                                        when (and buffer (not (memq buffer had))) collect buffer)))))))
   (setq warm-restart--histories nil))
 
-(defun warm-restart--restore-frames (frames names)
-  "Lay out FRAMES' window states; NAMES is `warm-restart--live-leaf''s.
-The first frame's goes in the selected frame; another needs a new frame."
-  (cl-loop for spec in frames
-           for first = t then nil
-           for frame = (if first (selected-frame) (ignore-errors (make-frame)))
-           for state = (let ((state (plist-get spec :state)))
-                         (cons (car state) (warm-restart--live-tree (cdr state) names)))
-           if (frame-live-p frame)
-           do (warm-restart--put-noted frame state (plist-get spec :state))
-           and do (warm-restart--put-again-on-resize frame state (plist-get spec :state))
-           else do (push (list :frame (1+ (length warm-restart--problems)) :reason "no frame for its windows")
-                         warm-restart--problems)))
-
 (defun warm-restart--marker (buffer pos)
   "A marker at POS in BUFFER, or nil when BUFFER is not live."
   (and (buffer-live-p buffer) (with-current-buffer buffer (copy-marker (min pos (1+ (buffer-size)))))))
 
 (defun warm-restart--show-windows (form records buffers)
-  "Order BUFFERS by RECORDS and lay out FORM's windows, recording failures."
+  "Order BUFFERS by RECORDS and lay out FORM's windows; what failed.
+The first frame's go in the selected frame; another's need a new frame."
   (warm-restart--order records buffers)
-  (condition-case err
-      (warm-restart--restore-frames (plist-get form :frames) (warm-restart--names records buffers))
-    (error (push (list :frame 1 :reason (error-message-string err)) warm-restart--problems))))
+  (let ((problems nil))
+    (condition-case err
+        (let ((names (warm-restart--names records buffers)))
+          (warm-restart--forget-layouts)
+          (cl-loop for spec in (plist-get form :frames)
+                   for number from 1
+                   for frame = (if (= number 1) (selected-frame) (ignore-errors (make-frame)))
+                   for state = (let ((state (plist-get spec :state)))
+                                 (cons (car state) (warm-restart--live-tree (cdr state) names)))
+                   if (frame-live-p frame)
+                   do (warm-restart--lay-out-frame frame state (plist-get spec :state))
+                   else do (push (list :frame number :reason "no frame for its windows") problems)))
+      (error (push (list :frame 1 :reason (error-message-string err)) problems)))
+    problems))
 
 (provide 'warm-restart-windows)
 ;;; warm-restart-windows.el ends here

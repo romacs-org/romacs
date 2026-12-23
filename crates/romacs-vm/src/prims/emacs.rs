@@ -21,7 +21,7 @@ fn installed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next { run_hook(cx
 fn run_hook(cx: &mut Leaf<'_>, saved: &[Value]) -> Next {
     let noninteractive = cx.intern("noninteractive");
     let batch = cx.variable_value(noninteractive)?.unwrap_or(Value::NIL) != Value::NIL;
-    // A VM without subr.el (the bare workspace) has only the batch runner.
+    // A VM without subr.el has only the batch runner.
     let query = cx.intern("run-hook-query-error-with-timeout");
     let f = if batch || cx.symbol_function(query)? == Value::NIL { cx.intern("romacs--safe-run-hooks") } else { query };
     let hook = cx.intern("kill-emacs-hook");

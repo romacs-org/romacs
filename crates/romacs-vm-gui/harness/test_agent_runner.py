@@ -47,7 +47,13 @@ def sleeper(base, name, **options):
 def workflow(args, name, base):
     """A workflow for the tests: NAME says how it ends."""
     (base / 'ran').write_text(json.dumps({'pid': os.getpid(), 'started': time.time()}))
-    if name.startswith('slow'):
+    if name in ('slow-a', 'slow-b'):
+        peer = 'slow-b' if name == 'slow-a' else 'slow-a'
+        if not until((base.parent / peer / 'ran').exists):
+            return {'ok': False, 'error': 'peer did not start'}
+    if name == 'wait-cleanup' and not until((base.parent / 'cleaning').exists):
+        return {'ok': False, 'error': 'cleanup did not start'}
+    if name == 'slow':
         time.sleep(1.0)
     if name == 'dies':
         # One process in its session, one detached (found by the sweep), then
@@ -105,8 +111,8 @@ def agent_results(folder, expected):
 
 
 class Run(unittest.TestCase):
-    def run_all(self, names, jobs):
-        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+    def run_all(self, names, jobs, out=None):
+        out = out or Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             status = agent_runner.run(names, workflow, sweep, types.SimpleNamespace(jobs=jobs), out)
@@ -165,27 +171,26 @@ class Run(unittest.TestCase):
         self.assertEqual(agent_runner.report(summary), {'status': 'FAIL', 'failed': ['exits-3']})
 
     def test_a_workflow_starting_while_another_is_cleaned_up(self):
-        # The first to end is held in its cleanup, unreaped, until the next
-        # has started in the freed place; both end cleanly, nothing left.
-        real, isolated, held, bases = agent_runner.end_group, agent_runner.isolated, [], {}
-
-        def in_base(function, sweep, args, name, base):
-            bases[name] = base
-            return isolated(function, sweep, args, name, base)
+        # The first to end is held in its cleanup, unreaped, while the next
+        # starts in the freed place; both end cleanly, nothing left.
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+        real, held = agent_runner.end_group, []
 
         def end_group(pgid):
-            if not held:
+            if pgid == self.ran(out, 'good')['pid']:
                 held.append(time.time())
-                held.append(until(lambda: 'slow-b' in bases and (bases['slow-b'] / 'ran').exists()))
+                (out / 'cleaning').touch()
+                until((out / 'during-cleanup' / 'ran').exists)
+                held.append(time.time())
             return real(pgid)
-        with mock.patch.object(agent_runner, 'end_group', end_group), \
-                mock.patch.object(agent_runner, 'isolated', in_base):
-            status, out, summary = self.run_all(['good', 'slow-a', 'slow-b'], 2)
-        self.assertEqual(status, 0)
+
+        with mock.patch.object(agent_runner, 'end_group', end_group):
+            status, out, summary = self.run_all(['good', 'wait-cleanup', 'during-cleanup'], 2, out)
+        self.assertEqual(status, 0, summary)
         self.assertTrue(all(row['ok'] and 'outlived' not in row for row in summary.values()), summary)
-        # good ends first; slow-b starts once slow-a's place frees, within good's cleanup.
-        self.assertLess(held[0], self.ran(out, 'slow-b')['started'])
-        self.assertTrue(held[1], 'slow-b did not start during the cleanup')
+        started = self.ran(out, 'during-cleanup')['started']
+        self.assertLess(held[0], started)
+        self.assertLess(started, held[1])
         self.assertFalse(any(alive(self.ran(out, name)['pid']) for name in summary))
 
     def test_a_workflow_named_twice_is_refused(self):

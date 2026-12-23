@@ -13,6 +13,9 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(require 'warm-restart-kept-out)
+
+(defvar desktop-locals-to-save)
 (declare-function romacs--session-image-read "session_image.rs" (file))
 
 ;;;; The protocol packages use
@@ -43,9 +46,8 @@ session that is no buffer (romacs-live.el's ledger of live files).")
   "Non-nil while a reset writes its image (`romacs-session-reset'):
 `buffers' carries the file buffers and their windows, `unsaved' only
 the buffers holding unsaved text; neither carries the kill ring,
-registers, histories, `warm-restart-globals' or any image part.  A
-buffer a package restores (an agent's chat) is carried either way: what
-it shows lives outside the session.")
+registers or any image part.  A buffer a package restores (an agent's
+chat) is carried either way: what it shows lives outside the session.")
 
 (defvar warm-restart-blocker-functions nil
   "Abnormal hook naming why the current buffer cannot be handed over now.
@@ -56,6 +58,14 @@ buffer-locally.")
   "Non-nil when this buffer is a view its package rebuilds.
 A string is the reason listed.  A writable buffer with unsaved edits is
 carried anyway.")
+
+(defvar-local warm-restart-unsaved-data-function nil
+  "A function returning the text typed in this buffer and saved nowhere else.
+It returns nil or a blank string when there is none, and stars its secrets
+before it strips their properties (`warm-restart-redacted').  For a buffer
+its package carries as data (`desktop-save-buffer'), which no
+`buffer-modified-p' speaks for: a crash of the session restoring it gives
+this text back.")
 
 (defvar-local warm-restart-buffer-id nil
   "This buffer's identity in session images, made at its first image:
@@ -76,8 +86,11 @@ XDG state directory."
 
 (defconst warm-restart--schema 1 "The image form's schema.")
 
+(defvar warm-restart--operation nil
+  "The session handover in progress, `restore' or `restart', across turns.")
+
 (defvar warm-restart--problems nil
-  "What went wrong in the restore running now, as `lost'-style entries.")
+  "What went wrong in the record being restored, as `lost'-style entries.")
 
 (defvar warm-restart-last-report nil
   "What the last restore did, as a plist: the image, the buffers restored,
@@ -94,6 +107,14 @@ what the image did not carry (:lost), problems, and timings.")
     (let ((id (format "%d-%s-%d" (emacs-pid) (format-time-string "%s%N") (random 1000000))))
       (setq warm-restart-buffer-id (cons id (current-buffer)))
       id)))
+
+(defun warm-restart--take-id (id)
+  "Give the current buffer, which holds the text of image record ID, that
+ID, unless a live buffer has it: a later image then names it the same."
+  (unless (cl-some (lambda (buffer)
+                     (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer)))
+                   (buffer-list))
+    (setq warm-restart-buffer-id (cons id (current-buffer)))))
 
 (defconst warm-restart--shell-modes
   '(eshell-mode comint-mode term-mode inferior-emacs-lisp-mode)
@@ -130,6 +151,19 @@ one over the transcript."
   "Whether NAME is a transcript's (`warm-restart--transcript-name')."
   (string-match-p " (transcript)\\(<[0-9]+>\\)?\\'" name))
 
+;;;; What of a buffer is data
+
+(defun warm-restart--package-locals (locals)
+  "The entries of LOCALS, (VAR . VALUE), that are a buffer's data: a
+companion's or a transcript's header, and, where its package made
+`desktop-locals-to-save' local, that and what the package added to it.
+The rest are settings, which only an older image carries."
+  (let ((added (seq-difference (alist-get 'desktop-locals-to-save locals)
+                               (default-value 'desktop-locals-to-save))))
+    (seq-filter (lambda (cell)
+                  (memq (car cell) (append '(header-line-format buffer-offer-save desktop-locals-to-save) added)))
+                locals)))
+
 ;;;; Portable data
 
 (defun warm-restart--portable-p (object)
@@ -160,27 +194,57 @@ three.  Shared and circular structure is walked once."
              (and good (ok tail)))))
       (ok object))))
 
-(defun warm-restart--redacted (text)
-  "TEXT, a string, without its properties, each character marked
-`romacs-secret' replaced by `*', one for one, so every position stays
-where it was."
-  (let ((pos 0) (end (length text)) pieces)
-    (while (< pos end)
-      (let ((next (or (next-single-property-change pos 'romacs-secret text) end)))
-        (push (if (get-text-property pos 'romacs-secret text)
-                  (make-string (- next pos) ?*)
-                (substring-no-properties text pos next))
-              pieces)
-        (setq pos next)))
-    (apply #'concat (nreverse pieces))))
+(defun warm-restart--holds-secret-p (object)
+  "Whether OBJECT is a secret (`warm-restart--secret-p') or holds one in any
+container `warm-restart--portable-p' admits: a list, a vector, a hash
+table's keys and values, a string's properties.  Each is walked once."
+  (let ((todo (list object)) (seen nil) (found nil))
+    (while (and todo (not found))
+      (let ((x (pop todo)))
+        (unless (or (symbolp x) (numberp x) (and seen (gethash x seen)))
+          (puthash x t (or seen (setq seen (make-hash-table :test #'eq))))
+          (cond ((stringp x) (setq found (warm-restart--secret-p x)) (push (object-intervals x) todo))
+                ((consp x) (push (cdr x) todo) (push (car x) todo))
+                ((and (vectorp x) (not (recordp x))) (mapc (lambda (o) (push o todo)) x))
+                ((hash-table-p x) (maphash (lambda (k v) (push k todo) (push v todo)) x))))))
+    found))
 
 (defun warm-restart--strip (object &optional keep)
   "OBJECT with each string in it starred where it holds a secret
-\(`warm-restart--redacted') and, unless KEEP, without text properties."
-  (cond ((stringp object) (if (or (not keep) (warm-restart--secret-p object)) (warm-restart--redacted object) object))
-        ((proper-list-p object) (mapcar (lambda (o) (warm-restart--strip o keep)) object))
-        ((consp object) (cons (warm-restart--strip (car object) keep) (warm-restart--strip (cdr object) keep)))
-        (t object)))
+\(`warm-restart-redacted'), wherever `warm-restart--holds-secret-p' looks,
+and, unless KEEP, without text properties.  OBJECT itself stays as it is:
+what needs a change is copied, shared and circular structure as such."
+  (if (and keep (not (warm-restart--holds-secret-p object)))
+      object
+    (let ((copies (make-hash-table :test #'eq)))
+      (cl-labels
+          ((copy (x)
+             (cond ((or (symbolp x) (numberp x)) x)
+                   ((gethash x copies))
+                   ((stringp x) (puthash x (if (and keep (not (warm-restart--holds-secret-p x))) x (warm-restart-redacted x)) copies))
+                   ((consp x) (chain x))
+                   ((and (vectorp x) (not (recordp x)))
+                    (let ((new (puthash x (make-vector (length x) nil) copies)))
+                      (dotimes (i (length x)) (aset new i (copy (aref x i))))
+                      new))
+                   ((hash-table-p x)
+                    (let ((new (puthash x (copy-hash-table x) copies)))
+                      (clrhash new)
+                      (maphash (lambda (k v) (puthash (copy k) (copy v) new)) x)
+                      new))
+                   (t x)))
+           ;; Along the list, not into it: a long one is no deep one.
+           (chain (x)
+             (let* ((head (puthash x (list nil) copies)) (new head))
+               (setcar new (copy (car x)))
+               (while (and (consp (cdr x)) (not (gethash (cdr x) copies)))
+                 (setq x (cdr x))
+                 (setcdr new (puthash x (list nil) copies))
+                 (setq new (cdr new))
+                 (setcar new (copy (car x))))
+               (setcdr new (copy (cdr x)))
+               head)))
+        (copy object)))))
 
 (defun warm-restart--secret-p (value)
   "Whether VALUE is a string holding a secret, which no image holds: text
@@ -190,13 +254,13 @@ marks its secrets."
 
 (defun warm-restart--parts ()
   "The parts `warm-restart-image-part-functions' give, as printable data:
-a part that is not data is left out."
+a part that is not data is left out, and its secrets are starred."
   (let ((parts nil))
     (run-hook-wrapped 'warm-restart-image-part-functions
                       (lambda (function)
                         (when-let* ((part (condition-case nil (funcall function) (error nil))))
                           (when (and (symbolp (car-safe part)) (warm-restart--portable-p (cdr part)))
-                            (push part parts)))
+                            (push (cons (car part) (warm-restart--strip (cdr part) t)) parts)))
                         nil))
     (nreverse parts)))
 
@@ -259,8 +323,8 @@ after the build that stopped writing them."
                                                      r
                                                    (thread-first (copy-sequence r)
                                                                  (plist-put :strategy 'text) (plist-put :companion (plist-get r :copy-of))
-                                                                 (plist-put :mode 'fundamental-mode) (plist-put :library nil)
-                                                                 (plist-put :minor-modes nil) (plist-put :modified t)
+                                                                 (plist-put :mode 'fundamental-mode) (plist-put :minor-modes nil)
+                                                                 (plist-put :modified t)
                                                                  (plist-put :locals (append (plist-get r :locals)
                                                                                             (list (cons 'header-line-format
                                                                                                         (format "Text of %s, its secrets starred"

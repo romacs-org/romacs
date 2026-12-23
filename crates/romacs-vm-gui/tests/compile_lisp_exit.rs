@@ -16,7 +16,7 @@ fn compile(store: &Path, tree: &Path, file: &Path) -> (Option<i32>, String, Opti
     let record = store.join("tmp/record.json");
     let _ = std::fs::remove_file(&record);
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
-        .arg("--world-store").arg(store.join("worlds")).arg("--compile-lisp").arg(file)
+        .arg("--world-store").arg(store.join("worlds-2")).arg("--compile-lisp").arg(file)
         .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", store.join("home")).env("TMPDIR", store.join("tmp"))
         .env("LANG", "C.UTF-8").env("ROMACS_RUNTIME_ROOT", tree).env("ROMACS_COMPILED_LISP", "on")
         .env("ROMACS_COMPILED_LISP_STORE", store).env("ROMACS_COMPILE_RECORD", &record)
@@ -34,7 +34,7 @@ fn a_compile_that_fails_exits_two_fresh_or_held_and_others_exit_zero() {
     let root = std::env::temp_dir().join(format!("romacs-compile-exit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let store = root.join("store");
-    for dir in ["home", "tmp", "worlds"] {
+    for dir in ["home", "tmp", "worlds-2"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(dir)).unwrap();
     }
     std::fs::create_dir_all(root.join("lib")).unwrap();

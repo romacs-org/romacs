@@ -173,6 +173,7 @@ SHORTCUT names the command in a `romacs-key-hint' template."
                           " (" (romacs-key-hint shortcut) ")"))
     (copy-sequence chip)))
 
+(defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
 (defvar-local romacs-agent-log--session nil "The session this chat shows.")
 (defvar-local romacs-agent-log--session-id nil
   "The id of the session this chat shows: what its views read of it is
@@ -195,6 +196,7 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (id nil :documentation "The call's id.")
   (name nil :documentation "Its tool, as `romacs-agent-rows-name' says it.")
   (input nil :documentation "Its input, a table, or nil.")
+  (row nil :documentation "What its row said of that input as it started, nil once another came.")
   (depth 0 :documentation "How deep under subagents' calls it is.")
   (parent nil :documentation "The id of the call it is under, or nil.")
   (start nil :documentation "A marker where its row begins.")
@@ -351,9 +353,9 @@ made on its first send, kept until it is accepted, so a retry is the same draft.
 (defvar-local romacs-agent-log--sending nil
   "The draft id of the draft being sent, until its answer comes; nil when none is.")
 (defvar-local romacs-agent-log--drawn-ahead nil
-  "The prompts drawn as they were accepted, their records not come yet,
-\(DRAFT-ID START . END), START and END markers around each: drawn then,
-not again, its record's seq and turn put on it (`romacs-agent-log--prompt').")
+  "The prompts drawn as they were accepted, their records not come yet, the
+last first (`romacs-agent-log-ahead'): drawn then, not again, its record's
+seq and turn put on it (`romacs-agent-log--prompt').")
 (defvar romacs-agent-log--chats (make-hash-table :test #'equal)
   "Each session id's chat buffer.")
 
@@ -383,6 +385,9 @@ not again, its record's seq and turn put on it (`romacs-agent-log--prompt').")
 (defvar romacs-agent-log-draft-replaced-hook nil
   "Hook run when a send, queue edit or history recall replaces the draft.
 Local hooks in a separate composer run before the chat's hooks.")
+
+(defvar romacs-agent-log-draft-answered-closed-functions nil
+  "Functions called with a draft's answer that came after its chat closed.")
 
 ;;; The source
 

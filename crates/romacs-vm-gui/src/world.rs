@@ -12,7 +12,7 @@
 //! this Lisp tree.
 //!
 //! A live `--loadup` launch uses a world unless `ROMACS_WORLD=off`: in
-//! `--world-store`, or else in `$XDG_CACHE_HOME/romacs/worlds`
+//! `--world-store`, or else in `$XDG_CACHE_HOME/romacs/worlds-2`
 //! (`default_store`). A launch that finds its world missing or stale builds
 //! it first, which costs about what a boot from source does, and boots from
 //! it; later launches restore it. A build that could not capture or failed on the same
@@ -79,9 +79,13 @@ pub(super) fn boot(store: cli::Store) -> Boot {
     Boot { restored, isolate_world, store_problem, writable: world }
 }
 
-pub(super) fn prune(current: World) {
+/// What a session does with its world once its first frame shows: keep the
+/// image in memory, then prune the store it can write.
+pub(super) fn settle(writable: Option<World>) {
     std::thread::spawn(move || {
-        if let Ok(deleted) = current.prune() && !deleted.is_empty() {
+        let _ = romacs_vm::world::arena::own_image();
+        if let Some(current) = writable
+            && let Ok(deleted) = current.prune() && !deleted.is_empty() {
             romacs_vm::host::event_line("romacs-world", &json!({"event": "pruned", "worlds": deleted}));
         }
     });
@@ -92,7 +96,6 @@ pub(super) fn initialize_vm(
     restored: Option<(Box<Vm>, Carry)>,
     isolate_world: Option<(PathBuf, String)>,
     quit: Option<std::sync::Arc<romacs_vm::QuitSignal>>,
-    launch: startup::Launch,
 ) -> Result<(Vm, Option<Carry>), String> {
     let (mut vm, carry) = match restored {
         Some((vm, carry)) => {
@@ -107,15 +110,14 @@ pub(super) fn initialize_vm(
     if let Some(quit) = quit { vm.share_quit_signal(quit); }
     startup::mark_phase("vm");
     // How this VM booted, which its worker isolates repeat (lisp/vm/isolate.el).
-    match (&carry, isolate_world, launch) {
-        (Some(_), Some((store, key)), _) => {
+    match (&carry, isolate_world) {
+        (Some(_), Some((store, key))) => {
             let compiled = romacs_vm::compiled_lisp::store_dir()
                 .map_or("nil".to_owned(), |dir| startup::lisp_string(&dir.display().to_string()));
             vm.eval_source(&format!("(setq isolate-boot 'world isolate-world (cons {} {:?}) isolate-compiled-store {compiled})",
                                     startup::lisp_string(&store.display().to_string()), key))?;
         }
-        (_, _, startup::Launch::Loadup | startup::Launch::GnuOnly) => { vm.eval_source("(setq isolate-boot 'source)")?; }
-        _ => { vm.eval_source("(setq isolate-boot 'bare)")?; }
+        _ => { vm.eval_source("(setq isolate-boot 'source)")?; }
     }
     Ok((vm, carry))
 }
@@ -224,12 +226,20 @@ fn recipe_for(dir: &Path) -> Vec<String> {
          format!("lisp {}", dir.display()), startup::lisp_subdirs_recipe(dir)]
 }
 
+/// The directory of a store no one names, the user's and a compiled-Lisp
+/// store's. Its number stands for the protocol of the store's locks
+/// (`romacs_vm::world::store`), not for the manifest's format: a Romacs that
+/// locks otherwise keeps another directory, so its prunes and resets never
+/// meet these launches. A store named explicitly (`--world-store`,
+/// `ROMACS_WORLD_STORE`) for both kinds of Romacs is not protected.
+pub const STORE_DIR: &str = "worlds-2";
+
 /// Where a launch keeps its worlds when no --world-store names a place:
-/// `$XDG_CACHE_HOME/romacs/worlds`, or `~/.cache/romacs/worlds` (the XDG
+/// `$XDG_CACHE_HOME/romacs/worlds-2`, or `~/.cache/romacs/worlds-2` (the XDG
 /// base directory default), from GET. None without an absolute directory
 /// to put it in.
 pub fn default_store(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
-    Some(startup::cache_dir(get)?.join("worlds"))
+    Some(startup::cache_dir(get)?.join(STORE_DIR))
 }
 
 /// This launch with WORLD: the restored VM and its carry, or None to boot
@@ -304,20 +314,13 @@ fn ours(world: &World, key: &[u8; 32]) -> Result<(), String> {
     if world.key == *key { Ok(()) } else { Err(format!("{} is not the world of this executable and Lisp tree", hex(key))) }
 }
 
-/// In a worker isolate: map the live image FILE of its spawner's session
-/// (`romacs_vm::world::save`), whose key is KEY. Refused when FILE cannot be
-/// opened, is no image of this format or has another key, before anything
-/// is mapped: the worker may then adopt its world instead.
-pub fn map_live(file: &Path, key: &[u8; 32]) -> Result<(), String> {
-    let image = romacs_vm::host::open_store_file(file, romacs_vm::host::StoreOpen::Read).map_err(|e| format!("{}: {e}", file.display()))?;
-    map_live_file(&image, key).map_err(|why| format!("{}: {why}", file.display()))
-}
-
-/// `map_live` of the live image IMAGE holds, opened by name or handed by
-/// descriptor (`romacs_vm::isolate_take_live_image`). Its spawner can still
-/// write a handed image: where it cannot be mapped private (Darwin's shared
-/// memory), it is copied, never aliased (`arena::adopt_live`).
-pub fn map_live_file(image: &std::fs::File, key: &[u8; 32]) -> Result<(), String> {
+/// In a worker isolate: map the live image IMAGE its spawner's session
+/// handed it (`romacs_vm::isolate_take_live_image`), whose key is KEY.
+/// Refused when it is no image of this format or has another key, before
+/// anything is mapped: the worker may then adopt its world instead. Where
+/// it cannot be mapped private (Darwin's shared memory) its spawner can
+/// still write it, so it is copied, never aliased (`arena::adopt_live`).
+pub fn map_live(image: &std::fs::File, key: &[u8; 32]) -> Result<(), String> {
     match romacs_vm::world::arena::adopt_live(image, key) {
         romacs_vm::world::arena::Restore::Format => Err("not the image of this world at this generation".into()),
         romacs_vm::world::arena::Restore::Mapped => Ok(()),
@@ -452,6 +455,7 @@ fn build_world(dir: &std::path::Path) -> Result<(Vm, Carry, serde_json::Value), 
 
 #[cfg(test)]
 mod tests {
+    use crate::test_world::{Boot, editor};
     use super::*;
 
     /// Either half of a launch font alone keeps the default face's other.
@@ -472,9 +476,7 @@ mod tests {
     /// session's default face realizes (lisp/session/romacs-startup.el).
     #[test]
     fn without_a_launch_font_the_screen_has_the_session_default_faces_font() {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        startup::initialize(&mut vm).unwrap();
+        let vm = editor(Boot::LOADUP.frame, "launch-font");
         let face = vm.display_default_face().unwrap();
         let font = LaunchFont::or_default(None);
         assert_eq!(font.family, face.family);
@@ -501,10 +503,10 @@ mod tests {
         let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| {
             pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| std::ffi::OsString::from(v))
         };
-        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "/c"), ("HOME", "/h")])), Some(PathBuf::from("/c/romacs/worlds")));
-        assert_eq!(default_store(env(&[("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds")));
+        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "/c"), ("HOME", "/h")])), Some(PathBuf::from("/c/romacs/worlds-2")));
+        assert_eq!(default_store(env(&[("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds-2")));
         // A relative XDG_CACHE_HOME is invalid and ignored (XDG base directories).
-        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "c"), ("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds")));
+        assert_eq!(default_store(env(&[("XDG_CACHE_HOME", "c"), ("HOME", "/h")])), Some(PathBuf::from("/h/.cache/romacs/worlds-2")));
         assert_eq!(default_store(env(&[])), None);
     }
 

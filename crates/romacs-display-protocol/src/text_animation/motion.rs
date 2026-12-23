@@ -141,11 +141,13 @@ impl TextAnimationKind {
         self.overlaid() && !matches!(self, Self::Flash { .. })
     }
 
-    /// The seconds after which it shows the same for good: a one-shot
-    /// sweep's or a flash's length; None for one that goes on.
+    /// The seconds after which it shows the same for good: the length of
+    /// the landing, a one-shot sweep or a flash; None for one that goes on,
+    /// as the loading screen's logo does while work is under way.
     #[must_use]
     pub fn settles_after(&self) -> Option<f64> {
         match *self {
+            Self::Logo { .. } => Some(Duration::from_millis(romacs_logo::landing::MOTION_MS).as_secs_f64()),
             Self::RuleSweep { looping: false, .. } => Some(SWEEP),
             Self::Flash { duration_ms, .. } => Some(f64::from(duration_ms) / 1000.0),
             _ => None,

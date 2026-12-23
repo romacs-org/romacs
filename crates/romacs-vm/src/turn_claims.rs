@@ -193,6 +193,11 @@ impl Vm {
         Ok(())
     }
 
+    /// Whether another turn holds the buffer at INDEX.
+    pub(crate) fn write_held(&mut self, index: usize) -> bool {
+        self.buffer_to_check(index).is_some_and(|buffer| self.turn_claims.held_by_peer(ClaimKey::Buffer(buffer)))
+    }
+
     /// A write of the buffer at INDEX on a path that cannot park or count
     /// (an in-place or quiet case): claimed and true, or false when another
     /// turn holds it, for the general path, which parks or counts.

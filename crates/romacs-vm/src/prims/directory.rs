@@ -12,6 +12,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use crate::quit::NativeStop;
 use crate::worker_jobs::Stop;
 
 /// Names between quit polls in place, and values between polls on return.
@@ -45,6 +46,8 @@ enum Failed<E> {
 trait Scan {
     type Error;
     fn stopped(&self) -> bool;
+    /// What a listing's batch ends for: a quit this scan polls for.
+    fn quit(&self) -> NativeStop;
     fn poll(&mut self, seen: usize) -> Result<(), Failed<Self::Error>>;
     fn matches(&mut self, name: &[u8]) -> Result<bool, Self::Error>;
 }
@@ -61,6 +64,7 @@ struct Overflow;
 impl Scan for Worker<'_> {
     type Error = Overflow;
     fn stopped(&self) -> bool { (self.stop)() }
+    fn quit(&self) -> NativeStop { NativeStop::never() }
     fn poll(&mut self, _: usize) -> Result<(), Failed<Overflow>> {
         if self.stopped() { Err(Failed::Stopped) } else { Ok(()) }
     }
@@ -83,6 +87,7 @@ struct InPlace<'a, 'b> {
 impl Scan for InPlace<'_, '_> {
     type Error = Fault;
     fn stopped(&self) -> bool { false }
+    fn quit(&self) -> NativeStop { self.cx.native_stop() }
     fn poll(&mut self, seen: usize) -> Result<(), Failed<Fault>> {
         if seen.is_multiple_of(POLL) { self.cx.native_poll().map_err(Failed::Own) } else { Ok(()) }
     }
@@ -104,7 +109,9 @@ impl Listing {
     fn matching<S: Scan>(mut self, scan: &mut S) -> Result<Listing, Failed<S::Error>> {
         #[cfg(test)]
         wait_tests::hold(&self.path, &|| scan.stopped());
-        let entries = crate::host::read_dir(&self.path).map_err(Failed::Open)?;
+        // The scan ends one match past COUNT, so no sooner than at as many
+        // names, two of them the dots.
+        let entries = crate::host::read_dir(&self.path).map_err(Failed::Open)?.at_least(self.limit.saturating_sub(1), scan.quit());
         let dots = [OsString::from("."), OsString::from("..")].into_iter().map(Ok);
         for (seen, raw) in dots.chain(entries.map(|entry| entry.map(|e| e.file_name()))).enumerate() {
             scan.poll(seen)?;
@@ -226,8 +233,9 @@ impl Completion {
 }
 
 /// GNU enumerates the two dot entries first. Rust omits them.
-pub(super) fn completion_entries(path: &Path) -> io::Result<impl Iterator<Item = io::Result<Completion>> + use<>> {
-    let entries = crate::host::read_dir(path)?;
+/// The caller takes at least SURE of the rest, unless STOP says to quit.
+pub(super) fn completion_entries(path: &Path, sure: usize, stop: NativeStop) -> io::Result<impl Iterator<Item = io::Result<Completion>> + use<>> {
+    let entries = crate::host::read_dir(path)?.at_least(sure, stop).typed();
     let dots = [".", ".."].map(|name| Ok(Completion { raw: name.as_bytes().to_vec(), directory: Some(true) }));
     Ok(dots.into_iter().chain(entries.map(|entry| {
         let entry = entry?;
@@ -245,7 +253,7 @@ pub(super) fn complete_directory(cx: &mut Leaf<'_>, path: PathBuf, prefix: Vec<u
         #[cfg(test)]
         wait_tests::hold(&path, stop);
         if stop() { return Answer::failed(); }
-        let entries = match completion_entries(&path) {
+        let entries = match completion_entries(&path, usize::MAX, NativeStop::never()) {
             Ok(entries) => entries,
             Err(error) => return Answer(Err(Failed::Open(error))),
         };
@@ -297,17 +305,19 @@ pub(super) fn list_directory(cx: &mut Leaf<'_>, directory: Value, file: Value, s
         usize::try_from(n).unwrap_or(usize::MAX)
     };
     if pattern != Value::NIL { cx.string_bytes(pattern)?; }
-    super::filename::utf8_file_names(cx, if attrs == Value::NIL { "directory-files" } else { "directory-files-and-attributes" })?;
+    let name = if attrs == Value::NIL { "directory-files" } else { "directory-files-and-attributes" };
+    super::filename::utf8_file_names(cx, name)?;
     let named = (attrs != Value::NIL).then(|| id_format != Value::NIL && id_format != cx.intern("integer"));
     let listing = Listing { prefix, path, limit, sort: nosort == Value::NIL, named, hits: Vec::new() };
     let args = [file, directory];
-    if cx.can_park_file_io() {
+    if cx.parks_file_io(name) {
         let compiled = if pattern == Value::NIL { None } else { cx.directory_pattern(pattern) };
         if pattern == Value::NIL || compiled.is_some() {
             return cx.directory_job(move |stop| {
                 Answer(listing.scan(&mut Worker { pattern: compiled, stop }).map(Contents::Listing))
             }, &args);
         }
+        cx.count_in_place(name, Some("pattern"));
         // A table-dependent pattern needs the VM. Finish matching before
         // sending any hits for stat and NSS, in the same order as scan.
         if named == Some(true) {
@@ -434,6 +444,53 @@ pub(super) mod wait_tests {
         assert_eq!(text(&mut vm, check), expected);
     }
 
+    /// Listings made in place, on a disk that may stall at any entry.
+    #[test]
+    fn a_listing_in_place_reads_no_further_than_its_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..100 { std::fs::write(dir.path().join(format!("f{n}")), "").unwrap(); }
+        let mut vm = vm();
+        for (form, expected) in [
+            // `directory-empty-p': to the first match past COUNT.
+            (r#"(directory-files DIR nil "[^.]" t 1)"#, 2),
+            // The dot entries, which no disk is asked for, count too.
+            ("(directory-files DIR nil nil t 1)", 0),
+            ("(directory-files DIR nil nil t 80)", 79),
+            ("(directory-files DIR)", 100),
+            (r#"(file-name-completion "f" DIR)"#, 100),
+            (r#"(file-name-all-completions "f" DIR)"#, 100),
+            // An invalid regexp ends it at the first name that needs one.
+            (r#"(let ((completion-regexp-list '("\\("))) (condition-case nil (file-name-completion "f" DIR) (invalid-regexp nil)))"#, 1),
+        ] {
+            let source = form.replace("DIR", &format!("{:?}", dir.path().to_str().unwrap()));
+            let read = crate::host::entries_read(|| { text(&mut vm, &source); });
+            assert_eq!(read, expected, "{form}");
+        }
+    }
+
+    /// C-g during a slow entry waits for no entry past the next poll.  One
+    /// comes with name 512, the dots counted, which is the entry numbered
+    /// 511; a pattern's match polls at each name.  Entry 512 is read in one
+    /// batch with 511, before that poll, which so sees its C-g too.
+    #[test]
+    fn a_quit_in_place_waits_for_no_entry_past_the_next_poll() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..2 * super::POLL { std::fs::write(dir.path().join(format!("f{n}")), "").unwrap(); }
+        for (call, each) in [("(directory-files DIR)", false), (r#"(directory-files DIR nil "f")"#, true),
+                             (r#"(file-name-all-completions "f" DIR)"#, false), (r#"(file-name-completion "f" DIR)"#, false)] {
+            let call = call.replace("DIR", &format!("{:?}", dir.path().to_str().unwrap()));
+            let source = format!("(condition-case nil (progn {call} 'finished) (quit 'quit))");
+            for (pressed, read) in [(1, 511), (510, 511), (511, 511), (512, 512)] {
+                let mut vm = vm();
+                let signal = vm.quit_signal();
+                let asked = crate::host::entries_read_with(pressed, move || { signal.interrupt(); }, || {
+                    assert_eq!(text(&mut vm, &source), "quit", "{call}, C-g during entry {pressed}");
+                });
+                assert_eq!(asked, if each { pressed } else { read }, "{call}, C-g during entry {pressed}");
+            }
+        }
+    }
+
     #[test]
     fn directory_files_waits_and_answers_sorted_exact_bytes() {
         held_then_released(r#"(directory-files DIR nil "\\`[^.]")"#, "(mapcar (lambda (s) (append s nil)) r)",
@@ -487,6 +544,68 @@ pub(super) mod wait_tests {
             (list (car r) (append (car a) nil) (nth 7 a) (length a)
                   (equal (nth 2 a) (nth 2 local)) (equal (nth 3 a) (nth 3 local))))");
         assert_eq!(text(&mut vm, &check), r#"("xxx" (97 4194303 122) 3 12 t t)"#);
+    }
+
+    /// The answer comes 5 ms after the worker has the call. A loaded
+    /// machine may take past the hold, so one try in ten is enough.
+    #[test]
+    fn a_quick_file_call_ends_in_its_turn() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut vm = vm();
+        vm.set_host_parking(true);
+        let ended = (0..10).any(|n| {
+            let root = tmp.path().join(n.to_string());
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("test-hold"), "").unwrap();
+            let path = root.join("held");
+            let step = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    appears(&root.join("held.holding"));
+                    std::thread::sleep(Duration::from_millis(5));
+                    std::fs::write(root.join("release"), "").unwrap();
+                });
+                vm.run_turn(TurnId(n), &format!("(setq r (file-attributes {path:?}))")).unwrap()
+            });
+            let ended = step == Step::Done;
+            if !ended { resumed(&mut vm, TurnId(n), step); }
+            ended
+        });
+        assert!(ended, "every quick call parked");
+        assert!(vm.owner_turns.blocks().is_empty(), "a hold counts as no refused park");
+    }
+
+    #[test]
+    fn a_turn_holds_its_peers_no_longer_than_its_share() {
+        use std::os::fd::AsRawFd;
+        let share = crate::prim::leaf::job_wait::HOLD;
+        let mut vm = vm();
+        let never = crate::host::eventfd().unwrap();
+        for _ in 0..2 {
+            let began = Instant::now();
+            crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
+            assert!((share..share * 20).contains(&began.elapsed()));
+            let held = vm.owner_turns.held;
+            crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
+            assert_eq!(vm.owner_turns.held, held, "a spent share holds no more");
+            assert_eq!(vm.run_turn(TurnId(1), "(+ 1 2)").unwrap(), Step::Done);
+            assert_eq!(vm.owner_turns.held, Duration::ZERO, "each run has its own share");
+        }
+    }
+
+    #[test]
+    fn a_key_ends_a_hold() {
+        use std::os::fd::AsRawFd;
+        struct Key;
+        impl crate::HostInput for Key {
+            fn input_pending(&mut self) -> bool { true }
+            fn redisplay(&mut self, _: crate::HostFrame) -> Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+            fn next_event(&mut self, _: Option<Duration>) -> Result<crate::HostEvent, String> { panic!("a hold reads no key") }
+        }
+        let mut vm = vm();
+        vm.set_host_input(Some(Box::new(Key)));
+        let never = crate::host::eventfd().unwrap();
+        crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
+        assert!(vm.owner_turns.held < crate::prim::leaf::job_wait::HOLD / 2);
     }
 
     #[test]
@@ -592,14 +711,14 @@ pub(super) mod wait_tests {
         }
     }
 
-    /// Dired's account-name tables (`romacs-dired.el`) under a parked
-    /// `file-attributes`: built in the turn, they outlive collection and
-    /// answer fresh strings, each table only for its own ID.
+    /// A listing's account-name tables under a parked `file-attributes`: built
+    /// in the turn, they outlive collection and answer fresh strings, each
+    /// table only for its own ID.
     mod name_tables {
         use super::{parked, resumed, text, vm};
         use romacs_core::{Step, TurnId};
 
-        /// One held `(file-attributes f 'string)` under Dired's fresh tables
+        /// One held `(file-attributes f 'string)` under a listing's fresh tables
         /// after PRIME fills them, collecting while a peer runs. Leaves
         /// (ATTRIBUTES USERS . GROUPS) in `r` beside `ids` and the tableless
         /// `original`, and answers the turn's parks.
@@ -628,9 +747,9 @@ pub(super) mod wait_tests {
             let path = tmp.path().join("held-plain");
             std::fs::write(&path, "").unwrap();
             std::fs::write(tmp.path().join("test-hold"), "").unwrap();
-            std::fs::write(tmp.path().join("release"), "").unwrap();
             let mut vm = vm();
             let step = parked(&mut vm, TurnId(1), &format!("(setq r (file-attributes {path:?} 'string))"), &path);
+            std::fs::write(tmp.path().join("release"), "").unwrap();
             resumed(&mut vm, TurnId(1), step);
             assert_eq!(text(&mut vm, r#"(list (stringp (nth 2 r)) (intern-soft "romacs--file-attribute-names"))"#), "(t nil)");
         }

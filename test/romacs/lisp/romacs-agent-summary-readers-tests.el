@@ -114,42 +114,42 @@
 
 (defconst romacs-agent-summary-readers--golden-board
   '(("approval" approval
-     " Needs ap… approval                                                                              now"
-     "   one · claude · reported")
+     " Needs ap… ▌approval                                                                            now"
+     "           ▌one · claude · reported")
     ("question" question
-     " Asks you  question                                                                              now"
-     "   one · claude · reported")
+     " Asks you  ▌question                                                                            now"
+     "           ▌one · claude · reported")
     ("failed" failed
-     " Failed    failed                                                                                now"
-     "   one · claude · reported")
+     " Failed    ▌failed                                                                              now"
+     "           ▌one · claude · reported")
     ("working" working
-     " Working   working                                                                               20s"
-     "   one · Read · claude · reported")
+     " Working   ▌working                                                                             20s"
+     "           ▌one · Read · claude · reported")
     ("workers" waiting
-     " Waiting … workers                                                                               now"
-     "   one · claude · reported")
+     " Waiting … ▌workers                                                                             now"
+     "           ▌one · claude · reported")
     ("watching" watching
-     " waiting:… watching                                                                              now"
-     "   one · claude · reported")
+     " waiting:… ▌watching                                                                            now"
+     "           ▌one · claude · reported")
     ("idle" idle
-     "           idle                                                                                  now"
-     "   one · claude · reported")
+     "           ▌idle                                                                                now"
+     "           ▌one · claude · reported")
     ("parent" idle
-     "           parent                                                                                now"
-     "   one · 1 completed · claude · reported")
+     "           ▌parent                                                                              now"
+     "           ▌one · 1 completed · claude · reported")
     ("stored" idle
-     "           stored                                                                                now"
-     "   one · claude · reported")
+     "           ▌stored                                                                              now"
+     "           ▌one · claude · reported")
     ("selection" idle
-     "           selection                                                                             now"
-     "   one · claude · reported")
+     "           ▌selection                                                                           now"
+     "           ▌one · claude · reported")
     ("cancelled" ended
-     " Ended     cancelled                                                                             now"
-     "   one · claude · reported")))
+     " Ended     ▌cancelled                                                                           now"
+     "           ▌one · claude · reported")))
 (defconst romacs-agent-summary-readers--golden-remote
   '(("remote" working
-     " Working   remote                                                                                15s"
-     "   project · Edit · codex · remote")))
+     " Working   ▌remote                                                                              15s"
+     "           ▌project · Edit · codex · remote")))
 (defconst romacs-agent-summary-readers--golden-annotations
   '("  Idle claude · reported one"
     "  Working claude · reported one"
@@ -218,7 +218,7 @@
 
 (defun romacs-agent-summary-readers--with-trap (read)
   (let ((registry romacs-agent--sessions)
-        (summary (symbol-function 'romacs-agent-summary))
+        (summary (symbol-function 'romacs-agent-summary)) (window (symbol-function 'romacs-agent-summary-window))
         (originals (mapcar (lambda (name) (cons name (symbol-function name)))
                            (romacs-agent-summary-readers--trapped-functions))))
     (unwind-protect
@@ -232,7 +232,12 @@
                      (lambda (&rest args)
                        (let ((romacs-agent--sessions registry)
                              (romacs-agent-summary-readers--inside-summary t))
-                         (apply summary args)))))
+                         (apply summary args))))
+                    ((symbol-function 'romacs-agent-summary-window)
+                     (lambda (&rest args)
+                       (let ((romacs-agent--sessions registry)
+                             (romacs-agent-summary-readers--inside-summary t))
+                         (apply window args)))))
             (makunbound 'romacs-agent--sessions)
             (funcall read)))
       (set 'romacs-agent--sessions registry)

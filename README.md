@@ -8,6 +8,10 @@
 
 <p align="center">A programmable personal computing environment in the tradition of Lisp machines, Smalltalk and Emacs.</p>
 
+<p align="center">
+  <a href="https://latchkey.dev/open-source?utm_source=oss-badge"><img src="https://raw.githubusercontent.com/latchkey-dev/badges/main/latchkey-open-source-badge.png" alt="Latchkey Open Source Program" height="28"></a>
+</p>
+
 > [!WARNING]
 > **Romacs is not a replacement for GNU Emacs.** It feels like Emacs because I like Emacs. Your config and packages may not work here.
 >
@@ -66,16 +70,25 @@ Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
 ### Experimental macOS support
 
-Experimental support starts after v0.3.1. We test on Apple Silicon with
-macOS 15. Once the latest release includes `romacs-aarch64-macos.tar.gz`,
-run these commands in a native arm64 shell to install Romacs with its browser.
+Experimental Mac support starts after v0.3.1. We test on Apple Silicon
+with macOS 15. Check **About This Mac** in the Apple menu for an M-series
+chip. Intel Macs are unsupported.
+
+Once the latest release includes `romacs-aarch64-macos.tar.gz`, install
+[Homebrew](https://brew.sh/) if needed. Open a new Terminal window and run
+the following command to install Romacs with web browsing and media playback.
 
 ```sh
-brew install fontconfig freetype
 curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
-~/.local/bin/romacs
 ```
 
+In Finder press **Shift-Command-G**, enter `~/Applications`, press Return
+and double-click **Romacs**. You can also run `~/.local/bin/romacs` in
+Terminal. The first launch prepares a startup image. Press **Command-O**
+to open a file, **Command-S** to save and **Command-Q** to quit.
+
+Romacs needs Homebrew's `fontconfig` and `freetype` to start. If they are
+missing, the installer offers to install them and stops if you decline.
 For audio and video, `--with-mpv` installs Homebrew’s `mpv` formula.
 Use `--no-mpv` to skip it. Uninstalling Romacs leaves Homebrew packages in place.
 
@@ -115,7 +128,7 @@ On Apple Silicon, Romacs supports warm restart, native startup images,
 isolated Lisp workers and local file notifications. Workers start as
 separate processes. Linux can also fork preloaded workers.
 
-For a manual installation with the browser, download the Apple Silicon build of Chromium Embedded Framework (CEF) 151
+For a manual installation with the browser, download the Apple Silicon build of Chromium Embedded Framework (CEF) 158
 and add the directory containing `Chromium Embedded Framework.framework`
 to `romacs-browser-cef-path`.
 

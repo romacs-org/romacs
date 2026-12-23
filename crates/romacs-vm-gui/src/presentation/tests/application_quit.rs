@@ -49,11 +49,13 @@ fn clean_application_quit_exits_without_another_key() {
 
 #[test]
 fn typing_after_application_quit_cannot_leave_discard_consent() {
-    let mut vm = quit_session(&['a', 'y']);
-    vm.eval_source(r#"(setq buffer-file-name "/nonexistent/application-quit") (insert "unsaved")"#).unwrap();
+    let mut vm = quit_session(&['n', '\x07', 'a', 'y']);
+    vm.eval_source(r#"(setq buffer-file-name (expand-file-name "application-quit" (getenv "HOME"))
+                            use-short-answers t)
+                      (insert "unsaved")"#).unwrap();
     let mut view = Presentation::default();
     let mut waits = crate::turn_waits::TurnWaits::default();
-    for _ in 0..2 {
+    for _ in 0..3 {
         view.host_command_turn(&mut vm, None, &mut waits).unwrap();
         assert_ne!(vm.variable_non_nil("romacs-gui-pending"), Some(true));
         assert_ne!(vm.variable_non_nil("romacs-gui-quit-requested"), Some(true));

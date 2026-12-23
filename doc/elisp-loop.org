@@ -181,14 +181,20 @@ session runs live files the mode line shows =Δ= and their count, and
 
 * Across a restart, and back to the build
 
-=romacs-restart= carries the ledger: the new process puts the live files
-back from the content store before it restores any buffer, so restored
-buffers come up with the patched modes. A file the new build already has
-is dropped as landed, and one whose base the new build changed is dropped
-as superseded; the report says which.
+A restart onto the same build puts the live files back from the content
+store before it restores any buffer, so restored buffers come up with the
+patched modes.
+
+A restart onto another build does not: that build runs its own files. A
+file it already has is dropped as landed. The others are named in a
+warning and in the report, and =M-x romacs-live-reapply= loads them. One
+the new build changed since is superseded, and =romacs-live-update= loads
+it from its source. A session that ends any other way, by an exit or a
+crash, leaves no live files behind: update again.
 
 =romacs-session-reset= restarts onto the installed build with a fresh
-session: no live files, kill ring, registers, histories or kept globals.
+session: no live files, kill ring or registers. Histories and recent files
+stay, as =savehist-mode= and =recentf-mode= keep them across any exit.
 Unsaved text is carried, as every restart carries it, and so are agent
 sessions and the keeper's terminals, which are your work outside the
 session. With a prefix argument the file buffers and their windows are
