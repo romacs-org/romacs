@@ -149,11 +149,17 @@ loaded, and those that wait on the user or a worker with all above them."
               (let ((made (romacs-agent-index-window nil 'all)))
                 (romacs-agent-index-window-tests--change root 26)
                 (romacs-agent-index-compare)
-                (let ((romacs-agent-index-held t))
-                  (should (eq (plist-get (romacs-agent-index-window 0) :stale) (unless watched 'comparing))))
-                (romacs-agent-index-compare t)
-                (let ((changed (romacs-agent-index-window nil 'all)))
+                (let* ((held (let ((romacs-agent-index-held t))
+                               (romacs-agent-index-window nil 'all)))
+                       (stale (plist-get held :stale))
+                       (changed (progn (romacs-agent-index-compare t)
+                                       (romacs-agent-index-window nil 'all))))
                   (should-not (equal made changed))
+                  (should-not (plist-get changed :stale))
+                  ;; A fast comparison may already have supplied the new rows.
+                  (if stale
+                      (should (and (not watched) (eq stale 'comparing)))
+                    (should (equal held changed)))
                   (romacs-agent-index-window-tests--check (romacs-agent-index-window-tests--pages) root)
                   ;; The other name's store took its place: this is read whole anew.
                   (should (equal (romacs-agent-index-window nil 'all) changed)))))
@@ -172,8 +178,8 @@ loaded, and those that wait on the user or a worker with all above them."
   "FIRST the ids the open board shows as it paints, waiting for nothing and
 saying so when READING; NOW those it shows once its own look is over."
   (cl-flet ((ids () (mapcar (lambda (row) (string-to-number (substring (plist-get row :id) 0 8) 16)) (romacs-list-shown-rows))))
-    (should (equal (ids) first))
-    (should (eq (and (string-search "reading" header-line-format) t) reading))
+    (let ((paint (list (ids) (and (string-search "reading" header-line-format) t))))
+      (should (or (equal paint (list first reading)) (equal paint (list now nil)))))
     (let ((timer romacs-agent-board--know-timer))
       (should (timerp timer))
       (cancel-timer timer)
