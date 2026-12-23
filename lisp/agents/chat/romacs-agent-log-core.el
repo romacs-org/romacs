@@ -535,7 +535,8 @@ slice 8b, when the composer gets its own buffer."
 (defmacro romacs-agent-log--writing (&rest body)
   "Run BODY silently over the whole buffer with read-only lifted,
 recording composer motion: the transcript is written wherever the user
-has narrowed to.  The undo command applies the recorded position changes to draft undo."
+has narrowed to.  The undo command applies the recorded position
+changes to draft undo."
   (declare (indent 0) (debug t))
   (let ((start (make-symbol "start"))
         (end (make-symbol "end")))

@@ -295,8 +295,8 @@ text has changed from since it was last coloured."
 ;; One box a block: its fences and code are one stretch of it.
 (defun romacs-markdown--box (beg end left &optional hide marked)
   "Draw BEG..END, a shown code block's whole lines, on one box, its
-text LEFT columns in, MARKED or not.  With HIDE, its marks being hidden, a fence that says nothing takes no
-line."
+text LEFT columns in, MARKED or not.  With HIDE, its marks being
+hidden, a fence that says nothing takes no line."
   (when hide
     (romacs-markdown--hide-fence-line (save-excursion (goto-char beg) (min end (1+ (pos-eol)))))
     (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end)))
@@ -326,7 +326,8 @@ line."
 (defun romacs-markdown--code-places (codes end)
   "Where CODES, as `romacs-markdown--fontify' answers them, stand in the
 text faced up to END: each (START END COLUMN MARKED), its whole lines,
-where its text starts in them and whether a mark stands before it there.  Front matter is no such block."
+where its text starts in them and whether a mark stands before it there.
+Front matter is no such block."
   (save-excursion
     (cl-loop for (_ _ _ _ block) in codes
              when block
@@ -352,8 +353,8 @@ as their language.  With HIDE, labelled link syntax is marked with
 `romacs-markdown-link' invisibility, a quote's marks are drawn as bars,
 and `romacs-markdown-hide-markup' hides inline marks in what FROM or a
 changed face leaves to hide or show; HIDE a position or a marker stands for
-FROM in that alone.  Return the position the faces were rewritten from: the start of a top-level block,
-from which the region may be read again as a document of its own."
+FROM in that alone.  Return the position the faces were
+rewritten from: the start of a top-level block, from which the region may be read again as a document of its own."
   (with-silent-modifications
     (pcase-let* ((from (if (markerp from) (marker-position from) from))
                  (`(,start ,changed . ,codes)
