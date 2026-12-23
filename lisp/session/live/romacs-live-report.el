@@ -254,6 +254,7 @@ paths start at one column.")
             " " (propertize (plist-get d :path) 'face 'romacs-live-path)
             (propertize (pcase (plist-get d :why)
                           ('landed "  the build has it now")
+                          ('left (substitute-command-keys "  another build's: \\[romacs-live-reapply] loads it"))
                           ('superseded "  the build changed it since: not put back")
                           ('partial "  it failed to load before: not put back")
                           (_ "  its copy is gone from the store"))
@@ -296,6 +297,8 @@ a file."
 
 (define-derived-mode romacs-live-ledger-mode special-mode "Live"
   "The session's ledger of live-loaded files and the last update's report."
+  ;; Made in a remote buffer, it would ask that host about this build.
+  (when (file-remote-p default-directory) (setq default-directory "~/"))
   (setq-local revert-buffer-function (lambda (&rest _) (romacs-live-ledger-refresh))
               left-margin-width 1))
 

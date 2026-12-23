@@ -1,7 +1,7 @@
 //! Live images in the GUI's command loop (`romacs_vm::world::save`): once
 //! one is due (`Vm::live_image_due`, native), `read_char`'s wait waits for a
-//! quiet moment, `QUIET` with nothing to read; then Lisp says where the
-//! image goes (lisp/vm/live-image.el `romacs--live-image-ask`) and its pass
+//! quiet moment, `QUIET` with nothing to read; then Lisp asks for the
+//! image (lisp/vm/live-image.el `romacs--live-image-ask`) and its pass
 //! begins at once, and the wait steps it, each step at most `STEP` long.
 //! Input, a terminal, a process or a timer that comes meanwhile wakes the
 //! loop at once, which runs Lisp: the pass is abandoned, and is due again
@@ -59,7 +59,7 @@ pub fn wait(vm: &mut Vm, input: &Receiver<InputEvent>, native: &Receiver<()>,
     host_wait::wait(input, native, timeout.map(|timeout| timeout.saturating_sub(start.elapsed())), processes)
 }
 
-/// Ask Lisp where the image goes, then begin its pass on VM: whether one
+/// Have Lisp ask for an image, then begin its pass on VM: whether one
 /// is under way. Lisp runs only here, once a pass is due and the session
 /// quiet.
 fn begin(vm: &mut Vm) -> bool {

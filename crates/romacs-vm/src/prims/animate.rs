@@ -16,8 +16,8 @@ fn display_animates(cx) -> Value { cx.display_animates() }}
 // with no display); and STATE, a plist (:status, :done, :of, :name,
 // :error, :seconds), kept with LABEL as STAGE's latest in
 // `romacs-progress-state' whatever the display shows, where a restart's
-// supervisor reads it over the server's socket and the progress card after
-// the first frame does (romacs-progress-view.el).  t when the launch screen
+// supervisor reads it over the server's socket and the progress card of a
+// slow step does (romacs-progress-view.el).  t when the launch screen
 // showed it, its counts and failure as a bar of its own; with a STATE,
 // `romacs-gui-loadup--progress-view' is told, when it is defined (the card
 // past the screen; a failure there is said, and startup goes on), unless
@@ -26,7 +26,7 @@ defsubr! { name = "romacs-startup-progress", gnu = "romacs:display", effect = Gl
 fn startup_progress(cx, stage: Value; optional label: Value, state: Value) -> Next {
     let shown = cx.startup_progress(stage, label, state)?;
     // The view runs past the screen, and for a step the screen shows that
-    // goes on (it moves to the card once the first frame is up); never for
+    // goes on (the card shows it if it is still going a second on); never for
     // a stage with no state, as the init's loads are.
     let running = { let key = cx.intern(":status"); let status = cx.plist_value(state, key); cx.kind(status) == Kind::Symbol && cx.symbol_name(status).is_ok_and(|s| s == "running") };
     let view = cx.intern("romacs-gui-loadup--progress-view");

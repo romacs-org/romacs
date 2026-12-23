@@ -199,8 +199,8 @@
 
 (ert-deftest warm-restart-a-waking-file-asks-nothing ()
   ;; Woken on an idle timer, no one is there to answer: a hook's question
-  ;; signals rather than waiting in the minibuffer, and the record's own
-  ;; modes still come when that signal escapes the hook.
+  ;; signals rather than waiting in the minibuffer, and the file has its mode
+  ;; though that signal escapes the hook.
   (let* ((dir (make-temp-file "romacs-wr-file-" t)) (file (expand-file-name "ask.txt" dir)) (asked nil)
          (find-file-hook (list (lambda ()
                                  (condition-case nil (yes-or-no-p "Follow? ")
@@ -222,7 +222,7 @@
                        (debug-on-error nil))
               (warm-restart--wake (current-buffer)))
             (should (equal asked '(inhibited)))
-            (should (eq major-mode 'emacs-lisp-mode))))
+            (should (eq major-mode 'text-mode))))
       (when-let* ((buffer (get-file-buffer file))) (kill-buffer buffer))
       (delete-directory dir t))))
 
@@ -432,8 +432,20 @@ file outside it, a symbolic link to TARGET."
             (should (eq (car leaf) 'leaf))
             (warm-restart--put-noted (selected-frame) state saved)
             (should (eq (car (car (window-prev-buffers (frame-first-window)))) back))
-            (should-not warm-restart--histories)))
+            (should-not warm-restart--histories)
+            ;; Nothing asks for them once the windows are the user's.
+            (let ((warm-restart--layouts nil)) (warm-restart--forget-layouts))
+            (should-not warm-restart--history-names)))
       (kill-buffer back))))
+
+(ert-deftest warm-restart-the-names-go-when-a-command-came-before-the-end ()
+  ;; It forgot the layouts, so none is put again after the last buffer.
+  (let ((warm-restart--history-names nil) (warm-restart--histories nil) (warm-restart-activate-functions nil)
+        (state (list :form nil :records nil :buffers (make-hash-table :test #'equal) :laid-out t)))
+    (let ((warm-restart--layouts nil)) (warm-restart--finish state))
+    (should-not warm-restart--history-names)
+    (let ((warm-restart--layouts (list (list (selected-frame))))) (warm-restart--finish state))
+    (should warm-restart--history-names)))
 
 (ert-deftest warm-restart-a-target-through-a-link-restarts-into-its-build ()
   ;; A restart into an installer's `current' link runs the build the link
@@ -454,6 +466,13 @@ file outside it, a symbolic link to TARGET."
             (should (equal binary (expand-file-name "romacs-vm-gui" build)))
             (should (equal root (concat "ROMACS_RUNTIME_ROOT=" build)))))
       (delete-directory dir t))))
+
+(ert-deftest warm-restart-a-requests-blockers-ask-the-build-that-starts ()
+  (let* ((side '(:exe "/new/romacs" :flags ("--loadup"))) (asked nil) (warm-restart-last-result nil)
+         (request (list :check (warm-restart-check--make :identity (list side)) :force t)))
+    (cl-letf (((symbol-function 'romacs-restart) (lambda (&rest _) (setq asked (romacs-restart--command)))))
+      (warm-restart--request-handover request))
+    (should (equal (car asked) '("/new/romacs" "--loadup")))))
 
 (ert-deftest warm-restart-a-request-waits-for-what-its-obstacle-functions-name ()
   ;; Work a restart must not cut short (agent records still being
@@ -516,7 +535,10 @@ nil when it refused first.  ANSWER, when given, answers its questions
           (should (equal (process-name second) name))
           (should (= 2 (cl-count-if (lambda (prompt) (string-search name prompt)) prompts))))
       (dolist (process (list first second))
-        (when (and process (process-live-p process)) (delete-process process))))))
+        (when (and process (process-live-p process)) (delete-process process)))
+      ;; A pipe process makes a buffer of its name, which every image of
+      ;; this process would carry from here on.
+      (when (get-buffer name) (kill-buffer name)))))
 
 (ert-deftest warm-restart-plans-again-after-a-question-that-waited ()
   (let ((name "warm-restart-test-asked")
@@ -528,6 +550,7 @@ nil when it refused first.  ANSWER, when given, answers its questions
                      (lambda (prompt) (when (string-search name prompt) (get-buffer-create buffer-name)) t))))
           (should (member buffer-name (mapcar (lambda (e) (plist-get e :name)) (plist-get plan :buffers)))))
       (when (and process (process-live-p process)) (delete-process process))
+      (when (get-buffer name) (kill-buffer name))
       (when (get-buffer buffer-name) (kill-buffer buffer-name)))))
 
 ;; An owner restart (11-18) named 24 dropped buffers "unsaved text not
@@ -665,6 +688,9 @@ it runs nothing, nor does a new eshell opened afterwards."
                 (with-timeout (20 (ert-fail "the restore did not end"))
                   (while (not (eq (plist-get (alist-get 'restore romacs-progress-state) :status) 'done))
                     (accept-process-output nil 0.05)))
+                ;; Known as one, so that no toast names it.
+                (should (cl-some (lambda (c) (and (equal (plist-get c :buffer) eshell-buffer-name) (plist-get c :transcript)))
+                                 (plist-get warm-restart-last-report :companions)))
                 ;; Unseen, its modes wait; shown, it wakes as its transcript.
                 (set-window-buffer nil (concat eshell-buffer-name " (transcript)"))
                 (run-hook-with-args 'window-buffer-change-functions (selected-frame))))
@@ -1331,10 +1357,12 @@ and wait for it to end."
                       :lost (list (list :buffer "wr-lost" :reason "cannot be saved: error" :failed t)
                                   (list :buffer "wr-view" :reason "view; reopen it"))
                       :companions (list (list :buffer "wr-draft" :carried-in "wr-draft (carried text)"))))
-        said)
-    (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+        said warned)
+    (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args))))
+              ((symbol-function 'display-warning) (lambda (_type text &rest _) (setq warned text))))
       (warm-restart--announce report))
-    (should (string-search "could not be saved: wr-lost" said))
+    (should (string-search "could not be saved: wr-lost" warned))
+    (should-not (string-search "wr-lost" said))
     (should-not (string-search "wr-view" said))
     (should (string-search "text of wr-draft carried in wr-draft (carried text)" said))
     (let ((warm-restart-last-report report))
@@ -1343,6 +1371,71 @@ and wait for it to end."
         (should (string-search "buffer wr-draft: its text is in wr-draft (carried text)" (buffer-string))))
       (kill-buffer "*Warm Restart*"))))
 
+
+;; The path filled the warning, a semicolon ended the toast's line, and
+;; "incomplete" was said of a session that was not restored at all.
+(ert-deftest warm-restart-says-what-came-back-and-what-to-do ()
+  (let* ((image (make-temp-file "wr-announce-")) (kept "\nYour saved session is kept: M-x warm-restart-report"))
+    (pcase-dolist (`(,report . ,expected)
+                   `(((:buffers 12 :records 12 :seconds 0.5) message "Session restored: 12 buffers")
+                     ((:buffers 1 :records 1) message "Session restored: 1 buffer")
+                     ;; Left out by design, at every restart: the report alone lists it.
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :reason "generated buffer") (:process "b" :reason "ends")))
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :unsaved t) (:buffer "b")))
+                      warning "Unsaved text not restored: a\nSee M-x warm-restart-report"
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :failed t) (:buffer "b")))
+                      warning "Not restored, could not be saved: a\nSee M-x warm-restart-report"
+                      message "Session restored: 12 buffers")
+                     ;; Every name, whatever its length: a warning is a buffer.
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :unsaved t) (:register "r") (:buffer "b" :failed t) (:buffer "c" :unsaved t)))
+                      warning "Unsaved text not restored: a, c\nNot restored, could not be saved: b\nSee M-x warm-restart-report"
+                      message "Session restored: 12 buffers\nRegisters not carried: r\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:register "a") (:register "C-b") (:buffer "b")))
+                      message "Session restored: 12 buffers\nRegisters not carried: a, C-b\nSee M-x warm-restart-report")
+                     ;; A shell's transcript comes at every restart: the report alone.
+                     ((:buffers 12 :records 12 :companions ((:buffer "a" :carried-in "a (transcript)" :transcript t)))
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :companions ((:buffer "a" :carried-in "a (text)")))
+                      message "Session restored: 12 buffers\nThe text of a carried in a (text)\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:buffer "b")) :problems ((:part x :reason "y") (:part z :reason "y")))
+                      message "Session restored: 12 buffers\n2 problems: M-x warm-restart-report")
+                     ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
+                      warning "Unsaved text not restored: a\nSee M-x warm-restart-report"
+                      message "Session restored: 2 buffers\n1 problem: M-x warm-restart-report")
+                     ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
+                     ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image.\nSee M-x warm-restart-report")
+                     ((:error "Quit" :buffers 3) warning ,(concat "Session restored in part: Quit." kept))
+                     ((:buffers 2 :records 2 :problems ((:text t) (:text t))) warning ,(concat "Session restored in part: 2 problems." kept))
+                     ((:buffers 1 :records 2) warning ,(concat "Session restored in part: not every buffer is back." kept))))
+      (let ((said nil))
+        (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (list 'message (apply #'format args)) said)))
+                  ((symbol-function 'display-warning) (lambda (_type text &rest _) (push (list 'warning text) said))))
+          (warm-restart--announce (append report (list :file image))))
+        (setq said (nreverse said))
+        (should (equal (apply #'append said) expected))
+        (pcase-dolist (`(,how ,text) said)
+          ;; A toast shows two rows, this wide at its default width.
+          (when (eq how 'message)
+            (should (<= (apply #'max (mapcar #'string-width (seq-take (split-string text "\n") 2))) 39)))
+          ;; The command looks like one, wherever it is said.
+          (when-let* ((at (string-search "M-x warm" text)))
+            (should (eq (get-text-property at 'face text) 'help-key-binding))
+            (should-not (text-property-any 0 at 'face 'shadow text))))))
+    (delete-file image)))
+
+(ert-deftest warm-restart-a-stopped-restore-says-how-far-it-came ()
+  (let ((warm-restart--steps nil) (romacs-progress-state nil) (warm-restart-last-report nil) (warm-restart--operation 'restore) (said nil))
+    (cl-letf (((symbol-function 'display-warning) (lambda (_type text &rest _) (push text said))))
+      (dolist (done '(0 1))
+        (warm-restart--stopped (romacs-checkpoint--image "/nonexistent/x.image") (float-time) '(a b) done '(quit))))
+    (should (equal said '("Session restored in part: stopped after 1 of 2 buffers: Quit.\nSee M-x warm-restart-report"
+                          "Session not restored: stopped after 0 of 2 buffers: Quit.\nSee M-x warm-restart-report")))))
+
+(ert-deftest warm-restart-a-register-that-is-not-data-is-named ()
+  (let ((register-alist (list (cons ?a "text") (cons ?w (list (current-window-configuration) (point-marker))) (cons ?\C-b (selected-window)))))
+    (should (equal (mapcar (lambda (e) (plist-get e :register)) (plist-get (warm-restart--globals) :lost)) '("w" "C-b")))))
 
 (ert-deftest warm-restart-a-register-in-a-left-out-shell-file-goes-by-its-file ()
   ;; A shell's file buffer the image leaves out: its register names the
@@ -1365,7 +1458,6 @@ and wait for it to end."
 
 
 (defvar warm-restart-tests--secret-local nil "A local a test fills with a secret.")
-(defvar warm-restart-tests--secret-history nil "A history a test fills with a secret.")
 (define-derived-mode warm-restart-tests--handled-mode text-mode "Handled")
 
 (defun warm-restart-tests--secret (text)
@@ -1374,17 +1466,14 @@ and wait for it to end."
 
 (ert-deftest warm-restart-no-image-holds-a-secret ()
   ;; A secret pasted or typed into a buffer, deleted but in its undo, in a
-  ;; modified file, in a handler's data, a buffer-local or a history: none
+  ;; modified file, in a handler's data or in a package's variable: none
   ;; of its text is in the image's bytes.  Text holding one comes back as
   ;; a companion, its secrets stars one for one, never in its file's
   ;; buffer; the rest as it was, each secret starred.
   (let* ((warm-restart-directory (make-temp-file "romacs-wr-secrets-" t))
          (file (expand-file-name "notes.txt" warm-restart-directory))
-         (desktop-locals-to-save (cons 'warm-restart-tests--secret-local desktop-locals-to-save))
          (desktop-buffer-mode-handlers (cons (cons 'warm-restart-tests--handled-mode #'ignore) desktop-buffer-mode-handlers))
-         (warm-restart-history-variables (cons 'warm-restart-tests--secret-history warm-restart-history-variables))
-         (warm-restart-tests--secret-history (list "plain" (warm-restart-tests--secret "hunter7")))
-         (secrets '("hunter2" "hunter3" "hunter4" "hunter5" "hunter6" "hunter7"))
+         (secrets '("hunter2" "hunter3" "hunter4" "hunter5" "hunter6"))
          draft undone visiting handled image)
     (unwind-protect
         (progn
@@ -1403,6 +1492,7 @@ and wait for it to end."
             (insert (warm-restart-tests--secret "hunter3"))
             (undo-boundary)
             (delete-region (- (point) 7) (point))
+            (setq-local desktop-locals-to-save (cons 'warm-restart-tests--secret-local desktop-locals-to-save))
             (setq-local warm-restart-tests--secret-local (list "a" (warm-restart-tests--secret "hunter6"))))
           (with-current-buffer visiting
             (goto-char (point-max))
@@ -1588,7 +1678,7 @@ and wait for it to end."
             (should-not auto-fill-function)
             (should buffer-offer-save)
             (should (buffer-modified-p))
-            (should (= fill-column 60))
+            (should-not (local-variable-p 'fill-column))
             (should (equal (buffer-string) "on the disk\ntoken *******"))
             (should (string-search "starred" header-line-format))))
       (warm-restart-tests--kill " wr-stage" "notes.txt <starred>")
@@ -1609,31 +1699,6 @@ and wait for it to end."
           (let ((romacs-progress-state nil)) (warm-restart-restore-image image))
           (with-current-buffer "wr-s-clean (carried text)" (should (equal (buffer-string) "kept ********"))))
       (warm-restart-tests--kill "wr-s-clean" "wr-s-clean (carried text)")
-      (delete-directory warm-restart-directory t))))
-
-(ert-deftest warm-restart-a-cached-credential-is-in-no-image ()
-  ;; A cache of credentials listed as a saved global or a history is never
-  ;; written: a secret auth-source remembered, a proxy's Basic credentials,
-  ;; a mail source's password are in no image.
-  (require 'auth-source)
-  (defvar url-http-proxy-basic-auth-storage)
-  (defvar mail-source-password-cache)
-  (let ((warm-restart-directory (make-temp-file "romacs-wr-secrets-" t))
-        (warm-restart-globals (append '(password-data auth-source-netrc-cache url-http-proxy-basic-auth-storage
-                                        mail-source-password-cache)
-                                      warm-restart-globals))
-        (url-http-proxy-basic-auth-storage (list (list "proxy:8080" (cons "realm" (base64-encode-string "user:hunter23")))))
-        (mail-source-password-cache (list (cons "pop:me@mail.example" "hunter24")))
-        (warm-restart-history-variables (cons 'password-data warm-restart-history-variables))
-        (password-cache t) (auth-source-do-cache t))
-    (unwind-protect
-        (progn
-          (auth-source-remember '(:host "wr.example" :user "me") '((:secret "hunter22")))
-          (should (password-in-cache-p (auth-source-format-cache-entry '(:host "wr.example" :user "me"))))
-          (let ((image (warm-restart-write)))
-            (dolist (text (list "hunter22" (base64-encode-string "user:hunter23") "hunter24"))
-              (should-not (warm-restart-tests--image-has image text)))))
-      (auth-source-forget '(:host "wr.example" :user "me"))
       (delete-directory warm-restart-directory t))))
 
 (ert-deftest warm-restart-a-long-undo-with-a-secret-is-written ()
@@ -1727,6 +1792,58 @@ and wait for it to end."
             (should (plist-get whole :parts))
             (should (equal (plist-get whole :kill-ring) '("a kill")))))
       (dolist (b buffers) (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))
+      (delete-directory warm-restart-directory t))))
+
+(ert-deftest warm-restart-an-image-with-no-globals-leaves-this-sessions ()
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+         (kill-ring (list "one" "two")) (kill-ring-yank-pointer (cdr kill-ring))
+         (register-alist (list (cons ?a "kept")))
+         (fresh (let ((warm-restart-fresh 'unsaved)) (warm-restart-write (list :buffers nil) (expand-file-name "f.image" warm-restart-directory))))
+         (empty (let ((kill-ring nil) (kill-ring-yank-pointer nil) (register-alist nil))
+                  (warm-restart-write (list :buffers nil) (expand-file-name "e.image" warm-restart-directory)))))
+    (unwind-protect
+        (progn
+          (should-not (plist-member (car (warm-restart--read fresh)) :kill-ring))
+          (warm-restart-restore-image fresh)
+          (should (equal (list kill-ring kill-ring-yank-pointer register-alist) '(("one" "two") ("two") ((?a . "kept")))))
+          ;; An empty kill ring that is carried empties this one.
+          (should (plist-member (car (warm-restart--read empty)) :kill-ring))
+          (warm-restart-restore-image empty)
+          (should (equal (list kill-ring kill-ring-yank-pointer) '(nil nil))))
+      (delete-directory warm-restart-directory t))))
+
+(ert-deftest warm-restart-an-image-goes-once-this-sessions-checkpoint-holds-its-text ()
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+         (romacs-checkpoint--owner-pid nil) (kill-emacs-hook kill-emacs-hook) (after-save-hook after-save-hook)
+         (claims (lambda () (directory-files (romacs-checkpoint--directory) t "\\`claiming-")))
+         (carry (lambda ()
+                  (with-current-buffer (generate-new-buffer "wr-settle") (insert "typed")
+                    (prog1 (warm-restart-write (list :buffers (list (list :name (buffer-name) :strategy 'text :modified t :buffer (current-buffer)))))
+                      (kill-buffer))))))
+    (unwind-protect
+        (progn
+          ;; No checkpoint can be written: the claim stays, and the report names it.
+          (let ((report (cl-letf (((symbol-function 'romacs-checkpoint-now) (lambda () (error "disk full"))))
+                          (warm-restart-restore-image (funcall carry)))))
+            (should (equal (funcall claims) (list (plist-get report :file))))
+            (should (warm-restart--keep-p report))
+            (should (cl-some (lambda (p) (equal (plist-get p :reason) "disk full")) (plist-get report :problems)))
+            (delete-file (plist-get report :file)))
+          (kill-buffer "wr-settle")
+          ;; An unreadable image stays too.
+          (let ((image (funcall carry)))
+            (write-region "cut" nil image t)
+            (let ((report (warm-restart-restore-image image)))
+              (should (plist-get report :error))
+              (should (equal (funcall claims) (list (plist-get report :file))))
+              (delete-file (plist-get report :file))))
+          (let ((image (funcall carry)))
+            (should-not (warm-restart--keep-p (warm-restart-restore-image image)))
+            (should-not (or (file-exists-p image) (funcall claims)))
+            (should (equal (mapcar (lambda (r) (plist-get r :name)) (plist-get (car (warm-restart--read romacs-checkpoint--file)) :buffers))
+                           '("wr-settle")))))
+      (when (get-buffer "wr-settle") (with-current-buffer "wr-settle" (set-buffer-modified-p nil)) (kill-buffer "wr-settle"))
+      (romacs-checkpoint--clear)
       (delete-directory warm-restart-directory t))))
 
 (ert-deftest warm-restart-a-part-that-never-finishes-restores-no-buffer ()

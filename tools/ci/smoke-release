@@ -96,8 +96,8 @@ if [[ $OSTYPE == darwin* ]]; then
     python3 "$repo/crates/romacs-vm-gui/tests/fixtures/macos-smoke.py" "$prefix/bin/romacs-vm-gui" --installed
 else
     "$prefix/bin/romacs" -Q --loadup --world-build
-    if [ -z "$(ls -A "$XDG_CACHE_HOME/romacs/worlds")" ]; then
-        echo "smoke-release: FAIL --world-build left no world in $XDG_CACHE_HOME/romacs/worlds" >&2
+    if [ -z "$(ls -A "$XDG_CACHE_HOME/romacs/worlds-2")" ]; then
+        echo "smoke-release: FAIL --world-build left no world in $XDG_CACHE_HOME/romacs/worlds-2" >&2
         exit 1
     fi
     echo "smoke-release: built the GUI world from the unpacked tree"

@@ -18,7 +18,7 @@
          (warm-restart--wake-timer nil) order)
     (unwind-protect
         (cl-letf (((symbol-function 'run-with-idle-timer) (lambda (_ _ fn) fn))
-                  ((symbol-function 'warm-restart--apply-modes)
+                  ((symbol-function 'warm-restart--apply-package-state)
                    (lambda (record)
                      (push (current-buffer) order)
                      (when (eq (current-buffer) first)

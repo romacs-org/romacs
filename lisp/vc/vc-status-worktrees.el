@@ -19,6 +19,7 @@
 (require 'romacs-sections)
 (require 'vc-change)
 (require 'vc-change-marks)
+(require 'vc-status-render)
 (require 'vc-ops)
 (require 'vc-review-probe)
 
@@ -249,6 +250,7 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
               vc-status-worktrees--jobs)
       (error (funcall failed (list :error (error-message-string failure))))
       (quit (setq vc-status-worktrees--loading nil)
+            (vc-status-worktrees--notify)
             (signal 'quit nil)))))
 
 (defun vc-status-worktrees--list (main trunk)
@@ -288,6 +290,30 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
                                         (lambda (found) (vc-status-worktrees--list main found)))))))))
 
 ;;;; Section helpers and actions
+
+(defun vc-status-worktrees-redraw (section width)
+  "Update SECTION's rows in place at WIDTH if paths and counts are unchanged.
+Return non-nil if updated in place, nil when a full render is needed."
+  (when-let* ((section)
+              (sdata (romacs-section-data section))
+              (wt (vc-status-worktrees-summary))
+              (shown (plist-get wt :shown))
+              ((equal (mapcar (lambda (key) (plist-get sdata key)) '(:total :agents :more :error))
+                      (mapcar (lambda (key) (plist-get wt key)) '(:total :agents :more :error))))
+              (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
+                                    (romacs-section-children section)))
+              ((equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
+                      (mapcar (lambda (r) (plist-get r :path)) shown))))
+    (let ((now (float-time))
+          (cols (vc-status-render-worktree-widths shown width)))
+      (cl-mapc (lambda (child row)
+                 (setf (romacs-section-data child) (list :worktree row))
+                 (romacs-sections-set-heading child (vc-status-render-worktree row now width cols)))
+               children shown)
+      (when (romacs-section-hidden section)
+        (romacs-sections-collapse section)))
+    (force-mode-line-update)
+    t))
 
 (defun vc-status-worktrees-at-point ()
   "Return the worktree row plist at point, or nil."

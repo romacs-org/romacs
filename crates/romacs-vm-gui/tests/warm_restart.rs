@@ -2,8 +2,9 @@
 //! session builds a session (tests/fixtures/warm-restart-session.el) and
 //! writes its image; a fresh process restores it and must observe the same
 //! buffers (text, point, mark, mark ring, narrowing, modified flag, mode,
-//! minor modes, locals, directory, hard newlines, undo), window layout
-//! with points and starts, kill ring, registers, histories and recentf.
+//! directory, hard newlines, undo), window layout with points and starts,
+//! kill ring and registers. Histories and recent files come back through
+//! savehist's and recentf's own files, saved as the old process ends.
 //! What is not carried is named in the image; a blocked buffer refuses
 //! the image; a damaged image or a buffer that cannot come back keeps the
 //! image and never loses its text. A session's idle checkpoint of its
@@ -54,7 +55,8 @@ fn tagged<'a>(out: &'a str, tag: &str) -> &'a str {
 #[test]
 fn a_session_round_trips_through_an_image_into_a_new_process() {
     let dir = dir("round-trip");
-    let image = dir.join("s.image");
+    let image = dir.join("state/romacs/warm-restart/s.image");
+    std::fs::create_dir_all(image.parent().unwrap()).unwrap();
     let files = dir.join("files");
     let written = batch(&dir, &format!(
         "(wrt-make {files})
@@ -72,9 +74,9 @@ fn a_session_round_trips_through_an_image_into_a_new_process() {
                                       (plist-get report :lost))))
          (wrt-print \"OBS\" (wrt-observe))
          (wrt-print \"ATTACHED\" (mapcar #'buffer-name wrt-attached))
-         (wrt-print \"KEPT\" (list (file-exists-p {image}) (file-exists-p (expand-file-name \"restored.image\" {dir}))))
+         (wrt-print \"KEPT\" (list (file-exists-p {image}) (directory-files (romacs-checkpoint--directory) nil \"claiming\")))
          (wrt-print \"UNDO\" (wrt-undo-a))
-         (wrt-print \"END\" t)", files = lisp(&files), image = lisp(&image), dir = lisp(&dir)));
+         (wrt-print \"END\" t)", files = lisp(&files), image = lisp(&image)));
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(tagged(&written, "MODE"), "\"600\"", "an image holds buffer text: owner-only");
     assert_eq!(tagged(&restored, "REPORT"), "(9 9 nil nil)", "every carried buffer restored, no problem");
@@ -82,10 +84,59 @@ fn a_session_round_trips_through_an_image_into_a_new_process() {
     assert_eq!(tagged(&written, "UNDO"), r#"(("alpha one\nalpha two\nalpha three\nadded λ" nil) ("a\nb" (2)))"#,
                "undo removes the last insertion, and brings a deleted hard newline back hard");
     assert_eq!(tagged(&restored, "UNDO"), tagged(&written, "UNDO"), "undo in a restored buffer undoes as it did");
-    assert_eq!(tagged(&restored, "LOST"), "(\"*Messages*\" \"*proc*\" \"*regen*\" \"wrt-sleep\" 119)",
+    assert_eq!(tagged(&restored, "LOST"), "(\"*Messages*\" \"*proc*\" \"*regen*\" \"wrt-sleep\" \"w\")",
                "the regenerable log and view, the process buffer, the process and the window-configuration register are named");
     assert_eq!(tagged(&restored, "ATTACHED"), "(\"*wrt-view*\")", "the handler-owned buffer attached at activation");
-    assert_eq!(tagged(&restored, "KEPT"), "(nil t)", "a complete restore keeps the image as restored.image");
+    assert_eq!(tagged(&restored, "KEPT"), "(nil nil)", "a complete restore leaves neither the image nor its claim");
+}
+
+/// The histories a session with Romacs's defaults and INIT leaves the next
+/// one, whose init is the same, across a restart's image.
+fn histories_after_a_restart(name: &str, init: &str) -> (String, String) {
+    let dir = dir(name);
+    let image = lisp(&dir.join("h.image"));
+    let written = batch(&dir, &format!(
+        "(wrt-histories-start '{init}) (wrt-search {files}) (warm-restart-write nil {image})
+         (wrt-print \"HISTORIES\" (wrt-histories))", files = lisp(&dir.join("files"))));
+    let restored = batch(&dir, &format!(
+        "(wrt-histories-start '{init}) (warm-restart-restore-image {image}) (wrt-print \"HISTORIES\" (wrt-histories))"));
+    let _ = std::fs::remove_dir_all(&dir);
+    (tagged(&written, "HISTORIES").to_owned(), tagged(&restored, "HISTORIES").to_owned())
+}
+
+#[test]
+fn histories_and_recent_files_survive_through_their_own_files() {
+    let (written, restored) = histories_after_a_restart("histories", "nil");
+    assert!(written.contains("searched λ") && written.contains("recent.txt"), "{written}");
+    assert_eq!(restored, written, "with Romacs's defaults the next session has every history and recent file");
+}
+
+#[test]
+fn histories_end_with_the_session_when_the_init_turns_their_modes_off() {
+    let (_, restored) = histories_after_a_restart("no-histories", "(progn (savehist-mode -1) (recentf-mode -1))");
+    assert_eq!(restored, "(nil nil nil nil nil nil nil)", "a restart keeps no more than an exit would");
+}
+
+#[test]
+fn no_history_file_holds_a_secret_searched_for() {
+    let dir = dir("secret-histories");
+    let out = batch(&dir, "(wrt-histories-start)
+         (let ((secret (propertize \"hunter2\" 'romacs-secret t)))
+           (isearch-update-ring \"plain\")
+           (isearch-update-ring (concat \"pass \" secret))
+           (isearch-update-ring secret t)
+           (setq command-history (list (list 'search-forward secret) '(forward-char 3))))
+         (savehist-save)
+         (wrt-print \"SAVED\" (with-temp-buffer
+                                (insert-file-contents-literally savehist-file)
+                                (mapcar (lambda (text) (and (search-forward text nil t) t))
+                                        '(\"plain\" \"(forward-char 3)\"))))
+         (wrt-print \"SECRET\" (with-temp-buffer
+                                 (insert-file-contents-literally savehist-file)
+                                 (and (search-forward \"hunter2\" nil t) t)))");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(tagged(&out, "SECRET"), "nil", "a history entry holding a secret is not written");
+    assert_eq!(tagged(&out, "SAVED"), "(t t)", "the entries around it are");
 }
 
 #[test]
@@ -400,4 +451,144 @@ fn an_unconfirmed_exit_keeps_the_latest_text() {
     assert_eq!(left, 1, "the exit kept it");
     assert_eq!(tagged(&out, "NOTES"), "\"notes typed late\"", "with the edit made after the last idle checkpoint");
     assert_eq!(tagged(&out, "STALE"), "0");
+}
+
+/// Session A edits a file and a buffer of notes, and hands them to server
+/// `srv`'s next process, as a planned restart does.
+const EDIT_AND_HAND_OVER: &str = "(with-current-buffer (find-file-noselect \"files/a.txt\") (goto-char (point-max)) (insert \"typed\\n\"))
+    (with-current-buffer (get-buffer-create \"*notes*\") (text-mode) (insert \"notes typed\"))
+    (warm-restart--publish-pending (warm-restart-write) \"srv\")";
+
+/// What a start of server `srv` does with what it finds: the image a restart
+/// left, else what sessions now gone left. Says what it holds then.
+const START: &str = "(require 'romacs-checkpoint)
+    (setq romacs-server-name \"srv\")
+    (warm-restart-adopt-pending \"srv\")
+    (romacs-checkpoint--startup-check)
+    (wrt-print \"HELD\" (sort (cl-loop for b in (buffer-list) when (string-match-p \"a.txt\\\\|notes\" (buffer-name b))
+                                      collect (with-current-buffer b (list (buffer-name) (buffer-string) (buffer-modified-p))))
+                              (lambda (a b) (string< (car a) (car b)))))
+    (wrt-print \"STALE\" (length (romacs-checkpoint-stale)))";
+
+const HELD: &str = r#"(("*notes*" "notes typed" t) ("a.txt" "disk\ntyped\n" t))"#;
+
+/// The new process dies once its restore is through and before its first
+/// idle checkpoint: the start after it brings the text back.
+#[test]
+fn a_restored_session_killed_before_it_checkpoints_loses_no_text() {
+    let dir = dir("gap");
+    std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
+    batch(&dir, EDIT_AND_HAND_OVER);
+    crash(running(&dir, "(setq romacs-server-name \"srv\") (warm-restart-adopt-pending \"srv\")"));
+    let out = batch(&dir, START);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(tagged(&out, "HELD"), HELD);
+    assert_eq!(tagged(&out, "STALE"), "0");
+}
+
+/// Source restoring server `srv`'s image that kills its session at FUNCTION,
+/// WHEN `:before` or `:after` it runs.
+fn die(function: &str, when: &str) -> String {
+    format!("(setq romacs-server-name \"srv\")
+        (advice-add '{function} {when} (lambda (&rest _) (signal-process (emacs-pid) 'SIGKILL) (sleep-for 60)))
+        (warm-restart-adopt-pending \"srv\") (sleep-for 60)")
+}
+
+/// [`batch`] for a session that kills itself.
+fn killed(dir: &Path, source: &str) {
+    use std::os::unix::process::ExitStatusExt;
+    let script = dir.join("killed.el");
+    std::fs::write(&script, format!("(setq load-path (cons {} load-path))\n(load {} nil t)\n(require 'romacs-checkpoint)\n{source}\n",
+                                    lisp(Path::new(ROMACS_LISP)), lisp(Path::new(FIXTURE)))).unwrap();
+    let status = Command::new(installed::romacs())
+        .args(["-Q", "--batch", "-l"]).arg(&script).current_dir(dir)
+        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
+    assert_eq!(status.signal(), Some(9), "the session died where it was told to");
+}
+
+/// Wherever the restoring session dies, the next start holds the text once.
+#[test]
+fn a_kill_at_any_step_of_a_restore_leaves_the_text_to_the_next_start() {
+    for (step, function, when) in [
+        ("before the claim", "romacs-checkpoint--claim", ":before"),
+        ("claimed, its record still there", "warm-restart--claim-pending", ":before"),
+        ("claimed", "warm-restart--read", ":before"),
+        ("restored, not checkpointed", "romacs-checkpoint-now", ":before"),
+        ("checkpointed, the claim still there", "romacs-checkpoint-now", ":after"),
+        ("the claim deleted", "warm-restart--discard-image", ":after"),
+    ] {
+        let dir = dir("steps");
+        std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
+        batch(&dir, EDIT_AND_HAND_OVER);
+        killed(&dir, &die(function, when));
+        let out = batch(&dir, START);
+        assert_eq!(tagged(&out, "HELD"), HELD, "{step}");
+        assert_eq!(tagged(&out, "STALE"), "0", "{step}");
+        assert_eq!(checkpoints(&dir).len(), 1, "{step}: one checkpoint, this start's: {:?}", checkpoints(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// No record names the image of a session that is no server: until its
+/// successor claims it, it is a claim of the session that wrote it.
+#[test]
+fn a_successor_that_never_starts_leaves_the_text_to_the_next_start() {
+    let dir = dir("no-successor");
+    std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
+    batch(&dir, &format!("(setq romacs-server-name nil)
+        {} (cl-letf (((symbol-function 'romacs-restart--spawn) #'ignore)) (romacs-restart t))",
+        EDIT_AND_HAND_OVER.split("\n    (warm-restart--publish").next().unwrap()));
+    let out = batch(&dir, START);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(tagged(&out, "HELD"), HELD);
+    assert_eq!(tagged(&out, "STALE"), "0");
+}
+
+/// A restore that rescued a buffer as plain text keeps its claim. The next
+/// start holds that text once, not once from each file.
+#[test]
+fn an_incomplete_restore_keeps_its_claim_and_comes_back_once() {
+    let dir = dir("incomplete");
+    batch(&dir, "(define-derived-mode wrt-broken-mode text-mode \"Broken\")
+        (with-current-buffer (get-buffer-create \"*notes*\") (wrt-broken-mode) (insert \"notes typed\"))
+        (warm-restart--publish-pending (warm-restart-write) \"srv\")");
+    let kept = batch(&dir, "(require 'romacs-checkpoint)
+        (define-derived-mode wrt-broken-mode text-mode \"Broken\" (error \"mode refuses\"))
+        (warm-restart-adopt-pending \"srv\")
+        (romacs-checkpoint-now)
+        (wrt-print \"KEPT\" (let ((file (plist-get warm-restart-last-report :file)))
+                              (list (file-exists-p file) (string-prefix-p \"claiming-\" (file-name-nondirectory file)))))");
+    let out = batch(&dir, START);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(tagged(&kept, "KEPT"), "(t t)", "the report names the claim, which stays");
+    assert_eq!(tagged(&out, "HELD"), "((\"*notes*\" \"notes typed\" t))");
+    assert_eq!(tagged(&out, "STALE"), "0");
+}
+
+/// The target dies in its restore, and the supervisor starts the old build
+/// on the copy it kept: that copy stays, and what the target left goes.
+#[test]
+fn a_rollback_restores_the_kept_copy_and_clears_what_the_target_left() {
+    for (step, function) in [("before its claim", "romacs-checkpoint--claim"), ("in its restore", "warm-restart--read")] {
+        let dir = dir("rollback");
+        std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
+        batch(&dir, &format!("{EDIT_AND_HAND_OVER}
+            (let ((image (warm-restart--pending-image \"srv\")))
+              (make-directory \"restarts\")
+              (add-name-to-file image (expand-file-name (file-name-nondirectory image) \"restarts\")))"));
+        killed(&dir, &die(function, ":before"));
+        let keep = std::fs::read_dir(dir.join("restarts")).unwrap().next().unwrap().unwrap().path();
+        let bytes = std::fs::read(&keep).unwrap();
+        batch(&dir, &format!("(warm-restart-restore-image {})", lisp(&keep)));
+        assert!(std::fs::read(&keep).unwrap() == bytes, "{step}: the kept copy is as it was");
+        let left: Vec<_> = std::fs::read_dir(dir.join("state/romacs/warm-restart")).unwrap()
+            .map(|e| e.unwrap().file_name()).filter(|name| name != "checkpoints").collect();
+        assert!(left.is_empty(), "{step}: {left:?}");
+        let out = batch(&dir, START);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(tagged(&out, "HELD"), HELD, "{step}");
+        assert_eq!(tagged(&out, "STALE"), "0", "{step}");
+    }
 }

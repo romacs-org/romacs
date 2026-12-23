@@ -8,7 +8,7 @@
 //!
 //! No image is captured, naming the field, unless the VM is at rest (Q) and
 //! holds nothing of the process beyond its heap (X): no host attachment,
-//! child, job, code image, lowered code, compiled pattern or local
+//! child, job, frozen region, lowered code, compiled pattern or local
 //! time-zone rule, and no object holding a resource (`Object::
 //! foreign_resource`). These are the fields and variants the VM's
 //! `SnapshotSafe` listing names as at rest (`world::safe`).
@@ -87,7 +87,8 @@ impl Vm {
             ("terminal_bindings", self.terminal_bindings.is_empty()),
             ("subprocesses", self.subprocesses.is_empty()),
             ("process_jobs", self.process_jobs.is_idle()),
-            // A frozen region is a mapping or a descriptor of this process.
+            // A region's bytes may be a descriptor of this process. A live
+            // image's copy goes without them (`Region::backing`).
             ("regions", self.regions.none_attached()),
             ("isolates", self.isolates.is_empty()),
             ("keeper", self.keeper.is_none()),

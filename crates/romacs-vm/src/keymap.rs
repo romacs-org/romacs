@@ -476,8 +476,8 @@ impl Vm {
     }
     /// KEY's event at INDEX, read from KEY as it is now.  In a string, AT is
     /// the byte of that event when the reader knows it, and is left at the
-    /// next event's: a reader keeps it while no Lisp runs, and for an
-    /// executable image's string, which never changes, across callbacks.
+    /// next event's: a reader keeps it while no Lisp runs, and for a
+    /// frozen region's string, which never changes, across callbacks.
     /// Unknown, it is found through the string's own character/byte
     /// position (`str_view_from`, GNU's `string_char_to_byte`), which costs
     /// the characters stepped since its last use, not INDEX.

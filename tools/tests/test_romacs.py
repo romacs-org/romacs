@@ -56,6 +56,13 @@ class Launcher(unittest.TestCase):
             args = [switch, '--eval', '(princ (+ 2 2))']
             self.assertEqual(self.launch(*args), args)
 
+    def test_questions_to_the_build_never_contact_a_server(self):
+        # A session asks these of the build it restarts into.
+        for args in (['--loadup', '--world-census'], ['--terminal-versions'], ['--loadup-report', '-Q'],
+                     ['--compile-lisp-tree', '--jobs', '2']):
+            with self.subTest(args=args):
+                self.assertEqual(self.launch(*args), args)
+
     def test_help_never_contacts_a_server(self):
         for option in ('--help', '--help-all'):
             self.assertEqual(self.launch(option), [option])

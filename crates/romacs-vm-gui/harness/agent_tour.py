@@ -117,7 +117,7 @@ def tour(work, delegate_target):
         ('romacs_send_keys', {'keys': 'C-f'}, lambda t: True),
         ('romacs_wait_idle', {'timeout': 5}, lambda t: True),
         ('romacs_call_outcome', {'id': 1}, lambda t: '"outcome"' in t),
-        ('romacs_restart_status', {}, lambda t: '"state"' in t),
+        ('romacs_restart_status', {}, lambda t: '"state"' in t and '"request"' in t),
         ('romacs_orchestrator_capabilities', {}, lambda t: '"codex"' in t and '"providers"' in t),
         ('romacs_limits', {}, lambda t: '"harnesses"' in t),
         ('romacs_dev_guide', {'query': 'car'}, lambda t: 'car' in t),

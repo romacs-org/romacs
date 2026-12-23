@@ -50,17 +50,33 @@ rebuild, such as `hard' newlines the user typed."
   "Why the current buffer cannot be handed over now, or nil."
   (run-hook-with-args-until-success 'warm-restart-blocker-functions))
 
+(defun warm-restart--view-reason ()
+  "Why the current buffer is a view its package rebuilds, or nil."
+  (cond ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
+         "generated buffer")
+        ((stringp warm-restart-regenerable) warm-restart-regenerable)
+        (warm-restart-regenerable "view; its package reopens it")))
+
+(defun warm-restart--text-mode-p ()
+  "Non-nil when the current buffer's mode is carried as text."
+  (or (eq major-mode 'fundamental-mode) (apply #'derived-mode-p warm-restart-text-modes)))
+
 (defun warm-restart-unsaved-p ()
   "Non-nil when the current buffer holds unsaved text someone typed: a
-modified file buffer, or a modified writable buffer.  Not a read-only
-view its package fills (a mail search, the agent board), nor a widget
-buffer, whose text is generated and whose widgets, which make it work,
-can't be carried.  A process's buffer only in a comint mode, whose
-process mark ends the output: when text follows the mark (narrowing
-aside), input typed and not yet sent, or when the mark is not placed."
+modified file buffer, or a modified writable buffer.  One made read-only
+since, by \\[read-only-mode] or by a package that waits on what was typed,
+is one still when its mode is one text is typed in
+\(`warm-restart--text-mode-p') and no package says it rebuilds it
+\(`warm-restart--view-reason').  Not another read-only view (a mail
+search, the agent board), which its package fills, nor a widget buffer,
+whose text is generated and whose widgets, which make it work, can't be
+carried.  A process's buffer only in a comint mode, whose process mark
+ends the output: when text follows the mark (narrowing aside), input
+typed and not yet sent, or when the mark is not placed."
   (and (buffer-modified-p)
        (or buffer-file-name
-           (and (not buffer-read-only)
+           (and (or (not buffer-read-only)
+                    (and (warm-restart--text-mode-p) (not (warm-restart--view-reason))))
                 (not (memq 'widget-before-change before-change-functions))
                 (let ((process (get-buffer-process (current-buffer))))
                   (or (not process)
@@ -76,16 +92,8 @@ aside), input typed and not yet sent, or when the mark is not placed."
       (and (warm-restart--gnosis-view-descriptor) #'warm-restart--gnosis-restore-view)))
 
 (defun warm-restart--regenerable ()
-  "Why the current buffer is a view rebuilt by its package, or nil."
-  (cond ((warm-restart-unsaved-p) nil)
-        ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
-         "generated buffer")
-        ((stringp warm-restart-regenerable) warm-restart-regenerable)
-        (warm-restart-regenerable "view; its package reopens it")))
-
-(defun warm-restart--text-mode-p ()
-  "Non-nil when the current buffer's mode is carried as text."
-  (or (eq major-mode 'fundamental-mode) (apply #'derived-mode-p warm-restart-text-modes)))
+  "Why the current buffer is a view, holding no unsaved text, or nil."
+  (and (not (warm-restart-unsaved-p)) (warm-restart--view-reason)))
 
 (defun warm-restart--classify ()
   "The current buffer's (STRATEGY . REASON), or nil for an internal buffer.
@@ -147,14 +155,15 @@ a reset refuses as a restart does."
 
 (defun warm-restart--carried-string (string)
   "STRING with only the `warm-restart-buffer-properties' that are data,
-each secret's characters starred (`warm-restart--redacted')."
-  (let ((out (warm-restart--redacted string)))
+each secret's characters starred (`warm-restart-redacted')."
+  (let ((out (warm-restart-redacted string)))
     (dolist (prop warm-restart-buffer-properties)
       (let ((pos 0))
         (while (< pos (length string))
           (let ((value (get-text-property pos prop string))
                 (next (next-single-property-change pos prop string (length string))))
-            (when (and value (warm-restart--portable-p value)) (put-text-property pos next prop value out))
+            (when (and value (warm-restart--portable-p value))
+              (put-text-property pos next prop (warm-restart--strip value t) out))
             (setq pos next)))))
     out))
 
@@ -171,7 +180,10 @@ survives anyway."
             (`(,(pred markerp) . ,_) nil)
             (`(,(and (pred stringp) text) . ,(and (pred integerp) pos))
              (push (cons (warm-restart--carried-string text) pos) out))
-            (_ (if (warm-restart--portable-p entry) (push entry out) (setq cut t) (throw 'stop nil))))))
+            ;; Most are where text went in: nothing to look into.
+            (`(,(pred integerp) . ,(pred integerp)) (push entry out))
+            (_ (if (warm-restart--portable-p entry) (push (warm-restart--strip entry t) out)
+                 (setq cut t) (throw 'stop nil))))))
       (cons (nreverse out) cut))))
 
 (defun warm-restart--property-runs ()
@@ -185,52 +197,40 @@ A unibyte buffer has none: its bytes are not typed text."
                      (while (< pos (point-max))
                        (let ((value (get-text-property pos prop))
                              (next (next-single-property-change pos prop nil (point-max))))
-                         (when (and value (warm-restart--portable-p value)) (push (list prop pos next value) runs))
+                         (when (and value (warm-restart--portable-p value))
+                           (push (list prop pos next (warm-restart--strip value t)) runs))
                          (setq pos next)))
                      (nreverse runs)))))
 
-(defun warm-restart--minor-modes ()
-  "The buffer's enabled local minor modes, but those
-`desktop-minor-mode-table' says not to restore."
-  (cl-remove-if (lambda (mode)
-                  (let ((special (assq mode desktop-minor-mode-table)))
-                    (and special (not (cadr special)))))
-                local-minor-modes))
-
-(defun warm-restart--locals ()
-  "The buffer's values of `desktop-locals-to-save' that are data, each
-secret's text starred (`warm-restart--strip')."
-  (cl-loop for var in desktop-locals-to-save
-           for value = (and (local-variable-p var) (warm-restart--strip (symbol-value var) t))
-           when (and (local-variable-p var) (warm-restart--portable-p value))
-           collect (cons var value)))
-
-(defvar warm-restart--libraries nil
-  "During a write, a table from each major mode to the library defining it:
-`symbol-file' scans `load-history', so each mode is looked up once.")
-
-(defun warm-restart--library (mode)
-  "The base name of the library that defined MODE, or nil."
-  (let ((cached (if warm-restart--libraries (gethash mode warm-restart--libraries 'none) 'none)))
-    (if (not (eq cached 'none))
-        cached
-      (let ((library (let ((file (symbol-file mode 'defun))) (and (stringp file) (file-name-base file)))))
-        (when warm-restart--libraries (puthash mode library warm-restart--libraries))
-        library))))
+(defun warm-restart--package-state ()
+  "What the current buffer's package says is its data, none of it a setting:
+\=(:locals ALIST :minor-modes MODES), nil unless the package made
+`desktop-locals-to-save' local.  ALIST has the variables it added there
+whose value is data, each secret's text starred (`warm-restart--strip'),
+and MODES the enabled modes with a `desktop-minor-mode-handlers' entry."
+  (when (local-variable-p 'desktop-locals-to-save)
+    (list :locals (warm-restart--package-locals
+                   (cl-loop for var in desktop-locals-to-save
+                            for value = (and (local-variable-p var) (warm-restart--strip (symbol-value var) t))
+                            when (and (local-variable-p var) (warm-restart--portable-p value))
+                            collect (cons var value)))
+          :minor-modes (cl-remove-if-not (lambda (mode) (assq mode desktop-minor-mode-handlers)) local-minor-modes))))
 
 (defun warm-restart--common ()
-  "Record live buffer state, keeping modes still waiting for first display.
-Until they run, the current mode and its locals are temporary."
-  (let ((pending (car (bound-and-true-p warm-restart--deferred))))
+  "Record live buffer state, keeping modes still waiting for first display:
+until they run, the current mode and its package's data are temporary.
+How the buffer behaves (its other minor modes, its settings) is not
+recorded: the new session's init and mode hooks decide it."
+  (let* ((pending (car (bound-and-true-p warm-restart--deferred)))
+         (package (or pending (warm-restart--package-state))))
     (list :id (warm-restart--buffer-id) :name (buffer-name)
           :mode (if pending (plist-get pending :mode) major-mode)
-          :library (if pending (plist-get pending :library) (warm-restart--library major-mode))
-          :directory default-directory :point (point) :mark (mark t) :mark-active (and mark-active t)
+          :directory default-directory :coding buffer-file-coding-system
+          :point (point) :mark (mark t) :mark-active (and mark-active t)
           :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
           :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
           :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
-          :minor-modes (if pending (plist-get pending :minor-modes) (warm-restart--minor-modes))
-          :locals (if pending (plist-get pending :locals) (warm-restart--locals)))))
+          :locals (plist-get package :locals) :minor-modes (plist-get package :minor-modes))))
 
 (define-error 'warm-restart-secret "its text holds a secret")
 
@@ -245,12 +245,20 @@ Until they run, the current mode and its locals are temporary."
   (push buffer (cdr blobs))
   (1- (cl-incf (car blobs))))
 
+(defun warm-restart--file-gone-p ()
+  "Whether the visited file is gone, or may be: its existence could not be
+checked.  A remote file counts as there: asking its host could hold the
+restart, and let others edit the session while it is captured."
+  (when-let* ((file buffer-file-name) ((not (file-remote-p file))))
+    (warm-restart-locally
+      (condition-case nil (not (file-exists-p file)) (error t)))))
+
 (defun warm-restart--text-record (strategy blobs)
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
 onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
   (let* ((undo (warm-restart--portable-undo buffer-undo-list))
-         (carry (or (eq strategy 'text) (buffer-modified-p) (not (file-exists-p buffer-file-name)))))
+         (carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
     ;; Its text would go as it is, a secret's too, and its stars, would it
     ;; go starred, could come back in its file's buffer: a companion takes
     ;; it (`warm-restart--record-or-companion').
@@ -258,11 +266,18 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
       (signal 'warm-restart-secret nil))
     (append (warm-restart--common)
             (list :strategy strategy :hash (buffer-hash) :size (buffer-size)
-                  :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (cdr undo)
+                  :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
-                 (list :file buffer-file-name :modtime (visited-file-modtime) :coding buffer-file-coding-system))
+                 (list :file buffer-file-name :modtime (visited-file-modtime)))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
+
+(defun warm-restart--unsaved-data ()
+  "The current buffer's `warm-restart-unsaved-data-function' text, each
+secret starred, or nil when it is blank."
+  (when-let* ((text (and warm-restart-unsaved-data-function (funcall warm-restart-unsaved-data-function)))
+              ((not (string-blank-p text))))
+    (warm-restart--strip text t)))
 
 (defun warm-restart--record (entry blobs)
   "The image record of plan ENTRY's buffer, or a `lost' entry when its data
@@ -275,21 +290,23 @@ is not portable."
                                :base (with-current-buffer (buffer-base-buffer) (warm-restart--buffer-id)))))
       ('handler
        (let ((misc (cond ((functionp desktop-save-buffer)
-                          (let ((desktop-dirname (warm-restart--directory)))
+                          ;; A remote directory comes back unread (`dired--unread-buffer').
+                          (let ((desktop-dirname (warm-restart--directory)) (desktop-files-not-to-save nil))
                             (warm-restart--strip (funcall desktop-save-buffer desktop-dirname) t)))
                          ((warm-restart--gnosis-view-descriptor)))))
          (if (warm-restart--portable-p misc)
-             (append (warm-restart--common) (list :strategy 'handler :misc misc :file buffer-file-name))
+             (append (warm-restart--common)
+                     (list :strategy 'handler :misc misc :file buffer-file-name
+                           :unsaved (warm-restart--unsaved-data)))
            (list :lost (buffer-name) :reason (format "%s data is not portable" major-mode))))))))
 
 ;;;; Capturing the session
 
 (defun warm-restart--text-at-risk-p ()
   "Whether the current buffer's text is nowhere else: typed and not saved
-\(`warm-restart-unsaved-p'), or a file's whose file is gone, or may be:
-its existence could not be checked."
-  (or (warm-restart-unsaved-p)
-      (and buffer-file-name (condition-case nil (not (file-exists-p buffer-file-name)) (error t)))))
+\(`warm-restart-unsaved-p'), or a file's whose file is gone
+\(`warm-restart--file-gone-p')."
+  (or (warm-restart-unsaved-p) (warm-restart--file-gone-p)))
 
 (defun warm-restart--failure (condition)
   "CONDITION as an image or a refusal may name it: its kind's message,
@@ -302,13 +319,13 @@ blobs (`warm-restart--starred-copy'), killed once it is written.")
 
 (defun warm-restart--starred-copy (buffer)
   "A staging buffer holding BUFFER's whole text, each secret's characters
-starred one for one (`warm-restart--redacted')."
+starred one for one (`warm-restart-redacted')."
   (let ((stage (generate-new-buffer " *warm-restart staged*" t))
         (text (with-current-buffer buffer (save-restriction (widen) (buffer-string)))))
     (when warm-restart--staging (push stage (car warm-restart--staging)))
     (with-current-buffer stage
       (set-buffer-multibyte (buffer-local-value 'enable-multibyte-characters buffer))
-      (insert (warm-restart--redacted text)))
+      (insert (warm-restart-redacted text)))
     stage))
 
 (defun warm-restart--companion (buffer label header blobs)
@@ -317,13 +334,16 @@ pointed to BUFFER points to it: \"NAME (LABEL)\" in `fundamental-mode',
 HEADER its header line, visiting no file, so any reader, an older one
 included, brings it back as plain text.  Text holding a secret goes as
 a starred copy (`warm-restart--starred-copy'); BUFFER itself is the blob
-otherwise.  The blob is taken in BLOBS once the record is whole."
+otherwise.  A shell's names its mode, as `warm-restart--inert-record'
+does.  The blob is taken in BLOBS once the record is whole."
   (let* ((secret (with-current-buffer buffer (warm-restart--buffer-secret-p)))
          (blob (if secret (warm-restart--starred-copy buffer) buffer))
          (record (with-current-buffer blob
                    (list :id (with-current-buffer buffer (warm-restart--buffer-id))
                          :name (format "%s (%s)" (buffer-name buffer) label) :companion (buffer-name buffer)
                          :strategy 'text :mode 'fundamental-mode
+                         :transcript-of (with-current-buffer buffer
+                                          (and (warm-restart--shell-mode-p major-mode) major-mode))
                          :directory (buffer-local-value 'default-directory buffer)
                          :point (with-current-buffer buffer (point))
                          :hash (buffer-hash) :size (buffer-size) :unibyte (not enable-multibyte-characters)
@@ -422,8 +442,7 @@ CAPTURE takes a plan entry and the blob list.  ASSEMBLE takes the
 resulting records and window renames.  Both session images and idle
 checkpoints discard temporary copies even when a write fails."
   (let ((blobs (cons 0 nil))
-        (warm-restart--staging (list nil))
-        (warm-restart--libraries (make-hash-table :test #'eq)))
+        (warm-restart--staging (list nil)))
     (unwind-protect
         (let* ((records (mapcar (lambda (entry) (funcall capture entry blobs)) entries))
                (named (warm-restart--name-companions records))

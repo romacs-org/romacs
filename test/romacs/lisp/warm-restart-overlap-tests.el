@@ -33,6 +33,7 @@
 
 (ert-deftest warm-restart-overlap-keeps-pending-unsaved-text ()
   (let* ((warm-restart-directory (make-temp-file "wr-overlap-" t))
+         (warm-restart--operation nil)
          (image (expand-file-name "original.image" warm-restart-directory))
          (names '("wr-first" "wr-second"))
          (warm-restart-fresh 'unsaved)
@@ -68,6 +69,7 @@
 
 (ert-deftest warm-restart-overlap-request-waits-from-scheduling-through-failure ()
   (let* ((warm-restart-directory (make-temp-file "wr-overlap-" t))
+         (warm-restart--operation nil)
          (image (expand-file-name "bad.image" warm-restart-directory))
          (warm-restart-request-interval 3600)
          (warm-restart--request nil) (warm-restart-last-result nil)
@@ -75,7 +77,7 @@
          next)
     (unwind-protect
         (progn
-          (with-temp-file image (insert "broken image"))
+          (with-file-modes #o600 (with-temp-file image (insert "broken image")))
           (warm-restart--publish-pending image "overlap")
           (warm-restart-request :force t :delay 0)
           (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 2 0 0)))
@@ -90,7 +92,7 @@
             (should-error (warm-restart-overlap--restart) :type 'user-error)
             (apply (car next) (cdr next))
             (should (plist-get warm-restart-last-report :error))
-            (should (file-exists-p image))
+            (should (file-exists-p (plist-get warm-restart-last-report :file)))
             (should-not (file-exists-p (warm-restart-pending-file "overlap")))
             (warm-restart--request-check warm-restart--request)
             (should (plist-get warm-restart--request :since))))
@@ -99,6 +101,7 @@
 
 (ert-deftest warm-restart-overlap-immediate-restore-and-handover-exclude-each-other ()
   (let* ((warm-restart-directory (make-temp-file "wr-overlap-" t))
+         (warm-restart--operation nil)
          (warm-restart-fresh 'unsaved)
          (warm-restart-last-report nil)
          (image (warm-restart-write))

@@ -447,14 +447,14 @@ impl RenderApp {
                 tracing::debug!("IME Commit: '{text}'");
                 ws.render.clear_ime_preedit();
                 ws.sync_ime_cursor_area();
+                // Typed now, as a native key is, whenever it is read.
+                let at = romacs_display_protocol::frame_time::observe_platform_now();
+                let emacs_frame_id = self.emacs_frame_for_window_event(window);
                 for ch in text.chars().filter(|ch| *ch != '\0') {
-                    let event = self.comms.prepared_input(InputEvent::Key {
-                        key: FrontendKey::Character(ch),
-                        modifiers: 0,
-                        pressed: true,
-                        emacs_frame_id: self.emacs_frame_for_window_event(window),
-                    });
-                    self.send_after_pointer(event);
+                    let event = InputEvent::Key { key: FrontendKey::Character(ch), modifiers: 0, pressed: true, emacs_frame_id };
+                    if let Some((event, _)) = self.comms.prepared_key_input(event, Some(at)) {
+                        self.send_after_pointer(event);
+                    }
                 }
                 return;
             }
@@ -490,7 +490,7 @@ pub(super) fn transport_modifiers(state: winit::keyboard::ModifiersState) -> u32
 
 #[cfg(test)]
 mod tests {
-    use super::{NativeWindowId, SceneDraw, SubmissionResult, transport_modifiers};
+    use super::{InputEvent, NativeWindowId, SceneDraw, SubmissionResult, transport_modifiers};
     use crate::render_thread::cursor::CursorTarget;
     use crate::render_thread::frame_sched::{
         Cadence, DemandReason, FrameDemand, Invalidation, LoopWake, SceneArrival,
@@ -545,6 +545,20 @@ mod tests {
                 app.ime_event(WINDOW, Ime::Enabled);
             }
             assert_eq!(app.frame_windows.primary_window().unwrap().last_ime_cursor_area(), buffer);
+        }
+    }
+
+    #[test]
+    fn an_ime_commit_is_dated_as_it_arrives() {
+        let (mut app, emacs) = app_with_surface();
+        let before = romacs_display_protocol::frame_time::observe_platform_now();
+        app.ime_event(WINDOW, Ime::Commit("שלום".into()));
+        let after = romacs_display_protocol::frame_time::observe_platform_now();
+        let keys: Vec<_> = emacs.input_rx.try_iter().collect();
+        assert_eq!(keys.len(), 4);
+        for key in keys {
+            let InputEvent::Tracked { delivery, .. } = key else { panic!("undated: {key:?}") };
+            assert!(delivery.ingress().is_some_and(|at| before <= at && at <= after));
         }
     }
 

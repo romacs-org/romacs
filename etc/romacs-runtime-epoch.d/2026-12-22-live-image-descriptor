@@ -1,0 +1,1 @@
+romacs--live-image-start takes the world key alone; a live image's state has no :file or :private; a worker is started with --live-image-fd GENERATION only, on every system.

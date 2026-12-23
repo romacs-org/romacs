@@ -916,6 +916,74 @@ decoration, left out of the entry's copy; none trails its message."
               (should (= (length (get-buffer-window-list chat nil t)) 2))
               (kill-buffer chat))))))))
 
+;; A restored chat is drawn afresh, so its text and positions are new.
+(defun romacs-agent-log-tests--reopened (look &optional drawn)
+  "What the windows of an 80 prompt chat show once it is restored: LOOK is
+called in it first, as its user, to scroll.  DRAWN draws it afresh, given
+its session.  A list of each window's first line, its point's, and
+whether that is the chat's end."
+  (require 'desktop)
+  (let* ((session (romacs-agent--make :id "S-place" :harness 'claude :state 'idle :title "place"))
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent-log--chats (make-hash-table :test #'equal))
+         (line (lambda (pos) (save-excursion (goto-char pos) (buffer-substring-no-properties (pos-bol) (pos-eol)))))
+         (prompts (lambda (session &optional n)
+                    (dotimes (i (or n 80)) (romacs-agent-log-draw session (list :type 'input :text (format "prompt %d" i))))))
+         misc chat)
+    (puthash "S-place" session romacs-agent--sessions)
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (cl-letf (((symbol-function 'romacs-agent-log-source-fill) (lambda (_source session) (funcall prompts session))))
+            (setq chat (romacs-agent-log-chat session))
+            (switch-to-buffer chat)
+            (funcall look)
+            (setq misc (romacs-agent-log--desktop-save nil)))
+          (switch-to-buffer "*scratch*")
+          (kill-buffer chat)
+          (cl-letf (((symbol-function 'romacs-agent-log-source-fill)
+                     (lambda (_source session) (funcall (or drawn prompts) session))))
+            (setq chat (romacs-agent-log-desktop-restore nil nil misc))
+            ;; Saved again before it was ever drawn, it says the same.
+            (with-current-buffer chat (should (equal (plist-put (romacs-agent-log--desktop-save nil) :at (plist-get misc :at)) misc)))
+            (switch-to-buffer chat)
+            (romacs--run-window-change-functions)
+            (mapcar (lambda (window) (list (funcall line (window-start window)) (funcall line (window-point window))
+                                            (= (window-point window) (point-max))))
+                    (get-buffer-window-list chat nil t))))
+      (when (buffer-live-p chat) (kill-buffer chat)))))
+
+(defun romacs-agent-log-tests--scroll (top at)
+  "Show the line of prompt TOP first, point on prompt AT's."
+  (let ((find (lambda (n) (goto-char (point-min)) (re-search-forward (format "prompt %d$" n)) (pos-bol))))
+    (set-window-start nil (funcall find top))
+    (set-window-point nil (funcall find at))))
+
+(ert-deftest romacs-agent-log-a-restored-chat-opens-where-it-was ()
+  (pcase-let ((`((,first ,at ,_)) (romacs-agent-log-tests--reopened
+                                (lambda () (romacs-agent-log-tests--scroll 20 23)))))
+    (should (string-suffix-p "prompt 20" first))
+    (should (string-suffix-p "prompt 23" at)))
+  ;; Turns that came meanwhile, and earlier ones not drawn, move nothing.
+  (pcase-let ((`((,first ,at ,_))
+               (romacs-agent-log-tests--reopened
+                (lambda () (romacs-agent-log-tests--scroll 20 23))
+                (lambda (session)
+                  (dolist (i (number-sequence 15 95))
+                    (romacs-agent-log-draw session (list :type 'input :text (format "prompt %d" i))))))))
+    (should (string-suffix-p "prompt 20" first))
+    (should (string-suffix-p "prompt 23" at))))
+
+(ert-deftest romacs-agent-log-a-restored-chat-left-at-its-end-opens-there ()
+  (let ((end (lambda (shown) (nth 2 (car shown)))))
+    (should (funcall end (romacs-agent-log-tests--reopened (lambda () (romacs-agent-log--show-end (selected-window))))))
+    ;; So does one whose place is not drawn any more.
+    (should (funcall end (romacs-agent-log-tests--reopened
+                          (lambda () (romacs-agent-log-tests--scroll 20 23))
+                          (lambda (session)
+                            (dolist (i (number-sequence 60 95))
+                              (romacs-agent-log-draw session (list :type 'input :text (format "prompt %d" i))))))))))
+
 (ert-deftest romacs-agent-log-menu-keys-keep-the-worker-they-showed ()
   (romacs-agent-log-tests--with
     (ignore #'draw)
@@ -2293,6 +2361,45 @@ none when dropped.")
                 (should (eq (gethash "cleanup" chats) (current-buffer)))))
           (when (buffer-live-p chat) (kill-buffer chat)))))))
 
+(ert-deftest romacs-agent-log-a-secret-in-a-draft-is-sent-and-never-saved ()
+  (require 'warm-restart)
+  (let* ((warm-restart-directory (make-temp-file "romacs-agent-wr-" t))
+         (romacs-agent-log--chats (make-hash-table :test #'equal))
+         (session (romacs-agent--make :id "s-secret" :harness 'claude :state 'idle :title "Secret")))
+    (unwind-protect
+        (dolist (floating '(nil t))
+          (clrhash romacs-agent-log--chats)
+          (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () floating))
+                    ((symbol-function 'romacs-agent-composer-sync-pill) #'ignore)
+                    ((symbol-function 'romacs-agent-composer-open) #'ignore))
+            (let ((chat (romacs-agent-log-chat session t)))
+              (unwind-protect
+                  (with-current-buffer chat
+                    (romacs-agent-log--edit-draft
+                     (lambda () (goto-char (point-max))
+                       (insert "log in with " (propertize "hunter2" 'romacs-secret t 'face 'bold))
+                       (insert-and-inherit " now")))
+                    (with-current-buffer (romacs-agent-log--draft-buffer)
+                      (should-not (text-property-not-all romacs-agent-log--input (point-max) 'face nil)))
+                    (setq romacs-agent-log--prompts (list "an older prompt"))
+                    ;; Through M-p and back, too.
+                    (dotimes (_ 2)
+                      (should (equal (romacs-agent-log--draft-raw) "log in with hunter2 now"))
+                      (should (equal (plist-get (funcall desktop-save-buffer nil) :draft) "log in with ******* now"))
+                      (should (equal (funcall warm-restart-unsaved-data-function) "log in with ******* now"))
+                      (let ((image (warm-restart-write (list :buffers (list (cl-find chat (plist-get (warm-restart-plan) :buffers)
+                                                                                    :key (lambda (e) (plist-get e :buffer))))))))
+                        (with-temp-buffer
+                          (insert-file-contents-literally image)
+                          (should (search-forward "log in with ***" nil t))
+                          (goto-char (point-min))
+                          (should-not (search-forward "hunter2" nil t))))
+                      (romacs-agent-log-history-previous)
+                      (romacs-agent-log-history-next)))
+                (with-current-buffer chat (set-buffer-modified-p nil))
+                (kill-buffer chat)))))
+      (delete-directory warm-restart-directory t))))
+
 (ert-deftest romacs-agent-log-settled-chat-roundtrip-warm-restart ()
   (require 'warm-restart)
   (let* ((warm-restart-directory (make-temp-file "romacs-agent-wr-" t))
@@ -2333,6 +2440,10 @@ none when dropped.")
                            (chats (cl-remove-if-not (lambda (e) (memq (plist-get e :buffer) all)) entries))
                            (image (warm-restart-write (list :buffers chats)))
                            (warm-restart--problems nil))
+                      ;; A crash in that restore gives back the draft, and no other chat.
+                      (should (equal (mapcar (lambda (r) (plist-get r :unsaved))
+                                             (romacs-checkpoint--unsaved-records (car (warm-restart--read image))))
+                                     '("keep me")))
                       (dolist (buf all) (when (buffer-live-p buf) (kill-buffer buf)))
                       (clrhash romacs-agent-log--chats)
                       (let ((report (warm-restart-restore-image image)))
@@ -2342,7 +2453,7 @@ none when dropped.")
                         (should-not (plist-get report :problems))
                         (should-not (warm-restart--keep-p report))
                         (should-not (file-exists-p image))
-                        (should (file-exists-p (expand-file-name "restored.image" warm-restart-directory))))
+                        (should-not (directory-files (romacs-checkpoint--directory) nil "\\`claiming-")))
                       (should-not warm-restart--problems)
                       (should-not (gethash "s-clean" romacs-agent-log--chats))
                       (should-not (get-buffer "*agent: CleanSettled*"))

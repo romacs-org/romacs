@@ -48,24 +48,21 @@ fn collectible_session() {
 }
 
 fn base(socket: &UnixStream) {
-    let dir = tempfile::tempdir().unwrap();
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     eval(&mut vm, "(setq holder (list nil) table (make-hash-table) finalized 0)");
-    ask(&mut vm, dir.path());
+    ask(&mut vm);
     let (_, image) = pass(&mut vm, Duration::from_millis(1));
-    let file = File::open(image.image.file().expect("Linux writes live images as files")).unwrap();
+    let file = &image.image;
     let key = romacs_vm::world::save::live_key(&WORLD, 1);
-    assert_eq!(arena::image_key(&file), Some(key));
+    assert_eq!(arena::image_key(file), Some(key));
     send_all(socket, &[0], &[file.as_fd()]).unwrap();
 }
 
 fn run(socket: &UnixStream, hop: u8) {
     if hop == 0 { return base(socket); }
     let file = read_image(socket);
-    if hop > 1 {
-        assert!(fcntl_get_seals(&file).unwrap().contains(seals()));
-    }
+    assert!(fcntl_get_seals(&file).unwrap().contains(seals()));
     assert_eq!(arena::adopt(&file), arena::Restore::Mapped);
     let mut vm = if hop == 1 {
         let key = romacs_vm::world::save::live_key(&WORLD, 1);

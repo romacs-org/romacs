@@ -25,6 +25,7 @@
 (require 'romacs-list)
 (require 'romacs-rows)
 (require 'romacs-list-rows-print)
+(require 'romacs-list-rows-spot)
 
 (defcustom romacs-list-rows-limit 1000000
   "The most rows a list holds as text.  Past it the list ends in a line
@@ -350,8 +351,10 @@ before ANCHOR matches."
 (defun romacs-list-rows-show (source &optional view keep)
   "Show SOURCE's rows in the current list, VIEW of them, from the first;
 with KEEP, each window on the row it is on now, found by its id among
-SOURCE's, as `romacs-list-rows-redraw' keeps them."
-  (let ((spots (and keep romacs-list-rows--ends (romacs-list-rows--window-spots))))
+SOURCE's, as `romacs-list-rows-redraw' keeps them.  KEEP a spot
+(`romacs-list-rows-spot'): on that row, or where it would be."
+  (let ((spots (cond ((consp keep) (mapcar (lambda (w) (cons w keep)) (or (romacs-list-windows (current-buffer)) '(nil))))
+                     ((and keep romacs-list-rows--ends) (romacs-list-rows--window-spots)))))
     (romacs-list-rows--leave)
     (romacs-list-rows--use source view)
     (if spots (romacs-list-rows--show-spots spots)
@@ -387,11 +390,6 @@ those named IDS alone when non-nil."
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
     (romacs-list-rows--schedule)))
 
-(defun romacs-list-rows--place (position)
-  "Point, and the list's windows, at POSITION."
-  (goto-char position)
-  (dolist (window (romacs-list-windows (current-buffer))) (set-window-point window position)))
-
 ;;; Where point is
 
 (defun romacs-list-rows--spot (&optional window)
@@ -407,39 +405,15 @@ some sources give none, it is found as rows come."
               (if (and start (<= start (point))) (min (window-body-height window) (count-lines start (pos-bol))) 0)
               (current-column))))))
 
+(defun romacs-list-rows-spot ()
+  "The row at point as plain data, for `romacs-list-rows-show' to find it
+again in another session, or nil."
+  (romacs-list-rows--spot (get-buffer-window nil t)))
+
 (defun romacs-list-rows--key (row)
   "The KEY of ROW, point's, where the source gives one for any row."
   (when-let* ((key (romacs-rows-source-key romacs-list-rows--source)))
     (funcall key row (cdr (plist-get romacs-list-rows--ends :first)) (count-lines (point-min) (pos-bol)))))
-
-(defun romacs-list-rows--here-p (where)
-  "Whether WHERE is as it was left: a window that shows the list, a marker
-the mark is still at."
-  (if (markerp where) (and (eq (marker-buffer where) (current-buffer)) (equal (mark t) (marker-position where)))
-    (and (window-live-p where) (eq (window-buffer where) (current-buffer)))))
-
-(defun romacs-list-rows--find (id from to)
-  "Where in FROM..TO the row named ID starts, or nil."
-  (or (text-property-any from to 'romacs-list-id id)
-      ;; One read anew is `equal' at most.
-      (unless (or (symbolp id) (fixnump id))
-        (cl-loop for at = from then (next-single-property-change at 'romacs-list-id nil to)
-                 while (< at to)
-                 when (equal (get-text-property at 'romacs-list-id) id) return at))))
-
-(defun romacs-list-rows--put (window spot position)
-  "Put WINDOW, if it still shows the list, at SPOT, whose row is at
-POSITION; return where."
-  (pcase-let* ((`(,_ ,_ ,line ,column) spot)
-               (`(,position . ,start)
-                (save-excursion
-                  (goto-char position)
-                  (move-to-column (or column 0))
-                  (cons (point) (progn (forward-line (- line)) (point))))))
-    (when (romacs-list-rows--here-p window)
-      (set-window-start window start t)
-      (set-window-point window position))
-    position))
 
 (defvar romacs-list-rows--settling nil "Non-nil during synchronous redraw growth so fallback runs before drop.")
 (defun romacs-list-rows--settle (from to &optional exhaust)
@@ -483,10 +457,6 @@ their rows, now or as they come."
                                            (if (eq where 'mark) (save-excursion (goto-char position) (romacs-list-rows--spot))
                                              (romacs-list-rows--spot where)))))
                         (and asked (romacs-list-rows--points))))))
-
-(defun romacs-list-rows--bol (window)
-  "Beginning of WINDOW's current row in this buffer."
-  (save-excursion (goto-char (window-point window)) (pos-bol)))
 
 (defun romacs-list-rows--settle-windows (base-pos offsets)
   "Grow up to OFFSETS' span (capped at 200 rows) to settle waiting windows;

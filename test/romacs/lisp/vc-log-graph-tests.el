@@ -714,4 +714,5 @@ TARGET) once its files are listed, and the files."
   (should (eq (keymap-lookup vc-prefix-map "M L") #'vc-log-graph-mergebase))
   (should (eq (keymap-lookup vc-prefix-map "M D") #'vc-change-mergebase)))
 
+(provide 'vc-log-graph-tests)
 ;;; vc-log-graph-tests.el ends here

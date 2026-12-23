@@ -1,8 +1,9 @@
 //! End-of-pass redisplay and wait policy for a live session.
 use super::CommandLoop;
-use crate::{cycle_ended, echo, exit, host_wait, next_presentation, pass_done, presentation, queue,
+use crate::{cycle_ended, echo, exit, host_wait, next_presentation, pass_done, presentation, prompt, queue,
             quit, roots, run_non_command, service_unread_yield, shutdown_editor, timers};
 use crate::render::{Wait, changed_frame, paint};
+use romacs_display_protocol::frame_time::observe_platform_now;
 use romacs_vm::Vm;
 use romacs_vm_gui::live_image;
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ impl CommandLoop<'_> {
         roots::synchronize(vm, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
         if retired { host.borrow_mut().first_paint(); }
+        self.settle_layout(vm)?;
         host.borrow_mut().report_ready(sender.input())?;
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
@@ -42,6 +44,28 @@ impl CommandLoop<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Whether a planned restart's layout is on screen (prompt/discard.rs):
+    /// the launch screen gives way to it, and typing acts again.
+    fn settle_layout(&mut self, vm: &mut Vm) -> Result<(), String> {
+        let host = self.session.host;
+        if !host.borrow().discards() { return Ok(()); }
+        let sender = self.session.sender;
+        prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
+        let awaited = vm.variable_non_nil("warm-restart-windows-awaited") == Some(true);
+        let now = observe_platform_now();
+        if host.borrow_mut().layout_awaited(awaited, now) { self.view.presentation.changed(); }
+        // The steps the launch screen showed go on in the card.
+        if host.borrow_mut().screen_gone() {
+            vm.eval_source("(if (fboundp 'romacs-gui-loadup--progress-view) (romacs-gui-loadup--progress-view nil))")?;
+        }
+        let paint = (self.view.presentation.in_flight().is_none(), self.view.presentation.pending());
+        let dropped = host.borrow_mut().layout_shown(paint, now).unwrap_or(0);
+        if dropped > 0 {
+            vm.eval_source(&format!("(if (fboundp 'warm-restart-typed-dropped) (warm-restart-typed-dropped {dropped}))"))?;
+        }
+        Ok(())
     }
 
     /// A vanished root or a new C-g leaves the last paint in place.
@@ -153,6 +177,7 @@ impl CommandLoop<'_> {
         if vm.take_quit_key() { host.borrow_mut().enqueue(quit::quit_key(vm.selected_root_id())); return None; }
         // A live image's pass steps here first, while nothing else is due.
         let next = timers::sooner(self.view.presentation.wait(presentation::render_stall()), delay);
+        let next = timers::sooner(next, host.borrow().discard_wait());
         let turn = self.waits.deadline().map(|deadline| deadline.saturating_duration_since(Instant::now()));
         match live_image::wait(vm, sender.input(), &self.session.native_ready, timers::sooner(next, turn), &processes) {
             host_wait::Wake::Input(event) => if !sender.input_discarded(&event) { host.borrow_mut().enqueue(event); },
