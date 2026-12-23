@@ -131,6 +131,7 @@ fn loadup_finds_bundled_lisp_through_a_symlinked_lisp_dir() {
     let found = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+        private_home(&mut vm, "symlink-loadup");
         initialize_loadup_from(&mut vm, None, &link).unwrap();
         printed(&mut vm, &format!("(and (member {} load-path) t)", lisp_string(&gnosis.to_string_lossy())))
     });
@@ -208,6 +209,7 @@ fn loadup_runs_the_romacs_lisp_its_tree_holds_now() {
         let ran = on_evaluator(move || {
             let mut vm = Vm::new();
             vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+            private_home(&mut vm, "tree-edit");
             initialize_loadup_from(&mut vm, None, &dir).unwrap();
             printed(&mut vm, "(and (boundp 'romacs-test-edited-in-tree) romacs-test-edited-in-tree)")
         });
@@ -233,6 +235,7 @@ fn loadup_takes_romacs_lisp_from_the_runtime_tree_beside_gnu_lisp() {
     let ran = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+        private_home(&mut vm, "gnu-apart");
         initialize_loadup_from(&mut vm, None, &gnu).unwrap();
         printed(&mut vm, &format!("(list (boundp 'romacs-test-runtime-tree) (and (boundp '{LISP_ERRORS}) {LISP_ERRORS}))"))
     });
@@ -272,6 +275,7 @@ fn a_romacs_file_that_signals_is_reported_not_fatal() {
     let report = |dir: std::path::PathBuf, setup: &'static str| on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+        private_home(&mut vm, "broken-lisp");
         let started = initialize_loadup_from(&mut vm, None, &dir).unwrap();
         let noted = printed(&mut vm, &format!("(length {LISP_ERRORS})"));
         vm.eval_source(setup).unwrap();
