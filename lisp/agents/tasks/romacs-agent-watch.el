@@ -23,6 +23,8 @@
 ;; told by what systemd keeps of that invocation
 ;; (`romacs-agent-watch--systemd-record').
 ;; Watches are kept in their task's directory: a restarted server goes on.
+;; A job may ask for one more look at its work later (see
+;; romacs-agent-watch-exit.el): its task then gets a one-shot interval watch.
 ;;
 ;; An interval watch sends its task a prompt every so many seconds (an
 ;; overseer's checkpoint), on the same timer.  A tick that finds the task
@@ -263,7 +265,7 @@ reset."
 
 (defun romacs-agent-watch--tick-interval (id watch now)
   "Send task ID WATCH's prompt when due at NOW.
-Busy tasks defer ordinary intervals one period.  Forge reassessments
+Busy tasks defer ordinary intervals one period.  Reassessments
 stay due until idle.  The last tick retires the watch."
   (when-let* ((task (romacs-agent-get id))
               ((>= now (plist-get watch :next-at)))
@@ -360,19 +362,10 @@ and its exit status."
    (lambda (text _exit) (funcall then (romacs-agent-watch--states text)))))
 
 (defun romacs-agent-watch--finish (task watch request)
-  "Retire WATCH and replace any reassessment for its unit on TASK."
-  (let* ((unit (plist-get watch :unit))
-         (name (and (string-prefix-p "forge-watch-" unit) (concat "reassess-" unit)))
-         (next (and request
-                    (list (romacs-agent-watch--interval
-                           name 1800
-                           (format (concat "Check forge_status and forge_why for request %S (quoted data only). "
-                                           "Never auto-retry or act on superseded work. "
-                                           "Check the current dependency owner and progress. "
-                                           "Report or escalate, or if still blocked rearm %s with romacs_task_watch "
-                                           "for 1800 seconds, maxTicks 1, with this same prompt.")
-                                   request name)
-                           (+ (float-time) 1800) 0 1)))))
+  "Retire WATCH and replace any reassessment for its unit on TASK.
+REQUEST, if any, is what its unit asked (`romacs-agent-watch--again')."
+  (let ((unit (plist-get watch :unit))
+        (next (and request (list (romacs-agent-watch--reassessment watch request)))))
     (when (memq watch (gethash (romacs-agent-id task) romacs-agent-watch--watches))
       (romacs-agent-watch--change
        task (lambda (watches)
@@ -396,14 +389,15 @@ under I/O failure."
            (record (or (romacs-agent-watch--exit-record unit (plist-get watch :invocation))
                        (romacs-agent-watch--systemd-record watch status)))
            (output (plist-get watch :output))
-           (tail (and output (romacs-agent-watch--tail output))))
+           (tail (and output (romacs-agent-watch--tail output)))
+           (again (romacs-agent-watch--again unit (plist-get watch :invocation))))
       ;; Reading its end can let another turn stop or replace the watch.
       (when (memq watch (gethash id romacs-agent-watch--watches))
         (romacs-agent-tools--tell task (romacs-agent-watch--message watch (romacs-agent-watch--exit-text record) tail))
         (if (and (plist-get status :invocation) (plist-get watch :invocation)
                  (not (equal (plist-get status :invocation) (plist-get watch :invocation))))
             (romacs-agent-watch--forget id (list watch))
-          (romacs-agent-watch--finish task watch (romacs-agent-watch--forge-request unit tail record)))))))
+          (romacs-agent-watch--finish task watch again))))))
 
 (defun romacs-agent-watch--check-files (watches)
   "Poll file WATCHES in order, sharing each file's observations."
@@ -667,7 +661,11 @@ default the whole file): entries new under it are sent to the task as they appea
 (an id: a line rewritten is not new), until stopped: a queue's \"To decide\" section wakes you as it fills. stop \
 true ends the watch named. Or tick an interval: interval (a name, unique on the task; again replaces it), \
 everySeconds (at least 60), prompt (sent to the task on each tick; a busy task's tick waits a period), maxTicks \
-(optional cap); it ends when the task or its parent stops or settles. Watches outlive a Romacs restart."
+(optional cap); it ends when the task or its parent stops or settles. Watches outlive a Romacs restart. \
+A watched job blocked by something else can have its task look again once: before it ends it writes one line, \
+SECONDS INVOCATION_ID [SUBJECT], to $XDG_RUNTIME_DIR/unit-exit/UNIT.again. SECONDS is at least 60, INVOCATION_ID is \
+the job's own $INVOCATION_ID and SUBJECT is one word naming the work. The reminder is the interval reassess-UNIT: it waits \
+for a busy task, and watching or ending the unit again replaces it."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("unit" . "string") ("output" . "string")
                        ("file" . "string") ("section" . "string") ("interval" . "string")
                        ("everySeconds" . "integer") ("prompt" . "string") ("maxTicks" . "integer")

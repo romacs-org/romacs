@@ -8,6 +8,19 @@
 ;; The launcher and watcher share a file per unit under
 ;; $XDG_RUNTIME_DIR/unit-exit.  ExecStopPost publishes the record by rename,
 ;; before the unit is collected.
+;;
+;; A job that ends while something else still blocks its work can ask that
+;; its task look again.  Before it ends it writes UNIT.again there, one line:
+;;
+;;   SECONDS INVOCATION_ID [SUBJECT]
+;;
+;; for example, from a unit named check.service:
+;;
+;;   echo "1800 $INVOCATION_ID build-42" > "$XDG_RUNTIME_DIR/unit-exit/check.service.again"
+;;
+;; SUBJECT is one word of at most 300 printable ASCII characters that names
+;; the work.  The task sees it quoted.  Romacs writes the reminder itself, so
+;; neither this file nor the job's output can tell the task what to do.
 
 ;;; Code:
 
@@ -50,20 +63,26 @@ not to launch, and a unit without one is said to have none."
                   (string-match-p (rx string-start alpha) status))
             (list (match-string 1 line) code status (match-string 4 line))))))))
 
-(defun romacs-agent-watch--exit-record (unit invocation)
-  "Read full unit name UNIT's exit record for INVOCATION, or return nil."
-  (when-let* (invocation
-              (runtime (getenv "XDG_RUNTIME_DIR"))
+(defun romacs-agent-watch--runtime-text (name)
+  "Read the start of file NAME among the exit records, or return nil."
+  (when-let* ((runtime (getenv "XDG_RUNTIME_DIR"))
               ((not (string-empty-p runtime)))
-              ((equal unit (file-name-nondirectory unit)))
-              (file (expand-file-name (concat "unit-exit/" unit) runtime)))
+              ((equal name (file-name-nondirectory name)))
+              (file (expand-file-name (concat "unit-exit/" name) runtime)))
     (condition-case nil
         (when (file-regular-p file)
           (with-temp-buffer
-            (insert-file-contents file)
-            (let ((record (romacs-agent-watch--parse-exit-record (buffer-string))))
-              (when (equal (nth 3 record) invocation) record))))
+            (insert-file-contents file nil 0 1024)
+            (buffer-string)))
       (file-error nil))))
+
+(defun romacs-agent-watch--exit-record (unit invocation)
+  "Read full unit name UNIT's exit record for INVOCATION, or return nil."
+  (when-let* (invocation
+              (text (romacs-agent-watch--runtime-text unit))
+              (record (romacs-agent-watch--parse-exit-record text))
+              ((equal (nth 3 record) invocation)))
+    record))
 
 ;; A unit started without the hook (a user's `systemd-run') has no record.
 ;; systemd keeps its own while the unit stays loaded: a failed one does,
@@ -92,28 +111,18 @@ for one unloaded that systemd unloads only when it did not fail."
                 (equal (plist-get watch :collect) "inactive"))
            (list "success" "unloaded" nil invocation)))))
 
-(defun romacs-agent-watch--forge-request (unit tail record)
-  "Return the request named by UNIT's final control lines in TAIL.
-Reject a conflicting exit RECORD.  Forge bounds the readable part of
-the unit name to 120 characters and appends a state-specific hash."
-  (let ((case-fold-search nil))
+(defun romacs-agent-watch--again (unit invocation)
+  "Return (SECONDS . SUBJECT) from full unit name UNIT's request in
+INVOCATION for another look, or nil.  SUBJECT, a word, may be nil."
+  (let ((case-fold-search nil)
+        (text (romacs-agent-watch--runtime-text (concat unit ".again"))))
     (save-match-data
-      (when (and tail
-                 (string-match
-                  (rx line-start "forge reassess 1800 " (group (+ (not (any "\000-\040/\177"))))
-                      "\nforge watch exit " (group (any "13")) string-end)
-                  tail))
-        (let* ((id (match-string 1 tail))
-               (exit (match-string 2 tail))
-               (prefix (replace-regexp-in-string "[^A-Za-z0-9_.-]" "_"
-                                                 (substring id 0 (min 120 (length id))))))
-          (and (or (null record)
-                   (and (equal (nth 1 record) "exited") (equal (nth 2 record) exit)))
-               (string-match-p
-                (rx-to-string `(seq string-start "forge-watch-" ,prefix
-                                    (? "-" (= 10 (any "0-9a-f"))) ".service" string-end))
-                unit)
-               id))))))
+      (when (and invocation text
+                 (string-match (rx string-start (group (** 1 7 digit)) " " (group (= 32 (any "0-9a-f")))
+                                   (? " " (group (** 1 300 (any "!-~")))) (? "\n") string-end)
+                               text)
+                 (equal (match-string 2 text) invocation))
+        (cons (string-to-number (match-string 1 text)) (match-string 3 text))))))
 
 (defun romacs-agent-watch--exit-text (record)
   "Describe the unit's exit from RECORD, or say there is no record."

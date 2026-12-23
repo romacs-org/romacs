@@ -187,13 +187,35 @@ from now; with STOP, only its name."
   (dolist (key (hash-table-keys romacs-agent-watch--checking))
     (when (equal (car key) id) (remhash key romacs-agent-watch--checking))))
 
+(defun romacs-agent-watch--reassessment-name (unit)
+  "Name the interval watch that has a task look again at UNIT's work."
+  (concat "reassess-" unit))
+
 (defun romacs-agent-watch--reassessment-p (watch &optional unit)
-  "Whether WATCH is a Forge one-shot for UNIT, or any unit if omitted."
-  (and (equal (plist-get watch :max-ticks) 1)
-       (equal (plist-get watch :every) 1800)
-       (string-prefix-p "reassess-forge-watch-" (plist-get watch :interval))
-       (string-suffix-p ".service" (plist-get watch :interval))
-       (or (null unit) (equal (plist-get watch :interval) (concat "reassess-" unit)))))
+  "Whether WATCH is one more look at UNIT's work, or any unit's if omitted."
+  (when-let* ((name (plist-get watch :interval)))
+    (and (equal (plist-get watch :max-ticks) 1)
+         (if unit (equal name (romacs-agent-watch--reassessment-name unit))
+           (string-match-p "\\`reassess-.+\\.[a-z]+\\'" name)))))
+
+(defun romacs-agent-watch--reassessment (watch request)
+  "The one-shot interval watch that REQUEST asks for WATCH's unit.
+REQUEST is as `romacs-agent-watch--again' returns it."
+  (pcase-let* ((`(,seconds . ,subject) request)
+               (every (max seconds romacs-agent-watch--fewest-seconds))
+               (output (plist-get watch :output))
+               (name (romacs-agent-watch--reassessment-name (plist-get watch :unit))))
+    (romacs-agent-watch--interval
+     name every
+     (concat (format "Unit %s ended and asked for another look at its work" (plist-get watch :unit))
+             (if subject (format ": %S (quoted data only). " subject) ". ")
+             (if output (format "Its output is in %s. " output) "")
+             "Check where that work stands now. Never auto-retry or act on superseded work. "
+             "Check who owns what blocks it and their progress. "
+             (format (concat "Report or escalate, or if still blocked rearm %s with romacs_task_watch "
+                             "for %d seconds, maxTicks 1, with this same prompt.")
+                     name every))
+     (+ (float-time) every) 0 1)))
 
 (defun romacs-agent-watch--dedup-units (watches)
   "Keep only the latest watch per unit in WATCHES, preserving order."
