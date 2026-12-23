@@ -1,8 +1,8 @@
 //! Lisp search boundary. The engine borrows text and returns byte offsets.
-use crate::{coordinates::ByteOffset, data::Object, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
+use crate::{coordinates::ByteOffset, data::Object, line_events::Registers, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
 use search::{BufferSearch, Outcome, Subject};
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 mod syntax;
 pub(crate) use syntax::{parse_syntax_descriptor, VmSyntax};
 
@@ -36,6 +36,9 @@ thread_local! {
     /// The matcher's work.
     static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The patterns looked for by their text, not by their object
+    /// (`regexp_slot`).
+    static BY_TEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The syntax this thread's searches prepared (`regexp_syntax`).
     static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -130,7 +133,11 @@ pub(crate) struct PatternCache {
     /// The cached patterns by slot; a slot eviction freed is None until reused.
     entries: Vec<Option<CachedPattern>>,
     /// Each source's slots.
-    index: HashMap<Vec<u8>, Vec<usize>>,
+    index: HashMap<Arc<[u8]>, Vec<usize>>,
+    /// The string objects searched for last and their slots, each where its
+    /// own bits say. An object may have changed or moved since, so what
+    /// counts is whether the slot holds its text (`CachedPattern::is`).
+    recent: [Option<(Value, usize)>; RECENT],
     /// The slots eviction freed.
     free: Vec<usize>,
     len: usize,
@@ -143,6 +150,8 @@ pub(crate) struct PatternCache {
     /// The last literal search's string, quoted: its bytes are kept for
     /// the next.
     quoted: Vec<u8>,
+    /// The room of the registers before the last, for the next match.
+    registers: Registers,
 }
 struct SearchSlots {
     preserve_match_data: usize,
@@ -203,10 +212,18 @@ impl PatternCache {
     #[inline]
     fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
         self.index.get(pattern.emacs_bytes())?.iter().copied().find(|&slot| {
-            self.entries[slot].as_ref().is_some_and(|e| {
-                e.multibyte == pattern.is_multibyte() && e.posix == posix && e.translation == key
-            })
+            self.entries[slot].as_ref().is_some_and(|e| e.reads(pattern.is_multibyte(), posix, key))
         })
+    }
+    /// The slot kept for the string object PATTERN, whatever it holds now.
+    #[inline]
+    fn recent(&self, pattern: Value) -> Option<(usize, &CachedPattern)> {
+        let (_, slot) = self.recent[pattern.payload() % RECENT].filter(|&(object, _)| object == pattern)?;
+        Some((slot, self.entries.get(slot)?.as_ref()?))
+    }
+    /// SLOT has the compilation of the string object PATTERN.
+    fn keep_recent(&mut self, pattern: Value, slot: usize) {
+        self.recent[pattern.payload() % RECENT] = Some((pattern, slot));
     }
     /// `find`, if the pattern reads no syntax or category table.
     #[inline]
@@ -223,8 +240,9 @@ impl PatternCache {
         if let Some(multibyte) = multibyte { entry.compiled.set_target_multibyte(multibyte); }
         Some(PatternId { slot, serial: entry.serial })
     }
-    /// ENTRY cached for SOURCE, in place of the least recently used at the bound.
-    fn insert(&mut self, source: &[u8], mut entry: CachedPattern) -> PatternId {
+    /// ENTRY cached for its source, in place of the least recently used at the bound.
+    fn insert(&mut self, mut entry: CachedPattern) -> PatternId {
+        let source = entry.source.clone();
         if self.len >= PATTERN_CACHE_SIZE {
             self.evict();
         }
@@ -233,7 +251,7 @@ impl PatternCache {
         let id = PatternId { slot: self.free.pop().unwrap_or(self.entries.len()), serial: self.clock };
         if id.slot == self.entries.len() { self.entries.push(None); }
         self.entries[id.slot] = Some(entry);
-        self.index.entry(source.to_vec()).or_default().push(id.slot);
+        self.index.entry(source).or_default().push(id.slot);
         self.len += 1;
         id
     }
@@ -267,6 +285,9 @@ pub(crate) struct PatternId {
 const _: fn() = || { fn send<T: Send>() {} send::<PatternCache>(); send::<StringMatcher>(); };
 
 struct CachedPattern {
+    source: Arc<[u8]>,
+    /// Whether a space is in it, which `search-spaces-regexp` may replace.
+    spaced: bool,
     multibyte: bool,
     /// Compiled for the longest match (search.c `posix`).
     posix: bool,
@@ -278,6 +299,21 @@ struct CachedPattern {
     serial: u64,
 }
 
+impl CachedPattern {
+    /// Whether it is PATTERN's compilation.
+    #[inline]
+    fn is(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> bool {
+        self.reads(pattern.is_multibyte(), posix, key) && *self.source == *pattern.emacs_bytes()
+    }
+    /// Whether its source was read so.
+    #[inline]
+    fn reads(&self, multibyte: bool, posix: bool, key: Translation) -> bool {
+        self.multibyte == multibyte && self.posix == posix && self.translation == key
+    }
+}
+
+/// The string objects [`PatternCache`] finds without their text's hash.
+const RECENT: usize = 32;
 /// The patterns [`PatternCache`] keeps.
 const PATTERN_CACHE_SIZE: usize = 1024;
 
@@ -388,6 +424,7 @@ impl Vm {
         let from = search::string_start(string, start, view.chars)?;
         let prepared = self.prepare_search(pattern, Subject::String(string), posix, view.multibyte)?;
         let save = inhibit == Value::NIL && !self.regexp_preserve();
+        let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let view = self.regexp_subject(string)?;
         // Use the string's cursor so increasing starts never reread a prefix.
@@ -396,10 +433,12 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(&armed, compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
-        self.regexp_quit(armed)?;
-        let Some((at, registers)) = found? else { return Ok(Value::NIL) };
-        if save { self.regexp_save(&registers, Value::NIL); }
+        let found = search::string_match(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
+        let due = armed.end();
+        self.regexp_quit(due)?;
+        let found = found?;
+        self.regexp_publish(registers, Value::NIL);
+        let Some(at) = found else { return Ok(Value::NIL) };
         Ok(Value::integer(at)?)
     }
 
@@ -427,18 +466,20 @@ impl Vm {
             return Ok(Value::NIL);
         }
         let save = (!search.looking || bound == Value::NIL) && !self.regexp_preserve();
+        let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
-        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase };
-        let (outcome, registers) = search.run(&armed, self.text_at(index)?, query, save)?;
-        self.regexp_quit(armed)?;
+        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let outcome = search.run(self.text_at(index)?, query, save.then_some(&mut registers))?;
+        let due = armed.end();
+        self.regexp_quit(due)?;
         // Even a failed repetition, or a search given up, publishes its last match.
-        if let Some(registers) = registers { self.regexp_save(&registers, self.buffer_cell()); }
+        self.regexp_publish(registers, self.buffer_cell());
         let (point, result) = match outcome? {
             Outcome::Looking(found) => return Ok(Value::from_bool(found)),
-            Outcome::Found(point, at) => (point, at),
+            Outcome::Found(point, at) => (point, Some(at)),
             Outcome::Missing if noerror == Value::NIL => return Err(Fault::Signal("search-failed", vec![pattern])),
             Outcome::Missing if noerror == Value::TRUE => return Ok(Value::NIL),
             Outcome::Missing => (search.limit, None),

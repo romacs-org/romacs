@@ -1,7 +1,7 @@
 //! Native callers that reuse compiled patterns across strings, lines and buffer positions.
-use super::{ArmedQuit, Fault, PatternId, STALE, SearchResult, Translation, chunked, plain::FileNamePattern, search, syntax};
+use super::{Fault, PatternId, STALE, SearchResult, Translation, chunked, plain::FileNamePattern, search, syntax};
 use crate::{Value, Vm, line_events::Registers, lstring::OwnedStr, prim};
-use romacs_regex::{self as regex, MatchRegisters};
+use romacs_regex as regex;
 
 #[derive(Clone, Copy)]
 enum NativePattern {
@@ -57,7 +57,7 @@ impl Vm {
     pub(crate) fn string_matcher_matches_bytes(&mut self, matcher: &mut StringMatcher, bytes: &[u8])
         -> std::result::Result<bool, prim::Fault> {
         for i in 0..matcher.patterns.len() {
-            if self.string_matcher_search(matcher, i, MatcherText::Multibyte(bytes))?.is_none() { return Ok(false); }
+            if self.string_matcher_search(matcher, i, MatcherText::Multibyte(bytes), None)?.is_none() { return Ok(false); }
         }
         Ok(true)
     }
@@ -79,7 +79,7 @@ impl Vm {
     /// Whether STRING matches every pattern of MATCHER, in order.
     pub(crate) fn string_matcher_matches(&mut self, matcher: &mut StringMatcher, string: Value) -> std::result::Result<bool, prim::Fault> {
         for i in 0..matcher.patterns.len() {
-            if self.string_matcher_search(matcher, i, MatcherText::String(string))?.is_none() { return Ok(false); }
+            if self.string_matcher_search(matcher, i, MatcherText::String(string), None)?.is_none() { return Ok(false); }
         }
         Ok(true)
     }
@@ -88,12 +88,13 @@ impl Vm {
     /// MATCHER's pattern I in STRING; None when it does not match.
     pub(crate) fn string_matcher_groups(&mut self, matcher: &mut StringMatcher, i: usize, string: Value)
         -> std::result::Result<Option<crate::line_events::Registers>, prim::Fault> {
-        let found = self.string_matcher_search(matcher, i, MatcherText::String(string))?;
-        self.string_groups(found, string)
+        let mut groups = Registers::new();
+        let found = self.string_matcher_search(matcher, i, MatcherText::String(string), Some(&mut groups))?;
+        self.string_groups(found, groups, string)
     }
 
-    fn string_matcher_search(&mut self, matcher: &mut StringMatcher, i: usize, text: MatcherText<'_>)
-        -> std::result::Result<Option<MatchRegisters>, prim::Fault> {
+    fn string_matcher_search(&mut self, matcher: &mut StringMatcher, i: usize, text: MatcherText<'_>, groups: Option<&mut Registers>)
+        -> std::result::Result<Option<usize>, prim::Fault> {
         let (source, slot) = &mut matcher.patterns[i];
         let id = match *slot {
             Some(id) if self.mutator_rest.regexp_cache.pattern(id).is_ok() => id,
@@ -105,14 +106,14 @@ impl Vm {
                 id
             }
         };
-        let found = self.native_search(NativePattern::Cached(id, Some(matcher.syntax)), text)?;
-        Ok(found.map(|(_, registers)| registers))
+        self.native_search(NativePattern::Cached(id, Some(matcher.syntax)), text, groups)
     }
 
-    /// The matcher answers inspections with the calling leaf's frame.
+    /// The byte where PATTERN's first match in TEXT starts, its GROUPS if
+    /// given. The matcher answers inspections with the calling leaf's frame.
     /// No Lisp runs while it borrows the subject or the compiled pattern.
-    fn native_search(&mut self, pattern: NativePattern, text: MatcherText<'_>)
-        -> std::result::Result<Option<(usize, MatchRegisters)>, prim::Fault> {
+    fn native_search(&mut self, pattern: NativePattern, text: MatcherText<'_>, groups: Option<&mut Registers>)
+        -> std::result::Result<Option<usize>, prim::Fault> {
         let run = |vm: &mut Self| -> SearchResult<_> {
             let multibyte = match text {
                 MatcherText::String(string) => vm.regexp_subject(string)?.multibyte,
@@ -138,9 +139,10 @@ impl Vm {
                 NativePattern::FileName(slot) => vm.file_name_patterns.plain(slot).ok_or_else(|| Fault::Internal(STALE.into()))?,
             };
             let syntax = source.map(|source| syntax::VmSyntax::new(vm, source));
-            let found = search::find(&armed, compiled, syntax::lookup(syntax.as_ref()), bytes, 0);
-            vm.regexp_quit(armed)?;
-            Ok(found?)
+            let found = search::find(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), bytes, 0, groups);
+            let due = armed.end();
+            vm.regexp_quit(due)?;
+            Ok(found?.map(|found| found.start))
         };
         let found = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) };
         found.map_err(|fault| self.regexp_fault(fault))
@@ -172,8 +174,7 @@ impl Vm {
         let Some(slot) = self.file_name_slot(pattern).filter(|&slot| self.file_name_patterns.plain(slot).is_some()) else {
             return self.string_match_no_data(pattern, string, Translation::None, None);
         };
-        let found = self.native_search(NativePattern::FileName(slot), MatcherText::String(string))?;
-        Ok(found.map(|(at, _)| at))
+        self.native_search(NativePattern::FileName(slot), MatcherText::String(string), None)
     }
 
     /// PATTERN against STRING with the translation KEY names, without
@@ -186,8 +187,7 @@ impl Vm {
         } else {
             self.string_pattern(pattern, string, key, translation)?
         };
-        let found = self.native_search(pattern, MatcherText::String(string))?;
-        Ok(found.map(|(at, _)| at))
+        self.native_search(pattern, MatcherText::String(string), None)
     }
 
     /// PATTERN with the subject's own syntax properties.
@@ -203,13 +203,13 @@ impl Vm {
         run(self).map_err(|fault| self.regexp_fault(fault))
     }
 
-    /// A native match's groups in character positions. Borrow the string
-    /// only for a hit and convert nothing for an absent capture.
-    fn string_groups(&self, found: Option<MatchRegisters>, string: Value) -> std::result::Result<Option<Registers>, prim::Fault> {
-        let Some(registers) = found else { return Ok(None) };
+    /// The GROUPS of a native match, if FOUND, in character positions. Borrow
+    /// the string only for a hit and convert nothing for an absent capture.
+    fn string_groups(&self, found: Option<usize>, mut groups: Registers, string: Value) -> std::result::Result<Option<Registers>, prim::Fault> {
+        if found.is_none() { return Ok(None); }
         let view = self.str_view(string).ok_or_else(|| prim::Fault::Wrong("stringp", string))?;
-        let mut position = search::string_positions(view, (0, 0));
-        Ok(Some(super::registers::spans(&registers, &mut position).collect()))
+        search::place_registers(&mut groups, search::string_positions(view, (0, 0)));
+        Ok(Some(groups))
     }
 
     /// Drop the patterns compiled with a completion translation, which
@@ -225,10 +225,12 @@ impl Vm {
     /// each of PATTERNS: case-sensitive, current syntax, no match data. BODY
     /// gets a `BidiText` view, point's byte in it, and a matcher from a
     /// pattern's index and a byte of the text to the length of its match there.
-    /// If ARMED stops a match, what BODY made of it gives way to the quit.
-    pub(crate) fn with_buffer_looking_at<T>(&mut self, armed: ArmedQuit, patterns: &[OwnedStr],
+    /// If a quit stops a match, what BODY made of it gives way to it; unless
+    /// it QUITS, none does.
+    pub(crate) fn with_buffer_looking_at<T>(&mut self, quits: bool, patterns: &[OwnedStr],
         replacement: impl Fn(&Self, usize) -> Option<usize>,
         body: impl FnOnce(&Self, &dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> std::result::Result<T, prim::Fault> {
+        let _held = (!quits).then(super::quit::Held::new);
         let run = |vm: &mut Self| -> SearchResult<T> {
             if !vm.current_text()?.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
             let source = vm.regexp_syntax(None)?;
@@ -236,11 +238,15 @@ impl Vm {
             let index = vm.buffer_index()?;
             let text = vm.text_at(index)?;
             if !text.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
-            let compiled = ids.iter().map(|&id| vm.mutator_rest.regexp_cache.pattern(id)).collect::<SearchResult<Vec<_>>>()?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let result = chunked::ChunkSearch::new(text, &armed).with_bidi(&compiled, &syntax, &|base| syntax.set_base(base),
-                &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks));
-            vm.regexp_quit(armed)?;
+            let armed = vm.arm_regexp_quit();
+            let (rebase, quit) = (|base| syntax.set_base(base), || armed.due());
+            let queries = ids.iter()
+                .map(|&id| Ok(chunked::Query { pat: vm.mutator_rest.regexp_cache.pattern(id)?, syntax: &syntax, rebase: &rebase, quit: &quit }))
+                .collect::<SearchResult<Vec<_>>>()?;
+            let result = chunked::ChunkSearch::new(text).with_bidi(&queries, &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks));
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(result)
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
@@ -263,8 +269,9 @@ impl Vm {
             let armed = vm.arm_regexp_quit();
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = search::find(&armed, compiled, &syntax, bytes, 0);
-            vm.regexp_quit(armed)?;
+            let found = search::find(&|| armed.due(), compiled, &syntax, bytes, 0, None);
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(found?.is_some())
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
@@ -275,8 +282,9 @@ impl Vm {
                                       translation: Option<regex::CaseTranslation>)
         -> std::result::Result<Option<crate::line_events::Registers>, prim::Fault> {
         let pattern = self.string_pattern(pattern, string, key, translation)?;
-        let found = self.native_search(pattern, MatcherText::String(string))?;
-        self.string_groups(found.map(|(_, registers)| registers), string)
+        let mut groups = Registers::new();
+        let found = self.native_search(pattern, MatcherText::String(string), Some(&mut groups))?;
+        self.string_groups(found, groups, string)
     }
 
     /// The character where PATTERN, matched at character AT of STRING (byte
@@ -295,10 +303,11 @@ impl Vm {
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let input = vm.regexp_subject(string)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = regex::Search::new(armed.probe()).match_at(compiled, search::whole(input.bytes, &syntax), at_byte);
+            let found = regex::Search::default().match_at(compiled, search::whole(input.bytes, &syntax, &|| armed.due()), at_byte);
             // As in GNU, a match given up is no composition, not an error.
-            let end = found.ok().flatten().map(|(end, _)| search::string_positions(input, (at_byte, at))(end));
-            vm.regexp_quit(armed)?;
+            let end = found.ok().flatten().map(|found| search::string_positions(input, (at_byte, at))(found.end));
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(end)
         };
         run(self).map_err(|fault| self.regexp_fault(fault))

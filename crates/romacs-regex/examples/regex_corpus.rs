@@ -25,9 +25,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut at = if forward { 0 } else { text.len() };
         if way != "c" { loop {
             let (end, last) = if forward { (text.len(), text.len()) } else { (at, 0) };
-            let window = Window { text: &text, stop: end, more: false, syntax: &DefaultSyntaxLookup, point: 0 };
-            let r = match Search::new(|| false).find(&pattern, window, at, last) {
-                Ok(Some((_, registers))) => registers,
+            let window = Window { text: &text, stop: end, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+            let mut search = Search::default();
+            let r = match search.find(&pattern, window, at, last) {
+                Ok(Some(found)) => search.registers(found),
                 Ok(None) => break,
                 Err(Stop::GaveUp(_)) => { overflow = true; break }
                 Err(why) => unreachable!("a whole text and no quit: {why:?}"),
