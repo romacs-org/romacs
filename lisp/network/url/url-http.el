@@ -76,7 +76,7 @@
 (defvar url-http-open-connections (make-hash-table :test 'equal
 						   :size 17)
   "A hash table of all open network connections.
-If Emacs is compiled with thread support, the key is a list `(host port
+If Romacs is built with thread support, the key is a list `(host port
 thread)'.  Otherwise, it is a cons cell `(host . port)'.")
 
 (defvar url-http-version "1.1"
@@ -246,11 +246,11 @@ request.")
                         (format "%s/%s" url-package-name url-package-version)))
         (emacs-info (unless (and (listp url-privacy-level)
                                  (memq 'emacs url-privacy-level))
-                      (format "Emacs/%s" emacs-version)))
+                      (format "Romacs/%s" (romacs-version))))
         (os-info (unless (and (listp url-privacy-level)
                               (memq 'os url-privacy-level))
                    (format "(%s; %s)" url-system-type url-os-type)))
-        (url-info "URL/Emacs"))
+        (url-info "URL/Romacs"))
     (string-join (delq nil (list package-info url-info
                                  emacs-info os-info))
                  " ")))
@@ -1670,8 +1670,7 @@ ranges
 p3p
   The `Platform For Privacy Protection' description for the resource.
   Currently this is just the raw header contents.  This is likely to
-  change once P3P is formally supported by the URL package or
-  Emacs/W3."
+  change once P3P is formally supported by the URL package."
   (let* ((url-request-method "OPTIONS")
 	 (url-request-data nil)
 	 (buffer (url-retrieve-synchronously url))

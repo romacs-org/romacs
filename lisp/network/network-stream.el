@@ -157,7 +157,7 @@ writes.  See `make-network-process' for details.
   customize `network-stream-use-client-certificates' to t.
 
 :use-starttls-if-possible is a boolean that says to do opportunistic
-STARTTLS upgrades even if Emacs doesn't have built-in TLS functionality.
+STARTTLS upgrades even if Romacs doesn't have built-in TLS functionality.
 
 :warn-unless-encrypted, if non-nil, warn the user if the connection
 isn't encrypted (i.e. STARTTLS failed).  Additionally, setting
@@ -169,7 +169,7 @@ a greeting from the server.
 :nowait, if non-nil, says the connection should be made
 asynchronously, if possible.
 
-:noquery - when exiting Emacs and the network process is running,
+:noquery - when exiting Romacs and the network process is running,
 don't query the user if it's non-nil.
 
 :shell-command is a `format-spec' string that can be used if
@@ -182,7 +182,7 @@ type (either `gnutls-x509pki' or `gnutls-anon'), and the
 remaining elements should be a keyword list accepted by
 gnutls-boot (as returned by `gnutls-boot-parameters')."
   (unless (featurep 'make-network-process)
-    (error "Emacs was compiled without networking support"))
+    (error "Romacs was built without networking support"))
   (let ((type (plist-get parameters :type))
 	(return-list (plist-get parameters :return-list)))
     (if (and (not return-list)

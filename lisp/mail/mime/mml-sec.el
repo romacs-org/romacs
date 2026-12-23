@@ -120,8 +120,8 @@ details."
 
 ;; FIXME If it's "NOT recommended", why is it the default?
 (defcustom mml-secure-cache-passphrase password-cache
-  "If t, cache OpenPGP or S/MIME passphrases inside Emacs.
-Passphrase caching in Emacs is NOT recommended.  Use gpg-agent instead.
+  "If t, cache OpenPGP or S/MIME passphrases inside Romacs.
+Passphrase caching in Romacs is NOT recommended.  Use gpg-agent instead.
 See Info node `(message) Security'."
   :group 'message
   :type 'boolean)
@@ -600,7 +600,7 @@ Return t if a customization for NAME was present (and has been removed)."
 
 (defun mml-secure-cache-passphrase-p (protocol)
   "Return t if OpenPGP or S/MIME passphrases should be cached for PROTOCOL.
-Passphrase caching in Emacs is NOT recommended.  Use gpg-agent instead."
+Passphrase caching in Romacs is NOT recommended.  Use gpg-agent instead."
   (or (and (eq 'OpenPGP protocol)
 	   (or mml-secure-cache-passphrase
 	       (and (boundp 'mml2015-cache-passphrase)
@@ -614,7 +614,7 @@ Passphrase caching in Emacs is NOT recommended.  Use gpg-agent instead."
 
 (defun mml-secure-cache-expiry-interval (protocol)
   "Return time in seconds to cache passphrases for PROTOCOL.
-Passphrase caching in Emacs is NOT recommended.  Use gpg-agent instead."
+Passphrase caching in Romacs is NOT recommended.  Use gpg-agent instead."
   (or (and (eq 'OpenPGP protocol)
 	   (or (and (boundp 'mml2015-passphrase-cache-expiry)
 		    mml2015-passphrase-cache-expiry)

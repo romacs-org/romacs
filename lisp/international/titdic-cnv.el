@@ -540,10 +540,10 @@ the generated Quail package is saved."
 (defun batch-tit-dic-convert (&optional force)
   "Run `tit-dic-convert' on the files remaining on the command line.
 Use this from the command line, with `-batch';
-it won't work in an interactive Emacs.
-For example, invoke \"emacs -batch -f batch-tit-dic-convert XXX.tit\" to
+it won't work in an interactive session.
+For example, invoke \"romacs -batch -f batch-tit-dic-convert XXX.tit\" to
  generate Quail package file \"xxx.el\" from TIT dictionary file \"XXX.tit\".
-To get complete usage, invoke \"emacs -batch -f batch-tit-dic-convert -h\"."
+To get complete usage, invoke \"romacs -batch -f batch-tit-dic-convert -h\"."
   (defvar command-line-args-left)	; Avoid compiler warning.
   (if (not noninteractive)
       (error "`batch-tit-dic-convert' should be used only with -batch"))
@@ -1188,7 +1188,7 @@ the generated Quail package is saved."
 (defun batch-tit-miscdic-convert ()
   "Run `tit-miscdic-convert' on the files remaining on the command line.
 Use this from the command line, with `-batch';
-it won't work in an interactive Emacs.
+it won't work in an interactive session.
 If there's an argument \"-dir\", the next argument specifies a directory
 to store generated Quail packages."
   (defvar command-line-args-left)	; Avoid compiler warning.

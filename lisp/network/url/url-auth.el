@@ -225,7 +225,7 @@ Output is formatted as \"name1=\\\"value1\\\", name2=\\\"value2\\\", ...\""
              pairs ", "))
 
 (defun url-digest-auth-source-creds (url)
-  "Find credentials for URL object from the Emacs auth-source.
+  "Find credentials for URL object from auth-source.
 Return value is a plist that has `:user' and `:secret' properties
 if credentials were found.  Otherwise nil."
   (let ((server (url-digest-auth-server-id url))
@@ -368,7 +368,7 @@ implemented."
 (defun url-digest-find-creds (url prompt &optional realm)
   "Find or ask credentials for URL.
 
-Primary method for finding credentials is from Emacs auth-source.
+Primary method for finding credentials is from auth-source.
 If password isn't found, and PROMPT is non-nil, query credentials
 via minibuffer.  Optional REALM may be used when prompting as a
 hint to the user.
@@ -428,11 +428,11 @@ via minibuffer."
 
 If optional argument PROMPT is non-nil, ask for the username and
 password to use for the URL and its descendants but only if one
-cannot be found from cache.  Look also in Emacs auth-source.
+cannot be found from cache.  Look also in auth-source.
 
 If optional third argument OVERWRITE is non-nil, overwrite the
 old credentials, if they're found in cache, with new ones from
-user prompt or from Emacs auth-source.
+user prompt or from auth-source.
 
 If REALM is specified, use that instead of the URL descendant
 method to match cached credentials.

@@ -226,15 +226,15 @@ See /usr/include/dbus-1.0/dbus/dbus-protocol.h.")
 ;;; Emacs defaults.
 
 (defconst dbus-service-emacs "org.gnu.Emacs"
-  "The well known service name of Emacs.")
+  "The well known service name of Romacs.")
 
 (defconst dbus-path-emacs "/org/gnu/Emacs"
-  "The object path namespace used by Emacs.
+  "The object path namespace used by Romacs.
 All object paths provided by the service `dbus-service-emacs'
 shall be subdirectories of this path.")
 
 (defconst dbus-interface-emacs "org.gnu.Emacs"
-  "The interface namespace used by Emacs.")
+  "The interface namespace used by Romacs.")
 
 
 ;;; Basic D-Bus message functions.
@@ -378,7 +378,7 @@ object is returned instead of a list containing this single Lisp object.
   => \"i686\""
 
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (or (memq bus '(:system :session :system-private :session-private))
       (stringp bus)
       (signal 'wrong-type-argument (list 'keywordp bus)))
@@ -519,7 +519,7 @@ There does not exist a method \"org.freedesktop.portal.Settings.ReadTwo\".
   => (:serial :session 5)"
 
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (or (memq bus '(:system :session :system-private :session-private))
       (stringp bus)
       (signal 'wrong-type-argument (list 'keywordp bus)))
@@ -543,7 +543,7 @@ There does not exist a method \"org.freedesktop.portal.Settings.ReadTwo\".
 
 BUS is either a Lisp keyword, `:system' or `:session', or a
 string denoting the bus address.  The signal is sent from the
-D-Bus object Emacs is registered at BUS.
+D-Bus object Romacs is registered at BUS.
 
 SERVICE is the D-Bus name SIGNAL is sent to.  It can be either a known
 name or a unique name.  If SERVICE is nil, the signal is sent as
@@ -571,7 +571,7 @@ Example:
  \"FileModified\" \"/home/albinus/.emacs\")"
 
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (or (memq bus '(:system :session :system-private :session-private))
       (stringp bus)
       (signal 'wrong-type-argument (list 'keywordp bus)))
@@ -592,7 +592,7 @@ Example:
 This is an internal function, it shall not be used outside dbus.el."
 
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (or (memq bus '(:system :session :system-private :session-private))
       (stringp bus)
       (signal 'wrong-type-argument (list 'keywordp bus)))
@@ -610,7 +610,7 @@ ERROR-NAME must belong to the \"org.freedesktop.DBus.Error\" namespace.
 This is an internal function, it shall not be used outside dbus.el."
 
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (or (memq bus '(:system :session :system-private :session-private))
       (stringp bus)
       (signal 'wrong-type-argument (list 'keywordp bus)))
@@ -629,7 +629,7 @@ Any wrong argument triggers a D-Bus error.  Otherwise, return t.
 This is an internal function, it shall not be used outside dbus.el."
 
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (or (memq bus '(:system :session :system-private :session-private))
       (stringp bus)
       (signal 'wrong-type-argument (list 'keywordp bus)))
@@ -810,7 +810,7 @@ STRING.  All signals sent from an object path, which has STRING as
 the preceding string, are matched.  This requires PATH to be nil.
 
 `:eavesdrop': Register for unicast signals which are not directed
-to the D-Bus object Emacs is registered at D-Bus BUS, if the
+to the D-Bus object Romacs is registered at D-Bus BUS, if the
 security policy of BUS allows this.
 
 Example:
@@ -952,7 +952,7 @@ to distinguish it from nil (the boolean false).
 If HANDLER detects an error, it shall return the list `(:error
 ERROR-NAME ERROR-MESSAGE)'.  ERROR-NAME is a namespaced string
 which characterizes the error type, and ERROR-MESSAGE is a free
-text string.  Alternatively, any Emacs signal `dbus-error' in
+text string.  Alternatively, any Lisp signal `dbus-error' in
 HANDLER raises a D-Bus error message with the error name
 \"org.freedesktop.DBus.Error.Failed\".
 
@@ -988,7 +988,7 @@ OBJECT must be the result of a preceding `dbus-register-method',
 has been unregistered, nil otherwise.
 
 When OBJECT identifies the last method or property, which is
-registered for the respective service, Emacs releases its
+registered for the respective service, Romacs releases its
 association to the service from D-Bus."
   ;; Check parameter.
   (unless (and (consp object) (not (null (car object))) (consp (cdr object)))
@@ -2310,23 +2310,23 @@ corresponding bus.  For the system and session buses, this
 function is called when loading `dbus.el', there is no need to
 call it again.
 
-The function returns the number of connections this Emacs session
+The function returns the number of connections this session
 has established to the BUS under the same unique name (see
-`dbus-get-unique-name').  It depends on the libraries Emacs is
-linked with, and on the environment Emacs is running.  For
-example, if Emacs is linked with the GTK+ toolkit, and it runs in
+`dbus-get-unique-name').  It depends on the libraries Romacs is
+linked with, and on the environment Romacs is running.  For
+example, if Romacs is linked with the GTK+ toolkit, and it runs in
 a GTK+-aware environment like GNOME, another connection might
 already be established.
 
 When PRIVATE is non-nil, a new connection is established instead
 of reusing an existing one.  It results in a new unique name at
 the bus.  This can be used, if it is necessary to distinguish
-from another connection used in the same Emacs process, like the
+from another connection used in the same process, like the
 one established by GTK+.  If BUS is the keyword `:system' or the
 keyword `:session', the new connection is identified by the
 keywords `:system-private' or `:session-private', respectively."
   (or (featurep 'dbusbind)
-      (signal 'dbus-error (list "Emacs not compiled with dbus support")))
+      (signal 'dbus-error (list "Romacs not built with dbus support")))
   (prog1
       (dbus--init-bus bus private)
     (dbus-register-signal

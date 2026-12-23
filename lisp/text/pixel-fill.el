@@ -37,7 +37,7 @@
 (defcustom pixel-fill-respect-kinsoku t
   "If nil, fill even if we can't find a good kinsoku point.
 Kinsoku is a Japanese word meaning a rule that should not be violated.
-In Emacs, it is a term used for characters, e.g. punctuation marks,
+It is also a term used for characters, e.g. punctuation marks,
 parentheses, and so on, that should not be placed in the beginning
 of a line or the end of a line."
   :type 'boolean

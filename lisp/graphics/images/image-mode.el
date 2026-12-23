@@ -102,7 +102,7 @@ Its value should be one of the following:
  - `fit-window', meaning to fit the image to the window.
  - A number, which is a scale factor (the default size is 1).
 
-There is also support for these values, obsolete since Emacs 29.1:
+There is also support for these obsolete values:
  - `fit-height', meaning to fit the image to the window height.
  - `fit-width', meaning to fit the image to the window width.
 

@@ -1645,7 +1645,7 @@ which usually includes the languages it supports."
                             dictionary))))))
 
 (defvar dictionary-color-support (display-color-p)
-  "Determines if the Emacs has support to display color.")
+  "Determines if Romacs can display color.")
 (make-obsolete-variable 'dictionary-color-support 'display-color-p "30.1")
 
 (provide 'dictionary)

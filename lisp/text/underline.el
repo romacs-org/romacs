@@ -1,4 +1,4 @@
-;;; underline.el --- insert/remove underlining (done by overstriking) in Emacs  -*- lexical-binding: t -*-
+;;; underline.el --- insert/remove underlining (done by overstriking)  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985, 2001-2026 Free Software Foundation, Inc.
 

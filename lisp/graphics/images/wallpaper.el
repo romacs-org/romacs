@@ -115,7 +115,7 @@ INIT-ACTION is a function that will be called without any
 arguments before trying to set the wallpaper.
 
 DETACH, if non-nil, means that the wallpaper process should
-continue running even after exiting Emacs."
+continue running even after exiting Romacs."
   name
   command
   args
@@ -558,7 +558,7 @@ This is the default function for `wallpaper-set-function'."
 (defun wallpaper-set (file)
   "Set the desktop background to FILE in a graphical environment.
 
-On GNU/Linux and other Unix-like systems, this relies on an
+On Linux and other Unix-like systems, this relies on an
 external command.  Which command to use is automatically detected
 in most cases, but can be manually customized with the user
 options `wallpaper-command' and `wallpaper-command-args'.
