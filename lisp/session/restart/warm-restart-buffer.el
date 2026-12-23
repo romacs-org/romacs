@@ -347,8 +347,9 @@ buffer comes back modified, whatever took the file's place since, so a
 checkpoint holds it and saving asks.  One whose text is kept elsewhere
 comes back as it was (`romacs-checkpoint--unsaved-record-p').  In an image
 written before shells were carried as transcripts (no `:transcripts') a
-record may name a shell's mode: it carries `:legacy-names', a table of all the image's, for
-`warm-restart--legacy-destination' to name its buffer from at its turn."
+record may name a shell's mode: it carries `:legacy-names', a table of all
+the image's, for `warm-restart--legacy-destination' to name its buffer from
+at its turn."
   (let ((records (mapcar (lambda (record)
                            (if (and (eq (plist-get record :strategy) 'file) (romacs-checkpoint--unsaved-record-p record))
                                (plist-put (copy-sequence record) :modified t)
