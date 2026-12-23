@@ -513,7 +513,7 @@ fn tab_bar_click(shown: &Shown, event: &InputEvent) -> Option<String> {
 
 /// Keep a native key's delivery until the command loop reads it, which
 /// takes its receipt, with the instant the platform delivered it.
-/// The key EVENT presses is translated here once, for all that read it.
+/// The key EVENT presses is translated here, once for the command loop.
 fn native_admission(event: InputEvent)
     -> (InputEvent, Option<romacs_vm::CommandEvent>, Option<romacs_display_protocol::input_progress::InputDelivery>, Option<romacs_display_protocol::frame_time::EventTime>) {
     let (event, delivery) = match event {
