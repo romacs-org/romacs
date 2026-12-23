@@ -70,67 +70,9 @@ Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
 ### Experimental macOS support
 
-Experimental Mac support starts after v0.3.1. We test on Apple Silicon
-with macOS 15. Check **About This Mac** in the Apple menu for an M-series
-chip. Intel Macs are unsupported.
-
-Once the latest release includes `romacs-aarch64-macos.tar.gz`, install
-[Homebrew](https://brew.sh/) if needed. Open a new Terminal window and run
-the following command to install Romacs with web browsing and media playback.
-
-```sh
-curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
-```
-
-In Finder press **Shift-Command-G**, enter `~/Applications`, press Return
-and double-click **Romacs**. You can also run `~/.local/bin/romacs` in
-Terminal. The first launch prepares a startup image. Press **Command-O**
-to open a file, **Command-S** to save and **Command-Q** to quit.
-
-Romacs needs Homebrew's `fontconfig` and `freetype` to start. If they are
-missing, the installer offers to install them and stops if you decline.
-For audio and video, `--with-mpv` installs Homebrew’s `mpv` formula.
-Use `--no-mpv` to skip it. Uninstalling Romacs leaves Homebrew packages in place.
-
-The installer verifies and installs the Chromium Embedded Framework (CEF)
-in your user data directory. Use `--no-cef` to skip it. The Mac release
-includes the browser helper and displays its frames with Metal.
-
-To build from source, install
-Xcode and its command line tools, [Homebrew](https://brew.sh/) and
-[Rustup](https://rustup.rs/). Then run the following in a native arm64 shell.
-
-```sh
-brew install pkgconf fontconfig freetype
-git clone https://github.com/romacs-org/romacs.git
-cd romacs
-rustup toolchain install
-tools/build-release
-tools/package-release romacs-aarch64-macos target/release dist
-./dist/romacs-aarch64-macos/bin/romacs
-```
-
-The packaging step puts the Lisp runtime and fonts beside the binaries.
-Keep `bin` and `share` together if you move the directory.
-
-If a [release](https://github.com/romacs-org/romacs/releases) includes
-`romacs-aarch64-macos.tar.gz`, you can use the archive instead.
-The binaries are ad-hoc signed. Apple has not notarized them, so macOS
-may block the first launch.
-
-```sh
-brew install fontconfig freetype
-tar -xzf romacs-aarch64-macos.tar.gz
-./romacs-aarch64-macos/bin/romacs
-```
-
-On Apple Silicon, Romacs supports warm restart, native startup images,
-isolated Lisp workers and local file notifications. Workers start as
-separate processes. Linux can also fork preloaded workers.
-
-For a manual installation with the browser, download the Apple Silicon build of Chromium Embedded Framework (CEF) 158
-and add the directory containing `Chromium Embedded Framework.framework`
-to `romacs-browser-cef-path`.
+Apple Silicon only, tested on macOS 15. See the
+[installation guide](doc/getting-started.org#install-on-apple-silicon-experimental)
+for Homebrew requirements and setup.
 
 ## Romacs 101
 
