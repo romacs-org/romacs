@@ -34,7 +34,7 @@
           (setq romacs-evil-defaults--saved nil)
           (romacs-evil-defaults-tests--clear-custom-props 'evil-lookup-func)
           (romacs-evil-defaults-tests--clear-custom-props 'evil-undo-system)
-          (set-default 'evil-lookup-func 'woman)
+          (set-default 'evil-lookup-func 'man)
           (set-default 'evil-undo-system nil)
           (set-default 'evil-undo-function #'undo)
           (set-default 'evil-redo-function #'evil--redo-placeholder)
@@ -62,6 +62,26 @@
   (romacs-evil-defaults-disable)
   (should-not romacs-evil-defaults--saved))
 
+(ert-deftest romacs-evil-defaults-lookup-is-man-without-them ()
+  "Evil's own lookup asks `man' for a page, and an old `woman' opens it too."
+  (should (eq (eval (car (get 'evil-lookup-func 'standard-value)) t) 'man))
+  (require 'man)
+  (let ((asked nil))
+    (cl-letf (((symbol-function 'man) (lambda (page) (interactive (list "point")) (push page asked))))
+      (dolist (evil-lookup-func (list #'man #'woman (lambda () (push "plain" asked))))
+        (evil-lookup))
+      (woman "ls"))
+    (should (equal asked '("ls" "plain" "point" "point")))))
+
+(ert-deftest romacs-evil-defaults-restore-an-older-evils-lookup ()
+  (romacs-evil-defaults-tests--call-clean
+   (lambda ()
+     (set-default 'evil-lookup-func 'woman)
+     (romacs-evil-defaults-enable)
+     (should (eq (default-value 'evil-lookup-func) #'romacs-evil-lookup))
+     (romacs-evil-defaults-disable)
+     (should (eq (default-value 'evil-lookup-func) 'woman)))))
+
 (ert-deftest romacs-evil-defaults-enable-disable-and-no-local-leaks ()
   (romacs-evil-defaults-tests--call-clean
    (lambda ()
@@ -79,7 +99,7 @@
        (should (eq evil-undo-function #'ignore))
        (should (eq evil-redo-function #'ignore))
        (romacs-evil-defaults-disable)
-       (should (eq (default-value 'evil-lookup-func) 'woman))
+       (should (eq (default-value 'evil-lookup-func) 'man))
        (should (null (default-value 'evil-undo-system)))
        (should (eq (default-value 'evil-undo-function) #'undo))
        (should (eq (default-value 'evil-redo-function) #'evil--redo-placeholder))
@@ -101,14 +121,14 @@
      (should (eq (default-value 'evil-undo-system) 'undo-fu))))
   (romacs-evil-defaults-tests--call-clean
    (lambda ()
-     (put 'evil-lookup-func 'saved-value '(woman))
+     (put 'evil-lookup-func 'saved-value '(man))
      (put 'evil-undo-system 'customized-value '(nil))
      (romacs-evil-defaults-enable)
-     (should (eq (default-value 'evil-lookup-func) 'woman))
+     (should (eq (default-value 'evil-lookup-func) 'man))
      (should (null (default-value 'evil-undo-system)))
      (should (eq (default-value 'evil-redo-function) #'evil--redo-placeholder))
      (romacs-evil-defaults-disable)
-     (should (eq (default-value 'evil-lookup-func) 'woman))
+     (should (eq (default-value 'evil-lookup-func) 'man))
      (should (null (default-value 'evil-undo-system)))))
   (romacs-evil-defaults-tests--call-clean
    (lambda ()
