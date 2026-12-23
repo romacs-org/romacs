@@ -586,7 +586,7 @@ mod row_bg_band_tests {
             chrome_char: tagged(6.0),
             ..BackgroundBuckets::default()
         };
-        let tags = buckets.finish().map(|rects| rects.iter().map(|rect| rect.color[0]).collect::<Vec<_>>());
+        let tags = buckets.finish().0.map(|rects| rects.iter().map(|rect| rect.color[0]).collect::<Vec<_>>());
         assert_eq!(tags, [vec![0.0, 1.0, 2.0, 3.0], vec![4.0], vec![5.0, 6.0]]);
     }
 

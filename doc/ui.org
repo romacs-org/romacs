@@ -641,6 +641,30 @@ bubble.  A message that came in is a card in its sender's hue, one that went
 out is an outline.  A question that waits is a warning card, a plan an
 accent one, code a plain one.
 
+** Blocks
+
+The =romacs-block= property, on text or an overlay, draws a rounded box
+behind the text it covers: a card, a chat bubble, a chip.  It paints only;
+widths, wrapping, motion, clicks and copying are as without it, and
+=--batch= ignores it.  Its value is =(romacs-block . PLIST)=, or a list of
+these, the outermost first and at most four, for a box inside a box.
+
+| Key            | Meaning                                                                      |
+|----------------+------------------------------------------------------------------------------|
+| =:id=          | Adjacent text with an =equal= id is one box (without one, with the =eq= value) |
+| =:face=        | Its background fills the box                                                 |
+| =:edge=        | Non-nil draws a one device pixel outline in =:face='s foreground              |
+| =:rail=        | A face whose foreground draws a 3px bar down the left side                   |
+| =:radius=      | Corner radius in logical pixels, 8 by default                                |
+| =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
+| =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
+| =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
+| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text                        |
+
+A background in the text's own faces, the region for one, draws over the
+box.  The colours are read from the faces at each redisplay, so a theme
+switch recolours the boxes.  A malformed value draws nothing.
+
 ** Faces
 
 Every face inherits a semantic face (=shadow=, =success=, =romacs-layer-glow=,

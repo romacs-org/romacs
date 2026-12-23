@@ -44,11 +44,15 @@ Live, in a chat no window shows, the echo area says so too."
                (substitute-command-keys "\\[romacs-agents] shows it")))))
 
 (defun romacs-agent-log--ask-head (event)
-  "What EVENT, a request, asks of the user, in a few words."
+  "What EVENT, a request, asks of the user, in a few words: (OPEN . SETTLED),
+as it waits for an answer and once it has one."
   (let ((who (if (plist-get event :parent) "A subagent" "The agent")))
-    (cond ((plist-get event :questions) (format "%s asks you:" who))
-          ((plist-get event :plan) (format "%s presents its plan: proceed?" who))
-          (t (format "%s wants to run %s:" who (romacs-agent-rows-name (plist-get event :tool)))))))
+    (pcase-let ((`(,open . ,settled)
+                 (cond ((plist-get event :questions) '("asks you:" . "asked you:"))
+                       ((plist-get event :plan) '("presents its plan: proceed?" . "presented its plan"))
+                       (t (let ((tool (romacs-agent-rows-name (plist-get event :tool))))
+                            (cons (format "wants to run %s:" tool) (format "asked to run %s:" tool)))))))
+      (cons (concat who " " open) (concat who " " settled)))))
 
 (defun romacs-agent-log--ask-command (event)
   "Pair the exact command with its directory or description for approval EVENT.
@@ -98,8 +102,10 @@ call's input, or nil for a plan, shown above it."
 (defun romacs-agent-log--ask-text (event)
   "The approval block of EVENT, a request: heading, why, what it asks, keys."
   (let ((why (plist-get event :description))
-        (body (romacs-agent-log--ask-body event)))
-    (concat (romacs-ui-card-head (romacs-agent-log--ask-head event) :look 'warning :icon (romacs-agent-glyph 'asks))
+        (body (romacs-agent-log--ask-body event))
+        (head (romacs-agent-log--ask-head event)))
+    (concat (propertize (romacs-ui-card-head (car head) :look 'warning :icon (romacs-agent-glyph 'asks))
+                        'romacs-agent-log-settled (concat "· " (cdr head)))
             (if why (concat "\n  " (propertize why 'face 'romacs-ui-card-note)) "")
             ;; Its question and choices in the text's own face: the
             ;; decision reads first, after the heading.
@@ -152,11 +158,22 @@ call's input, or nil for a plan, shown above it."
                 (delete-region at (line-end-position))
                 (insert row)))))))))
 
+(defun romacs-agent-log--settle-head (start)
+  "Say of the request whose card is at START that it was asked."
+  (when-let* ((text (get-text-property start 'romacs-agent-log-settled)))
+    (let ((first (text-properties-at start)) (rest (text-properties-at (1+ start))))
+      (save-excursion
+        (goto-char start)
+        (delete-region start (line-end-position))
+        (insert (apply #'propertize (substring text 0 1) first)
+                (apply #'propertize (substring text 1) rest))))))
+
 (defun romacs-agent-log--settle-ask (id)
   "The approval block of request ID answered: no longer a warning."
   (when-let* ((ask (romacs-agent-log--ask-of id)))
     (let ((start (romacs-agent-log-ask-start ask)) (end (romacs-agent-log-ask-end ask)))
       (romacs-agent-log--writing
+        (romacs-agent-log--settle-head start)
         ;; Its keys answer nothing any more: their row goes, and the blank
         ;; one over it.
         (dolist (row '(gap t))
