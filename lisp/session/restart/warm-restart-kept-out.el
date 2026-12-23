@@ -57,7 +57,8 @@ org-crypt), or a memory-only file (`romacs-ram-files-p')."
 `romacs-secret' replaced by `*', one for one, so every position stays
 where it was.  Text saved without its properties goes through this
 first: nothing tells its secrets afterwards."
-  (let ((pos 0) (end (length text)) pieces)
+  ;; Neither alias nor default marks text (`romacs-secret-in').
+  (let ((pos 0) (end (length text)) pieces char-property-alias-alist default-text-properties)
     (while (< pos end)
       (let ((next (or (next-single-property-change pos 'romacs-secret text) end)))
         (push (if (get-text-property pos 'romacs-secret text)
