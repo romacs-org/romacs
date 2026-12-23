@@ -646,9 +646,15 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
 (defun romacs-mail-send-unconfirmed (err)
   "Return what to say of a send that failed with daemon error ERR, or nil.
 Non-nil when the server may have taken the message all the same: no
-answer came to it, or the daemon went away before its reply."
-  (let ((data (gethash "data" err)))
-    (when (and (hash-table-p data) (member (gethash "kind" data) '("unconfirmed" "disconnected")))
+answer came to it, or the daemon went away before its reply.  A daemon
+without the capability `sent_copy_error', which one from before an upgrade
+still runs without, also fails a send whose Sent copy alone failed."
+  (let* ((data (gethash "data" err))
+         (kind (and (hash-table-p data) (gethash "kind" data))))
+    (when (or (member kind '("unconfirmed" "disconnected"))
+              ;; The first two never reached the daemon.
+              (not (or (member kind '("unavailable" "withdrawn"))
+                       (romacs-mail-find-capable-p "sent_copy_error"))))
       (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
 
 (defun romacs-mail-send--failed (failed err)

@@ -337,7 +337,7 @@
   (funcall pred))
 
 (defvar romacs-mail-tests--capabilities
-  ["search" "count" "show" "part" "tag" "send" "sync" "status" "configure"]
+  ["search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
   "What the fake daemon's hello says it serves.")
 
 (defmacro romacs-mail-tests--with-daemon (handler &rest body)
@@ -741,23 +741,27 @@ and `fake-toasts'."
 
 ;; No answer is no refusal: the message may be with its reader.
 (ert-deftest romacs-mail-send-without-an-answer-may-have-been-sent ()
-  (dolist (how '(unconfirmed closed))
-    (romacs-mail-tests--with-daemon
-        (lambda (method params id)
-          (cond ((not (equal method "send")) (romacs-mail-tests--default-handler method params id))
-                ((eq how 'closed) (romacs-agent-rpc-close fake-peer) nil)
-                (t (romacs-agent-rpc-error id -32002 "unconfirmed" "no answer to the message"))))
-      (let ((spool (romacs-mail-send--spool-path)) (inhibit-message t))
-        (with-temp-file spool (insert "Subject: s\n\nbody\n"))
-        (save-window-excursion
-          (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\ndraft")
-          (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
-          (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
-          (with-current-buffer "*romacs-mail-failed-draft*"
-            (should (string-match-p "May have been sent" header-line-format))
-            (should-not (string-match-p "Send failed" header-line-format))
-            (should (string-match-p "draft" (buffer-string))))
-          (should (file-exists-p spool)))))))
+  (dolist (how '(unconfirmed closed old-daemon))
+    (let ((romacs-mail-tests--capabilities
+           (if (eq how 'old-daemon) ["send" "configure"] romacs-mail-tests--capabilities)))
+      (romacs-mail-tests--with-daemon
+          (lambda (method params id)
+            (cond ((not (equal method "send")) (romacs-mail-tests--default-handler method params id))
+                  ((eq how 'closed) (romacs-agent-rpc-close fake-peer) nil)
+                  ;; It took the mail, and could not write the Sent copy.
+                  ((eq how 'old-daemon) (romacs-agent-rpc-error id -32000 "io" "I/O error: No space"))
+                  (t (romacs-agent-rpc-error id -32002 "unconfirmed" "no answer to the message"))))
+        (let ((spool (romacs-mail-send--spool-path)) (inhibit-message t))
+          (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+          (save-window-excursion
+            (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\ndraft")
+            (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
+            (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
+            (with-current-buffer "*romacs-mail-failed-draft*"
+              (should (string-match-p "May have been sent" header-line-format))
+              (should-not (string-match-p "Send failed" header-line-format))
+              (should (string-match-p "draft" (buffer-string))))
+            (should (file-exists-p spool))))))))
 
 ;; A request that never left has not been done.
 (ert-deftest romacs-mail-disconnect-tells-pending-from-queued ()

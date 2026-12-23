@@ -191,6 +191,8 @@ fn accepted_mail_without_its_sent_copy_is_sent_and_kept() {
         super::accepted(Some("sent@example.test".into()), copied, &spool)
     };
 
+    // What Lisp trusts the errors of `send` by.
+    assert!(crate::proto::CAPABILITIES.contains(&"sent_copy_error"));
     let reply = send();
     assert_eq!(reply["message_id"], "sent@example.test");
     assert!(!reply["sent_copy_error"].as_str().unwrap().is_empty());

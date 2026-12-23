@@ -30,7 +30,8 @@ One JSON object a line, JSON-RPC 2.0 shapes, as
 
 - First line, from the daemon on accept:
   ={"hello":"romacs-mail","version":[1,1],"capabilities":[...],"max_line":1048576,"index":PATH}=.
-  =capabilities= names the requests it serves.
+  =capabilities= names the requests it serves, and =sent_copy_error= when
+  =send= answers as below.
   =index= is the SQLite file Lisp reads lists from (below).
 - Request: ={"jsonrpc":"2.0","id":N,"method":M,"params":{...}}=.
 - Reply: ={"jsonrpc":"2.0","id":N,"result":...}= or
@@ -271,10 +272,12 @@ it syncs that folder at once to pull the server's copy.  It deletes =path=
 on success and keeps it on failure.  Once the server accepted the message
 the reply is never an error: when the sent copy cannot be written it adds
 ="sent_copy_error":S= and =path= stays, as the only copy, not to be sent
-again; Lisp moves it to =$XDG_DATA_HOME/romacs/mail/unsaved=.  Errors: =kind= =refused= (recipient
-allowlist, below), =auth=, =network=, =smtp=, and =unconfirmed= when the
-whole message went out and no answer came: it may have been sent, as it may
-when the socket closes before the reply.
+again; Lisp moves it to =$XDG_DATA_HOME/romacs/mail/unsaved=.  A daemon
+without the capability =sent_copy_error= answers that with an error, so
+Lisp takes any error of its =send= for =unconfirmed=.  Errors: =kind=
+=refused= (recipient allowlist, below), =auth=, =network=, =smtp=, and
+=unconfirmed= when the whole message went out and no answer came: it may
+have been sent, as it may when the socket closes before the reply.
 
 ** sync ={account, dry_run}=
 → ={}= at once; the sync runs in the background.  No =account=: all.
