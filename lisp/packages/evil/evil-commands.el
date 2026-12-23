@@ -845,47 +845,33 @@ Calls `evil-lookup-func'."
   (funcall evil-lookup-func))
 
 (defun evil-ret-gen (count indent?)
-  (let ((widget (or (get-char-property (point) 'field)
-                    (get-char-property (point) 'button)
-                    (get-char-property (point) 'widget-doc))))
-    (cond
-     ((and widget
-           (fboundp 'widget-type)
-           (fboundp 'widget-button-press)
-           (or (and (symbolp widget)
-                    (get widget 'widget-type))
-               (and (consp widget)
-                    (get (widget-type widget) 'widget-type))))
-      (when (evil-operator-state-p)
-        (setq evil-inhibit-operator t))
-      (when (fboundp 'widget-button-press)
-        (widget-button-press (point))))
-     ((and (fboundp 'button-at)
-           (fboundp 'push-button)
-           (button-at (point)))
-      (when (evil-operator-state-p)
-        (setq evil-inhibit-operator t))
-      (push-button))
-     ((or (evil-emacs-state-p)
-          (and (evil-insert-state-p)
-               (not buffer-read-only)))
-      (if (not indent?)
-          (newline count)
-        (delete-horizontal-space t)
+  (cond
+   ((and (fboundp 'button-at)
+         (fboundp 'push-button)
+         (button-at (point)))
+    (when (evil-operator-state-p)
+      (setq evil-inhibit-operator t))
+    (push-button))
+   ((or (evil-emacs-state-p)
+        (and (evil-insert-state-p)
+             (not buffer-read-only)))
+    (if (not indent?)
         (newline count)
-        (indent-according-to-mode)))
-     (t (evil-next-line-first-non-blank count)))))
+      (delete-horizontal-space t)
+      (newline count)
+      (indent-according-to-mode)))
+   (t (evil-next-line-first-non-blank count))))
 
 (evil-define-motion evil-ret (count)
   "Move the cursor COUNT lines down.
-If point is on a widget or a button, click on it.
+If point is on a button, click on it.
 In Insert state, insert a newline."
   :type line
   (evil-ret-gen count nil))
 
 (evil-define-motion evil-ret-and-indent (count)
   "Move the cursor COUNT lines down.
-If point is on a widget or a button, click on it.
+If point is on a button, click on it.
 In Insert state, insert a newline and indent."
   :type line
   (evil-ret-gen count t))
