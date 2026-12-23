@@ -286,6 +286,10 @@ tasks, or with all every delegated task."
                             (car scope))
           (cdr scope))))
 
+(defun romacs-agent-tools--prefix-id (sorted end)
+  "Identify the first END tasks of SORTED, in order."
+  (secure-hash 'sha256 (mapconcat #'romacs-agent-summary-id (seq-take sorted end) "\n")))
+
 (defun romacs-agent-tools--list (arguments)
   "The caller's tasks, or with all every session's, or with parent that
 task's own, filtered as ARGUMENTS ask (`romacs-agent-tools--list-tasks'),
@@ -301,12 +305,17 @@ all, those left unloaded as their rows have them."
                                               (or (romacs-agent-summary-last-time b) 0)))))
          (total (+ (length sorted) (cdr found)))
          ;; Rows made for the page alone: a long history stays one answer.
+         (prefix (gethash "prefixId" arguments))
+         (restart (and prefix (not (equal prefix (romacs-agent-tools--prefix-id sorted offset)))))
          (page (seq-take (nthcdr offset sorted) limit)))
     (let ((rows (vconcat (mapcar #'romacs-agent-tools--row page))))
       (romacs-agent-page-fit
        (length rows)
        (lambda (n)
          (romacs-mcp--object "tasks" (substring rows 0 n) "total" total
+                             "restart" (if restart t :false)
+                             "nextPrefixId" (if (< (+ offset n) total)
+                                                (romacs-agent-tools--prefix-id sorted (+ offset n)) :null)
                              "nextOffset" (if (< (+ offset n) total) (+ offset n) :null)))))))
 
 (defconst romacs-agent-tools--list-page 50

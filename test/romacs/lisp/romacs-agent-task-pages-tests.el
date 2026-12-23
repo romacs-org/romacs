@@ -68,7 +68,7 @@
   (romacs-agent-task-read-tests--with
     (let* ((id "7a5c0000-0000-4000-8000-0000000000bb")
            (session (romacs-agent-task-read-tests--session id :options '(:wake none)))
-           (reply (make-string 140000 ?\")) (offset 0) pieces)
+           (reply (make-string 140000 ?\")) (offset 0) result-id pieces)
       (setf (romacs-agent-reply session) reply)
       (cl-labels ((status (&rest args)
                     (romacs-agent-task-pages-tests--wire
@@ -77,9 +77,35 @@
           (should-not (gethash "result" brief))
           (should (= (length reply) (gethash "resultChars" brief))))
         (while (integerp offset)
-          (let ((page (if (zerop offset) (status) (status "resultOffset" offset))))
+          (let ((page (if (zerop offset) (status) (status "resultOffset" offset "resultId" result-id))))
             (push (gethash "result" page) pieces)
-            (setq offset (gethash "nextResultOffset" page))))
+            (setq result-id (gethash "resultId" page) offset (gethash "nextResultOffset" page))))
+        (setf (romacs-agent-reply session) (make-string (length reply) ?b))
+        (romacs-agent--summary-stale id)
+        (should (string-search "changed" (romacs-agent-task-read-tests--refused
+                                         "romacs_task_status" "taskId" id "resultOffset" 10 "resultId" result-id)))
         (should (equal reply (apply #'concat (nreverse pieces))))))))
+
+(ert-deftest romacs-agent-task-pages-replaced-log ()
+  (romacs-agent-task-read-tests--claude-session session '("c1a0de00-0000-4000-8000-000000000001")
+    (write-region (romacs-agent-task-read-tests--claude-turn "Old" "u1" "tool-1" "Old result") nil log nil 'silent)
+    (let ((id (gethash "nextItemId" (romacs-agent-task-read-tests--read session))))
+      (write-region (romacs-agent-task-read-tests--claude-turn "New" "u2" "tool-2" "New result") nil log nil 'silent)
+      (should-error (romacs-agent-task-read-tests--read session "afterItemId" id) :type 'user-error))))
+(ert-deftest romacs-agent-task-pages-list-changed ()
+  (romacs-agent-task-read-tests--with
+    (cl-labels ((add (n)
+                    (romacs-agent-task-read-tests--session
+                     (format "7a5c0000-0000-4000-8000-%012d" n) :last-time n
+                     :options (list :parent romacs-agent-task-read-tests--lead)))
+                (page (offset)
+                      (romacs-agent-task-read-tests--call "romacs_task_list" "limit" 1 "offset" offset)))
+      (add 1) (add 2)
+      (let ((first (page 0)))
+        (add 3)
+        (let ((next (romacs-agent-task-read-tests--call
+                     "romacs_task_list" "limit" 1 "offset" (gethash "nextOffset" first)
+                     "prefixId" (gethash "nextPrefixId" first))))
+          (should (eq t (gethash "restart" next))))))))
 
 (provide 'romacs-agent-task-pages-tests)
