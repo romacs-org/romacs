@@ -354,14 +354,25 @@ first).  One timer for however many records come meanwhile."
               (step (funcall next session)))
     (if (eq step :ready)
         (romacs-agent--mark-ready session)
-      (setf (romacs-agent-startup-pending session) (romacs-agent--step-id step))
-      (romacs-agent--line session step))))
+      (let ((id (romacs-agent--step-id step)) (host (romacs-agent-connection session)))
+        (setf (romacs-agent-startup-pending session) id)
+        (condition-case err (romacs-agent--line session step)
+          (error
+           (when (and (eq host (romacs-agent-connection session)) (eq id (romacs-agent-startup-pending session)))
+             (setf (romacs-agent-startup-pending session) nil))
+           (signal (car err) (cdr err))))))))
 
 (defun romacs-agent--advance (session &optional attached)
   "Drive SESSION's startup and release its queue.
 On a new record, give observers a chance to take a hold before sending.
 On ATTACHED, replay has finished and messages can go immediately."
-  (when attached (romacs-agent--recover-writes session))
+  (when attached
+    (romacs-agent--recover-writes session)
+    (when-let* (((eq (romacs-agent-harness session) 'claude))
+                (pending (romacs-agent-startup-pending session))
+                (owed (plist-get (romacs-agent-driver-state session) :owed))
+                ((eq (car (cl-find pending owed :key #'cadr :test #'equal)) :hook)))
+      (setf (romacs-agent-startup-pending session) nil)))
   (romacs-agent--step session)
   (cond (attached (romacs-agent--dispatch session))
         ((eq (romacs-agent-loaded (romacs-agent-id session)) session)

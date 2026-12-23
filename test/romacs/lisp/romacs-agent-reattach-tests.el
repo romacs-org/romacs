@@ -394,4 +394,28 @@ attach."
         (should (equal delivered '("b" "a"))))
       (delete-process (romacs-agent-connection s)))))
 
+(ert-deftest romacs-agent-reattach-retries-only-an-owed-hook ()
+  (dolist (outcome '(failed lost echoed))
+    (romacs-agent-reattach-tests--with
+      (romacs-agent-test-attach session t)
+      (setf (romacs-agent-state session) 'running
+            (romacs-agent-driver-state session)
+            (list :initialized t :ready t :owed (list (list :hook "h" (romacs-mcp--object)))))
+      (let ((writes nil))
+        (cl-letf (((symbol-function 'romacs-agent--line)
+                   (lambda (_ object &optional _journal)
+                     (should (equal "h" (romacs-agent-startup-pending session)))
+                     (if (eq outcome 'failed) (error "closed") (push object writes)))))
+          (if (eq outcome 'failed)
+              (progn (should-error (romacs-agent--step session))
+                     (should-not (romacs-agent-startup-pending session)))
+            (romacs-agent--step session)
+            (setf (romacs-agent-caught-up session) nil)
+            (when (eq outcome 'echoed)
+              (romacs-agent--record session (romacs-mcp--object "seq" 1 "in" (car writes))))
+            (setf (romacs-agent-caught-up session) t)
+            (romacs-agent--advance session 'attached)
+            (should (= (length writes) (if (eq outcome 'lost) 2 1)))))
+        (delete-process (romacs-agent-connection session))))))
+
 ;;; romacs-agent-reattach-tests.el ends here
