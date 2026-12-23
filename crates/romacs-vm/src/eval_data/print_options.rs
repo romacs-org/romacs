@@ -2,7 +2,7 @@
 //! overrides `prin1` is given (`print_bind_overrides`), for `eval_data.rs`.
 use super::{PrintOptions, PrintTarget, Unreadable};
 use crate::{Value, known::Known};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -27,6 +27,16 @@ pub(super) enum Secrets {
     Starred,
     /// nil: the print signals `print-secret`.
     Refused,
+}
+
+/// What a print does with marked text, and what else than a string's own
+/// properties marks it.
+#[derive(Default)]
+pub(super) struct Hiding {
+    pub(super) secrets: Secrets,
+    /// Whether `romacs-secret` has an alias or a default, read once a print.
+    // CELL(Plain)
+    pub(super) indirect: OnceCell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -62,7 +72,7 @@ impl Default for PrintOptions {
             unreadable: Unreadable::Ignored,
             length: None,
             level: None,
-            secrets: Secrets::Shown,
+            hiding: Hiding::default(),
             flags: PrintFlag::Quoted as u8,
             target: PrintTarget::Stream,
             objects: Cell::new(0),
@@ -82,7 +92,7 @@ impl PrintOptions {
             PrintOption::Length => self.length = value.index_value(),
             // Depth starts at one, so a negative level elides even the first list.
             PrintOption::Level => self.level = value.integer_value().map(|n| usize::try_from(n.max(0)).unwrap_or(usize::MAX)),
-            PrintOption::Secrets => self.secrets = match value {
+            PrintOption::Secrets => self.hiding.secrets = match value {
                 Value::TRUE => Secrets::Shown,
                 Value::NIL => Secrets::Refused,
                 _ => Secrets::Starred,

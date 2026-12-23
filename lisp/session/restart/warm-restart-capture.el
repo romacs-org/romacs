@@ -169,7 +169,7 @@ each secret's characters starred (`warm-restart-redacted')."
           (let ((value (get-text-property pos prop string))
                 (next (next-single-property-change pos prop string (length string))))
             (when (and value (warm-restart--portable-p value))
-              (put-text-property pos next prop (warm-restart--strip value t) out))
+              (put-text-property pos next prop value out))
             (setq pos next)))))
     out))
 
@@ -188,7 +188,7 @@ survives anyway."
              (push (cons (warm-restart--carried-string text) pos) out))
             ;; Most are where text went in: nothing to look into.
             (`(,(pred integerp) . ,(pred integerp)) (push entry out))
-            (_ (if (warm-restart--portable-p entry) (push (warm-restart--strip entry t) out)
+            (_ (if (warm-restart--portable-p entry) (push entry out)
                  (setq cut t) (throw 'stop nil))))))
       (cons (nreverse out) cut))))
 
@@ -204,7 +204,7 @@ A unibyte buffer has none: its bytes are not typed text."
                        (let ((value (get-text-property pos prop))
                              (next (next-single-property-change pos prop nil (point-max))))
                          (when (and value (warm-restart--portable-p value))
-                           (push (list prop pos next (warm-restart--strip value t)) runs))
+                           (push (list prop pos next value) runs))
                          (setq pos next)))
                      (nreverse runs)))))
 
@@ -212,12 +212,12 @@ A unibyte buffer has none: its bytes are not typed text."
   "What the current buffer's package says is its data, none of it a setting:
 \=(:locals ALIST :minor-modes MODES), nil unless the package made
 `desktop-locals-to-save' local.  ALIST has the variables it added there
-whose value is data, each secret's text starred (`warm-restart--strip'),
-and MODES the enabled modes with a `desktop-minor-mode-handlers' entry."
+whose value is data, and MODES the enabled modes with a
+`desktop-minor-mode-handlers' entry."
   (when (local-variable-p 'desktop-locals-to-save)
     (list :locals (warm-restart--package-locals
                    (cl-loop for var in desktop-locals-to-save
-                            for value = (and (local-variable-p var) (warm-restart--strip (symbol-value var) t))
+                            for value = (and (local-variable-p var) (symbol-value var))
                             when (and (local-variable-p var) (warm-restart--portable-p value))
                             collect (cons var value)))
           :minor-modes (cl-remove-if-not (lambda (mode) (assq mode desktop-minor-mode-handlers)) local-minor-modes))))
@@ -305,7 +305,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
 secret starred, or nil when it is blank."
   (when-let* ((text (and warm-restart-unsaved-data-function (funcall warm-restart-unsaved-data-function)))
               ((not (string-blank-p text))))
-    (warm-restart--strip text t)))
+    (if (warm-restart--secret-p text) (warm-restart-redacted text) text)))
 
 (defun warm-restart--handler-data ()
   "What the current view's package saves of it, each secret starred.  This

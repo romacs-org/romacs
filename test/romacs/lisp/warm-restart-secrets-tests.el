@@ -149,8 +149,7 @@
         (when visiting (with-current-buffer visiting (set-buffer-modified-p nil)) (kill-buffer visiting))))))
 
 (ert-deftest warm-restart-secrets-what-else-marked-text-carries-is-left-out ()
-  ;; The printer keeps the other properties of text it stars: org-crypt
-  ;; puts a checksum of the text on it, a link its address.
+  ;; org-crypt puts a checksum of the text on it, a link its address.
   (let ((value (list (propertize "UNIQUESECRET" 'romacs-secret t 'org-crypt-checksum "CHECKSUM"
                                  'htmlize-link '(:uri "UNIQUESECRET")))))
     (warm-restart-secrets-tests--with
@@ -165,6 +164,21 @@
             (should (string-search (make-string 12 ?*) bytes))
             (should-not (string-search "UNIQUESECRET" bytes))
             (should-not (string-search "CHECKSUM" bytes))))))))
+
+;; Its stars are data, whatever its properties held.
+(ert-deftest warm-restart-secrets-marked-text-with-a-marker-on-it-is-carried ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (let ((value (list "a" (propertize "UNIQUESECRET" 'romacs-secret t 'at (point-marker)))))
+        (setq-local desktop-locals-to-save (append '(warm-restart-secrets-tests--local desktop-locals-to-save)
+                                                   (default-value 'desktop-locals-to-save)))
+        (setq-local warm-restart-secrets-tests--local value)
+        (push (list 'apply #'ignore value) buffer-undo-list)))
+    (dolist (file (list (warm-restart-write) (plist-get (romacs-checkpoint-now) :file)))
+      (let ((record (cl-find "wrs-notes" (plist-get (car (warm-restart--read file)) :buffers)
+                             :key (lambda (r) (plist-get r :name)) :test #'equal)))
+        (should (equal (alist-get 'warm-restart-secrets-tests--local (plist-get record :locals)) (list "a" (make-string 12 ?*))))
+        (should-not (plist-get record :undo-cut))))))
 
 (provide 'warm-restart-secrets-tests)
 ;;; warm-restart-secrets-tests.el ends here

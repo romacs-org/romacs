@@ -116,19 +116,19 @@ impl Vm {
     }
     /// KEY among RAW, one character's own properties, else from its
     /// `category`.  An object that is no symbol is the key of no property.
-    fn annotation_base(&self, raw: &(impl Plist + ?Sized), key: Value) -> Result<Option<Value>> {
+    fn annotation_base(&self, raw: &(impl Plist + ?Sized), key: Value) -> Option<Value> {
         #[cfg(test)]
         self.test_stats.variable_read_probes.set(self.test_stats.variable_read_probes.get() + 1);
         if let Some(v) = Key::of(key).and_then(|key| raw.property(key)) {
-            return Ok(Some(v));
+            return Some(v);
         }
         if let Some(category) = raw.property(Key::CATEGORY) {
-            let plist = self.symbol_plist(category)?;
-            // GNU category nil, unlike directly stored nil, does not mask aliases/defaults.
-            let value = self.conses().find_plist_value(plist, |k| k == key)?;
-            return Ok((value != Value::NIL).then_some(value));
+            // GNU asks only a symbol, by an `Fget` that never signals; nil from it,
+            // unlike directly stored nil, does not mask aliases/defaults.
+            let value = self.symbol_property(category, key).unwrap_or(Value::NIL);
+            return (value != Value::NIL).then_some(value);
         }
-        Ok(None)
+        None
     }
     /// The first matching alias entry. Check the entire alias list before
     /// returning a borrowed walk over it, even if its first member matches.
@@ -146,7 +146,7 @@ impl Vm {
         Err("circular list".into())
     }
     pub(super) fn annotation_resolve(&self, raw: &(impl Plist + ?Sized), key: Value) -> Result<Value> {
-        if let Some(v) = self.annotation_base(raw, key)? {
+        if let Some(v) = self.annotation_base(raw, key) {
             return Ok(v);
         }
         let (alist, defaults) = self.textget_variables();
@@ -155,11 +155,18 @@ impl Vm {
             return Ok(Value::NIL);
         }
         for alias in self.annotation_aliases(alist, key)? {
-            if let Some(v) = self.annotation_base(raw, alias)?.filter(|v| *v != Value::NIL) {
+            if let Some(v) = self.annotation_base(raw, alias).filter(|v| *v != Value::NIL) {
                 return Ok(v);
             }
         }
         self.conses().find_plist_value(defaults, |k| k == key)
+    }
+    /// Whether an alias or a default may give KEY where a character's own
+    /// properties and category do not. A malformed list may.
+    pub(crate) fn textget_beyond_plist(&self, key: Value) -> bool {
+        let (alist, defaults) = self.textget_variables();
+        self.annotation_aliases(alist, key).map_or(true, |mut aliases| aliases.next().is_some())
+            || self.conses().find_plist_value(defaults, |k| k == key) != Ok(Value::NIL)
     }
     /// `char-property-alias-alist' and `default-text-properties' in the
     /// current buffer, read by their slots: no name is looked up.

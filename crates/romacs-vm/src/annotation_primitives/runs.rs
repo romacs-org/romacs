@@ -104,6 +104,20 @@ impl Vm {
         Ok(Some(store_key(name)))
     }
 
+    /// The characters, from 0, of string OBJECT whose KEY reads non-nil, as
+    /// `get-text-property` reads it.
+    pub(crate) fn string_property_ranges(&self, object: Value, key: Key) -> Result<Vec<Range<usize>>> {
+        let text = PropertyText::of(self.object(object)?).ok_or("string required")?;
+        let character = |byte| usize::try_from(text.position(ByteOffset(byte))?).map_err(|_| "invalid property offset".to_owned());
+        let mut ranges = Vec::new();
+        for (range, set) in text.runs().into_iter().flat_map(|runs| runs.iter(0..usize::MAX)) {
+            if self.annotation_resolve(&Place::store(Some(set), &self.store_pool), key.symbol())? != Value::NIL {
+                ranges.push(character(range.start)?..character(range.end)?);
+            }
+        }
+        Ok(ranges)
+    }
+
     /// Textget is constant between changes of the deciding keys. Read the
     /// store set directly, even when malformed aliases require all boundaries.
     pub(super) fn find_property_run(

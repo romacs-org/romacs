@@ -5,7 +5,7 @@ use super::{HashMap, Known, Result, Value, Vm, char_table, coordinates, data, ha
 mod print_body;
 mod print_options;
 mod print_shorthand;
-use print_options::{PrintFlag, PrintOption, Secrets};
+use print_options::{Hiding, PrintFlag, PrintOption, Secrets};
 use std::fmt::Write as _;
 
 impl Vm {
@@ -147,7 +147,7 @@ impl Vm {
                 let unreadable = std::mem::replace(&mut options.unreadable, Unreadable::Ignored);
                 // Not a secret's treatment, which whoever writes a file binds
                 // around prints that are not its own.
-                (options, continuous, bound_table) = (PrintOptions { unreadable, secrets: options.secrets, ..PrintOptions::default() }, false, Some(Value::NIL));
+                (options, continuous, bound_table) = (PrintOptions { unreadable, hiding: options.hiding, ..PrintOptions::default() }, false, Some(Value::NIL));
                 continue;
             }
             let (key, v) = self.cons_pair(setting)?;
@@ -283,14 +283,14 @@ impl Vm {
             }
             graph.marks.insert(key, CircleMark::Once);
             graph.inserted.push(v);
-            self.push_print_children(v, quoted, &mut pending)?;
+            self.push_print_children(v, quoted, &options.hiding, &mut pending)?;
         }
         // Objects seen once never take a label.
         graph.marks.retain(|_, mark| *mark != CircleMark::Once);
         Ok(())
     }
 
-    fn push_print_children(&self, v: Value, quoted: bool, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
+    fn push_print_children(&self, v: Value, quoted: bool, hiding: &Hiding, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
         use char_table::CharTableSlot;
         // The stack pops children left to right, as print.c's does.
         if v.tag() == 3 { let (a, d) = self.cons_pair(v)?; pending.extend([CharTableSlot::value(d), CharTableSlot::value(a)]); }
@@ -303,7 +303,9 @@ impl Vm {
             pending.extend(entries.into_iter().rev().map(CharTableSlot::value));
         }
         else if quoted {
-            for (_, _, properties) in self.print_string_properties(v).into_iter().rev() {
+            let mut properties = self.print_string_properties(v);
+            if hiding.secrets != Secrets::Shown && !properties.is_empty() { self.take_secrets(v, &mut properties, hiding)?; }
+            for (_, _, properties) in properties.into_iter().rev() {
                 pending.extend(properties.into_iter().rev().map(|(_, value)| CharTableSlot::value(value)));
             }
         }
@@ -649,7 +651,7 @@ struct PrintOptions {
     unreadable: Unreadable,
     length: Option<usize>,
     level: Option<usize>,
-    secrets: Secrets,
+    hiding: Hiding,
     flags: u8,
     /// Where the output goes (`print_string_1`'s cases).
     target: PrintTarget,

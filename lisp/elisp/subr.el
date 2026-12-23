@@ -4839,8 +4839,9 @@ if it's an autoloaded macro."
 ;; Romacs: what the password store and decrypted buffers mark as secret.
 (defvar print-secrets t
   "How to print text whose `romacs-secret' property is non-nil.
-t prints it as any text, `star' prints a `*' for each character, without
-the property, and nil signals `print-secret' in place of the whole print.
+t prints it as any text, `star' prints a `*' for each character and none
+of the string's properties, and nil signals `print-secret' in place of the
+whole print.  The property is read as `get-text-property' reads it.
 Code that writes Lisp data to a file binds this to `star' or nil.
 It governs the Lisp printer, not the %s of a string in `format'.")
 
