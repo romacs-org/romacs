@@ -99,8 +99,8 @@ developing Romacs.")
 
 (defun emacs-version (&optional here)
   "Display the version of Romacs that is running in this session.
-The text names the release (`romacs-version') and `system-configuration'.
-The variable `emacs-version' is the Lisp level packages compare against.
+The text names the release (`romacs-version'), the Lisp level packages
+compare against (the variable `emacs-version') and `system-configuration'.
 With a prefix argument, insert the version string at point
 instead of displaying it.
 If called from Lisp, by default return the version string; but
@@ -111,7 +111,8 @@ Don't use this function in programs to choose actions according
 to the system configuration; look at `system-configuration' instead."
   (interactive "P")
   (let ((version-string
-         (format "Romacs %s (%s)" (romacs-version) system-configuration)))
+         (format "Romacs %s (Lisp %s, %s)"
+                 (romacs-version) emacs-version system-configuration)))
     (if here
         (insert version-string)
       (if (called-interactively-p 'interactive)

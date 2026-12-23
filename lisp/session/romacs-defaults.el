@@ -330,8 +330,8 @@ setting's, keeps its value."
 
 (defun romacs-defaults--auto-save-directory ()
   "On `auto-save-mode-hook': make auto-save/, where the setting puts the
-current buffer's auto-save file, when that is where it goes.  GNU makes
-backups' directory itself."
+current buffer's auto-save file, when that is where it goes.  The
+backups' directory is made with the first backup."
   (let ((directory (expand-file-name "auto-save/" user-emacs-directory)))
     (when (and buffer-auto-save-file-name
                (string-prefix-p directory (expand-file-name buffer-auto-save-file-name)))

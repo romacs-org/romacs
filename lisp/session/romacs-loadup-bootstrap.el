@@ -581,12 +581,12 @@ GUI once the user's init has loaded (`romacs-gui-loadup-after-init')."
 (defconst romacs--world-reseed
   '((cl-extra "cl-extra.el"
      (setq cl--random-state (cl--make-random-state (cl--random-time)))
-     "GNU dumps no cl- library but cl-preloaded, so each process seeds the state from its clock when cl-extra loads")
+     "Each process seeds the state from its clock when cl-extra loads")
     (find-func "find-func.el"
      (setq find-function-C-source-directory
            (let ((dir (expand-file-name "src" source-directory)))
              (if (file-accessible-directory-p dir) dir)))
-     "GNU dumps no find-func.el, so each process computes the directory, against its default-directory, when find-func loads")
+     "Each process computes the directory, against its default-directory, when find-func loads")
     (org-persist "org-persist.el"
      ;; org-persist.el's last form: the timer is this process's.
      (unless (and org-persist--disable-when-emacs-Q (not user-init-file))

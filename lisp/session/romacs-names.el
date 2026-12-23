@@ -16,8 +16,6 @@
 (pcase-dolist (`(,old . ,new)
                '((browse-url-emacs . browse-url-in-buffer)
                  (browse-url-text-emacs . browse-url-in-terminal)
-                 (chart-emacs-lists . chart-romacs-lists)
-                 (chart-emacs-storage . chart-romacs-storage)
                  (emacs-init-time . romacs-init-time)
                  (emacs-lisp-byte-compile . romacs-lisp-byte-compile)
                  (emacs-lisp-byte-compile-and-load

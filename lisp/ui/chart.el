@@ -743,6 +743,11 @@ DIR is assumed to be a directory, verified by the caller."
 		       names "Various Lists"
 		       nums "Objects")))
 
+(defalias 'chart-romacs-storage #'chart-emacs-storage)
+(defalias 'chart-romacs-lists #'chart-emacs-lists)
+(put 'chart-emacs-storage 'completion-predicate #'ignore)
+(put 'chart-emacs-lists 'completion-predicate #'ignore)
+
 (provide 'chart)
 
 ;;; chart.el ends here

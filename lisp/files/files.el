@@ -8732,13 +8732,9 @@ only these files will be asked to be saved."
     (save-buffers-kill-emacs arg)))
 
 (defun restart-emacs ()
-  "Kill the current Romacs process and start a new one.
-This goes through the same shutdown procedure as
-`save-buffers-kill-emacs', but instead of killing Romacs and
-exiting, it re-executes Romacs (using the same command line
-arguments as the running Romacs)."
+  "Restart Romacs with `romacs-restart', which carries this session over."
   (interactive)
-  (save-buffers-kill-emacs nil t))
+  (romacs-restart))
 
 
 ;; We use /: as a prefix to "quote" a file name

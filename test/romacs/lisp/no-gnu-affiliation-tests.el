@@ -160,7 +160,8 @@
   "The version string names the Romacs release and nothing else."
   (should (string-match-p "\\`[0-9]+\\.[0-9]+\\.[0-9]+" (romacs-version)))
   (should (equal (version)
-                 (format "Romacs %s (%s)" (romacs-version) system-configuration))))
+                 (format "Romacs %s (Lisp %s, %s)" (romacs-version) emacs-version
+                         system-configuration))))
 
 (ert-deftest no-gnu-affiliation-startup-screens ()
   "GNU's splash and About screens, their commands, keymap and help key are
@@ -196,6 +197,7 @@ selected window when CONCISE."
 
 (ert-deftest no-gnu-affiliation-command-names ()
   "M-x suggests no command named for Emacs or GNU, and the old names still run."
+  (load "romacs-bundled-autoloads" nil t)
   (let (named)
     (mapatoms
      (lambda (symbol)
