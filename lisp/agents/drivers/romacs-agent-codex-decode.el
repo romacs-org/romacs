@@ -333,8 +333,23 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
   '("thread/status/changed" "thread/readState/changed" "item/reasoning/summaryPartAdded"
     "mcpServer/startupStatus/updated" "remoteControl/status/changed" "turn/diff/updated"
     "item/fileChange/outputDelta" "item/fileChange/patchUpdated" "item/reasoning/textDelta" "item/plan/delta"
-    "hook/started" "hook/completed" "turn/moderationMetadata")
+    "hook/started" "hook/completed" "turn/moderationMetadata"
+    "item/autoApprovalReview/started" "thread/reverted")
   "Notifications on the session's thread that produce no events.")
+
+(defun romacs-agent--codex-review (params)
+  "Report a failed automatic review even when its unstable details are missing."
+  (let* ((review (and (hash-table-p params) (gethash "review" params)))
+         (status (and (hash-table-p review) (gethash "status" review)))
+         (reason (and (hash-table-p review) (gethash "rationale" review))))
+    (unless (member status '("approved" "inProgress"))
+      (list (list :type 'status
+                  :text (concat (pcase status
+                                  ("denied" "Codex denied the action")
+                                  ("timedOut" "Codex review timed out")
+                                  ("aborted" "Codex review aborted")
+                                  (_ "Codex review outcome unavailable"))
+                                (and (stringp reason) (not (string-blank-p reason)) (concat " — " reason))))))))
 
 (defun romacs-agent--codex-notified (context method params)
   "Decode notification METHOD with PARAMS and prior CONTEXT."
@@ -378,7 +393,8 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     ("serverRequest/resolved"
      (when-let* ((id (plist-get context :resolved))) (list (list :type 'answered :request-id id :how 'harness))))
     ("model/rerouted" (list (list :type 'status :text (format "Model rerouted to %s" (gethash "toModel" params)))))
-    ((or "warning" "configWarning" "deprecationNotice")
+    ("item/autoApprovalReview/completed" (romacs-agent--codex-review params))
+    ((or "warning" "configWarning" "deprecationNotice" "guardianWarning")
      (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
     ("thread/settings/updated"
      (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params))))

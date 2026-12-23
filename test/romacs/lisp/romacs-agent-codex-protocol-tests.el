@@ -201,5 +201,24 @@
         (remhash "c" romacs-agent--sessions)
         (should-not (funcall request session))))))
 
+(defun romacs-agent-codex-protocol--notice (method &rest fields)
+  (romacs-agent--codex-notified nil method (apply #'romacs-mcp--object fields)))
+
+(ert-deftest romacs-agent-codex-review-notices ()
+  (dolist (method '("item/autoApprovalReview/started" "thread/reverted"))
+    (should-not (romacs-agent-codex-protocol--notice method)))
+  (should (equal (romacs-agent-codex-protocol--notice "guardianWarning" "message" "Check first")
+                 '((:type status :text "Check first"))))
+  (cl-flet ((review (value)
+              (car (romacs-agent-codex-protocol--notice "item/autoApprovalReview/completed" "review" value))))
+    (dolist (state '("inProgress" "approved"))
+      (should-not (review (romacs-mcp--object "status" state))))
+    (dolist (state '("denied" "timedOut" "aborted"))
+      (let ((event (review (romacs-mcp--object "status" state "rationale" "Review reason"))))
+        (should (eq (plist-get event :type) 'status))
+        (should (string-match-p "Review reason" (plist-get event :text))))
+      (should (stringp (plist-get (review (romacs-mcp--object "status" state "rationale" :null)) :text))))
+    (should (stringp (plist-get (review :null) :text)))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
