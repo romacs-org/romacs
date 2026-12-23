@@ -368,6 +368,75 @@ fn pruning_never_evicts_what_it_is_told_to_keep() {
     std::fs::remove_dir_all(&store).unwrap();
 }
 
+/// Generations before this one, oldest first: each a directory of STORE of
+/// AGE days with an artifact of SIZE bytes (none for 0), logs, and what an
+/// interrupted writer leaves.
+fn older_generation(store: &Path, name: char, age: u64, size: usize) -> PathBuf {
+    let dir = store.join(name.to_string().repeat(16));
+    let key = dir.join("a".repeat(64));
+    std::fs::create_dir_all(&key).unwrap();
+    if size > 0 { std::fs::write(key.join("x.rlc"), vec![0; size]).unwrap(); }
+    std::fs::write(key.join(format!(".{}.77", "b".repeat(64))), "").unwrap();
+    for file in ["use.log", "compile.log", ".use.log.77"] { std::fs::write(dir.join(file), "").unwrap(); }
+    let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age * 86_400);
+    std::fs::File::open(&dir).unwrap().set_modified(time).unwrap();
+    dir
+}
+
+/// The generation before this one survives a compiler's upgrades, the ones
+/// before it go whole, and so does one that holds no artifact any more.
+#[test]
+fn pruning_keeps_the_last_generation_that_holds_artifacts() {
+    let store = test_store("generations");
+    publish_sized(&store, 1, 64);
+    let (oldest, previous) = (older_generation(&store, 'c', 9, 4096), older_generation(&store, 'd', 5, 4096));
+    let emptied = older_generation(&store, 'e', 1, 0);
+    let foreign = store.join("not-a-generation");
+    std::fs::create_dir(&foreign).unwrap();
+    for _ in 0..2 {
+        store::prune(&store, 1 << 20, &std::collections::HashSet::new()).unwrap();
+        assert!(!oldest.exists() && !emptied.exists(), "an older generation is left");
+        assert!(previous.join("a".repeat(64)).join("x.rlc").exists() && previous.join("use.log").exists());
+        assert!(foreign.exists());
+    }
+    // Over the budget it goes, but for a file the store did not make.
+    std::fs::write(previous.join("notes"), "").unwrap();
+    store::prune(&store, 4096, &std::collections::HashSet::new()).unwrap();
+    assert_eq!(std::fs::read_dir(&previous).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>(), ["notes"]);
+    std::fs::remove_dir_all(&store).unwrap();
+}
+
+/// A use log that mostly repeats itself is cut to the last mention of each
+/// artifact and source, by a prune under the budget and by a session whose
+/// store already holds everything; one that does not is left alone.
+#[test]
+fn a_repeating_use_log_is_compacted_under_the_budget() {
+    let store = test_store("compact");
+    let path = publish_sized(&store, 1, 16);
+    let log = store::generation(&store).join("use.log");
+    let (filler, artifact) = ("x".repeat(200), path.strip_prefix(store::generation(&store)).unwrap().display().to_string());
+    // Two trees share the first artifact.
+    let line = |source: &str| format!("{artifact}\t/{source}/{filler}.el\n");
+    let repeated = [line("a"), line("b"), line("c")].concat().repeat(2000) + &line("a");
+    let compact = [line("b"), line("c"), line("a")].concat();
+    let sources = |text: &str| { std::fs::write(&log, text).unwrap(); store::history(&store) };
+    let before = sources(&repeated);
+    store::prune(&store, store::BUDGET, &std::collections::HashSet::new()).unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), compact);
+    assert_eq!(store::history(&store), before, "the order of use");
+    assert_eq!(sources(&repeated), before);
+    store::maintain_use_log(&store);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), compact);
+    // Large, but every line its own: the same file afterwards.
+    let distinct: String = (0..6000).map(|n| line(&n.to_string())).collect();
+    std::fs::write(&log, &distinct).unwrap();
+    let inode = |path: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap());
+    let same = inode(&log);
+    store::maintain_use_log(&store);
+    assert_eq!((inode(&log), std::fs::read_to_string(&log).unwrap() == distinct), (same, true));
+    std::fs::remove_dir_all(&store).unwrap();
+}
+
 /// Use-log lines from concurrent writers all land (one append each), and
 /// none is written while maintenance holds the store.
 #[test]

@@ -16,11 +16,15 @@ pub(crate) use crate::digest::hex;
 use crate::{COMPILER_ID, host};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8] = b"RLC7\n";
 /// The default cap on the store's artifacts, in bytes.
 pub(super) const BUDGET: u64 = 256 << 20;
+/// The size under which a use log is left as it is, however often it repeats
+/// itself: about 4,000 loads.
+const LOG_SLACK: u64 = 1 << 20;
 
 /// This compiler generation's directory: older generations are pruned.
 pub(super) fn generation(store: &Path) -> PathBuf {
@@ -326,69 +330,85 @@ pub(super) fn note_use(store: &Path, path: &Path, source: &Path) {
     }
 }
 
-/// Keep the store within BUDGET: other generations go first, then this
+/// Keep the store within BUDGET: other generations go first, but the last
+/// one before this that holds artifacts when both fit; then this
 /// generation's least recently used artifacts by the use log (atime is not
 /// trusted), which is then compacted; never one of KEEP, at the cost of the
 /// budget. Runs after a compile publishes, never inside a load, holding
 /// the store's lock alone.
-pub(super) fn prune(store: &Path, budget: u64, keep: &std::collections::HashSet<PathBuf>) -> std::io::Result<Vec<PathBuf>> {
+pub(super) fn prune(store: &Path, budget: u64, keep: &HashSet<PathBuf>) -> std::io::Result<Vec<PathBuf>> {
     let _lock = lock(store, host::Flock::Exclusive)?;
     let current = generation(store);
     let mut removed = vec![];
-    // Every older generation: at most two are kept, the current and the one
-    // before it, until the current one has a runtime tree's worth.
-    let generations = older_generations(store, &current)?;
-    let mut total: u64 = artifacts(&current).iter().map(|(_, n)| n).sum();
-    let older: u64 = generations.iter().flat_map(|(_, g)| artifacts(g)).map(|(_, n)| n).sum();
-    let keep_previous = generations.len() <= 1 && total + older <= budget;
-    for (index, (_, dir)) in generations.iter().enumerate() {
-        if keep_previous && index + 1 == generations.len() {
-            total += older;
-            break;
-        }
+    let size = |dir: &Path| artifacts(dir).iter().map(|(_, n)| n).sum::<u64>();
+    let mut total = size(&current);
+    let mut older = older_generations(store, &current)?;
+    if let Some((at, previous)) = older.iter().map(|dir| size(dir)).enumerate().rfind(|(_, n)| *n > 0)
+        && total + previous <= budget
+    {
+        total += previous;
+        older.remove(at);
+    }
+    for dir in &older {
         remove_generation(dir, &mut removed);
     }
     if total <= budget {
+        compact_use_log(&current)?;
         return Ok(removed);
     }
-    // Least recently used first: the use log's last mention of each.
-    let log = read(&current.join("use.log")).unwrap_or_default();
-    let mut last_use = std::collections::HashMap::new();
-    for (i, line) in String::from_utf8_lossy(&log).lines().enumerate() {
-        let artifact = line.split('\t').next().unwrap_or(line);
-        last_use.insert(current.join(artifact), (i, line.to_owned()));
-    }
-    let mut files = artifacts(&current);
-    files.sort_by_key(|(path, _)| last_use.get(path).map_or(0, |(i, _)| i + 1));
+    evict(&current, total, budget * 9 / 10, keep, &mut removed)?;
+    Ok(removed)
+}
+
+/// Remove the generation CURRENT's artifacts but KEEP's, least recently used
+/// first, until TOTAL bytes are ENOUGH, each put on REMOVED, and its use
+/// log's lines of them.
+fn evict(current: &Path, mut total: u64, enough: u64, keep: &HashSet<PathBuf>, removed: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let (_, mut log) = use_log(current);
+    let artifact = |line: &str| current.join(line.split('\t').next().unwrap_or(line));
+    let last_use: std::collections::HashMap<PathBuf, usize> = log.iter().enumerate().map(|(i, line)| (artifact(line), i + 1)).collect();
+    let mut files = artifacts(current);
+    files.sort_by_key(|(path, _)| last_use.get(path).copied().unwrap_or(0));
+    let mut evicted = HashSet::new();
     for (path, size) in files.into_iter().filter(|(path, _)| !keep.contains(path)) {
-        if total <= budget * 9 / 10 {
+        if total <= enough {
             break;
         }
         // HOST(via prune): reached from the store's entry
         if host::remove_file(&path).is_ok() {
             total -= size;
-            last_use.remove(&path);
+            evicted.insert(path.clone());
             removed.push(path);
         }
     }
-    let mut kept: Vec<(usize, String)> = last_use.into_values().collect();
-    kept.sort();
-    rewrite_use_log(&current, &kept)?;
-    Ok(removed)
+    log.retain(|line| !evicted.contains(&artifact(line)));
+    rewrite_use_log(current, &log)
 }
 
 /// STORE's generations other than CURRENT, oldest first, by modification time.
-fn older_generations(store: &Path, current: &Path) -> std::io::Result<Vec<(std::time::SystemTime, PathBuf)>> {
+fn older_generations(store: &Path, current: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut generations: Vec<(std::time::SystemTime, PathBuf)> = host::read_dir(store)?
         .filter_map(|e| {
             let path = e.ok()?.path();
             let name = path.file_name()?.to_str()?.to_owned();
-            (name.len() == 16 && path != current && host::probe(host::Probe::IsDir, &path))
+            (name.len() == 16 && hexadecimal(&name) && path != current && host::probe(host::Probe::IsDir, &path))
                 .then(|| (host::metadata(&path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), path))
         })
         .collect();
     generations.sort();
-    Ok(generations)
+    Ok(generations.into_iter().map(|(_, dir)| dir).collect())
+}
+
+fn hexadecimal(name: &str) -> bool {
+    name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether FILE is a temporary one `publish` or `rewrite_use_log` left when
+/// its process ended before the rename: `.INPUTS.PID` or `.use.log.PID`.
+fn temporary(file: &Path) -> bool {
+    let name = file.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix('.'));
+    name.and_then(|name| name.rsplit_once('.')).is_some_and(|(what, pid)|
+        (what == "use.log" || (what.len() == 64 && hexadecimal(what))) && pid.parse::<u32>().is_ok())
 }
 
 /// The artifacts of the generation DIR, each with its size.
@@ -407,7 +427,9 @@ fn artifacts(dir: &Path) -> Vec<(PathBuf, u64)> {
     out
 }
 
-/// The generation DIR removed, its artifacts first, each one removed put on REMOVED.
+/// The generation DIR removed, its artifacts first, each one removed put on
+/// REMOVED, then its logs and temporaries. Any other file stays, and so do
+/// the directories that hold it.
 fn remove_generation(dir: &Path, removed: &mut Vec<PathBuf>) {
     for (path, _) in artifacts(dir) {
         // HOST(via prune): reached from the store's entry
@@ -415,20 +437,56 @@ fn remove_generation(dir: &Path, removed: &mut Vec<PathBuf>) {
             removed.push(path);
         }
     }
-    for key in host::read_dir(dir).into_iter().flatten().flatten() {
+    let entries = |dir: &Path| host::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>();
+    let mut files = vec![dir.join("use.log"), dir.join("compile.log")];
+    let inside = entries(dir);
+    files.extend(inside.iter().flat_map(|key| entries(key)).chain(inside.iter().cloned()).filter(|path| temporary(path)));
+    for file in files {
         // HOST(via prune): reached from the store's entry
-        let _ = host::remove_dir(key.path());
+        let _ = host::remove_file(file);
     }
-    // HOST(via prune): reached from the store's entry
-    let _ = host::remove_file(dir.join("use.log"));
+    for key in inside {
+        // HOST(via prune): reached from the store's entry
+        let _ = host::remove_dir(key);
+    }
     // HOST(via prune): reached from the store's entry
     let _ = host::remove_dir(dir);
 }
 
+/// The generation DIR's use log: how many lines it has, and the last mention
+/// of each, in order. Artifact and source together: two trees can share an
+/// artifact, and `history` answers with both their files.
+fn use_log(dir: &Path) -> (usize, Vec<String>) {
+    let log = read(&dir.join("use.log")).unwrap_or_default();
+    let text = String::from_utf8_lossy(&log);
+    let mut seen = HashSet::new();
+    let mut last: Vec<String> = text.lines().rev().filter(|line| seen.insert(*line)).map(str::to_owned).collect();
+    last.reverse();
+    (text.lines().count(), last)
+}
+
+/// The generation DIR's use log without what it repeats, once it is large
+/// and at least half of it repeats. The caller holds the store's lock alone.
+fn compact_use_log(dir: &Path) -> std::io::Result<()> {
+    if !host::metadata(dir.join("use.log")).is_ok_and(|meta| meta.len() > LOG_SLACK) {
+        return Ok(());
+    }
+    let (lines, last) = use_log(dir);
+    if lines < 2 * last.len() { Ok(()) } else { rewrite_use_log(dir, &last) }
+}
+
+/// Compact STORE's use log when it needs it and no one else has the store: a
+/// store that serves every load publishes nothing, so `prune` never runs.
+pub(super) fn maintain_use_log(store: &Path) {
+    if let Ok(_lock) = lock(store, host::Flock::TryExclusive) {
+        let _ = compact_use_log(&generation(store));
+    }
+}
+
 /// The CURRENT generation's use log rewritten to KEPT's lines, in order.
-fn rewrite_use_log(current: &Path, kept: &[(usize, String)]) -> std::io::Result<()> {
+fn rewrite_use_log(current: &Path, kept: &[String]) -> std::io::Result<()> {
     let mut text = String::new();
-    for (_, line) in kept {
+    for line in kept {
         text.push_str(line);
         text.push('\n');
     }
@@ -450,7 +508,7 @@ pub(super) fn history(store: &Path) -> Vec<PathBuf> {
         .collect();
     logs.sort();
     let mut sources: Vec<PathBuf> = vec![];
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for (_, log) in logs.iter().rev() {
         let text = read(log).unwrap_or_default();
         for line in String::from_utf8_lossy(&text).lines().rev() {
