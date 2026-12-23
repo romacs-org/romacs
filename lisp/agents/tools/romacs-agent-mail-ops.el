@@ -18,7 +18,7 @@
 (require 'romacs-agent-mail-compose)
 
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
-(declare-function romacs-mail-request "romacs-mail" (method params &optional callback))
+(declare-function romacs-mail-request "romacs-mail" (method params &optional callback admit))
 (declare-function romacs-mail-index-db "romacs-mail" ())
 (declare-function romacs-mail-tag-message "romacs-mail" (message-id add remove))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
@@ -80,8 +80,9 @@
 CLEANUP runs with no arguments when the deferred request retires.  LATE,
 called at the timeout with what is said then, returns what to say instead.
 With LATE, START gets a third function, which returns non-nil while the
-request still waits: not answered, timed out or cancelled."
+request still waits: not answered, timed out, cancelled or its client gone."
   (let ((state nil)
+        (wanted-p (romacs-mcp-call-wanted-function))
         (deadline (+ (float-time) timeout)))
     (cl-labels ((resolve (value)
                   (unless state
@@ -91,7 +92,7 @@ request still waits: not answered, timed out or cancelled."
                   (unless state
                     (setq state (list 'err msg))
                     (romacs-mcp-deferred-wake)))
-                (waiting-p () (null state)))
+                (waiting-p () (and (null state) (< (float-time) deadline) (funcall wanted-p))))
       (apply start #'resolve #'reject (and late (list #'waiting-p)))
       (pcase state
         (`(ok ,val) val)
@@ -492,21 +493,21 @@ can make the mail unsent, so what fails there is only told."
 
 (defun romacs-agent-mail--send-failed (err encoded owned-buf reject)
   "Answer REJECT that ENCODED was not sent, or may have been, as ERR says.
-The transient compose buffer OWNED-BUF goes, with its spool file unless
-the server may have the message: that file is kept, and named."
+The transient compose buffer OWNED-BUF goes, and so does the spool file
+unless the server may have the message: that file is kept, and named."
   (let* ((spool (plist-get encoded :spool))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (file (and unconfirmed (romacs-mail-send-keep-unsaved spool unconfirmed))))
     (funcall reject (cond (file (format "%s (the message is in %s)" unconfirmed file))
                           (unconfirmed)
                           (t (romacs-agent-mail--err-text err))))
-    (when owned-buf
-      (unless unconfirmed (ignore-errors (delete-file spool)))
-      (romacs-agent-mail--kill-draft owned-buf))))
+    (unless unconfirmed (ignore-errors (delete-file spool)))
+    (romacs-agent-mail--kill-draft owned-buf)))
 
-(defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject)
+(defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject &optional admit)
   "Send ENCODED plist via daemon (or return dry-run) and clean up buffers.
-DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
+DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer.
+ADMIT is asked as the send is written, as in `romacs-mail-request'."
   (let ((spool (plist-get encoded :spool))
         (from (plist-get encoded :from))
         (summary (plist-get encoded :summary)))
@@ -526,7 +527,8 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
        (lambda (result err)
          (if err
              (romacs-agent-mail--send-failed err encoded owned-buf reject)
-           (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))))))
+           (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))
+       admit))))
 
 (defun romacs-agent-mail--send (arguments)
   "Send a draft buffer or compose/reply/forward and send through `romacs-mail'."
@@ -539,14 +541,12 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
      romacs-agent-mail--long-timeout
      (lambda (resolve reject waiting-p)
        (cl-labels ((send (draft owned)
-                     (let ((encoded (romacs-agent-mail--encode-to-spool (or draft owned))))
-                       ;; Signing can wait, and the request retire meanwhile.
-                       (if (not (funcall waiting-p))
-                           (progn (delete-file (plist-get encoded :spool))
-                                  (romacs-agent-mail--kill-draft owned))
-                         (setq dispatched (not dry-run))
-                         (romacs-agent-mail--send-encoded encoded draft owned dry-run resolve reject))))
+                     (romacs-agent-mail--send-encoded
+                      (romacs-agent-mail--encode-to-spool (or draft owned)) draft owned dry-run resolve reject
+                      ;; Signing and a starting daemon can outlast the request.
+                      (lambda () (setq dispatched (funcall waiting-p)))))
                    (finish (orig-msg)
+                     ;; Spares a retired request the composing and signing.
                      (when (funcall waiting-p)
                        (let ((buf (romacs-agent-mail--build-compose mode arguments orig-msg)))
                          (condition-case err

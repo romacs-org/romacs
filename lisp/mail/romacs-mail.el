@@ -486,23 +486,32 @@ process this one starts and does not keep."
               (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
       conn)))
 
-(defun romacs-mail--dispatch-request (conn method params callback)
-  "Write JSON-RPC request METHOD with PARAMS on CONN and record CALLBACK."
-  (let ((id (cl-incf (romacs-mail--conn-next conn))))
-    (when callback
-      (puthash id callback (romacs-mail--conn-pending conn)))
-    (romacs-agent-rpc-send
-     (romacs-mail--conn-rpc conn)
-     (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
-    id))
+(defun romacs-mail--dispatch-request (conn method params callback &optional admit)
+  "Write JSON-RPC request METHOD with PARAMS on CONN and record CALLBACK.
+ADMIT is as in `romacs-mail-request': nothing waits between it and the write."
+  (if (and admit (not (funcall admit)))
+      ;; Later: what CALLBACK does must not hold up the requests after this one.
+      (progn (run-at-time 0 nil #'romacs-mail--fail-callbacks (list callback)
+                          (romacs-mail--error "withdrawn" "The request was withdrawn before it was sent"))
+             nil)
+    (let ((id (cl-incf (romacs-mail--conn-next conn))))
+      (when callback
+        (puthash id callback (romacs-mail--conn-pending conn)))
+      (romacs-agent-rpc-send
+       (romacs-mail--conn-rpc conn)
+       (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
+      id)))
 
-(defun romacs-mail-request (method params &optional callback)
+(defun romacs-mail-request (method params &optional callback admit)
   "Send async RPC METHOD with PARAMS; call CALLBACK with (RESULT ERROR).
-Connects and queues the request if the handshake has not finished yet."
+Connects and queues the request if the handshake has not finished yet.
+ADMIT, a function of no arguments, is asked once, as the request is about
+to be written: when it returns nil the request is not, and CALLBACK gets
+an error of kind `withdrawn'."
   (let ((conn (romacs-mail-connect)))
     (if (romacs-mail-connected-p)
-        (romacs-mail--dispatch-request conn method params callback)
-      (push (list method params callback) (romacs-mail--conn-queued conn))
+        (romacs-mail--dispatch-request conn method params callback admit)
+      (push (list method params callback admit) (romacs-mail--conn-queued conn))
       nil)))
 
 (defun romacs-mail--handle-hello (conn msg)

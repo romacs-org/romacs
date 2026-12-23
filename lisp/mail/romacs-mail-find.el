@@ -46,7 +46,7 @@
 ;;; Daemon capabilities
 
 (defun romacs-mail-find-capable-p (method)
-  "Non-nil when the connected daemon serves request METHOD."
+  "Non-nil when the connected daemon serves request METHOD, or says so of it."
   (let* ((conn romacs-mail--conn)
          (hello (and conn (romacs-mail--conn-hello conn)))
          (caps (and (hash-table-p hello) (gethash "capabilities" hello))))
