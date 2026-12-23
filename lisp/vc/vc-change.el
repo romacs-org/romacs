@@ -44,6 +44,7 @@
 (require 'vc-change-marks)
 (require 'vc-change-syntax)
 (require 'vc-change-hunk)
+(require 'vc-change-patch)
 (require 'vc-change-root)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
@@ -700,27 +701,17 @@ dropped if the view was made again for another change meanwhile."
                                      (t (vc-change-applied view change verb (error-message-string err))))))))
                             t)))))))
 
-(defun vc-change--oid-like-p (listed seen)
-  "Whether SEEN, an object name maybe shortened, names LISTED; a LISTED
-of nil is not known, and matches."
-  (or (null listed) (string-prefix-p seen listed)))
-
 (defun vc-change--moved-on (entry patch)
   "Why ENTRY's file moved on from what the view listed, PATCH (a buffer)
-its patch fetched now, or nil: the file on disk changed, or the patch's
-object names are not ENTRY's, a deleted file having none now."
+its patch fetched now, or nil: the file on disk changed, or the patch is
+not of ENTRY's objects (`vc-change-patch-lists-p')."
   (or (and (plist-member entry :fingerprint)
            (not (equal (plist-get entry :fingerprint)
                        (vc-change--disk-print entry (vc-change-root (vc-change--entry-change entry)))))
            (format "%s changed on disk since; refresh" (plist-get entry :file)))
       (with-current-buffer patch
-        (save-excursion
-          (goto-char (point-min))
-          (and (re-search-forward "^index \\([0-9a-f]+\\)\\.\\.\\([0-9a-f]+\\)" nil t)
-               (not (and (vc-change--oid-like-p (plist-get entry :old-oid) (match-string 1))
-                         (if (eq (plist-get entry :status) 'deleted) (string-match-p "\\`0+\\'" (match-string 2))
-                           (vc-change--oid-like-p (plist-get entry :new-oid) (match-string 2)))))
-               (format "%s changed since it was listed; refresh" (plist-get entry :file)))))))
+        (unless (vc-change-patch-lists-p entry)
+          (format "%s changed since it was listed; refresh" (plist-get entry :file))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
   "Apply HUNK of ENTRY's, or the changes of its lines the region covers,
