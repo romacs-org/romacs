@@ -5,6 +5,32 @@
 (require 'ert)
 (require 'romacs-agent-remote)
 
+(ert-deftest romacs-agent-remote-incomplete-approval ()
+  (require 'romacs-agent-service)
+  (dolist (harness '(claude codex agy))
+    (let* ((session (romacs-agent--make :id "far" :harness harness))
+           (input (romacs-agent-rpc-object "command" (make-string 70000 ?x)))
+           (event (list :type 'approval :request-id "r" :tool "Bash" :input input))
+           (request (romacs-agent-wire-request event))
+           (missing (romacs-agent-rpc-object "kind" "question" "handle" (gethash "handle" request) "oversize" t))
+           (question (romacs-agent-wire--asked missing)))
+      (should (eq input (plist-get (romacs-agent-wire--asked request) :input)))
+      (dolist (ask (list (romacs-agent-wire--asked (romacs-agent-service--bounded-request request))
+                         (romacs-agent-wire-decode (aref (romacs-agent-service--bounded (list event)) 0))
+                         question))
+        (with-temp-buffer
+          (romacs-agent-log-mode)
+          (setq romacs-agent-log--end (copy-marker (point-min) t))
+          (romacs-agent-log--ask-block ask)
+          (goto-char (point-min))
+          (should (search-forward "Incomplete" nil t))
+          (should (string-search "Incomplete" (romacs-agent-log--json
+                                               (car (get-text-property (point) 'romacs-agent-log-full)))))))
+      (cl-letf (((symbol-function 'romacs-agent-remote--command) (lambda (_ _ params) (gethash "decision" params))))
+        (should-error (romacs-agent-remote--answer nil session question t nil) :type 'user-error)
+        (should (equal "deny" (romacs-agent-remote--answer nil session question nil nil)))))))
+
+
 (defun romacs-agent-remote-tests--failed-dial (state)
   "Check for a retry and return the message with the relay buffer in STATE."
   (with-temp-buffer
