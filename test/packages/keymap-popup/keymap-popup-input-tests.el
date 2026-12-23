@@ -120,7 +120,8 @@
 
 (ert-deftest keymap-popup-input-refused-key-keeps-prefix ()
   "An inapt key runs nothing and leaves its prefix to the next key.
-The key may turn inapt before it is read or, from a hook, after."
+The key may turn inapt before it is read or, from a hook, after.  C-g
+then closes a persistent popup too."
   (pcase-dolist (`(,where ,when ,persistent)
                  '((entry lookup nil) (entry lookup t) (group lookup nil)
                    (entry hook nil) (entry hook t) (group hook nil)))
@@ -148,7 +149,9 @@ The key may turn inapt before it is read or, from a hook, after."
           (execute-kbd-macro (kbd "C-u - 3 a b"))
           (setq pre-command-hook (seq-filter #'symbolp pre-command-hook))
           (should (equal observed '((b -3))))
-          (keymap-popup-input--settled-p))))))
+          (keymap-popup-input--settled-p)
+          (keymap-popup-input--failure (kbd "C-g"))
+          (keymap-popup-input--clean-p))))))
 
 (ert-deftest keymap-popup-input-inapt-key-lookup-is-refused ()
   "A program that looks an inapt key up in the popup gets a refusal, not
@@ -213,6 +216,16 @@ repeats what may be repeated, and a keyboard macro types its keys."
       (funcall open #'keymap-popup-input--action)
       (execute-kbd-macro (kbd "a C-x z"))
       (should (= keymap-popup-input--count 2)))
+    ;; A key refused as it is pressed is no command to repeat.
+    (keymap-popup-input--with-source
+      (let ((inapt nil))
+        (setq keymap-popup-input--count 0)
+        (keymap-popup (keymap-popup-input--suffix-map #'keymap-popup-input--action nil
+                                                      :stay-open t :inapt-if (lambda () inapt)))
+        (add-hook 'pre-command-hook
+                  (lambda () (when (equal (this-command-keys-vector) [97]) (setq inapt t))) -95)
+        (execute-kbd-macro (kbd "a C-x z C-e"))
+        (should (= keymap-popup-input--count 0))))
     (keymap-popup-input--with-source
       (fset 'keymap-popup-input--macro (kbd "x"))
       (unwind-protect
@@ -356,18 +369,18 @@ reads; the minibuffer's own commands and later calls see none."
 (ert-deftest keymap-popup-input-back-out-of-submenus ()
   "The exit key and C-g each go back one menu, then close; any other
 command that closes closes every menu."
-  (dolist (row '(("q" root t) ("C-g" root t) ("x" nil nil)))
-    (ert-info ((car row))
+  (pcase-dolist (`(,key ,one-back) '(("q" t) ("C-g" t) ("x" nil)))
+    (ert-info (key)
       (keymap-popup-input--with-source
         (pcase-let ((`(,root ,child ,_) (keymap-popup-input--nested)))
           (keymap-set child "x" #'ignore)
           (keymap-popup root)
           (execute-kbd-macro (kbd "s"))
           (should (eq (keymap-popup-input--active-map) child))
-          (keymap-popup-input--failure (kbd (car row)))
-          (when (nth 2 row)
+          (keymap-popup-input--failure (kbd key))
+          (when one-back
             (should (eq (keymap-popup-input--active-map) root))
-            (keymap-popup-input--failure (kbd (car row))))
+            (keymap-popup-input--failure (kbd key)))
           (keymap-popup-input--clean-p))))))
 
 (ert-deftest keymap-popup-input-parent-key-in-submenu ()
@@ -605,7 +618,11 @@ one it opened, still works."
                 pre-command-hook (seq-remove (lambda (hook) (interpreted-function-p hook))
                                              pre-command-hook))
           (should (equal (list failures effects next-effects) '(1 0 0)))
-          (should (eq (keymap-popup-input--active-map) (if successor next map))))))))
+          (should (eq (keymap-popup-input--active-map) (if successor next map)))
+          (execute-kbd-macro (kbd "a"))
+          (should (equal (list effects next-effects) (if successor '(0 1) '(1 0))))
+          (keymap-popup-input--failure (kbd exit))
+          (keymap-popup-input--clean-p))))))
 
 (defun keymap-popup-input--refresh-failure-case (condition persistent kind ownership)
   "Check that a popup survives CONDITION from the refresh after a command.

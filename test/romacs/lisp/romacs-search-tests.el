@@ -84,17 +84,32 @@ Return whether they quit."
     (romacs-search-tests--command (or (command-remapping command nil isearch-mode-map) command))))
 
 (defun romacs-search-tests--fire (timer)
-  "Do what TIMER does."
-  (apply (timer--function timer) (timer--args timer)))
+  "Do what TIMER does, on a clock that goes on a millisecond at each look.
+What a slice reads is then the same on a slow machine."
+  (let ((now 0.0))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional _) (cl-incf now 0.001))))
+      (apply (timer--function timer) (timer--args timer)))))
 
 (defun romacs-search-tests--slice ()
   "Run the search's next slice as its timer does."
   (romacs-search-tests--fire (romacs-search-session-timer romacs-search--session)))
 
+(defun romacs-search-tests--read ()
+  "How far the search has read its text, and its matches for its terms."
+  (let ((set (romacs-search--shown romacs-search--session)))
+    (when set
+      (list (romacs-search-set-cursor (romacs-search-set--root set))
+            (romacs-search-set-read-after set) (romacs-search-set-read-before set)))))
+
 (defun romacs-search-tests--slices ()
-  "Run the search's slices until none is due."
-  (cl-loop repeat 200 while (timerp (romacs-search-session-timer romacs-search--session))
-           do (romacs-search-tests--slice)))
+  "Run the search's slices until none is due.
+However many it takes, but three on end that read nothing are a failure."
+  (let ((idle 0))
+    (while (timerp (romacs-search-session-timer romacs-search--session))
+      (let ((read (romacs-search-tests--read)))
+        (romacs-search-tests--slice)
+        (setq idle (if (equal read (romacs-search-tests--read)) (1+ idle) 0))
+        (when (= idle 3) (ert-fail (list "Slices read nothing" read)))))))
 
 (defun romacs-search-tests--write (at delete insert)
   "At AT, or the end, DELETE characters and INSERT, running no change hook."

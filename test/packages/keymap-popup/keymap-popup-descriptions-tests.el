@@ -291,21 +291,24 @@ and the map keeps its binding."
 
 (ert-deftest keymap-popup-descriptions-test-columns ()
   "Groups stand side by side, each column at one place whatever the width
-of its letters, and flow under each other where the room ends.  A label
+of its letters and keys, and flow under each other where the room ends.  A label
 past the room is cut."
   (let ((truncate-string-ellipsis "…")
         (rows (list :group "界" "a" '("界界界" ignore) "<left>" '("Left" ignore)
                     :group "Next" "b" '("OK" ignore)
-                    :row :group "Long" "é" '("Wide\u0301" ignore) :group "D" "d" '("D" ignore))))
+                    :row :group "Long" "é" '("Wide\u0301" ignore) :group "D" "d" '("D" ignore)
+                    "界" '("W" ignore))))
     (pcase-dolist (`(,width . ,lines)
                    '((nil "界            Next" "  a  界界界     b  OK" "  ←  Left" ""
-                          "Long          D" "  é  Wide\u0301       d  D" "")
+                          "Long          D" "  é  Wide\u0301        d  D"
+                          "                界  W" "")
                      (21 "界            Next" "  a  界界界     b  OK" "  ←  Left" ""
-                         "Long          D" "  é  Wide\u0301       d  D" "")
+                         "Long          D" "  é  Wide\u0301        d  D"
+                         "                界  W" "")
                      (20 "界" "  a  界界界" "  ←  Left" "" "Next" "  b  OK" ""
-                         "Long" "  é  Wide\u0301" "" "D" "  d  D" "")
+                         "Long" "  é  Wide\u0301" "" "D" "   d  D" "  界  W" "")
                      (8 "界" "  a  界…" "  ←  Le…" "" "Next" "  b  OK" ""
-                        "Long" "  é  Wi…" "" "D" "  d  D" "")))
+                        "Long" "  é  Wi…" "" "D" "   d  D" "  界  W" "")))
       (ert-info ((format "width %s" width))
         (should (equal (apply #'keymap-popup-descriptions-test--render width rows) lines))))))
 
