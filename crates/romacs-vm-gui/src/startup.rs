@@ -39,10 +39,6 @@ impl Started {
     }
 }
 
-/// How many leaf windows, from the selected one on, in the GUI's own window
-/// order: the host's paint reads it to find the selected window's snapshot.
-pub const SELECTED_TAIL: &str = "(length (memq (selected-window) (romacs-gui-leaves (romacs-gui-root))))";
-
 /// `--loadup`'s GNU Lisp (and `--loadup-report`'s): the batch package
 /// runner's chain, one file for both, on the path that runner gives it:
 /// GNU's installed load-path, then the bundled Lisp the chain's own Romacs

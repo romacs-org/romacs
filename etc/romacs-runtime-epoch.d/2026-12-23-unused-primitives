@@ -1,0 +1,1 @@
+Four primitives no Lisp called are gone: romacs--set-unread-switch-frame, romacs--proc-input-pending, romacs--proc-reap, romacs--note-command-point.
