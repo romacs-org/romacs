@@ -51,6 +51,8 @@ const PLAIN_WORK_PER_BYTE: u64 = 32;
 /// Work a search may do per state and byte of its text, which the record
 /// keeps it far below unless blocks of it had to go.
 const WORK_PER_STATE: u64 = 64;
+/// No limit is lower: most searches end before they need theirs.
+const LEAST_WORK: u64 = WORK_PER_STATE * 1024;
 /// Work no search may pass, whatever its pattern: so much, and per byte.
 const MOST_WORK: u64 = 1 << 28;
 const MOST_WORK_PER_BYTE: u64 = 4096;
@@ -255,7 +257,7 @@ impl Matcher {
     fn check(&mut self, program: &Program, d: usize) -> Result<(), Spent> {
         self.settle(QUANTUM);
         self.poll().map_err(Spent::Stop)?;
-        if self.work > work_limit(program, self.bytes, self.longest as u64) {
+        if self.work > LEAST_WORK && self.work > work_limit(program, self.bytes, self.longest as u64) {
             return Err(Spent::Stop(Stop::GaveUp(if program.backrefs { BACKREF_SPENT } else { WORK_SPENT })));
         }
         if program.backrefs || self.memo.is_some() { return Ok(()); }
@@ -280,17 +282,19 @@ impl Matcher {
     }
 
     /// Whether STATE has failed at D, as far as the record knows.
+    #[inline]
     fn failed(&mut self, state: usize, d: usize) -> bool {
         let Some(memo) = &mut self.memo else { return false };
         let failed = memo.failed(state, d);
-        self.fuel -= memo.take_cleared();
+        if memo.cleared != 0 { self.fuel -= memo.take_cleared(); }
         failed
     }
 
+    #[inline]
     fn record(&mut self, state: usize, d: usize) {
         let Some(memo) = &mut self.memo else { return };
         memo.record(state, d);
-        self.fuel -= memo.take_cleared();
+        if memo.cleared != 0 { self.fuel -= memo.take_cleared(); }
     }
 
     /// Mark choice AT, if it was made since there were BEGUN saved slots, and

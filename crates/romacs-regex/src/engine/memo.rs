@@ -15,7 +15,7 @@ pub(super) struct Memo {
     width: usize,
     mask: usize,
     /// Words cleared since last asked.
-    cleared: usize,
+    pub(super) cleared: usize,
 }
 
 impl Memo {
@@ -32,7 +32,7 @@ impl Memo {
     }
 
     /// The work of clearing blocks since last asked.
-    #[inline]
+    #[cold]
     pub(super) fn take_cleared(&mut self) -> i64 {
         (std::mem::take(&mut self.cleared) / 16).cast_signed() as i64
     }
