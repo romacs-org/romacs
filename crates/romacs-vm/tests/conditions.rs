@@ -128,3 +128,68 @@ fn a_miscounted_throw_or_signal_names_its_subr() {
         assert_eq!(signalled(&mut vm, call), format!("(wrong-number-of-arguments #<subr {function}> {count})"), "{call}");
     }
 }
+
+/// `aref` and `aset` check the index's type, the array's, then the range.
+#[test]
+fn array_access_blames_the_index_then_the_array_then_the_range() {
+    let mut vm = Vm::new();
+    for value in ["nil", "5", "'a", "'(1)", "1.5", "(ash 1 70)", "(make-hash-table)", "(symbol-function 'car)", "(make-marker)"] {
+        for index in ["-1", "0"] {
+            for call in [format!("(aref x {index})"), format!("(aset x {index} 0)")] {
+                let form = format!("(let ((x {value})) (condition-case e {call} (error (list (car e) (nth 1 e) (eq (nth 2 e) x)))))");
+                assert_eq!(signalled(&mut vm, &form), "(wrong-type-argument arrayp t)", "{call} of {value}");
+            }
+        }
+        assert_eq!(signalled(&mut vm, &format!("(aref {value} 'bad)")), "(wrong-type-argument fixnump bad)", "{value}");
+        assert_eq!(signalled(&mut vm, &format!("(aset {value} (ash 1 70) 0)")), "(wrong-type-argument fixnump 1180591620717411303424)", "{value}");
+    }
+    for (call, expected) in [
+        ("(aref [1] -1)", "(args-out-of-range [1] -1)"),
+        ("(aref \"abc\" 9)", "(args-out-of-range \"abc\" 9)"),
+        ("(aset (vector 1) 5 0)", "(args-out-of-range [1] 5)"),
+        ("(aset (copy-sequence \"abc\") 0 'x)", "(wrong-type-argument characterp x)"),
+        ("(aset (copy-sequence \"abc\") 9 'x)", "(args-out-of-range \"abc\" 9)"),
+        ("(aref (make-char-table 'x) -1)", "(wrong-type-argument characterp -1)"),
+        ("(aset (make-char-table 'x) -1 0)", "(wrong-type-argument characterp -1)"),
+        ("(aref (lambda () 1) 'x)", "(wrong-type-argument fixnump x)"),
+        ("(car (condition-case e (aref (lambda () 1) 99) (error e)))", "args-out-of-range"),
+        ("(nth 1 (condition-case e (aset (lambda () 1) 0 0) (error e)))", "arrayp"),
+    ] {
+        assert_eq!(signalled(&mut vm, call), expected, "{call}");
+    }
+}
+
+/// The predicate and argument pinned GNU blames in a bad call of each.
+#[test]
+fn a_wrong_type_names_the_predicate_and_argument_gnu_does() {
+    let mut vm = Vm::new();
+    for (predicate, calls) in [
+        ("stringp", &["format X", "get-buffer X", "switch-to-buffer X", "string-as-unibyte X", "string-as-multibyte X", "string-to-unibyte X"][..]),
+        ("symbolp", &["boundp X", "fboundp X", "set X 1", "makunbound X", "make-local-variable X", "make-variable-buffer-local X", "symbol-value X",
+            "special-variable-p X", "defalias X 'car"]),
+        ("fixnump", &["byte-to-position X", "split-window-internal nil X nil nil"]),
+        ("integerp", &["unibyte-string X", "unibyte-string 1 X", "set-window-new-pixel nil X", "set-window-margins nil X", "set-window-margins nil 1 X"]),
+        ("integer-or-marker-p", &["position-bytes X", "buffer-substring X 1", "buffer-substring 1 X", "buffer-substring-no-properties X X",
+            "get-text-property X 'p", "text-properties-at X", "get-char-property X 'p", "get-char-property X 'p 5", "set-marker (make-marker) X",
+            "make-overlay X 1", "make-overlay 1 X", "move-overlay (make-overlay 1 1) X 1", "move-overlay (make-overlay 1 1) 1 X",
+            "set-window-start nil X"]),
+        ("buffer-or-string-p", &["get-text-property 1 'p X", "get-text-property 'a 'p X", "text-properties-at 1 X", "get-char-property 1 'p X"]),
+        ("bufferp", &["set-marker (make-marker) 1 X", "set-marker 5 1 X", "make-overlay 1 1 X", "make-overlay 'a 1 X", "move-overlay (make-overlay 1 1) 'a 1 X"]),
+        ("windowp", &["window-buffer X", "window-parameter X 'p", "set-window-parameter X 'p 1", "delete-window-internal X"]),
+        ("window-live-p", &["window-start X", "window-point X", "window-vscroll X", "set-window-vscroll X 1", "set-window-margins X 'a", "set-window-start X 'a", "window-margins X"]),
+        ("window-valid-p", &["window-total-height X", "window-total-width X", "window-pixel-width X", "window-pixel-height X", "window-new-pixel X",
+            "set-window-new-pixel X 'a", "window-parent X", "window-next-sibling X", "window-prev-sibling X", "window-parameters X", "split-window-internal X 5 nil nil"]),
+        ("keymapp", &["define-key X \"a\" 'car"]),
+        ("arrayp", &["define-key (make-sparse-keymap) X 'car"]),
+        ("consp", &["make-interpreted-closure nil X nil"]),
+    ] {
+        for call in calls {
+            let form = format!("(let ((x 1.5)) (condition-case e ({}) (error (list (car e) (nth 1 e) (eq (nth 2 e) x)))))", call.replace('X', "x"));
+            assert_eq!(signalled(&mut vm, &form), format!("(wrong-type-argument {predicate} t)"), "{call}");
+        }
+    }
+    for constant in ["nil", "t"] {
+        assert_eq!(signalled(&mut vm, &format!("(make-variable-buffer-local {constant})")), format!("(setting-constant {constant})"));
+    }
+    assert_eq!(signalled(&mut vm, "(defalias nil 'car)"), "(setting-constant nil)");
+}
