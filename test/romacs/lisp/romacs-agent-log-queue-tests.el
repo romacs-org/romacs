@@ -505,5 +505,47 @@ is; a message changed in place shows all the same, and so does usage."
           (should (string-search "C-c z" (romacs-agent-log-queue--resume-line session))))
       (delete-directory (romacs-agent-dir session) t))))
 
+(ert-deftest romacs-agent-log-queue-says-what-claude-has-yet-to-take ()
+  ;; Its lines are as Claude Code 2.1.354 wrote them for messages sent
+  ;; while a command ran, two of them alike.
+  (let* ((session (romacs-agent--make :id "held" :harness 'claude :state 'idle :caught-up t))
+         (romacs-agent-event-functions (list #'romacs-agent-log--on-event))
+         (seq 0))
+    (romacs-agent-log-queue-tests--chat session
+      (cl-labels ((journal (way line)
+                    (romacs-agent--record session (romacs-mcp--object way line "seq" (cl-incf seq) "t" (float seq))))
+                  (say (text uuid)
+                    (journal "in" (romacs-mcp--object
+                                   "type" "user" "uuid" uuid "romacsRequest" (1+ seq)
+                                   "message" (romacs-mcp--object "role" "user" "content" text))))
+                  (queue (uuid state)
+                    (journal "out" (romacs-mcp--object "type" "command_lifecycle" "command_uuid" uuid "state" state)))
+                  (held () (let ((rows (buffer-substring-no-properties romacs-agent-log--end romacs-agent-log--input)))
+                             (cl-count-if (lambda (line) (string-match-p "and this · queued" line)) (split-string rows "\n"))))
+                  (said () (how-many "and this" (point-min) romacs-agent-log--end)))
+        (say "run it" "u1")
+        (queue "u1" "queued")
+        (queue "u1" "started")
+        ;; Sent, and nothing reported: nothing claimed.
+        (say "and this" "u2")
+        (should (= 0 (held)))
+        (queue "u2" "queued")
+        (say "and this" "u3")
+        (queue "u3" "queued")
+        (should (= 2 (held)))
+        (should (= 2 (said)))
+        (queue "u2" "started")
+        (should (= 1 (held)))
+        (queue "u3" "started")
+        (should (= 0 (held)))
+        (should (= 2 (said)))
+        ;; What it held goes with its harness.
+        (say "and this" "u4")
+        (queue "u4" "queued")
+        (should (= 1 (held)))
+        (journal "exit" 1)
+        (should (= 0 (held)))
+        (should (= 3 (said)))))))
+
 (provide 'romacs-agent-log-queue-tests)
 ;;; romacs-agent-log-queue-tests.el ends here

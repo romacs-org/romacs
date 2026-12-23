@@ -270,6 +270,11 @@ Further mentions remain ordinary text."
   (and (plist-get (romacs-agent-driver-state session) :prompt)
        (zerop (hash-table-count (romacs-agent-approvals session)))))
 
+(defun romacs-agent--agy-held-messages (session)
+  "The texts of SESSION's user's messages that wait for its open reply to end."
+  (cl-loop for event in (plist-get (romacs-agent-driver-state session) :deferred-steers)
+           unless (or (plist-get event :messages) (plist-get event :own)) collect (plist-get event :text)))
+
 (defun romacs-agent--agy-background-waiting-p (session)
   "Whether SESSION's open ACP prompt is parked waiting on background work."
   (let ((state (romacs-agent-driver-state session)))
@@ -429,6 +434,7 @@ Further mentions remain ordinary text."
   :input #'romacs-agent--agy-input :compact-input 'prompt
   :steerable #'romacs-agent--agy-steerable-p
   :steer-deferred t
+  :held-messages #'romacs-agent--agy-held-messages
   :background-waiting #'romacs-agent--agy-background-waiting-p
   :clear-background-waiting #'romacs-agent--agy-clear-background-waiting
   :interrupt #'romacs-agent--agy-interrupt

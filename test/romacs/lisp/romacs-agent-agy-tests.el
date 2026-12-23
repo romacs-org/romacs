@@ -2072,7 +2072,7 @@ reports not signed in, run without a display and with a failing browser."
         (echo)
         (should-not (cl-find-if (lambda (e) (eq (plist-get e :type) 'input)) seen))
         (should (plist-get (romacs-agent-driver-state session) :msg-open))
-        (should (= (length (plist-get (romacs-agent-driver-state session) :deferred-steers)) 1))
+        (should (equal (romacs-agent--held-messages session) '("steer note")))
         ;; Rest of reply 1 still streams into reply 1, then usage_update closes reply 1 and releases steer.
         (update "sessionUpdate" "agent_message_chunk"
                 "content" (romacs-mcp--object "type" "text" "text" "end."))
@@ -2089,7 +2089,7 @@ reports not signed in, run without a display and with a failing browser."
           (should (and tail-pos end-pos steer-pos (< tail-pos end-pos) (< end-pos steer-pos)))
           (should (equal (plist-get steer-ev :uuid) "steer-uuid-71"))
           (should (eq (plist-get steer-ev :steer) t)))
-        (should-not (plist-get (romacs-agent-driver-state session) :deferred-steers))
+        (should-not (romacs-agent--held-messages session))
         ;; Follow-up reply answers the steer cleanly.
         (update "sessionUpdate" "agent_message_chunk"
                 "content" (romacs-mcp--object "type" "text" "text" "Handled steer."))
