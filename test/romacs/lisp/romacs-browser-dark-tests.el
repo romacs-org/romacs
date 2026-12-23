@@ -13,6 +13,7 @@
 (require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
+(require 'romacs-browser-show)
 
 (defun romacs-browser-dark-tests--eval (page expr)
   "Evaluate JavaScript EXPR in PAGE and return its value."
@@ -155,7 +156,6 @@ return: a page's next state repeats a failed push, and no other."
         (cl-flet ((state ()
                     (setq sent nil)
                     (romacs-browser-dark--on-event 1 'state nil)
-                    (run-hooks 'romacs-browser-dispatched-hook)
                     (length sent)))
           (should (= (state) 1))
           (setq failing "Emulation.setAutoDarkModeOverride")
@@ -187,13 +187,46 @@ forced if any forces it."
             (should (romacs--browser-dispatch))
             (sleep-for 0.02)
             (should (equal seen '(nil nil)))
-            (romacs-browser-dark--on-event 1 'load-finished nil)
+            (let ((romacs-browser--dispatching t))
+              (romacs-browser-dark--on-event 1 'load-finished nil))
             (kill-buffer buffer)
             (setq events '((2 state)))
             (romacs--browser-dispatch)
             (should (equal seen '(nil nil)))
             (should-not romacs-browser-dark--due)))
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
+(ert-deftest romacs-browser-dark-reaches-a-loaded-page-when-shown ()
+  "Showing an agent's page that already loaded sends it dark mode, though
+no event of its comes."
+  (let ((buffer (generate-new-buffer "*agent page*")) (romacs-browser--buffers (make-hash-table))
+        (romacs-browser-dark-mode t) (romacs-browser-dark--due nil) (sent nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-display-buffer-beside) (lambda (&rest _) (selected-window)))
+                  ((symbol-function 'romacs-browser-view-attach) (lambda (page) (setq romacs-browser-page page)))
+                  ((symbol-function 'romacs-browser--sync-views) #'ignore)
+                  ((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
+                  ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank" :title "Page")))
+                  ((symbol-function 'romacs-browser-call) (lambda (_page method &rest _) (push method sent) nil)))
+          (with-current-buffer buffer (setq romacs-browser-page 1))
+          (romacs-browser-show-page-in-buffer buffer)
+          (should (member "Emulation.setAutoDarkModeOverride" sent))
+          (should-not romacs-browser-dark--due))
+      (with-current-buffer buffer (setq romacs-browser-page nil))
+      (kill-buffer buffer))))
+
+(ert-deftest romacs-browser-dispatched-hook-runs-after-events-only ()
+  "The hook runs once a batch delivered an event, not after an empty one,
+so a hook function that dispatches again ends."
+  (let ((events '((1 state))) (runs 0) (romacs-browser--buffers (make-hash-table))
+        (romacs-browser-event-handlers nil) (romacs-browser-page-functions nil))
+    (cl-letf (((symbol-function 'romacs-browser--take-events) (lambda () (prog1 events (setq events nil)))))
+      (let ((romacs-browser-dispatched-hook
+             (list (lambda () (when (< (setq runs (1+ runs)) 5) (romacs--browser-dispatch))))))
+        (should (romacs--browser-dispatch))
+        (should (= runs 1))
+        (should-not (romacs--browser-dispatch))
+        (should (= runs 1))))))
 
 (ert-deftest romacs-browser-dark-leaves-the-rest-to-a-newer-batch ()
   "A batch that starts while one page is waited on has the next page's

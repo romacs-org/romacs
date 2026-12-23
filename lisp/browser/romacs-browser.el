@@ -357,14 +357,15 @@ A function here may wait on a page: newer events are delivered meanwhile.")
 
 (defun romacs--browser-dispatch ()
   "Deliver pending events in order and return non-nil if any ran.
-A hook can park.  Leave newer events queued until this batch ends, then
-run `romacs-browser-dispatched-hook'."
+A hook can park.  Leave newer events queued until this batch ends.  After
+one that delivered any, run `romacs-browser-dispatched-hook'."
   (unless romacs-browser--dispatching
     ;; A dynamic binding would be swapped out when the turn parks.
     (setq romacs-browser--dispatching t)
-    (prog1 (unwind-protect (romacs-browser--deliver-batch)
-             (setq romacs-browser--dispatching nil))
-      (run-hooks 'romacs-browser-dispatched-hook))))
+    (when (unwind-protect (romacs-browser--deliver-batch)
+            (setq romacs-browser--dispatching nil))
+      (run-hooks 'romacs-browser-dispatched-hook)
+      t)))
 
 (defun romacs-browser--deliver-batch ()
   "Deliver one batch of events from the browser helper."

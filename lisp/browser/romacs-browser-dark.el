@@ -100,10 +100,12 @@ state.  When they fail, the page's next state tries again."
 
 (defun romacs-browser-dark--schedule (&optional force)
   "Apply dark mode to this buffer's page once the current events are
-delivered, with FORCE if any event of theirs forces it."
+delivered, with FORCE if any event of theirs forces it.  Outside a
+batch, as when a page already loaded is shown, apply it now."
   (if-let* ((due (assq (current-buffer) romacs-browser-dark--due)))
       (when force (setcdr due t))
-    (push (cons (current-buffer) force) romacs-browser-dark--due)))
+    (push (cons (current-buffer) force) romacs-browser-dark--due))
+  (romacs-browser-dark--apply-due))
 
 (defun romacs-browser-dark--apply-due ()
   "Apply the dark mode due, leaving the rest to the end of a newer batch
