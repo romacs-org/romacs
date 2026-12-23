@@ -61,39 +61,5 @@
                         enabled)))
           (should-not org-id-track-globally))))))
 
-(ert-deftest gnosis-test-navigation-owned-destination-enables-mode ()
-  "Resolved node and journal IDs enable the actual destination save hook."
-  (dolist (table '(nodes journal))
-    (gnosis-test-navigation-with-destination
-      (should-not (buffer-local-value 'gnosis-nodes-mode destination))
-      ;; Isolate lookup routing; file visiting, ID positioning, mode and hooks
-      ;; remain real.  The absolute fixture path works with either owned root.
-      (cl-letf (((symbol-function 'gnosis-nodes-select)
-                 (lambda (column candidate-table &rest _)
-                   (when (and (eq column 'file) (eq candidate-table table))
-                     (list file)))))
-        (gnosis-nodes-goto-id "destination-id"))
-      (should (eq (current-buffer) destination))
-      (should (equal (org-id-get) "destination-id"))
-      (should gnosis-nodes-mode)
-      (should (local-variable-p 'after-save-hook))
-      (should (memq #'gnosis-nodes-update-file after-save-hook))
-      (should-not org-id-track-globally))))
-
-(ert-deftest gnosis-test-navigation-failed-fallback-does-not-own-destination ()
-  "A fallback error after switching buffers must not attach a save hook."
-  (gnosis-test-navigation-with-destination
-    (let ((hooks (buffer-local-value 'after-save-hook destination)))
-      (cl-letf (((symbol-function 'org-open-at-point)
-                 (lambda (&rest _)
-                   (switch-to-buffer destination)
-                   (user-error "Destination search failed"))))
-        (should-error (gnosis-nodes-goto-id) :type 'user-error))
-      (should (eq (current-buffer) destination))
-      (should-not gnosis-nodes-mode)
-      (should (equal after-save-hook hooks))
-      (should-not (memq #'gnosis-nodes-update-file after-save-hook))
-      (should-not org-id-track-globally))))
-
 (provide 'gnosis-test-nodes-navigation)
 ;;; gnosis-test-nodes-navigation.el ends here

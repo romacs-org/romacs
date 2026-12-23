@@ -1,6 +1,9 @@
 //! The session after the world is restored and the user's init has run.
 use super::*;
 
+/// How many leaf windows there are from the selected one on, in the GUI's window order.
+const SELECTED_TAIL: &str = "(length (memq (selected-window) (romacs-gui-leaves (romacs-gui-root))))";
+
 /// The scenarios of fixtures/startup-order-gui.txt, a test each, so each
 /// runs in a process of its own and restores the session's world.
 const STARTUP_ORDER: &str = include_str!("../../../tests/fixtures/startup-order-gui.txt");
@@ -102,7 +105,7 @@ startup_order_tests! {
 /// A session restored from its world takes GNU's startup steps under its own
 /// HOME and locale: its directory is there, its per-user directory is under
 /// its HOME, and its coding systems are its locale's.  That the world holds
-/// nothing of its builder's is tests/world_build.rs
+/// nothing of its builder's is `tests/world_build.rs`
 /// `a_gui_world_serves_a_session_however_it_was_started`.
 #[test]
 fn a_session_takes_its_startup_steps_under_its_own_home_and_locale() {

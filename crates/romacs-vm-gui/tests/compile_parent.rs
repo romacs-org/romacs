@@ -1,5 +1,7 @@
 //! A compile process ends with the process that started it, and so does the
 //! compile it waits for in turn: neither outlives a session that was killed.
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -26,6 +28,7 @@ fn a_nested_compile_ends_with_the_killed_session() {
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-compile-parent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (store, lib) = (root.join("store"), root.join("lib"));
+    compiled_store::seed(&store);
     for dir in ["home", "tmp", "worlds-2"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(dir)).unwrap();
     }

@@ -358,7 +358,7 @@ fn ime_preedit_keeps_rtl_ink_inside_the_right_edge() {
     for text in ["سلام", "שלום", "123 אב"] {
         h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
         let x = W - 3;
-        h.renderer.render_ime_preedit(&h.view, text, px::of(x), 2.0, 24.0, &mut h.atlas, W, H);
+        h.renderer.render_ime_composition(&h.view, text, None, px::of(x), 2.0, 24.0, &mut h.atlas, W, H);
         let rendered = read_back(&h);
         // Require white text, not just a shifted background or underline.
         let ink = |col| (2..24).any(|y| px(&rendered, col, y)[..3].iter().all(|&v| v > 150));
@@ -396,7 +396,8 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         )
         .expect("the GUI test environment must provide a CJK fallback font");
     let shaped_width = shaped.advance_width;
-    let fixed_cell_width = px::count(preedit.chars().count()) * h.atlas.default_char_width();
+    let cell_width = h.atlas.default_font_size() * 0.6;
+    let fixed_cell_width = px::count(preedit.chars().count()) * cell_width;
     assert!(
         shaped_width > fixed_cell_width + 2.0,
         "the regression needs a wide CJK run: shaped={shaped_width}, fixed={fixed_cell_width}"
@@ -404,9 +405,10 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
 
     let cursor_x = 8.0;
     let cursor_y = 8.0;
-    h.renderer.render_ime_preedit(
+    h.renderer.render_ime_composition(
         &h.view,
         preedit,
+        None,
         cursor_x,
         cursor_y,
         24.0,
@@ -417,7 +419,7 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
     let rendered = read_back(&h);
 
     // Sample inside the final shaped advance.  The preedit background must
-    // cover the complete run; using `chars().count() * default_char_width`
+    // cover the complete run; using `fixed_cell_width`
     // leaves this pixel untouched and also places adjacent CJK glyphs on top
     // of one another.
     let tail_x = px::extent((cursor_x + 2.0 + shaped_width - 1.0).floor());

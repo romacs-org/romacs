@@ -16,7 +16,7 @@ pub use phases::{Phases, begin_phases, mark_phase};
 use runtime::load_path_after_gnu;
 pub use runtime::{
     LOADUP_BOOTSTRAP, bundled_autoloads, bundled_load_path, cache_dir, lisp_dir, lisp_root, lisp_subdirs_recipe,
-    load_gui_extensions, loadup_bootstrap, own_lisp, runtime_load_path, runtime_of,
+    loadup_bootstrap, own_lisp, runtime_load_path, runtime_of,
 };
 
 /// What the launch did, for the status line and the log.
@@ -38,10 +38,6 @@ impl Started {
         text
     }
 }
-
-/// How many leaf windows, from the selected one on, in the GUI's own window
-/// order: the host's paint reads it to find the selected window's snapshot.
-pub const SELECTED_TAIL: &str = "(length (memq (selected-window) (romacs-gui-leaves (romacs-gui-root))))";
 
 /// `--loadup`'s GNU Lisp (and `--loadup-report`'s): the batch package
 /// runner's chain, one file for both, on the path that runner gives it:
@@ -137,8 +133,8 @@ const GUI_SUPPORT: &str = "(setq romacs-gui-quit-requested nil)
       leaves)))";
 
 /// A launch from source: the shared chain, the bundled packages' autoloads,
-/// Romacs's definitions, the interactive session
-/// (lisp/session/romacs-gui-loadup.el) and the GUI's extensions. `font` is
+/// Romacs's definitions and the interactive session
+/// (lisp/session/romacs-gui-loadup.el). `font` is
 /// the launch font's native `defface default` source, declared before GNU's
 /// Lisp, so GNU's own `defface` leaves it, and the stock faces, alone.
 ///
@@ -152,14 +148,14 @@ pub fn initialize_loadup(vm: &mut Vm, font: Option<&str>) -> Result<Started, Str
 ///
 /// # Errors
 /// Fails if the Lisp tree is inaccessible, the chain cannot be installed or
-/// the interactive session or workspace cannot be opened.
+/// the interactive session cannot start.
 pub fn initialize_loadup_from(vm: &mut Vm, font: Option<&str>, dir: &std::path::Path) -> Result<Started, String> {
     let files = take_queued();
     let dir = &lisp_root(dir)?;
     let loadup = initialize_chain(vm, font, dir)?;
     install_session_definitions(vm, dir)?;
     let session = start_session(vm, loadup, dir)?;
-    open_workspace(vm, session, &files, dir)
+    Ok(Started { files, ..session })
 }
 
 /// The launch up to the end of the GNU-loadup chain and the bundled
@@ -188,14 +184,12 @@ pub fn initialize_chain(vm: &mut Vm, font: Option<&str>, dir: &std::path::Path) 
 ///
 /// # Errors
 /// Returns an error if the runtime is unavailable or the restored VM cannot
-/// start a session or open the workspace.
+/// start a session.
 pub fn resume_loadup(vm: &mut Vm, loadup: crate::loadup::Loadup) -> Result<Started, String> {
     let files = take_queued();
     let dir = lisp_root(&lisp_dir())?;
     let session = start_session(vm, loadup, &dir)?;
-    let started = open_workspace(vm, session, &files, &dir);
-    mark_phase("workspace");
-    started
+    Ok(Started { files, ..session })
 }
 
 /// Load the library NAME where `load` finds it on SEARCH, the load path of
@@ -347,7 +341,7 @@ pub fn first_noted_from_world(vm: &mut Vm) -> Result<(), String> {
 /// [`install_session_definitions`]: this process's startup steps on this
 /// display, Romacs's defaults for GNU's minibuffer completion, which the
 /// user's init may override, and the layers that set a delayed variable or
-/// enable a mode (what a world build refuses), up to the workspace.
+/// enable a mode (what a world build refuses).
 ///
 /// # Errors
 /// Returns an error when the VM cannot initialize the display session or
@@ -364,17 +358,6 @@ pub fn start_session(vm: &mut Vm, loadup: crate::loadup::Loadup, dir: &std::path
     load_lisp(vm, &own, "romacs-completion-defaults")?;
     mark_phase("romacs-completion-defaults.el");
     Ok(Started { loadup, files: vec![] })
-}
-
-/// The launch after [`start_session`]: the GUI's extensions,
-/// with FILES kept for [`finish_loadup`], which visits them
-/// and shows the startup screen once the user's init has run.
-///
-/// # Errors
-/// Propagates errors from the extensions.
-pub fn open_workspace(vm: &mut Vm, started: Started, files: &[std::path::PathBuf], dir: &std::path::Path) -> Result<Started, String> {
-    load_gui_extensions(vm, dir)?;
-    Ok(Started { files: files.to_vec(), ..started })
 }
 
 /// startup.el `command-line`'s -Q (startup.el:1416): no init file, no site

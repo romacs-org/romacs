@@ -223,11 +223,10 @@ impl CaseReader<'_> {
 impl Leaf<'_> {
     pub(crate) fn capitalization_readers(
         &mut self, initials: bool,
-    ) -> std::result::Result<(bool, CaseReader<'_>, Option<CaseReader<'_>>), Fault> {
-        let multibyte = self.buffer_multibyte()?;
+    ) -> std::result::Result<(CaseReader<'_>, Option<CaseReader<'_>>), Fault> {
         let up = self.case_table(false)?;
         let down = if initials { None } else { Some(self.case_table(true)?) };
-        Ok((multibyte, up.reader(self.vm), down.map(|table| table.reader(self.vm))))
+        Ok((up.reader(self.vm), down.map(|table| table.reader(self.vm))))
     }
 
     /// F over CODES a chunk at a time, its results in order, polled between

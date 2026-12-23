@@ -1400,92 +1400,6 @@ FRAME defaults to the selected frame."
   (window--sides-check frame)
   (window--atom-check frame))
 
-;; Dumping frame/window contents.
-(defun window--dump-window (&optional window erase)
-  "Dump WINDOW to buffer *window-frame-dump*.
-WINDOW must be a valid window and defaults to the selected one.
-Optional argument ERASE non-nil means erase *window-frame-dump*
-before writing to it."
-  (setq window (window-normalize-window window))
-  (with-current-buffer (get-buffer-create "*window-frame-dump*")
-    (when erase (erase-buffer))
-    (insert
-     (format "%s   parent: %s\n" window (window-parent window))
-     (format "pixel left: %s   top: %s   size: %s x %s   new: %s\n"
-	     (window-pixel-left window) (window-pixel-top window)
-	     (window-size window t t) (window-size window nil t)
-	     (window-new-pixel window))
-     (format "char left: %s   top: %s   size: %s x %s   new: %s\n"
-	     (window-left-column window) (window-top-line window)
-	     (window-total-size window t) (window-total-size window)
-	     (window-new-total window))
-     (format "normal: %s x %s   new: %s\n"
-	     (window-normal-size window t) (window-normal-size window)
-	     (window-new-normal window)))
-    (when (window-live-p window)
-      (let ((fringes (window-fringes window))
-	    (margins (window-margins window)))
-	(insert
-	 (format "body pixel: %s x %s   char: %s x %s\n"
-		 (window-body-width window t) (window-body-height window t)
-		 (window-body-width window) (window-body-height window))
-	 (format "width left fringe: %s  left margin: %s  right margin: %s\n"
-		 (car fringes) (or (car margins) 0) (or (cdr margins) 0))
-	 (format "width right fringe: %s  scroll-bar: %s  divider: %s\n"
-		 (cadr fringes)
-		 (window-scroll-bar-width window)
-		 (window-right-divider-width window))
-	 (format "height tab-line: %s header-line: %s  mode-line: %s\n"
-		 (window-tab-line-height window)
-		 (window-header-line-height window)
-		 (window-mode-line-height window))
-	 (format "height scroll-bar: %s divider: %s"
-		 (window-scroll-bar-height window)
-		 (window-bottom-divider-width window)))))
-    (insert "\n")))
-
-(defun window--dump-frame (&optional window-or-frame)
-  "Dump WINDOW-OR-FRAME to buffer *window-frame-dump*.
-WINDOW-OR-FRAME can be a frame or a window and defaults to the
-selected frame.  When WINDOW-OR-FRAME is a window, dump that
-window's frame.  The buffer *window-frame-dump* is erased before
-dumping to it."
-  (let* ((window
-	  (cond
-	   ((or (not window-or-frame)
-		(frame-live-p window-or-frame))
-	    (frame-root-window window-or-frame))
-	   ((or (window-live-p window-or-frame)
-		(window-child window-or-frame))
-	    window-or-frame)
-	   (t
-	    (frame-root-window))))
-	 (frame (window-frame window)))
-    (with-current-buffer (get-buffer-create "*window-frame-dump*")
-      (erase-buffer)
-      (insert
-       (format "frame pixel: %s x %s   cols/lines: %s x %s   units: %s x %s\n"
-	       (frame-pixel-width frame) (frame-pixel-height frame)
-	       (frame-total-cols frame) (frame-total-lines frame)
-	       (frame-char-width frame) (frame-char-height frame))
-       (format "frame text pixel: %s x %s   cols/lines: %s x %s\n"
-	       (frame-text-width frame) (frame-text-height frame)
-	       (frame-text-cols frame) (frame-text-lines frame))
-       (format "tab: %s  tool: %s  scroll: %s/%s  fringe: %s  border: %s  right: %s  bottom: %s\n\n"
-	       (if (fboundp 'tab-bar-height)
-		   (tab-bar-height frame t)
-		 "0")
-	       (if (fboundp 'tool-bar-height)
-		   (tool-bar-height frame t)
-		 "0")
-	       (frame-scroll-bar-width frame)
-	       (frame-scroll-bar-height frame)
-	       (frame-fringe-width frame)
-	       (frame-border-width frame)
-	       (frame-right-divider-width frame)
-	       (frame-bottom-divider-width frame)))
-      (walk-window-tree 'window--dump-window frame t t))))
-
 ;;; Window sizes.
 (defun window-total-size (&optional window horizontal round)
   "Return the total height or width of WINDOW.
@@ -10119,8 +10033,6 @@ Return 0 otherwise."
            (<= left (- right margin)) (<= margin right))
       margin
     0))
-
-(declare-function tool-bar-height "xdisp.c" (&optional frame pixelwise))
 
 (defun fit-mini-frame-to-buffer (&optional frame)
   "Adjust size of minibuffer FRAME to display its contents.

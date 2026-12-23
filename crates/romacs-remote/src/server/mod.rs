@@ -12,6 +12,7 @@ pub mod watch;
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -270,7 +271,8 @@ fn handle_pty_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcErro
 
 /// Watch the directory naming PATH, before reading it, and say whether a
 /// push follows any change to what is read. With FOLLOW, none does to what a
-/// link leads to. What a directory holds changes it unseen from above.
+/// link leads to. What a directory holds changes it unseen from above, and
+/// another name of a file may be in a directory nobody watches.
 fn watch_for_cache(ctx: &SessionCtx, path: &Path, follow: bool) -> bool {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
     let Some((watcher, parent)) = ctx.watcher.as_ref().zip(parent) else { return false };
@@ -278,7 +280,8 @@ fn watch_for_cache(ctx: &SessionCtx, path: &Path, follow: bool) -> bool {
         && match std::fs::symlink_metadata(path) {
             Ok(meta) if meta.is_symlink() => !follow,
             Ok(meta) if meta.is_dir() => watcher.watches_dir(path),
-            _ => true,
+            Ok(meta) => meta.nlink() == 1,
+            Err(_) => true,
         }
 }
 

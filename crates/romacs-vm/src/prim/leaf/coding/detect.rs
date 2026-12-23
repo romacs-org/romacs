@@ -236,7 +236,9 @@ impl Leaf<'_> {
         let source = self.string_view(string)?;
         let bytes = if source.is_multibyte() {
             let mut bytes = Vec::with_capacity(source.bytes().len());
+            let mut steps = crate::quit::Steps::default();
             for code in source.chars() {
+                if steps.tick() { self.native_poll()?; }
                 match super::CodingToken::source(code, true) {
                     super::CodingToken::Byte(byte) => bytes.push(byte),
                     super::CodingToken::Character(c) => coding_emit(c, &mut bytes),
@@ -250,11 +252,22 @@ impl Leaf<'_> {
     /// coding.c `detect_coding_system` for `undecided` over BYTES: the
     /// possible coding systems in priority order, each given the EOL type
     /// the text shows, or with HIGHEST the first of them (nil if none).
-    pub(crate) fn coding_detect_system(&mut self, bytes: &[u8], highest: bool) -> Out {
+    fn coding_detect_system(&mut self, bytes: &[u8], highest: bool) -> Out {
+        let mut pass = Pass::new(self.native_stop());
+        loop {
+            if let Some(found) = self.coding_detect_system_pass(bytes, highest, &mut pass)? { return Ok(found); }
+            self.native_poll()?;
+            pass = Pass::new(crate::quit::NativeStop::never());
+        }
+    }
+
+    /// `coding_detect_system` in one PASS, None when that was stopped.
+    fn coding_detect_system_pass(&mut self, bytes: &[u8], highest: bool, pass: &mut Pass) -> R<Option<Value>> {
         let undecided = self.intern("undecided");
         let spec = self.coding_required(undecided)?;
         let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
-        let (scan, chosen) = self.detect_scan(bytes, attrs, highest, &mut Pass::new(crate::quit::NativeStop::never()))?;
+        let (scan, chosen) = self.detect_scan(bytes, attrs, highest, pass)?;
+        if pass.stopped { return Ok(None); }
         let DetectScan { mut info, null_byte, order, .. } = scan;
         let systems = self.coding_category_state(CATEGORY_SYSTEMS);
         let mut val: Vec<Value> = Vec::new();
@@ -291,15 +304,16 @@ impl Leaf<'_> {
             val.splice(0..0, found);
             info.found |= extra;
         }
-        self.choose_coding_eol(bytes, &mut val, info.found, null_byte)?;
-        Ok(if highest { val.first().copied().unwrap_or(Value::NIL) } else { self.list(&val) })
+        self.choose_coding_eol(bytes, &mut val, info.found, null_byte, pass)?;
+        if pass.stopped { return Ok(None); }
+        Ok(Some(if highest { val.first().copied().unwrap_or(Value::NIL) } else { self.list(&val) }))
     }
 
-    fn choose_coding_eol(&mut self, bytes: &[u8], val: &mut [Value], found: u32, null_byte: bool) -> R<()> {
-        let normal = (found & !MASK_UTF_16 != 0).then(|| if null_byte { EOL_SEEN_LF } else { detect_eol(bytes, false) });
+    fn choose_coding_eol(&mut self, bytes: &[u8], val: &mut [Value], found: u32, null_byte: bool, pass: &mut Pass) -> R<()> {
+        let normal = (found & !MASK_UTF_16 != 0).then(|| if null_byte { EOL_SEEN_LF } else { detect_eol(bytes, false, pass) });
         let be = found & (1 << CATEGORY_UTF_16_BE | 1 << CATEGORY_UTF_16_BE_NOSIG) != 0;
         let le = found & (1 << CATEGORY_UTF_16_LE | 1 << CATEGORY_UTF_16_LE_NOSIG) != 0;
-        let utf16 = (be || le).then(|| detect_eol(bytes, true));
+        let utf16 = (be || le).then(|| detect_eol(bytes, true, pass));
         for name in val.iter_mut() {
             let spec = self.coding_required(*name)?;
             let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
@@ -461,6 +475,7 @@ mod tests {
             }
         };
         check("iso-2022", &mut |info, pass| detect_iso_2022(&bytes, 0, &iso, info, pass));
+        check("line ends", &mut |_, pass| { detect_eol(&bytes, false, pass); !pass.stopped });
         check("shift-jis", &mut |info, pass| detect_sjis(&bytes, 0, 0xEF, info, pass));
         check("big5", &mut |info, pass| detect_big5(&bytes, 0, info, pass));
         check("emacs-mule", &mut |info, pass| detect_emacs_mule(&bytes, 0, &mule_bytes, info, pass));

@@ -254,10 +254,6 @@ for `tabulated-list-printer'."
 				    org-lint--local-checkers))
   (tabulated-list-print))
 
-(defun org-lint--current-line ()
-  "Return current report line, as a number."
-  (string-to-number (aref (tabulated-list-get-entry) 0)))
-
 (defun org-lint--current-marker ()
   "Return current report marker."
   (get-text-property 0 'org-lint-marker (aref (tabulated-list-get-entry) 0)))

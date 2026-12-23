@@ -35,8 +35,8 @@ impl Pty {
 
 impl Channel {
     /// A pipe in each direction unless that direction uses the PTY.
-    /// A separate stderr process lends its child end until spawn succeeds.
-    pub(crate) fn child_pipes(input: Option<&Pty>, output: Option<&Pty>, stderr: Option<&mut Self>) -> io::Result<(Self, ChildFds)> {
+    /// A separate stderr process lends a duplicate of its child end.
+    pub(crate) fn child_pipes(input: Option<&Pty>, output: Option<&Pty>, stderr: Option<&Self>) -> io::Result<(Self, ChildFds)> {
         let (outfd, stdin) = if let Some(pty) = input {
             pty.ends()?
         } else {
@@ -44,11 +44,7 @@ impl Channel {
             (write, read)
         };
         let (infd, stdout) = output.map_or_else(crate::host::pipe, Pty::ends)?;
-        let stderr = if let Some(channel) = stderr {
-            channel.outfd = None;
-            channel.child_stdin = None;
-            channel.child_stdout.as_ref().map(dup).transpose()?
-        } else { None };
+        let stderr = stderr.and_then(|channel| channel.child_stdout.as_ref()).map(dup).transpose()?;
         for fd in [&infd, &outfd] { set_nonblocking(fd.as_fd())?; }
         if let Some(pty) = output { child_setup_tty(pty.tty.as_fd()); }
         let channel = Self { infd: Some(infd), outfd: Some(outfd), ..Self::default() };

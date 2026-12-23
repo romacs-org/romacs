@@ -285,9 +285,9 @@ fn cycling_frames_wraps_past_excluded_frames_and_honors_minibuffer_focus() {
 #[test]
 fn native_roots_list_every_top_level_frame() {
     let vm = Vm::new();
-    assert_eq!((vm.selected_root_id(), vm.has_multiple_roots()), (1, false));
+    assert_eq!(vm.selected_root_id(), 1);
     let (mut vm, g) = roots();
-    assert_eq!((vm.selected_root_id(), vm.has_multiple_roots()), (1, true));
+    assert_eq!(vm.selected_root_id(), 1);
     let shown = |vm: &mut Vm| vm.native_roots().iter().map(|r| (r.id, r.visible, r.iconified)).collect::<Vec<_>>();
     assert_eq!(shown(&mut vm), [(g, true, false), (1, true, false)]);
     vm.eval_source("(make-frame-invisible G)").unwrap();
@@ -297,7 +297,7 @@ fn native_roots_list_every_top_level_frame() {
     vm.eval_source("(make-frame-visible G) (select-frame G)").unwrap();
     assert_eq!(vm.selected_root_id(), g);
     vm.eval_source("(delete-frame G)").unwrap();
-    assert_eq!((vm.selected_root_id(), vm.has_multiple_roots(), shown(&mut vm)), (1, false, vec![(1, true, false)]));
+    assert_eq!((vm.selected_root_id(), shown(&mut vm)), (1, vec![(1, true, false)]));
 }
 
 /// A resize names its frame: the selected one keeps its size and stays

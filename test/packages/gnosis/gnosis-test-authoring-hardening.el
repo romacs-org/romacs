@@ -179,6 +179,28 @@
         (when-let* ((buffer (get-file-buffer gnosis-journal-file)))
           (kill-buffer buffer))))))
 
+(ert-deftest gnosis-test-authoring-journal-filename-policy ()
+  "Equivalent journal directory strings retain the journal GPG policy."
+  (gnosis-test-with-db
+    (let* ((gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
+           (gnosis-journal-as-gpg t)
+           (gnosis-nodes-create-as-gpg nil)
+           (gnosis-nodes-timestring nil)
+           requested)
+      (save-window-excursion
+        (with-temp-buffer
+          ;; Observe filename construction without writing encrypted data.
+          (insert "Existing draft")
+          (let ((buffer (current-buffer)))
+            (cl-letf (((symbol-function 'find-file-noselect)
+                       (lambda (file &rest _)
+                         (setq requested file)
+                         buffer)))
+              (gnosis-nodes--create-file
+               "My #Journal" (file-name-as-directory gnosis-journal-dir))))
+          (should (equal (file-name-nondirectory requested)
+                         "My_Journal.org.gpg")))))))
+
 (defun gnosis-test-authoring--index-before-journal-adoption (file)
   "Index FILE in the legacy nodes-table/basename format.
 When GNOSIS_TEST_BASE_NODES names a previous release's source, exercise

@@ -59,8 +59,9 @@
           (puthash key line table)
           (and new key)))))))
 
-(defun romacs-agent-tools--compact (file table order)
-  "Keep the latest calls in FILE and TABLE. ORDER lists the newest keys first."
+(defun romacs-agent-tools--compact (file table order temporary)
+  "Keep the latest calls in FILE and TABLE. ORDER lists the newest keys first.
+FILE is replaced through TEMPORARY, made before it was read."
   (dolist (key (nthcdr romacs-agent-tools--kept order)) (remhash key table))
   (puthash :forgotten romacs-agent-tools--dropped table)
   (let ((coding-system-for-write 'utf-8-unix))
@@ -69,24 +70,35 @@
             (insert (romacs-agent--json (romacs-mcp--object "key" "forgotten")) "\n")
             (dolist (key (reverse (seq-take order romacs-agent-tools--kept)))
               (when-let* ((record (gethash key table)))
-                (insert (romacs-agent--json record) "\n")))))))
+                (insert (romacs-agent--json record) "\n"))))
+     temporary)))
+
+(defun romacs-agent-tools--read-log (file table)
+  "Fold FILE's calls into TABLE, emptied first.  Return their keys, newest first."
+  (clrhash table)
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+    (goto-char (point-min))
+    (let (order)
+      (while (not (eobp))
+        (let* ((text (buffer-substring (point) (line-end-position)))
+               (key (romacs-agent-tools--read-call text table)))
+          (when key (push key order)))
+        (forward-line 1))
+      order)))
 
 (defun romacs-agent-tools--load (session-id)
-  "Read SESSION-ID's call log, compacting it when long."
+  "Read SESSION-ID's call log, compacting it when long.
+Making the temporary file can let another turn log a call, so the log is
+read again after it."
   (let ((table (make-hash-table :test #'equal)) (file (romacs-agent-tools--log-file session-id)))
     (if (not (file-readable-p file))
         (puthash :forgotten "Romacs has no call log for this session" table)
-      (with-temp-buffer
-        (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-        (goto-char (point-min))
-        (let (order)
-          (while (not (eobp))
-            (let* ((text (buffer-substring (point) (line-end-position)))
-                   (key (romacs-agent-tools--read-call text table)))
-              (when key (push key order)))
-            (forward-line 1))
-          (when (> (length order) romacs-agent-tools--kept)
-            (romacs-agent-tools--compact file table order)))))
+      (when (> (length (romacs-agent-tools--read-log file table)) romacs-agent-tools--kept)
+        (let ((temporary (romacs-mcp-private-temporary file)))
+          (unwind-protect
+              (romacs-agent-tools--compact file table (romacs-agent-tools--read-log file table) temporary)
+            (when (file-exists-p temporary) (delete-file temporary))))))
     table))
 
 (defun romacs-agent-tools--table (session-id &optional fresh)
