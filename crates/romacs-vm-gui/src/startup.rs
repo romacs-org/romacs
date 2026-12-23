@@ -1,21 +1,17 @@
 //! Load GNU Lisp and open the session. `--loadup` shares
 //! the batch runner's bootstrap (lisp/session/romacs-loadup-bootstrap.el)
-//! and supplies stand-ins for missing commands. `--gnu-lisp` runs GNU's
-//! loadup.el alone.
+//! and adds Romacs's layers. `--gnu-lisp` runs GNU's loadup.el alone.
 use romacs_vm::Vm;
 use std::fmt::Write as _;
 
 mod arguments;
-mod commands;
 mod definitions;
 mod phases;
 mod runtime;
 
 use arguments::{take_queued, visit_startup_files};
-use commands::{bind_journey_keys, snapshot_gnu_commands};
 use definitions::CHAIN_LISP;
 pub use arguments::{StartupOption, lisp_string, visit_at_startup};
-pub use commands::{Binding, STAND_INS};
 pub use definitions::install_session_definitions;
 pub use phases::{Phases, begin_phases, mark_phase};
 use runtime::load_path_after_gnu;
@@ -30,12 +26,11 @@ pub enum Launch {
     /// `--loadup`: the batch package runner's GNU-loadup chain
     /// ([`drive_loadup`]), the bundled packages' autoloads, the interactive
     /// session (lisp/session/romacs-gui-loadup.el), Romacs's completion defaults
-    /// (lisp/completion/romacs-completion-defaults.el), then a romacs stand-in for each
-    /// journey key whose GNU command the chain did not define, then the Rum
+    /// (lisp/completion/romacs-completion-defaults.el), then the Rum
     /// workspace. The default.
     Loadup,
-    /// `--gnu-lisp`: GNU's `loadup.el` and nothing romacs adds: no stand-ins,
-    /// no Rum faces, no workspace. Shows what GNU's Lisp alone gives today.
+    /// `--gnu-lisp`: GNU's `loadup.el` and nothing romacs adds: no Rum
+    /// faces, no workspace. Shows what GNU's Lisp alone gives today.
     /// The boot ends before `normal-top-level`; the session then takes GNU's
     /// own steps of it before the command line ([`GNU_SESSION_STEPS`]), under
     /// its own HOME and locale, and none of `command-line`.
@@ -47,12 +42,6 @@ pub enum Launch {
 pub struct Started {
     pub launch: Launch,
     pub loadup: crate::loadup::Loadup,
-    pub bindings: Vec<Binding>,
-    /// True when loadup replaced `mode-line-format`'s buffer.c default "%-",
-    /// with nil or any other value, which is left alone; false when the
-    /// session shows the labelled [`STAND_IN_MODE_LINE`] (or, under
-    /// --gnu-lisp, GNU's bare "%-").
-    pub gnu_mode_line: bool,
     /// --loadup's file arguments, which [`finish_loadup`] visits once the
     /// user's init has run, where startup.el `command-line-1` visits them.
     pub files: Vec<std::path::PathBuf>,
@@ -64,10 +53,6 @@ impl Started {
         let mut text = self.loadup.status();
         if let Some(stop) = self.loadup.gnu_would_stop() {
             let _ = write!(text, "; GNU's own dump would have stopped at {stop}");
-        }
-        if self.launch != Launch::GnuOnly {
-            let gnu = self.bindings.iter().filter(|b| b.gnu_defined).count();
-            let _ = write!(text, "; journey keys: {gnu} GNU, {} romacs stand-in", self.bindings.len() - gnu);
         }
         text
     }
@@ -209,10 +194,8 @@ pub fn initialize_chain(vm: &mut Vm, launch: Launch, font: Option<&str>, dir: &s
     let own = if launch == Launch::Loadup { bundled_load_path(dir)? } else { vec![] };
     if launch == Launch::Loadup {
         for name in CHAIN_LISP { load_lisp(vm, &own, name)?; }
-        crate::eval_last_sexp::define(vm)?;
     }
     if let Some(font) = font { vm.eval_source(font)?; }
-    snapshot_gnu_commands(vm)?;
     let loadup = if launch == Launch::Loadup { drive_chain(vm, dir, &own)? } else {
         // A runtime tree's loadup.el runs on that tree's load path.  GNU's
         // original tree's loadup.el and subdirs.el step (done by the drive)
@@ -417,13 +400,12 @@ pub fn first_noted_from_world(vm: &mut Vm) -> Result<(), String> {
 /// The interactive session, after the chain and
 /// [`install_session_definitions`]: this process's startup steps on this
 /// display, Romacs's defaults for GNU's minibuffer completion, which the
-/// user's init may override, the layers that set a delayed variable or
-/// enable a mode (what a world build refuses), and the journey keys, up to
-/// the workspace.
+/// user's init may override, and the layers that set a delayed variable or
+/// enable a mode (what a world build refuses), up to the workspace.
 ///
 /// # Errors
-/// Returns an error when the VM cannot initialize the display session,
-/// run GNU startup steps or bind the interactive keys.
+/// Returns an error when the VM cannot initialize the display session or
+/// run GNU startup steps.
 pub fn start_session(vm: &mut Vm, launch: Launch, loadup: crate::loadup::Loadup, dir: &std::path::Path) -> Result<Started, String> {
     if launch == Launch::Loadup {
         vm.open_display();
@@ -437,24 +419,19 @@ pub fn start_session(vm: &mut Vm, launch: Launch, loadup: crate::loadup::Loadup,
         load_lisp(vm, &own, "romacs-completion-defaults")?;
         mark_phase("romacs-completion-defaults.el");
     }
-    // buffer.c's default is "%-" until bindings.el replaces it.
-    let gnu_mode_line = vm.eval_source("(not (equal (default-value 'mode-line-format) \"%-\"))")? != romacs_vm::Fixed::NIL;
     if launch == Launch::GnuOnly {
         vm.eval_source(GNU_SESSION_STEPS)?;
-        return Ok(Started { launch, loadup, bindings: vec![], gnu_mode_line, files: vec![] });
     }
-    let bindings = bind_journey_keys(vm)?;
-    mark_phase("journey-keys");
-    Ok(Started { launch, loadup, bindings, gnu_mode_line, files: vec![] })
+    Ok(Started { launch, loadup, files: vec![] })
 }
 
-/// The launch after [`start_session`]: the GUI's extensions and the
-/// mode line, with FILES kept for [`finish_loadup`], which visits them
+/// The launch after [`start_session`]: the GUI's extensions,
+/// with FILES kept for [`finish_loadup`], which visits them
 /// and shows the startup screen once the user's init has run.
 ///
 /// # Errors
 /// Rejects file arguments in GNU-only mode and propagates errors from
-/// extensions, the mode line or the scratch buffer setup.
+/// extensions or the scratch buffer setup.
 pub fn open_workspace(vm: &mut Vm, started: Started, files: &[std::path::PathBuf], dir: &std::path::Path) -> Result<Started, String> {
     if started.launch == Launch::GnuOnly {
         if !files.is_empty() {
@@ -462,20 +439,14 @@ pub fn open_workspace(vm: &mut Vm, started: Started, files: &[std::path::PathBuf
         }
         vm.eval_source(&format!(
             "(progn (set-buffer (get-buffer-create \"*scratch*\")) (erase-buffer)
-                    (insert {} \"\\n\\n\" {} \"\\n\\nNo romacs stand-ins (--gnu-lisp). Close the window to quit.\\n\\n\")
+                    (insert {} \"\\n\\nGNU Lisp alone (--gnu-lisp). Close the window to quit.\\n\\n\")
                     (set-window-buffer (selected-window) (current-buffer)) (goto-char (point-max))
                     (set-window-point (selected-window) (point)))",
-            lisp_string(&started.status()), lisp_string(&mode_line_note(started.gnu_mode_line)),
+            lisp_string(&started.status()),
         ))?;
         return Ok(started);
     }
     load_gui_extensions(vm, dir)?;
-    // Without bindings.el's `mode-line-format' every buffer shows the
-    // labelled stand-in, which the user's init may replace; with it, a
-    // visited file keeps GNU's.
-    if !started.gnu_mode_line {
-        vm.eval_source(&format!("(set-default 'mode-line-format (append {STAND_IN_MODE_LINE} '(\"   Rum / VM\")))"))?;
-    }
     Ok(Started { files: files.to_vec(), ..started })
 }
 
@@ -554,21 +525,6 @@ fn startup_screen(vm: &mut Vm, started: &Started, concise: bool) -> Result<(), S
     ))?;
     Ok(())
 }
-
-fn mode_line_note(gnu: bool) -> String {
-    if gnu { "Mode line: GNU's mode-line-format.".into() } else {
-        "Mode line: mode-line-format is still buffer.c's \"%-\" after loadup (bindings.el did not reach it), so --gnu-lisp draws that.".into()
-    }
-}
-
-/// The mode line used when `mode-line-format` keeps buffer.c's default
-/// after loadup: bindings.el can stop before its default (see
-/// ledger/divergences GUI-ML1). Built from GNU's own
-/// %-constructs in GNU's order (coding, modified, remote, buffer name,
-/// position, line) and expanded by GNU's `display_mode_element`/`decode_mode_spec`;
-/// the label says on screen that bindings.el did not load.
-pub const STAND_IN_MODE_LINE: &str =
-    r#"'("-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" mode-line-process "   " "[stand-in: no bindings.el]")"#;
 
 #[cfg(test)]
 mod tests;

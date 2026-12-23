@@ -620,7 +620,7 @@ fn close_window(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Share
     if host.borrow().server.is_some() {
         return lent.run(host, |live| {
             live.changed();
-            vm.eval_source("(romacs-server-window-closed)").map(|end| !end.is_nil())
+            presentation::close_answer(vm, "(romacs-server-window-closed)")
         }).0;
     }
     lent.run(host, |live| live.window_close(vm)).0

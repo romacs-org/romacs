@@ -24,7 +24,9 @@
 (defface romacs-result '((t (:inherit font-lock-constant-face))) "An evaluation's result.")
 (setq romacs-gui-quit-requested nil)
 ;; Pending confirmation consumes future GUI keys, not read-string's macro input.
-(defvar romacs-gui-pending nil)
+(defvar romacs-gui-pending nil
+  "The quit question asked and not yet answered, (BUFFER . MAP): where it was
+asked, and that buffer's local map before it, or nil.")
 (declare-function romacs-checkpoint--clear "romacs-checkpoint-write" ())
 (defun romacs-gui-dirty-p ()
   (and buffer-file-name (buffer-modified-p)))
@@ -36,56 +38,51 @@ minibuffer's buffer behind its back is erased by the next idle pass."
   (let ((message-log-max nil)) (message "%s" text)))
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
 (declare-function romacs-layer-question "romacs-layer" (text))
-(defun romacs-gui-confirm (action)
-  "Ask to confirm ACTION (`save' or `quit') with `y'/`n' in the
-current buffer's local map, dismissing first a menu taking keys, whose
-map over every key would take the answer.  The question shows until
-`romacs-gui-answer-no', which every answer runs."
+(defun romacs-gui-confirm-quit ()
+  "Ask to confirm the quit with `y'/`n' in the current buffer's local map.
+A menu taking keys is dismissed first: its map over every key would take
+the answer.  The question shows until `romacs-gui-answer-no', which every
+answer runs.  The answers are taken only once it shows: an error before
+that leaves nothing for a `y' to consent to."
   (when (fboundp 'romacs-popup-dismiss) (romacs-popup-dismiss))
   (when romacs-gui-pending (romacs-gui-answer-no))
-  (setq romacs-gui-pending (list action (current-buffer) (if (fboundp 'current-local-map) (current-local-map) nil)))
+  (let ((question
+         (substitute-command-keys
+          (concat
+           (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
+               "Running terminals exist; close processes and discard changes?"
+             "Modified file buffers exist; discard unsaved changes?")
+           " (\\`y'/\\`n'; \\`C-g' cancels)"))))
+    (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
+    (romacs-gui-echo question))
   (let ((map (make-sparse-keymap)))
     (define-key map [121] 'romacs-gui-answer-yes)
     (define-key map [110] 'romacs-gui-answer-no)
     (define-key map [7] 'romacs-gui-answer-no)
-    (use-local-map map))
-  (let ((question
-         (substitute-command-keys
-          (concat
-           (if (eq action 'save)
-               "File changed on disk; overwrite it?"
-             (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
-                 "Running terminals exist; close processes and discard changes?"
-               "Modified file buffers exist; discard unsaved changes?"))
-           " (\\`y'/\\`n'; \\`C-g' cancels)"))))
-    (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
-    (romacs-gui-echo question)))
+    (setq romacs-gui-pending (cons (current-buffer) (current-local-map)))
+    (use-local-map map)))
 (defun romacs-gui-answer-no ()
   (interactive)
   (when romacs-gui-pending
     (let ((pending romacs-gui-pending))
       (setq romacs-gui-pending nil)
       (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
-      (when (buffer-live-p (car (cdr pending)))
-        (with-current-buffer (car (cdr pending))
-          (use-local-map (car (cdr (cdr pending))))))))
+      (when (buffer-live-p (car pending))
+        (with-current-buffer (car pending)
+          (use-local-map (cdr pending))))))
   (romacs-gui-echo "Cancelled"))
 (defun romacs-gui--cancel-pending-unless (answer)
   "Cancel a pending confirmation before a command runs.
 A confirmation belongs only to the next answer in the buffer that asked:
 keep it when ANSWER is non-nil and that buffer is current."
   (when (and romacs-gui-pending
-             (not (and answer (eq (current-buffer) (car (cdr romacs-gui-pending))))))
+             (not (and answer (eq (current-buffer) (car romacs-gui-pending)))))
     (romacs-gui-answer-no)))
 (defun romacs-gui-answer-yes ()
   (interactive)
   (let ((pending romacs-gui-pending))
     (romacs-gui-answer-no)
-    (when pending
-      (if (eq (car pending) 'save)
-          (with-current-buffer (car (cdr pending))
-            (romacs-gui-write-visited-buffer))
-        (romacs-gui-quit-confirmed)))))
+    (when pending (romacs-gui-quit-confirmed))))
 (defun romacs-gui-quit-confirmed ()
   "End the session at the GUI's next turn, its unsaved text let go: the
 crash checkpoint holding it goes too (romacs-checkpoint-write.el), as
@@ -115,135 +112,9 @@ answer, ends the wait for that, not the quit."
         (when (and buffer-file-name (romacs-gui-dirty-p)) (setq dirty t)))
       (setq buffers (cdr buffers)))
     (if (or dirty (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
-        (romacs-gui-confirm 'quit)
+        (romacs-gui-confirm-quit)
       (romacs-gui-quit-confirmed))))
-(defun romacs-gui-root ()
-  (let ((w (selected-window)))
-    (while (window-parent w) (setq w (window-parent w)))
-    w))
-(defun romacs-gui-leaves (w)
-  (if (window-live-p w) (list w)
-    (let ((child (romacs-gui--window-child w)) (leaves nil))
-      (while child
-        (setq leaves (append leaves (romacs-gui-leaves child)))
-        (setq child (window-next-sibling child)))
-      leaves)))
-(defun romacs-gui-other-window ()
-  (interactive)
-  (let* ((leaves (romacs-gui-leaves (romacs-gui-root)))
-         (tail (cdr (memq (selected-window) leaves))))
-    (select-window (if tail (car tail) (car leaves)))))
-(defun romacs-gui--reset-new-normals (w)
-  "Clear the new normal sizes in W's subtree, as `window--resize-reset' does."
-  (set-window-new-normal w nil)
-  (let ((child (romacs-gui--window-child w)))
-    (while child
-      (romacs-gui--reset-new-normals child)
-      (setq child (window-next-sibling child)))))
-(defun romacs-gui-split (horizontal &optional window)
-  "Split WINDOW, which defaults to the selected window, horizontally if HORIZONTAL."
-  (let* ((w (or window (selected-window)))
-         (size (if horizontal (window-pixel-width w) (window-pixel-height w)))
-         (half (/ size 2))
-         (parent (window-parent w))
-         ;; window.el `split-window': both halves share W's normal size, or
-         ;; a new parent's whole one.
-         (normal (if (and parent (not window-combination-limit)
-                          (if horizontal (window-left-child parent) (window-top-child parent)))
-                     (window-normal-size w horizontal)
-                   1.0)))
-    (romacs-gui--reset-new-normals (romacs-gui-root))
-    (set-window-new-pixel w (- size half))
-    (set-window-new-normal w (* normal (/ (- size half) (float size))))
-    (split-window-internal w half horizontal (* normal (/ half (float size))))))
-(defun romacs-gui-split-below () (interactive) (romacs-gui-split nil))
-(defun romacs-gui-split-right () (interactive) (romacs-gui-split t))
-;; Prepare every node along the deletion axis, redistributing the removed
-;; pixels into the first surviving sibling. Internal nodes need preparation too.
-(defun romacs-gui-prepare-delete (w size horizontal omit)
-  (set-window-new-pixel w size)
-  (set-window-new-normal w nil)
-  (let ((child (romacs-gui--window-child w)))
-    (when child
-      (let ((same (eq horizontal (< (window-pixel-width child) (window-pixel-width w))))
-            (sum 0) (children nil))
-        (while child
-          (unless (eq child omit)
-            (setq children (append children (list child)))
-            (setq sum (+ sum (if horizontal (window-pixel-width child) (window-pixel-height child)))))
-          (setq child (window-next-sibling child)))
-        (let ((delta (- size sum)))
-          (while children
-            (setq child (car children))
-            (let ((new (if same (+ (if horizontal (window-pixel-width child) (window-pixel-height child)) delta) size)))
-              (romacs-gui-prepare-delete child new horizontal omit)
-              ;; A child's normal size is its share of the combination.
-              (when same (set-window-new-normal child (/ new (float size)))))
-            (setq delta 0 children (cdr children))))))))
-(defun romacs-gui-delete (w)
-  (let ((parent (window-parent w)))
-    (unless parent (signal 'error (list "Cannot delete the only window")))
-    (let* ((child (romacs-gui--window-child parent))
-           (horizontal (< (window-pixel-width child) (window-pixel-width parent)))
-           (root (romacs-gui-root)))
-      (romacs-gui-prepare-delete root
-        (if horizontal (window-pixel-width root) (window-pixel-height root)) horizontal w)
-      (delete-window-internal w))))
-(defun romacs-gui-delete-window () (interactive) (romacs-gui-delete (selected-window)))
-(defun romacs-gui-delete-other-windows ()
-  (interactive)
-  (let ((keep (selected-window)) (leaves (romacs-gui-leaves (romacs-gui-root))))
-    (while leaves
-      (unless (eq (car leaves) keep) (romacs-gui-delete (car leaves)))
-      (setq leaves (cdr leaves)))
-    (select-window keep)))
-(defvar last-command nil)
-(defvar romacs-gui-goal-column nil)
-(defun romacs-gui-vertical-motion (lines)
-  (let ((origin (point)))
-    (beginning-of-line)
-    (unless (memq last-command '(romacs-gui-next-line romacs-gui-previous-line))
-      (setq romacs-gui-goal-column (- origin (point))))
-    (if (< lines 0)
-        (when (= (point) (point-min))
-          (goto-char origin)
-          (signal 'beginning-of-buffer nil))
-      (let ((start (point)))
-        (end-of-line)
-        (when (= (point) (point-max))
-          (goto-char origin)
-          (signal 'end-of-buffer nil))
-        (goto-char start)))
-    (unless (= (forward-line lines) 0)
-      (signal (if (< lines 0) 'beginning-of-buffer 'end-of-buffer) nil))
-    (let ((start (point)))
-      (end-of-line)
-      (goto-char (min (+ start romacs-gui-goal-column) (point))))))
-(defun romacs-gui-next-line () (interactive) (romacs-gui-vertical-motion 1))
-(defun romacs-gui-previous-line () (interactive) (romacs-gui-vertical-motion -1))
-(defun romacs-gui-write-visited-buffer ()
-  "Write after supersession verification or explicit overwrite consent."
-  (write-region nil nil buffer-file-name nil t)
-  ;; As GNU's basic-save-buffer-1 and -2: keep the coding the save used.
-  (if buffer-file-coding-system-explicit
-      (setcar buffer-file-coding-system-explicit last-coding-system-used))
-  ;; `write-region' has reported the file as GNU's save does ("Wrote FILE").
-  (setq buffer-file-coding-system last-coding-system-used))
-(defun romacs-gui-save-buffer ()
-  "Save modified visited text; ask before overwriting a superseded file."
-  (interactive)
-  (unless buffer-file-name
-    (signal 'error (list "romacs-gui-save-buffer: this buffer is not visiting a file")))
-  (when (or (romacs-gui-dirty-p) (not (file-attributes buffer-file-name 'integer)))
-    (if (verify-visited-file-modtime (current-buffer))
-        (romacs-gui-write-visited-buffer)
-      (romacs-gui-confirm 'save))))
-;; The keys a session binds to GNU's commands where it has them, and a confirmation's two answers: M-x has GNU's names for the
-;; first, and nothing to answer for the second.
-(let ((commands '(romacs-gui-answer-yes romacs-gui-answer-no romacs-gui-quit
-                  romacs-gui-other-window romacs-gui-split-below romacs-gui-split-right
-                  romacs-gui-delete-window romacs-gui-delete-other-windows romacs-gui-next-line
-                  romacs-gui-previous-line romacs-gui-save-buffer)))
-  (while commands
-    (put (car commands) 'completion-predicate 'ignore)
-    (setq commands (cdr commands))))
+;; M-x has nothing to answer, and GNU's name for quitting.
+(put 'romacs-gui-answer-yes 'completion-predicate 'ignore)
+(put 'romacs-gui-answer-no 'completion-predicate 'ignore)
+(put 'romacs-gui-quit 'completion-predicate 'ignore)

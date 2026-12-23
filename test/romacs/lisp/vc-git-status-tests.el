@@ -183,9 +183,8 @@ only there."
       (should (string-match-p "HEAD moved" error)))
     (should (equal (vc-git-status-tests--git root "log" "-1" "--format=%s") "squash! two again\n"))))
 
-;; A session declares `values' special (romacs-editing.el, as GNU's
-;; simple.el does); a join binding that name lost its results and the
-;; status never came.
+;; An init may declare `values' special: a join binding that name lost
+;; its results and the status never came.
 (ert-deftest vc-git-status-with-values-special ()
   (let ((was (special-variable-p 'values)))
     (unwind-protect

@@ -25,7 +25,7 @@ one per key, each rendered or explicitly unchanged, or the phase is refused.
 
 A phase counts only if
   * exactly N command replies arrived, each naming the key's bound command
-    (the binary's `romacs-binding:` lines name C-n's) with no signal;
+    with no signal;
   * point after the phase is where the commands put it (simulated on the text);
   * a paint completed for a presentation submitted after the last command
     (counting stops only then; a frame nothing changed is not repainted, so
@@ -307,16 +307,6 @@ def joined(found):
     return found
 
 
-def bindings(stderr_text):
-    """`romacs-binding: KEY\\tGNU\\tRUNS` lines as KEY -> RUNS."""
-    found = {}
-    for line in stderr_text.splitlines():
-        if line.startswith('romacs-binding: '):
-            key, _, runs = line[len('romacs-binding: '):].split('\t')
-            found[key] = runs
-    return found
-
-
 def sexps(text):
     """The Lisp forms printed in TEXT, as nested lists of atoms' names."""
     stack = [[]]
@@ -504,7 +494,6 @@ class Session:
         self.no_idle_auto_save()
         self.quiesce()
         stderr_text = self.stderr.read_text(errors='replace')
-        self.commands = bindings(stderr_text)
         self.renderer = next((l[len('romacs: gpu '):] for l in stderr_text.splitlines()
                               if l.startswith('romacs: gpu ')), None)
 
@@ -554,7 +543,7 @@ class Session:
         return ('(progn (defvar perkey--states nil) (add-hook (quote post-command-hook) (lambda ()'
                 ' (push (list this-command gcs-done gc-elapsed (window-start) (window-end) (point)'
                 ' (window-body-height nil t) (window-pixel-height)) perkey--states)'
-                ' (when (memq this-command (quote (save-buffer romacs-gui-save-buffer)))'
+                ' (when (eq this-command (quote save-buffer))'
                 # Written beside it, then renamed: never read part-written.
                 f' (with-temp-file "{path}.part"'
                 ' (dolist (s (reverse perkey--states)) (prin1 s (current-buffer)) (terpri (current-buffer))))'
@@ -566,7 +555,7 @@ class Session:
         return ('(progn (defvar perkey--calls nil) (add-hook (quote post-command-hook) (lambda ()'
                 ' (push (list this-command (cond ((minibufferp) (quote minibuffer)) ((bound-and-true-p isearch-mode) (quote isearch)) (t (quote top)))'
                 ' (window-start) (romacs--host-calls)) perkey--calls)'
-                ' (when (memq this-command (quote (save-buffer romacs-gui-save-buffer)))'
+                ' (when (eq this-command (quote save-buffer))'
                 f' (let ((mode major-mode)) (with-temp-file "{path}.part"'
                 ' (prin1 mode (current-buffer)) (terpri (current-buffer))'
                 ' (dolist (s (reverse perkey--calls)) (prin1 s (current-buffer)) (terpri (current-buffer))))'
@@ -707,11 +696,11 @@ class Session:
         keys = self.args.keys
         text, point = 'a' * keys + sample_text(self.args), 0
         idle = lambda: time.sleep(keys * self.args.gap)
-        result = {'tid': self.tid, 'commands': self.commands, 'renderer': self.renderer, 'phases': {}}
+        result = {'tid': self.tid, 'renderer': self.renderer, 'phases': {}}
         if text_point(records(self.stderr)) != 0:
             raise Invalid('point is not at the start of the visited file')
         first = self.counted(idle, idle=True)
-        commands = {'self-insert': 'self-insert-command', 'C-f': 'forward-char', 'C-n': self.commands.get('[14]')}
+        commands = {'self-insert': 'self-insert-command', 'C-f': 'forward-char', 'C-n': 'next-line'}
         commands['region'] = 'forward-char'
         commands.update(EXTRA)
         for name in phases(self.args):
@@ -749,7 +738,7 @@ class Session:
             result['prompt_keys'] = {'minibuffer': len(EXTENDED) + 2, 'isearch': len(word) + 4}
         save = self.run_keys(KEYS['save'], 1)
         result['save'] = save
-        problems = delivery(save, self.commands.get('[24 19]'), 1) + result.get('mark', [])
+        problems = delivery(save, 'save-buffer', 1) + result.get('mark', [])
         self.wait(lambda: self.file.read_text() == text, 10, 'saved text')
         result['problems'] = problems
         if counting:

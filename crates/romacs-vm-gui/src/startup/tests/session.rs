@@ -131,6 +131,14 @@ fn a_boot_under_home_keeps_nothing_of_the_builders_session() {
                "the session: its directory, no ~, GNU's steps under its own HOME and locale");
 }
 
+/// Keys every session has, and the command GNU's own files bind each to.
+const JOURNEY_KEYS: [(&str, &str); 13] = [
+    ("[14]", "next-line"), ("[down]", "next-line"), ("[16]", "previous-line"), ("[up]", "previous-line"),
+    ("[24 50]", "split-window-below"), ("[24 51]", "split-window-right"), ("[24 48]", "delete-window"),
+    ("[24 49]", "delete-other-windows"), ("[24 111]", "other-window"), ("[24 3]", "save-buffers-kill-terminal"),
+    ("[24 5]", "eval-last-sexp"), ("[21]", "universal-argument"), ("[24 19]", "save-buffer"),
+];
+
 /// `--loadup` on this tree: it runs the batch package runner's chain,
 /// every load site of lisp/session/romacs-loadup-bootstrap.el in order and each
 /// complete, then the interactive session; the window keeps a mode line
@@ -156,10 +164,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
         let mode_line = snapshot.windows[0].snapshot.mode_line.is_some();
         // The session's bindings, read where no screen keymap shadows
         // them (*Romacs* binds keys of its own).
-        let keys: Vec<(bool, String)> = started.bindings.iter().map(|b| {
-            let v = vm.eval_source(&format!("(with-current-buffer \"*scratch*\" (key-binding {}))", b.key)).unwrap();
-            (b.gnu_defined, v.display().unwrap())
-        }).collect();
+        let keys = JOURNEY_KEYS.map(|(key, _)| printed(&mut vm, &format!("(with-current-buffer \"*scratch*\" (key-binding {key}))")));
         // The live path after loadup: the host's selection query, then
         // keys through the same dispatch the GUI uses.
         let ask = |vm: &mut Vm, source: &str| match vm.eval_source(source) {
@@ -191,9 +196,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
     assert_eq!(rows, sites);
     assert_eq!(complete, (sites.len(), 0, "(nil t t)".to_owned()), "every site complete, no form failed, an interactive graphical session");
     assert!(mode_line, "the default window has no mode line, so layout would draw no cursor");
-    for (gnu, command) in keys {
-        assert_eq!(gnu, !command.starts_with("romacs-"), "{command}");
-    }
+    assert_eq!(keys, JOURNEY_KEYS.map(|(_, command)| command));
     // The startup screen's one window; C-x 2, C-x 3 split, C-x o moves,
     // C-x 1 leaves one; C-x C-e evaluates; all with GNU's window.el loaded.
     // romacs' bundled Lisp follows GNU's installed load-path.
