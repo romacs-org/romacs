@@ -6,7 +6,7 @@
 # BIN_DIR holds the output of tools/build-release. Writes OUT_DIR/NAME.tar.gz:
 #
 #   bin/ programs from tools/lib/release-binaries (Cargo package, then executables)
-#   bin/romacs, which runs romacs-vm-gui with GNU's Lisp unless told otherwise
+#   bin/romacs, which runs romacs-vm-gui
 #   share/romacs/{lisp,etc,assets/fonts}  (Linux also includes desktop assets)
 #   COPYING  NOTICE
 #
@@ -36,10 +36,9 @@ mkdir -p "$stage/bin"
 for binary in "${release_binaries[@]}"; do
     install -m 0755 "$bin_dir/$binary" "$stage/bin/$binary"
 done
-# A later mode argument overrides this one.
 cat >"$stage/bin/romacs" <<'EOF'
 #!/bin/sh
-exec "$(dirname "$(realpath "$0")")/romacs-vm-gui" --loadup "$@"
+exec "$(dirname "$(realpath "$0")")/romacs-vm-gui" "$@"
 EOF
 chmod 0755 "$stage/bin/romacs"
 mkdir -p "$stage/share/romacs"
