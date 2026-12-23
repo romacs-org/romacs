@@ -396,7 +396,17 @@ class Select(unittest.TestCase):
         self.assertEqual(plan, [('romacs-vm', ['--lib'], 'all()'),
                                 ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all) & test(/^(scaling)::/)'),
                                 ('romacs-vm-test-build', rule_flags, rule_filter)])
-        self.assertEqual(impact.quick_runs(['Cargo.lock'], self.root, self.metadata), ([], []))
+
+    def test_quick_runs_the_changed_crates_beside_the_workspaces_cargo_files(self):
+        crate = ['crates/romacs-vm/Cargo.toml', 'crates/romacs-vm/src/gc.rs']
+        plan, _ = impact.quick_runs(crate, self.root, self.metadata)
+        self.assertIn('romacs-vm', [package for package, _, _ in plan])
+        for extra, missing in ((['Cargo.lock'], []), (['Cargo.toml'], ['Cargo.toml']), (['Cargo.lock', 'Cargo.toml'], ['Cargo.toml'])):
+            with self.subTest(extra=extra):
+                self.assertEqual(impact.quick_runs(crate + extra, self.root, self.metadata), (plan, missing))
+        # Without its crate's manifest the lock file moved another dependency.
+        self.assertEqual(impact.quick_runs(crate[1:] + ['Cargo.lock'], self.root, self.metadata), (plan, ['Cargo.lock']))
+        self.assertEqual(impact.quick_runs(['Cargo.lock'], self.root, self.metadata), ([], ['Cargo.lock']))
 
     def test_quick_rename_uses_only_the_live_folded_module(self):
         gone = 'crates/romacs-vm/tests/previous.rs'
