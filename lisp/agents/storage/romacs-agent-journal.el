@@ -112,15 +112,16 @@ run, or a harness whose driver cannot say): unknown."
 
 (defun romacs-agent--run-cut-p (session)
   "Would ending SESSION's run cut off a turn the next run can resume?
-The harness can start a turn without receiving a new prompt."
-  (and (not (romacs-agent--per-turn-p session))
+A turn begun after renewal but before relaunch belongs to the old conversation."
+  (and (not (romacs-agent-renewing session))
+       (not (romacs-agent--per-turn-p session))
        (or (plist-get (romacs-agent-driver-state session) :turn-open)
            (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))))
 
 (defun romacs-agent--exit-transition (session event)
   "Compute the effect of exit EVENT before resetting SESSION's driver.
 A start that failed has told its own end, and why."
-  (list :interrupted (romacs-agent--run-cut-p session)
+  (list :interrupted (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
         :failure (unless (memq (romacs-agent-state session) '(idle unstarted))
                    (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
         :seq (or (plist-get event :seq) 0)))

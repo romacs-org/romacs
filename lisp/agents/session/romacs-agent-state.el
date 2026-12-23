@@ -475,11 +475,8 @@ A new run can be the first evidence that the earlier supervisor died."
              (romacs-agent--set-options session (romacs-agent--without options '(:mode))))))))))
 
 (defun romacs-agent--apply-renewed-event (session event)
-  "Apply a `renewed' EVENT to SESSION, clearing any cut-off turn on switch."
-  (when (and (plist-get event :switch)
-             (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session)))
-    ;; A turn the old harness was cut off in is left with it:
-    ;; the new one has no such turn to finish or steer.
+  "Apply a `renewed' EVENT to SESSION and discard the old turn."
+  (when (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
     (romacs-agent--apply-driver-state session '(:turn-open nil))
     (setf (romacs-agent-input-seq session) nil (romacs-agent-interrupted session) nil))
   (setf (romacs-agent-harness-session session) (plist-get event :to)
