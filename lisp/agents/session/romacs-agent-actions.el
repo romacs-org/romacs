@@ -14,6 +14,12 @@
 (require 'romacs-agent-queue)
 (require 'romacs-agent-fold)
 (require 'romacs-agent-index)
+(require 'romacs-agent-renew)
+
+(defun romacs-agent--check-mode-switch (session)
+  "Keep SESSION's translated permissions until it runs the new harness."
+  (when (and (romacs-agent-renewing session) (romacs-agent-renew--pending-target session))
+    (user-error "A harness switch is pending. Change permissions after the new harness starts")))
 
 (defun romacs-agent--check-mode-relaunch (session mode)
   "Refuse a mode relaunch of SESSION to MODE while held, selecting, or busy."
@@ -28,6 +34,7 @@ Switching to \"plan\" delegates to `romacs-agent-set-plan' so the prior
 mode is kept; any other mode leaves plan mode and asks the driver's
 `:set-mode' to apply it live, relaunch the harness when required, or take
 effect on the next turn."
+  (romacs-agent--check-mode-switch session)
   (let* ((modes (romacs-agent-modes session))
          (entry (and modes (assoc mode modes))))
     (when (and modes (not entry))
@@ -58,6 +65,7 @@ effect on the next turn."
 mode it had: what plan mode lets it do is the harness's to say.  A
 harness running takes it now (its driver's :plan), else at its next
 launch."
+  (romacs-agent--check-mode-switch session)
   (let* ((options (romacs-agent-options session))
          (now (romacs-agent-permission-mode session))
          ;; The mode to go back to: never plan itself, unknown till the

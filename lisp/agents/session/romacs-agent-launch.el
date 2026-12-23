@@ -17,7 +17,6 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
-(require 'romacs-agent-driver)
 (require 'romacs-agent-providers)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
@@ -485,7 +484,7 @@ Refuse a switch if either the active or return mode has no equivalent."
          (modes (and target (plist-get (romacs-agent--driver-of target) :modes))))
     (cl-flet ((translate (value)
                 (if (not target) value
-                  (or (when-let* ((kind (romacs-agent-driver-mode-kind (romacs-agent-modes session) value)))
+                  (or (when-let* ((kind (romacs-agent-mode-kind-of (romacs-agent-harness session) value)))
                         (car (cl-find kind modes :key (lambda (entry) (plist-get (cdr entry) :kind)))))
                       (user-error "%s has no equivalent for %s mode %s" target (romacs-agent-harness session) value)))))
       (append (and mode (list :mode (translate mode)))

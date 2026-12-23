@@ -514,7 +514,10 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
     (condition-case err
         (progn (let ((target (romacs-agent-renew--pending-target session)))
                  (romacs-agent-renew--commit session native target)
-                 (when target (romacs-agent-renew--commit-switch session target)))
+                 ;; A failed stop can leave TARGET's options committed already.
+                 (when (and target (not (equal (symbol-name (plist-get target :harness))
+                                               (gethash "harness" (romacs-agent--manifest-of session)))))
+                   (romacs-agent-renew--commit-switch session target)))
                ;; What its harness was owed as turns of their own goes to
                ;; the new conversation first: its next run would lose it.
                (when-let* ((owed (or (romacs-agent-renew--owed-now session) (gethash session romacs-agent-renew--owed))))
