@@ -159,7 +159,12 @@ journals what its harness writes."
       (should (equal (gethash "developerInstructions" (gethash "params" resume)) (romacs-agent--codex-instructions session)))
       (should-not (gethash "model" (gethash "params" resume)))
       (echo)
-      (out "id" (gethash "id" resume) "error" (romacs-mcp--object "code" -32600 "message" "no rollout"))
+      ;; Refused: the launch ends then, saying why, not at its deadline.
+      (let ((token (romacs-agent--attempt session)))
+        (out "id" (gethash "id" resume) "error" (romacs-mcp--object "code" -32600 "message" "no rollout"))
+        (should-not (romacs-agent--attempt-current-p session token)))
+      (should (eq (romacs-agent-state session) 'unstarted))
+      (should (equal (romacs-agent-reply session) "Codex could not start: no rollout"))
       (should-not (romacs-agent--ready-p session))
       (should (= (length romacs-agent-codex-tests--written) 3)))))
 
