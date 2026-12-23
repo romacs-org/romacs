@@ -182,6 +182,11 @@ CONDITION defaults to `user-error'."
       (should (equal '(:selected 2 :unique 2 :attempts 3 :first-success 1 :first-failure 1
                        :retry-success 0 :retry-failure 1 :needs-work 1 :excluded 0 :unattempted 0)
                      (gnosis-review-summary state)))
+      (let ((gnosis-sqlite--max-vars 1)) ; a query for each card
+        (setf (gnosis-review-state-policy state)
+              (gnosis-review-practice-policy '(:max-attempts-per-thema 2)))
+        (should (equal '(:target-reached 1 :attempt-limit 1 :unfinished 0 :excluded 0)
+                       (gnosis-review-policy-summary state))))
       (should-not (gnosis-review-state-remaining (gnosis-review--read-session))))))
 
 (ert-deftest gnosis-study-self-grade-reveals-on-request-and-overrides ()

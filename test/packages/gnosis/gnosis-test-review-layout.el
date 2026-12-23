@@ -114,10 +114,10 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
 (ert-deftest gnosis-review-layout-preserves-feedback-media-and-encounter ()
   (gnosis-test-review-layout--with-buffer
     (let* ((media (propertize " " 'display '(space :width 5)
-                             'gnosis-image-mask '(retained-mask)))
+                              'gnosis-image-mask '(retained-mask)))
            (state (gnosis-review-state-create :session-id "session"
-                                             :event-id "encounter"
-                                             :remaining '("thema")))
+                                              :event-id "encounter"
+                                              :remaining '("thema")))
            (context (list :input "Draft answer" :selection '(target)))
            (gnosis-latex-preview nil))
       (setq gnosis-review--state state)

@@ -15,21 +15,23 @@
 (require 'gnosis-test-helpers)
 
 (defmacro gnosis-test-tag-selection--with-view (&rest body)
-  "Run BODY with two marked tags and an unrelated tag on disposable themata."
+  "Run BODY with three marked tags and an unrelated tag on disposable themata.
+SQL takes two parameters at a time, so the marked tags need two statements."
   (declare (indent 0) (debug t))
   `(gnosis-test-with-db
      (gnosis-test--add-basic-thema "A" "Answer" '("a") nil 41)
      (gnosis-test--add-basic-thema "B" "Answer" '("b") nil 42)
      (gnosis-test--add-basic-thema "Other" "Answer" '("other") nil 43)
-     (let* ((buffer (generate-new-buffer " *gnosis-tag-selection*"))
+     (gnosis-test--add-basic-thema "C" "Answer" '("c") nil 44)
+     (let* ((gnosis-sqlite--max-vars 2)
+            (buffer (generate-new-buffer " *gnosis-tag-selection*"))
             (gnosis-dashboard-buffer-name (buffer-name buffer)))
        (unwind-protect
            (save-window-excursion
              (with-current-buffer buffer (gnosis-dashboard-mode))
-             (gnosis-dashboard-output-tags '("a" "b" "other"))
+             (gnosis-dashboard-output-tags '("a" "b" "c" "other"))
              (goto-char (point-min))
-             (call-interactively (local-key-binding (kbd "m")))
-             (call-interactively (local-key-binding (kbd "m")))
+             (dotimes (_ 3) (call-interactively (local-key-binding (kbd "m"))))
              ,@body)
          (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
@@ -73,7 +75,7 @@
                            (pcase failure
                              ('invalid-regexp "[")
                              ('no-match "not_present")
-                             (_ "[ab]")))))
+                             (_ "[abc]")))))
                       ((symbol-function 'y-or-n-p)
                        (lambda (&rest _)
                          (when (eq failure 'confirm-quit) (signal 'quit nil))
@@ -87,50 +89,49 @@
                   (pcase failure
                     ((or 'confirm-quit 'pattern-quit 'replacement-quit)
                      (should (eq 'quit (condition-case nil (funcall invoke)
-                                        (quit 'quit)))))
+                                         (quit 'quit)))))
                     ('invalid-regexp (should-error (funcall invoke) :type 'invalid-regexp))
                     ('no-match (should-error (funcall invoke) :type 'user-error))
                     (_ (funcall invoke))))))
             (should (equal before (gnosis-test-tag-selection--snapshot)))))))))
 
 (ert-deftest gnosis-dashboard-tag-selection-interrupted-write ()
-  "Errors and quits after a SQL write roll back data and retain both marks."
-  (dolist (key '("d" "s" "R"))
-    (dolist (condition '(error quit))
-      (ert-info ((format "key=%s condition=%s" key condition))
-        (gnosis-test-tag-selection--with-view
-          (let ((before (gnosis-test-tag-selection--snapshot))
-                (execute (symbol-function 'sqlite-execute))
-                (reads 0)
-                interrupted)
-            (cl-letf (((symbol-function 'read-string)
-                       (lambda (&rest _)
-                         (if (= (cl-incf reads) 1) "[ab]" "new")))
-                      ((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                      ((symbol-function 'sqlite-execute)
-                       (lambda (db sql &rest args)
-                         (prog1 (apply execute db sql args)
-                           (when (and (not interrupted)
-                                      (string-match-p
-                                       "DELETE FROM thema_tag\\|UPDATE scheduler_state"
-                                       sql))
-                             (setq interrupted t)
-                             (signal condition '("Injected after SQL write")))))))
-              (should (eq condition
-                          (condition-case err
-                              (call-interactively (local-key-binding (kbd key)))
-                            ((error quit) (car err))))))
-            (should interrupted)
-            (should (equal before (gnosis-test-tag-selection--snapshot)))))))))
+  "Errors and quits after a SQL write roll back data and retain all marks."
+  (pcase-dolist (`(,key ,condition) '(("d" quit) ("s" error) ("R" quit)))
+    (ert-info ((format "key=%s condition=%s" key condition))
+      (gnosis-test-tag-selection--with-view
+        (let ((before (gnosis-test-tag-selection--snapshot))
+              (execute (symbol-function 'sqlite-execute))
+              (reads 0)
+              interrupted)
+          (cl-letf (((symbol-function 'read-string)
+                     (lambda (&rest _)
+                       (if (= (cl-incf reads) 1) "[abc]" "new")))
+                    ((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                    ((symbol-function 'sqlite-execute)
+                     (lambda (db sql &rest args)
+                       (prog1 (apply execute db sql args)
+                         (when (and (not interrupted)
+                                    (string-match-p
+                                     "DELETE FROM thema_tag\\|UPDATE scheduler_state"
+                                     sql))
+                           (setq interrupted t)
+                           (signal condition '("Injected after SQL write")))))))
+            (should (eq condition
+                        (condition-case err
+                            (call-interactively (local-key-binding (kbd key)))
+                          ((error quit) (car err))))))
+          (should interrupted)
+          (should (equal before (gnosis-test-tag-selection--snapshot))))))))
 
 (ert-deftest gnosis-dashboard-tag-selection-success ()
-  "Successful commands affect marked tags, clear both marks and permit refresh."
+  "Successful commands affect marked tags, clear the marks and permit refresh."
   (dolist (key '("d" "s" "R"))
     (gnosis-test-tag-selection--with-view
       (let ((reads 0))
         (cl-letf (((symbol-function 'read-string)
                    (lambda (&rest _)
-                     (if (= (cl-incf reads) 1) "[ab]" "new_\\&")))
+                     (if (= (cl-incf reads) 1) "[abc]" "new_\\&")))
                   ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
           (call-interactively (local-key-binding (kbd key)))))
       (should-not (nth 2 (gnosis-test-tag-selection--snapshot)))
@@ -138,20 +139,17 @@
       (should (equal '("other") (gnosis-get-tags-for-ids '(43))))
       (should-not (gnosis-suspended-p 43))
       (pcase key
-        ("d" (should-not (gnosis-get-tags-for-ids '(41 42))))
-        ("s" (should (gnosis-suspended-p 41))
-             (should (gnosis-suspended-p 42))
-             ;; The prefix variant remains usable with a fresh selection.
-             (goto-char (point-min))
-             (call-interactively (local-key-binding (kbd "m")))
-             (call-interactively (local-key-binding (kbd "m")))
-             (let ((current-prefix-arg '(4)))
-               (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-                 (call-interactively (local-key-binding (kbd "s")))))
-             (should-not (gnosis-suspended-p 41))
-             (should-not (gnosis-suspended-p 42)))
-        ("R" (should (equal '("new_a" "new_b")
-                            (gnosis-get-tags-for-ids '(41 42))))))
+        ("d" (should-not (gnosis-get-tags-for-ids '(41 42 44))))
+        ("s" (dolist (id '(41 42 44)) (should (gnosis-suspended-p id)))
+         ;; The prefix variant remains usable with a fresh selection.
+         (goto-char (point-min))
+         (dotimes (_ 3) (call-interactively (local-key-binding (kbd "m"))))
+         (let ((current-prefix-arg '(4)))
+           (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+             (call-interactively (local-key-binding (kbd "s")))))
+         (dolist (id '(41 42 44)) (should-not (gnosis-suspended-p id))))
+        ("R" (should (equal '("new_a" "new_b" "new_c")
+                            (sort (gnosis-get-tags-for-ids '(41 42 44)) #'string<)))))
       (call-interactively (local-key-binding (kbd "g")))
       (should-not (nth 2 (gnosis-test-tag-selection--snapshot)))
       (should-not (nth 3 (gnosis-test-tag-selection--snapshot))))))

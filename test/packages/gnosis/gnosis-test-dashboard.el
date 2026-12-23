@@ -6,141 +6,81 @@
 
 ;;; Commentary:
 
-;; Tests for gnosis-dashboard.el functionality.
-;; Uses a temporary SQLite database so the user's real DB is untouched.
+;; What the dashboard shows: rows, statistics, filters, Back and tags.
+;; Each test uses a temporary database.
 
 ;;; Code:
 (require 'ert)
 (require 'gnosis)
 (require 'gnosis-review)
-(require 'gnosis-dashboard-table)
 (require 'gnosis-dashboard)
-
-(defvar gnosis-dashboard--history)
-
 (require 'gnosis-test-helpers)
 
-;; ──────────────────────────────────────────────────────────
-;; Dashboard-specific test helpers
-;; ──────────────────────────────────────────────────────────
-
-(defmacro gnosis-test-with-dashboard-state (&rest body)
-  "Run BODY with isolated dashboard selection and navigation state."
-  (declare (indent 0) (debug t))
-  `(let ((gnosis-dashboard--selected-ids nil)
-         (gnosis-dashboard--history nil))
-     ,@body))
-
 (defmacro gnosis-test-with-dashboard-buffer (&rest body)
-  "Run BODY in a temporary dashboard buffer with tabulated-list-mode.
-Stubs `pop-to-buffer-same-window' so tests work in batch mode.
-Includes `gnosis-test-with-dashboard-state' for isolation."
+  "Run BODY with a dashboard buffer of its own.
+Timers are kept in `timers', newest last, instead of run."
   (declare (indent 0) (debug t))
-  `(gnosis-test-with-dashboard-state
-    (let ((gnosis-dashboard-buffer-name "*Gnosis Dashboard Test*"))
-      (with-current-buffer (get-buffer-create gnosis-dashboard-buffer-name)
-        (gnosis-dashboard-mode))
-      (cl-letf (((symbol-function 'pop-to-buffer-same-window)
-                 (lambda (buf &rest _) (set-buffer (get-buffer-create buf)))))
-        (unwind-protect
-            (progn ,@body)
-          (when (get-buffer gnosis-dashboard-buffer-name)
-            (kill-buffer gnosis-dashboard-buffer-name)))))))
+  `(let ((gnosis-dashboard-buffer-name "*Gnosis Dashboard Test*")
+         timers)
+     (ignore timers)
+     (unwind-protect
+         (save-window-excursion
+           (cl-letf (((symbol-function 'run-with-timer)
+                      (lambda (_delay _repeat function &rest args)
+                        (setq timers (append timers (list (cons function args))))
+                        nil))
+                     ((symbol-function 'keymap-popup) #'ignore))
+             ,@body))
+       (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
+         (kill-buffer buffer)))))
 
-(defun gnosis-test--add-activity (date total new)
-  "Insert an activity-log row for DATE with TOTAL and NEW counts."
-  (gnosis--insert-into 'activity-log `([,date ,total ,new])))
+(defun gnosis-test-dashboard--ids ()
+  "The IDs of the rows in the current view."
+  (mapcar #'car tabulated-list-entries))
 
-(defun gnosis-test--add-link (thema-id node-id)
-  "Insert a link from THEMA-ID to NODE-ID string."
-  (gnosis--insert-into 'thema-links `([,thema-id ,node-id])))
+;;; Statistics
 
-;; ──────────────────────────────────────────────────────────
-;; Pure function tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-streak-empty ()
-  "Streak with no dates returns \"0\"."
-  (should (equal (gnosis-dashboard--streak nil) "0")))
-
-(ert-deftest gnosis-test-dashboard-streak-yesterday ()
-  "Streak with only yesterday returns \"1\"."
-  (let ((dates (list (gnosis--date-to-int (gnosis-date -1)))))
-    (should (equal (gnosis-dashboard--streak dates) "1"))))
-
-(ert-deftest gnosis-test-dashboard-streak-consecutive ()
-  "Streak with consecutive past days counts correctly."
-  (let ((dates (list (gnosis--date-to-int (gnosis-date -1))
-                     (gnosis--date-to-int (gnosis-date -2))
-                     (gnosis--date-to-int (gnosis-date -3)))))
-    (should (equal (gnosis-dashboard--streak dates) "3"))))
-
-(ert-deftest gnosis-test-dashboard-streak-today-only ()
-  "Streak with only today returns \"1\"."
-  (let ((dates (list (gnosis--today-int))))
-    (should (equal (gnosis-dashboard--streak dates) "1"))))
-
-(ert-deftest gnosis-test-dashboard-streak-today-plus-consecutive ()
-  "Streak includes today bonus on top of consecutive past days."
-  (let ((dates (list (gnosis--today-int)
-                     (gnosis--date-to-int (gnosis-date -1))
-                     (gnosis--date-to-int (gnosis-date -2)))))
-    (should (equal (gnosis-dashboard--streak dates) "3"))))
-
-(ert-deftest gnosis-test-dashboard-streak-gap ()
-  "A gap in dates stops the streak."
-  ;; Yesterday and 3-days-ago, but NOT 2-days-ago
-  (let ((dates (list (gnosis--date-to-int (gnosis-date -1))
-                     (gnosis--date-to-int (gnosis-date -3)))))
-    (should (equal (gnosis-dashboard--streak dates) "1"))))
+(ert-deftest gnosis-test-dashboard-streak ()
+  "A streak counts back from today or yesterday to the first missed day."
+  (pcase-dolist (`(,expected . ,days) '(("0") ("1" -1) ("3" -1 -2 -3) ("1" 0)
+                                        ("3" 0 -1 -2) ("1" -1 -3) ("1" 0 -2)))
+    (ert-info ((format "%S" days))
+      (should (equal expected
+                     (gnosis-dashboard--streak
+                      (mapcar (lambda (day) (gnosis--date-to-int (gnosis-date day))) days)))))))
 
 (ert-deftest gnosis-test-dashboard-activity-renders-aggregate-evidence ()
-  "Render today, average, streak, and history from aggregate activity."
+  "Today, average, streak and history add imported days to reviews."
   (gnosis-test-with-db
-   (let* ((today (gnosis--today-int))
-          (yesterday (gnosis--date-to-int (gnosis-date -1)))
-          (two-days-ago (gnosis--date-to-int (gnosis-date -2)))
-          (id (gnosis-test--add-basic-thema "Q" "A")))
-     (gnosis-sqlite-execute
-      gnosis-db
-      "INSERT INTO review_activity_baseline
-         VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)"
-      (list two-days-ago 0 0 yesterday 2 1 today 5 1))
-     (gnosis-scheduler-accept-review
-      (make-string 64 ?a) id 'success 1000000 today)
-     (let ((before
-            (list
-             (gnosis-sqlite-select
-              gnosis-db "SELECT * FROM review_activity_baseline")
-             (gnosis-sqlite-select gnosis-db "SELECT * FROM review_events"))))
-       (with-temp-buffer
-         (funcall gnosis-dashboard-module-today-stats)
-         (funcall gnosis-dashboard-module-average-rev)
-         (should (string-search "Studied today: 6 attempts" (buffer-string)))
-         (should (string-search "Reviews per active day: 4.00" (buffer-string)))
-         (should (string-search "Review streak: 2 days" (buffer-string))))
-       (unwind-protect
-           (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
-             (gnosis-dashboard-history)
-             (with-current-buffer "*Gnosis History*"
-               (should (equal (list today yesterday two-days-ago)
-                              (mapcar #'car tabulated-list-entries)))
-               (should
-                (equal '(("6" "2") ("2" "1") ("0" "0"))
-                       (mapcar
-                        (lambda (entry)
-                          (mapcar #'substring-no-properties
-                                  (list (aref (cadr entry) 1)
-                                        (aref (cadr entry) 2))))
-                        tabulated-list-entries)))))
-         (when (get-buffer "*Gnosis History*")
-           (kill-buffer "*Gnosis History*")))
-       (should
-        (equal before
-               (list
-                (gnosis-sqlite-select
-                 gnosis-db "SELECT * FROM review_activity_baseline")
-                (gnosis-sqlite-select gnosis-db "SELECT * FROM review_events"))))))))
+    (let* ((today (gnosis--today-int))
+           (yesterday (gnosis--date-to-int (gnosis-date -1)))
+           (two-days-ago (gnosis--date-to-int (gnosis-date -2)))
+           (id (gnosis-test--add-basic-thema "Q" "A"))
+           (evidence (lambda ()
+                       (list (gnosis-sqlite-select gnosis-db "SELECT * FROM review_activity_baseline")
+                             (gnosis-sqlite-select gnosis-db "SELECT * FROM review_events"))))
+           before)
+      (gnosis-sqlite-execute
+       gnosis-db "INSERT INTO review_activity_baseline VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)"
+       (list two-days-ago 0 0 yesterday 2 1 today 5 1))
+      (gnosis-scheduler-accept-review (make-string 64 ?a) id 'success 1000000 today)
+      (setq before (funcall evidence))
+      (with-temp-buffer
+        (funcall gnosis-dashboard-module-today-stats)
+        (funcall gnosis-dashboard-module-average-rev)
+        (dolist (line '("Studied today: 6 attempts" "Reviews per active day: 4.00"
+                        "Review streak: 2 days"))
+          (should (string-search line (buffer-string)))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
+            (gnosis-dashboard-history)
+            (with-current-buffer "*Gnosis History*"
+              (should (equal `((,today "6" "2") (,yesterday "2" "1") (,two-days-ago "0" "0"))
+                             (mapcar (lambda (entry)
+                                       (list (car entry) (aref (cadr entry) 1) (aref (cadr entry) 2)))
+                                     tabulated-list-entries)))))
+        (when (get-buffer "*Gnosis History*") (kill-buffer "*Gnosis History*")))
+      (should (equal before (funcall evidence))))))
 
 (ert-deftest gnosis-test-dashboard-due-count-does-not-materialize-cards ()
   "Counting due cards returns aggregates, with the same new-card limit."
@@ -173,1476 +113,226 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
           (should (string-search (format "Due themata: %d " expected)
                                  (buffer-string))))))))
 
-(ert-deftest gnosis-test-dashboard-sort-total-themata ()
-  "Sort entries by column index 1 (total themata count)."
-  (let ((entry-small '("tag-a" ["tag-a" "5"]))
-        (entry-large '("tag-b" ["tag-b" "20"])))
-    (should (gnosis-dashboard-sort-total-themata entry-small entry-large))
-    (should-not (gnosis-dashboard-sort-total-themata entry-large entry-small))))
+;;; Rows
 
-;; ──────────────────────────────────────────────────────────
-;; Data-formatting function tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-output-themata-basic ()
-  "Output-themata returns correctly formatted entries."
+(ert-deftest gnosis-test-dashboard-rows ()
+  "Each card is one line in the order asked for, its last cell what is due."
   (gnosis-test-with-db
-   (gnosis-test-with-dashboard-state
-    (let* ((id1 (gnosis-test--add-basic-thema "What is 2+2?" "4"
-                                              '("math")))
-           (id2 (gnosis-test--add-basic-thema "Capital?" "Athens"
-                                              '("geo")))
-           (entries (gnosis-dashboard--output-themata (list id1 id2))))
-      ;; Two entries returned
-      (should (= (length entries) 2))
-      ;; Each entry is (id vector)
-      (let* ((e1 (cl-find id1 entries :key #'car))
-             (vec1 (cadr e1)))
-        (should e1)
-        ;; Keimenon is first field
-        (should (string-search "What is 2+2?" (aref vec1 0)))
-        (should (equal (aref vec1 1) ""))
-        (should (equal (aref vec1 4) "Basic"))
-        ;; Never reviewed → "New"
-        (should (equal (aref vec1 5) "New")))))))
-
-(ert-deftest gnosis-test-dashboard-output-themata-due ()
-  "Reviewed themata distinguish overdue dates from due-today and future dates."
-  (gnosis-test-with-db
-   (gnosis-test-with-dashboard-state
-    (let ((id (gnosis-test--add-basic-thema "Q?" "A")))
-      (dolist (case '((-1 . gnosis-dashboard-overdue)
-                      (0 . gnosis-dashboard-due)
-                      (3 . gnosis-dashboard-scheduled)))
-        (let ((offset (car case))
-              (expected-face (cdr case)))
-          (gnosis-sqlite-execute
-           gnosis-db "UPDATE scheduler_state SET reps = 1, due_day = ? WHERE thema_id = ?"
-           (list (gnosis--date-to-int (gnosis-date offset)) id))
-          (let ((due (aref (cadar (gnosis-dashboard--output-themata (list id))) 5)))
-            (should (equal due (apply #'format "%04d-%02d-%02d" (gnosis-date offset))))
-            (should (eq expected-face (get-text-property 0 'face due))))))))))
-
-(ert-deftest gnosis-test-dashboard-output-themata-suspended ()
-  "Suspended themata say so in the due column, set apart; the rest dimmed."
-  (gnosis-test-with-db
-   (gnosis-test-with-dashboard-state
-    (let* ((id1 (gnosis-test--add-basic-thema "Q?" "A" '("t") nil nil 1))
-           (entries (gnosis-dashboard--output-themata (list id1)))
-           (e1 (cl-find id1 entries :key #'car))
-           (vec1 (cadr e1)))
-      (should (equal (aref vec1 5) "Suspended"))
-      (should (eq 'gnosis-dashboard-suspended (get-text-property 0 'face (aref vec1 5))))
-      (seq-doseq (cell (seq-take vec1 5))
-        (unless (string-empty-p cell)
-          (should (eq 'gnosis-dashboard-dim (get-text-property 0 'face cell)))))))))
-
-(ert-deftest gnosis-test-dashboard-scheduler-only-themata-remain-visible ()
-  "Read fresh rows without legacy scheduler records."
-  (gnosis-test-with-db
-    (gnosis-test-with-dashboard-buffer
-      (let ((id 9001))
-        (gnosis-add-thema-fields
-         "basic" "Scheduler only" '("") '("A") "" '("test")
-         1 nil nil id)
+    (gnosis-test--add-basic-thema "See [[id:abc-123][My Node]]\nfor\tdetails" "alpha\nbeta"
+                                  '("math" "algebra") nil 101)
+    (gnosis-test--add-basic-thema "Overdue?" "yes" '("t") nil 102)
+    (gnosis-test--add-basic-thema "Today?" "now" '("t") nil 103)
+    (gnosis-test--add-basic-thema "Later?" "wait" '("t") nil 104)
+    (gnosis-test--add-basic-thema "Resting?" "zz" '("t") nil 105 1)
+    (let* ((day (lambda (offset) (gnosis-date offset)))
+           (text (lambda (offset) (apply #'format "%04d-%02d-%02d" (funcall day offset)))))
+      (pcase-dolist (`(,id . ,offset) '((102 . -1) (103 . 0) (104 . 3)))
+        (gnosis-sqlite-execute
+         gnosis-db "UPDATE scheduler_state SET reps = 1, due_day = ? WHERE thema_id = ?"
+         (list (gnosis--date-to-int (funcall day offset)) id)))
+      (let ((rows (let ((gnosis-sqlite--max-vars 4)) ; two queries
+                    (gnosis-dashboard--output-themata '(104 101 999 105 103 102)))))
         (should (equal
-                 "Suspended"
-                 (aref (cadar (gnosis-dashboard--output-themata (list id))) 5)))
-        (gnosis-update 'scheduler-state '(= suspended 0) `(= thema-id ,id))
-        (should (equal
-                 "New"
-                 (aref (cadar (gnosis-dashboard--output-themata (list id))) 5)))))))
+                 `((104 ["Later?" "" "wait" "t" "Basic" ,(funcall text 3)])
+                   (101 ["See My Node for details" "" "alpha beta" "algebra, math" "Basic" "New"])
+                   (105 ["Resting?" "" "zz" "t" "Basic" "Suspended"])
+                   (103 ["Today?" "" "now" "t" "Basic" ,(funcall text 0)])
+                   (102 ["Overdue?" "" "yes" "t" "Basic" ,(funcall text -1)]))
+                 rows))
+        (should (equal '(gnosis-dashboard-scheduled gnosis-dashboard-new gnosis-dashboard-suspended
+                                                    gnosis-dashboard-due gnosis-dashboard-overdue)
+                       (mapcar (lambda (row) (get-text-property 0 'face (aref (cadr row) 5)))
+                               rows)))))))
 
-(ert-deftest gnosis-test-dashboard-suspend-tag-refreshes-entry ()
-  "Suspend-by-tag makes the next formatted entry reflect SQLite state."
+(ert-deftest gnosis-test-dashboard-columns-fill-the-width ()
+  "The columns fill the window, never so narrow that a heading is cut."
+  (dolist (width '(30 80 120 160))
+    (ert-info ((format "%d" width))
+      (let ((widths (mapcar #'cadr (gnosis-dashboard--compute-column-format width))))
+        (when (>= width 80)
+          (should (= width (+ 2 (* 5 2) (apply #'+ widths)))))
+        (should (>= (nth 0 widths) 10))
+        (should (>= (nth 1 widths) (length "Hypothesis")))
+        (should (>= (nth 5 widths) (length "2026-12-10")))))))
+
+(ert-deftest gnosis-test-dashboard-counts-sort-as-numbers ()
+  "Tag and node counts sort by value: 2 before 10."
   (gnosis-test-with-db
-   (gnosis-test-with-dashboard-buffer
-    (let ((id (gnosis-test--add-basic-thema "Q?" "A" '("math"))))
-      (should (equal
-               (aref (cadar (gnosis-dashboard--output-themata (list id))) 5)
-               "New"))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (let ((current-prefix-arg nil))
-          (gnosis-dashboard-output-tags)
-          (call-interactively (local-key-binding (kbd "s")))))
-      (should (= (gnosis-get 'suspended 'scheduler-state
-                             `(= thema-id ,id)) 1))
-      (should (equal
-               (aref (cadar (gnosis-dashboard--output-themata (list id))) 5)
-               "Suspended"))))))
-
-(ert-deftest gnosis-test-dashboard-output-themata-list-tags ()
-  "List-valued tags are joined with commas."
-  (gnosis-test-with-db
-   (gnosis-test-with-dashboard-state
-    (let* ((id1 (gnosis-test--add-basic-thema "Q?" "A"
-                                              '("math" "algebra")))
-           (entries (gnosis-dashboard--output-themata (list id1)))
-           (vec (cadr (car entries))))
-      ;; Tags field (index 3) should contain both tags
-      (should (string-search "math" (aref vec 3)))
-      (should (string-search "algebra" (aref vec 3)))))))
-
-(ert-deftest gnosis-test-dashboard-output-themata-strips-org-links ()
-  "Org-mode links in keimenon are simplified to description only."
-  (gnosis-test-with-db
-   (gnosis-test-with-dashboard-state
-    (let* ((id1 (gnosis-test--add-basic-thema
-                 "See [[id:abc-123][My Node]] for details" "A"))
-           (entries (gnosis-dashboard--output-themata (list id1)))
-           (vec (cadr (car entries))))
-      ;; Link syntax removed, description kept
-      (should (string-search "My Node" (aref vec 0)))
-      (should-not (string-search "[[id:" (aref vec 0)))))))
-
-(ert-deftest gnosis-test-dashboard-output-themata-strips-newlines ()
-  "Newlines in fields are replaced with spaces."
-  (gnosis-test-with-db
-   (gnosis-test-with-dashboard-state
-    (let* ((id1 (gnosis-test--add-basic-thema "Line1\nLine2" "A"))
-           (entries (gnosis-dashboard--output-themata (list id1)))
-           (vec (cadr (car entries))))
-      (should-not (string-search "\n" (aref vec 0)))
-      (should (string-search "Line1 Line2" (aref vec 0)))))))
-
-(ert-deftest gnosis-test-dashboard-output-tag ()
-  "Output-tag returns (tag count-string)."
-  (gnosis-test-with-db
-   (gnosis-test--add-basic-thema "Q1" "A1" '("math"))
-   (gnosis-test--add-basic-thema "Q2" "A2" '("math" "geo"))
-   (gnosis-test--add-basic-thema "Q3" "A3" '("geo"))
-   (let ((result (gnosis-dashboard-output-tag "math")))
-     (should (equal (car result) "math"))
-     (should (equal (cadr result) "2")))
-   (let ((result (gnosis-dashboard-output-tag "geo")))
-     (should (equal (cadr result) "2")))))
-
-(ert-deftest gnosis-test-dashboard-get-themata-links ()
-  "Get-themata-links returns thema IDs linked to a node."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (_id3 (gnosis-test--add-basic-thema "Q3" "A3"))
-          (node-id "fake-node-uuid"))
-     ;; Link two themata to the node
-     (gnosis-test--add-link id1 node-id)
-     (gnosis-test--add-link id2 node-id)
-     (let ((result (gnosis-dashboard-get-themata-links node-id)))
-       (should (= (length result) 2))
-       ;; source column is TEXT but returns integers
-       (should (member id1 result))
-       (should (member id2 result))))))
-
-;; ──────────────────────────────────────────────────────────
-;; Entry manipulation tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-remove-entries ()
-  "Remove-entries removes matching entries and updates thema-ids."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3")))
-     (gnosis-test-with-dashboard-buffer
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (gnosis-dashboard-themata-mode)
-        (setq tabulated-list-format [("Col" 10 t)])
-        (tabulated-list-init-header)
-        (setq tabulated-list-entries
-              (list (list id1 ["Q1"]) (list id2 ["Q2"]) (list id3 ["Q3"])))
-        (setq gnosis-dashboard-themata-current-ids (list id1 id2 id3))
-        (tabulated-list-print t)
-        ;; Remove id2
-        (gnosis-dashboard--remove-entries (list id2))
-        ;; Two entries remain
-        (should (= (length tabulated-list-entries) 2))
-        (should-not (cl-find id2 tabulated-list-entries :key #'car))
-        ;; Current view state is updated with the rendered entries.
-        (should-not (member id2 gnosis-dashboard-themata-current-ids)))))))
-
-(ert-deftest gnosis-test-dashboard-delete-refresh-keeps-current-ids-exact ()
-  "Refreshing after deletion keeps current IDs equal to rendered entries."
-  (gnosis-test-with-db
-   (let ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-         (id2 (gnosis-test--add-basic-thema "Q2" "A2")))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata (list id1 id2))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (goto-char (point-min))
-        (let ((deleted-id (tabulated-list-get-id)))
-          (cl-letf (((symbol-function 'y-or-n-p)
-                     (lambda (&rest _) t)))
-            (gnosis-dashboard-delete))
-          (gnosis-dashboard-return)
-          (let ((displayed-ids (mapcar #'car tabulated-list-entries)))
-            (should-not (member deleted-id displayed-ids))
-            (should (equal gnosis-dashboard-themata-current-ids
-                           displayed-ids)))))))))
-
-(ert-deftest gnosis-test-dashboard-update-entries ()
-  "Update-entries refreshes data from DB for specified IDs."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Original Q" "A1")))
-     (gnosis-test-with-dashboard-buffer
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (gnosis-dashboard-themata-mode)
-        (setq tabulated-list-format [("K" 10 t) ("H" 10 t) ("A" 10 t)
-                                     ("T" 10 t) ("Ty" 10 t) ("S" 5 t)])
-        (tabulated-list-init-header)
-        ;; Initial entries from DB
-        (let ((initial (gnosis-dashboard--output-themata (list id1))))
-          (setq tabulated-list-entries initial)
-          (tabulated-list-print t)
-          ;; Modify the thema in DB
-          (gnosis-update 'themata '(= keimenon "Updated Q") `(= id ,id1))
-          ;; Refresh
-          (gnosis-dashboard--update-entries (list id1))
-          ;; Entry should reflect the update
-          (let* ((entry (cl-find id1 tabulated-list-entries :key #'car))
-                 (vec (cadr entry)))
-            (should (string-search "Updated Q" (aref vec 0))))))))))
-
-;; ──────────────────────────────────────────────────────────
-;; Buffer rendering tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-render-themata ()
-  "Output-themata renders a buffer with themata-mode active."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("math")))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2" '("geo"))))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata (list id1 id2))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        ;; Themata mode should be active
-        (should (eq major-mode 'gnosis-dashboard-themata-mode))
-        ;; Entries populated
-        (should (= (length tabulated-list-entries) 2))
-        ;; Current state tracked
-        (should (equal (plist-get gnosis-dashboard--current :type) 'themata)))))))
-
-(ert-deftest gnosis-test-dashboard-render-tags ()
-  "Output-tags renders a buffer with tags-mode active."
-  (gnosis-test-with-db
-   (gnosis-test--add-basic-thema "Q1" "A1" '("math"))
-   (gnosis-test--add-basic-thema "Q2" "A2" '("geo"))
-   (gnosis-test-with-dashboard-buffer
-    (gnosis-dashboard-output-tags)
-    (with-current-buffer gnosis-dashboard-buffer-name
-      ;; Tags mode active
-      (should (eq major-mode 'gnosis-dashboard-tags-mode))
-      ;; Two unique tags
-      (should (= (length tabulated-list-entries) 2))))))
-
-(ert-deftest gnosis-test-dashboard-render-themata-stores-ids ()
-  "Output-themata stores current IDs for history navigation."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (ids (list id1 id2)))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata ids)
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (should (equal gnosis-dashboard-themata-current-ids ids)))))))
-
-;; ──────────────────────────────────────────────────────────
-;; Mark/selection tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-mark-all-and-unmark ()
-  "Mark-all collects all IDs, unmark-all clears them."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2")))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata (list id1 id2))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        ;; Mark all
-        (gnosis-dashboard-mark-all)
-        (should (= (length gnosis-dashboard--selected-ids) 2))
-        ;; Unmark all
-        (gnosis-dashboard-unmark-all)
-        (should (null gnosis-dashboard--selected-ids)))))))
-
-;; ──────────────────────────────────────────────────────────
-;; Review count filter tests
-;; ──────────────────────────────────────────────────────────
-
-(defun gnosis-test--set-review-count (id n)
-  "Set authoritative review count N for thema ID."
-  (gnosis-update 'scheduler-state `(= reps ,n) `(= thema-id ,id)))
-
-(ert-deftest gnosis-test-get-themata-by-reviews-basic ()
-  "Get themata filtered by review count."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3")))
-     ;; All start at n=0
-     (gnosis-test--set-review-count id2 3)
-     (gnosis-test--set-review-count id3 5)
-     ;; max-reviews=0: only never-reviewed
-     (let ((result (gnosis-get-themata-by-reviews 0)))
-       (should (= (length result) 1))
-       (should (member id1 result)))
-     ;; max-reviews=3: id1 (0) and id2 (3)
-     (let ((result (gnosis-get-themata-by-reviews 3)))
-       (should (= (length result) 2))
-       (should (member id1 result))
-       (should (member id2 result)))
-     ;; max-reviews=5: all three
-     (let ((result (gnosis-get-themata-by-reviews 5)))
-       (should (= (length result) 3))))))
-
-(ert-deftest gnosis-test-get-themata-by-reviews-with-subset ()
-  "Get themata by review count restricted to a subset."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3")))
-     ;; All at n=0
-     (gnosis-test--set-review-count id3 5)
-     ;; Restrict to id1 and id3 with max-reviews=0
-     (let ((result (gnosis-get-themata-by-reviews 0 (list id1 id3))))
-       (should (= (length result) 1))
-       (should (member id1 result))))))
-
-(ert-deftest gnosis-test-dashboard-show-new-renders ()
-  "Show-new renders matching themata in the dashboard."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "New Q" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Old Q" "A2")))
-     (gnosis-test--set-review-count id2 5)
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-themata-show-new 0)
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (should (eq major-mode 'gnosis-dashboard-themata-mode))
-        (should (= (length tabulated-list-entries) 1))
-        (should (equal (caar tabulated-list-entries) id1)))))))
-
-(ert-deftest gnosis-test-dashboard-filter-by-reviews ()
-  "Filter current themata by review count."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3")))
-     (gnosis-test--set-review-count id2 2)
-     (gnosis-test--set-review-count id3 5)
-     (gnosis-test-with-dashboard-buffer
-      ;; Start with all themata displayed
-      (gnosis-dashboard-output-themata (list id1 id2 id3))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (should (= (length tabulated-list-entries) 3))
-        ;; Filter to max 2 reviews
-        (gnosis-dashboard-filter-themata-by-reviews 2)
-        (should (= (length tabulated-list-entries) 2))
-        (let ((displayed-ids (mapcar #'car tabulated-list-entries)))
-          (should (member id1 displayed-ids))
-          (should (member id2 displayed-ids))
-          (should-not (member id3 displayed-ids))))))))
-
-(ert-deftest gnosis-test-dashboard-themata-back-restores-view-and-point ()
-  "Themata Back restores the previous IDs and point."
-  (gnosis-test-with-db
-    (let* ((id1 (gnosis-test--add-basic-thema "Needle" "A1"))
-           (id2 (gnosis-test--add-basic-thema "Other" "A2"))
-           (ids (list id1 id2)))
-      (gnosis-test-with-dashboard-buffer
-        (gnosis-dashboard-output-themata ids)
-        (with-current-buffer gnosis-dashboard-buffer-name
-          (gnosis-dashboard--goto-id id2)
-          (gnosis-dashboard-filter-themata "Needle")
-          (should (equal gnosis-dashboard-themata-current-ids (list id1)))
-          (gnosis-dashboard-themata-back)
-          (should (equal gnosis-dashboard-themata-current-ids ids))
-          (should (equal (tabulated-list-get-id) id2)))))))
-
-(ert-deftest gnosis-test-dashboard-themata-back-restores-deferred-point ()
-  "Themata Back restores point after progressive rendering finishes."
-  (gnosis-test-with-db
-    (let* ((id1 (gnosis-test--add-basic-thema "Needle" "A1"))
-           (id2 (gnosis-test--add-basic-thema "Other 2" "A2"))
-           (id3 (gnosis-test--add-basic-thema "Other 3" "A3"))
-           (id4 (gnosis-test--add-basic-thema "Other 4" "A4"))
-           (ids (list id1 id2 id3 id4))
-           (gnosis-dashboard-render-chunk-size 1)
-           timers)
-      (gnosis-test-with-dashboard-buffer
-        (cl-letf (((symbol-function 'run-with-timer)
-                   (lambda (_seconds _repeat function &rest args)
-                     (setq timers
-                           (append timers (list (cons function args)))))))
-          (cl-labels ((drain-timers ()
-                        (while timers
-                          (pcase-let ((`(,function . ,args) (pop timers)))
-                            (apply function args)))))
-            (gnosis-dashboard-output-themata ids)
-            (drain-timers)
-            (with-current-buffer gnosis-dashboard-buffer-name
-              (gnosis-dashboard--goto-id id4)
-              (gnosis-dashboard-filter-themata "Needle")
-              (gnosis-dashboard-themata-back)
-              (drain-timers)
-              (should (equal (tabulated-list-get-id) id4)))))))))
-
-(ert-deftest gnosis-test-dashboard-nodes-back-crosses-view-modes ()
-  "Node history restores exact node view and point across related views."
-  (gnosis-test-with-db
-    (let ((thema-id (gnosis-test--add-basic-thema "Q" "A")))
-      (gnosis--insert-into
-       'nodes '(["n1" "one.org" "One" 0 nil "0" "one"]
-                ["n2" "two.org" "Two" 0 nil "0" "two"]))
-      (gnosis--insert-into 'node-links '(["n1" "n2"]))
-      (gnosis-test--add-link thema-id "n1")
-      (gnosis-test-with-dashboard-buffer
-        (gnosis-dashboard-output-nodes '("n1" "n2"))
-        (with-current-buffer gnosis-dashboard-buffer-name
-          (gnosis-dashboard--goto-id "n1")
-          (gnosis-dashboard-nodes-show-links)
-          (should (equal gnosis-dashboard-nodes-current-ids '("n2")))
-          (gnosis-dashboard-nodes-back)
-          (should (equal (sort (copy-sequence gnosis-dashboard-nodes-current-ids)
-                               #'string<)
-                         '("n1" "n2")))
-          (should (equal (tabulated-list-get-id) "n1"))
-          (gnosis-dashboard-nodes-show-themata-links)
-          (should (eq major-mode 'gnosis-dashboard-themata-mode))
-          (gnosis-dashboard-themata-back)
-          (should (eq major-mode 'gnosis-dashboard-nodes-mode))
-          (should (equal (tabulated-list-get-id) "n1")))))))
-
-(ert-deftest gnosis-test-dashboard-filtered-tags-survive-cross-mode-back ()
-  "Back from a thema restores the filtered tag view and point."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Q1" "A1" '("alpha"))
-    (gnosis-test--add-basic-thema "Q2" "A2" '("alpine"))
-    (gnosis-test--add-basic-thema "Q3" "A3" '("beta"))
+    (dotimes (n 10)
+      (gnosis-test--add-basic-thema "Q" "A" (if (< n 2) '("few" "many") '("many")) nil (1+ n)))
+    (gnosis--insert-into 'nodes '(["a" "a.org" "Zeta" 0 nil "0" "a"]
+                                  ["b" "b.org" "Eta" 0 nil "0" "b"]))
+    (gnosis--insert-into 'thema-links (cl-loop for n from 1 to 10 collect (vector n "a")))
+    (gnosis--insert-into 'thema-links '([1 "b"] [2 "b"]))
     (gnosis-test-with-dashboard-buffer
       (gnosis-dashboard-output-tags)
-      (with-current-buffer gnosis-dashboard-buffer-name
-        (gnosis-dashboard-filter-tags "^a")
-        (gnosis-dashboard--goto-id "alpine")
-        (gnosis-dashboard-tag-view-themata)
-        (should (eq major-mode 'gnosis-dashboard-themata-mode))
-        (gnosis-dashboard-themata-back)
-        (should (eq major-mode 'gnosis-dashboard-tags-mode))
-        (should (equal (sort (copy-sequence gnosis-dashboard-tags-current)
-                             #'string<)
-                       '("alpha" "alpine")))
-        (should (equal (tabulated-list-get-id) "alpine"))))))
+      (tabulated-list-sort 1)
+      (should (equal '(("few" ["few" "2"]) ("many" ["many" "10"])) tabulated-list-entries))
+      (gnosis-dashboard-output-nodes)
+      (gnosis-dashboard-nodes-sort-by-themata)
+      (should (equal '("a" "b") (gnosis-test-dashboard--ids)))
+      (gnosis-dashboard-nodes-sort-by-title)
+      (should (equal '("b" "a") (gnosis-test-dashboard--ids))))))
 
-(ert-deftest gnosis-test-dashboard-view-by-tags-back-restores-all-tags ()
-  "Back from main tag filtering restores the complete tags view."
+(ert-deftest gnosis-test-dashboard-review-count-filters ()
+  "New cards come from the whole collection, or from the view being filtered."
   (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Q1" "A1" '("alpha"))
-    (gnosis-test--add-basic-thema "Q2" "A2" '("beta"))
+    (pcase-dolist (`(,id . ,reps) '((101 . 0) (102 . 3) (103 . 5) (104 . 0)))
+      (gnosis-test--add-basic-thema "Q" "A" nil nil id)
+      (gnosis-update 'scheduler-state `(= reps ,reps) `(= thema-id ,id)))
     (gnosis-test-with-dashboard-buffer
-      (cl-letf (((symbol-function 'run-with-timer) #'ignore)
-                ((symbol-function 'keymap-popup) #'ignore)
-                ((symbol-function 'gnosis-tags-filter-prompt)
-                 (lambda () '(("alpha") . nil))))
-        (gnosis-dashboard)
-        (with-current-buffer gnosis-dashboard-buffer-name
-          (should (eq major-mode 'gnosis-dashboard-mode))
-          (gnosis-dashboard-view-by-tags)
-          (let ((view (car gnosis-dashboard--history)))
-            (should (eq (plist-get view :type) 'tags))
-            (should-not (plist-get view :id))
-            (should (equal (sort (copy-sequence (plist-get view :items))
-                                 #'string<)
-                           '("alpha" "beta"))))
-          (gnosis-dashboard-themata-back)
-          (should (eq major-mode 'gnosis-dashboard-tags-mode))
-          (should (equal (sort (copy-sequence gnosis-dashboard-tags-current)
-                               #'string<)
-                         '("alpha" "beta")))
-          (should (= (point) (point-min))))))))
+      (pcase-dolist (`(,limit . ,expected) '((0 101 104) (3 101 102 104) (5 101 102 103 104)))
+        (gnosis-dashboard-themata-show-new limit)
+        (should (equal expected (sort (gnosis-test-dashboard--ids) #'<))))
+      (gnosis-dashboard-output-themata '(101 102 103))
+      (gnosis-dashboard-filter-themata-by-reviews 3)
+      (should (equal '(101 102) (sort (gnosis-test-dashboard--ids) #'<))))))
 
-(ert-deftest gnosis-test-dashboard-view-by-tags-back-restores-empty-tags ()
-  "Back from accepted main filtering restores an empty tags view."
+;;; Back
+
+(ert-deftest gnosis-test-dashboard-themata-back ()
+  "Back from a filter restores the cards and the row, though loaded late."
   (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Q1" "A1")
-    (gnosis-sqlite-execute gnosis-db "DELETE FROM thema_tag")
-    (gnosis-test-with-dashboard-buffer
-      (cl-letf (((symbol-function 'run-with-timer) #'ignore)
-                ((symbol-function 'keymap-popup) #'ignore)
-                ((symbol-function 'gnosis-tags-filter-prompt)
-                 (lambda () '(nil . nil))))
-        (gnosis-dashboard)
-        (with-current-buffer gnosis-dashboard-buffer-name
-          (should (eq major-mode 'gnosis-dashboard-mode))
-          (gnosis-dashboard-view-by-tags)
-          (should (equal (car gnosis-dashboard--history)
-                         `(:type tags :database ,gnosis-db :id nil :items nil)))
-          (gnosis-test--add-basic-thema "Q2" "A2" '("new"))
-          (should (equal (gnosis-select 'tag 'thema-tag) '(("new"))))
-          (gnosis-dashboard-themata-back)
-          (should (eq major-mode 'gnosis-dashboard-tags-mode))
-          (should-not gnosis-dashboard-tags-current)
-          (should (= (point) (point-min))))))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table geometry tests
-;; ──────────────────────────────────────────────────────────
-
-(defun gnosis-test-dashboard-table--draw (format padding cells)
-  "Draw one row of CELLS by FORMAT and PADDING; return its line."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format format
-          tabulated-list-padding padding)
-    (gnosis-dashboard-table-append (list (list 42 cells)))
-    (buffer-string)))
-
-(ert-deftest gnosis-test-dashboard-table-pads-and-separates ()
-  "Padding, then each cell padded to its width, one space between."
-  (should (equal "  hi         world\n"
-                 (substring-no-properties
-                  (gnosis-test-dashboard-table--draw
-                   [("Col1" 10 t) ("Col2" 5 t)] 2 ["hi" "world"])))))
-
-(ert-deftest gnosis-test-dashboard-table-right-align ()
-  "A right-aligned cell is padded on its left."
-  (should (equal "        hi x\n"
-                 (substring-no-properties
-                  (gnosis-test-dashboard-table--draw
-                   [("A" 10 t :right-align t) ("B" 1 t)] 0 ["hi" "x"])))))
-
-(ert-deftest gnosis-test-dashboard-table-last-column-whole ()
-  "The last column is drawn whole; right aligned, it keeps its width."
-  (should (equal "ab longer than its width\n"
-                 (substring-no-properties
-                  (gnosis-test-dashboard-table--draw
-                   [("A" 2 t) ("B" 3 t)] 0 ["ab" "longer than its width"]))))
-  (should (equal "ab    7\n"
-                 (substring-no-properties
-                  (gnosis-test-dashboard-table--draw
-                   [("A" 2 t) ("B" 4 t :right-align t)] 0 ["ab" "7"])))))
-
-(ert-deftest gnosis-test-dashboard-table-line-properties ()
-  "A row carries its id, entry and list row; a cell its column name."
-  (let* ((cols (vector "hello" "world"))
-         (line (gnosis-test-dashboard-table--draw [("Col1" 10 t) ("Col2" 5 t)] 2 cols)))
-    (should (equal 42 (get-text-property 0 'tabulated-list-id line)))
-    (should (equal cols (get-text-property 0 'tabulated-list-entry line)))
-    (should (equal '(:id 42 :kind entry) (get-text-property 0 'romacs-list-row line)))
-    (should (equal "Col1" (get-text-property 2 'tabulated-list-column-name line)))
-    (should (equal "Col2" (get-text-property (string-search "world" line)
-                                             'tabulated-list-column-name line)))
-    (should (equal 42 (get-text-property (1- (length line)) 'tabulated-list-id line)))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table entry operation tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-replace-entry ()
-  "Replace-entry swaps a single line without full re-render."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])
-            (3 ["Carol" "300"])))
-    (tabulated-list-print)
-    ;; Verify Bob is present
-    (goto-char (point-min))
-    (should (search-forward "Bob" nil t))
-    ;; Replace Bob's entry
-    (gnosis-dashboard-table-replace 2 ["Robert" "250"])
-    ;; Bob is gone, Robert is present
-    (goto-char (point-min))
-    (should-not (search-forward "Bob" nil t))
-    (goto-char (point-min))
-    (should (search-forward "Robert" nil t))
-    ;; Other entries untouched
-    (goto-char (point-min))
-    (should (search-forward "Alice" nil t))
-    (goto-char (point-min))
-    (should (search-forward "Carol" nil t))
-    ;; tabulated-list-get-id works on the replaced line
-    (goto-char (point-min))
-    (while (and (not (eobp))
-                (not (equal (tabulated-list-get-id) 2)))
-      (forward-line 1))
-    (should (equal (tabulated-list-get-id) 2))
-    ;; Total line count unchanged (3 entries)
-    (should (= (count-lines (point-min) (point-max)) 3))))
-
-(ert-deftest gnosis-test-dashboard-table-replace-entry-preserves-point ()
-  "Replace-entry preserves cursor position."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice"])
-            (2 ["Bob"])
-            (3 ["Carol"])))
-    (tabulated-list-print)
-    ;; Position on Carol (line 3)
-    (goto-char (point-min))
-    (forward-line 2)
-    (should (equal (tabulated-list-get-id) 3))
-    ;; Replace Alice (line 1) -- cursor should stay on Carol
-    (gnosis-dashboard-table-replace 1 ["Alicia"])
-    (should (equal (tabulated-list-get-id) 3))))
-
-(ert-deftest gnosis-test-dashboard-table-replace-entry-nonexistent ()
-  "Replace-entry with nonexistent ID is a no-op."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries '((1 ["Alice"])))
-    (tabulated-list-print)
-    (let ((before (buffer-string)))
-      (gnosis-dashboard-table-replace 999 ["Ghost"])
-      (should (equal (buffer-string) before)))))
-
-(ert-deftest gnosis-test-dashboard-table-delete-entry ()
-  "Delete-entry removes a single line without full re-render."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])
-            (3 ["Carol" "300"])))
-    (tabulated-list-print)
-    (should (= (count-lines (point-min) (point-max)) 3))
-    ;; Delete Bob
-    (gnosis-dashboard-table-delete 2)
-    ;; Bob is gone
-    (goto-char (point-min))
-    (should-not (search-forward "Bob" nil t))
-    ;; Others remain
-    (goto-char (point-min))
-    (should (search-forward "Alice" nil t))
-    (goto-char (point-min))
-    (should (search-forward "Carol" nil t))
-    ;; Line count decreased
-    (should (= (count-lines (point-min) (point-max)) 2))
-    ;; tabulated-list-get-id works on remaining lines
-    (goto-char (point-min))
-    (should (equal (tabulated-list-get-id) 1))
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 3))))
-
-(ert-deftest gnosis-test-dashboard-table-delete-entry-preserves-point ()
-  "Delete-entry preserves cursor position."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice"])
-            (2 ["Bob"])
-            (3 ["Carol"])))
-    (tabulated-list-print)
-    ;; Position on Carol (line 3)
-    (goto-char (point-min))
-    (forward-line 2)
-    (should (equal (tabulated-list-get-id) 3))
-    ;; Delete Alice (line 1) -- cursor should stay on Carol
-    (gnosis-dashboard-table-delete 1)
-    (should (equal (tabulated-list-get-id) 3))))
-
-(ert-deftest gnosis-test-dashboard-table-delete-entry-nonexistent ()
-  "Delete-entry with nonexistent ID is a no-op."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries '((1 ["Alice"])))
-    (tabulated-list-print)
-    (let ((before (buffer-string)))
-      (gnosis-dashboard-table-delete 999)
-      (should (equal (buffer-string) before)))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table-print tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-print-basic ()
-  "gnosis-dashboard-table-print renders entries into the buffer."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])
-            (3 ["Carol" "300"])))
-    (gnosis-dashboard-table-print)
-    ;; All entries present
-    (goto-char (point-min))
-    (should (search-forward "Alice" nil t))
-    (goto-char (point-min))
-    (should (search-forward "Bob" nil t))
-    (goto-char (point-min))
-    (should (search-forward "Carol" nil t))
-    ;; Correct line count
-    (should (= (count-lines (point-min) (point-max)) 3))
-    ;; tabulated-list-id properties are set
-    (goto-char (point-min))
-    (should (equal (get-text-property (point) 'tabulated-list-id) 1))
-    (forward-line 1)
-    (should (equal (get-text-property (point) 'tabulated-list-id) 2))
-    (forward-line 1)
-    (should (equal (get-text-property (point) 'tabulated-list-id) 3))))
-
-(ert-deftest gnosis-test-dashboard-table-print-sorting ()
-  "gnosis-dashboard-table-print sorts entries by tabulated-list-sort-key."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Charlie" "300"])
-            (2 ["Alice" "100"])
-            (3 ["Bob" "200"])))
-    ;; Sort by Name ascending (flip=nil)
-    (setq tabulated-list-sort-key (cons "Name" nil))
-    (gnosis-dashboard-table-print)
-    ;; First entry should be Alice
-    (goto-char (point-min))
-    (should (equal (get-text-property (point) 'tabulated-list-id) 2))
-    ;; Second should be Bob
-    (forward-line 1)
-    (should (equal (get-text-property (point) 'tabulated-list-id) 3))
-    ;; Third should be Charlie
-    (forward-line 1)
-    (should (equal (get-text-property (point) 'tabulated-list-id) 1))))
-
-(ert-deftest gnosis-test-dashboard-table-print-sorting-descending ()
-  "gnosis-dashboard-table-print respects descending sort (flip=t)."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])
-            (3 ["Charlie" "300"])))
-    ;; Sort by Name descending (flip=t)
-    (setq tabulated-list-sort-key (cons "Name" t))
-    (gnosis-dashboard-table-print)
-    ;; First entry should be Charlie
-    (goto-char (point-min))
-    (should (equal (get-text-property (point) 'tabulated-list-id) 3))
-    (forward-line 1)
-    (should (equal (get-text-property (point) 'tabulated-list-id) 2))
-    (forward-line 1)
-    (should (equal (get-text-property (point) 'tabulated-list-id) 1))))
-
-(ert-deftest gnosis-test-dashboard-table-print-remember-pos ()
-  "gnosis-dashboard-table-print restores cursor to saved entry ID."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice"])
-            (2 ["Bob"])
-            (3 ["Carol"])))
-    (gnosis-dashboard-table-print)
-    ;; Position on Bob
-    (goto-char (point-min))
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 2))
-    ;; Re-render with remember-pos
-    (gnosis-dashboard-table-print t)
-    ;; Should still be on Bob
-    (should (equal (tabulated-list-get-id) 2))))
-
-(ert-deftest gnosis-test-dashboard-table-print-empty ()
-  "gnosis-dashboard-table-print with no entries produces empty buffer."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries nil)
-    (gnosis-dashboard-table-print)
-    (should (= (buffer-size) 0))))
-
-(ert-deftest gnosis-test-dashboard-table-print-remember-pos-column ()
-  "gnosis-dashboard-table-print restores both entry and column position."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])
-            (3 ["Carol" "300"])))
-    (gnosis-dashboard-table-print)
-    ;; Position on Bob, move into the line
-    (goto-char (point-min))
-    (forward-line 1)
-    (move-to-column 10)
-    (let ((col (current-column)))
-      (should (equal (tabulated-list-get-id) 2))
-      ;; Re-render with remember-pos
-      (gnosis-dashboard-table-print t)
-      ;; Same entry and column
-      (should (equal (tabulated-list-get-id) 2))
-      (should (= (current-column) col)))))
-
-(ert-deftest gnosis-test-dashboard-table-print-sorted-same-as-tabulated-list ()
-  "gnosis-dashboard-table-print with sort key produces same order as tabulated-list-print."
-  (let ((entries '((1 ["Charlie" "300"])
-                   (2 ["Alice" "100"])
-                   (3 ["Bob" "200"]))))
-    ;; tabulated-list-print with sort
-    (let (tl-ids)
-      (with-temp-buffer
-        (tabulated-list-mode)
-        (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-              tabulated-list-padding 2
-              tabulated-list-sort-key (cons "Name" nil)
-              tabulated-list-entries (copy-sequence entries))
-        (tabulated-list-init-header)
-        (tabulated-list-print)
-        (goto-char (point-min))
-        (while (not (eobp))
-          (push (tabulated-list-get-id) tl-ids)
-          (forward-line 1))
-        (setq tl-ids (nreverse tl-ids)))
-      ;; gnosis-dashboard-table-print with same sort
-      (let (our-ids)
-        (with-temp-buffer
-          (tabulated-list-mode)
-          (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-                tabulated-list-padding 2
-                tabulated-list-sort-key (cons "Name" nil)
-                tabulated-list-entries (copy-sequence entries))
-          (tabulated-list-init-header)
-          (gnosis-dashboard-table-print)
-          (goto-char (point-min))
-          (while (not (eobp))
-            (push (tabulated-list-get-id) our-ids)
-            (forward-line 1))
-          (setq our-ids (nreverse our-ids)))
-        (should (equal tl-ids our-ids))))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table-append tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-insert-basic ()
-  "Append draws every entry, one line each, with its properties."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (gnosis-dashboard-table-append '((1 ["Alice" "100"]) (2 ["Bob" "200"])))
-    (should (string-search "Alice" (buffer-string)))
-    (should (string-search "Bob" (buffer-string)))
-    (should (equal 1 (get-text-property (point-min) 'tabulated-list-id)))
-    (should (= 2 (count-lines (point-min) (point-max))))))
-
-(ert-deftest gnosis-test-dashboard-table-insert-empty ()
-  "Appending no entries leaves the buffer empty."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (gnosis-dashboard-table-append nil)
-    (should (equal "" (buffer-string)))))
-
-(ert-deftest gnosis-test-dashboard-table-insert-padding ()
-  "Padding adds that many leading columns."
-  (dolist (padding '(0 1 4))
-    (should (equal (concat (make-string padding ?\s) "Alice\n")
-                   (substring-no-properties
-                    (gnosis-test-dashboard-table--draw [("Name" 20 t)] padding ["Alice"]))))))
-
-(ert-deftest gnosis-test-dashboard-table-insert-lisp-rows ()
-  "A row the primitive leaves draws in Lisp, the same as the rest."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 8 t) ("Val" 3 t)]
-          tabulated-list-padding 2)
-    (gnosis-dashboard-table-append
-     (list (list 1 (vector "plain" "1"))
-           (list 2 (vector (propertize "shown" 'display "shown") "2"))
-           (list 3 (vector "tab here" "3"))
-           (list 4 (vector "plain" "4"))))
-    (should (equal (concat "  plain    1\n  shown    2\n  tab here 3\n"
-                           "  plain    4\n")
-                   (buffer-substring-no-properties (point-min) (point-max))))
-    (goto-char (point-min))
-    (forward-line 2)
-    (should (= 3 (tabulated-list-get-id)))
-    (should (equal "Val" (get-text-property (+ (point) 11) 'tabulated-list-column-name)))))
-
-;; ──────────────────────────────────────────────────────────
-;; tabulated-list--get-sorter tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-get-sorter-nil-key ()
-  "No sorter when tabulated-list-sort-key is nil."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-sort-key nil)
-    (should (null (tabulated-list--get-sorter)))))
-
-(ert-deftest gnosis-test-dashboard-table-get-sorter-unsortable ()
-  "No sorter when column has nil (not sortable) predicate."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 nil) ("Val" 10 t)])
-    (setq tabulated-list-sort-key (cons "Name" nil))
-    (should (null (tabulated-list--get-sorter)))))
-
-(ert-deftest gnosis-test-dashboard-table-get-sorter-default-ascending ()
-  "Default sorter (t predicate) sorts by string< ascending."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-sort-key (cons "Name" nil))
-    (let ((sorter (tabulated-list--get-sorter)))
-      (should (functionp sorter))
-      ;; "Alice" < "Bob"
-      (should (funcall sorter '(1 ["Alice" "x"]) '(2 ["Bob" "y"])))
-      ;; "Bob" NOT < "Alice"
-      (should-not (funcall sorter '(2 ["Bob" "y"]) '(1 ["Alice" "x"]))))))
-
-(ert-deftest gnosis-test-dashboard-table-get-sorter-default-descending ()
-  "Default sorter with flip=t reverses to descending."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)])
-    (setq tabulated-list-sort-key (cons "Name" t))
-    (let ((sorter (tabulated-list--get-sorter)))
-      (should (functionp sorter))
-      ;; Flipped: "Bob" before "Alice"
-      (should (funcall sorter '(2 ["Bob" "y"]) '(1 ["Alice" "x"])))
-      (should-not (funcall sorter '(1 ["Alice" "x"]) '(2 ["Bob" "y"]))))))
-
-(ert-deftest gnosis-test-dashboard-table-get-sorter-equal-elements ()
-  "Sorter returns nil for equal elements in both directions.
-This is the critical bug fix: (not nil) => t was wrong."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    ;; Ascending: equal elements
-    (setq tabulated-list-sort-key (cons "Name" nil))
-    (let ((sorter (tabulated-list--get-sorter)))
-      (should-not (funcall sorter '(1 ["Alice"]) '(2 ["Alice"]))))
-    ;; Descending: equal elements must ALSO return nil
-    (setq tabulated-list-sort-key (cons "Name" t))
-    (let ((sorter (tabulated-list--get-sorter)))
-      (should-not (funcall sorter '(1 ["Alice"]) '(2 ["Alice"]))))))
-
-(ert-deftest gnosis-test-dashboard-table-get-sorter-custom-predicate ()
-  "Custom function predicate is called correctly."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format
-          [("Name" 20 t)
-           ("Count" 10 (lambda (a b)
-                         (< (string-to-number (aref (cadr a) 1))
-                            (string-to-number (aref (cadr b) 1)))))])
-    (setq tabulated-list-sort-key (cons "Count" nil))
-    (let ((sorter (tabulated-list--get-sorter)))
-      (should (funcall sorter '(1 ["x" "5"]) '(2 ["y" "10"])))
-      (should-not (funcall sorter '(2 ["y" "10"]) '(1 ["x" "5"]))))))
-
-;; ──────────────────────────────────────────────────────────
-;; tabulated-list-sort tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-sort-by-column-name ()
-  "tabulated-list-sort detects column at point and sorts."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Charlie" "300"])
-            (2 ["Alice" "100"])
-            (3 ["Bob" "200"])))
-    (gnosis-dashboard-table-print)
-    ;; Move past padding to column text
-    (goto-char (point-min))
-    (move-to-column 2)
-    (tabulated-list-sort)
-    ;; After sorting by Name ascending, Alice should be first
-    (goto-char (point-min))
-    (should (equal (tabulated-list-get-id) 2))
-    ;; Sort key was set
-    (should (equal (car tabulated-list-sort-key) "Name"))
-    (should-not (cdr tabulated-list-sort-key))))
-
-(ert-deftest gnosis-test-dashboard-table-sort-toggle-direction ()
-  "Pressing tabulated-list-sort twice on same column flips direction."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])
-            (3 ["Charlie" "300"])))
-    (gnosis-dashboard-table-print)
-    ;; Move past padding to column text
-    (goto-char (point-min))
-    (move-to-column 2)
-    ;; First sort: ascending
-    (tabulated-list-sort)
-    (goto-char (point-min))
-    (should (equal (tabulated-list-get-id) 1))  ;; Alice first
-    ;; Move past padding again for second sort
-    (move-to-column 2)
-    ;; Second sort: descending
-    (tabulated-list-sort)
-    (goto-char (point-min))
-    (should (equal (tabulated-list-get-id) 3))))  ;; Charlie first
-
-(ert-deftest gnosis-test-dashboard-table-sort-by-column-number ()
-  "tabulated-list-sort with numeric prefix sorts by column index."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Charlie" "100"])
-            (2 ["Alice" "300"])
-            (3 ["Bob" "200"])))
-    (gnosis-dashboard-table-print)
-    ;; Sort by column 1 ("Val") ascending
-    (tabulated-list-sort 1)
-    (goto-char (point-min))
-    ;; "100" < "200" < "300" (string<)
-    (should (equal (tabulated-list-get-id) 1))   ;; Charlie "100"
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 3))   ;; Bob "200"
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 2)))) ;; Alice "300"
-
-(ert-deftest gnosis-test-dashboard-table-sort-preserves-position ()
-  "tabulated-list-sort preserves cursor on the same entry."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Charlie"])
-            (2 ["Alice"])
-            (3 ["Bob"])))
-    (gnosis-dashboard-table-print)
-    ;; Position on Bob (line 3)
-    (goto-char (point-min))
-    (forward-line 2)
-    (should (equal (tabulated-list-get-id) 3))
-    ;; Sort — Bob should still be under cursor
-    (tabulated-list-sort 0)
-    (should (equal (tabulated-list-get-id) 3))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard--compute-column-format tests
-;; ──────────────────────────────────────────────────────────
-
-(defun gnosis-test-dashboard--face-in (id column)
-  "The face of the first character of COLUMN in the row of ID."
-  (save-excursion
-    (gnosis-dashboard-table-goto id)
-    (get-text-property
-     (cl-loop for at from (pos-bol) below (pos-eol)
-              when (equal column (get-text-property at 'tabulated-list-column-name))
-              return at)
-     'face)))
-
-(ert-deftest gnosis-test-dashboard-themata-column-faces ()
-  "Secondary columns carry faces; a Due or suspended cell's own face wins."
-  (let ((fmt (gnosis-dashboard--compute-column-format 160)))
-    (should (equal '(nil gnosis-dashboard-hypothesis gnosis-dashboard-answer
-                     gnosis-dashboard-tags gnosis-dashboard-type nil)
-                   (mapcar (lambda (column) (plist-get (nthcdr 3 column) :face)) fmt)))
-    (with-temp-buffer
-      (tabulated-list-mode)
-      (setq tabulated-list-format fmt
-            tabulated-list-padding 2
-            tabulated-list-entries
-            (mapcar (lambda (row) (gnosis-dashboard--format-entry row 20261209))
-                    '((1 "Line one\nline\ttwo" ("a\tb") ("answer") "(tag)" "basic" 0 20261210 3)
-                      (2 "Overdue" ("hint") ("answer") "(tag)" "basic" 0 20261201 3)
-                      (3 "Today" ("hint") ("answer") "(tag)" "basic" 0 20261209 3)
-                      (4 "Resting" ("hint") ("answer") "(tag)" "basic" 1 20261210 3))))
-      (gnosis-dashboard-table-print)
-      (should (= 4 (count-lines (point-min) (point-max))))
-      (should-not (string-search "\t" (buffer-string)))
-      (should-not (gnosis-test-dashboard--face-in 1 "Keimenon"))
-      (should (eq 'gnosis-dashboard-hypothesis (gnosis-test-dashboard--face-in 1 "Hypothesis")))
-      (should (eq 'gnosis-dashboard-answer (gnosis-test-dashboard--face-in 1 "Answer")))
-      (should (eq 'gnosis-dashboard-tags (gnosis-test-dashboard--face-in 1 "Tags")))
-      (should (eq 'gnosis-dashboard-type (gnosis-test-dashboard--face-in 1 "Type")))
-      (should (eq 'gnosis-dashboard-scheduled (gnosis-test-dashboard--face-in 1 "Due")))
-      (should (eq 'gnosis-dashboard-overdue (gnosis-test-dashboard--face-in 2 "Due")))
-      (should (eq 'gnosis-dashboard-due (gnosis-test-dashboard--face-in 3 "Due")))
-      ;; A suspended row is dimmed over every column's face, its Due set apart.
-      (should (eq 'gnosis-dashboard-dim (gnosis-test-dashboard--face-in 4 "Keimenon")))
-      (should (eq 'gnosis-dashboard-dim (gnosis-test-dashboard--face-in 4 "Answer")))
-      (should (eq 'gnosis-dashboard-suspended (gnosis-test-dashboard--face-in 4 "Due"))))))
-
-(ert-deftest gnosis-test-dashboard-compute-column-format ()
-  "compute-column-format returns a 6-column format vector."
-  (let ((fmt (gnosis-dashboard--compute-column-format 120)))
-    (should (vectorp fmt))
-    (should (= (length fmt) 6))
-    ;; Column names
-    (should (equal (car (aref fmt 0)) "Keimenon"))
-    (should (equal (car (aref fmt 5)) "Due"))
-    ;; Widths are positive
-    (dotimes (i 6)
-      (should (> (nth 1 (aref fmt i)) 0)))))
-
-(ert-deftest gnosis-test-dashboard-compute-column-format-fills-the-width ()
-  "The columns, padding, gaps and Due fill the width: no column goes
-unused, the Keimenon takes what is left, Hypothesis fits its heading."
-  (dolist (width '(80 120 160))
-    (let ((fmt (gnosis-dashboard--compute-column-format width)))
-      (should (= width (+ 2 (* 5 2) (cl-loop for column across fmt sum (nth 1 column)))))
-      (should (>= (nth 1 (aref fmt 1)) (length "Hypothesis")))
-      (should (>= (nth 1 (aref fmt 2)) (length "Bulgarian")))
-      (should (= (nth 1 (aref fmt 0)) (cl-loop for column across fmt maximize (nth 1 column))))))
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format (gnosis-dashboard--compute-column-format 80)
-          tabulated-list-padding 2
-          tabulated-list-entries
-          (list (gnosis-dashboard--format-entry
-                 '(1 "Keimenon" ("Hypothesis") ("Bulgarian") "(tag)" "basic" 0 20261210 3) 20261209)))
-    (gnosis-dashboard-table-print)
-    (goto-char (point-min))
-    ;; 10-char Due date inside 11-column Due slot leaves 1 cell of right-edge margin.
-    (should (= 79 (- (pos-eol) (pos-bol))))
-    (should (string-search "Hypothesis" (buffer-string)))
-    (should (string-search "Bulgarian" (buffer-string)))
-    (should (string-suffix-p "2026-12-10" (buffer-substring-no-properties (pos-bol) (pos-eol))))))
-
-(ert-deftest gnosis-test-dashboard-compute-column-format-narrow ()
-  "compute-column-format enforces minimum widths for narrow windows."
-  (let ((fmt (gnosis-dashboard--compute-column-format 30)))
-    ;; Minimums enforced
-    (should (>= (nth 1 (aref fmt 0)) 10))  ;; Keimenon
-    (should (>= (nth 1 (aref fmt 4)) 5))   ;; Type
-    (should (>= (nth 1 (aref fmt 5)) 3)))) ;; Due
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table-append tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-append-entries-basic ()
-  "Append-entries adds lines at the end of the buffer."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    ;; Render initial entries
-    (setq tabulated-list-entries
-          '((1 ["Alice" "100"])
-            (2 ["Bob" "200"])))
-    (gnosis-dashboard-table-print)
-    (should (= (count-lines (point-min) (point-max)) 2))
-    ;; Append more entries
-    (gnosis-dashboard-table-append '((3 ["Carol" "300"])
-                                (4 ["Dave" "400"])))
-    ;; Now 4 lines
-    (should (= (count-lines (point-min) (point-max)) 4))
-    ;; All entries present with correct IDs
-    (goto-char (point-min))
-    (should (equal (tabulated-list-get-id) 1))
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 2))
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 3))
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 4))))
-
-(ert-deftest gnosis-test-dashboard-table-append-entries-preserves-point ()
-  "Append-entries does not move point."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries '((1 ["Alice"]) (2 ["Bob"])))
-    (gnosis-dashboard-table-print)
-    ;; Position on Bob
-    (goto-char (point-min))
-    (forward-line 1)
-    (should (equal (tabulated-list-get-id) 2))
-    ;; Append — cursor should stay on Bob
-    (gnosis-dashboard-table-append '((3 ["Carol"])))
-    (should (equal (tabulated-list-get-id) 2))))
-
-(ert-deftest gnosis-test-dashboard-table-append-entries-empty ()
-  "Append-entries with empty list is a no-op."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries '((1 ["Alice"])))
-    (gnosis-dashboard-table-print)
-    (let ((before (buffer-string)))
-      (gnosis-dashboard-table-append nil)
-      (should (equal (buffer-string) before)))))
-
-(ert-deftest gnosis-test-dashboard-table-append-entries-to-empty-buffer ()
-  "Append-entries works on an empty buffer."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t) ("Val" 10 t)]
-          tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (let ((inhibit-read-only t))
-      (erase-buffer))
-    (gnosis-dashboard-table-append '((1 ["Alice" "100"])))
-    (should (= (count-lines (point-min) (point-max)) 1))
-    (goto-char (point-min))
-    (should (equal (tabulated-list-get-id) 1))))
-
-;; ──────────────────────────────────────────────────────────
-;; Progressive rendering tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-progressive-render-small ()
-  "Progressive render with fewer entries than chunk size renders all at once."
-  (gnosis-test-with-db
-   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3")))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata (list id1 id2 id3))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        ;; All 3 entries rendered immediately (< chunk size)
-        (should (= (length tabulated-list-entries) 3))
-        (should (= (count-lines (point-min) (point-max)) 3))
-        ;; IDs are correct
-        (goto-char (point-min))
-        (let ((ids nil))
-          (while (not (eobp))
-            (push (tabulated-list-get-id) ids)
-            (forward-line 1))
-          (should (= (length ids) 3))))))))
-
-(ert-deftest gnosis-test-dashboard-progressive-render-chunked ()
-  "Progressive render splits entries when exceeding chunk size."
-  (gnosis-test-with-db
-   (let* ((gnosis-dashboard-render-chunk-size 2)
-          (id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3"))
-          (id4 (gnosis-test--add-basic-thema "Q4" "A4"))
-          (id5 (gnosis-test--add-basic-thema "Q5" "A5")))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata (list id1 id2 id3 id4 id5))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        ;; First chunk: only 2 entries rendered synchronously
-        (should (= (length tabulated-list-entries) 2))
-        (should (= (count-lines (point-min) (point-max)) 2)))))))
-
-(ert-deftest gnosis-test-dashboard-progressive-render-stale-gen ()
-  "Progressive render timer no-ops when generation is stale."
-  (gnosis-test-with-db
-   (let* ((gnosis-dashboard-render-chunk-size 2)
-          (id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
-          (id3 (gnosis-test--add-basic-thema "Q3" "A3")))
-     (gnosis-test-with-dashboard-buffer
-      (gnosis-dashboard-output-themata (list id1 id2 id3))
-      (with-current-buffer gnosis-dashboard-buffer-name
-        ;; First chunk rendered
-        (should (= (length tabulated-list-entries) 2))
-        ;; Simulate navigation away (bumps generation)
-        (cl-incf gnosis-dashboard--load-generation)
-        ;; Manually call append-chunk with stale gen — should be no-op
-        (let ((old-count (count-lines (point-min) (point-max))))
-          (gnosis-dashboard--append-chunk
-           (current-buffer) (1- gnosis-dashboard--load-generation))
-          (should (= (count-lines (point-min) (point-max)) old-count))))))))
-
-(ert-deftest gnosis-test-dashboard-progressive-render-stops-after-view-change ()
-  "A pending themata chunk must not alter later tags or nodes views."
-  (gnosis-test-with-db
-   (let* ((gnosis-dashboard-render-chunk-size 1)
-          (id1 (gnosis-test--add-basic-thema "Q1" "A1" '("tag")))
-          (id2 (gnosis-test--add-basic-thema "Q2" "A2" '("tag")))
-          pending-function pending-args)
-     (gnosis-test-with-dashboard-buffer
-      (cl-letf (((symbol-function 'run-with-timer)
-                 (lambda (_seconds _repeat function &rest args)
-                   (setq pending-function function
-                         pending-args args))))
-        (gnosis-dashboard-output-themata (list id1 id2))
-        (should (eq pending-function #'gnosis-dashboard--append-chunk))
-        (dolist (renderer '(gnosis-dashboard-output-tags
-                            gnosis-dashboard-output-nodes))
-          (funcall renderer)
-          (with-current-buffer gnosis-dashboard-buffer-name
-            (let ((expected-mode major-mode)
-                  (expected-entries (copy-tree tabulated-list-entries))
-                  (expected-text (buffer-string)))
-              (apply pending-function pending-args)
-              (should (eq major-mode expected-mode))
-              (should (equal tabulated-list-entries expected-entries))
-              (should (equal (buffer-string) expected-text))))))))))
-
-(ert-deftest gnosis-test-dashboard-stats-load-stops-after-view-change ()
-  "Deferred main statistics must not alter later tags or nodes views."
-  (gnosis-test-with-db
-   (gnosis-test--add-basic-thema "Q1" "A1" '("tag"))
-   (gnosis-test-with-dashboard-buffer
-    (with-current-buffer gnosis-dashboard-buffer-name
-      (gnosis-dashboard-mode)
-      (let ((inhibit-read-only t))
-        (insert "Loading statistics..."))
-      (let ((marker (copy-marker (point-min)))
-            (generation gnosis-dashboard--load-generation))
-        (unwind-protect
-            (dolist (renderer '(gnosis-dashboard-output-tags
-                                gnosis-dashboard-output-nodes))
-              (funcall renderer)
-              (with-current-buffer gnosis-dashboard-buffer-name
-                (let ((expected-mode major-mode)
-                      (expected-entries (copy-tree tabulated-list-entries))
-                      (expected-text (buffer-string)))
-                  (cl-letf (((symbol-function 'run-with-idle-timer) #'ignore))
-                    (gnosis-dashboard--load-stats
-                     (current-buffer) marker generation))
-                  (should (eq major-mode expected-mode))
-                  (should (equal tabulated-list-entries expected-entries))
-                  (should (equal (buffer-string) expected-text)))))
-          (set-marker marker nil)))))))
-
-(ert-deftest gnosis-test-dashboard-stale-render-does-not-replace-view ()
-  "A queued append must not alter a later themata view in the same buffer."
-  (gnosis-test-with-db
-    (let ((id1 (gnosis-test--add-basic-thema "Original question" "A1"))
-          (id2 (gnosis-test--add-basic-thema "Second question" "A2"))
-          (gnosis-dashboard-render-chunk-size 1)
-          callback)
+    (pcase-dolist (`(,id . ,text) '((1 . "Needle one") (2 . "Other") (3 . "Needle three")
+                                    (4 . "Last")))
+      (gnosis-test--add-basic-thema text "A" nil nil id))
+    (dolist (gnosis-dashboard-render-chunk-size '(1 500))
       (gnosis-test-with-dashboard-buffer
-        (cl-letf (((symbol-function 'run-with-timer)
-                   (lambda (_delay _repeat function &rest args)
-                     (setq callback (cons function args))
-                     nil)))
-          (gnosis-dashboard-output-themata (list id1 id2))
-          (gnosis-dashboard-output-themata (list id2))
-          (let ((before (buffer-string)))
-            (apply (car callback) (cdr callback))
-            (should (equal before (buffer-string)))
-            (should (equal (list id2) (mapcar #'car tabulated-list-entries)))))))))
+        (cl-flet ((drain () (while timers
+                              (let ((timer (pop timers))) (apply (car timer) (cdr timer))))))
+          (gnosis-dashboard-output-themata '(3 2 1 4))
+          (drain)
+          (gnosis-dashboard--goto-id 4)
+          (gnosis-dashboard-filter-themata "Needle")
+          (drain)
+          (should (equal '(3 1) gnosis-dashboard-themata-current-ids))
+          (gnosis-dashboard-themata-back)
+          (drain)
+          (should (equal '(3 2 1 4) (gnosis-test-dashboard--ids)))
+          (should (equal 4 (tabulated-list-get-id))))))))
 
-;; ──────────────────────────────────────────────────────────
-;; Tag rename tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-tag-rename-simple ()
-  "Simple rename with no conflicts."
+(ert-deftest gnosis-test-dashboard-back-crosses-view-modes ()
+  "Back returns from cards to the nodes or filtered tags they came from."
   (gnosis-test-with-db
-   (gnosis-test--add-basic-thema "Q1" "A1" '("old_name"))
-   (gnosis-test--add-basic-thema "Q2" "A2" '("old_name" "other"))
-   (gnosis-tag-rename "old_name" "new_name")
-   (let ((tags (mapcar #'car (gnosis-select 'tag 'thema-tag))))
-     (should (member "new_name" tags))
-     (should-not (member "old_name" tags))
-     (should (member "other" tags)))))
+    (gnosis-test--add-basic-thema "Q1" "A1" '("alpha") nil 1)
+    (gnosis-test--add-basic-thema "Q2" "A2" '("alpine") nil 2)
+    (gnosis-test--add-basic-thema "Q3" "A3" '("beta") nil 3)
+    (gnosis--insert-into 'nodes '(["n1" "one.org" "One" 0 nil "0" "one"]
+                                  ["n2" "two.org" "Two" 0 nil "0" "two"]))
+    (gnosis--insert-into 'node-links '(["n1" "n2"]))
+    (gnosis--insert-into 'thema-links '([1 "n1"]))
+    (gnosis-test-with-dashboard-buffer
+      (gnosis-dashboard-output-nodes)
+      (gnosis-dashboard--goto-id "n1")
+      (gnosis-dashboard-nodes-show-links)
+      (should (equal '("n2") gnosis-dashboard-nodes-current-ids))
+      (gnosis-dashboard-nodes-back)
+      (should (equal "n1" (tabulated-list-get-id)))
+      (gnosis-dashboard-nodes-show-themata-links)
+      (should (equal '(1) gnosis-dashboard-themata-current-ids))
+      (gnosis-dashboard-themata-back)
+      (should (eq major-mode 'gnosis-dashboard-nodes-mode))
+      (should (equal '("n1" "n2") (sort (gnosis-test-dashboard--ids) #'string<)))
+      (should (equal "n1" (tabulated-list-get-id)))
+      (gnosis-dashboard-output-tags)
+      (gnosis-dashboard-filter-tags "^a")
+      (gnosis-dashboard--goto-id "alpine")
+      (gnosis-dashboard-tag-view-themata)
+      (should (equal '(2) gnosis-dashboard-themata-current-ids))
+      (gnosis-dashboard-themata-back)
+      (should (eq major-mode 'gnosis-dashboard-tags-mode))
+      (should (equal '("alpha" "alpine") (sort (gnosis-test-dashboard--ids) #'string<)))
+      (should (equal "alpine" (tabulated-list-get-id))))))
 
-(ert-deftest gnosis-test-tag-rename-merge ()
-  "Rename merges when thema already has the target tag."
-  (gnosis-test-with-db
-   (let ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("old" "new"))))
-     (gnosis-test--add-basic-thema "Q2" "A2" '("old"))
-     (gnosis-tag-rename "old" "new")
-     ;; old tag gone entirely
-     (should-not (member "old" (mapcar #'car (gnosis-select 'tag 'thema-tag))))
-     ;; id1 has exactly one "new" row, not two
-     (let ((id1-tags (mapcar #'car
-			     (gnosis-select 'tag 'thema-tag `(= thema-id ,id1)))))
-       (should (equal '("new") (sort id1-tags #'string<)))))))
+(ert-deftest gnosis-test-dashboard-view-by-tags-back ()
+  "Back from the home's tag filter shows the tags there were, even none."
+  (dolist (tags '(("alpha" "beta") nil))
+    (ert-info ((format "%S" tags))
+      (gnosis-test-with-db
+        (gnosis-test--add-basic-thema "Q1" "A1" tags)
+        (unless tags (gnosis-sqlite-execute gnosis-db "DELETE FROM thema_tag"))
+        (gnosis-test-with-dashboard-buffer
+          (cl-letf (((symbol-function 'gnosis-tags-filter-prompt)
+                     (lambda () (list (and tags '("alpha"))))))
+            (gnosis-dashboard)
+            (set-buffer gnosis-dashboard-buffer-name)
+            (gnosis-dashboard-view-by-tags))
+          (gnosis-test--add-basic-thema "Q2" "A2" '("new"))
+          (gnosis-dashboard-themata-back)
+          (should (eq major-mode 'gnosis-dashboard-tags-mode))
+          (should (equal tags (sort (copy-sequence gnosis-dashboard-tags-current)
+                                    #'string<))))))))
 
-(ert-deftest gnosis-test-tag-rename-all-conflict ()
-  "When all themata have both old and new, old tag is fully removed."
-  (gnosis-test-with-db
-   (gnosis-test--add-basic-thema "Q1" "A1" '("alpha" "beta"))
-   (gnosis-test--add-basic-thema "Q2" "A2" '("alpha" "beta"))
-   (gnosis-tag-rename "alpha" "beta")
-   (let ((tags (mapcar #'car (gnosis-select 'tag 'thema-tag))))
-     (should-not (member "alpha" tags))
-     (should (member "beta" tags)))))
+;;; Late work
 
-(ert-deftest gnosis-test-tag-rename-same-name-error ()
-  "Renaming a tag to itself signals user-error."
+(ert-deftest gnosis-test-dashboard-late-work-spares-later-views ()
+  "Cards or statistics that load late leave the view shown since alone."
   (gnosis-test-with-db
-   (gnosis-test--add-basic-thema "Q1" "A1" '("foo"))
-   (should-error (gnosis-tag-rename "foo" "foo") :type 'user-error)))
+    (gnosis-test--add-basic-thema "First" "A" '("tag") nil 1)
+    (gnosis-test--add-basic-thema "Second" "A" '("tag") nil 2)
+    (gnosis-test--add-basic-thema "Third" "A" '("tag") nil 3)
+    (pcase-dolist (`(,start . ,later) '((rows . tags) (rows . nodes) (rows . themata)
+                                        (statistics . tags) (statistics . nodes)))
+      (ert-info ((format "%s then %s" start later))
+        (let ((gnosis-dashboard-render-chunk-size 1))
+          (gnosis-test-with-dashboard-buffer
+            (if (eq start 'rows) (gnosis-dashboard-output-themata '(1 2))
+              (gnosis-dashboard))
+            (let ((late (pop timers)))
+              (should late)
+              (pcase later
+                ('tags (gnosis-dashboard-output-tags))
+                ('nodes (gnosis-dashboard-output-nodes))
+                ('themata (gnosis-dashboard-output-themata '(3 1))))
+              (let ((shown (list major-mode (buffer-string) (copy-tree tabulated-list-entries))))
+                (apply (car late) (cdr late))
+                (should (equal shown (list major-mode (buffer-string)
+                                           tabulated-list-entries)))))))))))
 
-(ert-deftest gnosis-test-tag-rename-batch ()
-  "Batch rename with multiple pairs including merges."
-  (gnosis-test-with-db
-   (let ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("01_Math" "Science")))
-	 (_id2 (gnosis-test--add-basic-thema "Q2" "A2" '("01_Math" "02_History"))))
-     (gnosis--tag-rename-batch '(("01_Math" . "Math")
-				 ("02_History" . "History")))
-     (let ((tags (seq-uniq (mapcar #'car (gnosis-select 'tag 'thema-tag)))))
-       (should (member "Math" tags))
-       (should (member "History" tags))
-       (should-not (member "01_Math" tags))
-       (should-not (member "02_History" tags))
-       ;; id1 had Science already, now also has Math (no duplicate)
-       (let ((id1-tags (sort (mapcar #'car
-				     (gnosis-select 'tag 'thema-tag
-						    `(= thema-id ,id1)))
-			     #'string<)))
-	 (should (equal '("Math" "Science") id1-tags)))))))
+;;; Tags
 
-(ert-deftest gnosis-test-tag-rename-batch-multi-old-same-new ()
-  "Multiple old tags map to the same new tag for the same thema."
+(ert-deftest gnosis-test-tag-rename ()
+  "Renaming or merging tags leaves every card its tags, each once."
+  (pcase-dolist
+      (`(,pairs ,first ,second . ,expected)
+       '((("old" . "new") ("old") ("old" "other") ("new") ("new" "other"))
+         ;; The first card has the new tag already.
+         (("old" . "new") ("old" "new") ("old") ("new") ("new"))
+         ((("01_Math" . "Math") ("02_History" . "History"))
+          ("01_Math" "Science") ("01_Math" "02_History") ("Math" "Science") ("History" "Math"))
+         ((("01_Math" . "Math") ("02_Math" . "Math")) ("01_Math" "02_Math") ("Math") ("Math") ("Math"))
+         ;; An empty name deletes the tag.
+         ((("42" . "")) ("42" "Math") ("42") ("Math") nil)))
+    (ert-info ((format "%S %S %S" pairs first second))
+      (gnosis-test-with-db
+        (gnosis-test--add-basic-thema "Q1" "A1" first nil 1)
+        (gnosis-test--add-basic-thema "Q2" "A2" second nil 2)
+        (if (stringp (car pairs)) (gnosis-tag-rename (car pairs) (cdr pairs))
+          (let ((gnosis-sqlite--max-vars 2)) ; one insert for each pair
+            (gnosis--tag-rename-batch pairs)))
+        (should (equal expected
+                       (cl-loop for id in '(1 2)
+                                collect (sort (gnosis-select 'tag 'thema-tag `(= thema-id ,id) t)
+                                              #'string<)))))))
   (gnosis-test-with-db
-   (let ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("01_Math" "02_Math"))))
-     (gnosis--tag-rename-batch '(("01_Math" . "Math")
-				 ("02_Math" . "Math")))
-     (let ((id1-tags (mapcar #'car
-			     (gnosis-select 'tag 'thema-tag
-					    `(= thema-id ,id1)))))
-       (should (equal '("Math") id1-tags))))))
+    (gnosis-test--add-basic-thema "Q1" "A1" '("foo"))
+    (should-error (gnosis-tag-rename "foo" "foo") :type 'user-error)
+    (should (equal '("foo") (gnosis-select 'tag 'thema-tag nil t)))))
 
-(ert-deftest gnosis-test-tag-rename-batch-empty-deletes ()
-  "Pairs where new tag is empty string delete those tag rows."
+(ert-deftest gnosis-test-tag-merge-case-duplicates ()
+  "Spellings that differ by case become the one most cards use."
   (gnosis-test-with-db
-   (let ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("42" "Math"))))
-     (gnosis--tag-rename-batch '(("42" . "")))
-     (let ((id1-tags (mapcar #'car
-			     (gnosis-select 'tag 'thema-tag
-					    `(= thema-id ,id1)))))
-       (should (equal '("Math") id1-tags))
-       ;; No empty-string tags exist
-       (should-not (gnosis-sqlite-select (gnosis--ensure-db)
-					 "SELECT * FROM thema_tag WHERE tag = ?" (list "")))))))
+    (gnosis-test--add-basic-thema "Q1" "A" '("math" "Other") nil 1)
+    (gnosis-test--add-basic-thema "Q2" "A" '("Math") nil 2)
+    (gnosis-test--add-basic-thema "Q3" "A" '("Math" "math") nil 3)
+    (gnosis-test--add-basic-thema "Q4" "A" '("Math") nil 4)
+    (gnosis-test-with-dashboard-buffer
+      (gnosis-dashboard-output-tags)
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (call-interactively (local-key-binding (kbd "C"))))
+      (should (equal '(("Math" ["Math" "4"]) ("Other" ["Other" "1"]))
+                     (sort (copy-sequence tabulated-list-entries)
+                           (lambda (a b) (string< (car a) (car b)))))))))
 
 (provide 'gnosis-test-dashboard)
 

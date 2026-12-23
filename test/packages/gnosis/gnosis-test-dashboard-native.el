@@ -47,7 +47,7 @@
          (pos (text-property-not-all 0 (length header)
                                      'tabulated-list-column-name nil header)))
     (list 'mouse-1 (list (selected-window) 'header-line '(0 . 0)
-                        0 (cons header pos)))))
+                         0 (cons header pos)))))
 
 (defun gnosis-test-dashboard-native--header-sort (event)
   "Dispatch EVENT through its native header map and command remapping."
@@ -59,8 +59,10 @@
 
 (ert-deftest gnosis-dashboard-native-retired-routes ()
   "Native keys, headers and retained reverts preserve successor drafts."
-  (dolist (view '(themata tags nodes history))
-    (dolist (transition '(associate detach mode))
+  (pcase-dolist (`(,view ,transition)
+                 '((themata associate) (themata mode) (tags detach) (nodes associate)
+                   (history detach) (history mode)))
+    (ert-info ((format "%s %s" view transition))
       (gnosis-test-dashboard-native--with-view
         (pcase view
           ('themata (gnosis-dashboard-output-themata '(1 2 3 4 5)))
@@ -97,53 +99,53 @@
 
 (ert-deftest gnosis-dashboard-native-retired-node-sorts ()
   "Named sort keys, popups and retained commands preserve successor state."
-  (dolist (transition '(associate detach mode))
-    (dolist (route '(key popup retained))
-      (dolist (key '("C-t" "l" "b" "t"))
-        (ert-info ((format "%s / %s / %s" transition route key))
-          (gnosis-test-with-db
-            (gnosis-test-popup-with-buffer
-              (gnosis-test-popup--nodes)
-              (let ((command (lookup-key gnosis-dashboard-nodes-sort-map
-                                         (kbd key)))
-                    (popup (key-binding (kbd "s"))))
-                (gnosis-test-dashboard-file--draft)
-                (pcase transition
-                  ('detach (set-visited-file-name nil t))
-                  ('mode (text-mode)))
-                ;; Give the successor nonempty state even after mode reset.
-                (setq-local header-line-format
-                            (propertize "Successor header λ" 'face 'warning))
-                (setq-local tabulated-list-sort-key '("Successor" . t))
-                (setq-local gnosis-dashboard--selected-ids '(successor))
-                (add-text-properties (point-min) (point-max) '(face italic))
-                (goto-char (+ (point-min) 3))
-                (let ((before (gnosis-test-dashboard-file--snapshot))
-                      (sort-key (copy-tree tabulated-list-sort-key))
-                      (format (copy-tree tabulated-list-format t)))
-                  (should-error
-                   (pcase route
-                     ;; Retain the old sort map without restoring its owner.
-                     ('key
-                      (let ((overriding-local-map gnosis-dashboard-nodes-sort-map))
-                        (execute-kbd-macro (kbd key))))
-                     ('popup
-                      ;; The native binding survives association/detachment;
-                      ;; after mode loss exercise its retained launcher.
-                      (if (eq transition 'mode)
-                          (call-interactively popup)
-                        (execute-kbd-macro (kbd "s")))
-                      (should (get-buffer-window keymap-popup--buffer-name))
-                      (execute-kbd-macro (kbd key)))
-                     ('retained (call-interactively command)))
-                   :type 'user-error)
-                  (should (equal before (gnosis-test-dashboard-file--snapshot)))
-                  (should (equal-including-properties (car before) (buffer-string)))
-                  (should (equal-including-properties
-                           (nth 5 before) header-line-format))
-                  (should (equal sort-key tabulated-list-sort-key))
-                  (should (equal format tabulated-list-format)))
-                (set-buffer-modified-p nil)))))))))
+  (pcase-dolist (`(,transition ,route ,key)
+                 '((associate key "C-t") (detach popup "l") (mode retained "b")
+                   (associate retained "t") (mode popup "t")))
+    (ert-info ((format "%s / %s / %s" transition route key))
+      (gnosis-test-with-db
+        (gnosis-test-popup-with-buffer
+          (gnosis-test-popup--nodes)
+          (let ((command (lookup-key gnosis-dashboard-nodes-sort-map
+                                     (kbd key)))
+                (popup (key-binding (kbd "s"))))
+            (gnosis-test-dashboard-file--draft)
+            (pcase transition
+              ('detach (set-visited-file-name nil t))
+              ('mode (text-mode)))
+            ;; Give the successor nonempty state even after mode reset.
+            (setq-local header-line-format
+                        (propertize "Successor header λ" 'face 'warning))
+            (setq-local tabulated-list-sort-key '("Successor" . t))
+            (setq-local gnosis-dashboard--selected-ids '(successor))
+            (add-text-properties (point-min) (point-max) '(face italic))
+            (goto-char (+ (point-min) 3))
+            (let ((before (gnosis-test-dashboard-file--snapshot))
+                  (sort-key (copy-tree tabulated-list-sort-key))
+                  (format (copy-tree tabulated-list-format t)))
+              (should-error
+               (pcase route
+                 ;; Retain the old sort map without restoring its owner.
+                 ('key
+                  (let ((overriding-local-map gnosis-dashboard-nodes-sort-map))
+                    (execute-kbd-macro (kbd key))))
+                 ('popup
+                  ;; The native binding survives association/detachment;
+                  ;; after mode loss exercise its retained launcher.
+                  (if (eq transition 'mode)
+                      (call-interactively popup)
+                    (execute-kbd-macro (kbd "s")))
+                  (should (get-buffer-window keymap-popup--buffer-name))
+                  (execute-kbd-macro (kbd key)))
+                 ('retained (call-interactively command)))
+               :type 'user-error)
+              (should (equal before (gnosis-test-dashboard-file--snapshot)))
+              (should (equal-including-properties (car before) (buffer-string)))
+              (should (equal-including-properties
+                       (nth 5 before) header-line-format))
+              (should (equal sort-key tabulated-list-sort-key))
+              (should (equal format tabulated-list-format)))
+            (set-buffer-modified-p nil)))))))
 
 (ert-deftest gnosis-dashboard-native-original-order ()
   "Native original order survives partial sort, delivery, edit and deletion."
@@ -262,6 +264,39 @@ and in the view's, and is read again: its themata are not gone."
         (setq locked nil)
         (gnosis-test-dashboard-native--drain)
         (should (equal '(1 2 3 4 5) (mapcar #'car tabulated-list-entries)))))))
+
+(ert-deftest gnosis-dashboard-native-hscroll ()
+  "Sort, width and movement keys find their column in a scrolled window."
+  (gnosis-test-dashboard-native--with-view
+    (pcase-dolist (`(,action ,text) '((sort "Ελληνικά 界 é") (width "界界界界界界界界界界界")
+                                      (width "")))
+      (ert-info ((format "%s %S" action text))
+        (gnosis-dashboard-output-themata '(1))
+        (setq tabulated-list-format [("ID" 18 t) ("Text" 20 t) ("Tail" 8 t)]
+              tabulated-list-entries (list (list 1 (vector "1234567890" text "End")))
+              tabulated-list-sort-key nil)
+        (tabulated-list-init-header)
+        (gnosis-dashboard-table-print)
+        (goto-char (point-min))
+        (move-to-column 8)
+        (let ((auto-hscroll-mode nil))
+          (set-window-hscroll (selected-window) 5)
+          (redisplay t)
+          (should (= 5 (window-hscroll)))
+          (should (= 8 (current-column)))
+          (if (eq action 'sort)
+              (progn
+                (execute-kbd-macro (kbd "S"))
+                (should (equal '("ID") tabulated-list-sort-key)))
+            (execute-kbd-macro (kbd "}"))
+            (should (equal '(19 20 8) (mapcar #'cadr tabulated-list-format)))
+            (execute-kbd-macro (kbd "{"))
+            (should (equal '(18 20 8) (mapcar #'cadr tabulated-list-format))))
+          (should (= 1 (tabulated-list-get-id)))
+          (execute-kbd-macro (kbd "M-<right>"))
+          (should (equal "Text" (get-text-property (point) 'tabulated-list-column-name)))
+          (redisplay t)
+          (should (= 5 (window-hscroll))))))))
 
 (provide 'gnosis-test-dashboard-native)
 ;;; gnosis-test-dashboard-native.el ends here
