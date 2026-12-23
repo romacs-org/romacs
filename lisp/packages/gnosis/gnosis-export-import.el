@@ -144,7 +144,15 @@ RUBRIC: Independent grading guidance for agent-eval themata."
         (dolist (item (org-element-contents child))
           (unless (eq (org-element-type item) 'property-drawer)
             (user-error "Line %s: content outside a field; move it under a thema field heading"
-                        (line-number-at-pos (org-element-property :begin item)))))))))
+                        (line-number-at-pos (org-element-property :begin item))))
+          ;; Org would silently merge or replace a repeated property.
+          (when-let* ((extra (cadr (seq-filter
+                                    (lambda (property)
+                                      (equal "GNOSIS_ID"
+                                             (upcase (org-element-property :key property))))
+                                    (org-element-contents item)))))
+            (user-error "Line %s: a thema has one GNOSIS_ID; delete the repeated line"
+                        (line-number-at-pos (org-element-property :begin extra)))))))))
 
 (defun gnosis-export-parse-themata (&optional separator)
   "Extract level-1 themata by field heading, using list SEPARATOR.
@@ -319,13 +327,21 @@ Type handlers must then return one integer ID or a list of integer IDs."
                (or line "?") id
                (error-message-string err))))))
 
+(defvar-local gnosis--draft-save-function #'gnosis--draft-save
+  "Function that saves this draft for `gnosis-save'.")
+
 ;;;###autoload
 (defun gnosis-save ()
-  "Save all themata in the current native draft, ignoring narrowing.
+  "Save all themata in the current draft, ignoring narrowing.
+A draft opened from the inbox is approved there, see `gnosis-inbox-edit'.
 Refuse changed database ownership or original content without discarding
 the draft.  Copy its text before cancelling and reopening to reconcile.
 A committed draft cannot save again if closing it is interrupted or vetoed."
   (interactive nil gnosis-edit-mode)
+  (funcall gnosis--draft-save-function))
+
+(defun gnosis--draft-save ()
+  "Save the themata of this native draft for `gnosis-save'."
   (gnosis--draft-check-owner)
   (let* ((gc-cons-threshold most-positive-fixnum)
          (themata (save-restriction

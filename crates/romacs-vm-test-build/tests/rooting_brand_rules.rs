@@ -14,10 +14,11 @@
 //!   and deferred runs in converted modules are counted, so they only go down.
 #[path = "support/source_files.rs"]
 mod source_files;
+#[path = "support/vm_root.rs"]
+mod vm_root;
 #[path = "support/rust_tokens.rs"]
 mod rust_tokens;
 use rust_tokens::{tokens, Token};
-use std::path::Path;
 
 /// Modules converted to rooting as a type, including every part of the engine.
 fn converted() -> impl Iterator<Item = String> {
@@ -32,14 +33,14 @@ fn converted() -> impl Iterator<Item = String> {
 }
 
 fn rust_files(dir: &str) -> Vec<String> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = vm_root::vm_root().join("src");
     source_files::under(&src.join(dir), Some("rs")).into_iter()
         .map(|path| path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"))
         .collect()
 }
 
 fn source(name: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name)).unwrap()
+    std::fs::read_to_string(vm_root::vm_root().join("src").join(name)).unwrap()
 }
 
 /// The rooting types, a crate of their own: held to these rules with the modules

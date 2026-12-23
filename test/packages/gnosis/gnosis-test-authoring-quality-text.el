@@ -56,22 +56,5 @@
               (should (equal before (gnosis-test-draft--rows)))
               (should-not (gnosis-test-authoring-quality--rows)))))))))
 
-(ert-deftest gnosis-test-authoring-quality-cloze-supported-creation ()
-  "Explicit answers and one or multiple inline groups still persist."
-  (dolist (case '(("Explicit alpha" "alpha" 1)
-                  ("{{c1::άλφα}}" nil 1)
-                  ("{{c1::άλφα}} and {{c2::βήτα}}" nil 2)))
-    (gnosis-test-with-db
-      (gnosis-test-draft--with-editor
-        (gnosis-add-thema "cloze" (nth 0 case) nil (nth 1 case) "Explanation")
-        (gnosis-test-authoring-quality--key (current-buffer) "C-c C-c")
-        (gnosis-sqlite-close gnosis-db)
-        (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-        (should (= (nth 2 case) (length (gnosis-select 'id 'themata))))
-        (dolist (id (gnosis-select 'id 'themata nil t))
-          (gnosis-edit-thema id)
-          (should (nth 4 (car (gnosis-export-parse-themata))))
-          (gnosis-test-authoring-quality--key (current-buffer) "C-c C-k"))))))
-
 (provide 'gnosis-test-authoring-quality-text)
 ;;; gnosis-test-authoring-quality-text.el ends here

@@ -9,7 +9,7 @@
 //! variants of their payload enums. A public entry field requires a reason.
 #[path = "support/vm_sources.rs"]
 mod vm_sources;
-use vm_sources::sources;
+use vm_sources::{sources, vm_root};
 #[path = "support/rust_tokens.rs"]
 mod rust_tokens;
 use rust_tokens::{Token, tokens, tokens_at};
@@ -40,7 +40,7 @@ enum Class {
 use Class::{Barrier, Cache, Free, Owed, Rescanned, Root, Transient};
 
 fn source(name: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name)).unwrap()
+    std::fs::read_to_string(vm_root().join("src").join(name)).unwrap()
 }
 
 /// The body's tokens and their lines, including the opening brace.
@@ -731,7 +731,8 @@ fn shapes(sources: &[(String, String)]) -> Vec<Shape> {
 /// name them. The lane owes no update when a Held declaration goes away.
 fn held_at_merge_base() -> usize {
     let git_root = std::env::var_os("ROMACS_VACUITY_GIT_ROOT");
-    let directory = git_root.as_deref().map_or(Path::new(env!("CARGO_MANIFEST_DIR")), Path::new);
+    let repo_dir = vm_root().ancestors().nth(2).expect("workspace root").to_path_buf();
+    let directory = git_root.as_deref().map_or(repo_dir.as_path(), Path::new);
     let trunk = std::env::var("ROMACS_BASE").unwrap_or_else(|_| "beta".into());
     let git = || {
         let mut command = std::process::Command::new("git");
@@ -747,12 +748,8 @@ fn held_at_merge_base() -> usize {
     let version = String::from_utf8(base.stdout).unwrap();
     let mut grep = git();
     grep.args(["grep", "-h", "-E", r"^[[:space:]]*// CELL\(Held\)"]);
-    if git_root.is_some() {
-        // Name the subtree as an object so a wrong path fails even with no matches.
-        grep.arg(format!("{}:crates/romacs-vm/src", version.trim()));
-    } else {
-        grep.args([version.trim(), "--", "src"]);
-    }
+    // Name the subtree as an object so a wrong path fails even with no matches.
+    grep.arg(format!("{}:crates/romacs-vm/src", version.trim()));
     let found = grep.output().unwrap();
     assert!(matches!(found.status.code(), Some(0 | 1)), "cannot read the GC census base: {}", String::from_utf8_lossy(&found.stderr));
     String::from_utf8_lossy(&found.stdout).lines().count()

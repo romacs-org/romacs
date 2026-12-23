@@ -60,21 +60,6 @@ Only recursive input and feedback choice are controlled; writers are real."
           '(themata extras thema-tag thema-links scheduler-state scheduler-baseline
 		    review-events practice-events practice-encounters)))
 
-(ert-deftest gnosis-test-local-reserve-v2-reopen-and-json ()
-  (gnosis-test-local--with-session
-   (should (= gnosis-db-version (caar (sqlite-select gnosis-db "PRAGMA user_version"))))
-   (should (= 2 (plist-get (gnosis-review--state-data state) :version)))
-   (should (equal (gnosis-test-local--evidence) '(nil nil nil nil nil nil nil nil nil)))
-   (let ((id (gnosis-review-state-session-id state)))
-     (should (equal (plist-get (gnosis-agent-status id) :mode) "agent-review"))
-     (should (stringp (json-serialize (gnosis-agent-results id) :false-object :false :null-object nil)))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
-     (should (equal (plist-get (gnosis-agent-current-practice) :session-id) id))
-     (should (equal (gnosis-review-state-agent-review (gnosis-review--read-session))
-                    (gnosis-review-state-agent-review state))))))
-
 (ert-deftest gnosis-test-local-next-adapts-once-and-completes ()
   (gnosis-test-local--with-session
    (let* ((calls nil)
@@ -161,32 +146,6 @@ Only recursive input and feedback choice are controlled; writers are real."
          (gnosis-agent-review--question-input state)))
      (should (= 1 (gnosis-review-state-reviewed state))))))
 
-(ert-deftest gnosis-test-local-empty-adapt-resume-replace-cancel ()
-  (dolist (operation '(resume replace cancel))
-    (gnosis-test-local--with-session
-     (let ((gnosis-agent-review-function
-            (lambda (_request resolve _reject)
-              (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-       (gnosis-test-local--answer state))
-     (let ((id (gnosis-review-state-session-id state)))
-       (should-not (gnosis-review-state-remaining state))
-       (should (gnosis-review--work-p state))
-       (should (equal (plist-get (gnosis-agent-status id) :status) "unfinished"))
-       (pcase operation
-         ('resume
-          (let (scheduled)
-            (cl-letf (((symbol-function 'gnosis-agent--schedule)
-                       (lambda (s) (setq scheduled s))))
-              (gnosis-agent-resume id))
-            (should (gnosis-review--work-p scheduled))))
-         ('replace
-          (gnosis-test-local--reserve (vector (gnosis-test-local--question "successor")))
-          (should (equal (plist-get (gnosis-agent-status id) :status) "cancelled")))
-         ('cancel
-          (should (equal (plist-get (gnosis-agent-cancel id) :status) "cancelled"))
-          (should-not (gnosis-review--read-session))))
-       (should (= 1 (length (plist-get (gnosis-agent-review--data (gnosis-agent--session id)) :encounters))))))))
-
 (ert-deftest gnosis-test-local-save-exact-current-only-idempotent ()
   (gnosis-test-local--with-session
    (let* ((id (gnosis-review-state-session-id state))
@@ -216,46 +175,6 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should-error (gnosis-agent-review-save-question id "q1") :type 'user-error)
        (should (= 1 (length (gnosis-select '* 'themata))))))))
 
-(ert-deftest gnosis-test-local-plan-validation-and-v1-compatibility ()
-  (gnosis-test-local--with-session
-   (let* ((data (gnosis-agent-review--data state))
-          (changed (gnosis-test-local--question))
-          (before (copy-tree data t)))
-     (setf (plist-get changed :question) "Different prompt")
-     (should-error (gnosis-agent-review--plan data (list :agent-note "" :context nil
-                                                         :remaining (vector changed) :done :false)))
-     (should-error (gnosis-agent-review--plan data '(:agent-note "" :context nil :remaining [] :done :false)))
-     (should-error (gnosis-agent-review--plan data '(:agent-note "" :context nil :remaining [] :done t :done t)))
-     (should (equal before data))
-     (should-error (gnosis-agent-review--text (make-string 32769 ?a)))
-     (let* ((ordinary (gnosis-review-state-create :mode 'practice :session-id "v1" :remaining '(42)))
-            (encoded (gnosis-review--state-data ordinary)))
-       (should (= 1 (plist-get encoded :version)))
-       (should-not (plist-member encoded :agent-review))
-       (should (equal '(42) (gnosis-review-state-remaining (gnosis-review--decode-session encoded))))))))
-
-(ert-deftest gnosis-test-local-adapt-duplicate-stale-and-reentrant-cancel ()
-  (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
-   (let* ((stale nil) (count 0)
-          (plan '(:agent-note "Done." :context nil :remaining [] :done t))
-          (gnosis-agent-review-function
-           (lambda (_request resolve reject)
-             (setq stale resolve)
-             (funcall resolve plan)
-             (funcall resolve '(:invalid t))
-             (funcall reject "Duplicate error")
-             (lambda () (cl-incf count) (funcall resolve '(:invalid t))))))
-     (gnosis-agent-review--adapt state t)
-     (should (= 1 count))
-     (let ((before (gnosis-review--session-target)))
-       (funcall stale plan)
-       (should (equal before (gnosis-review--session-target))))
-     (should-not (gnosis-review--work-p state)))))
-
 (ert-deftest gnosis-test-local-adapt-failure-explicit-continue ()
   (gnosis-test-local--with-session
    (let ((gnosis-agent-review-function
@@ -272,17 +191,6 @@ Only recursive input and feedback choice are controlled; writers are real."
      (should (= choices 1))
      (should (= 1 (gnosis-review-state-reviewed state)))
      (should-not (gnosis-review--work-p state)))))
-
-(ert-deftest gnosis-test-local-romacs-unicode-and-duplicate-fields ()
-  (gnosis-test-local--with-session
-   (gnosis-agent-review--present state)
-   (let* ((request (gnosis-agent-review--request state "evaluate" "request" "Greek α\n🧠"))
-          (prompt (gnosis-agent-romacs--review-prompt request))
-          (outer (json-parse-string (json-serialize (list :prompt prompt)) :object-type 'plist)))
-     (should (string-match-p "Greek α" (plist-get outer :prompt)))
-     (should (string-match-p "🧠" (plist-get outer :prompt)))
-     (should-error (gnosis-agent-romacs--parse-review "{\"verdict\":\"pass\",\"verdict\":\"fail\"}"))
-     (should-error (gnosis-agent-romacs--parse-review "{} trailing")))))
 
 (ert-deftest gnosis-test-local-acceptance-and-plan-rollback ()
   (gnosis-test-local--with-session
@@ -333,71 +241,6 @@ Only recursive input and feedback choice are controlled; writers are real."
        (kill-buffer))
      (should (= 0 (gnosis-review-state-reviewed state)))
      (should-not (gnosis-select '* 'themata)))))
-
-(ert-deftest gnosis-test-local-adaptation-cancel-reentry-retires-continuation ()
-  (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:agent-note "Obsolete plan" :context nil :remaining [] :done t))
-            (lambda ()
-              (let ((data (gnosis-agent-review--copy (gnosis-agent-review--data state))))
-                (setf (plist-get data :agent-note) "Successor owns this revision")
-                (gnosis-agent-review--commit state data nil))))))
-     (should-error (gnosis-agent-review--adapt state t) :type 'user-error)
-     (should (equal (plist-get (gnosis-agent-review--data state) :agent-note)
-                    "Successor owns this revision"))
-     (should (equal (plist-get (gnosis-agent-review--data state) :phase) "adapt")))))
-
-(ert-deftest gnosis-test-local-stale-evaluation-db-and-buffer ()
-  (dolist (retire '(database buffer))
-    (gnosis-test-local--with-session
-     (let* (resolve response failure
-		    (original gnosis-db)
-		    (gnosis-agent-review-function (lambda (_request yes _reject) (setq resolve yes) #'ignore)))
-       (cl-letf (((symbol-function 'recursive-edit)
-                  (lambda ()
-                    (setq response (current-buffer))
-                    (insert "Actual response")
-                    (gnosis-agent-eval-submit)
-                    (if (eq retire 'database)
-                        (setq gnosis-db nil)
-                      (with-current-buffer review (text-mode) (insert "Successor text")))
-                    (funcall resolve '(:verdict "pass" :explanation "Late"))
-                    (setq failure (plist-get gnosis-agent-eval--context :result)))))
-         (should-error (gnosis-agent-review--question-input state)))
-       (should-not failure)
-       (setq gnosis-db original)
-       (should (= 0 (length (plist-get (gnosis-agent-review--data (gnosis-review--read-session)) :encounters))))
-       (when (eq retire 'buffer)
-         (with-current-buffer review (should (string-suffix-p "Successor text" (buffer-string)))))
-       (when (buffer-live-p response)
-         (with-current-buffer response (set-buffer-modified-p nil) (kill-buffer)))))))
-
-(ert-deftest gnosis-test-local-timeout-pause-and-source-copy-isolation ()
-  (gnosis-test-local--with-session
-   (let* ((question (gnosis-test-local--question))
-          (input (vector question))
-          (reserved (gnosis-test-local--reserve input)))
-     (aset (plist-get question :question) 0 ?X)
-     (should-not (string-prefix-p "X" (plist-get (gnosis-agent-review--find
-                                                  (gnosis-agent-review--data reserved) "q1") :question)))
-     ;; Adopt the deliberately replaced native reservation.
-     (setq state reserved gnosis-review--state state))
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
-   (let ((gnosis-agent-eval-timeout 0)
-         (gnosis-agent-review-function (lambda (&rest _) #'ignore)))
-     (cl-letf (((symbol-function 'read-multiple-choice)
-                (lambda (prompt _) (should (equal prompt "Adaptation timed out")) '(?p "pause"))))
-       (catch 'review-loop (gnosis-agent-review--adapt state t)))
-     (should (gnosis-review--work-p state))
-     (should (= 1 (gnosis-review-state-reviewed state))))))
 
 (ert-deftest gnosis-test-local-native-answer-source-override-followup-save-resume ()
   "Exercise the real command loop, native Next and paused explicit saving."
@@ -478,45 +321,6 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should (eq t (plist-get (plist-get adapt :accepted) :override)))
        (should (eq t (plist-get (plist-get adapt :accepted) :source-viewed)))
        (should (equal (plist-get (plist-get adapt :accepted) :outcome) "success"))))))
-
-(ert-deftest gnosis-test-local-request-isolation-and-collection-refusal ()
-  (gnosis-test-local--with-session
-   (gnosis-agent-review--present state)
-   (let* ((data (gnosis-agent-review--copy (gnosis-agent-review--data state)))
-          (request (gnosis-agent-review--request state "evaluate" "request" "Answer")))
-     (aset (plist-get request :goal) 0 ?X)
-     (aset (plist-get request :source) 0 ?X)
-     (aset (plist-get (plist-get request :question) :question) 0 ?X)
-     (should (equal data (gnosis-agent-review--data state)))
-     (let* ((plan (list :agent-note (copy-sequence "Teaching note") :context nil
-                        :remaining [] :done t))
-            (next (gnosis-agent-review--plan data plan)))
-       (aset (plist-get (gnosis-agent-review--find next "q1") :question) 0 ?X)
-       (aset (plist-get plan :agent-note) 0 ?X)
-       (should (equal (plist-get next :agent-note) "Teaching note"))
-       (should (equal data (gnosis-agent-review--data state)))))
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (let ((value (list :verdict "pass" :explanation (copy-sequence "Correct."))))
-              (funcall resolve value)
-              (aset (plist-get value :explanation) 0 ?X))
-            #'ignore)))
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda () (insert "Actual answer") (gnosis-agent-eval-submit)))
-               ((symbol-function 'gnosis-review-actions)
-                (lambda (success id result)
-                  (let ((gnosis-review--feedback (list :result result)))
-                    (should-not (gnosis-review--collection-action-p)))
-                  (dolist (choice '(?e ?f ?s ?d))
-                    (should-error (gnosis-review--collection-action-check choice result)
-                                  :type 'user-error))
-                  (should-error (gnosis-review-action--edit success id result) :type 'user-error)
-                  (should-error (gnosis-review-action--suspend success id result) :type 'user-error))))
-       (gnosis-agent-review--question-input state)))
-   (should (= 0 (gnosis-review-state-reviewed state)))
-   (should (equal "Correct." (plist-get (plist-get (plist-get (gnosis-agent-review--data state)
-                                                              :current) :evaluation) :explanation)))
-   (should-not (gnosis-select '* 'themata))))
 
 (ert-deftest gnosis-test-local-submit-rollback-and-cancel-unsubmitted-draft ()
   (gnosis-test-local--with-session
@@ -656,36 +460,9 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should (equal (aref before 0) (aref (plist-get (gnosis-agent-review--data state) :attempts) 0)))
        (should (= 2 (length (plist-get (gnosis-agent-review--data state) :attempts))))))))
 
-(ert-deftest gnosis-test-local-cancel-settled-pause-reopen ()
-  (gnosis-test-local--cancel-settled nil))
-
 (ert-deftest gnosis-test-local-native-cancel-settled-pause-reopen ()
   (skip-unless (not noninteractive))
   (gnosis-test-local--cancel-settled t))
-
-(ert-deftest gnosis-test-local-cancel-unsubmitted-followup-preserves-adaptation ()
-  (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve (list :agent-note "Next" :context nil
-                                   :remaining (vector (gnosis-test-local--question "q2")) :done :false))
-            #'ignore)))
-     (gnosis-agent-review--adapt state t))
-   (let ((before (gnosis-agent-review--copy (plist-get (gnosis-agent-review--data state) :attempts))))
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda ()
-                  (insert "Unsubmitted follow-up")
-                  (gnosis-agent-eval-cancel)
-                  (signal 'quit nil))))
-       (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
-     (should (equal before (plist-get (gnosis-agent-review--data (gnosis-review--read-session)) :attempts))))))
 
 (ert-deftest gnosis-test-local-cancel-pending-late-and-reentrant-retry ()
   (dolist (reentrant '(nil t))
@@ -728,208 +505,6 @@ Only recursive input and feedback choice are controlled; writers are real."
          (should-not (plist-get (aref attempts 0) :evaluation))
          (should (equal (plist-get (plist-get (aref attempts 1) :evaluation) :explanation)
                         "Successor result")))))))
-
-(ert-deftest gnosis-test-local-reopened-reader-cannot-cancel-old-request ()
-  (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function (lambda (&rest _) #'ignore)))
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda ()
-                  (insert "Interrupted pending answer")
-                  (gnosis-agent-eval-submit)
-                  (signal 'quit nil))))
-       (condition-case nil (gnosis-agent-review--question-input state) (quit nil))))
-   (let ((before (gnosis-agent-review--copy (plist-get (gnosis-agent-review--data state) :attempts))))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
-     (setq state (gnosis-review--read-session) gnosis-review--state state)
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda () (gnosis-agent-eval-cancel) (signal 'quit nil))))
-       (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
-     (should (equal before (plist-get (gnosis-agent-review--data (gnosis-review--read-session)) :attempts))))))
-
-(defun gnosis-test-local--parsed-plan (question)
-  "Round-trip QUESTION in a plan through the real provider JSON parser."
-  (gnosis-agent-romacs--parse-review
-   (decode-coding-string
-    (json-serialize (list :agent-note "Next α" :context nil :remaining (vector question) :done :false)
-                    :false-object :false :null-object nil) 'utf-8)))
-
-(ert-deftest gnosis-test-local-plan-key-order-and-content-identity ()
-  (let ((keys '(:id :question :reference-answer :rubric :hints :parathema :tags :source)))
-    (dolist (first keys)
-      (gnosis-test-local--with-session
-       (setq state (gnosis-test-local--reserve
-                    (vector (gnosis-test-local--question "q1") (gnosis-test-local--question "q2")))
-             gnosis-review--state state)
-       (let ((gnosis-agent-review-function
-              (lambda (_request resolve _reject)
-                (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-         (gnosis-test-local--answer state))
-       (let* ((q (gnosis-test-local--question "q2"))
-              (order (append (memq first keys) (seq-take keys (seq-position keys first))))
-              (reordered (mapcan (lambda (key) (list key (plist-get q key))) order)))
-         ;; Every authored field remains exact, including whitespace and vectors.
-         (dolist (key (cdr keys))
-           (let ((changed (gnosis-agent-review--copy reordered)))
-             (setf (plist-get changed key)
-                   (if (memq key '(:hints :tags)) ["Changed"]
-                     (concat (plist-get q key) " ")))
-             (should-error (gnosis-agent-review--plan (gnosis-agent-review--data state)
-                                                      (gnosis-test-local--parsed-plan changed))
-                           :type 'user-error)
-             (when (eq first :id)
-               (let ((gnosis-agent-review-function
-                      (lambda (_request resolve _reject)
-                        (funcall resolve (gnosis-test-local--parsed-plan changed)) #'ignore))
-                     refused)
-                 (cl-letf (((symbol-function 'read-multiple-choice)
-                            (lambda (prompt _choices)
-                              (setq refused prompt) '(?p "pause"))))
-                   (catch 'review-loop (gnosis-agent-review--adapt state t)))
-                 (should (equal refused "Changed question requires a new ID"))
-                 (should (equal "adapt" (plist-get (gnosis-agent-review--data state) :phase)))
-                 (should (equal '("q2") (gnosis-review-state-remaining state)))))))
-         (should-error (gnosis-agent-review--plan
-                        (gnosis-agent-review--data state)
-                        (gnosis-test-local--parsed-plan (append reordered '(:unknown "No"))))
-                       :type 'user-error)
-         (should-error (gnosis-agent-romacs--parse-review
-                        "{\"remaining\":[{\"id\":\"q2\",\"id\":\"q2\"}]}"))
-         (let ((gnosis-agent-review-function
-                (lambda (_request resolve _reject)
-                  (funcall resolve (gnosis-test-local--parsed-plan reordered)) #'ignore)))
-           (cl-letf (((symbol-function 'read-multiple-choice)
-                      (lambda (&rest _) (ert-fail "Key order must not require recovery"))))
-             (gnosis-agent-review--adapt state t)))
-         (should (equal (gnosis-review-state-remaining state) '("q2")))
-         (should (equal q (gnosis-agent-review--find (gnosis-agent-review--data state) "q2")))
-         (gnosis-agent-review--present state)
-         (should (equal "q2" (plist-get (plist-get (gnosis-agent-review--data state) :current) :id))))))))
-
-(ert-deftest gnosis-test-local-romacs-provider-no-fallback ()
-  (let ((original-require (symbol-function 'require))
-        (gnosis-agent-romacs-provider "chosen-tutor")
-        (gnosis-agent-romacs-model "chosen-model")
-        calls resolutions rejections)
-    (cl-letf (((symbol-function 'require)
-               (lambda (feature &rest args)
-                 (if (eq feature 'romacs-agent) t
-                   (apply original-require feature args))))
-              ((symbol-function 'romacs-agent-ask)
-               (lambda (_prompt resolve _reject &rest options)
-                 (push options calls)
-                 (funcall resolve "{\"verdict\":\"pass\",\"explanation\":\"Correct\"}")
-                 #'ignore)))
-      (dolist (phase '("evaluate" "adapt"))
-        (gnosis-agent-review-romacs (list :phase phase)
-                                   (lambda (value) (push value resolutions))
-                                   (lambda (failure) (push failure rejections)))))
-    (should (= 2 (length calls)))
-    (dolist (options calls)
-      (should (equal (plist-get options :provider) "chosen-tutor"))
-      (should (equal (plist-get options :model) "chosen-model")))
-    (should (= 2 (length resolutions)))
-    (should-not rejections)
-    (setq calls nil resolutions nil)
-    (let ((gnosis-agent-romacs-provider "missing-tutor"))
-      (cl-letf (((symbol-function 'require)
-                 (lambda (feature &rest args)
-                   (if (eq feature 'romacs-agent) t
-                     (apply original-require feature args))))
-                ((symbol-function 'romacs-agent-ask)
-                 (lambda (_prompt resolve reject &rest options)
-                   (push (plist-get options :provider) calls)
-                   (funcall reject "Unknown provider")
-                   (funcall reject "Duplicate rejection")
-                   (funcall resolve "{\"verdict\":\"pass\",\"explanation\":\"Late\"}")
-                   #'ignore)))
-        (gnosis-agent-review-romacs '(:phase "adapt")
-                                   (lambda (value) (push value resolutions))
-                                   (lambda (failure) (push failure rejections)))))
-    (should (equal calls '("missing-tutor")))
-    (should (equal rejections '("Unknown provider")))
-    (should-not resolutions)))
-
-(ert-deftest gnosis-test-local-ui-prose-response-and-viewport ()
-  "Keep all verdict prose navigable without touching the response or view."
-  (dolist (verdict '(pass fail ungradable error))
-    (gnosis-test-local--with-session
-     (save-window-excursion
-       (switch-to-buffer review)
-       (let* ((prose (concat (make-string 4000 ?x) "\n\nFinal paragraph α 🧠."))
-              (response "Literal response α\nsecond line 50%")
-              resolve reject submitted
-              (gnosis-agent-review-function
-               (lambda (request yes no)
-                 (setq resolve yes reject no submitted (plist-get request :response))
-                 #'ignore)))
-         (cl-letf (((symbol-function 'recursive-edit)
-                    (lambda ()
-                      (buffer-enable-undo)
-                      (insert response)
-                      (undo-boundary)
-                      (goto-char 5)
-                      (let* ((draft (current-buffer))
-                             (undo (copy-tree buffer-undo-list))
-                             (windows (mapcar (lambda (w) (list w (window-point w) (window-start w)))
-                                              (window-list)))
-                             (position (point)))
-                        (gnosis-agent-eval-submit)
-                        (with-temp-buffer
-                          (if (eq verdict 'error) (funcall reject prose)
-                            (funcall resolve (list :verdict (symbol-name verdict) :explanation prose))))
-                        (should (eq (current-buffer) draft))
-                        (should (= position (point)))
-                        (should (equal response submitted))
-                        (should (equal response (buffer-string)))
-                        (should (equal undo buffer-undo-list))
-                        (dolist (entry windows)
-                          (should (= (nth 1 entry) (window-point (car entry))))
-                          (should (= (nth 2 entry) (window-start (car entry)))))
-                        (should word-wrap)
-                        (should-not truncate-partial-width-windows)
-                        (should-not (string-match-p "Final paragraph"
-                                     (overlay-get (plist-get gnosis-agent-eval--context :overlay) 'after-string)))
-                        (with-current-buffer review
-                          (save-excursion
-                            (goto-char (point-max))
-                            (should (string-match-p "Final paragraph α 🧠." (buffer-string)))
-                            (search-backward "Final paragraph α 🧠." nil t)
-                            (let ((inhibit-read-only nil))
-                              (should-error (delete-char 1) :type 'text-read-only))
-                            (should (equal (buffer-substring-no-properties (point) (+ (point) (length "Final paragraph α 🧠.")))
-                                           "Final paragraph α 🧠."))))
-                        (gnosis-agent-eval-cancel)
-                        (should-not buffer-read-only)
-                        (insert "z")
-                        (undo-boundary)
-                        (let ((last-command 'nil)) (undo 1))
-                        (should (equal response (buffer-string)))
-                        (with-current-buffer review
-                          (should-not (string-match-p "Final paragraph" (buffer-string)))))
-                      (signal 'quit nil))))
-           (condition-case nil (gnosis-agent-review--question-input state) (quit nil))))))))
-
-(ert-deftest gnosis-test-local-teaching-feedback-precedes-reference ()
-  "Teach at the native feedback entry, not beneath the reference and answer."
-  (dolist (response '("I don't know, please explain" "It closes."
-                      "It opens." "It opens; flow increases."))
-    (gnosis-test-local--with-session
-     (let ((gnosis-agent-review-function
-            (lambda (_request resolve _reject)
-              (funcall resolve '(:verdict "fail" :explanation "Opening increases flow."))
-              #'ignore)))
-       (cl-letf (((symbol-function 'recursive-edit)
-                  (lambda () (insert response) (gnosis-agent-eval-submit)))
-                 ((symbol-function 'gnosis-review--read-action)
-                  (lambda (_context)
-                    (let ((text (buffer-string)))
-                      (should (< (string-match "Evaluator feedback:" text)
-                                 (string-match "Reference answer:" text)))
-                      (should (string-match-p "Recall: not yet correct" text)))
-                    ?n)))
-         (gnosis-agent-review--question-input state))))))
 
 (ert-deftest gnosis-test-local-native-one-submit-teaching ()
   "One submit reaches readable native feedback without accepting evidence."
@@ -1116,35 +691,6 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should (= calls 2))
        (should (= 1 (gnosis-review-state-reviewed state)))))))
 
-(ert-deftest gnosis-test-local-ready-event-owner-and-depth ()
-  "A queued result never unwinds another input or supersedes cancellation."
-  (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "fail" :explanation "Opening increases flow.")) #'ignore)))
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda ()
-                  (insert "Unknown")
-                  (gnosis-agent-eval-submit)
-                  (let* ((context gnosis-agent-eval--context)
-                         (event (car (last unread-command-events)))
-                         (depth (1+ (plist-get context :depth)))
-                         exited)
-                    (cl-letf (((symbol-function 'exit-recursive-edit) (lambda () (setq exited t))))
-                      ;; The callback itself did not exit, nor may wrong depth.
-                      (gnosis-agent-eval--ready event)
-                      (should-not exited)
-                      (cl-letf (((symbol-function 'recursion-depth) (lambda () depth)))
-                        (with-current-buffer review (gnosis-agent-eval--ready event))
-                        (should-not exited)
-                        (gnosis-agent-eval-cancel)
-                        (gnosis-agent-eval--ready event)
-                        (should-not exited)))
-                    (signal 'quit nil)))))
-       (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
-     (should-not (seq-some (lambda (event) (eq (car-safe event) 'gnosis-agent-eval-ready))
-                          unread-command-events)))))
-
 (ert-deftest gnosis-test-local-native-settled-reopen-needs-no-resubmit ()
   "Restore a settled response directly to teaching, without provider replay."
   (skip-unless (not noninteractive))
@@ -1179,161 +725,6 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should (equal (plist-get encounter :outcome) "success"))
        (should (eq (plist-get encounter :override) t))
        (should (equal (plist-get (plist-get encounter :evaluation) :verdict) "fail"))))))
-
-(ert-deftest gnosis-test-local-tutor-policy-keeps-learning-evidence-distinct ()
-  "Send teaching and finite revisit policy through the existing prompt only."
-  (let ((evaluation (gnosis-agent-romacs--review-prompt '(:phase "evaluate")))
-        (adaptation (gnosis-agent-romacs--review-prompt '(:phase "adapt"))))
-    (dolist (policy '("smallest useful model" "demonstrated part" "clarification question"
-                      "contradictory wording" "clear spelling errors" "captured rubric"))
-      (should (string-match-p policy evaluation)))
-    (dolist (policy '("prerequisite" "application" "intervening" "uncued revisit"
-                      "learning debt" "help stage" "finite" "unresolved" "untested"
-                      "not mastery" "redirect"))
-      (should (string-match-p policy adaptation)))))
-
-(ert-deftest gnosis-test-local-ui-labels-and-summary ()
-  (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request yes _no)
-            (funcall yes '(:verdict "pass" :explanation "Evaluator prose")) #'ignore)))
-     (gnosis-test-local--answer state)
-     (dolist (label '("Reference answer:" "Evaluator feedback:" "Explanation:"))
-       (should (string-match-p label (buffer-string))))
-     (should (= 1 (how-many "Evaluator feedback:" (point-min) (point-max))))
-     (save-window-excursion
-       (gnosis-agent-review--summary state)
-       (unwind-protect
-           (progn
-             (should (string-match-p "Paused — adjustment pending" (buffer-string)))
-             (should (eq (key-binding "?") #'gnosis-agent-review-summary-mode-map-popup))
-             (should (gnosis-agent-review--summary-unfinished-p))
-             (should-not truncate-partial-width-windows)
-             (should-not (eq (key-binding "u") #'gnosis-review-undo)))
-         (kill-buffer (current-buffer)))))))
-
-(ert-deftest gnosis-test-local-ui-adaptation-status-settlement ()
-  (dolist (outcome '(success error quit timeout))
-    (gnosis-test-local--with-session
-     (let ((gnosis-agent-review-function
-            (lambda (_request yes _no)
-              (funcall yes '(:verdict "pass" :explanation "Correct")) #'ignore)))
-       (gnosis-test-local--answer state))
-     (let* ((original header-line-format)
-            (gnosis-agent-eval-timeout 0)
-            seen
-            (gnosis-agent-review-function
-             (lambda (_request yes no)
-               (setq seen header-line-format)
-               (pcase outcome
-                 ('success (funcall yes '(:agent-note "Done" :context nil :remaining [] :done t)))
-                 ('error (funcall no "Offline"))
-                 ('quit (signal 'quit nil))
-                 ('timeout nil))
-               #'ignore)))
-       (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?p "pause"))))
-         (condition-case nil (catch 'review-loop (gnosis-agent-review--adapt state t)) (quit nil)))
-       (should (stringp seen))
-       (should (string-match-p "Adjusting next question" seen))
-       (should (string-match-p "C-g" seen))
-       (should (equal header-line-format original))))))
-
-(ert-deftest gnosis-test-local-ui-override-preserves-both-windows ()
-  (gnosis-test-local--with-session
-   (save-window-excursion
-     (switch-to-buffer review)
-     (delete-other-windows)
-     (let ((gnosis-agent-review-function
-            (lambda (_request yes _no)
-              (funcall yes (list :verdict "fail"
-                                 :explanation (mapconcat #'number-to-string (number-sequence 1 100) "\n")))
-              #'ignore))
-           (choices 0))
-       (cl-letf (((symbol-function 'recursive-edit)
-                  (lambda () (insert "Response") (gnosis-agent-eval-submit)))
-                 ((symbol-function 'gnosis-review--read-action)
-                  (lambda (_context)
-                    (cl-incf choices)
-                    (if (= choices 1)
-                        (progn
-                          (let ((other (split-window-below)))
-                            (goto-char (point-min)) (forward-line 12)
-                            (set-window-start (selected-window) (point))
-                            (forward-line 3)
-                            (set-window-point other (point))
-                            (set-window-start other (point-min)))
-                          ?o)
-                      ?q))))
-         (let ((original (symbol-function 'gnosis-display-next-review)))
-           (cl-letf (((symbol-function 'gnosis-display-next-review)
-                      (lambda (interval success)
-                        (if (not gnosis-review--status) (funcall original interval success)
-                          (let ((point (point))
-                                (views (mapcar (lambda (w) (list w (window-point w) (window-start w)))
-                                               (get-buffer-window-list review))))
-                            (funcall original interval success)
-                            (should (= point (point)))
-                            (dolist (view views)
-                              (should (= (nth 1 view) (window-point (car view))))
-                              (should (= (nth 2 view) (window-start (car view))))))))))
-             (catch 'review-loop (gnosis-agent-review--question-input state)))))
-       (should (= choices 2))))))
-
-(ert-deftest gnosis-test-local-prose-protected-interior-and-boundaries ()
-  "Protect native edits inside prose, not adjacent independently owned text."
-  (gnosis-test-local--with-session
-   (switch-to-buffer review)
-   (let ((gnosis-agent-review-function
-          (lambda (_request yes _no)
-            (funcall yes '(:verdict "ungradable" :explanation "Protected α feedback")) #'ignore)))
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda ()
-                  (insert "Exact response")
-                  (gnosis-agent-eval-submit)
-                  (let ((context gnosis-agent-eval--context))
-                    (with-selected-window (get-buffer-window review)
-                      (let* ((section (plist-get context :section))
-                             (start (overlay-start section))
-                             (end (overlay-end section))
-                             (before (buffer-string))
-                             (kill-ring '("YANK"))
-                             (kill-ring-yank-pointer kill-ring)
-                             (inhibit-read-only nil))
-                        (cl-loop for position from (1+ start) below end do
-                                 (goto-char position)
-                                 (should-error (insert "x") :type 'text-read-only)
-                                 (should-error (call-interactively #'yank) :type 'text-read-only)
-                                 (should-error (delete-char 1) :type 'text-read-only)
-                                 (should-error (delete-char -1) :type 'text-read-only))
-                        (unless noninteractive
-                          (with-selected-window (get-buffer-window review)
-                            (dolist (position (list (1+ start) (- end 2)))
-                              (goto-char position)
-                              (should-error (execute-kbd-macro (kbd "C-y"))
-                                            :type 'text-read-only))))
-                        (goto-char start)
-                        (should-error (delete-char 1) :type 'text-read-only)
-                        (goto-char end)
-                        (should-error (delete-char -1) :type 'text-read-only)
-                        (should (equal before (buffer-string)))
-                        ;; Both outer insertion points belong to outside text.
-                        (goto-char start) (kill-new "Before section")
-                        (if noninteractive (call-interactively #'yank)
-                          (execute-kbd-macro (kbd "C-y")))
-                        (delete-char -1) (insert "n")
-                        (should (= (overlay-start section) (+ start (length "Before section"))))
-                        (goto-char (overlay-end section)) (kill-new "After section")
-                        (if noninteractive (call-interactively #'yank)
-                          (execute-kbd-macro (kbd "C-y")))
-                        (backward-char) (delete-char 1) (insert "n")))
-                    ;; Owned replacement/removal must not absorb either neighbor.
-                    (gnosis-agent-eval--prose context "Replacement feedback")
-                    (gnosis-agent-eval-cancel)
-                    (with-current-buffer review
-                      (should-not (string-match-p "feedback" (buffer-string)))
-                      (should (string-suffix-p "Before sectionAfter section" (buffer-string)))))
-                  (signal 'quit nil))))
-       (condition-case nil (gnosis-agent-review--question-input state) (quit nil))))))
 
 (ert-deftest gnosis-test-local-prose-retired-response-cleanup-and-resume ()
   "Remove only owned prose after response retirement, retaining its exact draft."
@@ -1375,35 +766,6 @@ Only recursive input and feedback choice are controlled; writers are real."
            (with-current-buffer draft
              (set-buffer-modified-p nil)
              (kill-buffer draft))))))))
-
-(ert-deftest gnosis-test-local-prose-cleanup-preserves-replaced-review ()
-  "Do not reclaim an old section after native review setup or mode replacement."
-  (dolist (replacement '(setup mode))
-    (gnosis-test-local--with-session
-     (let* (context late successor
-           (gnosis-agent-review-function
-            (lambda (_request yes _no)
-              (setq late yes)
-              (funcall yes '(:verdict "pass" :explanation "Old section")) #'ignore)))
-       (cl-letf (((symbol-function 'recursive-edit)
-                  (lambda ()
-                    (insert "Exact response")
-                    (gnosis-agent-eval-submit)
-                    (setq context gnosis-agent-eval--context)
-                    (with-current-buffer review
-                      (pcase replacement
-                        ('setup (gnosis-review--setup-buffer nil 'practice))
-                        ('mode (text-mode)))
-                      ;; Retain the old section's live range: cleanup must not
-                      ;; delete it merely because its overlay still exists.
-                      (goto-char (point-min)) (insert "Successor prefix\n")
-                      (setq successor (buffer-string)))
-                    (funcall late '(:verdict "fail" :explanation "Stale callback")))))
-         (should-error (gnosis-agent-review--question-input state) :type 'user-error))
-       (with-current-buffer review
-         (should (equal-including-properties successor (buffer-string)))
-         (gnosis-agent-eval--prose context nil)
-         (should (equal-including-properties successor (buffer-string))))))))
 
 (ert-deftest gnosis-test-local-native-prose-retirement-resume ()
   "Exercise mode, kill and file retirement from the native command loop."

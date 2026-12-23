@@ -105,7 +105,7 @@ accessors (`romacs-agent-title', `romacs-agent-state', ...) take it.
           :dir (romacs-agent-summary-dir summary)
           :conversation (romacs-agent-summary-conversation summary)
           :loaded (and (romacs-agent-loaded id) t)
-          :turns (romacs-agent-summary-turns summary)
+          :turns (unless (romacs-agent-summary-turns-uncounted summary) (romacs-agent-summary-turns summary))
           :last-time (romacs-agent-summary-last-time summary))))
 
 ;;;###autoload
@@ -120,7 +120,8 @@ state (`starting', `running', `idle', `waiting-approval', `detached',
 :dir, its records' directory; :conversation, its harness's own
 conversation id (the native id);
 :loaded, whether this editor has it loaded (its process and buffers);
-:turns and :last-time.  Plain data: no process, buffer or timer."
+:turns, nil while not counted, and :last-time.  Plain data: no process,
+buffer or timer."
   (unless (or (null key) (memq key romacs-agent-info-keys))
     (error "No session field %S: one of %S" key romacs-agent-info-keys))
   (when-let* ((id (romacs-agent-api--id session))

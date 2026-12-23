@@ -165,13 +165,13 @@ Refuse to run outside the test's scratch directory."
 
 (ert-deftest vc-ops-backend-reads-branches ()
   (should (equal (vc-git-ops-parse-branches
-                  (concat "refs/heads/main\0origin/main\0/w\0*\0 0 0\n"
-                          "refs/remotes/origin/HEAD\0\0\0 \0\n"
-                          "refs/remotes/origin/main\0\0\0 \0\n"
-                          "refs/heads/x\0\0\0 \0003 1\n"))
-                 '((:name "main" :remote nil :upstream "origin/main" :worktree "/w" :current t :ahead 0)
-                   (:name "origin/main" :remote t :upstream nil :worktree nil :current nil :ahead 0)
-                   (:name "x" :remote nil :upstream nil :worktree nil :current nil :ahead 3)))))
+                  (concat "refs/heads/main\0origin/main\0/w\0*\0 0 0\0a1\n"
+                          "refs/remotes/origin/HEAD\0\0\0 \0\0a1\n"
+                          "refs/remotes/origin/main\0\0\0 \0\0a1\n"
+                          "refs/heads/x\0\0\0 \0003 1\0b2\n"))
+                 '((:name "main" :id "a1" :remote nil :upstream "origin/main" :worktree "/w" :current t :ahead 0)
+                   (:name "origin/main" :id "a1" :remote t :upstream nil :worktree nil :current nil :ahead 0)
+                   (:name "x" :id "b2" :remote nil :upstream nil :worktree nil :current nil :ahead 3)))))
 
 ;;;; Branches and worktrees
 
@@ -220,12 +220,37 @@ Refuse to run outside the test's scratch directory."
     (vc-ops-tests--do nil #'vc-ops-branch-delete "ahead")
     (should (string-match-p "ahead has 1 commits HEAD lacks" (car vc-ops-tests--questions)))
     (should (member "ahead" (vc-ops-tests--branches root)))
+    ;; Moved on while asked: kept, with the commit nobody was asked about.
+    (should (string-match-p "cannot lock ref"
+                            (vc-ops-tests--do (lambda (_)
+                                                (vc-ops-tests--git root "branch" "-f" "ahead"
+                                                                   (vc-ops-tests--git root "commit-tree" "-p" "ahead" "-m" "c" "ahead^{tree}"))
+                                                t)
+                                              #'vc-ops-branch-delete "ahead")))
+    (should (equal (vc-ops-tests--git root "log" "-1" "--format=%s" "ahead") "c"))
     (should-not (vc-ops-tests--do t #'vc-ops-branch-delete "ahead"))
     (should-not (member "ahead" (vc-ops-tests--branches root)))
     ;; Checked out in a worktree: refused, pointing at the worktree.
     (vc-ops-tests--git root "worktree" "add" "-q" "-b" "busy" (expand-file-name "busy" scratch))
     (should (string-match-p "remove that worktree first" (vc-ops-tests--do t #'vc-ops-branch-delete "busy")))
     (should (member "busy" (vc-ops-tests--branches root)))))
+
+(ert-deftest vc-ops-delete-a-symbolic-branch-not-its-target ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--commit tree "b.txt" "b\n" "feature")
+      (vc-ops-tests--git root "symbolic-ref" "refs/heads/alias" "refs/heads/feat")
+      (let ((head (vc-ops-tests--head tree)))
+        ;; What it stands for moves while asked: kept.
+        (should (string-match-p "cannot lock ref"
+                                (vc-ops-tests--do (lambda (_) (vc-ops-tests--commit tree "c.txt" "c\n" "more") t)
+                                                  #'vc-ops-branch-delete "alias")))
+        (should (member "alias" (vc-ops-tests--branches root)))
+        (vc-ops-tests--git tree "reset" "-q" "--hard" head)
+        (should-not (vc-ops-tests--do t #'vc-ops-branch-delete "alias"))
+        (should-not (member "alias" (vc-ops-tests--branches root)))
+        (should (equal (vc-ops-tests--head tree) head))))))
 
 (ert-deftest vc-ops-set-a-branch-upstream ()
   (vc-ops-tests--with-repo
@@ -1051,13 +1076,102 @@ READ is the backend function reading it."
         (vc-ops-tests--write root "d/y.txt" "mine too\n")
         (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "target"))
         (should (equal vc-ops-tests--questions
-                       (list (format "Reset hard to %s, overwriting 1 untracked files it tracks? " (substring target 0 7)))))
+                       (list (format "Reset hard to %s, overwriting 1 untracked paths in its way? " (substring target 0 7)))))
         (should (equal (vc-ops-tests--read root "c.txt") "mine, untracked\n"))
         ;; The name moves while asked: the reset goes where it was asked to.
         (should-not (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "branch" "-f" "target" first) t)
                                       #'vc-ops-reset-hard "target"))
         (should (equal (vc-ops-tests--head root) target))
         (should (equal (vc-ops-tests--read root "c.txt") "theirs\n"))))))
+
+(ert-deftest vc-ops-occupied-names-what-is-in-the-way ()
+  (pcase-dolist (`(,tracked ,others ,there ,expected)
+                 '((("a") ("a" "b") nil ("a"))
+                   ;; A file where a directory goes, named once.
+                   (("d/x" "d/y") ("d") nil ("d"))
+                   (("d/e/x") ("d/e") nil ("d/e"))
+                   ;; A directory where a file goes, or untracked files in it.
+                   (("d") ("d/") nil ("d/"))
+                   (("d") ("d/e/" "d/mine") nil ("d/e/" "d/mine"))
+                   ;; Inside an untracked directory, only what is there.
+                   (("a/b/c") ("a/") (("a/b" . file)) ("a/b"))
+                   (("a/b/c") ("a/") (("a/b" . directory)) nil)
+                   (("a/b/c") ("a/") (("a/b" . directory) ("a/b/c" . file)) ("a/b/c"))
+                   (("a/b") ("a/") (("a/b" . directory)) ("a/b"))
+                   (("d/x" "dd") ("d/y" "o/") nil nil)))
+    (should (equal (vc-git-ops-occupied tracked others (lambda (path) (cdr (assoc path there)))) expected))))
+
+(ert-deftest vc-ops-reset-hard-counts-files-and-directories-that-clash ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--git root "checkout" "-q" "-b" "target")
+    (make-directory (expand-file-name "d" root))
+    (vc-ops-tests--commit root "d/x.txt" "theirs\n" "d")
+    (vc-ops-tests--commit root "f" "theirs\n" "f")
+    (vc-ops-tests--git root "checkout" "-q" "main")
+    (vc-ops-tests--write root "d" "mine\n")
+    (make-directory (expand-file-name "f" root))
+    (vc-ops-tests--write root "f/mine" "mine\n")
+    (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "target"))
+    (should (string-match-p ", overwriting 2 untracked paths in its way\\?" (car vc-ops-tests--questions)))
+    (should (equal (vc-ops-tests--read root "d") "mine\n"))
+    ;; What the question warned of is what git does.
+    (should-not (vc-ops-tests--do t #'vc-ops-reset-hard "target"))
+    (should (file-directory-p (expand-file-name "d" root)))
+    (should (equal (vc-ops-tests--read root "f") "theirs\n"))))
+
+(ert-deftest vc-ops-reset-hard-counts-a-file-where-a-submodule-goes ()
+  (vc-ops-tests--with-repo
+    (let ((sub (expand-file-name "sub" root)))
+      (vc-ops-tests--git root "checkout" "-q" "-b" "link")
+      (vc-ops-tests--git root "init" "-q" sub)
+      (vc-ops-tests--commit sub "s.txt" "s\n" "s")
+      (vc-ops-tests--git root "add" "sub")
+      (vc-ops-tests--git root "commit" "-q" "-m" "link")
+      (vc-ops-tests--git root "checkout" "-q" "main")
+      (delete-directory sub t)
+      (vc-ops-tests--write root "sub" "mine\n")
+      (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "link"))
+      (should (string-match-p "overwriting 1 untracked paths" (car vc-ops-tests--questions)))
+      (should (equal (vc-ops-tests--read root "sub") "mine\n"))
+      ;; The other way, one not there is an empty directory: nothing to lose.
+      (delete-file sub)
+      (vc-ops-tests--commit root "sub" "theirs\n" "file")
+      (vc-ops-tests--git root "checkout" "-q" "link")
+      (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "main"))
+      (should-not (string-match-p "overwriting" (car vc-ops-tests--questions))))))
+
+(ert-deftest vc-ops-remove-sees-every-untracked-file-and-looks-at-head-last ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)) (asked nil) (steps nil) (step (symbol-function 'vc-ops-step)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (make-directory (expand-file-name "d" tree))
+      (vc-ops-tests--write tree "d/one.txt" "1\n")
+      (dolist (shown '("normal" "no"))
+        (vc-ops-tests--git root "config" "status.showUntrackedFiles" shown)
+        (should (string-match-p "other files of it are changed now"
+                                (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree (concat "d/" shown) "2\n") t)
+                                                  #'vc-ops-worktree-remove tree)))
+        (should (file-exists-p (expand-file-name (concat "d/" shown) tree))))
+      (cl-letf (((symbol-function 'vc-ops-step)
+                 (lambda (finish root fn &rest args) (when asked (push fn steps)) (apply step finish root fn args))))
+        (should-not (vc-ops-tests--do (lambda (_) (setq asked t)) #'vc-ops-worktree-remove tree)))
+      (should (string-match-p "3 changed or untracked files" (car vc-ops-tests--questions)))
+      (should (equal (seq-take steps 2) '(ops-worktree-remove ops-worktrees)))
+      (should-not (file-exists-p tree)))))
+
+(ert-deftest vc-ops-remove-refuses-a-worktree-with-another-file-changed ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--write tree "one.txt" "1\n")
+      (should (string-match-p "other files of it are changed now"
+                              (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree "second.txt" "2\n") t)
+                                                #'vc-ops-worktree-remove tree)))
+      (should (equal (vc-ops-tests--read tree "second.txt") "2\n"))
+      ;; Asked again, of both files, and as asked: gone.
+      (should-not (vc-ops-tests--do t #'vc-ops-worktree-remove tree))
+      (should (string-match-p "2 changed or untracked files" (car vc-ops-tests--questions)))
+      (should-not (file-exists-p tree)))))
 
 (ert-deftest vc-ops-drop-and-remove-refuse-a-worktree-that-changed ()
   (vc-ops-tests--with-repo

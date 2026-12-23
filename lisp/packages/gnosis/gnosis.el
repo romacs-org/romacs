@@ -863,7 +863,8 @@ ACCEPTED-ALIASES applies only to the forward answer when supplied."
 		      (gnosis-add-thema-fields type keimenon hypothesis
 					       answer parathema tags suspend links nil nil accepted-aliases)
 		      (gnosis-add-thema-fields type (car answer) hypothesis
-					       (list keimenon) parathema tags suspend links))))
+					       (list keimenon) parathema tags suspend
+					       (gnosis--thema-expected-links (car answer) parathema)))))
 	    (gnosis-db-set-family ids (gnosis-db-new-family-key "double"))
 	    ids))
       (apply #'gnosis-update-thema id keimenon hypothesis answer
@@ -1003,7 +1004,11 @@ Call inside the save transaction, before any thema writes."
                                        (car gnosis--draft-original))))))
                     themata)
     (user-error
-     "Draft target changed; copy your text and reopen the intended thema")))
+     "Draft target changed; copy your text and reopen the intended thema"))
+  (when (cdr (remove "NEW" (mapcar #'car themata)))
+    (user-error
+     (concat "Two entries have this thema's ID; set the copy's GNOSIS_ID to NEW "
+             "(if that line is read-only, undo the paste and yank the copy)"))))
 
 ;;;###autoload
 (cl-defun gnosis-add-thema (type &optional keimenon hypothesis

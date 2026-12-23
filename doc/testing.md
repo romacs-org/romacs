@@ -10,7 +10,7 @@ working on a branch and landing it.
 | --- | --- | --- |
 | Rust | A named test, then `make gate-small` | `make gate-full` |
 | Lisp | `make quick`, `make check-MODULE` or a named test | `make check` |
-| Source rules and Python | The affected test module | `python3 tools/check-derived` |
+| Source rules and Python | `tools/check-source-rules` or the affected test module | `python3 tools/check-derived` |
 | Documentation only | Check references and examples | `python3 tools/lib/agents_md.py check` for instructions |
 
 `make quick` selects changed-crate unit targets, affected test files, Python
@@ -57,8 +57,14 @@ name its JUnit file or a gate run's directory. State one above the test as
 `// SLOW: reason`. It reports and fails nothing, as load stretches wall time.
 
 Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default, keeps
-`CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Use `--profile gate`
-for compute-heavy loading and oracle tests.
+`CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Both `dev-fast` and
+`stage` rebuild incrementally. Use `--profile stage` for tests too slow in
+`dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
+`gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
+which only a `--profile gate` build judges. Landing does not run them, so run
+those your change affects before submitting. Under Forge the same three builds
+are `forge focus CRATE [FILTER]`, `forge focus CRATE [FILTER] --optimized` and,
+for the gate build, `forge check tests -p CRATE --lib` or `--test TARGET`.
 
 In romacs-vm and romacs-vm-gui the gate builds groups of integration files
 together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,

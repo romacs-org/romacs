@@ -120,11 +120,13 @@ answer stands."
          (eq romacs-animate--display t))))
 
 (defun romacs-animate--motion-changed (_symbol _value operation where)
-  "Look again at every animation once `romacs-motion-reduced' changed:
-the desktop's setting arrives on a timer, not a command."
+  "Look again at every animation once `romacs-animation' or
+`romacs-motion-reduced' changed: a timer or an agent sets them, and the
+desktop's setting arrives, with no command."
   (when (and (eq operation 'set) (null where))
     (run-at-time 0 nil #'romacs-animate--wake)))
 
+(add-variable-watcher 'romacs-animation #'romacs-animate--motion-changed)
 (add-variable-watcher 'romacs-motion-reduced #'romacs-animate--motion-changed)
 
 (defun romacs-animate-motion-p ()

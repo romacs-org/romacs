@@ -149,7 +149,7 @@ and overwriting OVERWRITTEN untracked ones."
           (mapconcat #'identity
                      (delq nil (list (and (> lost 0) (format ", losing the changes of %d files" lost))
                                      (and (> overwritten 0)
-                                          (format ", overwriting %d untracked files it tracks" overwritten))))
+                                          (format ", overwriting %d untracked paths in its way" overwritten))))
                      "")))
 
 (defun vc-ops--reset-hard-step (root revision finish)
@@ -178,7 +178,7 @@ loses and overwrites, ask, and reset to that id; then FINISH."
 (defun vc-ops-reset-hard (revision)
   "Move HEAD, the index and the files to REVISION, after asking; the
 question says how many changed files lose their changes and how many
-untracked files REVISION tracks are overwritten."
+untracked files or directories in the way of REVISION's are overwritten."
   (interactive (list (vc-ops-read-revision "Reset hard to: ")))
   (let ((root (vc-ops-root)))
     (vc-ops-run root (format "Resetting to %s" revision) (format "reset hard to %s" revision)
