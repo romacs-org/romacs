@@ -219,8 +219,15 @@ Uses NOCASE instead of Anki's custom unicase collation."
               (should (equal (sort (gnosis-select 'tag 'thema-tag `(= thema-id ,id) t)
                                    #'string<)
                              tags))
-              (should (= 1 (gnosis-get 'suspended 'scheduler-state `(= thema-id ,id))))
-              (should (gnosis-get 'thema-id 'scheduler-baseline `(= thema-id ,id))))))
+              (let ((today (gnosis--today-int)))
+                (should (equal (gnosis-sqlite-select
+                                gnosis-db "SELECT * FROM scheduler_baseline WHERE thema_id=?"
+                                (list id))
+                               `((,id ,today 0 0))))
+                (should (equal (gnosis-sqlite-select
+                                gnosis-db "SELECT * FROM scheduler_state WHERE thema_id=?"
+                                (list id))
+                               `((,id 1 nil nil nil nil ,today 0 0 1))))))))
         (should (= 6 (length (gnosis-select 'id 'themata nil t))))
         (let ((before (sqlite-select gnosis-db "SELECT * FROM themata ORDER BY id")))
           (gnosis-test-anki--draining (gnosis-import-anki source))
