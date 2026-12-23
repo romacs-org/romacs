@@ -983,6 +983,16 @@ t -- Always matches.
    (ert-test-result-type-p result :skipped)
    (ert-test-result-type-p result (ert-test-expected-result-type test))))
 
+(defun ert--tests-matching (regexp)
+  "Return every test whose name matches REGEXP, sorted by name.
+Few symbols name a test, so ask that before matching the name."
+  (let (names)
+    (mapatoms (lambda (symbol)
+                (when (and (get symbol 'ert--test)
+                           (string-match-p regexp (symbol-name symbol)))
+                  (push symbol names))))
+    (mapcar #'ert-get-test (sort names #'string-lessp))))
+
 (defun ert-select-tests (selector universe)
   "Return a list of tests that match SELECTOR.
 
@@ -1050,8 +1060,7 @@ contained in UNIVERSE."
     (:unexpected (ert-select-tests '(not :expected) universe))
     ((pred stringp)
      (pcase-exhaustive universe
-       (`t (mapcar #'ert-get-test
-                   (apropos-internal selector #'ert-test-boundp)))
+       (`t (ert--tests-matching selector))
        ((pred listp)
         (cl-remove-if-not (lambda (test)
                             (and (ert-test-name test)
