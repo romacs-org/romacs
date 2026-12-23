@@ -259,7 +259,8 @@ fn a_password_shows_as_its_stars() {
     let mask = "(let ((old (current-buffer)))
         (set-buffer (window-buffer (minibuffer-window)))
         (let ((at 9))
-          (while (< at (point-max)) (put-text-property at (1+ at) 'display \"*\") (setq at (1+ at))))
+          (while (< at (point-max)) (put-text-property at (1+ at) 'display (string ?*)) (setq at (1+ at))))
+        (set-window-point (minibuffer-window) (point-max))
         (set-buffer old))";
     show(&mut vm, "Secret: xyzzy");
     assert_eq!(mini(&mut vm).0, "Secret: xyzzy", "shown before it is hidden");
