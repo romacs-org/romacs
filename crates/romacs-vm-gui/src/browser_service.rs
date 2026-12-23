@@ -117,7 +117,7 @@ const HEADLESS: &str = "The browser runs headless: the renderer has no device th
 /// a GUI session.
 #[derive(Clone)]
 struct Place {
-    root: PathBuf,
+    root: Root,
     stages: PathBuf,
     frames: Option<Arc<dyn Frames>>,
     log: BrowserLog,
@@ -140,7 +140,7 @@ impl Service {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let shared = Arc::new(Shared { mirror: Mutex::default(), pending: Arc::default(), wake });
         let var = |name| std::env::var_os(name).map(PathBuf::from);
-        let root = runtime_root(var("XDG_RUNTIME_DIR"), var("TMPDIR"), rustix::process::geteuid().as_raw());
+        let root = Root::new(var("XDG_RUNTIME_DIR"), var("TMPDIR"), rustix::process::geteuid().as_raw());
         Self { shared, owned: Arc::default(), place: Place { root, stages: browser_start::stage_root(), frames: None, log: BrowserLog::default_env() }, jobs: None, next_page: 0, next_request: 0 }
     }
 
@@ -392,19 +392,45 @@ fn default_helper() -> PathBuf {
     std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_default().join(proto::stage::HELPER)
 }
 
-/// The session's browser files that live as long as it: under the user's
-/// runtime directory RUNTIME, else user UID's own under TEMPORARY.
-fn runtime_root(runtime: Option<PathBuf>, temporary: Option<PathBuf>, uid: u32) -> PathBuf {
-    romacs_keeper::run::runtime_base(runtime, temporary, uid).join("romacs/browser")
+/// Where a session's browser files that live as long as it go.
+#[derive(Clone)]
+struct Root {
+    /// The user's runtime directory, or their own in shared temporary space.
+    base: PathBuf,
+    /// BASE is in shared temporary space, where another user may have made
+    /// it first.
+    shared: bool,
+}
+
+impl Root {
+    /// The user's runtime directory RUNTIME, else user UID's own under
+    /// TEMPORARY.
+    fn new(runtime: Option<PathBuf>, temporary: Option<PathBuf>, uid: u32) -> Self {
+        Self { shared: runtime.is_none(), base: romacs_keeper::run::runtime_base(runtime, temporary, uid) }
+    }
+
+    /// The directory of the temporary profiles, made if missing. In shared
+    /// space each directory is checked before the next is made in it. The
+    /// server's, above the browser's own, may be readable to others, as
+    /// older servers left them.
+    fn profiles(&self) -> std::io::Result<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut dir = self.base.clone();
+        for (part, forbidden) in [("", 0o022), ("romacs", 0o022), ("browser", 0o077), ("profiles", 0o077)] {
+            if !part.is_empty() { dir.push(part); }
+            std::fs::DirBuilder::new().mode(0o700).recursive(true).create(&dir)?;
+            if self.shared { romacs_keeper::run::private_dir(&dir, forbidden).map_err(std::io::Error::other)?; }
+        }
+        Ok(dir)
+    }
 }
 
 /// A fresh, private profile directory under ROOT, removed at shutdown:
 /// made here, never one that was already there.
-fn temporary_profile(root: &Path) -> std::io::Result<PathBuf> {
+fn temporary_profile(root: &Root) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let parent = root.join("profiles");
-    std::fs::DirBuilder::new().mode(0o700).recursive(true).create(&parent)?;
+    let parent = root.profiles()?;
     loop {
         let name = format!("romacs-browser-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let dir = parent.join(name);

@@ -2,6 +2,7 @@
 
 use super::*;
 use romacs_vm::BrowserEventKind;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Instant;
 mod ending;
 mod turns;
@@ -14,14 +15,47 @@ fn open() -> BrowserOpen {
 /// one's temporary profiles never stand in another's way.
 #[test]
 fn temporary_profiles_are_each_users_own() {
-    use std::os::unix::fs::PermissionsExt;
     let (dir, _) = scratch("profiles");
-    let roots = [7, 8].map(|uid| runtime_root(Some(dir.join("run")), None, uid));
-    assert_eq!(roots, [dir.join("run/romacs/browser"), dir.join("run/romacs/browser")]);
-    assert_ne!(runtime_root(None, Some(dir.clone()), 7), runtime_root(None, Some(dir.clone()), 8));
-    let profile = temporary_profile(&roots[0]).expect("a profile");
-    assert!(profile.starts_with(&roots[0]));
-    assert_eq!(std::fs::metadata(&profile).expect("made").permissions().mode() & 0o777, 0o700);
+    let run = Root::new(Some(dir.join("run")), Some(dir.clone()), 7);
+    assert!(!run.shared);
+    let shared = [7, 8].map(|uid| Root::new(None, Some(dir.clone()), uid));
+    assert!(shared.iter().all(|root| root.shared));
+    assert_ne!(shared[0].base, shared[1].base);
+    for root in [run, Root { base: dir.join("romacs7"), shared: true }] {
+        for _ in 0..2 {
+            let profile = temporary_profile(&root).expect("a profile");
+            assert!(profile.starts_with(root.base.join("romacs/browser/profiles")));
+            assert_eq!(std::fs::metadata(&profile).expect("made").permissions().mode() & 0o777, 0o700);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// In shared temporary space another user may have made a directory of the
+/// path first: a link or one others may change is refused, and nothing is
+/// made in it.
+#[test]
+fn a_planted_temporary_directory_gets_no_profile() {
+    let (dir, _) = scratch("planted");
+    let parts = ["", "romacs", "romacs/browser", "romacs/browser/profiles"];
+    for (n, part) in parts.iter().enumerate() {
+        for link in [true, false] {
+            let root = Root { base: dir.join(format!("romacs{n}{link}")), shared: true };
+            let planted = root.base.join(part).components().collect::<PathBuf>();
+            let above = planted.parent().expect("a parent");
+            std::fs::DirBuilder::new().mode(0o700).recursive(true).create(above).expect("above");
+            let target = if link { dir.join(format!("theirs{n}")) } else { planted.clone() };
+            std::fs::create_dir(&target).expect("planted");
+            if link {
+                std::os::unix::fs::symlink(&target, &planted).expect("a link");
+            } else {
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o777)).expect("open");
+            }
+            let refused = temporary_profile(&root).expect_err("refused").to_string();
+            assert!(refused.contains(&format!("{} is not a private directory", planted.display())), "{refused}");
+            assert_eq!(std::fs::read_dir(&target).expect("read").count(), 0, "nothing made in {}", target.display());
+        }
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -84,7 +118,7 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
 /// A service whose helpers stage under DIR, painting for FRAMES.
 fn service(dir: &Path, frames: Option<Arc<dyn Frames>>) -> Service {
     let mut service = Service::new(Arc::new(|| {}));
-    service.place = Place { root: dir.join("run"), stages: dir.join("run/stage"), frames, log: BrowserLog::at(dir.join("browser.log")) };
+    service.place = Place { root: Root { base: dir.join("run"), shared: false }, stages: dir.join("run/stage"), frames, log: BrowserLog::at(dir.join("browser.log")) };
     service
 }
 
