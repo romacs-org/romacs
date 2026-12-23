@@ -155,13 +155,16 @@ impl Leaf<'_> {
 
     /// LOOKUP's answer for NAME finished with ARGS. It runs in place where
     /// it waits for no other host (QUICK), where a build's recorder has to
-    /// see it, and in an isolate worker, which must hold no thread.
+    /// see it, in an isolate worker, which must hold no thread, and where no
+    /// thread could start.
     fn resolve(&mut self, name: String, quick: bool, args: &[Value],
                lookup: impl FnOnce(&str, &mut dyn FnMut() -> bool) -> Resolved + Send + 'static) -> Next {
         // A lookup given up holds its thread until the resolver returns, and
         // a connection holds one until its peer answers.
         static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
-        if quick || self.vm.isolate_has_parent() || host::mode() != host::Mode::Off {
+        let in_place = quick || self.vm.isolate_has_parent() || host::mode() != host::Mode::Off;
+        let pool = if in_place { None } else { POOL.get_or_init(|| Pool::new("resolver", 8)).as_ref() };
+        if pool.is_none() {
             let mut quit = None;
             let found = lookup(&name, &mut || {
                 if quit.is_none() { quit = self.vm.worker_quit().or_else(|| self.job_look().err()); }
@@ -174,7 +177,7 @@ impl Leaf<'_> {
             tests::hold(&name, stop);
             lookup(&name, &mut || stop())
         };
-        self.file_job(POOL.get_or_init(|| Pool::new("resolver", 8)).as_ref(), work, || Resolved::Failed, args)
+        self.file_job(pool, work, || Resolved::Failed, args)
     }
 
     fn hosts_found(&mut self, name: &str, found: Result<Vec<IpAddr>, String>) -> Step {
@@ -491,6 +494,27 @@ mod tests {
         let step = vm.run_turn(TurnId(1), &format!("(setq r (process-status (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port})))")).unwrap();
         resumed(&mut vm, step);
         assert!(began.elapsed() < BOUND / 2, "it waited for a slow host's thread");
+        assert_eq!(text(&mut vm, "r"), "open");
+    }
+
+    #[test]
+    fn a_client_connects_in_place_when_no_thread_can_start() {
+        use rustix::process::{Resource, geteuid, getrlimit, setrlimit};
+        if !crate::alone_tests::in_child() { return; }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut vm = vm();
+        let usual = getrlimit(Resource::Nproc);
+        let mut none = usual.clone();
+        none.current = Some(0);
+        let form = format!("(setq r (process-status (make-network-process :name \"c\" :host \"127.0.0.1\" :service {port})))");
+        setrlimit(Resource::Nproc, none).unwrap();
+        let bound = super::Pool::new("probe", 1).is_none();
+        let step = vm.run_turn(TurnId(1), &form);
+        // The collector needs its own threads as the VM ends.
+        setrlimit(Resource::Nproc, usual).unwrap();
+        assert!(bound || geteuid().is_root(), "the limit binds all but root");
+        assert_eq!(step.unwrap(), Step::Done);
         assert_eq!(text(&mut vm, "r"), "open");
     }
 }
