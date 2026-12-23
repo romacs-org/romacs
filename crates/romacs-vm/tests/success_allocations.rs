@@ -249,8 +249,8 @@ fn bytes(vm: &mut Vm, form: &str, expected: &str) -> usize {
     bytes
 }
 
-/// A circular form is refused within a turn or two of its circle, however
-/// many conses the session holds.
+/// A circular form is refused by its own size, or a few thousand conses,
+/// however many the session holds.
 #[test]
 fn a_circular_form_costs_its_circle_not_the_heap() {
     let mut vm = Vm::new();
