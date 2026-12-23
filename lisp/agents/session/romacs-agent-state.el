@@ -4,12 +4,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Session state machine and replay engine for `romacs-agent':
-;; - Held-observer release (`romacs-agent--release', `romacs-agent--changed').
-;; - Session lookup (`romacs-agent-get', `romacs-agent-requested'), options,
-;;   seen/settled markers, and activity summary (`romacs-agent-doing').
-;; - Applying public events and journal records (`romacs-agent--raise',
-;;   `romacs-agent--record') plus replay (`romacs-agent-events').
+;; Hold and release observers, look up sessions, and fold journal records
+;; into session state for live events and replay.
 
 ;;; Code:
 (require 'cl-lib)
@@ -41,7 +37,7 @@
 `attached' when replay finishes.  Nil for standalone replay.")
 
 (defvar romacs-agent--selection-ack-function nil
-  "Function called with (SESSION REQUEST-ID OK) on a `selection-ack' record event.")
+  "Function called with SESSION and a `selection-ack' record event.")
 
 (defvar romacs-agent--settle-function nil
   "Function called with (SESSION) at points where a waiting selection may apply.")
@@ -239,8 +235,6 @@ connection, is answered on catching up."
   "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
 when its parent has it already."
   (let ((seq (plist-get completed :seq)))
-    (romacs-agent--set-asks session nil)
-    (romacs-agent--set-questions session nil)
     (setf (romacs-agent-state session) 'idle
           (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
@@ -268,14 +262,14 @@ this one, given to its parent."
   (let* ((provider (romacs-agent-provider session))
          (room (and (plist-get event :limit) (not (romacs-agent--replay-copy-p session))
                     (romacs-agent-room-of provider)))
-         (before (list :turns (romacs-agent-turns session) :provider provider
-                       :model (romacs-agent-model session)
+         (before (list :turns (romacs-agent-turns session) :provider provider :model (romacs-agent-model session)
                        :context-window (romacs-agent-context-window session)
                        :cost (romacs-agent-cost session) :limited (romacs-agent-limited session)
                        :attempt-provider (romacs-agent--attempt-provider session))))
-    (romacs-agent--apply-completed-turn
-     session (romacs-agent--completed-turn before event room)
-     (romacs-agent--cut-end-told-p session event))
+    (romacs-agent--apply-driver-state session (if (plist-get event :keep-asks) '(:turn-open nil)
+                                                '(:asks nil :questions nil :turn-open nil)))
+    (romacs-agent--apply-completed-turn session (romacs-agent--completed-turn before event room)
+                                        (romacs-agent--cut-end-told-p session event))
     ;; Seen live only: a replay's, a copy's or a worker's fold says nothing now.
     (when (romacs-agent--live-p session)
       (romacs-agent--sign-in-seen session event)))
@@ -303,10 +297,17 @@ through, a refusal of that login is kept no more
 (defun romacs-agent--apply-session-event (session event)
   "Apply the harness identity and permission mode in EVENT to SESSION."
   (let ((native (plist-get event :harness-session))
-        (before (romacs-agent-harness-session session)))
+        (before (romacs-agent-harness-session session))
+        (opens (plist-get event :turn-open)))
     (setf (romacs-agent-model session) (or (plist-get event :model) (romacs-agent-model session))
-          (romacs-agent-harness-session session) native
-          (romacs-agent-state session) 'running)
+          (romacs-agent-harness-session session) native)
+    ;; Claude can send init before the first prompt.  A resumed interrupted
+    ;; turn already has work even when this run has received no prompt.
+    (when (or (not opens)
+              (plist-get (romacs-agent-driver-state session) :spoken)
+              (romacs-agent-interrupted session))
+      (setf (romacs-agent-state session) 'running)
+      (when opens (romacs-agent--apply-driver-state session '(:turn-open t))))
     (when (and native (not (equal native before)))
       ;; Replayed, its segments are kept now and its manifest once caught up.
       (if (romacs-agent--manifest-later session)
@@ -391,18 +392,17 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
     (maphash (lambda (id _) (funcall romacs-agent--forget-ask-function session id))
              (romacs-agent-approvals session)))
   (clrhash (romacs-agent-approvals session))
-  (romacs-agent--set-asks session nil)
-  (romacs-agent--set-questions session nil))
+  (romacs-agent--apply-driver-state session '(:asks nil :questions nil :turn-open nil)))
 
 (defun romacs-agent--apply-run-event (session event)
   "Start SESSION's run from EVENT on the currently defined driver: its
 harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
-A new run starting while an earlier turn never finished means the prior
-supervisor died without journaling an `exit' record (e.g. SIGKILL/OOM):
-clear its stale approvals and mark the turn interrupted so resume ends it."
+Approvals belong to one run, even on a turn the harness started itself.
+A prompt left unfinished without an `exit' record means the prior supervisor
+died.  Mark that turn interrupted so resume ends it."
+  (romacs-agent--clear-approvals session)
   (when (and (not (romacs-agent--per-turn-p session))
              (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))
-    (romacs-agent--clear-approvals session)
     (setf (romacs-agent-interrupted session) t))
   (when-let* ((harness (plist-get event :harness))) (setf (romacs-agent-harness session) harness))
   (setf (romacs-agent-driver session) nil
@@ -429,7 +429,10 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
   (let ((remaining (remove id (romacs-agent-asks session))))
     (romacs-agent--set-asks session remaining)
     (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
-    (setf (romacs-agent-state session) (if remaining 'waiting-approval 'running))))
+    (when (eq (romacs-agent-state session) 'waiting-approval)
+      (setf (romacs-agent-state session)
+            (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)
+                                          (plist-get (romacs-agent-driver-state session) :turn-open))))))
 
 (defun romacs-agent--finish-selection-resume (session)
   "Clear SESSION's wait for the replacement host, leaving later selections alone."
@@ -509,7 +512,7 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
                               :forked (list (plist-get event :from) (plist-get event :seq-from)))))
     ('selection (romacs-agent--apply-selection-event session event))
     ('run (romacs-agent--apply-run-event session event))
-    ('handshake (romacs-agent--apply-driver-state session (plist-get event :state)))
+    ('handshake (romacs-agent--apply-handshake session (plist-get event :state)))
     ('input (romacs-agent--apply-input-event session event))
     ;; A plan offered to proceed with is a fact of the session, kept with
     ;; it: a replayed one counts, as a restart brings it back.
@@ -672,7 +675,7 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
     ('cwd (romacs-agent--apply-cwd-event session event))
     ('selection-ack
      (when romacs-agent--selection-ack-function
-       (funcall romacs-agent--selection-ack-function session (plist-get event :request-id) (plist-get event :ok)))
+       (funcall romacs-agent--selection-ack-function session event))
      nil)
     ((or 'skills-changed 'model-inventory)
      (romacs-agent--update-inventory session event)
@@ -686,6 +689,7 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
     ('approval-withdrawn
      (let ((id (plist-get event :request-id)))
        (remhash id (romacs-agent-approvals session))
+       (romacs-agent--apply-answered-event session id)
        (when romacs-agent--forget-ask-function
          (funcall romacs-agent--forget-ask-function session id)))
      nil)

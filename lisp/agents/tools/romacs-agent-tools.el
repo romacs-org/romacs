@@ -667,8 +667,8 @@ record (taskId, status, title, provider, model, next, resultChars) with parent, 
  "romacs_task_answer"
  "Answer a request a task you delegated waits on (a question it asks, a plan it presents, a call it asks to run), \
 as its user would: you are told of each with its requestId. allow (default true) with answers, an object from each \
-question's text to the answer chosen; allow false denies, message saying why. The user may answer it in the task's \
-chat instead; a request answered already is refused."
+question's text to the answer chosen; allow false denies. Romacs records message as the reason. Only Claude receives it. \
+The user may answer in the task's chat instead. A request answered already is refused."
  (romacs-mcp--object
   "type" "object"
   "properties" (romacs-mcp--object

@@ -440,4 +440,42 @@ root, their limits in a fresh table; `kept' counts writes to disk."
       (should (= (length (gethash "harnesses" answer)) 1)))
     (should-error (romacs-agent-limits--tool (romacs-mcp--object "harness" "nope")) :type 'user-error)))
 
+(ert-deftest romacs-agent-limits-start-prefers-model-room ()
+  (romacs-agent-limits-tests--with
+    (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
+              ((symbol-function 'romacs-agent--launch) #'ignore)
+              ((symbol-function 'romacs-agent--attach) #'ignore))
+      (dolist (acct '("claude" "claude2"))
+        (romacs-agent-note-room
+         acct (romacs-agent--claude-usage-report
+               (romacs-mcp--object "model_scoped"
+                                   (vector (romacs-mcp--object "display_name" "Fable" "utilization"
+                                                               (if (equal acct "claude") 100 0))))
+               1.0)))
+      (cl-flet ((pick (model &optional pinned)
+                  (romacs-agent-provider (romacs-agent-start root nil nil (or pinned 'claude) (list :model model)))))
+        (should (equal (pick "fable") "claude2"))
+        (should (equal (pick "claude-fable-5-2") "claude2"))
+        (should (equal (pick "claude-fable-5-2[1m]") "claude2"))
+        (should (equal (pick "claude-opus-5-2") "claude"))
+        (should (equal (pick "claude-fablex-5-2") "claude"))
+        (should (equal (pick "fable" "claude") "claude"))
+        (should (equal (pick "fable-other") "claude"))
+        (should (equal (pick "opus") "claude"))
+        (should (equal (pick nil) "claude"))))))
+
+(ert-deftest romacs-agent-limits-pool-model-preference ()
+  (dolist (case '((agy "Claude & GPT" "claude") (codex "gpt-5" "gpt-5")))
+    (romacs-agent-limits-tests--with
+      (let* ((name (symbol-name (car case))) (second (concat name "2"))
+             (romacs-agent-providers (list (cons name (expand-file-name "one" root))
+                                           (cons second (expand-file-name "two" root)))))
+        (dolist (account (list name second))
+          (romacs-agent-note-room
+           account (list :snapshot t :windows
+                         (list (romacs-agent-usage-window "model" (if (equal name account) 1.0 0.1)
+                                                          nil :scope (nth 1 case))))))
+        (should (equal (plist-get (romacs-agent-pool-pick (car case) nil (nth 2 case)) :name) second))
+        (should (equal (plist-get (romacs-agent-pool-pick (car case) second (nth 2 case)) :name) name))))))
+
 ;;; romacs-agent-limits-tests.el ends here

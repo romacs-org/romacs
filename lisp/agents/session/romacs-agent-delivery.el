@@ -21,14 +21,17 @@
   "Functions of a session saying whether something holds its messages:
 any true holds them (`romacs-agent--held-p').")
 
-(defun romacs-agent--held-p (session)
+(defun romacs-agent--held-p (session &optional opening)
   "Whether SESSION's messages wait whatever its harness does: a rollback
 or a renewal (romacs-agent-renew.el) holds them for the conversation it
 leaves them to, a renewal until its new conversation's run starts, and a
-relaunch until the run it ends has gone."
+relaunch until the run it ends has gone.
+When OPENING, allow a stopped session to start its journaled renewal.
+Writing still waits for the new run."
   (or (plist-get (romacs-agent-driver-state session) :rolling-back)
       (plist-get (romacs-agent-driver-state session) :relaunching)
-      (romacs-agent-renewing session)
+      (and (romacs-agent-renewing session)
+           (or (not opening) (gethash session romacs-agent--relaunching) (not (romacs-agent-stopped session))))
       (run-hook-with-args-until-success 'romacs-agent-hold-functions session)))
 
 (defun romacs-agent--results-p (item)

@@ -112,6 +112,8 @@ call's input, or nil for a plan, shown above it."
 (defun romacs-agent-log--ask-block (event)
   "Draw EVENT, a request, as a block its keys answer."
   (romacs-agent-log--close-stream)
+  ;; A harness may reuse an id after silently withdrawing its previous request.
+  (romacs-agent-log--settle-ask (plist-get event :request-id))
   (let ((id (plist-get event :request-id))
         (start (copy-marker romacs-agent-log--end)))
     (romacs-agent-log--put (propertize (romacs-agent-log--entry (romacs-agent-log--ask-text event) 'ask event)
@@ -167,7 +169,10 @@ recorded answer settles its block."
                      (romacs-agent-log-source-approvals romacs-agent-log--source session))))
     (dolist (ask romacs-agent-log--asks)
       (let* ((id (romacs-agent-log-ask-id ask))
-             (why (cond ((member id romacs-agent-log--attributed) "an answer not delivered: the harness never took it")
+             (why (cond ((and (not romacs-agent-log--replaying)
+                              (member id (plist-get (romacs-agent-driver-state session) :answered)))
+                         "answer submitted, delivery unconfirmed")
+                        ((member id romacs-agent-log--attributed) "an answer not delivered: the harness never took it")
                         ((eq how 'exit) "the harness exited with it unanswered")
                         (t "the turn ended with it unanswered"))))
         (cond ((and (not (gethash id approvals)) (not romacs-agent-log--closes-deferred))

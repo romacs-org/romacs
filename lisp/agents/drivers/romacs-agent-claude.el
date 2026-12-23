@@ -644,6 +644,7 @@ name is longer than Claude Code keeps."
   :input #'romacs-agent--claude-user :compact-input 'prompt
   :interrupt #'romacs-agent--claude-interrupt
   :respond #'romacs-agent--claude-respond
+  :denial-reason t
   :request-event #'romacs-agent--claude-request-event
   :decode #'romacs-agent--claude-decode
   :decode-context #'romacs-agent--claude-decode-context

@@ -49,6 +49,15 @@ frame's columns and lines."
 less the one a fringe-less window keeps for its continuation glyph."
   (max 1 (1- (car (romacs-popup-room 'panel)))))
 
+(defun romacs-popup-measure-lines (buffer columns max-lines)
+  "Size BUFFER's layer to COLUMNS and measure its rows, up to MAX-LINES.
+The last column is reserved for the continuation glyph."
+  (let* ((root (romacs-chrome-root-frame))
+         (frame (romacs-layer--frame buffer root)))
+    (set-frame-size frame (* columns (frame-char-width root)) (frame-text-height frame) t)
+    (let ((romacs-layer-toast-lines max-lines))
+      (romacs-layer--toast-lines frame (with-current-buffer buffer (buffer-string)) (max 1 (1- columns))))))
+
 ;;;; Showing and dismissing menus
 
 (defvar romacs-popup--panels (make-hash-table :test 'eq)

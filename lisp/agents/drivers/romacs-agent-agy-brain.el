@@ -221,21 +221,37 @@ noted in `romacs-agent--agy-unread'."
         (cl-remove "read.json" (directory-files msg-dir nil "\\.json\\'" t) :test #'equal))
     (error (setq romacs-agent--agy-unread t) 'error)))
 
-(defun romacs-agent--agy-parent-replies (sys-dir)
-  "Hash table of child id to latest reply timestamp in SYS-DIR/messages, or nil."
+(defvar romacs-agent--agy-inboxes (make-hash-table :test #'eq :weakness 'key)
+  "Per live session, the last scan's parsed replies by verified path.")
+
+(defun romacs-agent--agy-inbox-entry (path previous)
+  "Reuse PREVIOUS for unchanged PATH, or read its sender and timestamp."
+  ;; Modification and status times, size, mode, inode and device, excluding access time.
+  (let ((stamp (nthcdr 5 (file-attributes path))))
+    (if (and stamp (equal stamp (car previous))) previous
+      (when-let* ((obj (romacs-agent--agy-read-json path)))
+        (list stamp (romacs-agent--agy-reply-sender obj)
+              (romacs-agent--agy-timestamp (romacs-agent--value (gethash "timestamp" obj))))))))
+
+(defun romacs-agent--agy-parent-replies (session sys-dir)
+  "Latest reply times by child in SESSION's SYS-DIR/messages, or nil."
   (let ((msg-dir (romacs-agent--agy-walk-path sys-dir '("messages") 'directory)))
     (cond
      ((eq msg-dir 'absent) (make-hash-table :test #'equal))
      ((stringp msg-dir)
       (let ((files (romacs-agent--agy-inbox-files msg-dir)))
         (unless (memq files '(error too-many))
-          (let ((table (make-hash-table :test #'equal)))
-            (dolist (name files table)
+          (let ((table (make-hash-table :test #'equal))
+                (old (gethash session romacs-agent--agy-inboxes))
+                (next (make-hash-table :test #'equal)))
+            (dolist (name files)
               (when-let* ((path (romacs-agent--agy-safe-path msg-dir (list name) 'file))
-                          (obj (romacs-agent--agy-read-json path))
-                          (sender (romacs-agent--agy-reply-sender obj))
-                          (ts (romacs-agent--agy-timestamp (romacs-agent--value (gethash "timestamp" obj)))))
-                (puthash sender (romacs-agent--agy-time-max (gethash sender table) ts) table))))))))))
+                          (entry (romacs-agent--agy-inbox-entry path (and old (gethash path old)))))
+                (puthash path entry next)
+                (when-let* ((sender (nth 1 entry)) (ts (nth 2 entry)))
+                  (puthash sender (romacs-agent--agy-time-max (gethash sender table) ts) table))))
+            (puthash session next romacs-agent--agy-inboxes)
+            table)))))))
 
 (defun romacs-agent--agy-child-root-time (root variant child-id root-sid)
   "Latest ROOT-SID message time in CHILD-ID's inbox under ROOT/VARIANT.
@@ -351,7 +367,7 @@ nil when a file could not be read: the next scan reads it again."
            (need-replies (cl-some (lambda (pair)
                                     (not (equal (plist-get (cdr pair) :state) "SUBAGENT_STATE_KILLED")))
                                   matched))
-           (replies (and matched need-replies (romacs-agent--agy-parent-replies sys-dir)))
+           (replies (and matched need-replies (romacs-agent--agy-parent-replies session sys-dir)))
            (settled (and matched
                          (delq nil (mapcar (lambda (pair)
                                              (when-let* ((end (romacs-agent--agy-child-end-state

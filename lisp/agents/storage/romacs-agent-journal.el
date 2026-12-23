@@ -87,7 +87,7 @@ and why."
                                    :text (or reply (plist-get event :reason))
                                    :window (plist-get room :window) :resets (plist-get room :resets))
                              (when-let* ((time (plist-get event :time))) (list :time time))
-                             (cl-loop for key in '(:moving :moving-since)
+                             (cl-loop for key in '(:moving :moving-since :moving-to :spent :below-full)
                                       for value = (plist-get (plist-get before :limited) key)
                                       when value append (list key value))))
           :context-window (or (plist-get event :context-window) (plist-get before :context-window))
@@ -201,6 +201,7 @@ THEN, when given, is called once written."
                  (let ((streamed (romacs-agent-streamed session)))
                    (puthash value (or parent (gethash value streamed) t) streamed)))
                 (:compacting (setf (romacs-agent-compacting session) value))
+                (:driver-state (romacs-agent--apply-driver-state session value))
                 (:resume-at (setf (romacs-agent-driver-state session)
                                   (plist-put (romacs-agent-driver-state session) :resume-at value))))))
 
@@ -248,9 +249,10 @@ has startup steps."
   (or (not (romacs-agent--harness-get session :next))
       (plist-get (romacs-agent-driver-state session) :ready)))
 
-(defun romacs-agent--ready-state (state input-seq completed-seq)
-  "Derive the ready state from STATE and the last input and completion."
-  (if (and (memq state '(starting running)) (<= (or input-seq 0) completed-seq))
+(defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
+  "Derive the ready state from STATE, INPUT-SEQ and COMPLETED-SEQ.
+TURN-OPEN also counts a replayed turn with no local input."
+  (if (and (memq state '(starting running)) (not turn-open) (<= (or input-seq 0) completed-seq))
       'idle
     state))
 
@@ -560,11 +562,17 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
                (t 'attached)))
         (t 'journal)))
 
-(defun romacs-agent--attached-state (approvals-p input-seq completed-seq)
-  "Derive a detached session's state from APPROVALS-P and its turn cursors.
-INPUT-SEQ and COMPLETED-SEQ say whether the last turn is still underway."
+(defun romacs-agent--apply-handshake (session patch)
+  "Fold PATCH and reflect turns the harness starts without a local input."
+  (romacs-agent--apply-driver-state session patch)
+  (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
+    (setf (romacs-agent-state session) 'running)))
+
+(defun romacs-agent--attached-state (approvals-p input-seq completed-seq &optional turn-open)
+  "Derive state from APPROVALS-P, INPUT-SEQ, COMPLETED-SEQ and TURN-OPEN.
+The cursors alone miss harness-initiated turns and writes awaiting echo."
   (cond (approvals-p 'waiting-approval)
-        ((> (or input-seq 0) completed-seq) 'running)
+        ((or turn-open (> (or input-seq 0) completed-seq)) 'running)
         (t 'idle)))
 
 (defun romacs-agent--apply-ring-attached (session process record)
@@ -676,7 +684,7 @@ Returns nil if any note names a harness switch or a null conversation id."
 (defconst romacs-agent--option-keys
   '((:model . "model") (:effort . "effort") (:role . "role") (:parent . "parent") (:request . "clientRequestId")
     (:wake . "wake") (:worktree . "worktree") (:branch . "branch") (:plan . "plan") (:plan-from . "planFrom")
-    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked"))
+    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked") (:turn-effort . "turnEffort"))
   "A session's start options and their manifest names.")
 
 (defun romacs-agent--selection-object (selection)

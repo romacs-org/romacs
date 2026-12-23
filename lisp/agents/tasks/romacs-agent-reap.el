@@ -87,13 +87,22 @@ PARENT, else `romacs-agent-reap-after', or 0 once PARENT was let go."
   "Seconds SESSION may sit idle, or nil (`romacs-agent-tools--idle-time')."
   (romacs-agent-tools--idle-time (plist-get (romacs-agent-options session) :parent)))
 
+(defun romacs-agent-live-subagent-p (session)
+  "Whether loaded SESSION has a subagent active in the last six hours.
+Allow long quiet commands, but bound a missing end.  Unloaded sessions
+lack worker activity in host status."
+  (when-let* ((rows (romacs-agent-subagents session)))
+    (cl-loop with cutoff = (- (float-time) (* 6 3600))
+             for row being the hash-values of rows
+             thereis (and (plist-get row :subagent) (equal (plist-get row :state) "running")
+                          (> (or (plist-get row :time) (romacs-agent-last-time session) 0) cutoff)))))
+
 (defun romacs-agent-tools--idle-p (session)
-  "Whether SESSION's harness runs and has nothing to do: no turn, nothing
-waiting to be sent or written and not yet journaled back, no question
-unanswered."
+  "Whether SESSION has no turn, live subagent, messages or questions pending."
   (and (eq (romacs-agent-state session) 'idle)
        (not (romacs-agent-stopped session))
        (null (romacs-agent-queue session))
+       (not (romacs-agent-live-subagent-p session))
        (<= (romacs-agent-requests session) (romacs-agent-inputs session))
        (zerop (hash-table-count (romacs-agent-approvals session)))
        (or (process-live-p (romacs-agent-connection session)) (romacs-agent-unit session))))
@@ -148,10 +157,8 @@ ended or detached session is no harness running."
        (not (romacs-agent-stopped session))
        (process-live-p (romacs-agent-connection session))))
 
-(defun romacs-agent-tools--reap-due-p (session)
-  "Whether SESSION's harness is to stop now: its replay over (what it does
-is known), nothing to do, settled or idle its time since its last
-record, and no shell of its at work."
+(defun romacs-agent-tools--reap-candidate-p (session)
+  "Whether SESSION is idle long enough to check its processes."
   (and (or (romacs-agent--per-turn-p session) (romacs-agent-caught-up session)
            (not (process-live-p (romacs-agent-connection session))))
        (romacs-agent-tools--idle-p session)
@@ -159,7 +166,11 @@ record, and no shell of its at work."
        (not (gethash (romacs-agent-id session) romacs-agent-watch--schedules))
        (or (romacs-agent-settled-p session)
            (when-let* ((delay (romacs-agent-tools--reap-delay session)))
-             (>= (- (float-time) (or (romacs-agent-last-time session) 0)) delay)))
+             (>= (- (float-time) (or (romacs-agent-last-time session) 0)) delay)))))
+
+(defun romacs-agent-tools--reap-due-p (session)
+  "Whether SESSION is still eligible and no shell of its is at work."
+  (and (romacs-agent-tools--reap-candidate-p session)
        (not (romacs-agent-tools--working-p session))))
 
 (defun romacs-agent-tools--quiet-due (id)
@@ -179,17 +190,19 @@ and `never' for one no reaper stops (`romacs-agent-tools--reap-delay')."
 other task's harness left running, stop looking.  One a restart left
 unloaded, its supervisor running, is stopped from its own files, never
 loaded for it (`romacs-agent-tools--reap-unloaded')."
-  (let ((due nil) (watched 0))
+  (let ((candidates nil) (watched 0))
     (setq romacs-agent-tools--reap-asked nil)
     (maphash (lambda (_id session)
                (when (romacs-agent-tools--reap-watched-p session)
-                 (if (romacs-agent-tools--reap-due-p session) (push session due) (cl-incf watched))))
+                 (if (romacs-agent-tools--reap-candidate-p session) (push session candidates) (cl-incf watched))))
              romacs-agent--sessions)
     (cl-incf watched (romacs-agent-tools--reap-unloaded))
     ;; Asked again just before: a stop before it may have run Lisp (an undo).
-    (dolist (session due)
-      (when (and (romacs-agent-tools--reap-watched-p session) (romacs-agent-tools--reap-due-p session))
-        (romacs-agent-stop session t)))
+    (dolist (session candidates)
+      (when (romacs-agent-tools--reap-watched-p session)
+        (if (romacs-agent-tools--reap-due-p session)
+            (romacs-agent-stop session t)
+          (cl-incf watched))))
     (when (and (zerop watched) (not romacs-agent-tools--reap-asked))
       (romacs-agent-tools--reap-rest))))
 
@@ -453,16 +466,19 @@ split across accounts."
   :type 'number :group 'romacs-agent)
 
 (defun romacs-agent-tools--spent (session)
-  "Journal that SESSION stays at its limit, every account of its pool
-spent, and when the first resets."
-  (romacs-agent--note session (romacs-mcp--object
-                               "type" "handoff" "from" (romacs-agent-provider session) "to" :null
-                               "why" (format "every %s account is at its limit" (romacs-agent-harness session))
-                               "resets" (or (romacs-agent--earliest-reset (romacs-agent-harness session)) :null))))
+  "Journal why SESSION stays at its limit and when it can retry."
+  (let ((reset (romacs-agent--earliest-reset (romacs-agent--wait-accounts session))))
+    (romacs-agent--note session (romacs-mcp--object
+                                 "type" "handoff" "from" (romacs-agent-provider session) "to" :null
+                                 "why" (cond ((not reset) "reset time unknown, no automatic retry scheduled")
+                                             ((romacs-agent-room (romacs-agent-provider session))
+                                              "no other account can take this turn")
+                                             (t (format "every %s account is at its limit" (romacs-agent-harness session))))
+                                 "resets" (or reset :null)))))
 
 (defun romacs-agent-tools--lossless-p (session)
   "Whether SESSION has an account of its own harness with room to move to."
-  (and (cl-find-if (lambda (a) (plist-get a :lossless)) (romacs-agent-alternatives session)) t))
+  (and (romacs-agent--next-account session) t))
 
 (defun romacs-agent-tools--moving-p (session)
   "The turn end SESSION waits at its usage limit from to move on, or nil
@@ -477,7 +493,7 @@ it does its messages wait (`romacs-agent--open-p') and so do its ends
   (let ((seq (romacs-agent-done-seq session)))
     (setf (romacs-agent-limited session)
           (append (list :moving seq :moving-since (float-time))
-                  (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since))))
+                  (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since :moving-to))))
     (run-at-time romacs-agent-switch-delay nil #'romacs-agent-tools--hand-over session seq)))
 
 (defun romacs-agent-tools--at-limit (session)
@@ -509,8 +525,10 @@ say so: its end then goes to its parent as it would have."
   ;; one's to move or wake: the one loaded waits for its own.
   (when (and (eql (romacs-agent-tools--moving-p session) seq)
              (eq (romacs-agent-loaded (romacs-agent-id session)) session))
-    (cond ((or (romacs-agent-cancelled session) (romacs-agent-settled-p session))
-           (romacs-agent-tools--not-moved session nil))
+    (cond ((not (romacs-agent--limit-allowed-p session))
+           (if (plist-get (romacs-agent-limited session) :moving-to)
+               (romacs-agent--discard-limit-switch session)
+             (romacs-agent-tools--not-moved session nil)))
           ;; One asked meanwhile (romacs_task_switch, or a move a restart
           ;; cut): it decides first, unless it never comes to it.
           ((romacs-agent-pending-selection session)
@@ -523,17 +541,15 @@ say so: its end then goes to its parent as it would have."
            (romacs-agent-tools--spent session)
            (romacs-agent-tools--schedule-resume session)
            (romacs-agent-tools--not-moved session nil))
-          (t (condition-case err (romacs-agent-move-on session "usage limit")
+          (t (condition-case err
+                 (let* ((selection (romacs-agent--selection session))
+                        (target (romacs-agent-move-on session "usage limit")))
+                   (when (and (eql (romacs-agent-tools--moving-p session) seq)
+                              (romacs-agent-pending-selection session))
+                     (setf (romacs-agent-limited session)
+                           (plist-put (romacs-agent-limited session) :moving-to (plist-put selection :provider target)))
+                     (run-at-time romacs-agent-switch-delay nil #'romacs-agent-tools--hand-over session seq)))
                (error (romacs-agent-tools--not-moved session (error-message-string err))))))))
-
-(defun romacs-agent-tools--withdraw-move (session)
-  "Take back the selection SESSION waits on: selected as it runs now, as
-a user would (`romacs-agent-select'), a stop under way for it ends on the
-account it has, so no late commit moves it after its parent was told."
-  (let ((now (romacs-agent--selection session)))
-    (condition-case err
-        (romacs-agent-select session (plist-get now :model) (plist-get now :effort) (plist-get now :provider))
-      (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
 
 (defun romacs-agent-tools--moves-again-p (limited idle asked room)
   "Whether a session its replay leaves at its usage limit waits there
@@ -603,7 +619,8 @@ its own record, written as asked, so a restarted server arms it again."
   ;; Marked before it is kept, unmarked after: a stop between leaves a mark
   ;; too many, never a resume unmarked.
   (when time (romacs-agent-mark (romacs-agent-id session) 'resume t))
-  (romacs-agent--manifest-put session "resumeAt" (or time :null))
+  (romacs-agent--manifest-put session "resumeAt" (or time :null)
+                              "resumeLimit" (if time (romacs-agent--resume-limit session) :null))
   (unless time (romacs-agent-mark (romacs-agent-id session) 'resume nil)))
 
 (defun romacs-agent-tools--arm-resume (session time)
@@ -618,8 +635,11 @@ at the earliest reset plus the margin, journaled, unless that is unknown
 or `romacs-agent-resume-at-reset' is off."
   (when-let* (((and romacs-agent-resume-at-reset (not (romacs-agent-settled-p session))
                     (not (romacs-agent-resume-time session))))
-              (resets (romacs-agent--earliest-reset (romacs-agent-harness session)))
+              (accounts (romacs-agent--wait-accounts session))
+              (resets (romacs-agent--earliest-reset accounts))
               ((> resets (gethash session romacs-agent-tools--resets-used 0))))
+    (setf (romacs-agent-limited session)
+          (romacs-agent--waiting-limit (romacs-agent-limited session) accounts))
     (puthash session resets romacs-agent-tools--resets-used)
     (let ((time (max (+ resets romacs-agent-resume-margin) (+ (float-time) romacs-agent-switch-delay))))
       (romacs-agent-tools--arm-resume session time)
@@ -653,18 +673,18 @@ reset, once."
    (t
     (romacs-agent-tools--put-resume session nil)
     (romacs-agent-tools--keep-resume session nil)
-    (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session) (not (romacs-agent-cancelled session))
-               (not (romacs-agent-stopped session)) (romacs-agent-limited session)
+    (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session) (romacs-agent--limit-allowed-p session)
+               (romacs-agent-limited session)
                (<= (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session)))
-      (let ((target (romacs-agent-pool-pick (romacs-agent-harness session))))
-        (if (not (and target (romacs-agent-room (plist-get target :name))))
+      (let ((target (romacs-agent--next-account session t)))
+        (if (not target)
             (romacs-agent-tools--schedule-resume session)
-          (romacs-agent--note session (romacs-mcp--object "type" "resume" "state" "fired" "on" (plist-get target :name)))
-          (if (equal (plist-get target :name) (romacs-agent-provider session))
+          (when-let* ((file (romacs-agent--limit-file session))) (delete-file file))
+          (romacs-agent--note session (romacs-mcp--object "type" "resume" "state" "fired" "on" target))
+          (if (equal target (romacs-agent-provider session))
               ;; An ended harness, resumed to take it.
               (romacs-agent--admit (romacs-agent--continue session)
-                                   (romacs-agent--limit-continuation (plist-get target :name) (plist-get target :name)
-                                                                     (romacs-agent-done-seq session))
+                                   (romacs-agent--limit-continuation target target (romacs-agent-done-seq session))
                                    t)
             (romacs-agent-move-on session "limit reset"))))))))
 
@@ -673,20 +693,27 @@ reset, once."
 kept, if any; with `romacs-agent-resume-at-reset' off, that is forgotten."
   (when-let* ((time (gethash "resumeAt" manifest)) ((numberp time)))
     (if (and romacs-agent-resume-at-reset (not (romacs-agent-settled-p session)))
-        (romacs-agent-tools--arm-resume session time)
+        (progn
+          (romacs-agent--restore-limit session (gethash "resumeLimit" manifest))
+          (romacs-agent-tools--arm-resume session time))
       (romacs-agent-tools--keep-resume session nil))))
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent-tools--rearm-resume)
 
-(defun romacs-agent-tools--room-back (provider)
+(defun romacs-agent-tools--room-back (provider &optional scoped)
   "Instance PROVIDER has room again before the reset sessions wait for:
-each waiting to resume on its harness's pool resumes now."
+each waiting for it resumes now.  SCOPED checks only model recoveries."
   (let ((harness (plist-get (cl-find provider (romacs-agent-instances) :key (lambda (i) (plist-get i :name))
                                      :test #'equal)
                             :harness))
         (due nil))
     (maphash (lambda (session pending)
-               (when (eq (romacs-agent-harness session) harness) (push (cons session (car pending)) due)))
+               (when (and (eq (romacs-agent-harness session) harness)
+                          (or (not scoped) (romacs-agent--waiting-for-scope-p session provider))
+                          (or (not (plist-get (romacs-agent-limited session) :spent))
+                              (member provider (plist-get (romacs-agent-limited session) :spent)))
+                          (romacs-agent--quota-returned-p session provider))
+                 (push (cons session (car pending)) due)))
              romacs-agent-tools--resumes)
     (pcase-dolist (`(,session . ,time) due)
       (cancel-timer (cdr (gethash session romacs-agent-tools--resumes)))
@@ -701,13 +728,19 @@ each waiting to resume on its harness's pool resumes now."
                  (ignore-errors (romacs-agent-tools--keep-resume session time)))
                (message "Resuming %s: %s" (romacs-agent-id session) (error-message-string err)))))))
 
+(defun romacs-agent-tools--scope-changed (provider)
+  "A scoped quota can recover while PROVIDER's general room stays unchanged."
+  (when (> (hash-table-count romacs-agent-tools--resumes) 0)
+    (romacs-agent-tools--room-back provider t)))
+
+(add-hook 'romacs-agent-limits-functions #'romacs-agent-tools--scope-changed)
 (add-hook 'romacs-agent-room-functions #'romacs-agent-tools--room-back)
 
 (defun romacs-agent-tools--not-moved (session why)
   "SESSION stays where its limit stopped it, WHY when said: no longer
 `:moving', its messages go, and its end goes to its parent."
   (when-let* ((limited (romacs-agent-limited session)))
-    (setf (romacs-agent-limited session) (romacs-agent--without limited '(:moving :moving-since))))
+    (setf (romacs-agent-limited session) (romacs-agent--without limited '(:moving :moving-since :moving-to))))
   (when why (romacs-agent--raise session (list :type 'status :text why)))
   (romacs-agent-tools--wake session)
   (romacs-agent--dispatch-soon session))
@@ -739,10 +772,10 @@ one, and kept so once its continuation is (KEPT, as
 (defun romacs-agent-tools--limit-on-event (session event)
   (pcase (plist-get event :type)
     ('done (romacs-agent-tools--switch-on-limit session event))
-    ;; A message after the limit: a resume is not its (none goes while it
-    ;; moves).  Its turn may end at the limit again: that end schedules a
-    ;; resume anew, the reset not yet used by one that fired.
+    ;; A new turn can try every account again.
     ('input (when (and (romacs-agent-caught-up session) (not (romacs-agent-pending-selection session)))
+              (when (plist-get (romacs-agent-limited session) :spent)
+                (setf (romacs-agent-limited session) (romacs-agent--without (romacs-agent-limited session) '(:spent :below-full))))
               (when (romacs-agent-resume-time session) (remhash session romacs-agent-tools--resets-used))
               (romacs-agent-tools--cancel-resume session "a message came")))
     ('settled

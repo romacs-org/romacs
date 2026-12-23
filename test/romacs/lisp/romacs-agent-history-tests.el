@@ -545,7 +545,7 @@ replacement prompt branching from the first."
             (forward-line 1)
             (let ((map (get-text-property (point) 'keymap)))
               (should (eq map romacs-agent-history-text-map))
-              (should (eq (keymap-lookup map "g") #'undefined))
+              (should (eq (keymap-lookup map "g") #'romacs-agent-history-refresh))
               (should (eq (keymap-lookup map "u") #'undefined)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-file file))))
@@ -1452,6 +1452,46 @@ harness, else nil."
                           :key (lambda (event) (plist-get event :type)))))
       (should (equal (plist-get input :text) "go"))
       (should (= (plist-get input :time) (float-time (encode-time '(1 0 10 6 12 2026 nil nil t))))))))
+
+(ert-deftest romacs-agent-history-refreshes-the-last-model-and-context ()
+  (let* ((file (make-temp-file "history-header" nil ".jsonl"))
+         (item (list :path file :title "Review" :harness 'claude :id "review" :cwd "/"))
+         buffer)
+    (unwind-protect
+        (save-window-excursion
+          (dolist (n '(1 2))
+            (write-region (format (concat "{\"type\":\"user\",\"message\":{\"content\":\"prompt %d\"}}\n"
+                                          "{\"type\":\"assistant\",\"message\":{\"model\":\"m%d\","
+                                          "\"content\":[{\"type\":\"text\",\"text\":\"answer\"}],"
+                                          "\"usage\":{\"input_tokens\":%d,\"output_tokens\":1}}}\n")
+                                  n n (* n 1000)) nil file t 'silent)
+            (setq buffer (romacs-agent-history-open item))
+            (with-current-buffer buffer
+              (should (equal (romacs-agent-model romacs-agent-log--session) (format "m%d" n)))
+              (should (= (romacs-agent-context-used romacs-agent-log--session) (* n 1000))))))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-history-keeps-text-when-the-file-disappears ()
+  (dolist (harness '(claude codex))
+    (let* ((file (make-temp-file "history-gone" nil ".jsonl"))
+           (item (list :path file :title "Review" :harness harness :id "review" :cwd "/"))
+           buffer)
+      (unwind-protect
+          (save-window-excursion
+            (write-region (if (eq harness 'claude)
+                              "{\"type\":\"user\",\"message\":{\"content\":\"read me\"}}\n"
+                            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"read me\"}}\n")
+                          nil file nil 'silent)
+            (setq buffer (romacs-agent-history-open item))
+            (delete-file file)
+            (with-current-buffer buffer
+              (call-interactively (key-binding "g"))
+              (should (string-search "read me" (buffer-string)))
+              (should (eq buffer (romacs-agent-history-open item)))
+              (should (string-search "read me" (buffer-string)))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (when (file-exists-p file) (delete-file file))))))
 
 (provide 'romacs-agent-history-tests)
 ;;; romacs-agent-history-tests.el ends here

@@ -65,7 +65,7 @@
                for label = (and (hash-table-p choice) (romacs-agent--value (gethash "name" choice)))
                when (stringp id)
                collect (let* ((efforts (romacs-agent--agy-model-efforts id available))
-                              (default-effort (and (member current-effort efforts) current-effort)))
+                              (default-effort (and (equal id current-model) (member current-effort efforts) current-effort)))
                          (cons id (append (list :label (or label id) :efforts efforts)
                                           (when (equal id current-model) (list :default-model t))
                                           (when default-effort (list :default-effort default-effort)))))))
@@ -96,7 +96,7 @@ any non-plan mode under bypass is reported as `bypass'."
         (configs nil))
     (when (and want-model (not (equal want-model current-model)))
       (push (list :config "model" want-model) configs))
-    (when (and want-effort (not (equal want-effort current-effort)))
+    (when (and (null configs) want-effort (not (equal want-effort current-effort)))
       (push (list :config "thought_level" want-effort) configs))
     (when (and want-mode (not (equal want-mode current-mode)))
       (push (list :config "mode" want-mode) configs))
@@ -115,6 +115,7 @@ any non-plan mode under bypass is reported as `bypass'."
                                    (equal (nth 2 item) value)))
                             owed))
          (updates (append (when match (list :owed (remove match owed) :config-inflight id))
+                          (when (equal config-id "model") (list :model-inflight (cons id value)))
                           (when (equal config-id "mode") (list :mode-inflight id :mode-asked value)))))
     (when updates
       (list (list :type 'handshake :state updates)))))
@@ -245,16 +246,46 @@ any non-plan mode under bypass is reported as `bypass'."
                                     :pending-tools nil :step-idx nil :step-baselines nil :deferred-steers nil))
                      (list :type 'done :error t :interrupted t :reason "Cut short when Antigravity stopped")))))))
 
-(defun romacs-agent--agy-answer-config (state id result err)
+(defun romacs-agent--agy-effort-supported-p (configs effort)
+  "Whether CONFIGS explicitly offers EFFORT."
+  (let* ((option (romacs-agent--agy-config-option configs "thought_level"))
+         (choices (and option (gethash "options" option))))
+    (and (vectorp choices)
+         (cl-loop for choice across choices
+                  thereis (and (hash-table-p choice) (equal (gethash "value" choice) effort))))))
+
+(defun romacs-agent--agy-config-ack (id ok unavailable current)
+  "Confirm ID with OK, explaining an UNAVAILABLE effort and its CURRENT value."
+  (append (when unavailable
+            (list (list :type 'status :text (format "Effort %s was not applied for this model" unavailable))))
+          (list (append (list :type 'selection-ack :request-id id :ok ok)
+                        (when unavailable (list :effort current))))))
+
+(defun romacs-agent--agy-answer-config (context id result err)
   "Decode ACP `session/set_config_option' RESULT or ERR for ID."
-  (let* ((was-startup (equal id (plist-get state :config-inflight)))
+  (let* ((state (plist-get context :state))
+         (owed (equal id (plist-get state :config-inflight)))
+         (selection (and owed (plist-get state :effort-for)))
+         (was-startup (and owed (not selection)))
+         (model (plist-get state :model-inflight))
+         (was-model (equal id (car model)))
+         (effort (and was-model (if was-startup (plist-get (plist-get context :options) :effort)
+                                  (plist-get context :switch-effort))))
          (was-mode (equal id (plist-get state :mode-inflight)))
          (asked-mode (and was-mode (plist-get state :mode-asked)))
          (config-options (and (hash-table-p result) (romacs-agent--value (gethash "configOptions" result))))
          (new-model (romacs-agent--agy-config-value config-options "model"))
          (raw-mode (romacs-agent--agy-config-value config-options "mode"))
          (mode (and raw-mode (romacs-agent--agy-effective-mode raw-mode (plist-get state :bypass))))
-         (state-clear (append (when was-startup '(:config-inflight nil))
+         (mismatch (and was-model new-model (not (equal new-model (cdr model)))))
+         (current (romacs-agent--agy-config-value config-options "thought_level"))
+         (needed (and effort (not err) (not mismatch) (not (equal effort current))))
+         (retry (and needed (romacs-agent--agy-effort-supported-p config-options effort)))
+         (state-clear (append (when owed '(:config-inflight nil :effort-for nil))
+                              (when was-model '(:model-inflight nil))
+                              (when retry
+                                (list :owed (cons (list :config "thought_level" effort) (plist-get state :owed))
+                                      :effort-for (unless was-startup id)))
                               (when was-mode '(:mode-inflight nil :mode-asked nil)))))
     (append
      (when state-clear (list (list :type 'handshake :state state-clear)))
@@ -267,7 +298,8 @@ any non-plan mode under bypass is reported as `bypass'."
                  (list :type 'plan-refused)
                (list :type 'mode-refused :mode asked-mode))))
      (when mode (list (list :type 'mode :permission-mode mode)))
-     (list (list :type 'selection-ack :request-id id :ok (null err))))))
+     (unless retry
+       (romacs-agent--agy-config-ack (or selection id) (not (or err mismatch)) (and needed effort) current)))))
 
 (defun romacs-agent--agy-prompt-outcome (context state stop err object)
   "Resolve prompt completion outcome as (:limit :is-error :reason)."
@@ -294,6 +326,7 @@ any non-plan mode under bypass is reported as `bypass'."
      ((and id (member id superseded))
       (list (list :type 'handshake :state (list :superseded-prompts (remove id superseded)))))
      ((and active id (not (equal id active))) nil)
+     ((and (null active) (hash-table-p result) (equal (gethash "stopReason" result) "cancelled")) nil)
      (t
       (let* ((stop (and (hash-table-p result) (romacs-agent--value (gethash "stopReason" result))))
              (cancelled (equal stop "cancelled"))
@@ -313,7 +346,7 @@ any non-plan mode under bypass is reported as `bypass'."
                                   :pending-tools nil :brain-stamp nil :step-idx nil :deferred-steers nil)))
          (when rate-limit (list rate-limit))
          (list (list :type 'done :text reply :error (or is-error cancelled)
-                     :interrupted cancelled :reason (plist-get outcome :reason) :limit (and limit t)
+                     :keep-asks t :interrupted cancelled :reason (plist-get outcome :reason) :limit (and limit t)
                      :failure (and (romacs-agent--agy-auth-error-p object) 'authentication)
                      :context-window (plist-get state :window)))))))))
 
@@ -335,8 +368,12 @@ any non-plan mode under bypass is reported as `bypass'."
                      :failure (and auth 'authentication)))))
       ("initialize" (list (list :type 'handshake :state (list :initialized t))))
       ((or "session/new" "session/resume") (romacs-agent--agy-answer-session context state result))
-      ("session/set_config_option" (romacs-agent--agy-answer-config state id result err))
-      ("session/prompt" (romacs-agent--agy-answer-prompt context state result err object id))
+      ("session/set_config_option" (romacs-agent--agy-answer-config context id result err))
+      ("session/prompt"
+       ;; The peer has closed these requests.  No decision goes back on the wire.
+       (append (mapcar (lambda (handle) (list :type 'approval-withdrawn :request-id handle))
+                       (plist-get context :prompt-requests))
+               (romacs-agent--agy-answer-prompt context state result err object id)))
       (_ (and err (list (list :type 'error :text err)))))))
 
 ;;; Session updates

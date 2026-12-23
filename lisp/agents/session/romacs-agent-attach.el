@@ -180,6 +180,9 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
+  (when-let* ((updates (romacs-agent--harness-get session :reset-on-attach)))
+    (romacs-agent--apply-driver-state session updates))
+
   (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
     (process-put process 'host-run (gethash "hostRun" status)))
   (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
@@ -193,7 +196,8 @@ answer not handled leaves its session starting)."
             (or (car ring)
                 (romacs-agent--attached-state (> (hash-table-count (romacs-agent-approvals session)) 0)
                                               (romacs-agent-input-seq session)
-                                              (romacs-agent-completed-seq session))))
+                                              (romacs-agent-completed-seq session)
+                                              (plist-get (romacs-agent-driver-state session) :turn-open))))
       (romacs-agent--raise session (list :type 'status :text "attached")))
     (when (cdr ring)
       (romacs-agent--raise session (cdr ring))))

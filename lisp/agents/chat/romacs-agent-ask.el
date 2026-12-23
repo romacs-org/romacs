@@ -28,6 +28,7 @@
 (require 'romacs-popup)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-core)
+(require 'romacs-agent-drivers)
 
 (declare-function romacs-agent-respond "romacs-agent-actions" (session request-id allow &optional message by))
 
@@ -81,11 +82,16 @@ while one has none."
 ((QUESTION . ANSWER) ...), several labels comma-separated."
   (mapcar (lambda (pair) (cons (car pair) (string-join (cdr pair) ", "))) chosen))
 
+(defun romacs-agent-ask-response (chosen)
+  "Return CHOSEN labels and the corresponding text answers."
+  (list :answers (romacs-agent-ask-answers chosen) :chosen chosen))
+
 (defun romacs-agent-ask-text (title questions picks)
   "The layer's text for TITLE's QUESTIONS with PICKS so far: a row per
 question, its options and an Other row under it, then a Send row when
 one pick does not answer it all.  Each choosing row carries
-`romacs-agent-ask' (INDEX . WHAT), WHAT a label, `other' or `send'."
+`romacs-agent-ask' (INDEX . WHAT), WHAT a label, (edit . LABEL),
+`other' or `send'."
   (concat
    (propertize (concat title "\n") 'face 'romacs-popup-title)
    (cl-loop
@@ -114,10 +120,12 @@ one pick does not answer it all.  Each choosing row carries
             (if (plist-get props :no-other)
                 ""
               (let ((own (cl-set-difference chosen (plist-get props :options) :test #'equal)))
-                (propertize (concat "   " (apply #'romacs-agent-glyph-padded 'own (romacs-agent-ask--column multi)) " " (if own (propertize (string-join own ", ") 'face 'romacs-agent-ask-picked)
-                                              (propertize "Other" 'face 'romacs-popup-dim))
-                                    "\n")
-                            'romacs-agent-ask (cons index 'other))))))
+                (cl-loop for label in (if (and own (not multi)) own (append own '(nil)))
+                         concat (propertize
+                                 (concat "   " (apply #'romacs-agent-glyph-padded 'own (romacs-agent-ask--column multi))
+                                         " " (if label (propertize label 'face 'romacs-agent-ask-picked)
+                                               (propertize "Other" 'face 'romacs-popup-dim)) "\n")
+                                 'romacs-agent-ask (cons index (if (and multi label) (cons 'edit label) 'other))))))))
    (if (romacs-agent-ask--at-once-p questions) ""
      (concat "\n" (propertize (concat (propertize (concat "   " (romacs-agent-glyph 'send) " Send") 'face 'romacs-popup-key) "\n")
                               'romacs-agent-ask (cons nil 'send))))))
@@ -126,9 +134,11 @@ one pick does not answer it all.  Each choosing row carries
 
 (defvar-local romacs-agent-ask--session nil "The session the layer's questions are from.")
 (defvar-local romacs-agent-ask--id nil "Their request id.")
+(defvar-local romacs-agent-ask--request nil "The pending approval that opened this layer.")
 (defvar-local romacs-agent-ask--questions nil "The questions, as the approval event gave them.")
 (defvar-local romacs-agent-ask--picks nil "The picks so far: question index to labels.")
 (defvar-local romacs-agent-ask--columns nil "The layer's width, while it shows.")
+(defvar-local romacs-agent-ask--place nil "The chat row to keep clear when refitting this layer.")
 (defvar-local romacs-agent-ask--row nil "The face of the row the keys act on.")
 
 (defvar romacs-agent-ask-mode-map
@@ -159,7 +169,7 @@ Use \\[romacs-agent-ask-hide] to hide the questions without answering.
 
 (defun romacs-agent-ask--buffer-name (session id)
   "The layer's buffer for SESSION's request ID: ids are a session's own."
-  (format " *agent question %s %s*" (romacs-agent-id session) id))
+  (format " *agent question %s %s %s*" (romacs-agent-id session) (sxhash-eq session) id))
 
 (defun romacs-agent-ask--here ()
   "The choosing row at point: (INDEX . WHAT), or nil."
@@ -192,9 +202,9 @@ keys act on: its face, and the host's band over it."
       (unless (eq (frame-parameter frame 'romacs-layer-selection) row)
         (set-frame-parameter frame 'romacs-layer-selection row)))))
 
-(defun romacs-agent-ask--draw ()
-  "Draw the layer's text, point on the row it was on, or on the first."
-  (let ((here (romacs-agent-ask--here)) (inhibit-read-only t))
+(defun romacs-agent-ask--draw (&optional select)
+  "Draw the layer with point on SELECT, the current row or the first."
+  (let ((here (or select (romacs-agent-ask--here))) (inhibit-read-only t))
     (erase-buffer)
     (insert (romacs-agent-ask-text (romacs-agent-title romacs-agent-ask--session)
                                    romacs-agent-ask--questions romacs-agent-ask--picks))
@@ -267,7 +277,8 @@ clear of PLACE, the question's row in its chat, (WINDOW . POSITION)."
          (size (romacs-agent-ask-size (with-current-buffer buffer (buffer-string))
                                       (min 100 (max 30 (- (frame-width root) 8)))))
          (most (max 6 (- (frame-text-lines root) 6)))
-         (lines (min most (cdr size)))
+         ;; A fallback font can make each pencil row taller than one line.
+         (lines (max (min most (cdr size)) (romacs-popup-measure-lines buffer (car size) most)))
          (line (frame-char-height root))
          ;; No taller than its side has room for: it scrolls instead.
          (fit (romacs-agent-ask-fit lines line
@@ -275,7 +286,7 @@ clear of PLACE, the question's row in its chat, (WINDOW . POSITION)."
                                                             (+ (* lines line) 24) (frame-text-height root))))
          (top (car fit))
          (lines (if fit (cdr fit) lines)))
-    (with-current-buffer buffer (setq romacs-agent-ask--columns (car size)))
+    (with-current-buffer buffer (setq romacs-agent-ask--columns (car size) romacs-agent-ask--place place))
     (romacs-popup-show 'palette buffer :columns (car size) :lines lines :max-lines most
                        :anchor (and top (cons (+ (frame-internal-border-width root)
                                                  (max 0 (/ (- (frame-text-width root)
@@ -295,11 +306,16 @@ answered, clear of PLACE, their row in the chat, (WINDOW . POSITION),
 and return its buffer.  RESPOND, when given, sends its answers, called
 with the allow `romacs-agent-respond' takes (another machine's session),
 its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
+  (when-let* ((old (get-buffer (romacs-agent-ask--buffer-name session id))))
+    (unless (romacs-agent-ask--same-request-p (buffer-local-value 'romacs-agent-ask--request old)
+                                             (gethash id (romacs-agent-approvals session)))
+      (romacs-agent-ask-close session id)))
   (let ((buffer (get-buffer-create (romacs-agent-ask--buffer-name session id))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'romacs-agent-ask-mode)
         (romacs-agent-ask-mode)
         (setq romacs-agent-ask--session session romacs-agent-ask--id id
+              romacs-agent-ask--request (gethash id (romacs-agent-approvals session))
               romacs-agent-ask--questions questions romacs-agent-ask--respond respond))
       (romacs-agent-ask--draw))
     (when (display-graphic-p) (romacs-agent-ask--show buffer place))
@@ -307,24 +323,29 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
 
 (defun romacs-agent-ask-close (session id)
   "Put away and forget the layer of SESSION's request ID, answered."
-  (when-let* ((buffer (get-buffer (romacs-agent-ask--buffer-name session id))))
+  (when-let* ((buffer (get-buffer (romacs-agent-ask--buffer-name session id)))
+              ((eq session (buffer-local-value 'romacs-agent-ask--session buffer))))
     (romacs-popup-hide buffer)
     (kill-buffer buffer)))
 
-(defun romacs-agent-ask-close-all (session)
-  "Put away and forget every layer of SESSION's: its turn is over, or
-its chat gone, and nothing waits for their answers."
+(defun romacs-agent-ask-close-all (session &optional keep)
+  "Close SESSION's layers except requests still in the approvals table KEEP."
   (dolist (buffer (buffer-list))
-    (when (and session (eq (buffer-local-value 'romacs-agent-ask--session buffer) session))
+    (when (and session (eq (buffer-local-value 'romacs-agent-ask--session buffer) session)
+               (not (and keep (gethash (buffer-local-value 'romacs-agent-ask--id buffer) keep))))
       (romacs-popup-hide buffer)
       (kill-buffer buffer))))
 
 (defun romacs-agent-ask--on-event (session event)
-  "Close SESSION's layers when EVENT ends its turn or its harness, live.
-A replayed event is skipped (`romacs-agent--replaying-p')."
-  (when (and (memq (plist-get event :type) '(done exit))
-             (not (romacs-agent--replaying-p session)))
-    (romacs-agent-ask-close-all session)))
+  "Close the layers EVENT ends: the answered one, or its turn's or run's.
+A question detached from its turn stays open (:keep-asks).  A new run
+retires the previous run's requests even without an exit."
+  (let ((type (plist-get event :type)))
+    (cond ((eq type 'run) (romacs-agent-ask-close-all session))
+          ((romacs-agent--replaying-p session) nil)
+          ((eq type 'answered) (romacs-agent-ask-close session (plist-get event :request-id)))
+          ((memq type '(done exit))
+           (romacs-agent-ask-close-all session (and (plist-get event :keep-asks) (romacs-agent-approvals session)))))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-ask--on-event)
 
@@ -363,9 +384,9 @@ them.")
         (session romacs-agent-ask--session) (id romacs-agent-ask--id))
     (unless chosen (user-error "Answer each question first"))
     (run-hook-with-args 'romacs-agent-ask-sent-functions session id chosen)
-    (if romacs-agent-ask--respond
-        (funcall romacs-agent-ask--respond (list :answers (romacs-agent-ask-answers chosen) :chosen chosen))
-      (romacs-agent-respond session id (list :answers (romacs-agent-ask-answers chosen)) nil 'user))
+    (let ((response (romacs-agent-ask-response chosen)))
+      (if romacs-agent-ask--respond (funcall romacs-agent-ask--respond response)
+        (romacs-agent-respond session id response nil 'user)))
     (romacs-agent-ask-close session id)))
 
 (defun romacs-agent-ask--choose (index label)
@@ -377,6 +398,52 @@ them.")
         (romacs-agent-ask--send)
       (romacs-agent-ask--draw))))
 
+(defun romacs-agent-ask-denial-prompt (session)
+  "Ask for a denial reason, saying whether SESSION's harness receives it."
+  (let ((driver (or (romacs-agent-driver session)
+                    (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
+    (cond ((null driver) "Deny, record reason (delivery unknown, RET: nothing): ")
+          ((plist-get driver :denial-reason) "Deny, telling the agent (RET: nothing): ")
+          (t "Deny, record only (reason won't reach the agent, RET: nothing): "))))
+
+(defun romacs-agent-ask--same-request-p (request current)
+  "Whether REQUEST is still CURRENT.  A remote mirror rebuilds approval
+events on each update, retaining the handle's run and id."
+  (and request
+       (or (eq request current)
+           (and (eq (car-safe request) :type) (eq (car-safe current) :type)
+                (plist-get request :run)
+                (equal (plist-get request :run) (plist-get current :run))
+                (equal (plist-get request :request-id) (plist-get current :request-id))))))
+
+(defun romacs-agent-ask--other (index &optional old)
+  "Read an answer for live question INDEX, editing OLD when given."
+  (let* ((layer (current-buffer)) (session romacs-agent-ask--session)
+         (id romacs-agent-ask--id) (request romacs-agent-ask--request)
+         (question (nth index romacs-agent-ask--questions))
+         (prompt (if old (concat (car question) " (empty to remove): ") (format-prompt (car question) nil)))
+         (words (string-trim (read-string prompt old))))
+    (unless (buffer-live-p layer) (user-error "That question has expired"))
+    (with-current-buffer layer
+      (unless (and (eq session romacs-agent-ask--session) (equal id romacs-agent-ask--id)
+                   (eq question (nth index romacs-agent-ask--questions))
+                   (or romacs-agent-ask--respond (eq session (romacs-agent-loaded (romacs-agent-id session))))
+                   (not (member id (plist-get (romacs-agent-driver-state session) :answered)))
+                   (romacs-agent-ask--same-request-p request (gethash id (romacs-agent-approvals session))))
+        (user-error "That question has expired"))
+      (cond (old
+             (let* ((pick (assq index romacs-agent-ask--picks)) (labels (cdr pick)))
+               (setcdr pick (if (string-empty-p words) (remove old labels)
+                              (delete-dups (cl-substitute words old labels :test #'equal))))
+               (romacs-agent-ask--draw
+                (cons index (cond ((string-empty-p words) 'other)
+                                  ((member words (plist-get (cdr question) :options)) words)
+                                  (t (cons 'edit words)))))))
+            ((string-empty-p words) (user-error "No answer given"))
+            (t (romacs-agent-ask--choose index words)))
+      (when (and (buffer-live-p layer) (romacs-popup-kind-p 'palette layer))
+        (romacs-agent-ask--show layer romacs-agent-ask--place)))))
+
 (defun romacs-agent-ask-pick ()
   "Pick the option at point, give words of your own for its question, or
 send the answers."
@@ -384,10 +451,8 @@ send the answers."
   (pcase-let ((`(,index . ,what) (or (romacs-agent-ask--here) (user-error "No option here"))))
     (pcase what
       ('send (romacs-agent-ask--send))
-      ('other
-       (let ((words (string-trim (read-string (format-prompt (car (nth index romacs-agent-ask--questions)) nil)))))
-         (when (string-empty-p words) (user-error "No answer given"))
-         (romacs-agent-ask--choose index words)))
+      ('other (romacs-agent-ask--other index))
+      (`(edit . ,label) (romacs-agent-ask--other index label))
       (_ (romacs-agent-ask--choose index what)))))
 
 (defun romacs-agent-ask-pick-number ()
