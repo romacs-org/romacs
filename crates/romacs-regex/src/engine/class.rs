@@ -5,7 +5,7 @@
 //! `ISALPHA`-style macros in regex-emacs.c.
 
 use crate::emacs_char;
-use crate::engine::compile::RegexCompileError;
+use crate::engine::parse::RegexCompileError;
 use crate::engine::syntax::SyntaxLookup;
 use crate::engine::translate::CaseTranslation;
 use crate::syntax_class::SyntaxClass;
@@ -87,9 +87,7 @@ pub(crate) fn parse_posix_char_class(
     let Some(end) = rest.windows(2).position(|pair| pair == b":]") else {
         return Ok(None);
     };
-    let kind = PosixCharClassKind::parse(&rest[..end]).ok_or_else(|| RegexCompileError {
-        message: "Invalid character class name".to_owned(),
-    })?;
+    let kind = PosixCharClassKind::parse(&rest[..end]).ok_or_else(|| RegexCompileError::new("Invalid character class name"))?;
     Ok(Some((kind, end + 4)))
 }
 
@@ -197,9 +195,7 @@ fn gnu_alphanumeric_char(code: u32) -> bool {
 /// `execute_charset` for the range-table class bits.  The syntax-table
 /// dependent classes are `word` and `space` (GNU regex-emacs.c:151
 /// `ISSPACE` / `ISWORD` route through `SYNTAX (c)`); everything else is
-/// a fixed predicate.  Shared by the matcher (per-character class test)
-/// and `compile_fastmap` (baking the ASCII members of a leading class
-/// into the fastmap).
+/// a fixed predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PosixClassCaseMode {
     Sensitive,
@@ -235,33 +231,10 @@ pub(crate) fn posix_class_bits_read_syntax(bits: u32) -> bool {
     bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD | CHARSET_CLASS_BIT_PUNCT) != 0
 }
 
-/// Whether the classes BITS of a charset may admit an ASCII character its
-/// bitmap lacks, so that a bitmap miss must still ask
-/// [`posix_class_matches`].  `[:space:]` and `[:word:]` read the syntax
-/// table at match time; under a case translation, `[:lower:]`/`[:upper:]`
-/// accept the other case and the bitmap holds only translated members.
-/// Every other class's ASCII members are exactly the bits
-/// `apply_posix_class` set, so with no translation the bitmap alone decides.
-pub(crate) fn class_bits_widen_ascii_bitmap(bits: u32, folded: bool) -> bool {
-    bits != 0 && (folded || bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD) != 0)
-}
-
-/// Whether a character in one of the classes BITS can be a newline:
-/// every class but those that hold only graphic, blank or non-ASCII
-/// characters, which never do, may.
-pub(crate) fn posix_class_bits_may_match_newline(bits: u32) -> bool {
-    const NEVER: u32 = CHARSET_CLASS_BIT_ALNUM
-        | CHARSET_CLASS_BIT_ALPHA
-        | CHARSET_CLASS_BIT_BLANK
-        | CHARSET_CLASS_BIT_DIGIT
-        | CHARSET_CLASS_BIT_GRAPH
-        | CHARSET_CLASS_BIT_LOWER
-        | CHARSET_CLASS_BIT_PRINT
-        | CHARSET_CLASS_BIT_UPPER
-        | CHARSET_CLASS_BIT_XDIGIT
-        | CHARSET_CLASS_BIT_NONASCII
-        | CHARSET_CLASS_BIT_MULTIBYTE;
-    bits & !NEVER != 0
+/// Whether only the syntax table can say which ASCII characters the
+/// classes BITS hold.
+pub(crate) fn posix_class_bits_read_ascii_syntax(bits: u32) -> bool {
+    bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD) != 0
 }
 
 /// GNU `re_wctype`: the class bit of an ISO C class NAME, for a host that
@@ -274,11 +247,13 @@ pub fn char_class_bit(name: &str) -> Option<u32> {
 /// GNU `re_iswctype` over a set of class bits: the predicate a pattern's
 /// bracket expression uses, reading SYNTAX's table, not its text properties.
 pub fn char_in_classes(code: u32, bits: u32, syntax: &dyn SyntaxLookup) -> bool {
-    posix_class_matches(code, bits, None, syntax, PosixClassCaseMode::Sensitive)
+    posix_class_matches((code, code), bits, None, syntax, PosixClassCaseMode::Sensitive)
 }
 
+/// Whether a character, CODE once folded, is in one of the classes BITS.
+/// Only `[:upper:]` and `[:lower:]` ask about the ORIGINAL.
 pub(crate) fn posix_class_matches(
-    code: u32,
+    (code, original): (u32, u32),
     bits: u32,
     input_pos: Option<usize>,
     syntax: &dyn SyntaxLookup,
@@ -286,6 +261,7 @@ pub(crate) fn posix_class_matches(
 ) -> bool {
     let byte = regex_char_to_unibyte(code);
     let ch = regex_scalar_char(code);
+    let cased = regex_scalar_char(original);
     let emacs_ch = emacs_char::EmacsChar::from_code_unchecked(code);
     let char_syntax = || {
         input_pos.map_or_else(
@@ -316,7 +292,7 @@ pub(crate) fn posix_class_matches(
         || (bits & CHARSET_CLASS_BIT_CNTRL != 0 && code < 0x20)
         || (bits & CHARSET_CLASS_BIT_DIGIT != 0 && is_real_ascii && ch.is_ascii_digit())
         || (bits & CHARSET_CLASS_BIT_GRAPH != 0 && gnu_graphic(code))
-        || (bits & CHARSET_CLASS_BIT_LOWER != 0 && case_mode.matches_lower(ch))
+        || (bits & CHARSET_CLASS_BIT_LOWER != 0 && case_mode.matches_lower(cased))
         || (bits & CHARSET_CLASS_BIT_PRINT != 0 && gnu_printable(code))
         || (bits & CHARSET_CLASS_BIT_PUNCT != 0
             && if is_real_ascii {
@@ -325,7 +301,7 @@ pub(crate) fn posix_class_matches(
                 char_syntax() != SyntaxClass::Word
             })
         || (bits & CHARSET_CLASS_BIT_SPACE != 0 && char_syntax() == SyntaxClass::Whitespace)
-        || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(ch))
+        || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(cased))
         || (bits & CHARSET_CLASS_BIT_XDIGIT != 0 && is_real_ascii && ch.is_ascii_hexdigit())
         || (bits & CHARSET_CLASS_BIT_ASCII != 0 && is_real_ascii)
         || (bits & CHARSET_CLASS_BIT_WORD != 0 && char_syntax() == SyntaxClass::Word)

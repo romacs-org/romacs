@@ -120,17 +120,8 @@ impl Leaf<'_> {
 fn syntax_mask(spec: crate::lstring::StrView<'_>) -> u32 {
     let mut bytes = spec.chars().map(crate::lstring::low_byte).peekable();
     let negate = bytes.next_if_eq(&b'^').is_some();
-    let named = bytes.filter_map(syntax_spec_code).fold(0, |mask, class| mask | (1 << class));
+    let named = bytes.filter_map(SyntaxClass::from_syntax_spec_byte).fold(0, |mask, class| mask | (1 << u8::from(class)));
     if negate { !named } else { named }
-}
-
-/// syntax.c `syntax_spec_code`: a designator's class, if it names one.
-fn syntax_spec_code(c: u8) -> Option<u32> {
-    Some(match c {
-        b' ' | b'-' => 0, b'.' => 1, b'w' => 2, b'_' => 3, b'(' => 4, b')' => 5,
-        b'\'' => 6, b'"' => 7, b'$' => 8, b'\\' => 9, b'/' => 10, b'<' => 11,
-        b'>' => 12, b'@' => 13, b'!' => 14, b'|' => 15, _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -147,7 +138,7 @@ mod tests {
             (list (forward-word 2) (point)
                   (skip-syntax-backward "w" (copy-marker 7)) (point)
                   (skip-syntax-backward "w") (point)
-                  (skip-syntax-backward "^w") (point)
+                  (skip-syntax-backward "^W") (point)
                   (forward-word -1) (point)
                   (forward-word 4) (point)))"#)?;
         assert_eq!(vm.display(result)?, "(t 8 -1 7 -1 6 -1 5 t 3 nil 11)");

@@ -3715,12 +3715,7 @@ dependencies = [
  "num_enum",
  "regex-automata",
  "romacs-snapshot",
- "rustc-hash 2.1.3",
  "smallvec",
- "static_assertions",
- "strum",
- "tracing",
- "tracing-subscriber",
  "unicode-general-category",
 ]
 

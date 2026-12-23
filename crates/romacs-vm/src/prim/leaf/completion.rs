@@ -59,12 +59,6 @@ impl CaseTable for CompletionCase {
         }
         CaseTranslation::canonicalize_char(code)
     }
-    fn write_tick(&self) -> u64 {
-        0
-    }
-    fn folds_into_ascii(&self, _: u64, _: bool) -> Option<bool> {
-        Some(true)
-    }
 }
 
 impl Leaf<'_> {

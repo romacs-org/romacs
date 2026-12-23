@@ -13,7 +13,7 @@ pub trait SyntaxLookup {
 
     /// Return the syntax class at byte `input_pos` in the matcher input.
     ///
-    /// String matching and compile-time fastmaps use the position-independent
+    /// String matching and compile-time first-byte sets use the position-independent
     /// default.  Buffer matching overrides this to honor `syntax-table` text
     /// properties at the corresponding absolute buffer byte.
     fn char_syntax_at(&self, c: char, input_pos: usize) -> SyntaxClass {

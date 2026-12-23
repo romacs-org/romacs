@@ -703,8 +703,8 @@ impl Vm {
         self.forwarded.collection_epoch = self.forwarded.collection_epoch.wrapping_add(1);
         self.forget_fzf();
         self.mutator.resolved_buffer = None;
-        // Patterns kept for a table name it by a Value this may move.
-        self.forget_table_bound_patterns();
+        // A completion pattern names its case table by a Value this may move.
+        self.forget_completion_patterns();
         // A view's rows are the Values of its table's entries.
         self.flat_tables.forget();
         // Finished nested runs' programs are caches: relowering what is used

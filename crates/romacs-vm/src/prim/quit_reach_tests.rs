@@ -168,6 +168,13 @@ fn line_plans_quit_at_their_poll() {
     reaches("romacs--duplicate-line-events", lines, "(list 1 (point-max) nil nil nil)", check);
 }
 
+/// Compiling the pattern can take the press: the plan passes the quit on.
+#[test]
+fn line_plans_quit_while_their_pattern_compiles() {
+    let pattern = r#"(list (apply #'concat (make-list 2000 "\\(?:a\\|b*\\)")) 'keep 1 1 (point-max))"#;
+    reaches("romacs--line-events", r#"(insert "ab\n")"#, pattern, "(= (buffer-size) 3)");
+}
+
 /// A line far longer than a poll's budget: the pass quits at its poll, and
 /// with the quit held it ends.
 #[test]
