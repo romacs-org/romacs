@@ -10,6 +10,21 @@ fn open() -> BrowserOpen {
     BrowserOpen { url: "about:blank".into(), width: 8, height: 8, scale: 1.0, hidden: false, cef_path: vec![], profile: None, helper: None }
 }
 
+/// Without a runtime directory each user has their own private one, so
+/// one's temporary profiles never stand in another's way.
+#[test]
+fn temporary_profiles_are_each_users_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _) = scratch("profiles");
+    let roots = [7, 8].map(|uid| runtime_root(Some(dir.join("run")), None, uid));
+    assert_eq!(roots, [dir.join("run/romacs/browser"), dir.join("run/romacs/browser")]);
+    assert_ne!(runtime_root(None, Some(dir.clone()), 7), runtime_root(None, Some(dir.clone()), 8));
+    let profile = temporary_profile(&roots[0]).expect("a profile");
+    assert!(profile.starts_with(&roots[0]));
+    assert_eq!(std::fs::metadata(&profile).expect("made").permissions().mode() & 0o777, 0o700);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A start the service thread cannot take fails as a start does: the
 /// page ends with `start-failed`, and the link is idle again, with the
 /// error, so the next open starts afresh.

@@ -139,7 +139,9 @@ impl Service {
     #[must_use]
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let shared = Arc::new(Shared { mirror: Mutex::default(), pending: Arc::default(), wake });
-        Self { shared, owned: Arc::default(), place: Place { root: runtime_root(), stages: browser_start::stage_root(), frames: None, log: BrowserLog::default_env() }, jobs: None, next_page: 0, next_request: 0 }
+        let var = |name| std::env::var_os(name).map(PathBuf::from);
+        let root = runtime_root(var("XDG_RUNTIME_DIR"), var("TMPDIR"), rustix::process::geteuid().as_raw());
+        Self { shared, owned: Arc::default(), place: Place { root, stages: browser_start::stage_root(), frames: None, log: BrowserLog::default_env() }, jobs: None, next_page: 0, next_request: 0 }
     }
 
     /// The service with its helpers painting for FRAMES.
@@ -391,9 +393,9 @@ fn default_helper() -> PathBuf {
 }
 
 /// The session's browser files that live as long as it: under the user's
-/// runtime directory, else the temporary one.
-fn runtime_root() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join("romacs/browser")
+/// runtime directory RUNTIME, else user UID's own under TEMPORARY.
+fn runtime_root(runtime: Option<PathBuf>, temporary: Option<PathBuf>, uid: u32) -> PathBuf {
+    romacs_keeper::run::runtime_base(runtime, temporary, uid).join("romacs/browser")
 }
 
 /// A fresh, private profile directory under ROOT, removed at shutdown:
