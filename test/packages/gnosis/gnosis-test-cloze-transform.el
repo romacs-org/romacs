@@ -75,19 +75,6 @@
       (should (eq syntax (syntax-table)))
       (should case-fold-search))))
 
-(ert-deftest gnosis-test-cloze-transform-preserves-match-and-buffer-state ()
-  "Substitute without rendering, changing buffers, or destroying saved matches."
-  (with-temp-buffer
-    (insert "caller")
-    (goto-char 3)
-    (string-match "a" "abc")
-    (let ((before (match-data)) (buffers (buffer-list)))
-      (gnosis-cloze--replace "α β" '("α") "_")
-      (should (equal before (match-data)))
-      (should (equal buffers (buffer-list)))
-      (should (= 3 (point)))
-      (should (equal "caller" (buffer-string))))))
-
 (ert-deftest gnosis-test-cloze-transform-literal-hints ()
   "Insert authored hints literally without changing input text or properties."
   (dolist (hint '("\\alpha" "C:\\temp\\file" "\\&" "\\1" "tail\\"

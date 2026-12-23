@@ -54,16 +54,13 @@
               (with-current-buffer buffer (set-buffer-modified-p nil))
               (kill-buffer buffer))))))))
 
-(ert-deftest gnosis-buffer-ownership-dashboard-collision ()
+(ert-deftest gnosis-buffer-ownership-named-view-collision ()
+  "No view entry replaces an unrelated draft holding its buffer name."
   (dolist (entry '(gnosis-dashboard gnosis-dashboard-output-themata
-                  gnosis-dashboard-output-tags gnosis-dashboard-output-nodes))
-    (gnosis-test-buffer--collision entry)))
-
-(ert-deftest gnosis-buffer-ownership-history-collision ()
-  (gnosis-test-buffer--collision #'gnosis-dashboard-history))
-
-(ert-deftest gnosis-buffer-ownership-monkeytype-collision ()
-  (gnosis-test-buffer--collision #'gnosis-monkeytype))
+                  gnosis-dashboard-output-tags gnosis-dashboard-output-nodes
+                  gnosis-dashboard-history gnosis-monkeytype))
+    (ert-info ((symbol-name entry))
+      (gnosis-test-buffer--collision entry))))
 
 (ert-deftest gnosis-buffer-ownership-dashboard-reuse-and-repurpose ()
   "Owned dashboard views reuse their buffer; repurposed views are refused."
