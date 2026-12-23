@@ -126,12 +126,23 @@ fn compile_environment(store: &Path) -> Vec<(OsString, OsString)> {
         .collect()
 }
 
+/// Whether INSTALLED, the installation's compiled-Lisp store, is a directory
+/// of the user UID, made first when MAKE. One that a session starting beside
+/// this one made serves both. Another user's is private to them, and a link
+/// names a store no compile world can live in: neither is used.
+fn installed_store(installed: &Path, uid: u32, make: bool) -> bool {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    if make { let _ = std::fs::DirBuilder::new().mode(0o700).create(installed); }
+    std::fs::symlink_metadata(installed).is_ok_and(|meta| meta.is_dir() && meta.uid() == uid)
+}
+
 /// The compiled-Lisp store, and whether this process may compile into it:
 /// the one [`COMPILE_STORE`] names (a compile process's); else `lisp/`
 /// beside a named world store WORLDS, when that exists; else the
 /// installation's, `EXECUTABLE.lisp/` beside the executable, which every
 /// HOME shares as it shares GNU's installed `.elc` files, or the user's
-/// cache when the installation's cannot be made. Only a user with a world
+/// cache when the installation's cannot be made or is another user's
+/// ([`installed_store`]). Only a user with a world
 /// store compiles, or an INTERACTIVE session, which makes one as it starts:
 /// a batch session in a fresh HOME reads what is compiled and loads the
 /// rest from source, as GNU does without `.elc` files.
@@ -141,18 +152,7 @@ fn compiled_store(worlds: Option<&Path>, interactive: bool) -> Option<(PathBuf, 
     if let Some(worlds) = worlds { return made(worlds).then(|| (worlds.with_file_name("lisp"), true)); }
     let user = super::world::default_store(|name| std::env::var_os(name)).filter(|store| made(store));
     let installed = beside_executable("lisp")?;
-    // Made, or found made as a directory by a session starting beside this
-    // one: whoever comes first, both use the installation's store.
-    let private = |dir: &Path| {
-        use std::os::unix::fs::DirBuilderExt;
-        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) { Ok(()) } else { Err(e) }
-            }
-            other => other,
-        }
-    };
-    if installed.is_dir() || (user.is_some() && private(&installed).is_ok()) {
+    if installed_store(&installed, romacs_vm::host::euid(), user.is_some()) {
         return Some((installed, user.is_some()));
     }
     user.map(|worlds| (worlds.with_file_name("lisp"), true))
@@ -592,6 +592,27 @@ mod tests {
         assert_eq!(named(None, Some("")), None);
         assert_eq!(named(None, None), None);
         assert_eq!(named(Some("/argv/worlds"), Some("/run/worlds")), Some(PathBuf::from("/argv/worlds")));
+    }
+
+    /// The installation's compiled Lisp is this user's own directory: made
+    /// private when asked for, found when a peer made it, never another
+    /// user's, a link or a file.
+    #[test]
+    fn the_installations_compiled_store_is_this_users_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("romacs-installed-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (store, me) = (root.join("exe.lisp"), romacs_vm::host::euid());
+        assert!(!installed_store(&store, me, false) && !store.exists(), "a session that makes none finds none");
+        assert!(installed_store(&store, me, true));
+        assert_eq!(std::fs::metadata(&store).unwrap().permissions().mode() & 0o777, 0o700);
+        assert!(installed_store(&store, me, true) && installed_store(&store, me, false), "made by a session before");
+        assert!(!installed_store(&store, me + 1, true), "another user's");
+        std::os::unix::fs::symlink(&store, root.join("link")).unwrap();
+        std::fs::write(root.join("file"), "").unwrap();
+        assert!(!installed_store(&root.join("link"), me, true) && !installed_store(&root.join("file"), me, true));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A runtime root reached through a symlink names its themes by their
