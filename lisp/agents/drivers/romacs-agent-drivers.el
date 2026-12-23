@@ -125,10 +125,13 @@ instances) is derived again when it changes.")
   :interrupt (SESSION)   the object interrupting its turn, `signal' (the
       run ends by SIGTERM), or nil when there is no turn to interrupt;
   :respond (SESSION REQUEST-ID ALLOW MESSAGE)   the object answering an
-      approval it asked for: ALLOW nil denies with MESSAGE, t allows as
+      approval it asked for: ALLOW nil denies, t allows as
       asked, a plist allows with :answers ((QUESTION . ANSWER) ...) to
-      the questions its `approval' event's :questions asked, or with
+      the questions its `approval' event's :questions asked, :chosen
+      ((QUESTION . LABELS) ...) when available, or with
       :always for the rest of the session;
+  :denial-reason   t when :respond sends MESSAGE with a denial;
+      Romacs records the reason either way.
   :request-event (ID REQUEST)   optional: recover the approval event
       shown for a pending REQUEST in a new view;
   :decode (DIRECTION OBJECT CONTEXT)   decode a journaled object in
@@ -144,7 +147,8 @@ instances) is derived again when it changes.")
       with nil when it no longer applies.  Only public summaries are text.
       `done' ends a turn: :error, :text, :reason, :limit (refused at
       its usage limit) and :failure `authentication' (its account's
-      sign-in refused, `romacs-agent-sign-in-refuse').
+      sign-in refused, `romacs-agent-sign-in-refuse').  :keep-asks retains
+      requests outside the prompt after its own withdrawals.
       `record-state' applies private bookkeeping (:state PLIST of
       :reply, :message, :streamed, :compacting, :incoming or :resume-at).
       A tool
@@ -155,6 +159,8 @@ instances) is derived again when it changes.")
       `approval' carries :approval-wire, the pending request to keep
       before delivery.  `answered' removes it; `approval-withdrawn'
       removes it silently.  Both identify it with :request-id;
+  :reset-on-attach PLIST   optional: driver state updates applied after
+      replay, before observers run or queued messages can be sent;
   :next (SESSION)   its next object to write (from
       `romacs-agent-driver-state'): a startup step, or once ready a line
       it owes (an answer to its harness's request); :ready once started

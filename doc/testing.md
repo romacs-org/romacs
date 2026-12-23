@@ -95,7 +95,9 @@ cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic
 ## Lisp
 
 Point `ROMACS_TEST_BINARY` at a prebuilt host or use the gate build in
-`CARGO_TARGET_DIR`. Reuse it for Lisp edits. The ERT command uses the current
+`CARGO_TARGET_DIR`. Without `ROMACS_TEST_BINARY`, `make quick` builds this
+tree's own host incrementally, which does nothing after a Lisp edit. Reuse a
+host for Lisp edits. The ERT command uses the current
 checkout's Lisp and runtime files even when launched from another installation.
 Check new lint findings with
 `python3 tools/romacs-lint FILE ...`. Use `--all` for existing findings or

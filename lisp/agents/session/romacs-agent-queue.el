@@ -270,7 +270,8 @@ first).  One timer for however many records come meanwhile."
     (romacs-agent--apply-driver-state session '(:ready t))
     (let* ((before (romacs-agent-state session))
            (after (romacs-agent--ready-state before (romacs-agent-input-seq session)
-                                             (romacs-agent-completed-seq session)))
+                                             (romacs-agent-completed-seq session)
+                                             (plist-get (romacs-agent-driver-state session) :turn-open)))
            (became-idle (and (eq after 'idle) (not (eq before after)))))
       (when became-idle (setf (romacs-agent-state session) 'idle))
       (unwind-protect (romacs-agent--dispatch session)
@@ -322,6 +323,17 @@ not resumed by a message: `user-error' says to resume it."
         ((not (or (process-live-p (romacs-agent-connection session)) (eq (romacs-agent-state session) 'starting)
                   (processp (romacs-agent--attach session 0))))
          (romacs-agent--message-ended session))))
+
+(defun romacs-agent--keep-settlement (session undo)
+  "Keep SESSION's settlement in its manifest and record."
+  (let ((seen (romacs-agent-done-seq session))
+        (settled (unless undo romacs-agent--inactive-settlement))
+        (copy (romacs-agent--replay-copy-p session)))
+    (apply #'romacs-agent--manifest-put session "seenSeq" seen "settledSeq" (or settled :null)
+           (when settled (list "resumeAt" :null "switch" :null)))
+    (setf (romacs-agent-seen-seq session) seen
+          (romacs-agent-settled-seq session) settled)
+    (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
 
 (defun romacs-agent-settle (session &optional undo)
   "Settle SESSION until explicitly brought back, or bring it back with UNDO.
@@ -377,7 +389,7 @@ write failed stays first for its next chance, and ITEM waits behind it."
     (condition-case err
         (progn
           ;; Not while its selection changes or something holds it: that resumes it.
-          (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session))
+          (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
             (romacs-agent--open session))
           (romacs-agent--dispatch session))
       (error

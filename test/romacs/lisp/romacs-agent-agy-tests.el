@@ -64,13 +64,13 @@ journals what its harness writes."
   `(let* ((dir (make-temp-file "romacs-agy-" t))
           (romacs-agent--sessions (make-hash-table :test #'equal))
           (romacs-agent-agy-tests--written nil)
-          (romacs-agent-event-functions nil)
-          (seq 0)
+          (romacs-agent-event-functions nil) (seq 0)
           (session (romacs-agent--make :id "a" :harness 'agy :provider "agy" :cwd dir :dir dir
                                        :title "t" :state 'starting :caught-up t ,@fields)))
      (puthash "a" session romacs-agent--sessions)
      (unwind-protect
-         (cl-letf (((symbol-function 'romacs-agent--line)
+         (cl-letf (((symbol-function 'romacs-agent--send-answer) (lambda (_ line _note) (romacs-agent--line session line)))
+                   ((symbol-function 'romacs-agent--line)
                     (lambda (_session object &optional journal) (push (cons object journal) romacs-agent-agy-tests--written)))
                    ((symbol-function 'process-live-p) (lambda (_) t)))
            (cl-flet* ((feed (key object)
@@ -190,8 +190,8 @@ journals what its harness writes."
         (should (equal (gethash "value" (gethash "params" req1)) "gemini-3.8-flash"))
         (echo)
         (out "jsonrpc" "2.0" "id" (gethash "id" req1)
-             "result" (romacs-mcp--object "configOptions"
-                                          (vector (romacs-mcp--object "id" "model" "currentValue" "gemini-3.8-flash")))))
+             "result" (romacs-agent-agy-tests--session-result
+                       "11111111-1111-1111-1111-111111111111" "gemini-3.8-flash" "high")))
       (should-not (romacs-agent--ready-p session))
       (let ((req2 (last-written)))
         (should (equal (gethash "configId" (gethash "params" req2)) "thought_level"))
@@ -381,9 +381,9 @@ assistant message chunk) or :tool (a tool call run and ended)."
       (out "jsonrpc" "2.0" "id" (gethash "id" start)
            "result" (romacs-agent-agy-tests--session-result "66666666-6666-6666-6666-666666666666"))
       (let ((reqs (romacs-agent--agy-select session "gemini-3.8-flash" "low")))
-        (should (= (length reqs) 2))
+        (should (= (length reqs) 1))
         (should (equal (gethash "configId" (gethash "params" (cdar reqs))) "model"))
-        (should (equal (gethash "configId" (gethash "params" (cdadr reqs))) "thought_level")))
+        (should (equal (gethash "value" (gethash "params" (cdar reqs))) "gemini-3.8-flash")))
       ;; Plan request
       (let ((plan-req (romacs-agent--agy-plan session t "default")))
         (should (equal (gethash "configId" (gethash "params" plan-req)) "mode"))
