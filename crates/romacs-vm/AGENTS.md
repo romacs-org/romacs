@@ -16,10 +16,10 @@ for the route from source to a running function.
   An entry type exposing a public field needs `// GC_PUBLIC: reason`.
   Fields, enums and aliases enclosing a cell or lock in the VM sources
   need `// CELL(Class)`. Use a class from Behind, Plain for no Lisp value.
-  See `crates/romacs-vm/tests/no_remote_references.rs`.
+  See `crates/romacs-vm-test-build/tests/no_remote_references.rs`.
 - A call that can collect or reenter Lisp without taking `brand::Gc` needs
   `// REENTRY(callee, class): reason` directly above the call. Explain how
-  live values stay rooted. See `crates/romacs-vm/tests/reentry_sites.rs`.
+  live values stay rooted. See `crates/romacs-vm-test-build/tests/reentry_sites.rs`.
 - An image, store unit or message holds a function only as address-free IR,
   valid for one build. Lowered or machine code belongs to one process, lives
   in at-rest state and is made again at first use. Never put an address in a
@@ -35,5 +35,6 @@ for the route from source to a running function.
 - `cargo test --profile gate --locked --offline -p romacs-vm --test TARGET`
   runs one integration file. The folded targets are `all` and `gnu`.
 - Check primitive declarations with `primitive_registry` and
-  `production_registry`, leaf isolation with `primitive_gc_boundary` and
-  rooted values with `rooting_brand_rules` and `compile_boundaries`.
+  `production_registry`, leaf isolation with `primitive_gc_boundary`,
+  compile-fail rooting with `compile_boundaries`, and VM-free source rules
+  with `tools/check-source-rules` (in `crates/romacs-vm-test-build`).
