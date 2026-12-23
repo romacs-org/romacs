@@ -36,9 +36,33 @@ asks; the reports turns make are then all that is known."
 (defvar romacs-agent--room-asking (make-hash-table :test #'equal)
   "The instances whose usage is being asked now, each to t.")
 
+(defvar romacs-agent-tools--resumes (make-hash-table :test #'eq :weakness 'key)
+  "Each session waiting to resume to (TIME . TIMER).")
+
+(defun romacs-agent--waiting-for-scope-p (session provider)
+  "Whether SESSION awaits evidence about PROVIDER's model quota."
+  (and (member provider (plist-get (romacs-agent-limited session) :spent))
+       (if (eq (romacs-agent-harness session) 'agy)
+           (romacs-agent--agy-shared-quota-p (romacs-agent--limit-model session))
+         (romacs-agent--limit-model session))))
+
+(defun romacs-agent--quota-returned-p (session provider)
+  "Whether PROVIDER reports room for SESSION, including its scope."
+  (let ((model (romacs-agent--limit-model session)))
+    (and (not (memq (plist-get (romacs-agent--limit-room provider model) :status) '(rejected unavailable)))
+         (or (not (romacs-agent--waiting-for-scope-p session provider))
+             (let ((report (romacs-agent--room-get provider)))
+               (and (not (plist-get report :paused))
+                    (cl-loop for (_ . w) in (plist-get report :windows)
+                             thereis (and (romacs-agent--scope-matches-p (plist-get w :scope) model)
+                                          (< (plist-get w :used) 1.0)))))))))
+
 (defun romacs-agent--room-spent-instances ()
   "The enabled instances at their limit whose usage can be asked."
-  (cl-remove-if-not (lambda (i) (and (plist-get i :enabled) (not (romacs-agent-room (plist-get i :name)))
+  (cl-remove-if-not (lambda (i) (and (plist-get i :enabled)
+                                     (or (not (romacs-agent-room (plist-get i :name)))
+                                         (cl-loop for s being the hash-keys of romacs-agent-tools--resumes
+                                                  thereis (romacs-agent--waiting-for-scope-p s (plist-get i :name))))
                                      (let ((driver (romacs-agent--driver-of (plist-get i :harness))))
                                        (or (plist-get driver :usage) (plist-get driver :usage-request)))))
                     (romacs-agent-instances)))
@@ -244,7 +268,9 @@ A fresh prompt never inherits an earlier turn's refusals."
 
 (defun romacs-agent--limit-model (session)
   "Model whose quota stopped SESSION, if known."
-  (plist-get (romacs-agent-limited session) :model))
+  (or (plist-get (romacs-agent-limited session) :model)
+      (and (eq (romacs-agent-harness session) 'agy)
+           (or (romacs-agent-model session) (plist-get (romacs-agent-options session) :model)))))
 
 (defun romacs-agent--next-account (session &optional reset)
   "Take the first account for SESSION that can take this turn.
@@ -299,7 +325,7 @@ account; with none, a `user-error' saying when the first resets."
   (let ((limit (romacs-agent-limited session)))
     (romacs-mcp--object "provider" (romacs-agent-provider session)
                         "doneSeq" (romacs-agent-done-seq session)
-                        "model" (or (plist-get limit :model) :null)
+                        "model" (or (romacs-agent--limit-model session) :null)
                         "resets" (or (plist-get limit :resets) :null)
                         "spent" (vconcat (plist-get limit :spent)))))
 
@@ -320,9 +346,6 @@ A cold host status reports completion but omits the refusal."
           (list :provider provider :model (gethash "model" saved) :resets (gethash "resets" saved)
                 :spent (append (gethash "spent" saved) nil)))))
 
-(defvar romacs-agent-tools--resumes (make-hash-table :test #'eq :weakness 'key)
-  "Each session waiting to resume to (TIME . TIMER).")
-
 (defun romacs-agent-resume-time (session)
   "When SESSION resumes by itself at its limit's reset, or nil; for a
 session made from its row (`romacs-agent-index-session'), as the row
@@ -335,6 +358,7 @@ says."
 limit's reset (`romacs-agent-tools--resumes'): its summary's
 `romacs-agent-resume-time' follows."
   (if pending (puthash session pending romacs-agent-tools--resumes) (remhash session romacs-agent-tools--resumes))
+  (when (and pending (romacs-agent--limit-model session)) (romacs-agent--room-watch))
   (romacs-agent--summary-stale (romacs-agent-id session)))
 
 (provide 'romacs-agent-pools)

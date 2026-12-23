@@ -497,4 +497,34 @@ conversation is in `one'; `told' collects what a task is told."
       (should-not (romacs-agent-queue session))
       (should (equal (romacs-agent-provider session) "claude")))))
 
+(ert-deftest romacs-agent-instance-agy-requires-relevant-room ()
+  (dolist (model '("claude" "gpt-5" "gemini"))
+    (romacs-agent-instance-tests--with
+      (let ((romacs-agent-providers (list (cons "agy" one)))
+            (romacs-agent-tools--resumes (make-hash-table :test #'eq))
+            (romacs-agent-room-check-interval nil) resumed)
+        (setf (romacs-agent-provider session) "agy" (romacs-agent-harness session) 'agy
+              (romacs-agent-model session) model)
+        (cl-letf (((symbol-function 'cancel-timer) #'ignore)
+                  ((symbol-function 'romacs-agent--continue) #'identity)
+                  ((symbol-function 'romacs-agent--admit) (lambda (&rest _) (push model resumed))))
+          (romacs-agent-note-room "agy" (append '(:time 1) (romacs-agent--agy-rate-limit-event '(:resets 4100000000) nil)))
+          (romacs-agent-instance-tests--refuse session 9)
+          (let ((wait (romacs-agent-resume-time session)))
+            (should wait)
+            (cl-flet ((poll (time used)
+                        (romacs-agent-note-room
+                         "agy" (list :time time :snapshot t
+                                     :windows (list (romacs-agent-usage-window "g5" 0.1 nil)
+                                                    (romacs-agent-usage-window "c5" used nil :scope "Claude & GPT"))))))
+              (poll 2 1.0)
+              (should (romacs-agent-room "agy"))
+              (unless (equal model "gemini")
+                (should-not resumed)
+                (should (equal wait (romacs-agent-resume-time session)))
+                (should (romacs-agent--room-spent-instances))
+                (poll 3 0.4))
+              (should (equal resumed (list model)))
+              (should-not (romacs-agent-resume-time session)))))))))
+
 ;;; romacs-agent-instance-tests.el ends here

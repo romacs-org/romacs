@@ -385,9 +385,15 @@ conversation moves), then the others (a handoff), each a plist of
                       (not (romacs-agent-room (plist-get i :name))))
            collect (list :provider (plist-get i :name) :lossless (eq (plist-get i :harness) harness))))
 
+(defun romacs-agent--agy-shared-quota-p (model)
+  "Whether Agy reports MODEL under its shared Claude and GPT quota."
+  (and (stringp model) (member (car (split-string (downcase model) "-")) '("claude" "gpt"))))
+
 (defun romacs-agent--scope-matches-p (scope model)
   "Whether SCOPE names MODEL, without guessing at display labels."
-  (and (stringp model) (stringp scope) (equal (downcase model) (downcase scope))))
+  (and (stringp model) (stringp scope)
+       (or (equal (downcase model) (downcase scope))
+           (and (equal scope "Claude & GPT") (romacs-agent--agy-shared-quota-p model)))))
 
 (defun romacs-agent--limit-room (name model)
   "Like `romacs-agent-room-of' for NAME, including MODEL's own windows."

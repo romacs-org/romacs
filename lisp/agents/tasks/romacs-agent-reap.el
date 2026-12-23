@@ -687,15 +687,20 @@ kept, if any; with `romacs-agent-resume-at-reset' off, that is forgotten."
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent-tools--rearm-resume)
 
-(defun romacs-agent-tools--room-back (provider)
+(defun romacs-agent-tools--room-back (provider &optional scoped)
   "Instance PROVIDER has room again before the reset sessions wait for:
-each waiting to resume on its harness's pool resumes now."
+each waiting for it resumes now.  SCOPED checks only model recoveries."
   (let ((harness (plist-get (cl-find provider (romacs-agent-instances) :key (lambda (i) (plist-get i :name))
                                      :test #'equal)
                             :harness))
         (due nil))
     (maphash (lambda (session pending)
-               (when (eq (romacs-agent-harness session) harness) (push (cons session (car pending)) due)))
+               (when (and (eq (romacs-agent-harness session) harness)
+                          (or (not scoped) (romacs-agent--waiting-for-scope-p session provider))
+                          (or (not (plist-get (romacs-agent-limited session) :spent))
+                              (member provider (plist-get (romacs-agent-limited session) :spent)))
+                          (romacs-agent--quota-returned-p session provider))
+                 (push (cons session (car pending)) due)))
              romacs-agent-tools--resumes)
     (pcase-dolist (`(,session . ,time) due)
       (cancel-timer (cdr (gethash session romacs-agent-tools--resumes)))
@@ -710,6 +715,12 @@ each waiting to resume on its harness's pool resumes now."
                  (ignore-errors (romacs-agent-tools--keep-resume session time)))
                (message "Resuming %s: %s" (romacs-agent-id session) (error-message-string err)))))))
 
+(defun romacs-agent-tools--scope-changed (provider)
+  "A scoped quota can recover while PROVIDER's general room stays unchanged."
+  (when (> (hash-table-count romacs-agent-tools--resumes) 0)
+    (romacs-agent-tools--room-back provider t)))
+
+(add-hook 'romacs-agent-limits-functions #'romacs-agent-tools--scope-changed)
 (add-hook 'romacs-agent-room-functions #'romacs-agent-tools--room-back)
 
 (defun romacs-agent-tools--not-moved (session why)
