@@ -118,6 +118,33 @@ fn failed_form_ends_its_file_but_not_the_drive() {
     assert_eq!((report.complete(), report.partial(), report.missing(), report.not_reached()), (4, 1, 1, 1));
 }
 
+/// The outcome reported for the one load site, of the library `a`, of a
+/// file of FORMS, in which the variable `a' names that library's file.
+fn outcome_of(forms: &str) -> Outcome {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("a.el");
+    std::fs::write(&library, "(setq a-1 t)\n").unwrap();
+    let source = format!(";;; -*- lexical-binding: t -*-\n(defalias 'again #'(lambda () (load \"a\")))\n(setq a {library:?})\n{forms}\n");
+    std::fs::write(dir.path().join("loadup.el"), source).unwrap();
+    let root = dir.path().to_owned();
+    on_evaluator(move || {
+        let mut vm = Vm::new();
+        drive_bootstrap(&mut vm, &root.join("loadup.el"), std::slice::from_ref(&root)).unwrap().rows.remove(0).outcome
+    })
+}
+
+/// The file of a site called again is the one its last call found, and a
+/// call in the same form that found none takes no other's steps.
+#[test]
+fn a_site_called_again_is_reported_once() {
+    let gone = outcome_of("(again)\n(delete-file a)\n(again)");
+    assert!(matches!(gone, Outcome::Missing { .. }), "{gone:?}");
+    for forms in ["(again)\n(again)", "(progn (condition-case nil (let ((load-path nil)) (again)) (error nil)) (again))"] {
+        let outcome = outcome_of(forms);
+        assert!(matches!(outcome, Outcome::Complete { forms: 1 }), "{forms}: {outcome:?}");
+    }
+}
+
 /// `load-path` as strings, read through `nth` (no GNU list function is
 /// assumed to work after a partial loadup).
 fn load_path_of(vm: &mut Vm) -> Vec<String> {
