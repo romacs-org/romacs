@@ -48,8 +48,9 @@ none at all."
 
 (defun romacs-agent--input-transition (event input-seq done-seq driver-state compact-prompt answering)
   "Compute input EVENT's changes from the previous turn and driver state.
-ANSWERING is what the previous turn answered."
-  (let ((steer (> (or input-seq 0) done-seq)))
+ANSWERING is what the previous turn answered.  A turn an exit cut is told
+as an end (DONE-SEQ), but goes on resumed: EVENT's :steer says it is open."
+  (let ((steer (or (plist-get event :steer) (> (or input-seq 0) done-seq))))
     (list :begins (not steer)
           :answering (unless steer (romacs-agent--turn-answers (plist-get event :own) (plist-get event :messages)
                                                               answering))
