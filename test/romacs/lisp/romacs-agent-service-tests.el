@@ -1966,9 +1966,9 @@ connected the way a machine is, and the one the board shows."
                  (lambda (_s provider model effort _next then)
                    (push (list 'select provider model effort (functionp then)) calls)
                    (pcase model ("bad" (user-error "No model bad")) ("same" nil) (_ 'selected))))
-                ((symbol-function 'romacs-agent--line)
-                 (lambda (_s line &rest _) (push (list 'line (if (stringp line) line (json-serialize line))) calls)))
-                ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes))))
+                ((symbol-function 'romacs-agent--send-answer)
+                 (lambda (_ line note) (push note notes)
+                   (push (list 'line (if (stringp line) line (json-serialize line))) calls))))
         (unwind-protect
             (progn
               (should (wait (romacs-agent-client-revision client)))

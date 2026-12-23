@@ -1571,8 +1571,7 @@ whether that is the chat's end."
     (puthash "b" request (romacs-agent-approvals session))
     (puthash "c" request (romacs-agent-approvals session))
     (cl-letf (((symbol-function 'process-live-p) (lambda (p) (eq p 'proc)))
-              ((symbol-function 'romacs-agent--line) #'ignore)
-              ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes))))
+              ((symbol-function 'romacs-agent--send-answer) (lambda (_ _line note) (push note notes))))
       (romacs-agent-respond session "b" t nil 'user)
       ;; A request is answered once: a second answer is refused, noted by no one.
       (should-error (romacs-agent-respond session "b" nil "no" 'policy) :type 'user-error)

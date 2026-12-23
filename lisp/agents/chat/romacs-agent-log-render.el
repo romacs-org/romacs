@@ -349,13 +349,13 @@ mode, its event's seq, or nil: the session's own fact
   "Draw EVENT, who answered a request: said, its block settled once its
 answer is written."
   (push (plist-get event :request-id) romacs-agent-log--attributed)
-  ;; The attribution precedes the write.  Only the echo confirms delivery.
-  (let ((actor (or (plist-get event :actor) (list :kind (or (plist-get event :by) "unknown")))))
-    (romacs-agent-log--line
-     event 'answer
-     (concat (when (plist-get event :intent) "Decision recorded · ")
-             (romacs-agent-log--answer-text actor (plist-get event :decision) (plist-get event :scope)
-                                             (plist-get event :reason) (plist-get event :answers))))))
+  (romacs-agent-log--line event 'answer
+                          ;; A service older than :actor says who alone.
+                          (romacs-agent-log--answer-text (or (plist-get event :actor)
+                                                             (list :kind (or (plist-get event :by) "unknown")))
+                                                         (plist-get event :decision)
+                                                         (plist-get event :scope) (plist-get event :reason)
+                                                         (plist-get event :answers))))
 
 (defun romacs-agent-log--plan (session event)
   "Draw EVENT, SESSION's plan; the one it offers to proceed with, its text

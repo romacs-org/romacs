@@ -74,14 +74,14 @@ journals what its harness writes."
   (declare (indent 1))
   `(let* ((dir (make-temp-file "romacs-codex-" t))
           (romacs-agent--sessions (make-hash-table :test #'equal))
-          (romacs-agent-codex-tests--written nil)
-          (seq 0)
+          (romacs-agent-codex-tests--written nil) (seq 0)
           (session (romacs-agent--make :id "c" :harness 'codex :provider "codex" :cwd dir :dir dir
                                        :title "t" :state 'starting :caught-up t ,@fields)))
      (puthash "c" session romacs-agent--sessions)
      (unwind-protect
-         (cl-letf (((symbol-function 'romacs-agent--line)
-                    (lambda (_session object &optional journal &rest _) (push (cons object journal) romacs-agent-codex-tests--written)))
+         (cl-letf (((symbol-function 'romacs-agent--send-answer) (lambda (_ line _note) (romacs-agent--line session line)))
+                   ((symbol-function 'romacs-agent--line)
+                    (lambda (_session object &optional journal) (push (cons object journal) romacs-agent-codex-tests--written)))
                    ((symbol-function 'process-live-p) (lambda (_) t)))
            (cl-flet* ((feed (key object)
                         (let ((record (make-hash-table :test #'equal)))

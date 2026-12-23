@@ -578,12 +578,13 @@ paging ever holds live delivery back.
   ={"options": [OPTION-ID ...], "text": STRING-or-null}=: one option for
   =select= =one=, any for =many=, and =text= when =free_text= is set.
 - *Attribution.*  =actor= is ={"kind":"user"|"policy"|"harness"|"unknown","login":...,"client":...}=.
-  - The answering process writes an =answer= note with =intent= true and
-    fields =request by decision scope reason login client answers=.  This
-    decision replays as =attributed=.  The response follows only on the same
-    connection, once caught up and while the same request waits.  A detached
-    session reconnects and asks the user to retry after replay.
-  - The request id and =handle.run= pair the note with its response.  An
+  - It is persisted as the chat rebuild persists it.  The answering
+    process first writes a note
+    ={"type":"answer","request","by","decision","scope","reason","login","client"}=,
+    which replays as an =attributed= event; then it writes the response
+    line.
+  - The note names the harness's request id; with =handle.run=, the
+    run it was asked in, that pairs it with its response line.  An
     =answer= note counts as an answer only once that response is
     recorded.  A note whose response never came (the process
     died between them) leaves the request pending, and is drawn as "an
@@ -813,7 +814,7 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 | =replied= | =message reply by_user= |
 | =unknown= | =raw method= (a harness line Romacs does not read) |
 | =approval= | =request parent policy= (=policy=: the serving editor's policy answers it) |
-| =answered=, =attributed= | =handle behavior answers how= (=how= is =harness= when the harness settled it first), =handle by actor decision scope reason answers intent= (=intent= marks a decision before delivery, =actor= is ={kind, login, client}= and =by= gives its kind alone for a 1.0 client older than =actor=) |
+| =answered=, =attributed= | =handle behavior answers how= (=how=: =harness= when the harness settled it first); =handle by actor decision scope reason answers= (=actor=: ={kind, login, client}=; =by=, its kind alone, for a 1.0 client older than =actor=) |
 
 - *Reading back.*  =romacs-agent-wire-decode= reads an event as it was
   raised: the schema names the fields read back as a name or as data.
