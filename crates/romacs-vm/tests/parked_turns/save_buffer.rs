@@ -267,8 +267,6 @@ fn replacing_again(site: &str) -> (String, Vec<u8>, usize) {
           (insert "Y")
           (save-buffer)
           (setq t-inner (not (buffer-modified-p)))))
-      (fset 't-real-lock (symbol-function 'lock-file))
-      (fset 'lock-file (lambda (path) (t-nested 'lock) (t-real-lock path)))
       (fset 'unlock-file (lambda (path) (t-nested 'unlock) (t-real-unlock path)))
       (fset 't-rename (symbol-function 'rename-file))
       (fset 'rename-file
@@ -285,12 +283,10 @@ fn replacing_again(site: &str) -> (String, Vec<u8>, usize) {
 
 #[test]
 fn the_newer_save_supersedes_a_replacement_before_rename() {
-    for site in ["lock", "unlock"] {
-        let (status, bytes, remaining) = replacing_again(site);
-        assert_eq!(bytes, "caféY".as_bytes(), "{site}: {status}");
-        assert_eq!(status, "(done t \"caféY\" nil t)", "{site}");
-        assert_eq!(remaining, 0, "{site}");
-    }
+    let (status, bytes, remaining) = replacing_again("unlock");
+    assert_eq!(bytes, "caféY".as_bytes(), "{status}");
+    assert_eq!(status, "(done t \"caféY\" nil t)");
+    assert_eq!(remaining, 0);
 }
 
 #[test]

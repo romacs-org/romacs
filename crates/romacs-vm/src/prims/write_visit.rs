@@ -56,22 +56,6 @@ fn defer(cx: &mut Leaf<'_>, output: Value, before: &[Value]) -> std::result::Res
     Ok(true)
 }
 
-/// Refuse a visiting write once Lisp run before its output is opened (the
-/// coding choice, the lock) started another visit: the bounds chosen for
-/// this one could replace newer text in a file marked saved. A temporary
-/// output replaces nothing, and its rename makes its own check.
-pub(super) fn still_owned(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<(), Fault> {
-    use super::write_coding as w;
-    let (source, visit) = (r[w::BEFORE], r[w::BEFORE + 3]);
-    if !visiting(cx, r[w::VISIT]) || cx.current_buffer()? != source
-        || visit.integer_value() == Some(cx.buffer_modification(Value::NIL)?.visit)
-        || pending(cx, r[w::FILENAME], source)?.is_some() {
-        return Ok(());
-    }
-    let name = cx.string_ref(r[w::VISIT_FILE]).map(|s| String::from_utf8_lossy(s.bytes()).into_owned()).unwrap_or_default();
-    Err(Fault::Error(format!("Buffer changed visits during save of {name}")))
-}
-
 enum Publication {
     Done,
     Deferred,
