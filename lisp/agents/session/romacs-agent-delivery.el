@@ -238,7 +238,10 @@ Leave claims being written and those on the new attachment alone."
         (romacs-agent--apply-driver-state session (list :answered answered))))))
 
 (defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
-  "Outstanding (PARTS CONNECTION REQUEST BRIEF TURN-OPEN) per session, newest first.")
+  "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.")
+
+(defvar romacs-agent--recover-writes-function nil
+  "Function of SESSION reconciling outstanding writes after replay.")
 
 (defvar romacs-agent--input-echo-function nil
   "Function of SESSION and INPUT confirming a queue group's write.")

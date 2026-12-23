@@ -143,6 +143,25 @@ take their single row off the queue before launching."
           ((error quit) (setq failed (or failed err))))))
     (when failed (signal (car failed) (cdr failed)))))
 
+(defun romacs-agent--queued-id-set (ids)
+  "Index queued message IDS for lookup by value, or return nil for none."
+  (when ids
+    (let ((known (make-hash-table :test #'equal)))
+      (dolist (id ids known) (puthash id t known)))))
+
+(defun romacs-agent--queued-except (items ids)
+  "Keep ITEMS in order except for those named by IDS."
+  (if-let* ((known (and items (romacs-agent--queued-id-set ids))))
+      (cl-loop for item in items unless (gethash (romacs-agent-item-id item) known) collect item)
+    items))
+
+(defun romacs-agent--inactive-rows (session saved)
+  "Rows of SAVED neither queued nor awaiting an echo in SESSION."
+  (romacs-agent--queued-except
+   saved (append (mapcar #'romacs-agent-item-id (romacs-agent-queue session))
+                 (cl-loop for group in (gethash session romacs-agent--unconfirmed)
+                          append (mapcar #'romacs-agent-item-id (car group))))))
+
 (defun romacs-agent--confirm-input (session input)
   "Retire only an exact echo of SESSION's group in INPUT."
   ;; After an editor restart only the saved rows remain. A replay copy
@@ -169,8 +188,6 @@ take their single row off the queue before launching."
        (lambda ()
          (romacs-agent--unkeep-items session parts)
          (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts))))))))
-
-(setq romacs-agent--input-echo-function #'romacs-agent--confirm-input)
 
 (defun romacs-agent--missing-write-p (session group)
   "Whether SESSION's host proves it never stored GROUP.
@@ -230,6 +247,9 @@ A ring may prune an input but never lowers its request counter."
                                                            (mapconcat #'romacs-agent-item-text parts "\n"))))))))
     (when retry
       (romacs-agent--rebuild-queue session (romacs-agent--restored-order (romacs-agent-queue session) retry)))))
+
+(setq romacs-agent--input-echo-function #'romacs-agent--confirm-input
+      romacs-agent--recover-writes-function #'romacs-agent--recover-writes)
 
 (defun romacs-agent--send-queue-group (session next)
   "Write NEXT with its group and dequeue it once written.

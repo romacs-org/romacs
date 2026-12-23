@@ -612,12 +612,6 @@ listening, serve their relays, sweep what ended processes left, and say so."
                          (format "%S" (substring body 0 (string-search "\n" body)))))
                      texts ", ")))
 
-(defun romacs-agent--queued-id-set (ids)
-  "Index queued message IDS for lookup by value, or return nil for none."
-  (when ids
-    (let ((known (make-hash-table :test #'equal)))
-      (dolist (id ids known) (puthash id t known)))))
-
 (defun romacs-agent--delivery-status (session kept &optional quiet)
   "Return (SENT . UNSURE) for messages KEPT for SESSION.
 Warn once in queue order unless QUIET.  A sending row needs positive proof."
@@ -650,19 +644,6 @@ Warn once in queue order unless QUIET.  A sending row needs positive proof."
        nil)
       (:success (romacs-agent--recover-queue session saved)))))
 
-(defun romacs-agent--queued-except (items ids)
-  "Keep ITEMS in order except for those named by IDS."
-  (if-let* ((known (and items (romacs-agent--queued-id-set ids))))
-      (cl-loop for item in items unless (gethash (romacs-agent-item-id item) known) collect item)
-    items))
-
-(defun romacs-agent--inactive-rows (session saved)
-  "Rows of SAVED neither queued nor awaiting an echo in SESSION."
-  (romacs-agent--queued-except
-   saved (append (mapcar #'romacs-agent-item-id (romacs-agent-queue session))
-                 (cl-loop for group in (gethash session romacs-agent--unconfirmed)
-                          append (mapcar #'romacs-agent-item-id (car group))))))
-
 (defun romacs-agent-unconfirmed-messages (session)
   "Return SESSION's unresolved saved items, with their full text and attachments."
   (let* ((rows (romacs-agent--inactive-rows session (romacs-agent-store-queued (romacs-agent-id session))))
@@ -676,8 +657,8 @@ Resending can duplicate a message the harness has already received."
   (interactive
    (let* ((names (cl-loop for id being the hash-keys of (romacs-agent--marked) using (hash-values kinds)
                           when (memq 'queued kinds)
-                          collect (let ((summary (romacs-agent-summary id)))
-                                    (cons (format "%s  %s" (if summary (romacs-agent-summary-title summary) "") id) id))))
+                          collect (let ((row (romacs-agent-get id t)))
+                                    (cons (format "%s  %s" (or (and row (romacs-agent-title row)) "") id) id))))
           (name (and names (completing-read "Review messages for session: " names nil t)))
           (session (and name (romacs-agent-get (cdr (assoc name names)))))
           (_ (unless session (user-error "No saved queue")))
