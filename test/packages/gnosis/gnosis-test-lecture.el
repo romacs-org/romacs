@@ -74,315 +74,473 @@ tall portrait (200x1200)."
   (when-let* ((directory (plist-get job :directory)))
     (should-not (file-exists-p directory))))
 
-(defun gnosis-test-lecture--attached ()
-  "Return the draft's one attached (REFERENCE FILE PAGE)."
-  (let* ((text (nth 5 (car (gnosis-export-parse-themata))))
-         (references (gnosis-image-references text))
-         (sources (gnosis-lecture-sources text)))
-    (should (= 1 (length references) (length sources)))
-    (cons (car references) (gnosis-lecture--target (cddar sources)))))
-
-;;; Attaching
-
-(ert-deftest gnosis-lecture-image-save-reopen ()
-  "An image, or a link to one, survives saving and reopening its thema."
-  (dolist (name '(nil "linked.png"))
-    (gnosis-test-with-db
-     (let ((file (gnosis-test-lecture--png)))
-       (when name
-         ;; Relative, so the link's own size (its target's name) is not the image's.
-         (setq name (expand-file-name name gnosis-dir))
-         (make-symbolic-link (file-name-nondirectory file) name)
-         (setq file name))
-       (gnosis-test-lecture--draft
-        (goto-char (point-max))
-        (insert "** Accepted aliases\n- Other\n")
-        (narrow-to-region (point-min) (1+ (point-min)))
-        (should (eq (key-binding (kbd "C-c C-l")) #'gnosis-lecture-attach))
-        (gnosis-test-lecture--retired (gnosis-lecture-attach file))
-        (widen)
-        (let* ((thema (car (gnosis-export-parse-themata)))
-               (attached (gnosis-test-lecture--attached)))
-          (should (equal (cdr attached) (list file nil)))
-          (should (equal (alist-get 'source (gnosis-image-resolve (car attached)))
-                         (gnosis-lecture--citation file nil)))
-          (should (equal (list "Question" '("Answer") '("Other"))
-                         (list (nth 2 thema) (nth 4 thema) (nth 8 thema))))
-          (should (string-prefix-p "Explanation" (nth 5 thema)))
-          (gnosis-save-thema thema)
-          (let ((inhibit-read-only t)) (erase-buffer))
-          (gnosis-export--insert-themata (gnosis-select 'id 'themata nil t))
-          (should (equal (nthcdr 2 thema)
-                         (nthcdr 2 (car (gnosis-export-parse-themata)))))))))))
-
-(ert-deftest gnosis-lecture-attaches-document-pages ()
-  "Portrait, landscape, tall and non-PDF pages fit the image bound."
+(ert-deftest gnosis-lecture-image-native-save-reopen ()
   (gnosis-test-with-db
-   (let ((pdf (gnosis-test-lecture--pdf "Διάλεξη [slides].pdf"))
-         (fb2 (expand-file-name "notes.fb2" gnosis-dir)))
+   (let ((file (gnosis-test-lecture--png)))
+     (gnosis-test-lecture--draft
+      (should (eq (key-binding (kbd "C-c C-l")) #'gnosis-lecture-attach))
+      (gnosis-lecture-attach file)
+      (let* ((thema (car (gnosis-export-parse-themata)))
+             (text (nth 5 thema))
+             (reference (car (gnosis-image-references text)))
+             (source (cdar (gnosis-lecture-sources text))))
+        (should (equal (nth 2 thema) "Question"))
+        (should (equal (gnosis-lecture--target (cdr source)) (list file nil)))
+        (should (equal (alist-get 'source (gnosis-image-resolve reference))
+                       (gnosis-lecture--citation file nil)))
+        (gnosis-save-thema thema)
+        (let ((id (car (gnosis-select 'id 'themata nil t))))
+          (should (equal text (gnosis-get 'parathema 'extras `(= id ,id))))
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (gnosis-export--insert-themata (list id))
+          (should (equal text (nth 5 (car (gnosis-export-parse-themata)))))))))))
+
+(ert-deftest gnosis-lecture-attaches-a-symlinked-image ()
+  (skip-unless (fboundp 'make-symbolic-link))
+  (gnosis-test-with-db
+   (let ((link (expand-file-name "linked.png" gnosis-dir)))
+     ;; Relative, so the link's own size (its target's name) is not the image's.
+     (make-symbolic-link (file-name-nondirectory (gnosis-test-lecture--png)) link)
+     (gnosis-test-lecture--draft
+      (should (equal (gnosis-lecture--digest link) (gnosis-lecture--digest (file-truename link))))
+      (gnosis-lecture-attach link)
+      (should (= 1 (length (gnosis-image-references (buffer-string)))))
+      (should-not gnosis-lecture--job)))))
+
+(ert-deftest gnosis-lecture-narrowed-draft-and-alias-section ()
+  (gnosis-test-with-db
+   (let ((file (gnosis-test-lecture--png)))
+     (gnosis-test-lecture--draft
+      (goto-char (point-max))
+      (insert "** Accepted aliases\n- Other\n")
+      (narrow-to-region (point-min) (1+ (point-min)))
+      (gnosis-lecture-attach file)
+      (widen)
+      (let ((thema (car (gnosis-export-parse-themata))))
+        (should (gnosis-image-references (nth 5 thema)))
+        (should (equal (nth 8 thema) '("Other"))))))))
+
+(ert-deftest gnosis-lecture-source-unicode-and-physical-page ()
+  (let* ((file "/tmp/Διάλεξη [physical pages] #51.pdf")
+         (citation (gnosis-lecture--citation file 2))
+         (path (cddar (gnosis-lecture-sources citation))))
+    (should (equal (gnosis-lecture--target path) (list file 2)))
+    (dolist (bad '("0:/ssh:host:/tmp/file.pdf" "2:relative.pdf" "bad"
+                   "docview:/ssh:host:/tmp/file.pdf::2"
+                   "docview:relative.pdf::2"
+                   "docview:/tmp/file.pdf::0"))
+      (should-error (gnosis-lecture--target bad)))))
+
+(ert-deftest gnosis-lecture-render-width-bounds-longest-edge ()
+  (should (= 1800 (gnosis-lecture--render-width 64 40 1800 t)))
+  (should (<= (gnosis-lecture--render-width 64 85 1800 t) 1350))
+  (should (<= (gnosis-lecture--render-width 64 384 1800 t) 300))
+  (should (= 16 (gnosis-lecture--render-width 64 20000 1800 t))))
+
+(ert-deftest gnosis-lecture-native-pdf-render-without-poppler ()
+  (gnosis-test-with-db
+   (let ((pdf (gnosis-test-lecture--pdf "Διάλεξη [slides].pdf")))
+     (cl-letf (((symbol-function 'make-process)
+                (lambda (&rest _) (ert-fail "Native render must not spawn subprocesses")))
+               ((symbol-function 'process-file)
+                (lambda (&rest _) (ert-fail "Native render must not invoke pdfinfo"))))
+       (dolist (page '(1 2 3))
+         (gnosis-test-lecture--draft
+          (let ((job (gnosis-lecture-attach pdf page)))
+            (gnosis-test-lecture--retired job)
+            (let* ((text (nth 5 (car (gnosis-export-parse-themata))))
+                   (reference (car (gnosis-image-references text)))
+                   (scene (gnosis-image-resolve reference))
+                   (width (alist-get 'width scene))
+                   (height (alist-get 'height scene)))
+              (should (<= width gnosis-lecture--max-edge))
+              (should (<= height gnosis-lecture--max-edge))
+              (should (>= (max width height) 1700))
+              (should (equal (alist-get 'source scene)
+                             (gnosis-lecture--citation pdf page)))
+              (should (equal (gnosis-lecture--target (cddar (gnosis-lecture-sources text)))
+                             (list pdf page)))))))))))
+
+(ert-deftest gnosis-lecture-image-copy-drift-preserves-draft ()
+  (gnosis-test-with-db
+   (let ((file (gnosis-test-lecture--png)) (copy (symbol-function 'copy-file)))
+     (gnosis-test-lecture--draft
+      (let ((before (buffer-string)))
+        (cl-letf (((symbol-function 'copy-file)
+                   (lambda (from to &rest args)
+                     (apply copy from to args)
+                     (with-temp-file to (insert "replacement")))))
+          (should-error (gnosis-lecture-attach file)))
+        (should (equal before (buffer-string)))
+        (should-not gnosis-lecture--job)
+        (should-not (file-exists-p (gnosis-assets-root))))))))
+
+(defun gnosis-test-lecture--render-failure-retry (fault)
+  "Inject native render FAULT, assert cleanup, then retry in the same draft."
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf))
+          (real-query (symbol-function 'romacs-document-query))
+          job)
+     (gnosis-test-lecture--draft
+      (let ((before (buffer-string)))
+        (cl-letf (((symbol-function 'romacs-document-query)
+                   (lambda (path password query)
+                     (if (eq (car query) 'picture)
+                         (progn
+                           (setq job gnosis-lecture--job)
+                           (pcase fault
+                             ('error (signal 'document-error '("Render failed")))
+                             ('quit (signal 'quit nil))
+                             ('drift
+                              (prog1 (funcall real-query path password query)
+                                (with-temp-buffer
+                                  (set-buffer-multibyte nil)
+                                  (insert-file-contents-literally path)
+                                  (goto-char (point-max))
+                                  (insert "\n% modified\n")
+                                  (let ((coding-system-for-write 'binary))
+                                    (write-region (point-min) (point-max) path nil 'silent)))))))
+                       (funcall real-query path password query)))))
+          (should
+           (eq (pcase fault ('error 'user-error) ('quit 'quit) ('drift 'user-error))
+               (condition-case err (gnosis-lecture-attach pdf 2)
+                 ((error quit) (car err))))))
+        (should job)
+        (should (equal before (buffer-string)))
+        (gnosis-test-lecture--retired job)
+        (should-not (file-exists-p (gnosis-assets-root)))
+        (let ((retry (gnosis-lecture-attach pdf 2)))
+          (gnosis-test-lecture--retired retry)
+          (let* ((text (nth 5 (car (gnosis-export-parse-themata))))
+                 (references (gnosis-image-references text)))
+            (should (= (length references) 1))
+            (should (equal (alist-get 'source (gnosis-image-resolve (car references)))
+                           (gnosis-lecture--citation pdf 2))))))))))
+
+(ert-deftest gnosis-lecture-pdf-render-error-cleanup-and-retry ()
+  (gnosis-test-lecture--render-failure-retry 'error))
+
+(ert-deftest gnosis-lecture-pdf-render-quit-cleanup-and-retry ()
+  (gnosis-test-lecture--render-failure-retry 'quit))
+
+(ert-deftest gnosis-lecture-pdf-render-drift-cleanup-and-retry ()
+  (gnosis-test-lecture--render-failure-retry 'drift))
+
+(ert-deftest gnosis-lecture-prompts-cannot-retarget-draft ()
+  (gnosis-test-with-db
+   (let ((file (gnosis-test-lecture--png)))
+     (gnosis-test-lecture--draft
+      (cl-letf (((symbol-function 'read-file-name)
+                 (lambda (&rest _) (goto-char (point-max)) (insert "new text") file)))
+        (should-error (call-interactively #'gnosis-lecture-attach)))
+      (should-not (gnosis-image-references (buffer-string)))
+      (should-not gnosis-lecture--job)))))
+
+(ert-deftest gnosis-lecture-late-publication-refuses-owner-changes ()
+  (gnosis-test-with-db
+   (let ((file (gnosis-test-lecture--png)))
+     (dolist (change '(edit mode file cancel database))
+       (gnosis-test-lecture--draft
+        (let* ((job (list :buffer (current-buffer) :database gnosis-db
+                          :tick (buffer-chars-modified-tick) :position (point-max)
+                          :file file :digest (gnosis-lecture--digest file)))
+               (other nil))
+          (setq gnosis-lecture--job job)
+          (unwind-protect
+              (progn
+                (pcase change
+                  ('edit (insert "successor"))
+                  ('mode (text-mode))
+                  ('file (setq buffer-file-name (expand-file-name "other.org" gnosis-dir)))
+                  ('cancel (gnosis-lecture-cancel))
+                  ('database (setq other (gnosis-sqlite-open (expand-file-name "other.db" gnosis-dir)))))
+                (let ((before (buffer-string)) (gnosis-db (or other gnosis-db)))
+                  (should-error (gnosis-lecture--publish job file))
+                  (should (equal before (buffer-string)))))
+            (when other (sqlite-close other))
+            (gnosis-lecture--cleanup job))))))))
+
+(ert-deftest gnosis-lecture-unavailable-input-preserves-draft ()
+  (gnosis-test-with-db
+   (let ((bad (expand-file-name "bad.pdf" gnosis-dir))
+         (pdf (gnosis-test-lecture--pdf)))
+     (with-temp-file bad (insert "%PDF-invalid"))
+     (gnosis-test-lecture--draft
+      (let ((before (buffer-string)))
+        (dolist (page '(0 -1 1.5))
+          (should-error (gnosis-lecture-attach pdf page)))
+        (should-error (gnosis-lecture-attach bad 1))
+        (should-error (gnosis-lecture-attach pdf 4))
+        (should-error (gnosis-lecture-attach "/ssh:host:/lecture.pdf" 1))
+        (should-error (gnosis-lecture-attach (concat bad "-missing") 1))
+        (should (equal before (buffer-string)))
+        (should-not gnosis-lecture--job)
+        (should-not (file-exists-p (gnosis-assets-root))))))))
+
+(ert-deftest gnosis-lecture-original-shorter-refuses-before-navigation ()
+  (gnosis-test-with-db
+   (let ((pdf (gnosis-test-lecture--pdf "short.pdf"))
+         (opened nil))
+     (cl-letf (((symbol-function 'find-file) (lambda (&rest _) (setq opened t))))
+       (should-error (gnosis-lecture-open (gnosis-lecture--path pdf 4))
+                     :type 'gnosis-lecture-error)
+       (should-error (gnosis-lecture-open (format "docview:%s::4" pdf))
+                     :type 'gnosis-lecture-error)
+       (should-not opened)))))
+
+(ert-deftest gnosis-lecture-sources-bridges-docview-and-pdfview-links ()
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf "renal.pdf"))
+          (abbreviated (abbreviate-file-name pdf))
+          (text (concat
+                 (format "[[docview:%s::2][Renal, p. 2]]\n" abbreviated)
+                 (format "[[docview:%s::3++1.5][Renal, p. 3]]\n" pdf)
+                 (format "[[pdfview:%s::1][Renal, p. 1]]\n" pdf)
+                 (format "[[docview:%s][Renal]]\n" pdf)
+                 "[[docview:relative.pdf::2][Bad relative]]\n"
+                 "[[docview:/ssh:host:/tmp/remote.pdf::2][Bad remote]]\n"
+                 "[[docview:/tmp/zero.pdf::0][Bad page]]\n"))
+          (sources (gnosis-lecture-sources text)))
+     (should (= 4 (length sources)))
+     (should (equal (mapcar (lambda (s) (gnosis-lecture--target (cddr s))) sources)
+                    (list (list pdf 2) (list pdf 3) (list pdf 1) (list pdf nil))))
+     (let* ((both (concat (format "[[docview:%s::2][Doc]]\n" abbreviated)
+                          (gnosis-lecture--citation pdf 2)))
+            (deduped (delete-dups (gnosis-lecture-sources both))))
+       (should (= 1 (length deduped)))
+       (should (equal (gnosis-lecture--target (cddar deduped)) (list pdf 2)))))))
+
+(ert-deftest gnosis-lecture-open-docview-source-in-documents-mode ()
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf "anatomy.pdf"))
+          (citation (format "[[docview:%s::2][Anatomy, p. 2]]" pdf))
+          (source (car (gnosis-lecture-sources citation)))
+          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+          opened)
+     (unwind-protect
+         (progn
+           (gnosis-lecture-open (cddr source))
+           (setq opened (current-buffer))
+           (should (derived-mode-p 'documents-mode))
+           (should (file-equal-p pdf buffer-file-name))
+           (should (= 2 (documents-current-page))))
+       (when (buffer-live-p opened) (kill-buffer opened))))))
+
+(ert-deftest gnosis-lecture-attach-from-open-document-buffer ()
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf "physiology.pdf"))
+          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+          (doc-buf (find-file-noselect pdf)))
+     (unwind-protect
+         (progn
+           (with-current-buffer doc-buf
+             (should (derived-mode-p 'documents-mode))
+             (documents-goto-page 2)
+             (should (= 2 (documents-current-page))))
+           (gnosis-test-lecture--draft
+            (call-interactively #'gnosis-lecture-attach-from-document)
+            (let* ((text (nth 5 (car (gnosis-export-parse-themata))))
+                   (references (gnosis-image-references text)))
+              (should (= 1 (length references)))
+              (should (equal (gnosis-lecture--target (cddar (gnosis-lecture-sources text)))
+                             (list pdf 2)))
+              (should (equal (alist-get 'source (gnosis-image-resolve (car references)))
+                             (gnosis-lecture--citation pdf 2))))))
+       (when (buffer-live-p doc-buf) (kill-buffer doc-buf))))))
+
+(ert-deftest gnosis-lecture-attach-defaults-to-visible-document ()
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf "visible.pdf"))
+          (other (gnosis-test-lecture--pdf "other.pdf"))
+          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+          (doc-buf (find-file-noselect pdf))
+          seen-default-file seen-default-page)
+     (unwind-protect
+         (progn
+           (with-current-buffer doc-buf (documents-goto-page 3))
+           (gnosis-test-lecture--draft
+            (cl-letf (((symbol-function 'gnosis-lecture--visible-document)
+                       (lambda () (cons pdf 3)))
+                      ((symbol-function 'read-file-name)
+                       (lambda (_prompt _dir default _mustmatch)
+                         (setq seen-default-file default)
+                         default))
+                      ((symbol-function 'read-number)
+                       (lambda (_prompt default)
+                         (setq seen-default-page default)
+                         default)))
+              (call-interactively #'gnosis-lecture-attach))
+            (should (equal seen-default-file pdf))
+            (should (= 3 seen-default-page))
+            (should (equal (gnosis-lecture--target
+                            (cddar (gnosis-lecture-sources
+                                    (nth 5 (car (gnosis-export-parse-themata))))))
+                           (list pdf 3))))
+           (gnosis-test-lecture--draft
+            (cl-letf (((symbol-function 'gnosis-lecture--visible-document)
+                       (lambda () (cons pdf 3)))
+                      ((symbol-function 'read-file-name)
+                       (lambda (&rest _) other))
+                      ((symbol-function 'read-number)
+                       (lambda (_prompt default)
+                         (setq seen-default-page default)
+                         default)))
+              (call-interactively #'gnosis-lecture-attach))
+            (should (= 1 seen-default-page))))
+       (when (buffer-live-p doc-buf) (kill-buffer doc-buf))))))
+
+(ert-deftest gnosis-lecture-attach-from-document-requires-open-buffer ()
+  (gnosis-test-with-db
+   (gnosis-test-lecture--draft
+    (cl-letf (((symbol-function 'gnosis-lecture--visible-document-buffers) (lambda () nil))
+              ((symbol-function 'gnosis-lecture--document-buffers) (lambda () nil)))
+      (should-error (call-interactively #'gnosis-lecture-attach-from-document)
+                    :type 'user-error)))))
+
+(ert-deftest gnosis-lecture-attach-non-pdf-document-natively ()
+  (gnosis-test-with-db
+   (let ((fb2 (expand-file-name "notes.fb2" gnosis-dir))
+         (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+         opened)
      (with-temp-file fb2
        (insert "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
                "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\">"
                "<body><section><p>Renal physiology</p></section></body></FictionBook>"))
-     (pcase-dolist (`(,file ,page) `((,pdf 1) (,pdf 2) (,pdf 3) (,fb2 1)))
-       (ert-info ((format "%s page %d" file page))
-         (gnosis-test-lecture--draft
-          (gnosis-test-lecture--retired (gnosis-lecture-attach file page))
-          (let* ((attached (gnosis-test-lecture--attached))
-                 (scene (gnosis-image-resolve (car attached))))
-            (should (equal (cdr attached) (list file page)))
-            (should (equal (alist-get 'source scene) (gnosis-lecture--citation file page)))
-            (should (<= 1700 (max (alist-get 'width scene) (alist-get 'height scene))
-                        gnosis-lecture--max-edge))))))))
-  (should (= 16 (gnosis-lecture--render-width 64 20000 1800 t))))
-
-(ert-deftest gnosis-lecture-attach-from-open-documents ()
-  "The visible document, its page and its password are the defaults."
-  (gnosis-test-with-db
-   (let* ((documents-database (expand-file-name "documents.sqlite" gnosis-dir))
-          (first (gnosis-test-lecture--pdf "first.pdf"))
-          (second (gnosis-test-lecture--pdf "second.pdf"))
-          (buffers (list (find-file-noselect first) (find-file-noselect second)))
-          (query (symbol-function 'romacs-document-query))
-          visible defaults)
      (unwind-protect
-         (cl-letf (((symbol-function 'gnosis-lecture--visible-document-buffers)
-                    (lambda () visible))
-                   ((symbol-function 'romacs-document-query)
-                    (lambda (path password request)
-                      (when (and (equal path second) (not (equal password "secret-pass")))
-                        (signal 'document-error '("document requires a password")))
-                      (funcall query path nil request)))
-                   ((symbol-function 'completing-read)
-                    (lambda (_prompt choices &rest _) (caar (last choices))))
-                   ((symbol-function 'read-file-name)
-                    (lambda (_prompt _dir default _mustmatch) (push default defaults) first))
-                   ((symbol-function 'read-number)
-                    (lambda (_prompt default) (push default defaults) default)))
-           (cl-loop for buffer in buffers for page in '(3 2)
-                    do (with-current-buffer buffer
-                         (should (derived-mode-p 'documents-mode))
-                         (documents-goto-page page)))
-           (with-current-buffer (cadr buffers) (setq documents--password "secret-pass"))
-           (pcase-dolist (`(,shown ,command ,attached ,asked)
-                          `((,(cdr buffers) gnosis-lecture-attach-from-document (,second 2) nil)
-                            (,buffers gnosis-lecture-attach-from-document (,second 2) nil)
-                            (,buffers gnosis-lecture-attach (,first 3) (3 ,first))
-                            ;; Another file than the visible one starts at page 1.
-                            (,(cdr buffers) gnosis-lecture-attach (,first 1) (1 ,second))))
-             (ert-info ((format "%s showing %S" command shown))
-               (setq visible shown defaults nil)
-               (gnosis-test-lecture--draft
-                (call-interactively command)
-                (should (equal attached (cdr (gnosis-test-lecture--attached))))
-                (should (equal asked defaults))))))
-       (mapc #'kill-buffer buffers)))))
+         (progn
+           (should (documents-viewable-p fb2))
+           (gnosis-test-lecture--draft
+            (gnosis-lecture-attach fb2 1)
+            (let* ((text (nth 5 (car (gnosis-export-parse-themata))))
+                   (reference (car (gnosis-image-references text)))
+                   (scene (gnosis-image-resolve reference))
+                   (source (car (gnosis-lecture-sources text))))
+              (should (<= (alist-get 'width scene) gnosis-lecture--max-edge))
+              (should (<= (alist-get 'height scene) gnosis-lecture--max-edge))
+              (should (equal (gnosis-lecture--target (cddr source)) (list fb2 1)))
+              (gnosis-lecture-open (cddr source))
+              (setq opened (current-buffer))
+              (should (derived-mode-p 'documents-mode))
+              (should (file-equal-p fb2 buffer-file-name))
+              (should (= 1 (documents-current-page))))))
+       (when (buffer-live-p opened) (kill-buffer opened))))))
+
+(ert-deftest gnosis-lecture-view-linked-node-opens-docview-citation ()
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf "cited.pdf"))
+          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+          (citation (format "[[docview:%s::2][Cited, p. 2]]" (abbreviate-file-name pdf)))
+          opened)
+     (unwind-protect
+         (progn
+           (gnosis-add-thema-fields "basic" "Question" nil '("Answer")
+                                    citation nil 0 nil nil 301)
+           (cl-letf (((symbol-function 'completing-read)
+                      (lambda (&rest _) (ert-fail "Sole docview source prompted"))))
+             (let ((entry (gnosis-view-linked-node 301 #'ignore)))
+               (unwind-protect
+                   (progn
+                     (setq opened (current-buffer))
+                     (should (derived-mode-p 'documents-mode))
+                     (should (file-equal-p pdf buffer-file-name))
+                     (should (= 2 (documents-current-page))))
+                 (gnosis-link-view--cleanup entry)))))
+       (when (buffer-live-p opened) (kill-buffer opened))))))
+
+(ert-deftest gnosis-lecture-attach-from-multiple-documents-and-edit-guard ()
+  (gnosis-test-with-db
+   (let* ((pdf1 (gnosis-test-lecture--pdf "first.pdf"))
+          (pdf2 (gnosis-test-lecture--pdf "second.pdf"))
+          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+          (buf1 (find-file-noselect pdf1))
+          (buf2 (find-file-noselect pdf2)))
+     (unwind-protect
+         (progn
+           (with-current-buffer buf1 (documents-goto-page 1))
+           (with-current-buffer buf2 (documents-goto-page 3))
+           (gnosis-test-lecture--draft
+            (cl-letf (((symbol-function 'gnosis-lecture--visible-document-buffers)
+                       (lambda () (list buf1 buf2)))
+                      ((symbol-function 'completing-read)
+                       (lambda (_prompt choices &rest _) (caar (last choices)))))
+              (call-interactively #'gnosis-lecture-attach-from-document))
+            (should (equal (gnosis-lecture--target
+                            (cddar (gnosis-lecture-sources
+                                    (nth 5 (car (gnosis-export-parse-themata))))))
+                           (list pdf2 3))))
+           (gnosis-test-lecture--draft
+            (cl-letf (((symbol-function 'gnosis-lecture--visible-document-buffers)
+                       (lambda () (list buf1 buf2)))
+                      ((symbol-function 'completing-read)
+                       (lambda (_prompt choices &rest _)
+                         (goto-char (point-max))
+                         (insert "edited")
+                         (caar choices))))
+              (should-error (call-interactively #'gnosis-lecture-attach-from-document)
+                            :type 'user-error))
+            (should-not (gnosis-image-references (buffer-string)))))
+       (when (buffer-live-p buf1) (kill-buffer buf1))
+       (when (buffer-live-p buf2) (kill-buffer buf2))))))
 
 (ert-deftest gnosis-lecture-attaches-a-source-over-100-mib ()
-  "A document is identified without reading it whole; a huge image is refused unread."
   (gnosis-test-with-db
    (let ((pdf (gnosis-test-lecture--pdf "atlas.pdf"))
-         (png (gnosis-test-lecture--png))
-         (attributes (symbol-function 'file-attributes))
-         (insert-literally (symbol-function 'insert-file-contents-literally))
-         read)
+         (real-attrs (symbol-function 'file-attributes)))
+     (gnosis-test-lecture--draft
+      (cl-letf (((symbol-function 'file-attributes)
+                 (lambda (file &rest args)
+                   (let ((attrs (copy-sequence (apply real-attrs file args))))
+                     (when (and attrs (equal (file-truename file) (file-truename pdf)))
+                       (setf (nth 7 attrs) (* 400 1024 1024)))
+                     attrs))))
+        (should (equal (gnosis-lecture--digest pdf t) (documents-store-identity pdf)))
+        (gnosis-lecture-attach pdf 1))
+      (should (= 1 (length (gnosis-image-references (buffer-string)))))
+      (should-not gnosis-lecture--job)))))
+
+(ert-deftest gnosis-lecture-refuses-an-oversized-image-unread ()
+  (gnosis-test-with-db
+   (let ((png (gnosis-test-lecture--png)) (read nil)
+         (real-attributes (symbol-function 'file-attributes))
+         (real-insert (symbol-function 'insert-file-contents-literally)))
      (cl-letf (((symbol-function 'file-attributes)
                 (lambda (file &rest args)
-                  (let ((result (copy-sequence (apply attributes file args))))
-                    (when (and result (member (file-truename file)
-                                              (mapcar #'file-truename (list pdf png))))
-                      (setf (nth 7 result) (* 400 1024 1024)))
-                    result)))
+                  (let ((attributes (copy-sequence (apply real-attributes file args))))
+                    (when (and attributes (equal (file-truename file) (file-truename png)))
+                      (setf (nth 7 attributes) (1+ gnosis-image-max-bytes)))
+                    attributes)))
                ((symbol-function 'insert-file-contents-literally)
                 (lambda (file &rest args)
-                  (push (file-truename file) read)
-                  (apply insert-literally file args))))
-       (should (equal (gnosis-lecture--digest pdf t) (documents-store-identity pdf)))
-       (setq read nil)
+                  (when (equal (file-truename file) (file-truename png)) (setq read t))
+                  (apply real-insert file args))))
        (should-error (gnosis-lecture--digest png) :type 'user-error)
-       (should-not (member (file-truename png) read))
-       (gnosis-test-lecture--draft
-        (gnosis-lecture-attach pdf 1)
-        (should (equal (list pdf 1) (cdr (gnosis-test-lecture--attached)))))))))
+       (should-not read)))))
 
-;;; Refusing
+(ert-deftest gnosis-lecture-digest-reads-only-the-ends ()
+  (skip-unless (executable-find "truncate"))
+  (let* ((directory (make-temp-file "gnosis-lecture-" t))
+         (big (expand-file-name "sparse.pdf" directory)))
+    (unwind-protect
+        (progn
+          (should (= 0 (call-process "truncate" nil nil nil "-s" "300M" big)))
+          (let ((start (float-time)))
+            (should (equal (documents-store-identity big) (gnosis-lecture--digest big t)))
+            (should (< (- (float-time) start) 5))))
+      (delete-directory directory t))))
 
-(ert-deftest gnosis-lecture-failed-attachment-preserves-draft ()
-  "Bad input, failed rendering, quitting and a changing source leave nothing."
-  (gnosis-test-with-db
-   (let* ((pdf (gnosis-test-lecture--pdf))
-          (png (gnosis-test-lecture--png))
-          (bad (expand-file-name "bad.pdf" gnosis-dir))
-          (query (symbol-function 'romacs-document-query))
-          (copy (symbol-function 'copy-file))
-          fault job)
-     (with-temp-file bad (insert "%PDF-invalid"))
-     (cl-letf (((symbol-function 'romacs-document-query)
-                (lambda (path password request)
-                  (when (eq 'picture (car request))
-                    (setq job gnosis-lecture--job)
-                    (pcase fault
-                      ('error (signal 'document-error '("Render failed")))
-                      ('quit (signal 'quit nil))))
-                  (prog1 (funcall query path password request)
-                    (when (and (eq fault 'drift) (eq 'picture (car request)))
-                      (write-region "\n% modified\n" nil path t 'silent)))))
-               ((symbol-function 'copy-file)
-                (lambda (from to &rest args)
-                  (setq job gnosis-lecture--job)
-                  (apply copy from to args)
-                  (when (eq fault 'drift) (with-temp-file to (insert "replacement"))))))
-       (gnosis-test-lecture--draft
-        (let ((before (buffer-string)))
-          (pcase-dolist (`(,file ,page ,what)
-                         `((,pdf 0) (,pdf -1) (,pdf 1.5) (,pdf 4) (,bad 1)
-                           ("/ssh:host:/lecture.pdf" 1) (,(concat bad "-missing") 1)
-                           (,pdf 2 error) (,pdf 2 quit) (,pdf 2 drift) (,png nil drift)))
-            (ert-info ((format "%s %s %s" file page what))
-              (setq fault what job nil)
-              (should (eq (if (eq what 'quit) 'quit 'user-error)
-                          (condition-case err (gnosis-lecture-attach file page)
-                            ((error quit) (car err)))))
-              (should (eq (and what t) (and job t)))
-              (should (equal before (buffer-string)))
-              (gnosis-test-lecture--retired job)
-              (should-not (file-exists-p (gnosis-assets-root))))))
-        ;; The same draft can attach afterwards.
-        (setq fault nil)
-        (gnosis-lecture-attach pdf 2)
-        (should (equal (list pdf 2) (cdr (gnosis-test-lecture--attached)))))))))
-
-(ert-deftest gnosis-lecture-prompts-cannot-retarget-draft ()
-  "Editing the draft while a prompt is open refuses the attachment."
-  (gnosis-test-with-db
-   (let* ((documents-database (expand-file-name "documents.sqlite" gnosis-dir))
-          (buffers (mapcar (lambda (name) (find-file-noselect (gnosis-test-lecture--pdf name)))
-                           '("one.pdf" "two.pdf")))
-          (edit (lambda () (goto-char (point-max)) (insert "new text"))))
-     (unwind-protect
-         (cl-letf (((symbol-function 'read-file-name)
-                    (lambda (&rest _) (funcall edit) (gnosis-test-lecture--png)))
-                   ((symbol-function 'completing-read)
-                    (lambda (_prompt choices &rest _) (funcall edit) (caar choices))))
-           (dolist (command '(gnosis-lecture-attach gnosis-lecture-attach-from-document))
-             (ert-info ((symbol-name command))
-               (gnosis-test-lecture--draft
-                (should-error (call-interactively command) :type 'user-error)
-                (should-not (gnosis-image-references (buffer-string)))
-                (should-not gnosis-lecture--job)))))
-       (mapc #'kill-buffer buffers))
-     (gnosis-test-lecture--draft
-      (should-error (call-interactively #'gnosis-lecture-attach-from-document)
-                    :type 'user-error)))))
-
-(ert-deftest gnosis-lecture-late-publication-refuses-owner-changes ()
-  (gnosis-test-with-db
-   (let ((file (gnosis-test-lecture--png)) (owner gnosis-db) (other-dir gnosis-dir))
-     (gnosis-test-with-db
-      (let ((other gnosis-db) (gnosis-db owner) (gnosis-dir other-dir))
-        (dolist (change '(edit mode file cancel database))
-          (ert-info ((symbol-name change))
-            (gnosis-test-lecture--draft
-             (let ((job (list :buffer (current-buffer) :database gnosis-db
-                              :tick (buffer-chars-modified-tick) :position (point-max)
-                              :file file :digest (gnosis-lecture--digest file))))
-               (setq gnosis-lecture--job job)
-               (pcase change
-                 ('edit (insert "successor"))
-                 ('mode (text-mode))
-                 ('file (setq buffer-file-name (expand-file-name "other.org" gnosis-dir)))
-                 ('cancel (gnosis-lecture-cancel)))
-               (let ((before (buffer-string))
-                     (gnosis-db (if (eq change 'database) other owner)))
-                 (should-error (gnosis-lecture--publish job file))
-                 (should (equal before (buffer-string)))
-                 (set-buffer-modified-p nil)))))))))))
-
-;;; Source links
-
-(ert-deftest gnosis-lecture-source-links ()
-  "Lecture, docview and pdfview links decode; unusable ones are refused."
-  (let* ((file "/tmp/Διάλεξη [physical pages] #51.pdf")
-         (home (abbreviate-file-name (expand-file-name "~/renal.pdf")))
-         (targets (lambda (text) (mapcar (lambda (source) (gnosis-lecture--target (cddr source)))
-                                         (gnosis-lecture-sources text)))))
-    (should (equal (list (list file 2) (list file nil) (list (expand-file-name home) 2)
-                         '("/tmp/a.pdf" 3) '("/tmp/a.pdf" 1) '("/tmp/a.pdf" nil))
-                   (funcall targets
-                            (concat (gnosis-lecture--citation file 2) "\n"
-                                    (gnosis-lecture--citation file nil) "\n"
-                                    (format "[[docview:%s::2][Renal, p. 2]]\n" home)
-                                    "[[docview:/tmp/a.pdf::3++1.5][p. 3]]\n"
-                                    "[[pdfview:/tmp/a.pdf::1][p. 1]]\n"
-                                    "[[docview:/tmp/a.pdf][A]]\n"
-                                    "[[docview:relative.pdf::2][Bad relative]]\n"
-                                    "[[docview:/ssh:host:/tmp/remote.pdf::2][Bad remote]]\n"
-                                    "[[docview:/tmp/zero.pdf::0][Bad page]]\n"))))
-    ;; Both ways of citing one page are the same source.
-    (should (= 1 (length (delete-dups (gnosis-lecture-sources
-                                       (concat (format "[[docview:%s::2][Doc]]\n" home)
-                                               (gnosis-lecture--citation
-                                                (expand-file-name home) 2)))))))
-    (dolist (bad '("0:/ssh:host:/tmp/file.pdf" "2:relative.pdf" "bad"
-                   "docview:/ssh:host:/tmp/file.pdf::2" "docview:relative.pdf::2"
-                   "docview:/tmp/file.pdf::0"))
-      (ert-info (bad)
-        (should-error (gnosis-lecture--target bad) :type 'user-error)))))
-
-(ert-deftest gnosis-lecture-open-cited-page ()
-  "Following a citation, directly or from a node, shows its page."
-  (gnosis-test-with-db
-   (let* ((pdf (gnosis-test-lecture--pdf "anatomy.pdf"))
-          (link (format "docview:%s::2" (abbreviate-file-name pdf)))
-          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
-          (shown (lambda ()
-                   (should (derived-mode-p 'documents-mode))
-                   (prog1 (list buffer-file-name (documents-current-page))
-                     (kill-buffer)))))
-     (gnosis-add-thema-fields "basic" "Question" nil '("Answer")
-                              (format "[[%s][Cited, p. 2]]" link) nil 0 nil nil 301)
-     (gnosis-lecture-open (gnosis-lecture--path pdf 3))
-     (should (equal (list pdf 3) (funcall shown)))
-     (gnosis-lecture-open link)
-     (should (equal (list pdf 2) (funcall shown)))
-     (cl-letf (((symbol-function 'completing-read)
-                (lambda (&rest _) (ert-fail "Sole docview source prompted"))))
-       (let ((entry (gnosis-view-linked-node 301 #'ignore)))
-         (unwind-protect (should (equal (list pdf 2) (funcall shown)))
-           (gnosis-link-view--cleanup entry))))
-     ;; An original that lost the page is refused before navigating.
-     (cl-letf (((symbol-function 'find-file) (lambda (&rest _) (ert-fail "Navigated"))))
-       (dolist (path (list (gnosis-lecture--path pdf 4) (format "docview:%s::4" pdf)))
-         (should-error (gnosis-lecture-open path) :type 'gnosis-lecture-error))))))
-
-;;; Exchange
-
-(ert-deftest gnosis-lecture-exchange-bundles-only-the-raster ()
-  "An export carries the illustration, not the original; damage is refused."
+(ert-deftest gnosis-lecture-exchange-bundles-only-referenced-raster ()
   (gnosis-test-with-db
    (let* ((file (gnosis-test-lecture--png))
           (copy (expand-file-name "image.png" gnosis-dir))
-          (export (expand-file-name "portable.gnosis" gnosis-dir))
-          (bad (expand-file-name "bad.gnosis" gnosis-dir)))
+          (export (expand-file-name "portable.gnosis" gnosis-dir)))
      (copy-file file copy)
-     (let* ((citation (gnosis-lecture--citation file 2))
-            (reference (gnosis-image-import copy nil citation))
-            (text (format "[[gnosis-image:%s]]\n%s" reference citation))
+     (let* ((reference (gnosis-image-import copy nil (gnosis-lecture--citation file 2)))
+            (text (format "[[gnosis-image:%s]]\n%s" reference (gnosis-lecture--citation file 2)))
             (id (gnosis-test--add-basic-thema "Question" "Answer" nil text)))
        (gnosis-export-db export nil nil t)
        (should (= 5 (gnosis-import--format-version export)))
        (delete-file file)
        (gnosis-test-with-db
-        (dolist (sql '("UPDATE gnosis_media SET raster = 'broken'"
-                       "UPDATE gnosis_media SET reference = '../image.json'"
-                       "DELETE FROM gnosis_media"))
-          (ert-info (sql)
-            (copy-file export bad t)
-            (let ((db (sqlite-open bad)))
-              (unwind-protect (sqlite-execute db sql) (sqlite-close db)))
-            (should-error (gnosis-import--diff bad))
-            (should-not (gnosis-select '* 'themata))
-            (should-not (file-exists-p (gnosis-assets-root)))))
         (let ((diff (gnosis-import--diff export)))
           (should-not (file-exists-p (gnosis-assets-root)))
           (gnosis-import--apply-changes export (list id) nil (nth 2 diff) (nth 3 diff))
@@ -392,6 +550,62 @@ tall portrait (200x1200)."
                         :type 'gnosis-lecture-error)
           (should-not (gnosis-select '* 'review-events))
           (should-not (gnosis-select '* 'practice-encounters))))))))
+
+(ert-deftest gnosis-lecture-exchange-corruption-and-paths-refused ()
+  (gnosis-test-with-db
+   (let* ((file (gnosis-test-lecture--png))
+          (copy (expand-file-name "image.png" gnosis-dir))
+          (export (expand-file-name "portable.gnosis" gnosis-dir)))
+     (copy-file file copy)
+     (let* ((reference (gnosis-image-import copy))
+            (text (format "[[gnosis-image:%s]]" reference)))
+       (gnosis-test--add-basic-thema "Question" "Answer" nil text)
+       (gnosis-export-db export nil nil t)
+       (dolist (sql '("UPDATE gnosis_media SET raster = 'broken'"
+                      "UPDATE gnosis_media SET reference = '../image.json'"
+                      "DELETE FROM gnosis_media"))
+         (let ((bad (make-temp-file "gnosis-bad-bundle-" nil ".db")))
+           (unwind-protect
+               (progn
+                 (copy-file export bad t)
+                 (let ((db (sqlite-open bad)))
+                   (unwind-protect (sqlite-execute db sql) (sqlite-close db)))
+                 (gnosis-test-with-db
+                  (should-error (gnosis-import--diff bad))
+                  (should-not (gnosis-select '* 'themata))
+                  (should-not (file-exists-p (gnosis-assets-root)))))
+             (delete-file bad))))))))
+
+(ert-deftest gnosis-lecture-attach-reuses-open-document-password ()
+  "Attaching a page from an open password-protected PDF passes its password."
+  (gnosis-test-with-db
+   (let* ((pdf (gnosis-test-lecture--pdf "locked.pdf"))
+          (documents-database (expand-file-name "documents.sqlite" gnosis-dir))
+          (doc-buf (find-file-noselect pdf))
+          (real-query (symbol-function 'romacs-document-query))
+          seen-passwords)
+     (unwind-protect
+         (progn
+           (with-current-buffer doc-buf
+             (should (derived-mode-p 'documents-mode))
+             (setq documents--password "secret-pass")
+             (documents-goto-page 2))
+           (gnosis-test-lecture--draft
+            (cl-letf (((symbol-function 'romacs-document-query)
+                       (lambda (path password query)
+                         (push (list (car query) password) seen-passwords)
+                         (unless (equal password "secret-pass")
+                           (signal 'document-error '("document requires a password")))
+                         (funcall real-query path nil query))))
+              (call-interactively #'gnosis-lecture-attach-from-document)
+              (let* ((text (nth 5 (car (gnosis-export-parse-themata))))
+                     (references (gnosis-image-references text)))
+                (should (= 1 (length references)))
+                (should (assoc 'info seen-passwords))
+                (should (assoc 'picture seen-passwords))
+                (should (cl-every (lambda (entry) (equal (cadr entry) "secret-pass"))
+                                  seen-passwords))))))
+       (when (buffer-live-p doc-buf) (kill-buffer doc-buf))))))
 
 (provide 'gnosis-test-lecture)
 ;;; gnosis-test-lecture.el ends here

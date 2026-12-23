@@ -83,6 +83,45 @@
    '(stability difficulty raw_interval_days calendar_interval_days)
    "expected result"))
 
+(defun gnosis-test-fsrs--validate-corpus (corpus)
+  "Validate pinned metadata and exact nested schema of CORPUS."
+  (let* ((oracle (alist-get 'oracle corpus))
+         (outcomes (alist-get 'binary_outcomes oracle)))
+    (gnosis-test-fsrs--require-keys
+     corpus '(schema version oracle first_reviews independent_grid
+                     sequential_history rounding_boundaries)
+     "corpus")
+    (gnosis-test-fsrs--require-keys
+     oracle '(implementation crate_name crate_version model parameters
+                             desired_retention float_tolerance enable_fuzz
+                             enable_short_term binary_outcomes)
+     "oracle")
+    (gnosis-test-fsrs--require-keys outcomes '(failure success) "outcomes")
+    (unless (and (equal "gnosis-fsrs-conformance" (alist-get 'schema corpus))
+                 (= 2 (alist-get 'version corpus))
+                 (equal "fsrs-rs" (alist-get 'implementation oracle))
+                 (equal "fsrs" (alist-get 'crate_name oracle))
+                 (equal "6.6.1" (alist-get 'crate_version oracle))
+                 (equal "FSRS-6" (alist-get 'model oracle))
+                 (= 0.9 (alist-get 'desired_retention oracle))
+                 (= gnosis-test-fsrs--tolerance
+                    (alist-get 'float_tolerance oracle))
+                 (eq :false (alist-get 'enable_fuzz oracle))
+                 (eq t (alist-get 'enable_short_term oracle))
+                 (equal "Again" (alist-get 'failure outcomes))
+                 (equal "Good" (alist-get 'success outcomes))
+                 (equal (append gnosis-fsrs-default-parameters nil)
+                        (alist-get 'parameters oracle)))
+      (error "Unexpected FSRS corpus metadata"))
+    (dolist (section '((first_reviews . 2)
+                       (independent_grid . 640)
+                       (sequential_history . 1000)
+                       (rounding_boundaries . 4)))
+      (let ((cases (alist-get (car section) corpus)))
+        (unless (= (cdr section) (length cases))
+          (error "Unexpected FSRS corpus count"))
+        (mapc #'gnosis-test-fsrs--validate-case cases)))))
+
 (defun gnosis-test-fsrs--assert-close (actual expected tolerance)
   "Assert ACTUAL is within TOLERANCE of EXPECTED."
   (should (<= (abs (- actual expected)) tolerance)))
@@ -113,13 +152,6 @@
   (let* ((corpus (gnosis-test-fsrs--corpus))
          (oracle (alist-get 'oracle corpus))
          (retention (alist-get 'desired_retention oracle)))
-    ;; A corpus of another model or size would prove nothing here.
-    (should (equal (append gnosis-fsrs-default-parameters nil)
-                   (alist-get 'parameters oracle)))
-    (should (equal '(2 640 1000 4)
-                   (mapcar (lambda (section) (length (alist-get section corpus)))
-                           '(first_reviews independent_grid sequential_history
-                                           rounding_boundaries))))
     (dolist (section '(first_reviews independent_grid rounding_boundaries))
       (dolist (case (alist-get section corpus))
         (gnosis-test-fsrs--assert-result
@@ -127,6 +159,23 @@
           case retention
           (gnosis-test-fsrs--state (alist-get 'prior_state case)))
          case gnosis-test-fsrs--tolerance)))))
+
+(ert-deftest gnosis-test-fsrs-corpus-contract-is-pinned ()
+  "Reject corpus metadata or shape drift from the pinned oracle."
+  (should-not (gnosis-test-fsrs--validate-corpus
+               (gnosis-test-fsrs--corpus))))
+
+(ert-deftest gnosis-test-fsrs-corpus-contract-kills-schema-drift ()
+  "Reject weakened tolerance and unknown or missing corpus fields."
+  (let ((corpus (gnosis-test-fsrs--corpus)))
+    (setcdr (assq 'float_tolerance (alist-get 'oracle corpus)) 1.0)
+    (should-error (gnosis-test-fsrs--validate-corpus corpus)))
+  (let ((corpus (gnosis-test-fsrs--corpus)))
+    (push '(unknown . t) corpus)
+    (should-error (gnosis-test-fsrs--validate-corpus corpus)))
+  (let ((corpus (gnosis-test-fsrs--corpus)))
+    (setq corpus (assq-delete-all 'schema corpus))
+    (should-error (gnosis-test-fsrs--validate-corpus corpus))))
 
 (ert-deftest gnosis-test-fsrs-sequential-replay ()
   "Feed every transition into the next canonical history step."

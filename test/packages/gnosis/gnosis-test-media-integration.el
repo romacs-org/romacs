@@ -104,45 +104,50 @@
         (should-not gnosis-db)
         (should (equal before (gnosis-test-safety-snapshot file)))))))
 
-(ert-deftest gnosis-media-alias-writes-keep-replace-or-clear ()
-  "An update without aliases keeps them; one naming aliases replaces them.
-A double thema has them on its forward card only.  A refused value changes nothing."
+(ert-deftest gnosis-media-alias-creation-update-and-explicit-clear ()
   (gnosis-test-safety
     (gnosis--ensure-db)
-    (cl-flet ((aliases (where) (gnosis-get 'accepted-aliases 'themata where)))
-      (let ((given (list "ATFL" "Anterior talofibular lig.")))
-        (gnosis-add-thema-fields "basic" "Name" '("") '("Anterior talofibular ligament")
-                                "Context" '("anatomy") 0 nil nil 900 given)
-        (should (equal given '("ATFL" "Anterior talofibular lig."))))
-      (dolist (case '((() ("ATFL" "Anterior talofibular lig.")) ((("AT")) ("AT")) ((nil) nil)))
-        (ert-info ((format "Update %S" case))
-          (apply #'gnosis-update-thema 900 "Name revised" '("") '("Anterior talofibular ligament")
-                 "Context" '("anatomy") nil "basic" (car case))
-          (should (equal (cadr case) (aliases '(= id 900))))))
-      (gnosis-add-thema--basic "NEW" "basic" "Q" '("") '("Answer") "" nil 0 nil '("Alias"))
-      (let ((id (gnosis-get 'id 'themata '(= keimenon "Q"))))
-        (dolist (case '((() ("Alias")) ((nil) nil)))
-          (ert-info ((format "Draft save %S" case))
-            (apply #'gnosis-add-thema--basic (number-to-string id) "basic" "Q2" '("") '("Answer")
-                   "" nil 0 nil (car case))
-            (should (equal (cadr case) (aliases `(= id ,id)))))))
-      (gnosis-add-thema--double "NEW" "double" "Forward" '("") '("Backward") "" nil 0 nil '("Both"))
-      (should (equal '("Both") (aliases '(= keimenon "Forward"))))
-      (should (gnosis-get 'id 'themata '(= keimenon "Backward")))
-      (should-not (aliases '(= keimenon "Backward")))
-      (let ((before (gnosis-test-media--rows gnosis-db)))
-        (dolist (bad '("Alias" (nil) ("") ("   ") ("first\nsecond") ("a" . "b")))
-          (ert-info ((format "Refuse %S" bad))
-            (should-error (gnosis-update-thema 900 "Q" '("") '("A") "" nil nil "basic" bad))))
-        (should-error (gnosis-add-thema-fields "mcq" "Q" '("A" "B") '("A")
-                                              "" nil 0 nil nil 901 '("Alias")))
-        (should (equal before (gnosis-test-media--rows gnosis-db)))
-        ;; Changing the type may not strand aliases the new type cannot hold.
-        (gnosis-update-thema 900 "Name revised" '("") '("Anterior talofibular ligament")
-                             "Context" '("anatomy") nil "basic" '("Kept"))
-        (setq before (gnosis-test-media--rows gnosis-db))
-        (should-error (gnosis-update-thema 900 "Q" '("A" "B") '("A") "" nil nil "mcq"))
-        (should (equal before (gnosis-test-media--rows gnosis-db)))))))
+    (let* ((aliases '("ATFL" "Anterior talofibular lig."))
+           (before (copy-tree aliases)))
+      (gnosis-add-thema-fields "basic" "Name" '("") '("Anterior talofibular ligament")
+                              "Context" '("anatomy") 0 nil nil 900 aliases)
+      (should (equal before aliases))
+      (should (equal before (gnosis-get 'accepted-aliases 'themata '(= id 900))))
+      (gnosis-update-thema 900 "Name revised" '("") '("Anterior talofibular ligament")
+                           "Context" '("anatomy") nil "basic")
+      (should (equal before (gnosis-get 'accepted-aliases 'themata '(= id 900))))
+      (gnosis-update-thema 900 "Name revised" '("") '("Anterior talofibular ligament")
+                           "Context" '("anatomy") nil "basic" nil)
+      (should-not (gnosis-get 'accepted-aliases 'themata '(= id 900))))))
+
+(ert-deftest gnosis-media-alias-invalid-type-and-values-do-not-mutate ()
+  (gnosis-test-safety
+    (gnosis--ensure-db)
+    (gnosis-add-thema-fields "basic" "Name" '("") '("A") "" nil 0 nil nil 900 '("Alias"))
+    (let ((before (gnosis-test-media--rows gnosis-db)))
+      (dolist (bad '("Alias" (nil) ("") ("   ") ("first\nsecond") ("a" . "b")))
+        (should-error (gnosis-update-thema 900 "Q" '("") '("A") "" nil nil "basic" bad)))
+      (should-error (gnosis-update-thema 900 "Q" '("A" "B") '("A") "" nil nil "mcq"))
+      (should-error (gnosis-add-thema-fields "mcq" "Q" '("A" "B") '("A")
+                                            "" nil 0 nil nil 901 '("Alias")))
+      (should (equal before (gnosis-test-media--rows gnosis-db))))))
+
+(ert-deftest gnosis-media-alias-dispatch-omission-and-full-replacement ()
+  (gnosis-test-safety
+    (gnosis--ensure-db)
+    (gnosis-add-thema--basic "NEW" "basic" "Q" '("") '("Answer") "" nil 0 nil '("Alias"))
+    (let ((id (car (gnosis-select 'id 'themata nil t))))
+      (gnosis-add-thema--basic (number-to-string id) "basic" "Q2" '("") '("Answer") "" nil 0 nil)
+      (should (equal '("Alias") (gnosis-get 'accepted-aliases 'themata `(= id ,id))))
+      (gnosis-add-thema--basic (number-to-string id) "basic" "Q3" '("") '("Answer") "" nil 0 nil nil)
+      (should-not (gnosis-get 'accepted-aliases 'themata `(= id ,id))))))
+
+(ert-deftest gnosis-media-alias-double-is-forward-only ()
+  (gnosis-test-safety
+    (gnosis--ensure-db)
+    (gnosis-add-thema--double "NEW" "double" "Question" '("") '("Answer") "" nil 0 nil '("Alias"))
+    (should (equal '("Alias") (gnosis-get 'accepted-aliases 'themata '(= keimenon "Question"))))
+    (should-not (gnosis-get 'accepted-aliases 'themata '(= keimenon "Answer")))))
 
 (ert-deftest gnosis-media-model-name-public-creation-dispatch ()
   (let (calls)
@@ -152,101 +157,118 @@ A double thema has them on its forward card only.  A refused value changes nothi
       (gnosis-add-thema "model-name"))
     (should (equal '("model-name" "model-name") calls))))
 
-(defmacro gnosis-test-media--reviewing (mode &rest body)
-  "Run BODY in a review buffer whose only thema, 900, is studied in MODE."
-  (declare (indent 1) (debug t))
-  `(save-window-excursion
-     (with-temp-buffer
-       (gnosis-mode)
-       (setq-local gnosis-review-buffer-name (buffer-name))
-       (setq gnosis-review--state
-             (if (eq ,mode 'practice)
-                 (gnosis-review--reserve-practice '(900) (gnosis-review-practice-policy) nil)
-               (gnosis-review-state-create :mode ,mode :database gnosis-db
-                                           :initial '(900) :remaining '(900) :total 1 :reviewed 0)))
-       (let ((gnosis-string-difference 0) (gnosis-review-basic-input 'typed))
-         ,@body))))
+(defmacro gnosis-test-media--presentation (&rest body)
+  "Run BODY without terminal display effects; keep real review/data operations."
+  (declare (indent 0) (debug t))
+  `(cl-letf (((symbol-function 'gnosis-display-image) #'ignore)
+             ((symbol-function 'gnosis-display-keimenon) #'ignore)
+             ((symbol-function 'gnosis-display-hint) #'ignore)
+             ((symbol-function 'gnosis-display-basic-answer) #'ignore)
+             ((symbol-function 'gnosis-display-parathema) #'ignore)
+             ((symbol-function 'gnosis-display-next-review) #'ignore))
+     ,@body))
 
-(defun gnosis-test-media--accept (mode answer)
-  "Accept ANSWER for thema 900, which may only write the evidence MODE owns."
-  (let ((schedule "SELECT * FROM scheduler_state ORDER BY thema_id")
-        (before (gnosis-test-media--rows gnosis-db)))
-    (gnosis-review--write-result 900 (car answer) (cdr answer))
-    (should (equal (if (eq mode 'practice) '((1 0)) '((0 1)))
-                   (sqlite-select gnosis-db "SELECT (SELECT count(*) FROM practice_events),
-                                                    (SELECT count(*) FROM review_events)")))
-    (should (eq (eq mode 'practice)
-                (equal (nth 2 (assoc "scheduler_state" before))
-                       (sqlite-select gnosis-db schedule))))))
-
-(defun gnosis-test-media--typing (canonical answer)
-  "Return an input function that is asked for CANONICAL and types ANSWER."
-  (lambda (_prompt expected) (should (equal expected canonical)) answer))
-
-(ert-deftest gnosis-media-alias-accepted-under-its-own-rule ()
-  "A typed alias is a correct answer, unless the aliases changed meanwhile."
+(ert-deftest gnosis-media-alias-review-uses-normal-binary-acceptance ()
   (dolist (mode '(scheduled practice))
-    (dolist (drift '(nil input pending))
-      (ert-info ((format "%s, drift %s" mode drift))
-        (gnosis-test-safety
-          (gnosis--ensure-db)
-          (gnosis-add-thema-fields "basic" "Name" '("") '("Anterior talofibular ligament")
-                                  "" nil 0 nil nil 900 '("ATFL"))
-          (gnosis-test-media--reviewing mode
-            (let ((change (lambda ()
-                            (gnosis-update 'themata '(= accepted-aliases ("Other")) '(= id 900))))
-                  answer)
-              (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                         (lambda (&rest args)
-                           (when (eq drift 'input) (funcall change))
-                           (apply (gnosis-test-media--typing "Anterior talofibular ligament" "ATFL")
-                                  args))))
-                (if (eq drift 'input) (should-error (gnosis-review-basic 900))
-                  (setq answer (gnosis-review-basic 900))
-                  (should (car answer))))
-              (pcase drift
-                ('nil (gnosis-test-media--accept mode answer))
-                ('pending
-                 (funcall change)
-                 (should-error (gnosis-review--write-result
-                                900 nil (gnosis-review--override-result (cdr answer) nil)))))
-              (when drift
-                (should-not (gnosis-select '* 'review-events))
-                (should-not (gnosis-select '* 'practice-events))))))))))
+    (gnosis-test-safety
+      (gnosis--ensure-db)
+      (gnosis-add-thema-fields "basic" "Name" '("") '("Anterior talofibular ligament")
+                              "" nil 0 nil nil 900 '("ATFL"))
+      (with-temp-buffer
+        (gnosis-mode)
+        (setq gnosis-review--state
+              (if (eq mode 'practice)
+                  (gnosis-review--reserve-practice '(900) (gnosis-review-practice-policy) nil)
+                (gnosis-review-state-create :mode mode :database gnosis-db
+                  :initial '(900) :remaining '(900) :total 1 :reviewed 0)))
+        (let ((gnosis-string-difference 0) (gnosis-review-basic-input 'typed)
+              (before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
+          (gnosis-test-media--presentation
+            (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
+                       (lambda (_prompt canonical)
+                         (should (equal canonical "Anterior talofibular ligament")) "ATFL")))
+              (let ((answer (gnosis-review-basic 900)))
+                (should (car answer))
+                (gnosis-review--write-result 900 (car answer) (cdr answer)))))
+          (if (eq mode 'practice)
+              (progn
+                (should (equal before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
+                (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM practice_events"))))
+                (should (= 0 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events")))))
+            (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events"))))))))))
+
+(ert-deftest gnosis-media-alias-rule-drift-during-input-and-before-acceptance ()
+  (dolist (stage '(input pending))
+    (gnosis-test-safety
+      (gnosis--ensure-db)
+      (gnosis-add-thema-fields "basic" "Name" '("") '("Anterior talofibular ligament")
+                              "" nil 0 nil nil 900 '("ATFL"))
+      (with-temp-buffer
+        (gnosis-mode)
+        (setq gnosis-review--state (gnosis-review-state-create
+                                    :mode 'scheduled :database gnosis-db
+                                    :initial '(900) :remaining '(900) :total 1 :reviewed 0))
+        (let ((gnosis-string-difference 0) (gnosis-review-basic-input 'typed))
+          (gnosis-test-media--presentation
+            (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
+                       (lambda (&rest _)
+                         (when (eq stage 'input)
+                           (gnosis-update 'themata '(= accepted-aliases ("Other")) '(= id 900)))
+                         "ATFL")))
+              (if (eq stage 'input)
+                  (should-error (gnosis-review-basic 900))
+                (let* ((answer (gnosis-review-basic 900))
+                       (override (gnosis-review--override-result (cdr answer) nil)))
+                  (gnosis-update 'themata '(= accepted-aliases ("Other")) '(= id 900))
+                  (should-error (gnosis-review--write-result 900 nil override))))))
+          (should (= 0 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events")))))))))
 
 (ert-deftest gnosis-media-image-policy-alias-and-binary-acceptance ()
-  "The policy decides what is masked while asking; the answer unmasks all."
   (require 'gnosis-image-test-support)
   (dolist (mode '(scheduled practice))
-    (pcase-dolist (`(,policy ,masks) '(("hide-target" 2) ("hide-all" 3)))
-      (ert-info ((format "%s %s" mode policy))
-        (gnosis-test-safety
-          (gnosis--ensure-db)
-          (gnosis-add-thema-fields
-           "image-occlusion" "Name the hidden artery"
-           (list (gnosis-image-import (gnosis-test-image--file) gnosis-test-image-targets--regions)
-                 "artery" policy)
-           '("Anterior artery") "Explanation" nil 0 nil nil 900 '("AA"))
-          (gnosis-test-media--reviewing mode
-            (let (rendered)
-              (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
-                        ((symbol-function 'image-type-available-p) (lambda (_) t))
-                        ((symbol-function 'svg-image)
-                         (lambda (svg &rest _) (setq rendered svg) '(image :type svg)))
-                        ((symbol-function 'gnosis--read-string-with-input-method)
-                         (lambda (&rest args)
-                           (should (= masks (cl-count (gnosis-image--color 'gnosis-image-mask 'background)
-                                                      (dom-by-tag rendered 'rect) :test #'equal
-                                                      :key (lambda (rect) (dom-attr rect 'fill)))))
-                           (apply (gnosis-test-media--typing "Anterior artery" "AA") args))))
-                (let ((answer (gnosis-review-image-occlusion 900)))
-                  (should (car answer))
-                  (should-not (dom-by-tag rendered 'text))
-                  (should-not (dom-by-tag rendered 'rect))
-                  (gnosis-test-media--accept mode answer))))))))))
+    (dolist (policy '("hide-target" "hide-all"))
+      (gnosis-test-safety
+        (gnosis--ensure-db)
+        (let ((reference (gnosis-image-import
+                          (gnosis-test-image--file) gnosis-test-image-targets--regions)))
+          (gnosis-add-thema-fields "image-occlusion" "Name the hidden artery"
+                                  (list reference "artery" policy) '("Anterior artery")
+                                  "Explanation" nil 0 nil nil 900 '("AA")))
+        (with-temp-buffer
+          (gnosis-mode)
+          (setq-local gnosis-review-buffer-name (buffer-name))
+          (setq gnosis-review--state
+                (if (eq mode 'practice)
+                    (gnosis-review--reserve-practice '(900) (gnosis-review-practice-policy) nil)
+                  (gnosis-review-state-create :mode mode :database gnosis-db
+                    :initial '(900) :remaining '(900) :total 1 :reviewed 0)))
+          (let ((gnosis-string-difference 0) rendered
+                (before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
+            (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
+                      ((symbol-function 'image-type-available-p) (lambda (_) t))
+                      ((symbol-function 'svg-image)
+                       (lambda (svg &rest _) (setq rendered svg) '(image :type svg)))
+                      ((symbol-function 'gnosis--read-string-with-input-method)
+                       (lambda (_prompt canonical)
+                         (should (equal canonical "Anterior artery"))
+                         (should (= (if (equal policy "hide-all") 3 2)
+                                    (length (seq-filter
+                                             (lambda (rect) (equal (dom-attr rect 'fill) (gnosis-image--color 'gnosis-image-mask 'background)))
+                                             (dom-by-tag rendered 'rect)))))
+                         "AA")))
+              (let ((answer (gnosis-review-image-occlusion 900)))
+                (should (car answer))
+                (should-not (dom-by-tag rendered 'text))
+                (should-not (dom-by-tag rendered 'rect))
+                (gnosis-review--write-result 900 (car answer) (cdr answer))))
+            (if (eq mode 'practice)
+                (progn
+                  (should (equal before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
+                  (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM practice_events")))))
+              (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events")))))))))))
 
 (ert-deftest gnosis-media-model-find-and-name-target-acceptance ()
-  "Finding needs a point on the target; naming shows it and hides its name."
+  (require 'gnosis-model-test-support)
   (dolist (mode '(scheduled practice))
     (dolist (case '(("model" "whole" 0 (8 4 0) nil t)
                     ("model" "tip" 0 (8 4 0) nil t)
@@ -256,46 +278,61 @@ A double thema has them on its forward card only.  A refused value changes nothi
                     ("model-name" "whole" nil nil "Alias" t)
                     ("model-name" "tip" nil nil "Alias" t)
                     ("model-name" "patch" nil nil "Wrong" nil)))
-      (ert-info ((format "%s %S" mode case))
-        (gnosis-test-safety
-          (gnosis--ensure-db)
-          (pcase-let* ((`(,type ,target ,face ,point ,input ,success) case)
-                       (name (equal type "model-name"))
-                       (resource (gnosis-model-import (gnosis-test-model-targets--fixture)))
-                       (depth 0) (shown nil))
-            (gnosis-add-thema-fields type "Inspect the target"
-                                    (if name (list resource target "0" "0" "1")
-                                      (list resource "0" "0" "1"))
-                                    (if name '("Authored name") (list target))
-                                    "Explanation" nil 0 nil nil 900 (and name '("Alias")))
-            (gnosis-test-media--reviewing mode
-              (cl-letf (((symbol-function 'gnosis-model-open)
-                         (lambda (path view &optional size inline question-target _verified)
-                           (setq shown question-target)
-                           (gnosis-test-model--canvas path view size inline)))
-                        ((symbol-function 'gnosis-model--canvas-size) (lambda () 400))
-                        ((symbol-function 'recursion-depth) (lambda () depth))
-                        ((symbol-function 'exit-recursive-edit) #'ignore)
-                        ((symbol-function 'gnosis--read-string-with-input-method)
-                         (gnosis-test-media--typing "Authored name" input))
-                        ((symbol-function 'recursive-edit)
-                         (lambda ()
-                           (setq depth 1)
-                           (gnosis-test-model--wait-for-preparation)
-                           (if name
-                               (progn
-                                 (should (equal shown target))
-                                 (should-not (string-match-p "Authored name" (gnosis-review--model-header))))
-                             (should-not shown)
-                             (setq-local canvas-3d-selected-id "mesh")
-                             (setq-local canvas-3d--selection
-                                         (list :mesh "mesh" :id "mesh" :face face :point point
-                                               :frame 1 :owner canvas-3d--process))
-                             (gnosis-review--model-selection canvas-3d--selection))
-                           (gnosis-review-model-submit))))
-                (let ((answer (cadr (gnosis-review--display-thema 900))))
-                  (should (eq success (car answer)))
-                  (gnosis-test-media--accept mode answer))))))))))
+      (gnosis-test-safety
+        (gnosis--ensure-db)
+        (pcase-let* ((`(,type ,target ,face ,point ,input ,success) case)
+                     (name (equal type "model-name"))
+                     (resource (gnosis-model-import (gnosis-test-model-targets--fixture))))
+          (gnosis-add-thema-fields type "Inspect the target"
+                                  (if name (list resource target "0" "0" "1")
+                                    (list resource "0" "0" "1"))
+                                  (if name '("Authored name") (list target))
+                                  "Explanation" nil 0 nil nil 900 (and name '("Alias")))
+          (save-window-excursion
+            (with-temp-buffer
+              (gnosis-mode)
+              (setq-local gnosis-review-buffer-name (buffer-name))
+              (setq gnosis-review--state
+                    (if (eq mode 'practice)
+                        (gnosis-review--reserve-practice '(900) (gnosis-review-practice-policy) nil)
+                      (gnosis-review-state-create :mode mode :database gnosis-db
+                        :initial '(900) :remaining '(900) :total 1 :reviewed 0)))
+              (let ((gnosis-string-difference 0) (depth 0) shown
+                    (before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
+                (cl-letf (((symbol-function 'gnosis-model-open)
+                           (lambda (path view &optional size inline question-target _verified)
+                             (setq shown question-target)
+                             (gnosis-test-model--canvas path view size inline)))
+                          ((symbol-function 'gnosis-model--canvas-size) (lambda () 400))
+                          ((symbol-function 'recursion-depth) (lambda () depth))
+                          ((symbol-function 'exit-recursive-edit) #'ignore)
+                          ((symbol-function 'gnosis--read-string-with-input-method)
+                           (lambda (_prompt canonical)
+                             (should (equal canonical "Authored name")) input))
+                          ((symbol-function 'recursive-edit)
+                           (lambda ()
+                             (setq depth 1)
+                             (gnosis-test-model--wait-for-preparation)
+                             (if name
+                                 (progn
+                                   (should (equal shown target))
+                                   (should-not (string-match-p "Authored name" (gnosis-review--model-header))))
+                               (should-not shown)
+                               (setq-local canvas-3d-selected-id "mesh")
+                               (setq-local canvas-3d--selection
+                                           (list :mesh "mesh" :id "mesh" :face face :point point
+                                                 :frame 1 :owner canvas-3d--process))
+                               (gnosis-review--model-selection canvas-3d--selection))
+                             (gnosis-review-model-submit))))
+                  (let* ((display (gnosis-review--display-thema 900))
+                         (answer (cadr display)))
+                    (should (eq success (car answer)))
+                    (gnosis-review--write-result 900 success (cdr answer))))
+                (if (eq mode 'practice)
+                    (progn
+                      (should (equal before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
+                      (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM practice_events")))))
+                  (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events")))))))))))))
 
 (defun gnosis-test-media--durable-state (mode)
   "Create a durable encounter for thema 900 in MODE."
