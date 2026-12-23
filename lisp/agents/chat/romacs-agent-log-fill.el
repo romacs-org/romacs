@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-place)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-ring)
 (require 'romacs-agent-log-ring)
@@ -33,20 +34,19 @@
 
 (defun romacs-agent-log--pos-anchor (pos)
   "Encode buffer position POS as an anchor surviving a transcript refill."
-  (cond ((>= pos romacs-agent-log--input)
+  (cond ((>= pos romacs-agent-log--end)
          (cons 'composer (- pos romacs-agent-log--input)))
         ((get-text-property pos 'romacs-agent-log-at)
          (cons 'at (get-text-property pos 'romacs-agent-log-at)))
-        (t (cons 'line (line-number-at-pos pos)))))
+        (t (cons 'place (romacs-agent-log-place--at pos)))))
 
 (defun romacs-agent-log--resolve-anchor (anchor)
-  "Resolve ANCHOR from `romacs-agent-log--pos-anchor' in the refilled chat."
+  "The position of ANCHOR (`romacs-agent-log--pos-anchor') in the refilled
+chat, or nil when what it was on is not drawn."
   (pcase anchor
-    (`(composer . ,off) (min (point-max) (+ romacs-agent-log--input (max 0 off))))
-    (`(at . ,coord) (or (romacs-agent-log--find-at coord) (point-min)))
-    (`(line . ,n)
-     (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point)))
-    (_ (point-max))))
+    (`(composer . ,off) (min (point-max) (max romacs-agent-log--end (+ romacs-agent-log--input off))))
+    (`(at . ,coord) (romacs-agent-log--find-at coord))
+    (`(place . ,place) (romacs-agent-log-place--find place))))
 
 (defun romacs-agent-log--save-windows ()
   "Capture point and each live window's scroll/point anchor before a refill."
@@ -60,8 +60,9 @@
                 (get-buffer-window-list (current-buffer) nil t))))
 
 (defun romacs-agent-log--restore-windows (saved)
-  "Restore point and window scroll/point positions from SAVED after a refill."
-  (goto-char (romacs-agent-log--resolve-anchor (car saved)))
+  "Restore point and window scroll/point positions from SAVED after a refill.
+A window whose first line is not drawn, one of an earlier page, is at the top."
+  (goto-char (or (romacs-agent-log--resolve-anchor (car saved)) (point-min)))
   (pcase-dolist (`(,win ,ws-anchor ,pt-anchor) (cdr saved))
     (when (and (window-live-p win) (eq (window-buffer win) (current-buffer)))
       (let ((pt (romacs-agent-log--resolve-anchor pt-anchor)))
@@ -69,9 +70,10 @@
             (with-selected-window win
               (goto-char (point-max))
               (recenter -1)
-              (goto-char pt))
-          (set-window-start win (romacs-agent-log--resolve-anchor ws-anchor) t)
-          (set-window-point win pt))))))
+              (when pt (goto-char pt)))
+          (let ((start (or (romacs-agent-log--resolve-anchor ws-anchor) (point-min))))
+            (set-window-start win start t)
+            (set-window-point win (or pt start))))))))
 
 ;;; A live host's ring
 
