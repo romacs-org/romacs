@@ -458,10 +458,6 @@ This function will revert buffer when the coding-system has been changed."
     ("false"
      `((require-final-newline . nil)))))
 
-(defun editorconfig--delete-trailing-whitespace ()
-  "Call `delete-trailing-whitespace' unless the buffer is read-only."
-  (unless buffer-read-only (delete-trailing-whitespace)))
-
 (defun editorconfig--get-trailing-ws (props)
   "Get vars to trim of trailing whitespace according to PROPS."
   (let ((fun (or editorconfig-trim-whitespaces-mode

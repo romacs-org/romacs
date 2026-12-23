@@ -210,11 +210,6 @@ to a package-local <package>-loaddefs.el file.")
           (if (< eol limit) (forward-line 1) (goto-char limit)))))
     (and found (point))))
 
-(defun lisp--el-non-funcall-position-p (pos)
-  "Heuristically determine whether POS is an evaluated position."
-  (declare (obsolete lisp--el-funcall-position-p "28.1"))
-  (not (lisp--el-funcall-position-p pos)))
-
 (defun lisp--el-funcall-position-p (pos)
   "Heuristically determine whether POS is an evaluated position."
   (save-match-data

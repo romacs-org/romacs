@@ -13,6 +13,8 @@
 ;; and inserts the body then or later, through `romacs-sections-fill'.
 ;; A mode lays its buffer out in `romacs-sections-mode', which folds,
 ;; moves between headings and goes to a section's parent.
+;;
+;; A section changes whole, also where the buffer is narrowed.
 
 ;;; Code:
 
@@ -44,7 +46,9 @@ run yet, in buffer order, before it expands them; their FILL never runs.")
 
 (defun romacs-section-body (section)
   "Where SECTION's body starts: the line after its heading."
-  (save-excursion (goto-char (romacs-section-start section)) (line-beginning-position 2)))
+  (save-restriction
+    (widen)
+    (save-excursion (goto-char (romacs-section-start section)) (line-beginning-position 2))))
 
 (defun romacs-sections-at (&optional pos)
   "The innermost section at POS (default point), or nil."
@@ -130,7 +134,9 @@ folds it, as a section with FILL always starts."
   (let ((start (romacs-section-start section)))
     (and (marker-buffer start)
          (with-current-buffer (marker-buffer start)
-           (eq (get-text-property start 'romacs-section) section)))))
+           (save-restriction
+             (widen)
+             (eq (get-text-property start 'romacs-section) section))))))
 
 (defun romacs-sections--at (position)
   "Return what has point at POSITION, the line after a section.
@@ -147,39 +153,43 @@ buffer was erased or killed since is left alone.  Point on the line after
 SECTION stays on that line."
   (when (romacs-sections-live-p section)
     (with-current-buffer (marker-buffer (romacs-section-start section))
-      (let* ((inhibit-read-only t)
-             (old (marker-position (romacs-section-end section)))
-             (after (romacs-sections--at old)))
-        (save-excursion
-          (goto-char old)
-          (let ((romacs-sections--parent section)) (funcall insert))
-          (let ((new (point)))
-            (cl-loop for s = section then (romacs-section-parent s) while s
-                     when (= (romacs-section-end s) old) do (set-marker (romacs-section-end s) new))
-            (romacs-sections--claim old new section)
-            (if (romacs-sections--shown-p (romacs-section-parent section))
-                (romacs-sections--paint section)
-              (put-text-property old new 'invisible 'romacs-section))))
-        (dolist (where after)
-          (let ((end (romacs-section-end section)))
-            (if (windowp where) (set-window-point where end) (goto-char end))))))))
+      (save-restriction
+        (widen)
+        (let* ((inhibit-read-only t)
+               (old (marker-position (romacs-section-end section)))
+               (after (romacs-sections--at old)))
+          (save-excursion
+            (goto-char old)
+            (let ((romacs-sections--parent section)) (funcall insert))
+            (let ((new (point)))
+              (cl-loop for s = section then (romacs-section-parent s) while s
+                       when (= (romacs-section-end s) old) do (set-marker (romacs-section-end s) new))
+              (romacs-sections--claim old new section)
+              (if (romacs-sections-shown-p (romacs-section-parent section))
+                  (romacs-sections--paint section)
+                (put-text-property old new 'invisible 'romacs-section))))
+          (dolist (where after)
+            (let ((end (romacs-section-end section)))
+              (if (windowp where) (set-window-point where end) (goto-char end)))))))))
 
 (defun romacs-sections-set-heading (section heading)
   "Make HEADING SECTION's heading line in place, keeping its body.
 Point on the old line keeps its column there, as far as HEADING reaches."
-  (let* ((inhibit-read-only t)
-         (start (romacs-section-start section))
-         (column (and (romacs-sections-heading-p section) (- (point) start)))
-         (invisible (get-text-property start 'invisible)))
-    (save-excursion
-      (goto-char start)
-      (let ((end (line-end-position)))
-        (goto-char end)
-        (insert heading)
-        (delete-region start end)
-        (add-text-properties start (+ start (length heading))
-                             `(romacs-section ,section ,@(and invisible `(invisible ,invisible))))))
-    (when column (goto-char (+ start (min column (length heading)))))))
+  (save-restriction
+    (widen)
+    (let* ((inhibit-read-only t)
+           (start (romacs-section-start section))
+           (column (and (romacs-sections-heading-p section) (- (point) start)))
+           (invisible (get-text-property start 'invisible)))
+      (save-excursion
+        (goto-char start)
+        (let ((end (line-end-position)))
+          (goto-char end)
+          (insert heading)
+          (delete-region start end)
+          (add-text-properties start (+ start (length heading))
+                               `(romacs-section ,section ,@(and invisible `(invisible ,invisible))))))
+      (when column (goto-char (+ start (min column (length heading))))))))
 
 (defun romacs-sections--redraw (section)
   "Draw SECTION's heading again for its fold state, when it has a function."
@@ -188,7 +198,7 @@ Point on the old line keeps its column there, as far as HEADING reaches."
 
 ;;;; Folding
 
-(defun romacs-sections--shown-p (section)
+(defun romacs-sections-shown-p (section)
   "Whether SECTION and every parent of it are unfolded; nil is shown."
   (cl-loop for s = section then (romacs-section-parent s) while s
            never (romacs-section-hidden s)))
@@ -208,11 +218,13 @@ Point on the old line keeps its column there, as far as HEADING reaches."
         (body (romacs-section-body section))
         (end (romacs-section-end section)))
     (when (< body end)
-      (with-silent-modifications
-        (if (romacs-section-hidden section)
-            (put-text-property body end 'invisible 'romacs-section)
-          (remove-text-properties body end '(invisible nil))
-          (mapc #'romacs-sections--paint-hidden (romacs-section-children section)))))))
+      (save-restriction
+        (widen)
+        (with-silent-modifications
+          (if (romacs-section-hidden section)
+              (put-text-property body end 'invisible 'romacs-section)
+            (remove-text-properties body end '(invisible nil))
+            (mapc #'romacs-sections--paint-hidden (romacs-section-children section))))))))
 
 (defun romacs-sections--run-fill (section)
   "Run SECTION's FILL, once."
@@ -277,7 +289,9 @@ With `romacs-sections-fill-many-function', those bodies are made in one go."
     (while (and (not found)
                 (setq pos (if forward
                               (next-single-property-change pos 'romacs-section)
-                            (previous-single-property-change pos 'romacs-section))))
+                            ;; The buffer's start is no property change.
+                            (and (> pos (point-min))
+                                 (previous-single-property-change pos 'romacs-section nil (point-min))))))
       (let ((s (get-text-property pos 'romacs-section)))
         (when (and s (= pos (romacs-section-start s)) (not (invisible-p pos)))
           (setq found pos))))

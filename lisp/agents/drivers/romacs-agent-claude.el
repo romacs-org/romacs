@@ -286,10 +286,6 @@ mode it had before plan mode."
 
 ;;; An account's usage, asked without a turn
 
-(defconst romacs-agent--claude-usage-url "https://api.anthropic.com/api/oauth/usage?skip_spend=1"
-  "Where Claude Code itself reads its account's usage (its /usage view):
-every window's, nothing spent asking.")
-
 (defun romacs-agent--claude-usage-request (session)
   "The control request asking SESSION's Claude Code for its account's
 usage (`:usage-request'), once it is initialized: its plan limits alone,
@@ -298,32 +294,6 @@ not the scan of its transcripts, and answered beside its turns."
     (romacs-agent--claude-request (format "romacs-usage-%d" (romacs-agent-request-id session))
                                   "get_usage" "skip_behaviors" t "detached" t)))
 
-(defun romacs-agent--claude-token (home)
-  "The Claude.ai sign-in kept at HOME: (TOKEN . EXPIRES), EXPIRES in
-seconds since the epoch, or nil."
-  (when-let* ((object (romacs-agent--read-json (expand-file-name ".credentials.json" home)))
-              (oauth (gethash "claudeAiOauth" object))
-              ((hash-table-p oauth))
-              (token (gethash "accessToken" oauth))
-              ((stringp token)))
-    (cons token (/ (or (gethash "expiresAt" oauth) 0) 1000.0))))
-
-;; Only Claude Code's own sessions renew a sign-in.  A renewal rotates the
-;; refresh token, and a session holding the old one then loses the account's
-;; sign-in when it renews in turn: so Romacs reads the sign-in, and runs no
-;; Claude Code that would renew it (a models probe, `claude auth status').
-
-(defconst romacs-agent--claude-renew-margin 600
-  "Seconds before its expiry by which Claude Code may renew a sign-in: it
-renews minutes ahead, so one with less left is not touched.")
-
-(defun romacs-agent--claude-renew-due (sign-in)
-  "Why SIGN-IN (`romacs-agent--claude-token') is not to be touched now, its
-renewal due (`romacs-agent--claude-renew-margin'), or nil: none, or a
-fresh one."
-  (when (and sign-in (<= (cdr sign-in) (+ (float-time) romacs-agent--claude-renew-margin)))
-    "token lapsed, start a session to refresh"))
-
 (defun romacs-agent--claude-credentials-stamp (home)
   "The stamp of the sign-in kept at HOME (`:credentials-stamp' of
 `romacs-agent-define-harness'), its credentials file's
@@ -331,81 +301,52 @@ fresh one."
 signs in or it renews the sign-in.  Nil with none."
   (romacs-agent--file-stamp (expand-file-name ".credentials.json" home)))
 
-(defun romacs-agent--claude-run (name command environment then)
-  "Run COMMAND in ENVIRONMENT, its stdout kept; THEN is called with it and
-its exit status once it ends.  The process is returned."
-  (let ((out (generate-new-buffer (format " *%s*" name) t))
-        (process-environment environment))
-    (make-process
-     :name name :buffer out :command command :connection-type 'pipe :noquery t
-     :sentinel (lambda (process _event)
-                 (unless (process-live-p process)
-                   (let ((text (with-current-buffer out (buffer-string))))
-                     (kill-buffer out)
-                     (funcall then text (process-exit-status process))))))))
+;; Claude Code alone handles its sign-in: Romacs never opens the
+;; credentials file, only looks at when it was written.
 
-(defun romacs-agent--claude-fetch-usage (token callback)
-  "Ask the usage endpoint by TOKEN; CALLBACK with its report, or with nil
-and why not, as of when it was asked: a turn's report made meanwhile is
-newer.  The token goes to curl on its stdin, never on a command line."
-  (let* ((asked (float-time))
-         (process
-         (romacs-agent--claude-run
-          "romacs-agent-usage"
-          (list "curl" "--silent" "--max-time" "20" "--header" "@-"
-                "--header" "anthropic-beta: oauth-2025-04-20" "--write-out" "\n%{http_code}"
-                romacs-agent--claude-usage-url)
-          process-environment
-          (lambda (text status)
-            (let* ((end (and (eql status 0) (string-search "\n" text (max 0 (- (length text) 5)))))
-                   (code (and end (substring text (1+ end))))
-                   (object (and (equal code "200")
-                                (ignore-errors (json-parse-string (substring text 0 end)
-                                                                  :object-type 'hash-table
-                                                                  :null-object nil :false-object nil))))
-                   (report (and (hash-table-p object) (romacs-agent--claude-usage-report object asked))))
-              (funcall callback report
-                       (unless report
-                         (pcase code
-                           ('nil "no answer")
-                           ("401" "its sign-in was refused")
-                           ("429" "asked too often: ask later")
-                           ("200" "no limit reported")
-                           (_ (format "answered %s" code))))))))))
-    (process-send-string process (format "Authorization: Bearer %s\n" token))
-    (process-send-eof process)))
+(defconst romacs-agent--claude-renew-after (- (* 8 3600) 600)
+  "Seconds after its credentials file was written by which Claude Code may
+renew a sign-in: it renews one every eight hours, minutes ahead.")
 
-(defun romacs-agent--claude-usage (home callback)
-  "Ask the usage of the account signed in at HOME (`:usage' of
-`romacs-agent-define-harness'); CALLBACK with its report, or with nil and
-why not: no sign-in, one due to renew (`romacs-agent--claude-renew-due'),
-no answer."
-  (if-let* ((sign-in (romacs-agent--claude-token home)))
-      (if-let* ((due (romacs-agent--claude-renew-due sign-in)))
-          (funcall callback nil due)
-        (romacs-agent--claude-fetch-usage (car sign-in) callback))
-    (funcall callback nil "not signed in")))
+(defun romacs-agent--claude-renew-due (home)
+  "Why the sign-in kept at HOME is not to be disturbed now, its renewal due
+\(`romacs-agent--claude-renew-after'), or nil: none, or a fresh one."
+  (when-let* ((stamp (romacs-agent--claude-credentials-stamp home))
+              ((>= (float-time (time-since (cdr stamp))) romacs-agent--claude-renew-after)))
+    "sign-in due to renew, start a session to refresh"))
 
-(defun romacs-agent--claude-models-probe (instance)
-  "How INSTANCE's Claude Code is asked for its models with no session
-\(`:models-probe'): its `initialize' alone, keeping no conversation, under
-the user's settings, so its models are a session's, but running none of
-their hooks, nor the instance's own arguments, which may name more.  Nil
-for an instance whose arguments name settings of their own: its sessions
-alone say what it offers.  Not while its sign-in is due to renew
-\(`romacs-agent--claude-renew-due'): the probe would renew it."
-  (cond
-   ((seq-some (lambda (word) (string-match-p "\\`--setting\\(?:s\\|-sources\\)\\(?:=\\|\\'\\)" word))
-              (plist-get instance :arguments))
-    nil)
-   ((romacs-agent--claude-renew-due
-     (romacs-agent--claude-token (romacs-agent--home 'claude (plist-get instance :config-dir)))))
-   (t
+(defun romacs-agent--claude-probe (instance read &rest requests)
+  "INSTANCE's Claude Code asked REQUESTS, control requests, with no
+session, READ taking each object it writes: a probe's plist
+\(`romacs-agent--probe-process').  It keeps no conversation and takes the
+user's settings, but runs none of their hooks, nor the instance's own
+arguments, which may name more.  Nil for an instance whose arguments name
+settings of their own: its sessions alone say what it offers."
+  (unless (seq-some (lambda (word) (string-match-p "\\`--setting\\(?:s\\|-sources\\)\\(?:=\\|\\'\\)" word))
+                    (plist-get instance :arguments))
     (list :argv (list (plist-get instance :program) "-p" "--output-format" "stream-json"
                       "--input-format" "stream-json" "--verbose" "--no-session-persistence"
                       "--strict-mcp-config" "--settings" "{\"disableAllHooks\":true}")
-          :input (concat (json-serialize (romacs-agent--claude-request "romacs-models" "initialize")) "\n")
-          :read #'romacs-agent--claude-probed-models))))
+          :input (mapconcat (lambda (request) (concat (json-serialize request) "\n")) requests "")
+          :read read)))
+
+(defun romacs-agent--claude-usage-probe (instance)
+  "How INSTANCE's Claude Code is asked its account's usage with no session
+\(`:usage-probe').  It signs in, and renews its sign-in, by itself: its
+answer comes once it has."
+  (romacs-agent--claude-probe
+   instance #'romacs-agent--claude-probed-usage
+   (romacs-agent--claude-request "romacs-start" "initialize")
+   (romacs-agent--claude-request "romacs-usage-probe" "get_usage" "skip_behaviors" t)))
+
+(defun romacs-agent--claude-models-probe (instance)
+  "How INSTANCE's Claude Code is asked for its models with no session
+\(`:models-probe').  Not while its sign-in is due to renew
+\(`romacs-agent--claude-renew-due'): it answers at once and is stopped
+then, maybe amid the renewal."
+  (or (romacs-agent--claude-renew-due (romacs-agent--home 'claude (plist-get instance :config-dir)))
+      (romacs-agent--claude-probe instance #'romacs-agent--claude-probed-models
+                                  (romacs-agent--claude-request "romacs-models" "initialize"))))
 
 (defun romacs-agent--claude-select (session model effort)
   "The control requests moving SESSION's idle Claude Code to MODEL at
@@ -652,7 +593,7 @@ name is longer than Claude Code keeps."
   :subagent-tool #'romacs-agent--claude-subagent-tool
   :sender-fields '((:claude-session . "claudeSession"))
   :external-reply-line #'romacs-agent--claude-reply-line
-  :usage #'romacs-agent--claude-usage
+  :usage-probe #'romacs-agent--claude-usage-probe
   :usage-request #'romacs-agent--claude-usage-request
   :credentials-stamp #'romacs-agent--claude-credentials-stamp
   ;; A turn the harness's end cut short goes on (Claude Code's own switch),

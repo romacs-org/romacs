@@ -224,11 +224,31 @@ fewer *Messages* lines; `truncated' says which."
             (t (setq lines (/ lines 2) truncated "messages"))))
     result))
 
+;; Bound by the mode `read-passwd' reads in.
+(defvar read-passwd-mode)
+
+(defun romacs-mcp-session--minibuffer (faces limit)
+  "The active minibuffer, with FACES and at most LIMIT rows.
+A password is as many stars, even while its user looks at it."
+  (if-let* ((window (active-minibuffer-window)))
+      (with-current-buffer (window-buffer window)
+        (let* ((prompt (or (minibuffer-prompt) ""))
+               (typed (minibuffer-contents-no-properties))
+               (secret (and (bound-and-true-p read-passwd-mode) (make-string (length typed) ?*)))
+               (shown (if secret (list (concat prompt secret))
+                        (romacs-mcp-session--display-text (point-min) (point-max) faces))))
+          (romacs-mcp--object
+           "active" t "depth" (minibuffer-depth)
+           "prompt" (romacs-mcp-session--string prompt)
+           "contents" (romacs-mcp-session--string (or secret typed))
+           "point" (- (point) (minibuffer-prompt-end))
+           "rows" (romacs-mcp-session--rows (car shown) (cdr shown) limit))))
+    (romacs-mcp--object "active" :false)))
+
 (defun romacs-mcp-session--state (arguments faces limit lines)
   "The observation for ARGUMENTS, with FACES, at most LIMIT rows a window
 and at most LINES *Messages* lines."
   (let* ((window (selected-window))
-         (mini (active-minibuffer-window))
          (buffer (window-buffer (if (and (minibufferp (window-buffer window)) (minibuffer-selected-window))
                                     (minibuffer-selected-window) window)))
          (windows (window-list nil 'nomini (frame-first-window))))
@@ -251,16 +271,7 @@ and at most LINES *Messages* lines."
      "windows" (vconcat (cl-loop for w in windows for i from 0
                                  collect (romacs-mcp-session--window w i faces limit)))
      "layers" (romacs-mcp-session--layers faces limit)
-     "minibuffer" (if mini
-                      (with-current-buffer (window-buffer mini)
-                        (romacs-mcp--object
-                         "active" t "depth" (minibuffer-depth)
-                         "prompt" (romacs-mcp-session--string (or (minibuffer-prompt) ""))
-                         "contents" (romacs-mcp-session--string (minibuffer-contents-no-properties))
-                         "point" (- (point) (minibuffer-prompt-end))
-                         "rows" (let ((shown (romacs-mcp-session--display-text (point-min) (point-max) faces)))
-                                  (romacs-mcp-session--rows (car shown) (cdr shown) limit))))
-                    (romacs-mcp--object "active" :false))
+     "minibuffer" (romacs-mcp-session--minibuffer faces limit)
      "echo" (let ((message (current-message))) (if message (romacs-mcp-session--string message) :null))
      "messages" (romacs-mcp-session--messages (gethash "messagesFrom" arguments) lines)
      "lastError" (or romacs-mcp-session--last-error :null)

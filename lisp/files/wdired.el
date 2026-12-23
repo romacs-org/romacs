@@ -287,10 +287,6 @@ or \\[wdired-abort-changes] to abort changes")))
 (defun wdired--current-column ()
   (- (point) (line-beginning-position)))
 
-(defun wdired--point-at-perms-p ()
-  (and wdired--perm-beg
-       (<= wdired--perm-beg (wdired--current-column) wdired--perm-end)))
-
 (defun wdired--line-preprocessed-p ()
   (get-text-property (line-beginning-position) 'front-sticky))
 

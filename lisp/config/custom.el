@@ -81,7 +81,6 @@ if any, or the value of EXP."
               (eval (let ((sv (get symbol 'saved-value)))
                       (if sv (car sv) exp)))))))
 
-(declare-function widget-apply "wid-edit" (widget property &rest args))
 (defun custom-initialize-reset (symbol exp)
   "Initialize SYMBOL based on EXP.
 Set the symbol, using its `:set' function (or `set-default-toplevel-value'
@@ -236,11 +235,8 @@ set to nil, as the value is no longer rogue."
     ;; then.  So check now, and issue a warning if it's wrong.
     (dolist (value (prog1 (nreverse (get symbol 'custom-check-values))
                      (put symbol 'custom-check-values nil)))
-      (let ((type (get symbol 'custom-type)))
-        (when (and type
-                   ;; Check that the type is correct.
-                   (not (widget-apply (widget-convert type)
-                                      :match value)))
+      (let ((type (get symbol 'custom-type)) (print-secrets 'star))
+        (unless (custom-type-match-p type value)
           (warn "Value previously set by setopt did not match %S's type %S:\n%S"
                 symbol type value))))
     ;; Do the actual initialization.

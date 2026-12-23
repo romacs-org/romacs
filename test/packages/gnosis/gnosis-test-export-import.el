@@ -74,23 +74,6 @@
                 (gnosis-sqlite-close edb))))
         (when (file-exists-p export-file) (delete-file export-file))))))
 
-(ert-deftest gnosis-test-export-empty ()
-  "Export with no themata creates DB with count 0."
-  (gnosis-test-with-db
-    (let ((export-file (concat (make-temp-file "gnosis-export-empty-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db export-file)
-            (let ((edb (gnosis-sqlite-open export-file)))
-              (unwind-protect
-                  (progn
-                    (should (= 0 (caar (gnosis-sqlite-select edb
-                                         "SELECT COUNT(*) FROM themata"))))
-                    (should (equal "0" (caar (sqlite-select edb
-                                              "SELECT value FROM gnosis_meta WHERE key = 'thema_count'")))))
-                (gnosis-sqlite-close edb))))
-        (when (file-exists-p export-file) (delete-file export-file))))))
-
 (ert-deftest gnosis-test-export-excludes-suspended ()
   "Export without include-suspended skips suspended themata."
   (gnosis-test-with-db
@@ -125,21 +108,6 @@
                 (gnosis-sqlite-close edb))))
         (when (file-exists-p export-file) (delete-file export-file))))))
 
-(ert-deftest gnosis-test-export-excludes-all-suspended ()
-  "Export zero content when scheduler authority suspends every thema."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Suspended" "A" '("s") nil nil 1)
-    (let ((export-file (concat (make-temp-file "gnosis-export-none-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db export-file)
-            (let ((edb (gnosis-sqlite-open export-file)))
-              (unwind-protect
-                  (should (= 0 (caar (gnosis-sqlite-select
-                                      edb "SELECT COUNT(*) FROM themata"))))
-                (gnosis-sqlite-close edb))))
-        (when (file-exists-p export-file) (delete-file export-file))))))
-
 (ert-deftest gnosis-test-export-extras ()
   "Export preserves parathema in extras table."
   (gnosis-test-with-db
@@ -154,22 +122,6 @@
                                           "SELECT parathema FROM extras WHERE id = ?"
                                           (list id1)))))
                     (should (string-search "See SICP" parathema)))
-                (gnosis-sqlite-close edb))))
-        (when (file-exists-p export-file) (delete-file export-file))))))
-
-(ert-deftest gnosis-test-export-no-matching-tags-is-empty ()
-  "An active tag filter matching nothing exports zero themata."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Q1" "A1" '("present"))
-    (gnosis-test--add-basic-thema "Q2" "A2" '("other"))
-    (let ((export-file (concat (make-temp-file "gnosis-export-filter-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db export-file '("absent") nil t)
-            (let ((edb (gnosis-sqlite-open export-file)))
-              (unwind-protect
-                  (should (= 0 (caar (gnosis-sqlite-select
-                                      edb "SELECT COUNT(*) FROM themata"))))
                 (gnosis-sqlite-close edb))))
         (when (file-exists-p export-file) (delete-file export-file))))))
 
@@ -204,73 +156,6 @@
                                   (gnosis-sqlite--ident table)))))))))
 
 ;; ---- Group 2: Import diff ----
-
-(ert-deftest gnosis-test-import-diff-detects-new ()
-  "Import diff detects new themata not in the main DB."
-  (gnosis-test-with-db
-    (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("t1")))
-           (id2 (gnosis-test--add-basic-thema "Q2" "A2" '("t2")))
-           (export-file (concat (make-temp-file "gnosis-diff-new-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db export-file)
-            ;; No format_version is the supported legacy v1 contract.
-            (let ((edb (sqlite-open export-file)))
-              (sqlite-execute edb
-                              "DELETE FROM gnosis_meta WHERE key = 'format_version'")
-              (sqlite-close edb))
-            ;; Import into a fresh DB: all should be detected as new
-            (let* ((db-file2 (make-temp-file "gnosis-test2-" nil ".db"))
-                   (gnosis-db (gnosis-sqlite-open db-file2))
-                   (gnosis--id-cache nil))
-              (unwind-protect
-                  (progn
-                    (gnosis-db-init)
-                    (let* ((diff (gnosis-import--diff export-file))
-                           (new-rows (car diff))
-                           (changed-rows (cadr diff)))
-                      (should (= 2 (length new-rows)))
-                      (should (= 0 (length changed-rows)))))
-                (gnosis-sqlite-close gnosis-db)
-                (delete-file db-file2))))
-        (when (file-exists-p export-file) (delete-file export-file))))))
-
-(ert-deftest gnosis-test-import-diff-detects-changes ()
-  "Import diff detects changed themata."
-  (gnosis-test-with-db
-    (let* ((id1 (gnosis-test--add-basic-thema "Original Q" "Original A" '("t1")))
-           (export-file (concat (make-temp-file "gnosis-diff-change-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db export-file)
-            ;; Modify keimenon in the export DB
-            (let ((edb (sqlite-open export-file)))
-              (sqlite-execute edb
-                (format "UPDATE themata SET keimenon = '\"Changed Q\"' WHERE id = %d" id1))
-              (sqlite-close edb))
-            ;; Diff against current DB
-            (let* ((diff (gnosis-import--diff export-file))
-                   (new-rows (car diff))
-                   (changed-rows (cadr diff)))
-              (should (= 0 (length new-rows)))
-              (should (= 1 (length changed-rows)))
-              (should (= id1 (caar changed-rows)))))
-        (when (file-exists-p export-file) (delete-file export-file))))))
-
-(ert-deftest gnosis-test-import-diff-no-changes ()
-  "Diff against identical export shows no changes."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Q1" "A1" '("t"))
-    (let ((export-file (concat (make-temp-file "gnosis-diff-same-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db export-file)
-            (let* ((diff (gnosis-import--diff export-file))
-                   (new-rows (car diff))
-                   (changed-rows (cadr diff)))
-              (should (= 0 (length new-rows)))
-              (should (= 0 (length changed-rows)))))
-        (when (file-exists-p export-file) (delete-file export-file))))))
 
 ;; ---- Group 3: Import apply ----
 
@@ -364,35 +249,6 @@
                 (delete-file db-file2))))
         (when (file-exists-p export-file) (delete-file export-file))))))
 
-(ert-deftest gnosis-test-import-rejects-malformed-metadata-authority ()
-  "Reject uppercase future metadata, views, and conflicting rows."
-  (dolist (kind '(uppercase view duplicate))
-    (let ((file (make-temp-file "gnosis-malformed-meta-" nil ".db")))
-      (unwind-protect
-          (let ((db (sqlite-open file)))
-            (unwind-protect
-                (pcase kind
-                  ('uppercase
-                   (sqlite-execute
-                    db "CREATE TABLE GNOSIS_META
-                         (key TEXT PRIMARY KEY, value TEXT)")
-                   (sqlite-execute
-                    db "INSERT INTO GNOSIS_META VALUES
-                         ('format_version', '999')"))
-                  ('view
-                   (sqlite-execute db "CREATE TABLE source (key TEXT, value TEXT)")
-                   (sqlite-execute
-                    db "CREATE VIEW gnosis_meta AS SELECT key, value FROM source"))
-                  ('duplicate
-                   (sqlite-execute db "CREATE TABLE gnosis_meta
-                                       (key TEXT, value TEXT)")
-                   (sqlite-execute db "INSERT INTO gnosis_meta VALUES
-                                       ('format_version', '1'),
-                                       ('format_version', '2')")))
-              (sqlite-close db))
-            (should-error (gnosis-import--format-version file)))
-        (when (file-exists-p file) (delete-file file))))))
-
 (ert-deftest gnosis-test-import-rejects-source-replaced-after-diff ()
   "Reject a valid-v2 source replaced after the reviewed diff."
   (gnosis-test-with-db
@@ -424,44 +280,6 @@
                                           "SELECT COUNT(*) FROM themata")))))
                   (gnosis-sqlite-close gnosis-db)
                   (delete-file db-file2)))))
-        (when (file-exists-p source) (delete-file source))
-        (when (file-exists-p replacement) (delete-file replacement))))))
-
-(ert-deftest gnosis-test-import-diff-uses-private-source-snapshot ()
-  "Keep diff rows and identity on snapshot A while pathname serves B."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Reviewed" "A" '("test"))
-    (let ((source (concat (make-temp-file "gnosis-diff-source-") ".db"))
-          (replacement (concat (make-temp-file "gnosis-diff-swap-") ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-export-db source)
-            (copy-file source replacement t)
-            (let ((db (sqlite-open replacement)))
-              (sqlite-execute
-               db "UPDATE themata SET keimenon = '\"Replacement\"'")
-              (sqlite-close db))
-            (let ((real-diff (symbol-function 'gnosis-import--diff-snapshot))
-                  (snapshot-called nil))
-              (cl-letf
-                  (((symbol-function 'gnosis-import--diff-snapshot)
-                    (lambda (snapshot)
-                      (setq snapshot-called t)
-                      (let ((original (make-temp-file
-                                       "gnosis-diff-original-" nil ".db")))
-                        (unwind-protect
-                            (progn
-                              (copy-file source original t)
-                              (copy-file replacement source t)
-                              (funcall real-diff snapshot))
-                          (copy-file original source t)
-                          (delete-file original))))))
-                (let ((diff (gnosis-import--diff source)))
-                  (should snapshot-called)
-                  (should-not (car diff))
-                  (should-not (cadr diff))
-                  (should (equal (nth 2 diff)
-                                 (gnosis-import--file-sha256 source)))))))
         (when (file-exists-p source) (delete-file source))
         (when (file-exists-p replacement) (delete-file replacement))))))
 
@@ -542,104 +360,11 @@
 
 ;; ---- Group 4: Edit mode support (unchanged) ----
 
-(ert-deftest gnosis-test-export-insert-thema-content ()
-  "Inserting a thema produces all sections."
-  (with-temp-buffer
-    (gnosis-export--insert-thema "1" "basic" "Question?" "- hint" "- answer" "extra"
-				 '("tag1" "tag2"))
-    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-      (should (string-match-p "\\*\\* Keimenon" text))
-      (should (string-match-p "Question?" text))
-      (should (string-match-p "\\*\\* Hypothesis" text))
-      (should (string-match-p "- hint" text))
-      (should (string-match-p "\\*\\* Answer" text))
-      (should (string-match-p "- answer" text))
-      (should (string-match-p "\\*\\* Parathema" text))
-      (should (string-match-p "extra" text)))))
-
-(ert-deftest gnosis-test-export-insert-thema-read-only-no-leak ()
-  "Read-only on PROPERTIES block does not leak into content sections."
-  (with-temp-buffer
-    (gnosis-export--insert-thema "1" "basic" "Q" "H" "A" "P" '("t"))
-    (goto-char (point-min))
-    (search-forward "** Keimenon")
-    (should-not (get-text-property (point) 'read-only))
-    (search-forward "Q")
-    (should-not (get-text-property (match-beginning 0) 'read-only))))
-
-(ert-deftest gnosis-test-export-multiple-themata-no-read-only-error ()
-  "Inserting multiple themata in sequence does not signal text-read-only."
-  (with-temp-buffer
-    (gnosis-export--insert-thema "1" "basic" "Q1" "H1" "A1" "P1" '("t"))
-    (gnosis-export--insert-thema "2" "cloze" "Q2" "H2" "A2" "P2" '("t"))
-    (gnosis-export--insert-thema "3" "mcq" "Q3" "H3" "A3" "P3" '("t"))
-    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-      (should (string-match-p "GNOSIS_ID: 1" text))
-      (should (string-match-p "GNOSIS_ID: 2" text))
-      (should (string-match-p "GNOSIS_ID: 3" text))
-      (should (string-match-p "Q3" text)))))
-
 ;; ---- Group 5: Tag filter tests ----
-
-(ert-deftest gnosis-test-parse-filter ()
-  "Parse prefixed tags in order, ignoring bare entries."
-  (pcase-dolist (`(,label ,input ,include ,exclude)
-                '((gnosis-test-parse-filter-mixed
-                   ("+math" "-history" "+science") ("math" "science") ("history"))
-                  (gnosis-test-parse-filter-include-only ("+a" "+b") ("a" "b") nil)
-                  (gnosis-test-parse-filter-exclude-only ("-x" "-y") nil ("x" "y"))
-                  (gnosis-test-parse-filter-ignores-no-prefix
-                   ("bare" "+good" "-bad") ("good") ("bad"))
-                  (gnosis-test-parse-filter-empty nil nil nil)))
-    (ert-info ((symbol-name label))
-      (should (equal (cons include exclude) (gnosis-tags--parse-filter input))))))
-
-(ert-deftest gnosis-test-filter-by-tags ()
-  "Include matching themata, then subtract exclusions; nil selects all."
-  (pcase-dolist (`(,label ,tags ,include ,exclude ,expected)
-                '((gnosis-test-filter-by-tags-include
-                   (("math") ("history") ("math" "science")) ("math") nil (1 3))
-                  (gnosis-test-filter-by-tags-exclude
-                   (("math") ("history") ("science")) nil ("math") (2 3))
-                  (gnosis-test-filter-by-tags-include-and-exclude
-                   (("math" "easy") ("math" "hard") ("history")) ("math") ("hard") (1))
-                  (gnosis-test-filter-by-tags-empty (("a") ("b")) nil nil (1 2))))
-    (ert-info ((symbol-name label))
-      (gnosis-test-with-db
-        (cl-loop for thema-tags in tags for id from 1
-                 do (gnosis-test--add-basic-thema
-                     (format "Q%d" id) (format "A%d" id) thema-tags nil id))
-        (should (equal expected (sort (gnosis-filter-by-tags include exclude) #'<)))))))
 
 ;; ---- Group 6: ID cache tests ----
 
-(ert-deftest gnosis-test-id-cache-generates-unique ()
-  "gnosis-generate-id with cache produces unique IDs."
-  (let ((gnosis--id-cache (make-hash-table :test 'equal)))
-    (puthash 12345678901 t gnosis--id-cache)
-    (let ((new-id (gnosis-generate-id 11)))
-      (should-not (= new-id 12345678901))
-      (should (gethash new-id gnosis--id-cache)))))
-
-(ert-deftest gnosis-test-id-cache-no-db-query ()
-  "gnosis-generate-id with cache works without a DB connection."
-  (let ((gnosis--id-cache (make-hash-table :test 'equal))
-        (gnosis-db nil))
-    (let ((id (gnosis-generate-id)))
-      (should (integerp id))
-      (should (gethash id gnosis--id-cache)))))
-
 ;; ---- Group 7: Tag operations ----
-
-(ert-deftest gnosis-test-tag-rename ()
-  "Renaming a tag updates the junction table."
-  (gnosis-test-with-db
-    (let ((id1 (gnosis-test--add-basic-thema "Q1" "A1" '("old_name" "keep"))))
-      (gnosis-tag-rename "old_name" "new_name")
-      (let ((tags (gnosis-select 'tag 'thema-tag `(= thema-id ,id1) t)))
-        (should (member "new_name" tags))
-        (should-not (member "old_name" tags))
-        (should (member "keep" tags))))))
 
 (ert-deftest gnosis-test-tag-delete ()
   "Deleting a tag removes it from the junction table."

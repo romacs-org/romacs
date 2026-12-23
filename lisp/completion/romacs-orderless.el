@@ -127,7 +127,7 @@ or a function of a single string argument."
    orderless-match-face-2
    orderless-match-face-3]
   "Vector of faces used (cyclically) for component matches."
-  :type '(vector face))
+  :type '(vector (repeat :inline t face)))
 
 (defcustom orderless-matching-styles
   (list #'orderless-literal #'orderless-regexp)

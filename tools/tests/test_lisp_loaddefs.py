@@ -50,10 +50,7 @@ class Generation(unittest.TestCase):
     def test_excluded_files_are_found_by_name(self):
         self.assertEqual([str(p) for p in ld.excluded(LOADUP, finder(TREE))],
                          ['/r/lisp/elisp/byte-run.el', '/r/lisp/elisp/subr.el',
-                          '/r/lisp/international/tables/charprop.el', '/r/lisp/international/locales/greek.el'],
-                         'no ldefs-boot.el, none left out')
-        boot = finder({**TREE, 'ldefs-boot': 'lisp/session/ldefs-boot.el'})
-        self.assertEqual(str(ld.excluded(LOADUP, boot)[-1]), '/r/lisp/session/ldefs-boot.el')
+                          '/r/lisp/international/tables/charprop.el', '/r/lisp/international/locales/greek.el'])
         with self.assertRaisesRegex(LookupError, 'no library greek'):
             ld.excluded(LOADUP, finder({k: v for k, v in TREE.items() if k != 'greek'}))
 

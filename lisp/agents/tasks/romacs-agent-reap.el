@@ -287,7 +287,7 @@ no other process is ever stopped; nil when its records name no pid."
 
 (defun romacs-agent-tools--current-status (dir host manifest)
   "DIR's `status.json' when it is its supervisor's of the run HOST records,
-as a session's row trusts it (crates/romacs-vm/src/agent_log/rows.rs):
+as a session's row trusts it (crates/romacs-agent-log/src/rows.rs):
 HOST no notes host, its run named there too, and its harness MANIFEST's;
 else nil, a status left by an earlier run."
   (when-let* (((and (hash-table-p host) (hash-table-p manifest) (not (eq (gethash "notesOnly" host) t))))
