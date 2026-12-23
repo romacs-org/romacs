@@ -639,7 +639,7 @@ or `romacs-agent-resume-at-reset' is off."
               (resets (romacs-agent--earliest-reset accounts))
               ((> resets (gethash session romacs-agent-tools--resets-used 0))))
     (setf (romacs-agent-limited session)
-          (plist-put (copy-sequence (romacs-agent-limited session)) :spent (mapcar #'car accounts)))
+          (romacs-agent--waiting-limit (romacs-agent-limited session) accounts))
     (puthash session resets romacs-agent-tools--resets-used)
     (let ((time (max (+ resets romacs-agent-resume-margin) (+ (float-time) romacs-agent-switch-delay))))
       (romacs-agent-tools--arm-resume session time)
@@ -775,7 +775,7 @@ one, and kept so once its continuation is (KEPT, as
     ;; A new turn can try every account again.
     ('input (when (and (romacs-agent-caught-up session) (not (romacs-agent-pending-selection session)))
               (when (plist-get (romacs-agent-limited session) :spent)
-                (setf (romacs-agent-limited session) (romacs-agent--without (romacs-agent-limited session) '(:spent))))
+                (setf (romacs-agent-limited session) (romacs-agent--without (romacs-agent-limited session) '(:spent :below-full))))
               (when (romacs-agent-resume-time session) (remhash session romacs-agent-tools--resets-used))
               (romacs-agent-tools--cancel-resume session "a message came")))
     ('settled

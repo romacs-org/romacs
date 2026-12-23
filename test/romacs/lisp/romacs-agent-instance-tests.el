@@ -606,6 +606,7 @@ conversation is in `one'; `told' collects what a task is told."
         (romacs-agent-note-room name (list :windows (list (romacs-agent-usage-window "five" 0.97 4100000000))))
         (romacs-agent-instance-tests--refuse session 9 t)
         (should (equal (romacs-agent-resume-time session) (+ 4100000000 romacs-agent-resume-margin)))
+        (should-not (romacs-agent--next-account session t))
         (should (equal (plist-get (romacs-agent-limited session) :spent) (list name)))))))
 
 (ert-deftest romacs-agent-instance-refusal-without-reset-is-explained ()
@@ -674,6 +675,40 @@ conversation is in `one'; `told' collects what a task is told."
       (dolist (message '(before after nil))
         (romacs-agent-instance-tests--each-harness
           (romacs-agent-instance-tests--stop-switch session auto close-first message))))))
+
+(ert-deftest romacs-agent-instance-agy-waits-for-drop-or-reset ()
+  (dolist (model '("claude-sonnet-5" "gpt-5"))
+    (dolist (drop '(nil t))
+      (romacs-agent-instance-tests--with
+        (let ((romacs-agent-providers (list (cons "agy" one)))
+              (romacs-agent-tools--resumes (make-hash-table :test #'eq))
+              (romacs-agent-room-check-interval nil) (resumed 0))
+          (setf (romacs-agent-provider session) "agy" (romacs-agent-harness session) 'agy
+                (romacs-agent-model session) model)
+          (cl-letf (((symbol-function 'cancel-timer) #'ignore)
+                    ((symbol-function 'romacs-agent--continue) #'identity)
+                    ((symbol-function 'romacs-agent--admit) (lambda (&rest _) (cl-incf resumed))))
+            (cl-flet ((poll (time used)
+                        (romacs-agent-note-room
+                         "agy" (list :time time :snapshot t
+                                     :windows (list (romacs-agent-usage-window "g5" 0.1 4100000000)
+                                                    (romacs-agent-usage-window "c5" used 4100000000 :scope "Claude & GPT"))))))
+              (poll 1 0.97)
+              (romacs-agent-instance-tests--refuse session 9)
+              (let ((wait (romacs-agent-resume-time session)))
+                (should (= wait (+ 4100000000 romacs-agent-resume-margin)))
+                (romacs-agent-instance-tests--refuse session 10)
+                (dotimes (i 5) (poll (+ i 2) 0.97))
+                (poll 7 0.99)
+                (poll 8 0.97)
+                (should (zerop resumed))
+                (when drop (poll 9 0.4) (should (= resumed 1)))
+                (let ((real (symbol-function 'float-time)))
+                  (cl-letf (((symbol-function 'float-time) (lambda (&optional x) (if x (funcall real x) wait))))
+                    (romacs-agent-tools--resume session wait)
+                    (romacs-agent-tools--resume session wait)))
+                (should (= resumed 1))
+                (should-not (romacs-agent-resume-time session))))))))))
 
 (provide 'romacs-agent-instance-tests)
 ;;; romacs-agent-instance-tests.el ends here
