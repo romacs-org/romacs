@@ -554,5 +554,31 @@
     (should (equal (gethash "mode" (gethash "collaborationMode" (gethash "params" (romacs-agent--codex-turn session 1 []))))
                    "default"))))
 
+(ert-deftest romacs-agent-plan-replay-blocks-live-controls ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-plan-tests--with driver
+      (setf (romacs-agent-caught-up session) nil
+            (romacs-agent-harness-session session) "thread"
+            (romacs-agent-driver-state session) '(:turn "turn" :prompt "prompt"))
+      (should-error (romacs-agent-interrupt session) :type 'user-error)
+      (when (eq driver 'claude)
+        (should-error (romacs-agent-set-mode session "default") :type 'user-error)
+        (should-error (romacs-agent-set-plan session t) :type 'user-error)
+        (should-not (romacs-agent-options session)))
+      (should-not written))))
+
+(ert-deftest romacs-agent-plan-selection-stays-on-its-attachment ()
+  (dolist (caught-up '(nil t))
+    (romacs-agent-plan-tests--with 'claude
+      (let ((requests (romacs-agent--claude-select session "b" "high")))
+        (cl-letf (((symbol-function 'romacs-agent--line)
+                   (lambda (_ object &optional _journal)
+                     (push object written)
+                     (setf (romacs-agent-connection session) 'replacement
+                           (romacs-agent-caught-up session) caught-up)))
+                  ((symbol-function 'run-at-time) #'ignore))
+          (romacs-agent--write-switch session '(:model "b" :effort "high") requests)
+          (should (equal written (list (cdar requests)))))))))
+
 (provide 'romacs-agent-plan-tests)
 ;;; romacs-agent-plan-tests.el ends here

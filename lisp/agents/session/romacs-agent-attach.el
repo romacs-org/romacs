@@ -55,7 +55,8 @@ whose supervisor ended says so: it resumes with `romacs-agent-resume'."
   "Interrupt SESSION's turn; queued messages stay.  A per-turn harness's
 run ends (its supervisor journals the exit): the next message continues
 its thread."
-  (let ((how (funcall (romacs-agent--harness-get session :interrupt) session))
+  (let ((connection (romacs-agent-connection session))
+        (how (funcall (romacs-agent--harness-get session :interrupt) session))
         (turn (and (memq (romacs-agent-state session) '(running waiting-approval))
                    (romacs-agent-turns session))))
     (pcase how
@@ -64,8 +65,14 @@ its thread."
                            (pid (romacs-agent-harness-pid session)))
                  (signal-process pid 'TERM)))
       ('nil (user-error "Session %s has no turn to interrupt yet" (romacs-agent-title session)))
-      (_ (prog1 (romacs-agent--line session how)
-           (when (and turn (memq (romacs-agent-state session) '(running waiting-approval))
+      (_ (unless (romacs-agent--control-ready-p session connection)
+           (unless (or (process-live-p connection) (and (romacs-agent-host-socket session)
+                                                        (processp (romacs-agent--attach session 0))))
+             (romacs-agent--message-ended session))
+           (user-error "Try interrupting again once the session catches up"))
+         (prog1 (romacs-agent--line session how)
+           (when (and turn (romacs-agent--control-ready-p session connection)
+                      (memq (romacs-agent-state session) '(running waiting-approval))
                       (eql (romacs-agent-turns session) turn))
              (romacs-agent--apply-driver-state session (list :stopping-turn turn))))))))
 
@@ -73,15 +80,6 @@ its thread."
   "Whether SESSION's persistent harness runs and is attached here."
   (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
        (process-live-p (romacs-agent-connection session))))
-
-(defun romacs-agent--harness-unseen-p (session)
-  "Whether SESSION's persistent harness may run with no attachment here:
-its supervisor still listens.  A selection only recorded would leave it
-on the old one, and only a new harness is sure to take it."
-  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
-       (not (romacs-agent-stopped session))
-       (not (process-live-p (romacs-agent-connection session)))
-       (when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket))))
 
 (defun romacs-agent--harness-free-p (session)
   "Whether nothing stands between SESSION's harness and a new selection:

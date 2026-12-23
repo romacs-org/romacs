@@ -35,6 +35,8 @@ ACTION is a live mode line, `restart', or nil for a change by options alone."
          (live (process-live-p connection))
          (line (and live (hash-table-p action) action))
          (restart (and live (eq action 'restart))))
+    (when (and line (not (romacs-agent--control-ready-p session connection)))
+      (user-error "Try changing mode again once the session catches up"))
     (when restart (romacs-agent--check-mode-relaunch session (plist-get options :mode)))
     ;; A mode report during the send can fill in :plan-from.  The manifest
     ;; write can wait for a reattachment, so save the current options last.
@@ -164,12 +166,10 @@ its policy, or another machine's through its service."
            (turn-uuid (gethash session romacs-agent--turn-uuids)))
       (unless (eq request (gethash request-id (romacs-agent-approvals session)))
         (user-error "Answer not sent. That request has expired"))
-      (unless (and (eq connection (romacs-agent-connection session)) (process-live-p connection)
-                   (romacs-agent-caught-up session))
+      (unless (romacs-agent--control-ready-p session connection)
         (signal 'romacs-agent-answer-not-sent '("Check the request again once the session catches up")))
       (romacs-agent--answer session request-id connection line note)
-      (when (and plan allow (eq connection (romacs-agent-connection session))
-                 (process-live-p connection) (romacs-agent-caught-up session))
+      (when (and plan allow (romacs-agent--control-ready-p session connection))
         (romacs-agent-set-plan session nil))
       (when (and note turn-uuid)
         (puthash "turnUuid" turn-uuid note)

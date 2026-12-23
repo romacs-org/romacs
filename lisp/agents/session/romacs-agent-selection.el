@@ -166,6 +166,15 @@ next message goes."
          (romacs-agent--changed session)
          (romacs-agent--dispatch session))))))
 
+(defun romacs-agent--harness-unseen-p (session)
+  "Whether SESSION's persistent harness may run with no attachment here:
+its supervisor still listens.  A selection only recorded would leave it
+on the old one, and only a new harness is sure to take it."
+  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
+       (not (romacs-agent-stopped session))
+       (not (process-live-p (romacs-agent-connection session)))
+       (when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket))))
+
 (defun romacs-agent--selection-attachment (session)
   "Read SESSION's supervisor state for deciding how to apply a selection."
   (cond ((romacs-agent--harness-unseen-p session)
@@ -189,8 +198,13 @@ Return nil to commit it, or `wait', `restart' or `driver'."
         (append (list :state 'applying :waiting (mapcar #'car requests)
                       :timer (run-at-time romacs-agent-select-timeout nil #'romacs-agent--restart session))
                 (romacs-agent--without switch '(:state))))
-  (romacs-agent--changed session)
-  (dolist (request requests) (romacs-agent--line session (cdr request))))
+  (let ((connection (romacs-agent-connection session)))
+    (romacs-agent--changed session)
+    ;; A send can wait. Leave an incomplete switch to its confirmation timeout.
+    (cl-loop for (id . line) in requests
+             while (and (romacs-agent--control-ready-p session connection)
+                        (member id (plist-get (romacs-agent-pending-selection session) :waiting)))
+             do (romacs-agent--line session line))))
 
 (defun romacs-agent--apply-switch (session)
   "Put SESSION's armed selection in effect."
