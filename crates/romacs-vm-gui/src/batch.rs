@@ -52,8 +52,9 @@ pub(super) fn attach_cells(vm: &mut Vm) {
 /// does: a throw out of that loop ends the session normally. The VM up to
 /// the chain's end is the batch world's ([`boot`]).
 pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), String> {
-    let store = store.or_else(environment_store);
+    // [`STORE_ENV`] places the worlds alone, never the compiled Lisp.
     configure_compiled_lisp(store.as_deref(), false, None);
+    let store = store.or_else(environment_store);
     super::spawn_evaluator(move || -> Result<(), String> {
         let mut vm = boot(store, false)?;
         attach_cells(&mut vm);

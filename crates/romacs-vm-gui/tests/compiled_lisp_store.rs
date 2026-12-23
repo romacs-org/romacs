@@ -96,6 +96,34 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `ROMACS_WORLD_STORE` places a batch session's worlds alone, here a store
+/// that is refused, so the session boots from source and starts no builder.
+/// `--world-store` places its compiled Lisp too, in `lisp/` beside them.
+#[test]
+fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
+    let root = std::env::temp_dir().join(format!("romacs-compiled-placed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (name, flag) in [("environment", false), ("flag", true)] {
+        let (home, worlds) = (root.join(name).join("home"), root.join(name).join("stores/worlds"));
+        std::fs::create_dir_all(home.join("tmp")).unwrap();
+        std::fs::create_dir_all(&worlds).unwrap();
+        std::fs::write(worlds.join("not-a-store"), "").unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"));
+        if flag { command.arg("--world-store").arg(&worlds); }
+        let output = command.args(["-Q", "--batch", "--eval", "(princ 'done)"])
+            .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home).env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_CACHE_HOME", home.join("cache")).env("TMPDIR", home.join("tmp")).env("LANG", "C.UTF-8")
+            .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_WORLD_STORE", &worlds)
+            .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
+                  .filter_map(|name| Some((name, std::env::var_os(name)?))))
+            .output().unwrap();
+        assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "done", "{name}");
+        assert_eq!(root.join(name).join("stores/lisp").exists(), flag, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A user's library on `load-path` with no `.elc` compiles into the store
 /// (ledger/divergences VM2-LOADCOMPILED) whatever the entry's spelling: a `~`
 /// entry, a relative one and nil each name a directory under the session's
