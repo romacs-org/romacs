@@ -101,6 +101,7 @@
             (romacs-agent-places-marked nil) (romacs-agent-places--roots (make-hash-table :test #'equal))
             (romacs-agent-changes--known (make-hash-table :test #'equal))
             (romacs-agent-colleagues--leads (make-hash-table :test #'equal))
+            (romacs-agent-colleagues--roots (make-hash-table :test #'equal))
             (romacs-agent-colleagues--shared (make-hash-table :test #'equal))
             (romacs-agent-colleagues--timer nil) (romacs-agent-colleagues--running nil))
        (unwind-protect

@@ -43,6 +43,8 @@ It is knowledge only, so `romacs-agent-contact' does not affect it."
 
 (defvar romacs-agent-colleagues--leads (make-hash-table :test #'equal)
   "Worktree roots to the ids of the leads who work there, as last compared.")
+(defvar romacs-agent-colleagues--roots (make-hash-table :test #'equal)
+  "Lead ids to the worktrees they work in, as last compared.")
 (defvar romacs-agent-colleagues--shared (make-hash-table :test #'equal)
   "Lead ids to what they share, as last compared: a list of (LEAD HERE
 THERE HOW PATH TO), a colleague, the worktree on each side, how the
@@ -189,14 +191,17 @@ a list of (HERE THERE HOW PATH TO), each pair both ways."
     (mapcar (lambda (entry) (cons (car entry) (seq-take (delete-dups (cdr entry)) 300))) wanted)))
 
 (defun romacs-agent-colleagues--keep (meetings)
-  "Keep MEETINGS by the leads who meet."
-  (let ((shared (make-hash-table :test #'equal)))
+  "Keep MEETINGS by the leads who meet, and where each lead works."
+  (let ((shared (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
+    (maphash (lambda (root leads) (dolist (lead leads) (push root (gethash lead roots))))
+             romacs-agent-colleagues--leads)
     (pcase-dolist (`(,here ,there ,how . ,rest) meetings)
       (dolist (mine (gethash here romacs-agent-colleagues--leads))
         (dolist (theirs (gethash there romacs-agent-colleagues--leads))
           (unless (equal mine theirs)
             (push (cl-list* theirs here there (if (eq how 'unread) 'same-file how) rest) (gethash mine shared))))))
-    (setq romacs-agent-colleagues--shared shared)))
+    (setq romacs-agent-colleagues--roots roots
+          romacs-agent-colleagues--shared shared)))
 
 ;;; Rounds
 
@@ -285,13 +290,13 @@ lines that needs."
 (defun romacs-agent-colleagues--worktrees (id lead)
   "The worktrees session ID works in, LEAD its lead: a lead's are its
 tasks' too."
-  (let ((made (romacs-agent-colleagues--made id))
-        (used (romacs-agent-places-recent id)))
-    (cl-loop for root being the hash-keys of romacs-agent-colleagues--leads using (hash-values leads)
-             when (and (member lead leads)
-                       (or (equal id lead) (equal root made)
-                           (>= (alist-get root used 0 nil #'equal) romacs-agent-colleagues--uses)))
-             collect root)))
+  (let ((roots (gethash lead romacs-agent-colleagues--roots)))
+    (if (equal id lead) roots
+      (let ((made (romacs-agent-colleagues--made id)) (used (romacs-agent-places-recent id)))
+        (cl-loop for root in roots
+                 when (or (equal root made)
+                          (>= (alist-get root used 0 nil #'equal) romacs-agent-colleagues--uses))
+                 collect root)))))
 
 (defun romacs-agent-colleagues--sharing (id &optional with)
   "What session ID shares with session WITH, or with every colleague:
