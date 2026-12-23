@@ -109,8 +109,9 @@
      (should (equal '(8 6 jpeg) (gnosis-image--dimensions jpeg)))
      (let ((scene (gnosis-image-resolve (gnosis-image-import jpeg))))
        (should (equal 8 (alist-get 'width scene)))
-       (should-error (when noninteractive (gnosis-image--decode scene) t)
-                     :type 'user-error)))))
+       ;; Headless, a JPEG imports but cannot be decoded; say so.
+       (when noninteractive
+         (should-error (gnosis-image--decode scene) :type 'user-error))))))
 
 (ert-deftest gnosis-image-invalid-regions-publish-nothing ()
   (gnosis-test-with-db
