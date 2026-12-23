@@ -72,9 +72,10 @@ impl Tessellated {
 
     /// The layers a pass draws, with STATS.
     pub(in crate::renderer) fn finish(self, stats: GlyphRenderStats) -> GlyphLayers {
-        let [backgrounds, fringes, overlay_backgrounds] = self.backgrounds.finish();
+        let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
+            windows: u32::try_from(windows).unwrap_or(u32::MAX),
             fringes,
             overlay_backgrounds,
             borders: self.borders,

@@ -269,7 +269,7 @@ Each entry in CHANGES is (START END VALUE), with nil to remove invisibility."
 ;; A fence's colours are many runs, none with a mark: the pass over them
 ;; is most of what a chunk of a streamed fence costs.
 (ert-deftest romacs-markdown-hide-markup-leaves-code-and-plain-runs ()
-  "Only the marks of inline elements are hidden, not what looks like them."
+  "A fence's marks and inline elements' are hidden, not what looks like them."
   (with-temp-buffer
     (insert "```\nlet a = f(1) * b_c;\n```\n\nSome **bold** words - and a * b.\n")
     (romacs-markdown-fontify-region (point-min) (point-max))
@@ -279,7 +279,7 @@ Each entry in CHANGES is (START END VALUE), with nil to remove invisibility."
       (goto-char (point-min))
       (search-forward "**bold")
       (let ((open (match-beginning 0)))
-        (should (equal hidden (list open (1+ open) (+ open 6) (+ open 7))))))))
+        (should (equal hidden (append '(1 2 3 25 26 27) (list open (1+ open) (+ open 6) (+ open 7)))))))))
 
 ;; What a chunk of a stream costs is what it changed, not its block.
 (defun romacs-markdown-tests--hidden-from (seed chunk)

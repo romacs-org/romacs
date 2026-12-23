@@ -379,13 +379,8 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A world built over a tree whose Romacs Lisp signals is built, and its
-/// preparation says each error with its file and line (`lisp_errors`), for
-/// an installer to refuse.
-#[test]
-fn a_world_built_over_broken_lisp_says_which_file_and_line() {
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-lisp-errors-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+/// A runtime tree in HOME of links to the checkout's Lisp and data.
+fn linked_tree(home: &std::path::Path) -> std::path::PathBuf {
     let tree = home.join("tree");
     std::fs::create_dir_all(&tree).unwrap();
     let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
@@ -393,10 +388,28 @@ fn a_world_built_over_broken_lisp_says_which_file_and_line() {
         let linked = std::process::Command::new("cp").arg("-as").arg(checkout.join(dir)).arg(tree.join(dir)).status().unwrap();
         assert!(linked.success(), "a tree of links to the checkout's {dir}");
     }
+    tree
+}
+
+/// Put a copy of FILE's Lisp in its link's place that signals at its end,
+/// after its `provide`: the Lisp it had.
+fn break_library(file: &std::path::Path) -> String {
+    let text = std::fs::read_to_string(file).unwrap();
+    std::fs::remove_file(file).unwrap();
+    std::fs::write(file, format!("{text}\n(error \"broken on purpose\")\n")).unwrap();
+    text
+}
+
+/// A world built over a tree whose Romacs Lisp signals is built, and its
+/// preparation says each error with its file and line (`lisp_errors`), for
+/// an installer to refuse.
+#[test]
+fn a_world_built_over_broken_lisp_says_which_file_and_line() {
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-lisp-errors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let tree = linked_tree(&home);
     let popup = tree.join("lisp/ui/romacs-popup.el");
-    let text = std::fs::read_to_string(&popup).unwrap();
-    std::fs::remove_file(&popup).unwrap();
-    std::fs::write(&popup, format!("{text}\n(error \"broken on purpose\")\n")).unwrap();
+    break_library(&popup);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .args(["--loadup", "--world-store"]).arg(home.join("worlds")).arg("--world-build")
         .env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache")).env("ROMACS_RUNTIME_ROOT", &tree)
@@ -413,4 +426,64 @@ fn a_world_built_over_broken_lisp_says_which_file_and_line() {
     assert_eq!(errors[0]["file"], named.to_string_lossy().as_ref(), "{prepared}");
     assert!(errors[0]["line"].as_u64().is_some_and(|line| line > 1), "{prepared}");
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `--world-preload LIB --batch` restores a world whose build also loaded
+/// LIB. A Romacs that session starts in the same store, as a test does,
+/// restores the ordinary batch world, which lacks it.
+#[test]
+fn a_preloaded_world_is_the_session_s_alone() {
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-preload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let store = home.join("worlds");
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).arg("--world-store").arg(&store).args(args)
+            .env("HOME", &home).env("ROMACS_WORLD_STORE", &store).env("ROMACS_DIAGNOSTICS", "1")
+            .env_remove("ROMACS_WORLD").output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "{args:?}: {said}");
+        said
+    };
+    run(&["--world-preload", "ert", "--world-build", "--batch"]);
+    run(&["--world-build", "--batch"]);
+    let said = run(&["--world-preload", "ert", "-Q", "--batch", "--eval", "(progn (princ (format \"OWN %S\" (featurep 'ert)))
+        (call-process (expand-file-name invocation-name invocation-directory) nil t nil \"-Q\" \"--batch\"
+                      \"--eval\" \"(princ (format \\\"CHILD %S\\\" (featurep 'ert)))\")
+        (princ (buffer-string)))"]);
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(said.contains("OWN t") && said.contains("CHILD nil"), "{said}");
+    assert_eq!(said.matches(r#""mode":"restored""#).count(), 2, "both restore a world: {said}");
+}
+
+/// A preloaded library that signals, even after its `provide`, fails the
+/// world's preparation and every session, booted from source or restored,
+/// and one that is not there does too. Repaired, it serves at once.
+#[test]
+fn a_preloaded_library_that_signals_fails_the_session() {
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-preload-broken-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let tree = linked_tree(&home);
+    let ert = tree.join("lisp/elisp/test/ert.el");
+    let text = break_library(&ert);
+    let run = |worlds: &str, library: &str, args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).arg("--world-store").arg(home.join("worlds"))
+            .args(["--world-preload", library]).args(args)
+            .env("HOME", &home).env("ROMACS_RUNTIME_ROOT", &tree).env("ROMACS_WORLD", worlds).env("ROMACS_DIAGNOSTICS", "1")
+            .env_remove("ROMACS_LISP_DIR").output().unwrap();
+        (output.status.success(), format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+    };
+    let (build, session) = (["--world-build", "--batch"], ["-Q", "--batch", "--eval", "(princ \"RAN\")"]);
+    for (worlds, args) in [("off", &session[..]), ("on", &build), ("on", &build), ("on", &session)] {
+        let (ok, said) = run(worlds, "ert", args);
+        assert!(!ok && said.contains("broken on purpose") && !said.contains("RAN"), "{worlds} {args:?}: {said}");
+        assert_eq!(said.contains(r#""mode":"restored""#), worlds == "on" && args == session, "{said}");
+    }
+    let (ok, said) = run("off", "no-such-library", &session);
+    assert!(!ok && said.contains("no library no-such-library"), "{said}");
+    std::fs::write(&ert, text).unwrap();
+    assert!(run("on", "ert", &build).0, "a repaired library waits for no retry");
+    let (ok, said) = run("on", "ert", &session);
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(ok && said.contains("RAN") && said.contains(r#""mode":"restored""#), "{said}");
 }

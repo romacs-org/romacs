@@ -163,7 +163,8 @@ any message content."
 (defun romacs-mail-html--rpc-params (msg policy)
   "Build daemon `html' RPC parameter object for MSG and POLICY plist."
   (romacs-agent-rpc-object
-   "message" (gethash "id" msg)
+   "message" (romacs-mail-name msg)
+   "digest" (gethash "digest" msg :null)
    "allow_scripts" (if (plist-get policy :allow-scripts) t :false)
    "allow_remote_media" (if (plist-get policy :allow-remote-media) t :false)
    "block_forms" (if (plist-get policy :block-forms) t :false)))
@@ -203,13 +204,12 @@ any message content."
   (when (romacs-mail-html--owned-temp-p path dir)
     (ignore-errors (delete-file path))))
 
-(defun romacs-mail-html--write-temp (msg html)
-  "Write hardened HTML for MSG into a mode 0600 file in the mail tmp dir."
-  (let* ((dir (romacs-mail-html--tmp-dir))
-         (id (or (and (hash-table-p msg) (gethash "id" msg)) 0)))
+(defun romacs-mail-html--write-temp (html)
+  "Write the hardened HTML into a mode 0600 file in the mail tmp dir."
+  (let ((dir (romacs-mail-html--tmp-dir)))
     (make-directory dir t)
     (ignore-errors (set-file-modes dir #o700))
-    (let ((path (make-temp-file (expand-file-name (format "html-%s-" id) dir) nil ".html")))
+    (let ((path (make-temp-file (expand-file-name "html-local-" dir) nil ".html")))
       (set-file-modes path #o600)
       (let ((coding-system-for-write 'utf-8)) (write-region html nil path nil 'silent))
       path)))
@@ -268,7 +268,7 @@ are inlined; local hardening is reserved for decrypted or daemon-unseen HTML."
   "Harden MSG under POLICY and call CALLBACK with file and daemon directory.
 Uses local hardening when decrypted HTML must be used, else daemon RPC `html'."
   (if (romacs-mail-html--use-local-p msg body-html)
-      (funcall callback (romacs-mail-html--write-temp msg (romacs-mail-html-harden body-html policy)) nil)
+      (funcall callback (romacs-mail-html--write-temp (romacs-mail-html-harden body-html policy)) nil)
     (if (and (romacs-mail-connected-p) (not (romacs-mail-find-capable-p "html")))
         (romacs-mail--notify "Mail daemon does not support HTML rendering" 'error)
       (romacs-mail-request
@@ -392,6 +392,7 @@ daemon-unseen HTML).  ORIGIN guards automatic opens against stale replies."
     (select-window win)
     (goto-char pos)
     (when-let* ((fn (get-text-property pos 'romacs-mail-html-action)))
+      (romacs-mail-point-seen)
       (funcall fn))))
 
 (defvar-keymap romacs-mail-html--row-map

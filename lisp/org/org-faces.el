@@ -444,9 +444,11 @@ This face applies to the #+TITLE:, #+SUBTITLE:, #+AUTHOR:,
 #+EMAIL: and #+DATE: keywords."
   :group 'org-faces)
 
-(defface org-block `((t :inherit shadow
-			,@(and (>= emacs-major-version 27) '(:extend t))))
+(defface org-block '((t :extend t))
   "Face used for text inside various blocks.
+
+A source, example or export block stands on a box of its own.  Give this
+face a background to have that instead.
 
 It is always used for source blocks.  You can refine what face
 should be used depending on the source block language by setting,

@@ -72,7 +72,6 @@
           (cursor "#9099d9")
           (bg-mode-line "#50269a") (bg-mode-line-inactive "#141414") (fg-mode-line-inactive "#756b59")
           (bg-region "#3e4451") (bg-highlight "#7030af") (bg-paren "#7030af")
-          (bg-block "#2f0c3f") (bg-block-delimiter "#38325c")
           (prompt "#d2b580") (link "#4cc9f0")
           (keyword "#b395db") (function "#c28fea") (string "#aacb75") (comment "#756b59")
           (variable "#00a6a6") (constant "#72b6e4") (type "#00b8ad") (builtin "#d0a3e8")

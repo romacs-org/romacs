@@ -62,7 +62,7 @@ fn is_headless_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool 
         let Some(flag) = arg.to_str() else { continue };
         match flag {
             "--" => return false,
-            "--serve" | "--world-store" | "--wayland" | "--geometry" | "--gc-floor"
+            "--serve" | "--world-store" | "--world-preload" | "--wayland" | "--geometry" | "--gc-floor"
             | "-l" | "-load" | "--load" | "-f" | "-funcall" | "--funcall" | "-e"
             | "-eval" | "--eval" | "-execute" | "--execute" | "--restore" => {
                 let _ = iter.next();
