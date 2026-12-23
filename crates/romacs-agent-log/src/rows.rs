@@ -63,7 +63,7 @@ pub struct SessionRow {
 }
 
 /// The process whose life a busy row's state depends on: its pid and start time.
-pub type Host = (u32, Option<u64>);
+pub(crate) type Host = (u32, Option<u64>);
 
 /// Whether the process PID runs and is the one that started at START, when
 /// that was recorded.
