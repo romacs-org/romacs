@@ -266,8 +266,8 @@ this one, given to its parent."
                        :context-window (romacs-agent-context-window session)
                        :cost (romacs-agent-cost session) :limited (romacs-agent-limited session)
                        :attempt-provider (romacs-agent--attempt-provider session))))
-    (romacs-agent--apply-driver-state session (if (plist-get event :keep-asks) '(:ask-running nil)
-                                                '(:asks nil :questions nil :ask-running nil)))
+    (romacs-agent--apply-driver-state session (if (plist-get event :keep-asks) '(:turn-open nil)
+                                                '(:asks nil :questions nil :turn-open nil)))
     (romacs-agent--apply-completed-turn session (romacs-agent--completed-turn before event room)
                                         (romacs-agent--cut-end-told-p session event))
     ;; Seen live only: a replay's, a copy's or a worker's fold says nothing now.
@@ -301,6 +301,7 @@ through, a refusal of that login is kept no more
     (setf (romacs-agent-model session) (or (plist-get event :model) (romacs-agent-model session))
           (romacs-agent-harness-session session) native
           (romacs-agent-state session) 'running)
+    (when (plist-get event :turn-open) (romacs-agent--apply-driver-state session '(:turn-open t)))
     (when (and native (not (equal native before)))
       ;; Replayed, its segments are kept now and its manifest once caught up.
       (if (romacs-agent--manifest-later session)
@@ -385,7 +386,7 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
     (maphash (lambda (id _) (funcall romacs-agent--forget-ask-function session id))
              (romacs-agent-approvals session)))
   (clrhash (romacs-agent-approvals session))
-  (romacs-agent--apply-driver-state session '(:asks nil :questions nil :ask-running nil)))
+  (romacs-agent--apply-driver-state session '(:asks nil :questions nil :turn-open nil)))
 
 (defun romacs-agent--apply-run-event (session event)
   "Start SESSION's run from EVENT on the currently defined driver: its
@@ -412,9 +413,6 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
     (if (romacs-agent--auto-answer-p session event)
         (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
           (run-at-time 0 nil romacs-agent--auto-answer-function session id))
-      ;; A written turn may still be waiting for its input echo.
-      (unless (romacs-agent-asks session)
-        (romacs-agent--apply-driver-state session (list :ask-running (eq (romacs-agent-state session) 'running))))
       (romacs-agent--set-asks session (cons id (romacs-agent-asks session)))
       (when (plist-get event :questions)
         (romacs-agent--set-questions session (cons id (romacs-agent-questions session))))
@@ -427,8 +425,8 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
     (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
     (when (eq (romacs-agent-state session) 'waiting-approval)
       (setf (romacs-agent-state session)
-            (if (and (null remaining) (plist-get (romacs-agent-driver-state session) :ask-running)) 'running
-              (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)))))))
+            (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)
+                                          (plist-get (romacs-agent-driver-state session) :turn-open))))))
 
 (defun romacs-agent--finish-selection-resume (session)
   "Clear SESSION's wait for the replacement host, leaving later selections alone."
@@ -508,7 +506,7 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
                               :forked (list (plist-get event :from) (plist-get event :seq-from)))))
     ('selection (romacs-agent--apply-selection-event session event))
     ('run (romacs-agent--apply-run-event session event))
-    ('handshake (romacs-agent--apply-driver-state session (plist-get event :state)))
+    ('handshake (romacs-agent--apply-handshake session (plist-get event :state)))
     ('input (romacs-agent--apply-input-event session event))
     ;; A plan offered to proceed with is a fact of the session, kept with
     ;; it: a replayed one counts, as a restart brings it back.

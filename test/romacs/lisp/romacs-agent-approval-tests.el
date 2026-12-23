@@ -161,5 +161,84 @@
 (ert-deftest romacs-agent-approval-agy-turn ()
   (romacs-agent-approval-tests--turn 'agy))
 
+(defun romacs-agent-approval-tests--wake (harness &optional end)
+  (pcase harness
+    ('claude (romacs-mcp--object "type" "system" "subtype" "init" "session_id" "s"))
+    ('codex (romacs-mcp--object "method" "turn/started" "params"
+                                (romacs-mcp--object "threadId" "s" "turn" (romacs-mcp--object "id" "t2"))))
+    ('agy (romacs-mcp--object
+           "method" "session/update" "params"
+           (romacs-mcp--object "sessionId" "s" "update"
+                               (if end (romacs-mcp--object "sessionUpdate" "usage_update")
+                                 (romacs-mcp--object "sessionUpdate" "agent_message_chunk" "content"
+                                                     (romacs-mcp--object "type" "text" "text" "awake"))))))))
+
+(defun romacs-agent-approval-tests--reattach (session seq)
+  (cl-letf (((symbol-function 'process-put) #'ignore)
+            ((symbol-function 'romacs-agent--kept) #'ignore)
+            ((symbol-function 'romacs-agent--send-held) #'ignore))
+    (let ((romacs-agent-caught-up-functions nil) (romacs-agent--advance-function nil))
+      (romacs-agent--supervisor-attached session 'proc (romacs-mcp--object "ring" t "state" "ask" "seq" seq)))))
+
+(defun romacs-agent-approval-tests--reply (session)
+  (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+        (id (car (hash-table-keys (romacs-agent-approvals session))))
+        (reply nil))
+    (puthash "s" session romacs-agent--sessions)
+    (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object) (setq reply object)))
+              ((symbol-function 'romacs-agent--note) #'ignore))
+      (if (eq romacs-agent-approval-policy 'allow)
+          (romacs-agent--allow-tool-calls session)
+        (romacs-agent-respond session id t))
+      (should reply))))
+
+(defun romacs-agent-approval-tests--own-turn (harness)
+  (dolist (reattach '(t nil))
+    (dolist (romacs-agent-approval-policy '(ask allow))
+      (let* ((romacs-agent-event-functions nil)
+             (session (romacs-agent--make :id "s" :state 'idle :harness harness :provider (symbol-name harness)
+                                          :harness-session "s" :caught-up t :driver-state (list :ready t)))
+             (prompt (funcall (romacs-agent--harness-get session :input) session "work" 1))
+             (seq 0))
+        (cl-flet ((feed (key line)
+                    (romacs-agent--record session (romacs-mcp--object "seq" (cl-incf seq) key line))))
+          (feed "in" prompt)
+          (feed "out" (romacs-agent-approval-tests--end harness prompt))
+          (feed "out" (romacs-agent-approval-tests--wake harness))
+          (when reattach
+            (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore))
+              (romacs-agent--connection-closed session))
+            (setf (romacs-agent-caught-up session) nil))
+          (feed "out" (romacs-agent-approval-tests--request harness "own"))
+          (when reattach (romacs-agent-approval-tests--reattach session seq))
+          (should (eq (null (romacs-agent-asks session)) (eq romacs-agent-approval-policy 'allow)))
+          (feed "in" (romacs-agent-approval-tests--reply session))
+          (should (zerop (hash-table-count (romacs-agent-approvals session))))
+          (should (eq (romacs-agent-state session) 'running))
+          (should-not (romacs-agent--goes-p session (romacs-agent-item "queued" :kind 'next)))
+          (feed "out" (if (eq harness 'agy) (romacs-agent-approval-tests--wake harness t)
+                        (romacs-agent-approval-tests--end harness prompt)))
+          (romacs-agent--apply-event session '(:type answered :request-id "own"))
+          (should (eq (romacs-agent-state session) 'idle)))))))
+
+(ert-deftest romacs-agent-approval-claude-own-turn ()
+  (romacs-agent-approval-tests--own-turn 'claude))
+
+(ert-deftest romacs-agent-approval-codex-own-turn ()
+  (romacs-agent-approval-tests--own-turn 'codex))
+
+(ert-deftest romacs-agent-approval-agy-own-turn ()
+  (romacs-agent-approval-tests--own-turn 'agy))
+
+(ert-deftest romacs-agent-approval-steer-before-echo ()
+  (let ((session (romacs-agent-approval-tests--session))
+        (romacs-agent-approval-policy 'ask))
+    (setf (romacs-agent-state session) 'idle)
+    (romacs-agent--record session (romacs-mcp--object "seq" 1 "out" (json-parse-string romacs-agent-approval-tests--bash)))
+    (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ wire &optional _journal) (should wire))))
+      (romacs-agent--input session "steer"))
+    (romacs-agent--apply-record-event session '(:type approval-withdrawn :request-id "b1"))
+    (should (eq (romacs-agent-state session) 'running))))
+
 (provide 'romacs-agent-approval-tests)
 ;;; romacs-agent-approval-tests.el ends here

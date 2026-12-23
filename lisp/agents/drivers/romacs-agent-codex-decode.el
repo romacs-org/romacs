@@ -137,7 +137,11 @@ owed lines."
                       (cl-some (lambda (q) (eq (gethash "isSecret" q) t)) (gethash "questions" params))))
          (event (unless secret (romacs-agent--codex-request-event handle wire))))
     (if event
-        (list (append event (list :approval-wire wire)))
+        (append (when-let* ((turn (gethash "turnId" params))
+                            ((stringp turn)) ((not (member turn (plist-get state :ended))))
+                            ((not (romacs-agent--codex-other-thread-p (plist-get state :thread) method params))))
+                  (list '(:type handshake :state (:turn-open t))))
+                (list (append event (list :approval-wire wire))))
       (append (when secret
                 (list (list :type 'status :text "Codex asked for a secret: answer it in Codex's own client")))
               (list (list :type 'handshake
@@ -344,7 +348,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
   (when-let* ((turn (gethash "turn" params))
               (id (gethash "id" turn)))
     (unless (member id (plist-get state :ended))
-      (list (list :type 'handshake :state (list :turn id))))))
+      (list (list :type 'handshake :state (list :turn id :turn-open t))))))
 
 (defun romacs-agent--codex-turn-completed-events (state reply params)
   "Decode completed turn PARAMS with driver STATE and last REPLY."
