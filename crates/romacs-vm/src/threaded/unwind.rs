@@ -12,6 +12,8 @@ pub(crate) enum Escape {
     Normal(Value),
     Throw(Value, Value),
     Signal(Value, Value),
+    /// An error OBJECT, the one its handler receives. CONDITIONS is nil from
+    /// Lisp's `signal`, which names it, until `prepare_signal`'s search.
     Error { condition: Value, object: Value, conditions: Value, target: Option<usize> },
 }
 impl Engine<'_> {
@@ -129,7 +131,11 @@ pub(super) fn unbind_from<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, n: usize
 #[inline(never)]
 pub(super) fn signal_hook<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, failed_depth: Option<usize>) -> bool {
     let form = m.leaf((), |e, ()| {
-        let Some(&Escape::Signal(condition, data)) = e.escape.as_ref() else { return None };
+        let (condition, data) = match *e.escape.as_ref()? {
+            Escape::Signal(condition, data) => (condition, data),
+            Escape::Error { condition, object, .. } => (condition, e.vm.cons_pair_if(object)?.1),
+            _ => return None,
+        };
         let slot = e.vm.slot("signal-hook-function");
         let hook = e.vm.variable_value(slot).ok()?;
         if hook == Value::NIL || hook == Value::UNBOUND || speculative(e, condition) { return None; }

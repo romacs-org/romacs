@@ -169,16 +169,17 @@ pub(super) fn prepare_signal<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, hooke
 fn prepare<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, hooked: bool, failed_depth: Option<usize>, debugger: bool) -> bool {
     // Only a signal is the hook's, and only one not yet normalized searched:
     // a throw or a region's normal end routes with no Lisp at all.
-    let signal = m.leaf((), |e, ()| matches!(e.escape, Some(Escape::Signal(..))));
+    let signal = m.leaf((), |e, ()| matches!(e.escape, Some(Escape::Signal(..) | Escape::Error { conditions: Value::NIL, .. })));
     if !signal {
         return false;
     }
     let mut replaced = !hooked && signal_hook(m, gc.by_ref(), failed_depth);
     let signalled = m.leaf((), |e, ()| {
-        let Some(&Escape::Signal(condition, data)) = e.escape.as_ref() else { return false };
-        let object = e.vm.list_value(&[condition]);
-        let index = object.index(3).unwrap();
-        e.vm.conses.set_cdr(index, data);
+        let (condition, object) = match e.escape {
+            Some(Escape::Signal(condition, data)) => (condition, e.vm.alloc_cons(condition, data)),
+            Some(Escape::Error { condition, object, .. }) => (condition, object),
+            _ => return false,
+        };
         let conditions = e.vm.signal_conditions(condition);
         e.escape = Some(Escape::Error { condition, object, conditions, target: None });
         true

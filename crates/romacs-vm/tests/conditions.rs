@@ -150,11 +150,57 @@ fn an_error_object_is_signalled_again_from_either_argument() {
         ("(signal '(5 1))", "(wrong-type-argument symbolp 5)"),
         ("(signal '(error 1) '(2))", "(wrong-type-argument symbolp (error 1))"),
         ("(signal \"s\" 1)", "(wrong-type-argument symbolp \"s\")"),
-        // A condition nobody defined is signalled as it is, either way.
-        ("(signal 'no-such-condition '(1))", "(no-such-condition 1)"),
-        ("(signal nil '(no-such-condition 1))", "(no-such-condition 1)"),
     ] {
         assert_eq!(signalled(&mut vm, call), expected, "{call}");
+    }
+}
+
+/// eval.c `signal_or_quit`: an error object is one by its car's
+/// `error-conditions`.
+#[test]
+fn an_error_object_must_name_a_condition() {
+    let mut vm = Vm::new();
+    for call in ["(signal '(no-such 1))", "(signal nil '(no-such 1))", "(signal nil '(no-such . 1))"] {
+        assert_eq!(signalled(&mut vm, call), r#"(error "Invalid error symbol" no-such)"#, "{call}");
+    }
+    assert_eq!(signalled(&mut vm, "(signal nil '(t 1))"), r#"(error "Invalid error symbol" t)"#);
+    for call in ["(signal nil '(nil))", "(signal nil '(nil 1))"] {
+        assert_eq!(signalled(&mut vm, call), r#"(error "Invalid error symbol")"#, "{call}");
+    }
+    vm.eval_source("(put 'made-here 'error-conditions '(made-here error))").unwrap();
+    assert_eq!(signalled(&mut vm, "(signal nil '(made-here 1))"), "(made-here 1)");
+}
+
+/// An error object signalled again is the one every handler receives, past
+/// a collection, the hook, a `handler-bind` and a cleanup.
+#[test]
+fn an_error_object_signalled_again_keeps_its_identity() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let mut value = |source: &str| vm.eval_source(source).and_then(romacs_vm::Local::display).unwrap_or_else(|error| panic!("{source}: {error}"));
+    for call in ["(signal nil x)", "(signal x)", "(signal x nil)", "(funcall 'signal nil x)", "(condition-case f (signal nil x) (error (signal nil f)))",
+        "(unwind-protect (signal nil x) (garbage-collect))", "(let ((signal-hook-function (lambda (&rest _) (garbage-collect)))) (signal x))"] {
+        let source = format!("(let ((x (list 'error 5))) (condition-case e {call} (error (list (eq x e) e))))");
+        assert_eq!(value(&source), "(t (error 5))", "{call}");
+    }
+    assert_eq!(value("(let ((x (list 'error 5)) got) (condition-case e (handler-bind-1 (lambda () (signal nil x)) 'error (lambda (o) (setq got (eq o x)))) (error (list got (eq x e)))))"), "(t t)");
+    assert_eq!(value("(let (got) (condition-case e (let ((signal-hook-function (lambda (c d) (setq got (list c d))))) (signal '(error 5))) (error got)))"), "(error (5))");
+}
+
+/// lisp.h `SYMBOLP`: a positioned symbol names its condition while the flag
+/// is set, and the handler's object keeps it.
+#[test]
+fn a_positioned_symbol_is_signalled_as_its_condition() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source("(setq positioned (position-symbol 'arith-error 3))").unwrap();
+    for (flag, call, expected) in [
+        ("t", "(signal positioned '(1))", "(caught t (1))"),
+        ("t", "(signal nil (list positioned 1))", "(caught t (1))"),
+        ("nil", "(signal positioned '(1))", "(wrong-type-argument symbolp t)"),
+    ] {
+        let source = format!("(condition-case e (let ((symbols-with-pos-enabled {flag})) {call}) (arith-error (list 'caught (symbol-with-pos-p (car e)) (cdr e)))             (error (list (car e) (nth 1 e) (symbol-with-pos-p (nth 2 e)))))");
+        assert_eq!(vm.eval_source(&source).and_then(romacs_vm::Local::display).as_deref(), Ok(expected), "{flag}: {call}");
     }
 }
 
