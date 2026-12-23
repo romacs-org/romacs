@@ -134,9 +134,8 @@ given per-line PREFIXES."
 (defvar-local romacs-markdown-code--source nil
   "Plist tracking the source Markdown block for this edit buffer:
 `:start', `:beg', `:end' markers, `:open' opening fence line, `:close'
-closing fence text, `:prefix' what its lines follow, `:body-text' original
-raw body text, and `:text' the code this buffer was opened with.  Nil for a
-copy.  Outlives a change of major mode.")
+closing fence text, and `:text' the code this buffer was opened with.  Nil
+for a copy.  Outlives a change of major mode.")
 (put 'romacs-markdown-code--source 'permanent-local t)
 
 (defun romacs-markdown-code--buffer (code)
@@ -250,9 +249,7 @@ read-only buffer opens as a copy (`romacs-markdown-code-open')."
                                     (goto-char start)
                                     (buffer-substring-no-properties start (line-end-position)))
                             :close (buffer-substring-no-properties (cdr body) (plist-get code :end))
-                            :prefix (plist-get code :prefix)
-                            :text (romacs-markdown-code-text code)
-                            :body-text (buffer-substring-no-properties (car body) (cdr body))))))
+                            :text (romacs-markdown-code-text code)))))
         ;; In the edit buffer, current as it is shown.
         (romacs-markdown-code-open code)
         (setq romacs-markdown-code--source source)
@@ -284,10 +281,9 @@ Signal a `user-error' if the block was deleted or modified since editing began."
                  (= (car cur-body) beg)
                  (= (cdr cur-body) end)
                  (string= cur-open (plist-get source :open))
-                 (string= (plist-get current :prefix) (plist-get source :prefix))
                  (string= (buffer-substring-no-properties end (plist-get current :end))
                           (plist-get source :close))
-                 (string= (buffer-substring-no-properties beg end) (plist-get source :body-text)))
+                 (string= (romacs-markdown-code-text current) (plist-get source :text)))
       (user-error "The code block is gone or changed in its buffer"))
     current))
 

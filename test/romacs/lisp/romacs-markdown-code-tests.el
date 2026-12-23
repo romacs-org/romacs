@@ -177,12 +177,14 @@ and takes point to its place in it."
 (ert-deftest romacs-markdown-code-edit-after-its-source-changed ()
   "An unchanged edit writes nothing over a source changed meanwhile, and a
 changed one is refused, for the fence's indentation as for the body."
-  (pcase-dolist (`(,from ,to ,source)
-                 '(("  ~~~" " ~~~" " ~~~\n\tpass\n  ~~~\n")
-                   ("\tpass" "\tfail" "  ~~~\n\tfail\n  ~~~\n")
-                   ("  ~~~\n\tpass\n  ~~~\n" "gone\n" "gone\n")))
+  (pcase-dolist (`(,text ,from ,to ,source)
+                 '(("  ~~~\n\t|pass\n  ~~~\n" "  ~~~" " ~~~" " ~~~\n\tpass\n  ~~~\n")
+                   ("  ~~~\n\t|pass\n  ~~~\n" "\tpass" "\tfail" "  ~~~\n\tfail\n  ~~~\n")
+                   ("  ~~~\n\t|pass\n  ~~~\n" "  ~~~\n\tpass\n  ~~~\n" "gone\n" "gone\n")
+                   ;; A marker as long, its tab wider.
+                   ("- ~~~\n\t|pass\n\t~~~\n" "- " "-\t" "-\t~~~\n\tpass\n\t~~~\n")))
     (dolist (edited '(nil t))
-      (romacs-markdown-code-tests--with "  ~~~\n\t|pass\n  ~~~\n"
+      (romacs-markdown-code-tests--with text
         (let ((markdown (current-buffer)))
           (romacs-markdown-code-tests--editing
             (should (equal (buffer-string) "  pass\n"))
