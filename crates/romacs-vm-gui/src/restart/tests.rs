@@ -513,6 +513,22 @@ fn a_session_that_did_not_end_answers_for_no_start() {
     assert!(left.goes_on(), "an attempt ends no process");
 }
 
+/// A target that showed only once it was given up, as its unit's start was
+/// still pending then: its answers are not its rollback's, which restored
+/// the kept image, even as the same build.
+#[test]
+fn a_target_that_came_late_is_not_its_rollback() {
+    let staged = Staged::new("late", "exit 0", Running::ended());
+    let plan = plan(&staged.plan).unwrap();
+    let mut late = Running::speaking("echo ready; read line", &["x", "--serve", &plan.server, "--restore", plan.image.to_str().unwrap()]);
+    staged.answers(late.0.id(), staged.dir.join("client").to_str().unwrap());
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    let outcome = attempt(&plan, &plan.old, &plan.keep, "rollback", &mut record);
+    assert!(matches!(&outcome, Outcome::Failed(why) if why.starts_with("identity")), "{outcome:?}");
+    assert!(record.left.is_empty() && late.goes_on());
+    assert_eq!(attempt(&plan, &plan.target, &plan.image, "target", &mut record), Outcome::Up { own: true }, "its own start takes it");
+}
+
 /// The old session ended, and another's server was given its number: that
 /// one serves, as any other session does.
 #[test]

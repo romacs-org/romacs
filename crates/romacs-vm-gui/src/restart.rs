@@ -432,7 +432,7 @@ fn attempt(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Rec
     let Some(why) = failed else { return Outcome::Up { own: answered.is_some_and(|pid| started(pid, &plan.server, image)) } };
     // One that answered, or one that does not yet, or no more, in the unit.
     let other = answered.into_iter().chain(unit::main_pid(&plan.server))
-        .find(|&pid| alive(pid) && !started(pid, &plan.server, image) && !record.left.contains(&pid));
+        .find(|&pid| alive(pid) && !started(pid, &plan.server, image) && !leftover(pid, plan, image, record));
     match other {
         Some(pid) => Outcome::Elsewhere(format!("process {pid}, which this restart did not start, serves {}: {why}", plan.server)),
         None => Outcome::Failed(why),
@@ -441,6 +441,13 @@ fn attempt(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Rec
 
 /// The process whose HEALTH this is.
 fn pid_of(health: &Json) -> Option<u32> { health["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) }
+
+/// Whether PID is no answer to the attempt restoring IMAGE: one of RECORD's
+/// `left`, or, for a rollback, the target, whose start may have been pending
+/// as `stop` looked for it. Its image's path is this restart's alone.
+fn leftover(pid: u32, plan: &Plan, image: &Path, record: &Record) -> bool {
+    record.left.contains(&pid) || image != plan.image && started(pid, &plan.server, &plan.image)
+}
 
 /// Whether HEALTH is what another session answers once its init is done: a
 /// build other than SIDE's, in a process the attempt restoring IMAGE did not start.
@@ -468,7 +475,7 @@ fn start(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
 
 /// What failed of SIDE, started as the server restoring IMAGE, None when it
 /// is up; and the process that answered last, which may be another's: that
-/// one, once its init is done, or one of RECORD's `left`, is waited for no longer.
+/// one, once its init is done, or a `leftover`, is waited for no longer.
 fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Record) -> (Option<String>, Option<u32>) {
     if let Err(why) = start(plan, side, image, label, record) { return (Some(format!("start: {why}")), None); }
     let deadline = Instant::now() + plan.ready;
@@ -484,7 +491,7 @@ fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
         let took = asked.elapsed();
         let (health, why) = assess(answer, took, side);
         let answering = health.as_ref().and_then(pid_of);
-        let left = answering.filter(|pid| record.left.contains(pid));
+        let left = answering.filter(|&pid| leftover(pid, plan, image, record));
         let why = left.map(|pid| format!("identity: process {pid}, which was to end, still answers")).or(why);
         pid = answering.or(pid);
         match why {
