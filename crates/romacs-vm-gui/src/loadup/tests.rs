@@ -119,7 +119,7 @@ fn failed_form_ends_its_file_but_not_the_drive() {
 }
 
 /// The outcome reported for the one load site, of the library `a`, of a
-/// file of FORMS, in which the variable `a' names that library's file.
+/// file of FORMS, in which the variable `a` names that library's file.
 fn outcome_of(forms: &str) -> Outcome {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("a.el");
