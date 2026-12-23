@@ -27,7 +27,13 @@
 When nil, follow `romacs-browser-dark-mode'.")
 
 (defvar-local romacs-browser-dark--applied nil
-  "Cons (PAGE . DARK-P) last pushed to this buffer's page, or nil.")
+  "Cons (PAGE . DARK-P) this buffer's page last took, or nil.")
+
+;; The calls wait on a page, and every other page's events on the batch.
+(defvar romacs-browser-dark--due nil
+  "The buffers whose pages get dark mode once the current batch of events
+is delivered, each (BUFFER . FORCE).  Non-nil FORCE sends it even if the
+page took the same state.")
 
 (defun romacs-browser-dark--set-option (symbol value)
   "Set dark-mode option SYMBOL to VALUE and reapply to all live browser buffers."
@@ -63,21 +69,21 @@ when set to `theme')."
     (_ (romacs-browser-dark--global-effective-p frame))))
 
 (defun romacs-browser-dark--apply-page (page dark-p)
-  "Push `prefers-color-scheme' and auto dark mode override DARK-P to PAGE."
+  "Push `prefers-color-scheme' and auto dark mode override DARK-P to PAGE.
+Signals the first failed call's error."
   (let ((scheme (if dark-p "dark" "light"))
         (enabled (if dark-p t :false)))
-    (ignore-errors
-      (romacs-browser-call page "Emulation.setEmulatedMedia"
-                           (list :features (vector (list :name "prefers-color-scheme" :value scheme)))
-                           2))
-    (ignore-errors
-      (romacs-browser-call page "Emulation.setAutoDarkModeOverride"
-                           (list :enabled enabled)
-                           2))))
+    (romacs-browser-call page "Emulation.setEmulatedMedia"
+                         (list :features (vector (list :name "prefers-color-scheme" :value scheme)))
+                         2)
+    (romacs-browser-call page "Emulation.setAutoDarkModeOverride"
+                         (list :enabled enabled)
+                         2)))
 
 (defun romacs-browser-dark--apply-buffer (&optional force)
   "Apply the effective dark mode to the current browser buffer's live page.
-With FORCE non-nil, sends the CDP calls even if the same state was sent."
+With FORCE non-nil, sends the CDP calls even if the page took the same
+state.  When they fail, the page's next state tries again."
   (when-let* ((page romacs-browser-page)
               ((fboundp 'romacs-browser-status))
               ((plist-get (romacs-browser-status) :running))
@@ -87,8 +93,29 @@ With FORCE non-nil, sends the CDP calls even if the same state was sent."
     (let* ((dark-p (romacs-browser-dark--effective-p))
            (key (cons romacs-browser-page dark-p)))
       (when (or force (not (equal romacs-browser-dark--applied key)))
-        (setq romacs-browser-dark--applied key)
-        (romacs-browser-dark--apply-page romacs-browser-page dark-p)))))
+        (setq romacs-browser-dark--applied nil)
+        (ignore-errors
+          (romacs-browser-dark--apply-page romacs-browser-page dark-p)
+          (setq romacs-browser-dark--applied key))))))
+
+(defun romacs-browser-dark--schedule (&optional force)
+  "Apply dark mode to this buffer's page once the current events are
+delivered, with FORCE if any event of theirs forces it.  Outside a
+batch, as when a page already loaded is shown, apply it now."
+  (if-let* ((due (assq (current-buffer) romacs-browser-dark--due)))
+      (when force (setcdr due t))
+    (push (cons (current-buffer) force) romacs-browser-dark--due))
+  (romacs-browser-dark--apply-due))
+
+(defun romacs-browser-dark--apply-due ()
+  "Apply the dark mode due, leaving the rest to the end of a newer batch
+of events that started while a page was waited on."
+  (while (and romacs-browser-dark--due (not romacs-browser--dispatching))
+    (pcase-let ((`(,buffer . ,force) (pop romacs-browser-dark--due)))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (romacs-browser-dark--apply-buffer force))))))
+
+(add-hook 'romacs-browser-dispatched-hook #'romacs-browser-dark--apply-due)
 
 (defun romacs-browser-dark--apply-all (&optional _theme)
   "Reapply dark mode to every live `romacs-browser-mode' buffer."
@@ -107,16 +134,16 @@ With FORCE non-nil, sends the CDP calls even if the same state was sent."
 (add-hook 'enable-theme-functions #'romacs-browser-dark--on-theme)
 
 (defun romacs-browser-dark--on-event (page type _plist)
-  "React to PAGE's event TYPE by applying or resetting dark mode state."
+  "React to PAGE's event TYPE by scheduling or resetting dark mode state."
   (pcase type
     ((or 'crashed 'dead 'start-failed)
      (setq romacs-browser-dark--applied nil))
     ('state
      (when (eq page romacs-browser-page)
-       (romacs-browser-dark--apply-buffer)))
+       (romacs-browser-dark--schedule)))
     ('load-finished
      (when (eq page romacs-browser-page)
-       (romacs-browser-dark--apply-buffer t)))))
+       (romacs-browser-dark--schedule t)))))
 
 (defun romacs-browser-toggle-dark-mode (&optional global)
   "Toggle dark mode for the current browser buffer.

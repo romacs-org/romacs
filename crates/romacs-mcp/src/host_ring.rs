@@ -265,10 +265,8 @@ impl StatusTracker {
             && let Some(msg) = payload.get("error").and_then(rpc_error_message)
         {
             self.failed = Some(msg);
-            if self.harness == "agy" || rpc_id_prefix(payload, "session/new:") || rpc_id_prefix(payload, "session/resume:") {
-                self.state = HostState::Unstarted;
-                self.done_seq = seq;
-            }
+            self.state = HostState::Unstarted;
+            self.done_seq = seq;
             return true;
         }
         false

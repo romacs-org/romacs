@@ -203,6 +203,20 @@ message; STARTED each (CWD OPTIONS) a child was started with."
       (should-not started)
       (cons (romacs-agent-worktree-tests--poll deferred) started))))
 
+(ert-deftest romacs-agent-worktree-delegation-refuses-an-unknown-choice ()
+  ;; A misspelt isolation is no shared checkout: nothing starts, and the
+  ;; caller is told what each takes.
+  (romacs-agent-worktree-tests--starting
+    (cl-flet ((delegate (&rest fields)
+                (romacs-agent-tools--delegate
+                 (apply #'romacs-mcp--object "task" "edit it" "cwd" temporary-file-directory fields))))
+      (pcase-dolist (`(,message . ,fields) '(("isolation must be one of shared, worktree" "isolation" "work-tree")
+                                             ("mode must be one of async, wait" "mode" "waiting")))
+        (should (equal (cadr (should-error (apply #'delegate fields) :type 'user-error)) message))
+        (should-not started))
+      (delegate "isolation" "shared" "mode" "async")
+      (should (= (length started) 1)))))
+
 (ert-deftest romacs-agent-worktree-delegated-child-runs-there ()
   (romacs-agent-worktree-tests--with
     (pcase-let* ((`(,task . ,started) (romacs-agent-worktree-tests--delegate repo))

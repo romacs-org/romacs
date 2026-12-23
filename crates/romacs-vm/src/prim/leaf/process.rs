@@ -467,7 +467,7 @@ impl Leaf<'_> {
             p.set(Slot::Status, run);
             self.process_tick(proc);
         }
-        if self.remote_try_signal(proc, signo).is_none() && self.local_child(proc).is_some() {
+        if self.remote_try_signal(proc, super::remote_proc::sent_number(signo)).is_none() && self.local_child(proc).is_some() {
             let gid = i32::try_from(gid).map_err(|_| Fault::Error("Invalid process group".into()))?;
             let _ = crate::host::kill(-gid, signo);
         }
@@ -558,6 +558,44 @@ mod tests {
                   (process-exit-status p)
                   (romacs--proc-get p 'raw-status-new)))"#).and_then(crate::Local::display);
         assert_eq!(result.as_deref(), Ok(r#"("run" t 7 nil)"#));
+    }
+
+    /// The child hears this system's own SIGTSTP and SIGCONT, whose numbers
+    /// Linux and macOS swap about. Its group is orphaned, so the kernel
+    /// stops none of it.
+    #[test]
+    fn stop_and_continue_send_the_systems_signals() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm.eval_source(r#"(let* ((out "")
+              (p (make-process :name "trap" :connection-type 'pipe :noquery t
+                   :command '("/bin/sh" "-c" "trap 'echo stop' TSTP; trap 'echo go' CONT; echo up; while :; do sleep 0.01; done")
+                   :filter #'(lambda (_p s) (setq out (concat out s)))))
+              (heard #'(lambda (word)
+                (let ((tries 0))
+                  (while (and (not (string-match word out)) (< tries 100))
+                    (setq tries (1+ tries))
+                    (accept-process-output p 0.1))))))
+            (funcall heard "up\n")
+            (stop-process p)
+            (funcall heard "stop\n")
+            (continue-process p)
+            (funcall heard "go\n")
+            (delete-process p)
+            out)"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok(r#""up\nstop\ngo\n""#));
+    }
+
+    /// `romacs--proc-signal` takes a signal's name, as `signal-process` does.
+    #[test]
+    fn a_signal_is_sent_by_name() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm.eval_source(r#"(let ((p (make-process :name "n" :connection-type 'pipe :noquery t :command '("/bin/sleep" "30"))))
+            (romacs--proc-signal p 'SIGTERM nil)
+            (while (eq (process-status p) 'run) (accept-process-output p 1))
+            (list (process-status p) (process-exit-status p)))"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("(signal 15)"));
     }
 
     #[test]

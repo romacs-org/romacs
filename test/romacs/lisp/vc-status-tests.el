@@ -708,6 +708,91 @@ that holds the git whose command line has the word `hold' names, until
     (should-not (file-exists-p (expand-file-name "scratch/note.txt" root)))
     (should-not (file-exists-p (expand-file-name "scratch/sub" root)))))
 
+(ert-deftest vc-status-discard-of-a-directory-named-tilde-spares-home ()
+  (vc-status-tests--with-repo
+    (let* ((home (file-name-as-directory (expand-file-name "home" scratch)))
+           (process-environment (cons (concat "HOME=" home) process-environment)))
+      (make-directory (concat home "empty") t)
+      (make-directory (concat root "~"))
+      (dolist (directory (list home (concat root "~/")))
+        (write-region "note\n" nil (concat directory "note") nil 'silent))
+      ;; Nothing below may reach a real home directory.
+      (should (equal (expand-file-name "~/") home))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "~/")))
+      (should-not (vc-status-tests--do #'vc-status-discard))
+      (should-not (file-exists-p (concat root "~")))
+      (should (file-exists-p (concat home "note")))
+      (should (file-directory-p (concat home "empty"))))))
+
+(ert-deftest vc-status-discard-never-follows-a-link-put-in-the-way ()
+  (vc-status-tests--with-repo
+    (let ((aside (expand-file-name "aside" scratch)))
+      (dolist (directory (list aside (expand-file-name "d" root)))
+        (make-directory (expand-file-name "empty" directory) t)
+        (vc-status-tests--write directory "note" "note\n"))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+      (let ((generation vc-change--generation) (deadline (+ (float-time) 5)))
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (_)
+                     (delete-directory (expand-file-name "d" root) t)
+                     (make-symbolic-link aside (expand-file-name "d" root))
+                     t)))
+          (call-interactively #'vc-status-discard)
+          (while (and (= generation vc-change--generation) (< (float-time) deadline)) (accept-process-output nil 0.05))))
+      (vc-status-tests--settle)
+      (should-not vc-change--writing)
+      (should (file-exists-p (expand-file-name "note" aside)))
+      (should (file-directory-p (expand-file-name "empty" aside))))))
+
+(ert-deftest vc-status-discard-never-follows-a-link-put-for-the-root ()
+  (vc-status-tests--with-repo
+    (let* ((top (directory-file-name root)) (moved (concat top "-moved")) (aside (expand-file-name "aside" scratch)))
+      (make-directory (expand-file-name "d" root))
+      (make-directory (expand-file-name "d" aside) t)
+      (dolist (file '("note" "d/note"))
+        (vc-status-tests--write root file "note\n")
+        (vc-status-tests--write aside file "note\n"))
+      (vc-status-tests--open root)
+      (dolist (row '("note" "d/"))
+        (goto-char (romacs-section-start (vc-status-tests--file 'untracked row)))
+        (let ((asked nil) (deadline (+ (float-time) 5)))
+          (cl-letf (((symbol-function 'y-or-n-p)
+                     (lambda (_) (rename-file top moved) (make-symbolic-link aside top) (setq asked t)))
+                    ((symbol-function 'vc-change-read-changed) #'ignore))
+            (call-interactively #'vc-status-discard)
+            (while (and (not asked) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+          (should asked))
+        (setq vc-change--writing nil)
+        (delete-file top)
+        (rename-file moved top))
+      (dolist (file '("note" "d/note")) (should (file-exists-p (expand-file-name file aside)))))))
+
+(ert-deftest vc-status-discard-sweeps-no-directories-behind-a-link ()
+  (vc-status-tests--with-repo
+    (let ((aside (expand-file-name "aside" scratch)) (d (expand-file-name "d" root))
+          (delete (symbol-function 'delete-file)) (deadline (+ (float-time) 5)))
+      (make-directory (expand-file-name "empty" aside) t)
+      (make-directory d)
+      (vc-status-tests--write d "note" "note\n")
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t))
+                ((symbol-function 'delete-file)
+                 (lambda (&rest args)
+                   (apply delete args)
+                   (when (string-suffix-p "/d/note" (car args)) (delete-directory d) (make-symbolic-link aside d))))
+                ((symbol-function 'vc-change-read-changed) #'ignore))
+        (call-interactively #'vc-status-discard)
+        (while (and (not (file-symlink-p d)) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+      (should (file-symlink-p d))
+      (should (file-directory-p (expand-file-name "empty" aside))))))
+
+(ert-deftest vc-change-path-is-inside-the-repository ()
+  (dolist (file '("a.txt" "~" "~/note" "~root/note" "d/~/x"))
+    (should (equal (vc-change-path file "/r/") (concat "/r/" file)))))
+
 (ert-deftest vc-status-discard-refused-when-the-index-moved-on ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")
@@ -723,6 +808,24 @@ that holds the git whose command line has the word `hold' names, until
     (should (string-match-p "changed since" (vc-status-tests--do #'vc-status-discard)))
     (should (equal (vc-status-tests--git root "show" ":b.txt") "staged elsewhere\n"))
     (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))))
+
+(ert-deftest vc-status-discard-refused-when-a-deleted-file-was-staged-again ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--git root "rm" "-q" "b.txt")
+    (vc-status-tests--open root)
+    (vc-status-tests--write root "b.txt" "precious\n")
+    (vc-status-tests--git root "add" "b.txt")
+    (goto-char (romacs-section-start (vc-status-tests--file 'staged "b.txt")))
+    (should (string-match-p "changed since" (vc-status-tests--do #'vc-status-discard)))
+    (should (equal (vc-status-tests--git root "show" ":b.txt") "precious\n"))
+    (should (equal (vc-status-tests--read root "b.txt") "precious\n"))
+    ;; Deleted as listed: brought back.
+    (vc-status-tests--git root "rm" "-qf" "b.txt")
+    (vc-status-refresh)
+    (vc-status-tests--settle)
+    (goto-char (romacs-section-start (vc-status-tests--file 'staged "b.txt")))
+    (should-not (vc-status-tests--do #'vc-status-discard))
+    (should (equal (vc-status-tests--read root "b.txt") "bee\n"))))
 
 (ert-deftest vc-status-partial-staging-keeps-the-last-newline ()
   (vc-status-tests--with-repo
@@ -847,6 +950,45 @@ that holds the git whose command line has the word `hold' names, until
           (vc-status-tests--settle)
           (should-not vc-change--writing))
       (set-file-modes (expand-file-name "ro" root) #o755))))
+
+(ert-deftest vc-status-commit-that-cannot-start-never-stays-busy ()
+  "HEAD was checked by then: the commit starts from that check's sentinel."
+  (pcase-dolist (`(,signal . ,said) '(((error "Too many open files") . "Too many open files") ((quit) . "Quit")))
+    (vc-status-tests--with-repo
+      (vc-status-tests--write root "a.txt" "z\n")
+      (vc-status-tests--git root "add" "a.txt")
+      (let* ((view (vc-status-tests--open root)) (change vc-change--change) (errors nil)
+             (head (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+             (deadline (+ (float-time) 5)) (make (symbol-function 'make-process)))
+        (cl-letf (((symbol-function 'make-process)
+                   (lambda (&rest args)
+                     (if (member "commit" (plist-get args :command)) (signal (car signal) (cdr signal)) (apply make args)))))
+          (vc-change-write "committed"
+                           (lambda ()
+                             (vc-git-commit root "m"
+                                            (vc-change-write-callback
+                                             view (lambda (error) (push error errors) (vc-change-applied view change "committed" error)))
+                                            :head head :branch "main")))
+          (while (and (not errors) (< (float-time) deadline))
+            (condition-case nil (accept-process-output nil 0.05) ((error quit) nil))))
+        (should (equal errors (list said)))
+        (vc-status-tests--settle)
+        (should-not vc-change--writing)))))
+
+(ert-deftest vc-status-marks-recompute-only-their-repository ()
+  (vc-status-tests--with-repo
+    (let* ((here root) (linked (file-name-as-directory (expand-file-name "linked" scratch))) (seen nil)
+           (recompute (symbol-function 'vc-status-worktrees--recompute)))
+      (vc-status-tests--git root "worktree" "add" "-q" "-b" "linked" linked)
+      (vc-status-tests--open here)
+      (vc-status-tests--open linked)
+      (vc-status-tests--with-repo
+        (vc-status-tests--open root)
+        (should (vc-status-worktrees-summary))
+        (cl-letf (((symbol-function 'vc-status-worktrees--recompute)
+                   (lambda () (push default-directory seen) (funcall recompute))))
+          (run-hook-with-args 'vc-change-marks-changed-functions (vc-change-marks-file 'Git here))))
+      (should (equal (sort seen #'string<) (sort (list here linked) #'string<))))))
 
 (ert-deftest vc-status-reword-beside-a-tag-of-the-branch-name ()
   (vc-status-tests--with-repo
@@ -1105,6 +1247,15 @@ that holds the git whose command line has the word `hold' names, until
           (should-not (vc-status-tests--worktree-rows)))
         (should-not (string-search "Listing failed" (refreshed)))
         (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))))
+
+(ert-deftest vc-status-says-why-looking-for-the-trunk-failed ()
+  (vc-status-tests--with-worktrees
+    (cl-letf (((symbol-function 'vc-git-review-trunk)
+               (lambda (_root callback) (funcall callback '(:error "fatal: no luck")) nil)))
+      (vc-status-refresh)
+      (vc-status-tests--settle)
+      (should (string-search "Listing failed: fatal: no luck" (buffer-string)))
+      (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0)))))))
 
 (ert-deftest vc-status-quit-listing-worktrees-is-a-quit ()
   "A quit as the listing starts goes on, and leaves nothing waited for."

@@ -2962,12 +2962,15 @@ Check at the action boundary, including after prompts or buffer setup hooks."
 
 (defun gnosis-review--scheduled-selection (ids)
   "Classify original IDS against current eligibility and native due dates.
-Return (ID . REASON) pairs, with reason due, deleted, suspended, ineligible
-or not-due.  Like explicit topic review, do not apply the global new limit."
+Return (ID . REASON) pairs, with reason due, deleted, suspended, ineligible,
+not-due or buried.  A due card is buried if it was buried for today or gives
+way to a sibling.  Like explicit topic review, ignore the global new limit."
   (when ids
     (let ((db (gnosis--ensure-db)) (today (gnosis--today-int))
           (exist-map (make-hash-table :test #'eql :size (length ids)))
-          (state-map (make-hash-table :test #'eql :size (length ids))))
+          (state-map (make-hash-table :test #'eql :size (length ids)))
+          (due-map (make-hash-table :test #'eql :size (length ids))))
+      (dolist (id (gnosis-study--filter-eligible ids t)) (puthash id t due-map))
       (dolist (row (gnosis-sqlite-select-batch db "SELECT id FROM themata WHERE id IN (%s)" ids))
         (puthash (car row) t exist-map))
       (dolist (row (gnosis-sqlite-select-batch db "SELECT thema_id, suspended, due_day FROM scheduler_state WHERE thema_id IN (%s)" ids))
@@ -2977,8 +2980,9 @@ or not-due.  Like explicit topic review, do not apply the global new limit."
                   (cons id (cond ((not (gethash id exist-map)) 'deleted)
                                  ((equal 1 (car st)) 'suspended)
                                  ((not (equal 0 (car st))) 'ineligible)
-                                 ((<= (cadr st) today) 'due)
-                                 (t 'not-due)))))
+                                 ((> (cadr st) today) 'not-due)
+                                 ((gethash id due-map) 'due)
+                                 (t 'buried)))))
               ids))))
 
 (defun gnosis-review-summary-scheduled ()
@@ -2998,9 +3002,9 @@ accepted answers affect scheduling; never convert practice evidence."
            (selection (gnosis-review--scheduled-selection ids))
            (counts (mapcar (lambda (reason)
                              (seq-count (lambda (row) (eq reason (cdr row))) selection))
-                           '(due deleted suspended ineligible not-due)))
+                           '(due deleted suspended ineligible not-due buried)))
            (description (apply #'format
-                               "Due: %d; excluded: %d deleted, %d suspended, %d ineligible, %d not yet due"
+                               "Due: %d; excluded: %d deleted, %d suspended, %d ineligible, %d not yet due, %d buried or sibling"
                                counts))
            (validate (lambda ()
                        (gnosis-review--check-summary-owner owner)

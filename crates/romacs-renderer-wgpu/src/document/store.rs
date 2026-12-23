@@ -97,6 +97,21 @@ struct Drag {
     to: (f32, f32),
 }
 
+/// A scroll under way: where it started and when, and when it last moved.
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    from: f32,
+    since: Instant,
+    at: Instant,
+}
+
+impl Glide {
+    /// The scroll going on from TOP, where it last moved to.
+    fn onward(self, top: f32) -> Self {
+        Self { from: top, since: self.at, at: self.at }
+    }
+}
+
 #[expect(clippy::struct_excessive_bools, reason = "independent view state flags")]
 struct Doc {
     source: Option<Arc<dyn PageSource>>,
@@ -107,6 +122,8 @@ struct Doc {
     column: Column,
     top: f32,
     target: f32,
+    /// The scroll from `top` to `target`, from its first tick on.
+    glide: Option<Glide>,
     invert: bool,
     background: [f32; 3],
     marks: Vec<DocumentMark>,
@@ -121,7 +138,6 @@ struct Doc {
     sized: bool,
     dirty: bool,
     failed: bool,
-    moving: bool,
 }
 
 /// Every document view of the render thread.
@@ -131,7 +147,6 @@ pub struct DocumentStore {
     sender: Sender<Message>,
     receiver: Receiver<Message>,
     scale: f32,
-    last_tick: Option<Instant>,
     /// Answers asked of engine threads and not yet taken.
     answers: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -139,7 +154,7 @@ pub struct DocumentStore {
 impl Default for DocumentStore {
     fn default() -> Self {
         let (sender, receiver) = channel();
-        Self { docs: HashMap::new(), events: Vec::new(), sender, receiver, scale: 1.0, last_tick: None, answers: Arc::default() }
+        Self { docs: HashMap::new(), events: Vec::new(), sender, receiver, scale: 1.0, answers: Arc::default() }
     }
 }
 
@@ -155,8 +170,8 @@ impl Doc {
     fn new(logical: (u32, u32)) -> Self {
         Self {
             source: None, sizes: Vec::new(), sizes_from: Sizes::Estimated, logical, fit: DocumentFit::Width, column: layout::column(&[], 1.0, px::of(logical.0)),
-            top: 0.0, target: 0.0, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
-            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, told: None, sized: false, dirty: true, failed: false, moving: false,
+            top: 0.0, target: 0.0, glide: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
+            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, told: None, sized: false, dirty: true, failed: false,
         }
     }
 
@@ -173,7 +188,9 @@ impl Doc {
         let scale = layout::fit_scale(self.fit, &self.sizes, self.surface());
         self.column = layout::column(&self.sizes, scale, self.surface().0);
         if let Some(anchor) = anchor {
+            let glide = self.glide;
             self.jump(self.column.height_at(anchor));
+            self.glide = glide.map(|glide| glide.onward(self.top));
             self.target = (self.top + ahead).clamp(0.0, self.column.most(self.surface().1));
         }
         self.drag = None;
@@ -183,12 +200,14 @@ impl Doc {
     fn jump(&mut self, top: f32) {
         self.top = top.clamp(0.0, self.column.most(self.surface().1));
         self.target = self.top;
+        self.glide = None;
         self.dirty = true;
     }
 
     fn scroll_by(&mut self, pixels: f32) {
         self.goal = None;
         self.target = (self.target + pixels).clamp(0.0, self.column.most(self.surface().1));
+        self.glide = self.glide.map(|glide| glide.onward(self.top));
     }
 
     fn goto(&mut self, page: u32, y: Option<f32>, center: bool) {
@@ -246,7 +265,7 @@ impl DocumentStore {
     pub fn busy(&self) -> bool {
         self.answers.load(std::sync::atomic::Ordering::Relaxed) > 0
             || self.docs.values().any(|doc| {
-                doc.moving || !doc.asked.is_empty() || doc.sizes_from == Sizes::Asked || (doc.source.is_none() && !doc.failed)
+                doc.glide.is_some() || !doc.asked.is_empty() || doc.sizes_from == Sizes::Asked || (doc.source.is_none() && !doc.failed)
             })
     }
 
@@ -315,8 +334,7 @@ impl DocumentStore {
     pub fn wheel(&mut self, id: u32, pixels: f32) {
         if let Some(doc) = self.docs.get_mut(&id) {
             doc.scroll_by(pixels);
-            doc.top = doc.target;
-            doc.dirty = true;
+            doc.jump(doc.target);
         }
     }
 
@@ -369,19 +387,17 @@ impl DocumentStore {
 
     /// Take what engine threads sent, move scrolls, and redraw what changed.
     pub fn tick(&mut self, now: Instant, host: &mut dyn DocumentGpuHost) -> Ticked {
-        let elapsed = self.last_tick.map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
-        self.last_tick = Some(now);
         self.receive(host);
         let mut ticked = Ticked::default();
         let scale = self.scale;
         let ids: Vec<u32> = self.docs.keys().copied().collect();
         for id in ids {
             let Some(doc) = self.docs.get_mut(&id) else { continue };
-            doc.moving = ease(doc, elapsed);
-            ticked.moving |= doc.moving;
+            ease(doc, now);
+            ticked.moving |= doc.glide.is_some();
             if doc.dirty {
                 ticked.redrawn |= redraw(id, doc, scale, &self.sender, host);
-                if !ticked.moving {
+                if doc.glide.is_none() {
                     tell_place(id, doc, &mut self.events);
                 }
             }
@@ -482,20 +498,24 @@ fn point_on(column: &Column, at: (f32, f32)) -> Option<(usize, (f32, f32))> {
     Some((i, ((at.0 - column.left(i)) / column.scale, y)))
 }
 
-/// Move DOC's scroll toward its target over ELAPSED: whether it still moves.
-fn ease(doc: &mut Doc, elapsed: Duration) -> bool {
-    let gap = doc.target - doc.top;
-    if gap.abs() < 0.5 {
-        if gap != 0.0 {
-            doc.top = doc.target;
-            doc.dirty = true;
-        }
-        return false;
+/// Move DOC's scroll to its place at NOW, a function of the time since it
+/// started alone: however often it is ticked, it goes as far. One that is
+/// there ends, and is drawn as its place is told.
+fn ease(doc: &mut Doc, now: Instant) {
+    if doc.glide.is_none() && doc.target - doc.top == 0.0 {
+        return;
     }
-    let step = 1.0 - (-elapsed.as_secs_f32() / SCROLL_EASE.as_secs_f32()).exp();
-    doc.top += gap * step.max(0.12);
-    doc.dirty = true;
-    true
+    let glide = doc.glide.get_or_insert(Glide { from: doc.top, since: now, at: now });
+    let moved = now > glide.at;
+    glide.at = glide.at.max(now);
+    let elapsed = glide.at.duration_since(glide.since);
+    let left = (doc.target - glide.from) * (-elapsed.as_secs_f32() / SCROLL_EASE.as_secs_f32()).exp();
+    if left.abs() < 0.5 {
+        doc.jump(doc.target);
+    } else if moved {
+        doc.top = doc.target - left;
+        doc.dirty = true;
+    }
 }
 
 fn tell_place(id: u32, doc: &mut Doc, events: &mut Vec<(u32, DocumentEvent)>) {

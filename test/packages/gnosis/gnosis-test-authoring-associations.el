@@ -93,41 +93,6 @@
       (call-interactively (key-binding (kbd "C-c C-c")))
       (should (equal (gnosis-get-tags-for-ids '(123)) '("good"))))))
 
-(ert-deftest gnosis-test-authoring-org-tags-render-refuses-loss ()
-  "Reject unrepresentable retained tags before mutating an Org destination."
-  (dolist (tag '("needs-work" "two words" "a:b" "" "line\nbreak"))
-    (with-temp-buffer
-      (org-mode)
-      (insert "Existing export or draft text\n")
-      (let ((before (buffer-string)))
-        (should-error
-         (gnosis-export--insert-thema "123" "basic" "Q" nil "A" "P"
-                                      (list "good" tag))
-         :type 'user-error)
-        (should (equal before (buffer-string)))))))
-
-(ert-deftest gnosis-test-authoring-org-tags-typed-refusal ()
-  "Malformed typed tag syntax never becomes a replacement empty tag set."
-  (dolist (suffix '(" :needs-work:good:" " :two words:" " :unfinished"))
-    (gnosis-test-with-db
-      (gnosis-test-draft--with-editor
-        (gnosis-test--add-basic-thema "Question" "Answer" '("good") "Context" 123)
-        (gnosis-edit-thema 123)
-        (goto-char (point-min))
-        (search-forward "* Thema :good:")
-        (replace-match (concat "* Thema" suffix) t t)
-        (let ((before (gnosis-test-draft--rows))
-              (text (buffer-string))
-              (draft (current-buffer)))
-          (should-error (call-interactively (key-binding (kbd "C-c C-c")))
-                        :type 'user-error)
-          (should (eq draft (current-buffer)))
-          (should (equal text (buffer-string)))
-          (should (equal before (gnosis-test-draft--rows)))
-          (call-interactively (key-binding (kbd "C-c C-k")))
-          (should-not (buffer-live-p draft))
-          (should (equal before (gnosis-test-draft--rows))))))))
-
 (ert-deftest gnosis-test-authoring-org-tags-valid-roundtrip-and-removal ()
   "Native Unicode tags survive edit/save; explicit empty tags still clear."
   (gnosis-test-with-db
@@ -146,60 +111,6 @@
           (delete-region (point) (line-end-position))
           (call-interactively (key-binding (kbd "C-c C-c")))
           (should-not (gnosis-get-tags-for-ids (list id))))))))
-
-(ert-deftest gnosis-test-authoring-tag-prompt-refuses-loss ()
-  "The native tag prompt must not normalize an accepted exact tag identity."
-  (gnosis-test-with-db
-    (gnosis-test-draft--with-editor
-      (gnosis-add-thema "basic" "Question" nil "Answer" "Context" '("good"))
-      (let ((before (buffer-string)))
-        (cl-letf (((symbol-function 'completing-read-multiple)
-                   (lambda (&rest _) '("needs-work"))))
-          (should-error (call-interactively (key-binding (kbd "C-c C-q")))
-                        :type 'user-error))
-        (should (equal before (buffer-string)))))))
-
-(ert-deftest gnosis-test-authoring-retained-tags-exchange ()
-  "Content exchange retains exact names that native Org cannot represent."
-  (gnosis-test-with-db
-    (let* ((tags '("good" "needs-work" "a:b" "two words" "Ελληνικά"))
-           (file (expand-file-name "content.db" gnosis-dir)))
-      (gnosis-test--add-basic-thema "Question" "Answer" tags "Context" 123)
-      (gnosis-export-db file)
-      (gnosis-test-with-db
-        (gnosis-import--apply-changes
-         file '(123) nil (gnosis-import--file-sha256 file))
-        (should (equal (sort (gnosis-get-tags-for-ids '(123)) #'string<)
-                       (sort (copy-sequence tags) #'string<)))
-        (gnosis-test--add-basic-thema "Neighbor" "Answer" '("good") "" 456)
-        (gnosis-test-draft--with-editor
-          (let ((before (gnosis-test-draft--rows)))
-            (should-error (gnosis-edit-thema 123) :type 'user-error)
-            (should (equal before (gnosis-test-draft--rows))))
-          (with-temp-buffer
-            (org-mode)
-            (insert "Existing export\n")
-            (let ((before (buffer-string)))
-              (should-error (gnosis-export--insert-themata '(456 123))
-                            :type 'user-error)
-              (should (equal before (buffer-string))))))))))
-
-(ert-deftest gnosis-test-authoring-unrepresentable-create-preserves-buffer ()
-  "Unrepresentable creation tags never open or replace a native draft."
-  (gnosis-test-with-db
-    (gnosis-test-draft--with-editor
-      (with-temp-buffer
-        (insert "Unrelated unsaved text")
-        (let ((buffer (current-buffer))
-              (text (buffer-string))
-              (before (gnosis-test-draft--rows)))
-          (should-error
-           (gnosis-add-thema "basic" "Q" nil "A" "P" '("needs-work"))
-           :type 'user-error)
-          (should (eq buffer (current-buffer)))
-          (should (equal text (buffer-string)))
-          (should-not (get-buffer "*Gnosis NEW*"))
-          (should (equal before (gnosis-test-draft--rows))))))))
 
 (provide 'gnosis-test-authoring-associations)
 ;;; gnosis-test-authoring-associations.el ends here

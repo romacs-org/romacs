@@ -11,6 +11,8 @@ pub mod tls;
 use std::fmt;
 use std::time::Duration;
 
+use imap_parse::StatusKind;
+
 pub use allowlist::{ALLOW_RCPT_ENV, Refused, allow_recipients};
 pub use auth::{lookup_netrc, match_pass_entry, pass_show, resolve_password};
 pub use config::{
@@ -36,6 +38,9 @@ pub enum ErrorKind {
     /// The message went out whole, and no answer says whether it was taken.
     Unconfirmed,
     Imap,
+    /// The server answered an IMAP command with NO or BAD: the connection
+    /// is still good for the next one.
+    ImapRefused,
     Config,
 }
 
@@ -49,8 +54,17 @@ impl ErrorKind {
             Self::Network => "network",
             Self::Smtp => "smtp",
             Self::Unconfirmed => "unconfirmed",
-            Self::Imap => "imap",
+            Self::Imap | Self::ImapRefused => "imap",
             Self::Config => "config",
+        }
+    }
+
+    /// This kind when `status` refuses an IMAP command.  Any other status
+    /// is no answer to it, and leaves the connection in doubt.
+    fn if_refused(self, status: StatusKind) -> Self {
+        match status {
+            StatusKind::No | StatusKind::Bad => self,
+            StatusKind::Ok | StatusKind::Preauth | StatusKind::Bye => Self::Imap,
         }
     }
 }
