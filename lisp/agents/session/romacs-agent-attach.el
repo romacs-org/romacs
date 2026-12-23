@@ -178,10 +178,22 @@ answer not handled leaves its session starting)."
     (with-demoted-errors "romacs-agent: reporting a record's failure: %S"
       (romacs-agent--raise session (list :type 'error :text text)))))
 
+(defun romacs-agent--answer-gap (session record &optional ack)
+  "Keep SESSION's claims across a replay gap before RECORD, inclusive for an ACK."
+  (when-let* ((seq (and record (gethash "seq" record)))
+              ((and (integerp seq) (> seq (+ (romacs-agent-seq session) (if ack 0 1)))))
+              (claims (plist-get (romacs-agent-driver-state session) :answered)))
+    (romacs-agent--apply-driver-state session (list :answer-gap claims))))
+
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
-  (when-let* ((updates (romacs-agent--harness-get session :reset-on-attach)))
-    (romacs-agent--apply-driver-state session updates))
+  (romacs-agent--answer-gap session record t)
+  (let* ((state (romacs-agent-driver-state session))
+         (keep (cl-loop for id in (plist-get state :answer-gap)
+                        when (and (gethash id (romacs-agent-approvals session)) (memq id (plist-get state :answered)))
+                        collect id)))
+    (romacs-agent--apply-driver-state
+     session (cl-list* :answered keep :answer-gap keep (romacs-agent--harness-get session :reset-on-attach))))
   (romacs-agent--kept session process)
   (romacs-agent--send-held session process)
   (remhash session romacs-agent--reattaching)
@@ -210,6 +222,7 @@ answer not handled leaves its session starting)."
   (let ((notes-only (process-get process 'notes-only)))
     (pcase (romacs-agent--attachment-record-kind record notes-only)
       ('journal
+       (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))
        (romacs-agent--record session record))
       ('notes-refused (delete-process process))
