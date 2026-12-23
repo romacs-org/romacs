@@ -87,7 +87,8 @@ fn prefixes_of(program: &Program) -> Option<Vec<Vec<u8>>> {
         let Some((pc, mut prefix)) = left.pop() else { return Some(found) };
         let next = match program.insts[pc] {
             Inst::Lit { at, len } => {
-                prefix.extend_from_slice(&program.pool[at as usize..(at + len) as usize]);
+                let len = (len as usize).min(MAX_LITERAL_LEN);
+                prefix.extend_from_slice(&program.pool[at as usize..at as usize + len]);
                 [Some(pc + 1), None]
             }
             Inst::Run { class, min: 1.., .. } => {

@@ -19,10 +19,11 @@
 
 mod loops;
 
+use super::gap;
 use super::memo::Memo;
 use super::one_char::{Reader, char_equal};
 use super::parse::MAX_GROUP;
-use super::program::{Inst, NO_NODE, Node, Program};
+use super::program::{Inst, NO_NODE, Node, Program, index};
 use super::subject::{Subject, text_char};
 use crate::emacs_char;
 use crate::engine::class::regex_unibyte_to_char;
@@ -31,14 +32,15 @@ use crate::engine::translate::re_tr;
 
 /// Bytes the record of failures may take.
 const RECORD_LIMIT: usize = 16 << 20;
-/// Entries either stack may hold: 24 MB of choices, 16 MB of saved slots.
+/// Entries a stack may hold: 24 MB of choices and 8 MB of their marks, 16 MB
+/// of saved slots.
 const STACK_LIMIT: usize = 1 << 20;
 /// Entries whose storage is kept for the next search.
 const STACK_KEPT: usize = 1 << 14;
 /// Work between looks for `C-g`, and at the budgets below. One unit is an
 /// instruction run, a character a loop passes or a start tried.
 const QUANTUM: i64 = 4096;
-/// Characters a loop or comparison passes between looks for `C-g`.
+/// Characters a loop, or bytes a comparison, passes between looks for `C-g`.
 const STRETCH: usize = 4096;
 /// A literal longer than this is work by its length too.
 const LONG_LITERAL: usize = 64;
@@ -49,7 +51,10 @@ const PLAIN_WORK_PER_BYTE: u64 = 32;
 /// Work a search may do per state and byte of its text, which the record
 /// keeps it far below unless blocks of it had to go.
 const WORK_PER_STATE: u64 = 64;
-/// Work a pattern with a backreference may do, and per byte of its text.
+/// Work no search may pass, whatever its pattern: so much, and per byte.
+const MOST_WORK: u64 = 1 << 30;
+const MOST_WORK_PER_BYTE: u64 = 4096;
+/// The same of a pattern with a backreference.
 const BACKREF_WORK: u64 = 1 << 28;
 const BACKREF_WORK_PER_BYTE: u64 = 64;
 
@@ -73,10 +78,6 @@ struct Frame {
 
 const BRANCH: usize = usize::MAX;
 const VISIT: usize = usize::MAX - 1;
-/// In a frame's `pc`: what is tried there may fail for this path alone, so
-/// the record must not hear of it.
-const PRIVATE: u32 = 1 << 31;
-
 /// When to record failures, and in how much room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Recording {
@@ -127,6 +128,13 @@ pub(crate) struct Matcher {
     recording: Recording,
     frames: Vec<Frame>,
     undo: Vec<(u32, usize)>,
+    /// Choices whose failure may hold for this path alone, so that the record
+    /// must not hear of it (`keep_private`), in the order of the stack. Each
+    /// is a choice, and how many slots were saved when the loop began the
+    /// iteration that was left: the choices below made since are private too.
+    /// A choice that is done hands its mark to the one below, so each has at
+    /// most one, and no scan of the stack is needed.
+    marks: Vec<(u32, u32)>,
     slots: Vec<usize>,
     best: Option<(usize, Vec<usize>)>,
     memo: Option<Memo>,
@@ -157,7 +165,7 @@ impl Matcher {
     pub(crate) fn new(quit: fn() -> bool) -> Self {
         Self {
             quit, recording: Recording::WHEN_BUSY,
-            frames: Vec::new(), undo: Vec::new(), slots: Vec::new(), best: None, memo: None,
+            frames: Vec::new(), undo: Vec::new(), marks: Vec::new(), slots: Vec::new(), best: None, memo: None,
             fuel: 0, filled: 0, work: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
             #[cfg(test)]
             tried: 0,
@@ -192,6 +200,7 @@ impl Matcher {
     /// Go on at START in a window of SPAN bytes. What has failed in another window
     /// does not hold here: a position is another one, and so is the end.
     pub(crate) fn enter(&mut self, program: &Program, start: usize, span: usize) {
+        gap::step(program.slots / 8);
         self.slots.clear();
         self.slots.resize(program.slots, UNSET);
         self.fuel -= slot_work(program.slots);
@@ -200,6 +209,11 @@ impl Matcher {
         self.bytes += span as u64;
         (self.origin, self.at) = (start, start);
         if self.recording.after.is_none() && !program.backrefs { self.start_record(program); }
+    }
+
+    /// Whether SPAN more bytes complete a STRETCH of those searched.
+    pub(crate) fn ends_stretch(&self, span: usize, stretch: usize) -> bool {
+        self.bytes / stretch as u64 != (self.bytes + span as u64) / stretch as u64
     }
 
     /// Done with a window. Keep a little storage for the next.
@@ -212,8 +226,10 @@ impl Matcher {
         self.best = None;
         self.frames.clear();
         self.undo.clear();
+        self.marks.clear();
         if self.frames.capacity() > STACK_KEPT { self.frames.shrink_to(STACK_KEPT); }
         if self.undo.capacity() > STACK_KEPT { self.undo.shrink_to(STACK_KEPT); }
+        if self.marks.capacity() > STACK_KEPT { self.marks.shrink_to(STACK_KEPT); }
     }
 
     fn start_record(&mut self, program: &Program) {
@@ -228,8 +244,7 @@ impl Matcher {
     /// Move the fuel burnt into `work`, and refill.
     fn settle(&mut self, fuel: i64) {
         let burnt = (self.filled - self.fuel).cast_unsigned();
-        let cleared = self.memo.as_mut().map_or(0, Memo::take_cleared);
-        self.work = self.work.saturating_add(burnt).saturating_add(cleared);
+        self.work = self.work.saturating_add(burnt);
         self.fuel = fuel;
         self.filled = fuel;
     }
@@ -238,17 +253,53 @@ impl Matcher {
     fn check(&mut self, program: &Program, d: usize) -> Result<(), Spent> {
         self.settle(QUANTUM);
         self.poll().map_err(Spent::Stop)?;
-        let per_byte = if program.backrefs { BACKREF_WORK_PER_BYTE } else {
-            WORK_PER_STATE.saturating_mul((program.states + program.size) as u64)
-        };
-        let limit = per_byte.saturating_mul(self.bytes + 1024).saturating_add(if program.backrefs { BACKREF_WORK } else { 0 });
-        if self.work > limit {
+        if self.work > work_limit(program, self.bytes) {
             return Err(Spent::Stop(Stop::GaveUp(if program.backrefs { BACKREF_SPENT } else { WORK_SPENT })));
         }
         if program.backrefs || self.memo.is_some() { return Ok(()); }
         let here = self.at.abs_diff(self.origin) + d.abs_diff(self.at);
         let plain = self.recording.after.unwrap_or(0) + PLAIN_WORK_PER_BYTE * (self.covered + here) as u64;
         if self.work > plain { Err(Spent::Plain) } else { Ok(()) }
+    }
+
+    /// Within a long step, which has charged its work: hear `C-g`.
+    fn breathe(&mut self) -> Result<(), Stop> {
+        if self.fuel >= -QUANTUM { return Ok(()); }
+        self.settle(0);
+        self.poll()
+    }
+
+    /// Whether STATE has failed at D, as far as the record knows.
+    fn failed(&mut self, state: usize, d: usize) -> bool {
+        let Some(memo) = &mut self.memo else { return false };
+        let failed = memo.failed(state, d);
+        self.fuel -= memo.take_cleared();
+        failed
+    }
+
+    fn record(&mut self, state: usize, d: usize) {
+        let Some(memo) = &mut self.memo else { return };
+        memo.record(state, d);
+        self.fuel -= memo.take_cleared();
+    }
+
+    /// Mark choice AT, if it was made since there were BEGUN saved slots, and
+    /// so all below it made since.
+    fn mark(&mut self, at: usize, begun: u32) {
+        if self.frames[at].undo < begun { return; }
+        match self.marks.last_mut() {
+            Some(last) if last.0 as usize == at => last.1 = last.1.min(begun),
+            _ => self.marks.push((index(at), begun)),
+        }
+    }
+
+    /// Take the mark of the choice on top, which is done or goes on to
+    /// something else: whether what it tried may fail for its path alone.
+    fn unmark(&mut self) -> bool {
+        let top = self.frames.len() - 1;
+        let Some((_, begun)) = self.marks.pop_if(|mark| mark.0 as usize == top) else { return false };
+        if top > 0 { self.mark(top - 1, begun); }
+        true
     }
 
     pub(super) fn poll(&self) -> Result<(), Stop> {
@@ -259,6 +310,7 @@ impl Matcher {
     fn storage(&self) -> usize {
         let slots = self.slots.capacity() + self.best.as_ref().map_or(0, |(_, slots)| slots.capacity());
         self.frames.capacity() * size_of::<Frame>()
+            + self.marks.capacity() * size_of::<(u32, u32)>()
             + self.undo.capacity() * size_of::<(u32, usize)>()
             + slots * size_of::<usize>()
             + self.memo.as_ref().map_or(0, Memo::bytes)
@@ -274,10 +326,7 @@ impl Matcher {
         self.at = pos;
         if !self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos]) {
             // Many in a row must still hear `C-g`.
-            if self.fuel < -QUANTUM {
-                self.settle(0);
-                self.poll()?;
-            }
+            self.breathe()?;
             return Ok(None);
         }
         self.reset();
@@ -287,7 +336,8 @@ impl Matcher {
         let mut end = if machine.matcher.memo.is_some() { machine.run::<true>(0, pos) } else { machine.run::<false>(0, pos) };
         if let End::Record(pc, d) = end {
             machine.matcher.start_record(program);
-            for frame in &mut machine.matcher.frames { frame.pc |= PRIVATE; }
+            // What was tried before may have failed for its path alone.
+            if let Some(top) = machine.matcher.frames.len().checked_sub(1) { machine.matcher.mark(top, 0); }
             end = machine.run::<true>(pc, d);
         }
         match end {
@@ -302,8 +352,10 @@ impl Matcher {
     fn reset(&mut self) {
         self.frames.clear();
         self.undo.clear();
+        self.marks.clear();
         self.best = None;
         if self.dirty {
+            gap::step(self.slots.len() / 8);
             self.slots.fill(UNSET);
             self.fuel -= slot_work(self.slots.len());
             self.dirty = false;
@@ -323,6 +375,17 @@ impl Matcher {
         }
         regs
     }
+}
+
+/// The work a search may do that has seen so many BYTES.
+pub(super) fn work_limit(program: &Program, bytes: u64) -> u64 {
+    // A bounded loop is as many steps as it can take in this text.
+    let (runs, chars) = program.runs;
+    let steps = (program.states + program.insts.len()) as u64 + chars.min(runs.saturating_mul(bytes));
+    let bytes = bytes + 1024;
+    if program.backrefs { return BACKREF_WORK.saturating_add(BACKREF_WORK_PER_BYTE.saturating_mul(bytes)); }
+    let most = MOST_WORK.saturating_add(MOST_WORK_PER_BYTE.saturating_mul(bytes));
+    WORK_PER_STATE.saturating_mul(steps).saturating_mul(bytes).min(most)
 }
 
 /// Why a search cannot go on as it does.
@@ -364,6 +427,7 @@ impl Machine<'_> {
             ($e:expr) => { match $e { Ok(value) => value, Err(end) => return end } };
         }
         loop {
+            gap::step(1);
             self.matcher.fuel -= 1;
             // Here every path passes, so none escapes it.
             if self.matcher.fuel < 0 { flow!(self.refuel(pc, d)); }
@@ -408,13 +472,18 @@ impl Machine<'_> {
                         }
                     }
                     Inst::Jump(to) => pc = to as usize,
-                    Inst::Save(slot) | Inst::Open(slot) => {
+                    Inst::Save(slot) => {
                         flow!(self.set(slot, d));
+                        pc += 1;
+                    }
+                    Inst::Open(slot) => {
+                        flow!(self.set(slot, d));
+                        if program.begun != 0 { flow!(self.set(slot + program.begun, self.matcher.undo.len())); }
                         pc += 1;
                     }
                     Inst::Check { slot, exit } => {
                         pc = if self.matcher.slots[slot as usize] == d {
-                            if RECORD && program.counted { self.keep_private(slot); }
+                            if RECORD && program.begun != 0 { self.keep_private(slot + program.begun); }
                             exit as usize
                         } else {
                             pc + 1
@@ -447,6 +516,7 @@ impl Machine<'_> {
                         if self.more && d >= stop { return self.wants_more(); }
                         if !program.posix || d >= stop { return End::Found(d); }
                         if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
+                            gap::step(program.slots / 8);
                             self.matcher.fuel -= slot_work(program.slots);
                             self.matcher.best = Some((d, self.matcher.slots.clone()));
                         }
@@ -486,21 +556,26 @@ impl Machine<'_> {
                 self.matcher.slots = slots;
                 return Err(End::Found(end));
             };
+            let private = RECORD && self.matcher.unmark();
             while self.matcher.undo.len() > frame.undo as usize {
+                gap::step(1);
                 let (slot, value) = self.matcher.undo.pop().expect("longer than the mark");
                 self.matcher.slots[slot as usize] = value;
             }
+            gap::step(1);
             if frame.lo == BRANCH {
                 self.matcher.frames.pop();
-                return Ok(((frame.pc & !PRIVATE) as usize, frame.d));
+                return Ok((frame.pc as usize, frame.d));
             }
             if RECORD && frame.lo == VISIT {
                 self.matcher.frames.pop();
-                if frame.pc & PRIVATE == 0 { self.record(frame.pc as usize, frame.d); }
+                if !private { self.matcher.record(frame.pc as usize, frame.d); }
+                self.matcher.fuel -= 1;
+                self.matcher.breathe()?;
                 continue;
             }
-            if let Some(d) = self.next_exit::<RECORD>(frame)? {
-                return Ok(((frame.pc & !PRIVATE) as usize + 1, d));
+            if let Some(d) = self.next_exit::<RECORD>(frame, private)? {
+                return Ok((frame.pc as usize + 1, d));
             }
         }
     }
@@ -527,15 +602,13 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// The loop whose body SLOT marks is left without another iteration here,
-    /// since it has begun one here. With other counts around it, that one was
-    /// another state: what fails since then may match on a path without it.
-    fn keep_private(&mut self, slot: u32) {
-        let matcher = &mut *self.matcher;
-        let begun = matcher.undo.iter().rposition(|&(of, _)| of == slot).map_or(0, |at| at + 1);
-        for frame in matcher.frames.iter_mut().rev().take_while(|frame| frame.undo as usize >= begun) {
-            frame.pc |= PRIVATE;
-        }
+    /// A loop is left without another iteration here, since it has begun one
+    /// here, with as many slots saved as BEGUN holds. With other counts around
+    /// it, that one was another state: what fails since then may match on a
+    /// path without it.
+    fn keep_private(&mut self, begun: u32) {
+        let begun = index(self.matcher.slots[begun as usize]);
+        if let Some(top) = self.matcher.frames.len().checked_sub(1) { self.matcher.mark(top, begun); }
     }
 
     fn state(&self, node: Node) -> usize {
@@ -544,22 +617,17 @@ impl Machine<'_> {
         node.base as usize + counts.map(|&(slot, stride)| self.matcher.slots[slot as usize] * stride as usize).sum::<usize>()
     }
 
-    fn record(&mut self, state: usize, d: usize) {
-        if let Some(memo) = &mut self.matcher.memo { memo.record(state, d); }
-    }
-
     /// Whether to try the state at PC and D, or it has failed before.
     #[inline]
     fn arrive(&mut self, pc: usize, d: usize) -> Flow<bool> {
         let node = self.program.nodes[pc];
         if node.base == NO_NODE { return Ok(true); }
         let state = self.state(node);
-        let Some(memo) = &mut self.matcher.memo else { return Ok(true) };
-        if memo.failed(state, d) { return Ok(false); }
+        if self.matcher.failed(state, d) { return Ok(false); }
         if self.program.reentrant {
             self.push(state, d, VISIT)?;
         } else {
-            memo.record(state, d);
+            self.matcher.record(state, d);
         }
         Ok(true)
     }
@@ -571,12 +639,13 @@ impl Machine<'_> {
             if let Some(window) = text.get(..literal.len()) {
                 // Most differ early: only a long one that agrees is dear.
                 if literal.len() > LONG_LITERAL && window[..LONG_LITERAL] == literal[..LONG_LITERAL] {
+                    gap::step(literal.len() / 16);
                     self.matcher.fuel -= (literal.len() / LONG_LITERAL).cast_signed() as i64;
                 }
                 return if window == literal { (true, d + literal.len()) } else { (false, d) };
             }
             // Report the end of the text only if all before it matched.
-            return (false, if literal.starts_with(text) { d + text.len() } else { d });
+            return (false, if self.more && literal.starts_with(text) { d + text.len() } else { d });
         }
         let (same, end) = self.folded_literal(literal, d);
         self.matcher.fuel -= ((end - d) / 4).cast_signed() as i64;
@@ -587,6 +656,7 @@ impl Machine<'_> {
         let Subject { text, stop, pattern, .. } = *self.subject;
         let mut at = 0;
         while at < literal.len() {
+            gap::step(1);
             if d >= stop { return (false, d); }
             let (byte, wanted) = (text[d], literal[at]);
             if byte < 0x80 && wanted < 0x80 {
@@ -618,9 +688,14 @@ impl Machine<'_> {
         let next = d + captured.len();
         if next > self.subject.stop { return Ok((false, self.subject.stop.max(d))); }
         let window = &text[d..next];
-        let same = captured == window;
-        // Most differ early: only a long one that agrees is worth charging.
-        if same { self.matcher.fuel -= (captured.len() / 128).cast_signed() as i64; }
+        let mut same = true;
+        for (a, b) in captured.chunks(STRETCH).zip(window.chunks(STRETCH)) {
+            gap::step(a.len() / 16);
+            self.matcher.fuel -= (a.len() / 128).cast_signed() as i64;
+            same = a == b;
+            if !same { break; }
+            self.matcher.breathe()?;
+        }
         Ok((same || (self.reader.translate.is_some() && self.folds_to(captured, window)?), next))
     }
 
@@ -628,6 +703,7 @@ impl Machine<'_> {
     fn folds_to(&mut self, a: &[u8], b: &[u8]) -> Flow<bool> {
         let (mut at, mut other, mut seen) = (0, 0, 0usize);
         loop {
+            gap::step(1);
             let multibyte = self.reader.multibyte;
             let (Some((x, width)), Some((y, wide))) = (text_char(a, at, multibyte), text_char(b, other, multibyte)) else {
                 return Ok(at == a.len() && other == b.len());
@@ -635,7 +711,7 @@ impl Machine<'_> {
             if x != y && re_tr(self.reader.translate, x) != re_tr(self.reader.translate, y) { return Ok(false); }
             (at, other, seen) = (at + width, other + wide, seen + 1);
             if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
-            if seen.is_multiple_of(16) { self.matcher.fuel -= 1; }
+            if seen.is_multiple_of(4) { self.matcher.fuel -= 1; }
         }
     }
 }

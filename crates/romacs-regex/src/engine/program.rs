@@ -1,6 +1,8 @@
 //! The compiled program: a flat instruction list, its character classes,
 //! what each instruction can start with, and the states a search records.
 
+use super::gap;
+use super::parse::MAX_LITERAL;
 use super::one_char::{Class, Fold, Kin, first_word, literal_first};
 use super::search::starts::{ByteScan, StartAnchor};
 use super::subject::Assertion;
@@ -112,13 +114,16 @@ pub(crate) struct Program {
     pub(crate) stars: Vec<Node>,
     pub(crate) counters: Vec<(u32, u32)>,
     pub(crate) states: usize,
-    /// Instructions, a bounded one-character loop counted once per character.
-    pub(crate) size: usize,
+    /// How many bounded one-character loops there are, and the characters all
+    /// of them can take.
+    pub(crate) runs: (u64, u64),
     /// Some loop can iterate without consuming, so an instruction can be
     /// reached again before its first visit has failed.
     pub(crate) reentrant: bool,
-    /// Some loop counts its iterations.
-    pub(crate) counted: bool,
+    /// From a loop's slot to the one for the saved slots there were when its
+    /// last iteration began. Zero unless some loop counts its iterations and
+    /// one is `reentrant`, when `keep_private` needs them.
+    pub(crate) begun: u32,
     pub(crate) backrefs: bool,
     pub(crate) posix: bool,
     pub(crate) groups: usize,
@@ -215,6 +220,7 @@ fn join_literals(insts: Vec<Inst>) -> Vec<Inst> {
             && !landed[pc]
             && let Some(Inst::Lit { at: start, len: before }) = out.last_mut()
             && *start + *before == at
+            && *before + len <= MAX_LITERAL
         {
             *before += len;
             moved.push(index(out.len() - 1));
@@ -235,6 +241,7 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
     let insts = &draft.insts;
     let mut first = vec![First::default(); insts.len()];
     for _ in 0..MAX_PASSES {
+        gap::step(insts.len());
         let mut changed = false;
         for pc in (0..insts.len()).rev() {
             let next = |n: usize| first.get(n).copied().unwrap_or_default();
@@ -315,15 +322,18 @@ impl Program {
             }
         }
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
+        let reentrant = has(|inst| matches!(inst, Inst::Open(_)));
+        let begun = if reentrant && has(|inst| matches!(inst, Inst::Inc { .. })) { draft.slots } else { 0 };
+        let bounded = draft.insts.iter().filter_map(|inst| if let Inst::Run { max: max @ 1.., .. } = inst { Some(u64::from(*max)) } else { None });
         let mut program = Self {
-            reentrant: has(|inst| matches!(inst, Inst::Open(_))),
-            counted: has(|inst| matches!(inst, Inst::Inc { .. })),
+            reentrant,
+            begun: index(begun),
+            runs: bounded.fold((0, 0), |(runs, chars), max| (runs + 1, chars + max)),
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
             nodes: Vec::new(),
             stars: Vec::new(),
             counters: Vec::new(),
             states: 0,
-            size: draft.insts.iter().map(|inst| if let Inst::Run { max, .. } = inst { 1 + usize::from(*max) } else { 1 }).sum(),
             first,
             insts: draft.insts,
             pool: draft.pool,
@@ -331,7 +341,7 @@ impl Program {
             classes: draft.classes,
             posix: draft.posix,
             groups: draft.groups,
-            slots: draft.slots,
+            slots: draft.slots + begun,
             nullable: draft.nullable,
             reads_lookup: draft.reads_lookup,
             anchor: StartAnchor::None,

@@ -3,6 +3,7 @@
 //! GNU: `regex_compile` in regex-emacs.c. A postfix operator inserts its
 //! instructions before the atom it repeats.
 
+use super::gap;
 use super::one_char::{Class, Fold, Kind};
 use super::program::{Draft, Inst, Mode, Program, index};
 use super::subject::Assertion;
@@ -33,7 +34,7 @@ impl RegexCompileError {
         }
     }
 
-    fn too_big() -> Self {
+    pub(super) fn too_big() -> Self {
         Self::new("Regular expression too big")
     }
 
@@ -125,6 +126,10 @@ pub(super) const MAX_GROUP: usize = 255;
 /// compiled pattern may not pass as many bytes, and each instruction takes
 /// one there at least, so no pattern GNU accepts is refused.
 const MAX_INSTS: usize = 1 << 15;
+/// Bytes one literal instruction may have, so that each compares few.
+pub(super) const MAX_LITERAL: u32 = 4096;
+/// Alternatives of one character each that one class may test in turn.
+const MAX_UNION: usize = 32;
 /// Characters or operators read between looks for a quit.
 const POLL: usize = 64;
 
@@ -158,6 +163,7 @@ impl Parser<'_> {
         let mut steps = 0;
         while let Some(&c) = self.bytes.get(self.pos) {
             self.pos += 1;
+            gap::step(1);
             steps += 1;
             if steps % POLL == 0 && (self.quit)() { return Err(RegexCompileError::quit()); }
             if self.here() > MAX_INSTS { return Err(RegexCompileError::too_big()); }
@@ -290,6 +296,7 @@ impl Parser<'_> {
     }
 
     fn is_open(&self, n: usize) -> bool {
+        gap::step(self.open.len());
         self.open.iter().any(|group| group.number == Some(n))
     }
 
@@ -372,6 +379,15 @@ impl Parser<'_> {
             _ => false,
         };
         if arms.len() != count || !arms.iter().all(single) { return; }
+        let wide = self.fold.as_ref().is_some_and(Fold::takes_wide);
+        let tested = |inst: &Inst| match *inst {
+            Inst::One(class) => self.draft.classes[class as usize].tested(),
+            // One in ASCII is a bit of the class's own.
+            Inst::Lit { at, .. } => usize::from(wide || self.literal_char(at).0 >= 0x80),
+            _ => 0,
+        };
+        // Longer, the arms are better tried and charged one by one.
+        if arms.iter().map(tested).sum::<usize>() > MAX_UNION { return; }
         // The group's classes are the last made. Take them, for a copy at
         // each level of a nest would add up.
         let own = arms.iter().filter_map(|inst| if let Inst::One(class) = inst { Some(*class as usize) } else { None }).min();
@@ -405,6 +421,7 @@ impl Parser<'_> {
     fn alternate(&mut self) {
         let start = self.arms.start;
         let next = self.here() + 2;
+        gap::step((self.here() - start) / 8);
         self.draft.insts.insert(start, Inst::Split { first: 1, second: distance(start, next) });
         self.arms.exits.push(self.here());
         self.draft.insts.push(Inst::Jump(0));
@@ -447,6 +464,7 @@ impl Parser<'_> {
     }
 
     fn insert(&mut self, at: usize, insts: &[Inst]) {
+        gap::step((self.here() - at) / 8);
         self.draft.insts.splice(at..at, insts.iter().copied());
     }
 
@@ -568,7 +586,8 @@ impl Parser<'_> {
             let folded = self.translate.map_or(c, |table| table.translate(c));
             emacs_char::encode_char(folded, &mut encoded)
         } else {
-            // Unibyte high bytes name opaque raw bytes. Only ASCII is folded.
+            // Unibyte high bytes name opaque raw bytes. Only ASCII is folded,
+            // and only within it.
             encoded[0] = if first.is_ascii() && let Some(table) = self.translate {
                 regex_char_to_unibyte(table.translate(u32::from(first))).unwrap_or(first)
             } else {
@@ -579,7 +598,7 @@ impl Parser<'_> {
         let at = index(self.draft.pool.len());
         self.draft.pool.extend_from_slice(&encoded[..usize::from(len)]);
         let joins = self.last.is_some_and(|atom| atom.start + 1 == self.here());
-        if joins && let Some(Inst::Lit { at: start, len: before }) = self.draft.insts.last_mut() && *start + *before == at {
+        if joins && let Some(Inst::Lit { at: start, len: before }) = self.draft.insts.last_mut() && *start + *before == at && *before < MAX_LITERAL {
             *before += u32::from(len);
             let start = self.here() - 1;
             self.last = Some(Atom { start, empty: false, before: self.arms.empty, character: true, made: self.made() });

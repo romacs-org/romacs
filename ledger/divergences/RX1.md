@@ -29,7 +29,7 @@ registers are GNU's. Three things differ:
 |---|---|
 | `Stack overflow in regexp matcher` | the choices to keep pass the stack's fixed size (GNU's wording, for the same event) |
 | `Regexp search gave up: its back reference takes too many tries on this text` | a pattern with a back reference, whose tries cannot be recorded by position, passes a fixed amount of work |
-| `Regexp search gave up: too much backtracking on this text` | the record does not hold enough of what failed, and work passed 64 units for each state and byte of text |
+| `Regexp search gave up: too much backtracking on this text` | the record does not hold enough of what failed, and work passed 64 units for each state and byte of text, or 2^30 and 4,096 a byte |
 
 What is promised is no more than this: the right answer or an explicit
 error, in bounded memory, interruptible throughout. The record has gaps, and
@@ -55,8 +55,9 @@ through each a search can still backtrack until its limit on work:
 
 **Compilation.** GNU refuses a pattern whose compiled code passes 32,768
 bytes ("Regular expression too big"). Here the same error comes past 32,768
-instructions, where a run of literal characters is one, so more patterns
-compile: 70,000 literal characters do. `C-g` stops a compilation.
+instructions, where 4,096 literal characters in a row are one, or past 65,536
+ranges in one bracket expression, so more patterns compile: 70,000 literal
+characters do. `C-g` stops a compilation.
 
 **Captures.** The odd rule for a loop whose body matches empty (one empty
 iteration runs and keeps its registers) is reproduced, and no pattern is

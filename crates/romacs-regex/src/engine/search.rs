@@ -30,8 +30,9 @@ pub struct Window<'a> {
     pub point: usize,
 }
 
-/// Starts tried between looks for `C-g` while none begins a match.
-const STARTS: usize = 1 << 24;
+/// Starts a filter may pass between looks for `C-g`: at worst it compares some
+/// hundred bytes at each.
+pub(super) const STARTS: usize = 1 << 18;
 
 /// One logical search: a match at a position or the first from a start, over
 /// as many windows of the text as its host needs. Its limits hold for all of
@@ -113,7 +114,10 @@ impl Search {
         }
         let lowest = start.min(last);
         let matcher = self.matcher();
-        matcher.enter(program, start, subject.stop.saturating_sub(lowest));
+        let reach = subject.stop.saturating_sub(lowest);
+        // A filter may pass over window after window and find nothing.
+        if matcher.ends_stretch(reach, STARTS) { matcher.poll()?; }
+        matcher.enter(program, start, reach);
         let hopeless = !window.more && !matcher.filters_off() && pattern.required.may_reject()
             && required::rejects(pattern, subject.text, lowest, subject.stop);
         let mut scan = Scan { subject, matcher, more: window.more, last };

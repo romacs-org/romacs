@@ -14,6 +14,9 @@ use std::cell::Cell;
 /// `.` and `/` are missing on purpose: nearly every file name holds both.
 const RARITY: &[u8] = b":~#@!$%^&*+=|;,<>?'`\\\"[]{}()0123456789qjzxkvbpgwyfmculdrhsnioate";
 
+/// Literal bytes a pattern may have for the search over them to be worth it.
+const MAX_POOL: usize = 1 << 16;
+
 /// How far a pattern's required byte is known.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Required {
@@ -65,6 +68,7 @@ pub(crate) fn rejects(pattern: &CompiledPattern, text: &[u8], lowest: usize, sto
 
 /// The rarest byte every match of a case-sensitive program consumes.
 pub(crate) fn derive(program: &Program) -> Option<u8> {
+    if program.pool.len() > MAX_POOL { return None; }
     let held = |byte: u8| program.insts.iter().any(|inst| consumes(program, inst, byte));
     RARITY.iter().copied().find(|&byte| held(byte) && !matches_without(program, byte))
 }

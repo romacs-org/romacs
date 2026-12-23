@@ -15,6 +15,7 @@
 //! | `subject` | the text, and tests of a position | `AT_WORD_BOUNDARY` |
 //! | `run` | the matcher | `re_match_2_internal` |
 //! | `run::loops` | loops over one character | `re_match_2_internal`'s `on_failure_jump_smart` |
+//! | `gap` | the work between looks for `C-g`, for tests | none |
 //! | `memo` | the failures it has recorded | none |
 //! | `search` | one match, and the search loops | `re_match_2`, `re_search_2` |
 //! | `literals`, `required`, `syntax_lead` | what a match must begin with or hold | `re_compile_fastmap` |
@@ -27,6 +28,7 @@
 
 mod charset;
 pub(crate) mod class;
+mod gap;
 mod literals;
 mod memo;
 mod one_char;
@@ -54,6 +56,9 @@ mod compile_tests;
 #[cfg(test)]
 #[path = "tests/emacs_test.rs"]
 mod construct_tests;
+#[cfg(test)]
+#[path = "tests/gap_test.rs"]
+mod gap_tests;
 #[cfg(test)]
 #[path = "tests/horizon_test.rs"]
 mod horizon_tests;

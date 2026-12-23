@@ -7,6 +7,7 @@ use crate::emacs_char;
 use crate::engine::class::{
     PosixCharClassKind, parse_posix_char_class, regex_char_to_unibyte,
 };
+use crate::engine::gap;
 use crate::engine::parse::RegexCompileError;
 use crate::engine::translate::CaseTranslation;
 
@@ -29,6 +30,8 @@ pub(crate) fn parse_charset<'a>(
 const POLL: usize = 64;
 /// Ranges kept as they come before they are first merged.
 const ROOM: usize = 1024;
+/// Ranges a set may have. GNU's compiled pattern has room for a tenth.
+const MAX_RANGES: usize = 1 << 16;
 
 pub(crate) struct Charset<'a> {
     pub(crate) bitmap: [u8; 32],
@@ -51,7 +54,9 @@ impl Charset<'_> {
         let mut named = true;
         while *pos < pattern.len() {
             members += 1;
+            gap::step(1);
             if members % POLL == 0 && (self.quit)() { return Err(RegexCompileError::quit()); }
+            if self.ranges.len() > MAX_RANGES { return Err(RegexCompileError::too_big()); }
             if named && pattern[*pos..].starts_with(b"[:") {
                 if let Some((class, len)) = parse_posix_char_class(&pattern[*pos..])? {
                     self.flush(pending.take());
@@ -108,11 +113,11 @@ impl Charset<'_> {
         self.bitmap[usize::from(byte / 8)] |= 1 << (byte % 8);
     }
 
+    /// A character folding out of ASCII is a range, and its own bit.
     fn translated_byte(&mut self, byte: u8) {
-        self.set(
-            self.translate
-                .map_or(byte, |table| (table.translate(u32::from(byte)) & 0xFF) as u8),
-        );
+        let code = self.translate.map_or(u32::from(byte), |table| table.translate(u32::from(byte)));
+        if code >= 0x80 { self.push(code, code); }
+        self.set(regex_char_to_unibyte(code).unwrap_or(byte));
     }
 
     fn add_range(&mut self, mut lo: u32, hi: u32) {
@@ -157,6 +162,7 @@ impl Charset<'_> {
         for code in lo..=hi {
             // The compiler asks again, and stops.
             if code > lo && (code - lo).is_multiple_of(1 << 14) && (self.quit)() { return; }
+            gap::step(1);
             let translated = table.translate(code);
             if let Some(byte) = regex_char_to_unibyte(translated) {
                 self.set(byte);
@@ -177,6 +183,7 @@ impl Charset<'_> {
     }
 
     fn merge(&mut self) {
+        gap::step(self.ranges.len());
         self.ranges.sort_unstable();
         self.ranges.dedup_by(|next, last| {
             let joins = next.0 <= last.1.saturating_add(1);

@@ -143,3 +143,42 @@ fn a_host_case_table_is_what_folds() {
         assert_eq!(found.map(|(at, _)| at), at, "{text:?}");
     }
 }
+
+/// Where the table folds an ASCII letter out of ASCII, as Turkish does `I`,
+/// a literal of a unibyte pattern keeps the letter, which unibyte text alone
+/// then holds; a multibyte one and a set hold what it folds to. As in GNU.
+#[test]
+fn an_ascii_letter_folding_out_of_ascii() {
+    #[derive(Debug)]
+    struct Turkish;
+    impl CaseTable for Turkish {
+        fn translate(&self, c: u32) -> u32 {
+            match c { 0x49 => 0x131, 0x130 => 0x69, 0x41..=0x5a => c + 32, c => c }
+        }
+    }
+    let texts = [("I", false), ("I", true), ("\u{131}", true), ("i", false), ("\u{130}", true), ("1", false), ("1", true)];
+    let hits = |source: &str, multibyte: bool| {
+        let source = crate::EmacsStr::new(source.as_bytes(), multibyte);
+        let table = CaseTranslation::from_case_table(std::sync::Arc::new(Turkish));
+        let mut compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), || false).unwrap();
+        texts.map(|(text, multibyte)| {
+            compiled.set_target_multibyte(multibyte);
+            // Behind a character, for what a search and a match begin with.
+            let after = format!("-{text}{text}x");
+            re_search(&compiled, after.as_bytes(), 0, after.len().cast_signed(), &DefaultSyntaxLookup, 0).is_some_and(|(at, _)| at == 1)
+        })
+    };
+    let kept = [true, false, false, false, false, false, false];
+    let wide = [false, true, true, false, false, false, false];
+    let small = [false, false, false, true, true, false, false];
+    for literal in ["I", "I+x", r"\(?:I\|z\)", r"\(I\)\1", r"I\{2\}x", "II"] {
+        assert_eq!(hits(literal, false), kept, "{literal} unibyte");
+        assert_eq!(hits(literal, true), wide, "{literal}");
+    }
+    for multibyte in [false, true] {
+        for set in ["[I]", "[H-J]", "[Iz]+x", r"\(?:[I]\|z\)"] { assert_eq!(hits(set, multibyte), wide, "{set}"); }
+        for source in ["i", "[i]"] { assert_eq!(hits(source, multibyte), small, "{source}"); }
+        assert_eq!(hits("[^-Ix]", multibyte), wide.map(|hit| !hit));
+    }
+    assert_eq!(hits("\u{131}", true), wide);
+}

@@ -2,6 +2,7 @@
 //! character alone is a bitmap of the text's own bytes, case folding and
 //! negation included.
 
+use super::gap;
 use super::program::First;
 use crate::emacs_char;
 use crate::engine::class::{
@@ -48,7 +49,7 @@ impl Kind {
 #[derive(Clone)]
 pub(crate) struct Class {
     ascii: [u64; 2],
-    /// An ASCII character outside `ascii` still has to ask the host.
+    /// An ASCII character outside `ascii` still has to be tested.
     host_ascii: bool,
     kind: Kind,
     first: First,
@@ -117,7 +118,7 @@ impl<'a> Fold<'a> {
     }
 
     /// Whether a character past ASCII might fold into it.
-    fn takes_wide(&self) -> bool {
+    pub(super) fn takes_wide(&self) -> bool {
         self.table.table.is_some()
     }
 
@@ -134,10 +135,12 @@ impl<'a> Fold<'a> {
     }
 }
 
-/// The bytes that can begin a literal whose folded text starts with LEAD.
+/// The bytes that can begin a literal whose folded text starts with LEAD. One
+/// that folds out of ASCII is itself in a unibyte pattern and text.
 pub(crate) fn literal_first(lead: u8, fold: Option<&Fold<'_>>) -> First {
     if lead < 0x80 {
-        First::new(Fold::ascii_of(fold, u32::from(lead)), fold.is_some_and(Fold::takes_wide))
+        let own = fold.map_or(0, |fold| fold.wide) & 1 << lead;
+        First::new(Fold::ascii_of(fold, u32::from(lead)) | own, fold.is_some_and(Fold::takes_wide))
     } else {
         First::new(fold.map_or(0, |fold| fold.wide), true)
     }
@@ -145,7 +148,9 @@ pub(crate) fn literal_first(lead: u8, fold: Option<&Fold<'_>>) -> First {
 
 impl Class {
     pub(crate) fn new(kind: Kind, fold: Option<&Fold<'_>>) -> Self {
-        let baked = |set| (false, set, set);
+        // A character folding out of ASCII is another one in unibyte text.
+        let wide = fold.map_or(0, |fold| fold.wide);
+        let baked = |set| (wide != 0, set & !wide, set | wide);
         let (host_ascii, hit, possible) = match &kind {
             Kind::Syntax { .. } | Kind::Category { .. } => (true, 0, u128::MAX),
             Kind::Union(_) => unreachable!("`Class::union` makes those"),
@@ -174,7 +179,8 @@ impl Class {
     }
 
     /// One of OF. The members of a union among them join it, so that the
-    /// test does not recur as deep as the pattern nests.
+    /// test does not recur as deep as the pattern nests. One the class's own
+    /// bits tell is left out.
     pub(crate) fn union(of: Vec<Self>) -> Self {
         let mut union = Self { ascii: [0; 2], host_ascii: false, kind: Kind::Any, first: First::default() };
         let mut members = Vec::new();
@@ -183,7 +189,7 @@ impl Class {
             union.host_ascii |= class.host_ascii;
             union.first = union.first.or(class.first);
             let Kind::Union(mut more) = class.kind else {
-                members.push(class);
+                if class.tested() != 0 { members.push(class); }
                 continue;
             };
             // Move the fewer.
@@ -192,6 +198,15 @@ impl Class {
         }
         union.kind = Kind::Union(members);
         union
+    }
+
+    /// How many tests of a character it takes, beyond a look at the bits.
+    pub(crate) fn tested(&self) -> usize {
+        match &self.kind {
+            Kind::Union(of) => of.len(),
+            Kind::Char(c) => usize::from(self.host_ascii || *c >= 0x80 || self.first.has(0x80)),
+            _ => 1,
+        }
     }
 
     pub(crate) fn first(&self) -> First {
@@ -212,6 +227,7 @@ impl Class {
     /// (bit `1 << class`). `None` when it is neither.
     pub(crate) fn lead(&self) -> Option<(u128, u16)> {
         let bit = |class: SyntaxClass| 1u16 << class as u16;
+        let ascii = u128::from(self.ascii[0]) | u128::from(self.ascii[1]) << 64;
         match &self.kind {
             _ if !self.host_ascii => Some((self.first.ascii(), 0)),
             Kind::Syntax { class, negate } => {
@@ -219,11 +235,11 @@ impl Class {
                 Some((0, if *negate { !classes } else { classes }))
             }
             Kind::Set { negate: false, classes, .. } => {
+                if !posix_class_bits_read_ascii_syntax(*classes) { return None; }
                 let reads = |of: u32, class| if classes & of != 0 { bit(class) } else { 0 };
-                let ascii = u128::from(self.ascii[0]) | u128::from(self.ascii[1]) << 64;
                 Some((ascii, reads(CHARSET_CLASS_BIT_SPACE, SyntaxClass::Whitespace) | reads(CHARSET_CLASS_BIT_WORD, SyntaxClass::Word)))
             }
-            Kind::Union(of) => of.iter().try_fold((0, 0), |(ascii, classes), class| {
+            Kind::Union(of) => of.iter().try_fold((ascii, 0), |(ascii, classes), class| {
                 class.lead().map(|(a, c)| (ascii | a, classes | c))
             }),
             _ => None,
@@ -243,6 +259,7 @@ impl Class {
 
     #[inline(never)]
     fn step_slow(&self, reader: &Reader<'_>, text: &[u8], d: usize) -> usize {
+        gap::step(self.tested());
         let (code, len) = if reader.multibyte {
             emacs_char::string_char(&text[d..])
         } else {

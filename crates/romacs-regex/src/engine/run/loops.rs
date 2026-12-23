@@ -1,17 +1,27 @@
 //! Loops over one character: where one can end, and which end to try next.
 
 use super::super::one_char::Class;
-use super::super::program::{First, Inst, Mode, NO_NODE, index};
-use super::{Flow, Frame, Machine, PRIVATE, STRETCH};
+use super::super::program::{First, Inst, Mode, NO_NODE};
+use super::super::gap;
+use super::{End, Flow, Frame, Machine, STRETCH};
 
 impl Machine<'_> {
+    /// The answer depends on what follows the window, read from FROM on.
+    #[cold]
+    fn read_to_end(&mut self, from: usize) -> End {
+        self.matcher.fuel -= (self.subject.stop - from).cast_signed() as i64;
+        self.wants_more()
+    }
+
     /// Where LEFT more characters of CLASS from D end.
     #[inline]
-    fn pass(&self, class: &Class, mut d: usize, mut left: usize) -> Flow<usize> {
+    fn pass(&mut self, class: &Class, from: usize, mut left: usize) -> Flow<usize> {
         let (text, stop) = (self.subject.text, self.subject.stop);
+        let mut d = from;
         loop {
             for _ in 0..left.min(STRETCH) {
-                if d >= stop { return if self.more { Err(self.wants_more()) } else { Ok(d) }; }
+                if d >= stop { return if self.more { Err(self.read_to_end(from)) } else { Ok(d) }; }
+                gap::step(1);
                 let len = class.step(&self.reader, text, d);
                 if len == 0 { return Ok(d); }
                 d += len;
@@ -29,7 +39,9 @@ impl Machine<'_> {
         let class = &self.program.classes[class as usize];
         let (text, stop) = (self.subject.text, self.subject.stop);
         let mut lo = d;
-        for _ in 0..min {
+        for made in 0..usize::from(min) {
+            if made % STRETCH == STRETCH - 1 { self.matcher.poll()?; }
+            gap::step(1);
             let len = if lo < stop { class.step(&self.reader, text, lo) } else { 0 };
             if len == 0 { return self.short(d, lo); }
             lo += len;
@@ -62,6 +74,7 @@ impl Machine<'_> {
         loop {
             let from = lo.max(end.saturating_sub(STRETCH));
             let found = text[from..end].iter().rposition(|&b| first.has(b) && !(multibyte && b & 0xC0 == 0x80));
+            gap::step(end - from - found.unwrap_or(0));
             if let Some(at) = found { return Ok(Some(from + at)); }
             if from == lo { return Ok(None); }
             end = from;
@@ -70,11 +83,11 @@ impl Machine<'_> {
     }
 
     /// The next exit of a loop whose last one failed; drops its frame when
-    /// none is left.
-    pub(super) fn next_exit<const RECORD: bool>(&mut self, frame: Frame) -> Flow<Option<usize>> {
-        let pc = (frame.pc & !PRIVATE) as usize;
+    /// none is left. A PRIVATE failure says nothing of other paths.
+    pub(super) fn next_exit<const RECORD: bool>(&mut self, frame: Frame, private: bool) -> Flow<Option<usize>> {
+        let pc = frame.pc as usize;
         // The exit that failed, if the record may hear of it.
-        let failed = usize::from(frame.pc & PRIVATE == 0);
+        let failed = usize::from(!private);
         let Inst::Run { mode, .. } = self.program.insts[pc] else { return Ok(None) };
         if mode == Mode::Lazy {
             if RECORD && self.program.reentrant { self.record_star(pc, frame.d, frame.d + failed)?; }
@@ -87,7 +100,7 @@ impl Machine<'_> {
         }
         match at {
             Some(at) if at > frame.lo || (RECORD && self.program.reentrant) => {
-                self.go_on(pc, at);
+                self.go_on(at);
             }
             _ => { self.matcher.frames.pop(); }
         }
@@ -108,19 +121,18 @@ impl Machine<'_> {
             seen += 1;
             if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
             if try_here {
-                if let Some(star) = star
-                    && let Some(memo) = &mut self.matcher.memo
-                {
-                    if memo.failed(star, d) { break None; }
-                    if !self.program.reentrant { memo.record(star, d); }
+                if let Some(star) = star {
+                    if self.matcher.failed(star, d) { break None; }
+                    if !self.program.reentrant { self.matcher.record(star, d); }
                 }
                 if d >= stop || first.has(text[d]) { break Some(d); }
             }
             try_here = true;
             if d >= stop {
-                if self.more { return Err(self.wants_more()); }
+                if self.more { return Err(self.read_to_end(from)); }
                 break None;
             }
+            gap::step(1);
             let len = class.step(&self.reader, text, d);
             if len == 0 { break None; }
             d += len;
@@ -131,7 +143,7 @@ impl Machine<'_> {
         }
         match found {
             Some(at) if entering => self.push(pc, at, lo)?,
-            Some(at) => self.go_on(pc, at),
+            Some(at) => self.go_on(at),
             None if entering => {}
             None => { self.matcher.frames.pop(); }
         }
@@ -143,17 +155,18 @@ impl Machine<'_> {
         (node.base != NO_NODE).then(|| self.state(node))
     }
 
-    /// The frame being retried, the loop at PC, tries its exit at AT.
-    fn go_on(&mut self, pc: usize, at: usize) {
+    /// The frame being retried, a loop, tries its exit at AT.
+    fn go_on(&mut self, at: usize) {
         let frame = self.matcher.frames.last_mut().expect("the frame being retried");
-        (frame.pc, frame.d) = (index(pc), at);
+        frame.d = at;
     }
 
     /// Every exit of the loop at PC from LO up to HI has failed.
     fn record_star(&mut self, pc: usize, lo: usize, hi: usize) -> Flow<()> {
         let Some(star) = self.star(pc) else { return Ok(()) };
         for d in lo..hi {
-            self.record(star, d);
+            gap::step(1);
+            self.matcher.record(star, d);
             if (d - lo) % STRETCH == STRETCH - 1 { self.matcher.poll()?; }
         }
         Ok(())
@@ -176,20 +189,21 @@ impl Machine<'_> {
         loop {
             seen += 1;
             if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
-            if let Some(star) = star && let Some(memo) = &mut self.matcher.memo {
-                if memo.failed(star, d) {
+            if let Some(star) = star {
+                if self.matcher.failed(star, d) {
                     // The longest run is the only one that could match.
                     if mode == Mode::Possessive && !reentrant { hi = None; }
                     break;
                 }
-                if !reentrant { memo.record(star, d); }
+                if !reentrant { self.matcher.record(star, d); }
             }
             hi = Some(d);
             if left == 0 { break; }
             if d >= stop {
-                if self.more { return Err(self.wants_more()); }
+                if self.more { return Err(self.read_to_end(entry)); }
                 break;
             }
+            gap::step(1);
             let len = class.step(&self.reader, text, d);
             if len == 0 { break; }
             d += len;

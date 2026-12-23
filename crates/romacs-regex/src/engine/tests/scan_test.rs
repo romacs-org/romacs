@@ -3,9 +3,10 @@
 
 use crate::emacs_char;
 use crate::engine::pattern::regex_compile;
+use crate::engine::search::STARTS;
 use crate::engine::syntax::DefaultSyntaxLookup;
 use crate::engine::translate::CaseTranslation;
-use crate::test_utils::{attempts, every_start, re_search};
+use crate::test_utils::{attempts, every_start, find, re_search};
 
 /// The first-byte sets of folded patterns rest on this: the standard
 /// translation keeps ASCII in ASCII and all else out of it.
@@ -124,6 +125,19 @@ fn a_long_scan_agrees_with_every_start() {
                     assert_eq!(search(), every_start(search), "{source:?} fold={fold} {start} -> {limit}");
                 }
             }
+        }
+    }
+}
+
+/// A stretch ends inside a literal, and a shorter one follows its start.
+#[test]
+fn a_stretch_cuts_no_literal() {
+    let pattern = regex_compile(r"xbcdefgh\|cde", false, false).expect("compiles");
+    for at in [STARTS - 3, STARTS, STARTS + 1, STARTS + 2] {
+        let text = format!("{}xbcdefgh{}", "z".repeat(at), "z".repeat(100));
+        for more in [false, true] {
+            let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, more);
+            assert_eq!(found.map(|found| found.map(|(start, _)| start)), Ok(Some(at)), "more={more}");
         }
     }
 }

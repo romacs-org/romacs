@@ -27,12 +27,14 @@ impl Memo {
         let most = (limit / (width * size_of::<u64>())).max(1);
         let wanted = (span / BLOCK + 2).next_power_of_two();
         let blocks = if wanted <= most { wanted } else { (most / 2 + 1).next_power_of_two() };
-        Self { words: vec![0; blocks * width], width, mask: blocks - 1, cleared: 0 }
+        let words = vec![0; blocks * width];
+        Self { cleared: words.len(), words, width, mask: blocks - 1 }
     }
 
     /// The work of clearing blocks since last asked.
-    pub(super) fn take_cleared(&mut self) -> u64 {
-        std::mem::take(&mut self.cleared) as u64 / 16
+    #[inline]
+    pub(super) fn take_cleared(&mut self) -> i64 {
+        (std::mem::take(&mut self.cleared) / 16).cast_signed() as i64
     }
 
     #[cfg(test)]
@@ -45,6 +47,7 @@ impl Memo {
         let number = d / BLOCK;
         let at = (number & self.mask) * self.width;
         if self.words[at] != number as u64 + 1 {
+            super::gap::step(self.width / 16);
             self.words[at..at + self.width].fill(0);
             self.cleared += self.width;
             self.words[at] = number as u64 + 1;

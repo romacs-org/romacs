@@ -1,7 +1,7 @@
 //! A search's work grows with its pattern times its text, counted (not
 //! timed) through the entries the host calls, in both directions.
 use crate::engine::pattern::regex_compile;
-use crate::engine::run::{Recording, Stop};
+use crate::engine::run::{Recording, Stop, work_limit};
 use crate::engine::syntax::DefaultSyntaxLookup;
 use crate::test_utils::{Lab, find, gave_up, lab};
 
@@ -11,7 +11,7 @@ fn sizes(first: usize) -> [usize; 6] {
 }
 
 /// Failing or late-matching searches over long runs.
-const FAMILIES: &[&str] = &[
+pub(super) const FAMILIES: &[&str] = &[
     // Adjacent stars, plain, over classes, `.` and syntax.
     r"a*a*a*b", r"a+a+a+b", r"[a-z]*[a-y]*[a-x]*[0-9]", r".*.*.*;", r"\w*\w*\w*;", r"\w+\s-*\w+\s-*(",
     r"[^;]*[^:]*[^,]*;", r"x?a*y?a*z?a*;", r"\(a*\)\(a*\)\(a*\);",
@@ -31,7 +31,7 @@ const FAMILIES: &[&str] = &[
 ];
 
 /// Runs, mixtures and short lines, none with a `;` but for the last byte.
-fn texts(size: usize) -> [String; 4] {
+pub(super) fn texts(size: usize) -> [String; 4] {
     let of = |unit: &str| format!("{}!;", unit.repeat(size / unit.len()));
     [of("a"), of("ab"), of("aab a\n"), of("aaaa'aé\"b")]
 }
@@ -78,7 +78,7 @@ fn work_is_linear_in_the_text() {
 }
 
 /// A generator of nested loops, alternations and counts over a few atoms.
-struct Random(u64);
+pub(super) struct Random(pub(super) u64);
 
 impl Random {
     fn below(&mut self, n: usize) -> usize {
@@ -90,7 +90,7 @@ impl Random {
         of[self.below(of.len())]
     }
 
-    fn pattern(&mut self, depth: usize) -> String {
+    pub(super) fn pattern(&mut self, depth: usize) -> String {
         let mut out = String::new();
         for _ in 0..=self.below(3) {
             if depth > 0 && self.below(5) < 2 {
@@ -153,6 +153,27 @@ fn memory_is_under_a_fixed_limit() {
         }
     }
     assert!(full > 0, "no search filled its stacks");
+}
+
+/// The limit on work follows what a search can reach: loops that this text
+/// is too short for, or that no path enters, add no more than their number.
+#[test]
+fn unreachable_counts_buy_no_work() {
+    let slow = r"\(?:\(?:a\|aa\)\{1,64\}\)\{1,63\}b";
+    let text = "a".repeat(50);
+    let (alone, gave_up) = work(slow, &text, true, Recording::WHEN_BUSY);
+    let (beside, still) = work(&format!(r"{slow}\|{}", r"x\{1,65535\}".repeat(5)), &text, true, Recording::WHEN_BUSY);
+    assert!(gave_up && still && beside < 4 * alone, "{alone} {beside}");
+}
+
+/// However large the program, there is a ceiling.
+#[test]
+fn the_limit_on_work_has_a_ceiling() {
+    let wide = format!(r"\(?:a*\)*z\(?:{}\)\{{4095\}}{}", "b?".repeat(2048), r"x\{1,65535\}".repeat(9000));
+    let program = regex_compile(&wide, false, false).expect("compiles").program;
+    for bytes in [0, 1 << 10, 1 << 20] {
+        assert!(work_limit(&program, bytes) <= (1 << 30) + 4096 * (bytes + 1024), "{bytes}");
+    }
 }
 
 /// So does a pattern whose counts would need millions of states: those past
