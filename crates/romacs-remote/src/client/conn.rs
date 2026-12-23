@@ -353,21 +353,26 @@ fn read_initial_hello(reader: &mut impl Read, codec: Codec) -> Result<HelloOk, R
     }
 }
 
-/// Whatever the agent promised, a push may have been about an answer it
-/// overtook, which even its short life in the cache would outlast.
-#[test]
-fn an_answer_that_a_push_overtook_is_not_kept() {
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
-    let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
-    thread::spawn(move || crate::server::serve_stream(theirs.try_clone().expect("clone"), theirs, 1));
-    let ttl = Duration::from_mins(1);
-    let conn = RemoteConn::from_streams("k".into(), "pair".into(), reader, ours, link, ttl, Arc::new(|_| {})).expect("greeting");
-    for (path, overtaken) in [("/a/f", false), ("/a/g", true)] {
-        let ((), asked) = conn.recall(|_| ());
-        if overtaken {
-            lock(&conn.cache).pushed_changes(&["/a".to_owned()]);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever the agent promised, a push may have been about an answer it
+    /// overtook, which even its short life in the cache would outlast.
+    #[test]
+    fn an_answer_that_a_push_overtook_is_not_kept() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
+        thread::spawn(move || crate::server::serve_stream(theirs.try_clone().expect("clone"), theirs, 1));
+        let ttl = Duration::from_mins(1);
+        let conn = RemoteConn::from_streams("k".into(), "pair".into(), reader, ours, link, ttl, Arc::new(|_| {})).expect("greeting");
+        for (path, overtaken) in [("/a/f", false), ("/a/g", true)] {
+            let ((), asked) = conn.recall(|_| ());
+            if overtaken {
+                lock(&conn.cache).pushed_changes(&["/a".to_owned()]);
+            }
+            conn.keep(asked, |cache| cache.put_stat(path, false, None, false));
+            assert_eq!(lock(&conn.cache).get_stat(path, false).is_some(), !overtaken, "{path}");
         }
-        conn.keep(asked, |cache| cache.put_stat(path, false, None, false));
-        assert_eq!(lock(&conn.cache).get_stat(path, false).is_some(), !overtaken, "{path}");
     }
 }

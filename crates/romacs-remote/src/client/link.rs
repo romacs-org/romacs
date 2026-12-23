@@ -104,13 +104,18 @@ impl Attempt {
     }
 }
 
-/// A command that closed its output and goes on still ends with its attempt.
-#[test]
-fn a_command_that_closed_its_output_can_be_ended() {
-    let attempt = Arc::new(Attempt::default());
-    let (trying, (done, ended)) = (Arc::clone(&attempt), crossbeam_channel::bounded(1));
-    thread::spawn(move || done.send(trying.output(Command::new("sh").args(["-c", "exec >&-; exec sleep 60"]))));
-    thread::sleep(Duration::from_millis(200));
-    thread::spawn(move || attempt.end());
-    assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(None));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command that closed its output and goes on still ends with its attempt.
+    #[test]
+    fn a_command_that_closed_its_output_can_be_ended() {
+        let attempt = Arc::new(Attempt::default());
+        let (trying, (done, ended)) = (Arc::clone(&attempt), crossbeam_channel::bounded(1));
+        thread::spawn(move || done.send(trying.output(Command::new("sh").args(["-c", "exec >&-; exec sleep 60"]))));
+        thread::sleep(Duration::from_millis(200));
+        thread::spawn(move || attempt.end());
+        assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(None));
+    }
 }

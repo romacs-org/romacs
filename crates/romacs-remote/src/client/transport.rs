@@ -408,67 +408,71 @@ fn ssh_config_has_host(host: &str) -> bool {
     super::tailscale::discover_ssh_config_hosts().iter().any(|h| h == host)
 }
 
-/// The file system of a host whose path has a `romacs-remote` that only says
-/// WORDS, and how to connect to it as SSH would.
 #[cfg(test)]
-fn old_host(words: &str) -> (tempfile::TempDir, impl Fn(Serve, &str) -> Result<Arc<RemoteConn>, RpcError>) {
-    let home = tempfile::tempdir().expect("tempdir");
-    let bin = home.path().join("romacs-remote");
-    std::fs::write(&bin, format!("#!/bin/sh\n{words}\n")).expect("agent");
-    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("mode");
-    let dir = home.path().to_path_buf();
-    (home, move |serve, path: &str| {
-        let sink: EventSink = Arc::new(|_| {});
-        let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::default() };
-        let mut shell = Command::new("/bin/sh");
-        shell.args(["-c", &format!("sh -c {}", bootstrap_script(serve))]);
-        shell.env("HOME", &dir).env("PATH", format!("{}:{path}", dir.display()));
-        connect_stdio_child(&dial, "test".into(), shell)
-    })
-}
+mod tests {
+    use super::*;
 
-/// A host whose agent speaks another version says how to replace it, and
-/// what is deployed there then goes before the old one.
-#[test]
-fn an_old_agent_can_be_replaced() {
-    let (_home, connect) = old_host(r"printf 'RMTR\001\000\000'; cat");
-    let path = std::env::var("PATH").expect("path");
-    let refused = connect(Serve::Stdio, &path).map(drop).expect_err("version 1");
-    assert!(refused.message.contains("romacs-remote-deploy"), "{refused:?}");
+    /// The file system of a host whose path has a `romacs-remote` that only says
+    /// WORDS, and how to connect to it as SSH would.
+    fn old_host(words: &str) -> (tempfile::TempDir, impl Fn(Serve, &str) -> Result<Arc<RemoteConn>, RpcError>) {
+        let home = tempfile::tempdir().expect("tempdir");
+        let bin = home.path().join("romacs-remote");
+        std::fs::write(&bin, format!("#!/bin/sh\n{words}\n")).expect("agent");
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("mode");
+        let dir = home.path().to_path_buf();
+        (home, move |serve, path: &str| {
+            let sink: EventSink = Arc::new(|_| {});
+            let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::default() };
+            let mut shell = Command::new("/bin/sh");
+            shell.args(["-c", &format!("sh -c {}", bootstrap_script(serve))]);
+            shell.env("HOME", &dir).env("PATH", format!("{}:{path}", dir.display()));
+            connect_stdio_child(&dial, "test".into(), shell)
+        })
+    }
 
-    let conn = connect(Serve::Deploy, &path).expect("the Python agent");
-    super::ops::install(&conn, b"#!/bin/sh\necho deployed >&2\n".to_vec(), &mut || false).expect("install");
-    let deployed = connect(Serve::Stdio, &path).map(drop).expect_err("no agent");
-    assert!(deployed.message.ends_with("deployed"), "{deployed:?}");
-}
+    /// A host whose agent speaks another version says how to replace it, and
+    /// what is deployed there then goes before the old one.
+    #[test]
+    fn an_old_agent_can_be_replaced() {
+        let (_home, connect) = old_host(r"printf 'RMTR\001\000\000'; cat");
+        let path = std::env::var("PATH").expect("path");
+        let refused = connect(Serve::Stdio, &path).map(drop).expect_err("version 1");
+        assert!(refused.message.contains("romacs-remote-deploy"), "{refused:?}");
 
-#[test]
-fn deploying_says_that_it_needs_python() {
-    let (home, connect) = old_host("");
-    std::os::unix::fs::symlink("/bin/sh", home.path().join("sh")).expect("sh");
-    let refused = connect(Serve::Deploy, "").map(drop).expect_err("no python3");
-    assert!(refused.message.contains("needs python3"), "{refused:?}");
-}
+        let conn = connect(Serve::Deploy, &path).expect("the Python agent");
+        crate::client::ops::install(&conn, b"#!/bin/sh\necho deployed >&2\n".to_vec(), &mut || false).expect("install");
+        let deployed = connect(Serve::Stdio, &path).map(drop).expect_err("no agent");
+        assert!(deployed.message.ends_with("deployed"), "{deployed:?}");
+    }
 
-/// Connecting to a host that never answers ends at the limit and on a quit,
-/// and so does the command that was reaching for it.
-#[test]
-fn an_attempt_that_hangs_can_be_ended() {
-    let silent = |limit, quit: &mut Quit<'_>| {
-        let attempt = Arc::new(Attempt::default());
-        let sink: EventSink = Arc::new(|_| {});
-        let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::clone(&attempt) };
-        let (done, ended) = bounded(1);
-        let result = supervise(&attempt, limit, quit, move || {
-            let mut sleep = Command::new("sleep");
-            sleep.arg("60");
-            let result = connect_stdio_child(&dial, "test".into(), sleep);
-            let _ = done.send(());
-            result
-        });
-        ended.recv_timeout(Duration::from_secs(10)).expect("the command ends with the attempt");
-        result.map(drop).map_err(|e| e.code)
-    };
-    assert_eq!(silent(Duration::from_millis(50), &mut || false), Err(ErrorCode::Io));
-    assert_eq!(silent(CONNECT_TIMEOUT, &mut || true), Err(ErrorCode::Cancelled));
+    #[test]
+    fn deploying_says_that_it_needs_python() {
+        let (home, connect) = old_host("");
+        std::os::unix::fs::symlink("/bin/sh", home.path().join("sh")).expect("sh");
+        let refused = connect(Serve::Deploy, "").map(drop).expect_err("no python3");
+        assert!(refused.message.contains("needs python3"), "{refused:?}");
+    }
+
+    /// Connecting to a host that never answers ends at the limit and on a quit,
+    /// and so does the command that was reaching for it.
+    #[test]
+    fn an_attempt_that_hangs_can_be_ended() {
+        let silent = |limit, quit: &mut Quit<'_>| {
+            let attempt = Arc::new(Attempt::default());
+            let sink: EventSink = Arc::new(|_| {});
+            let dial = Dial { key: "k".into(), cache_ttl: Duration::ZERO, sink, attempt: Arc::clone(&attempt) };
+            let (done, ended) = bounded(1);
+            let result = supervise(&attempt, limit, quit, move || {
+                let mut sleep = Command::new("sleep");
+                sleep.arg("60");
+                let result = connect_stdio_child(&dial, "test".into(), sleep);
+                let _ = done.send(());
+                result
+            });
+            ended.recv_timeout(Duration::from_secs(10)).expect("the command ends with the attempt");
+            result.map(drop).map_err(|e| e.code)
+        };
+        assert_eq!(silent(Duration::from_millis(50), &mut || false), Err(ErrorCode::Io));
+        assert_eq!(silent(CONNECT_TIMEOUT, &mut || true), Err(ErrorCode::Cancelled));
+    }
 }

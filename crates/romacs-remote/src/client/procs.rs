@@ -110,7 +110,7 @@ impl Procs {
     }
 
     /// The events of process ID, which is yet to be asked for.
-    fn expect(&self, id: u64) -> Option<Receiver<Event>> {
+    fn listen(&self, id: u64) -> Option<Receiver<Event>> {
         let (tx, rx) = unbounded();
         lock(&self.0).as_mut()?.insert(id, tx);
         Some(rx)
@@ -180,7 +180,7 @@ fn start(conn: &Arc<RemoteConn>, launch: Launch, quit: &mut Quit<'_>) -> Result<
     let sink = Sink { stdout: Some(stdout.into()), stderr: stderr.map(File::from) };
 
     let id = conn.next_id();
-    let events = conn.live.procs.expect(id).ok_or_else(conn::closed)?;
+    let events = conn.live.procs.listen(id).ok_or_else(conn::closed)?;
     let (remote_pid, tty_name) = conn
         .ask_as(id, Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr }, conn::CALL_TIMEOUT, quit)
         .and_then(|answer| match answer {
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn output_and_exit_before_the_answer_reach_its_pipe_and_close_it() {
         let procs = Procs::default();
-        let events = procs.expect(1).unwrap();
+        let events = procs.listen(1).unwrap();
         for event in [output(b"40 120\n"), output(b"PTY_OK\n"), exit(7)] {
             assert_eq!(procs.deliver(event), None);
         }
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn output_beyond_a_pipe_blocks_no_delivery_and_keeps_its_order() {
         let procs = Procs::default();
-        let (mut read, end) = drain(procs.expect(1).unwrap());
+        let (mut read, end) = drain(procs.listen(1).unwrap());
         let chunk = 16 * 1024;
         // Nobody reads the pipe yet, and each delivery still returns.
         for _ in 0..128 {
@@ -320,12 +320,12 @@ mod tests {
     #[test]
     fn a_lost_connection_ends_its_processes_after_their_output() {
         let procs = Procs::default();
-        let events = procs.expect(1).unwrap();
+        let events = procs.listen(1).unwrap();
         procs.deliver(output(b"live"));
         procs.close();
         let (read, end) = drain(events);
         assert_eq!(text(read), "live");
         assert_eq!(end.get(), Some(&Exit::Lost));
-        assert!(procs.expect(2).is_none());
+        assert!(procs.listen(2).is_none());
     }
 }
