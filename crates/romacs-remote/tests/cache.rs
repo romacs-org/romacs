@@ -148,3 +148,20 @@ fn a_file_with_another_name_is_not_trusted() {
     fs::write(&elsewhere, "newest").expect("write");
     assert_eq!(size(&mgr, &here), Some(6));
 }
+
+/// Each connection's agent numbers its own watches.
+#[test]
+fn a_watch_of_a_lost_connection_is_not_a_later_one() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let watch = || mgr.watch_add(&remote(dir.path()), false, &mut || false);
+    let Ok((key, old)) = watch() else {
+        return; // No file watcher on this system (`server/watch_none.rs`).
+    };
+    assert!(mgr.disconnect(&key));
+    let (_, new) = watch().expect("watch");
+    assert_ne!(old, new);
+    mgr.watch_remove(&key, old);
+    mgr.ping_us(&remote(dir.path()), &mut || false).expect("the removal is done");
+    fs::write(dir.path().join("f"), "").expect("write");
+    soon("the new watch lives on", || mgr.drain_watch_events().iter().any(|event| event.watch_id == new));
+}
