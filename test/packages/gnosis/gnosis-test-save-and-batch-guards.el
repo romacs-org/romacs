@@ -207,7 +207,7 @@ BODY runs in the inbox view."
       (gnosis-test-guards--refuses save "Already saved as #")
       (kill-buffer)
       (set-buffer "*Gnosis Inbox*")
-      (gnosis-test-guards--refuses #'gnosis-inbox-edit "Already saved as #")
+      (gnosis-test-guards--refuses #'gnosis-inbox-edit "if it still exists")
       (should-not (get-buffer "*Gnosis Inbox Draft*"))
       ;; Accepting closes the entry without a second card.
       (gnosis-inbox-accept)

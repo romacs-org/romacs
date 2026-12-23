@@ -1263,7 +1263,7 @@ afterwards, or nothing is rejected."
 (defun gnosis-inbox--check-uncommitted (entry)
   "Refuse to edit ENTRY if its cards are saved but the inbox missed it."
   (when-let* ((ids (gnosis-inbox--committed-ids entry)))
-    (user-error "Already saved as #%s; accept this inbox entry to close it, then edit the saved card"
+    (user-error "Already saved as #%s; accept this inbox entry to close it, then edit the saved card if it still exists"
                 (mapconcat #'number-to-string ids ", #"))))
 
 (defun gnosis-inbox-edit ()
