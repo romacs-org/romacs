@@ -45,24 +45,21 @@ buffer more like the file, not less."
   "Call FUNCTION, then return POSITIONS where markers at them moved.
 A nil position stays nil.  These are GNU's preserve and start/end markers
 \(PRESERVE_VALUE, PRESERVE_START_END): not insertion types, unchained
-after the hooks and left to the collector after a non-local exit.
-In a unibyte buffer, leave POSITIONS unchanged."
-  (if (not enable-multibyte-characters)
-      (progn (funcall function) positions)
-    ;; Loops, not `mapcar': this runs around every change that has a hook.
-    (let ((markers nil) (moved nil))
-      (while positions
-        (setq markers (cons (if (car positions) (copy-marker (car positions))) markers)
-              positions (cdr positions)))
-      (funcall function)
-      ;; MARKERS is in reverse, so MOVED comes out in order.
-      (while markers
-        (setq moved (cons (if (car markers)
-                              (prog1 (marker-position (car markers))
-                                (set-marker (car markers) nil)))
-                          moved)
-              markers (cdr markers)))
-      moved)))
+after the hooks and left to the collector after a non-local exit."
+  ;; Loops, not `mapcar': this runs around every change that has a hook.
+  (let ((markers nil) (moved nil))
+    (while positions
+      (setq markers (cons (if (car positions) (copy-marker (car positions))) markers)
+            positions (cdr positions)))
+    (funcall function)
+    ;; MARKERS is in reverse, so MOVED comes out in order.
+    (while markers
+      (setq moved (cons (if (car markers)
+                            (prog1 (marker-position (car markers))
+                              (set-marker (car markers) nil)))
+                        moved)
+            markers (cdr markers)))
+    moved))
 
 (defun romacs--change-lock ()
   "Lock the current buffer's visited file before a change, as
