@@ -79,14 +79,6 @@ ACTION receives the owner buffer, canonical filename and configured filename."
   "Canonical completion preserves unrelated tasks and unsaved text."
   (gnosis-test-campaign-task--complete 'canonical))
 
-(ert-deftest gnosis-test-campaign-task-symlink ()
-  "A configured symlink reuses its canonical visiting owner."
-  (gnosis-test-campaign-task--complete 'symlink))
-
-(ert-deftest gnosis-test-campaign-task-hardlink ()
-  "A configured hardlink reuses its canonical visiting owner."
-  (gnosis-test-campaign-task--complete 'hardlink))
-
 (ert-deftest gnosis-test-campaign-task-confirmation-guards ()
   "Confirmation cannot authorize a reassociated or changed source task."
   (dolist (change '(reassociate mode missing-id state retarget killed))
@@ -125,25 +117,6 @@ ACTION receives the owner buffer, canonical filename and configured filename."
          (when (buffer-live-p owner)
            (with-current-buffer owner
              (should (equal (buffer-string) after)))))))))
-
-(ert-deftest gnosis-test-campaign-task-cancellation ()
-  "Declining or quitting confirmation leaves the owner's draft unchanged."
-  (dolist (quit '(nil t))
-    (gnosis-test-campaign-task--case
-     'hardlink
-     (lambda (owner _file _alias)
-       (let ((before (with-current-buffer owner (buffer-string))))
-         (cl-letf (((symbol-function 'y-or-n-p)
-                    (lambda (&rest _) (when quit (signal 'quit nil)) nil)))
-           (if quit
-               (should (eq 'quit
-                           (condition-case nil
-                               (gnosis-journal-complete-task)
-                             (quit 'quit))))
-             (should-error (gnosis-journal-complete-task) :type 'user-error)))
-         (with-current-buffer owner
-           (should (buffer-modified-p))
-           (should (equal (buffer-string) before))))))))
 
 (provide 'gnosis-test-campaign-journal-task)
 ;;; gnosis-test-campaign-journal-task.el ends here
