@@ -187,7 +187,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-request-event (id request)
   "Describe ACP server REQUEST under handle ID, or nil if unsupported."
-  (pcase-let ((`(,_ ,method ,params) request))
+  (pcase-let ((`(,_ ,method ,params . ,_) request))
     (cond
      ((equal method "elicitation/create")
       (when-let* ((questions (romacs-agent--agy-elicitation-questions params)))
@@ -207,7 +207,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-asked (state id method params)
   "Decode ACP server request ID, METHOD with PARAMS under driver STATE."
-  (let* ((wire (list id method params))
+  (let* ((wire (list id method params (plist-get state :prompt)))
          (handle (romacs-agent-driver-approval-id (plist-get state :run) id))
          (event (romacs-agent--agy-request-event handle wire)))
     (if event
@@ -217,7 +217,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-respond (session request-id allow _message)
   "JSON-RPC response answering ACP permission or elicitation REQUEST-ID."
-  (pcase-let* ((`(,wire ,method ,params) (gethash request-id (romacs-agent-approvals session)))
+  (pcase-let* ((`(,wire ,method ,params . ,_) (gethash request-id (romacs-agent-approvals session)))
                (answers (and (consp allow) (plist-get allow :answers)))
                (always (and (consp allow) (plist-get allow :always))))
     (romacs-agent-rpc-result

@@ -354,6 +354,10 @@ Further mentions remain ordinary text."
                   :bypass (romacs-agent--agy-bypass-p session)
                   :reply (romacs-agent-reply session)
                   :interrupted (romacs-agent-interrupted session))
+            (when (equal rpc-method "session/prompt")
+              (list :prompt-requests
+                    (cl-loop for handle being the hash-keys of (romacs-agent-approvals session) using (hash-values wire)
+                             when (equal (nth 3 wire) id) collect handle)))
             (when session-resp (list :snapshot-seen t))
             (when (or session-resp (and prompt-resp (plist-get state :subagents)))
               (when-let* ((ids (romacs-agent--agy-existing-subagent-ids session sid)))

@@ -294,6 +294,7 @@ any non-plan mode under bypass is reported as `bypass'."
      ((and id (member id superseded))
       (list (list :type 'handshake :state (list :superseded-prompts (remove id superseded)))))
      ((and active id (not (equal id active))) nil)
+     ((and (null active) (hash-table-p result) (equal (gethash "stopReason" result) "cancelled")) nil)
      (t
       (let* ((stop (and (hash-table-p result) (romacs-agent--value (gethash "stopReason" result))))
              (cancelled (equal stop "cancelled"))
@@ -313,7 +314,7 @@ any non-plan mode under bypass is reported as `bypass'."
                                   :pending-tools nil :brain-stamp nil :step-idx nil :deferred-steers nil)))
          (when rate-limit (list rate-limit))
          (list (list :type 'done :text reply :error (or is-error cancelled)
-                     :interrupted cancelled :reason (plist-get outcome :reason) :limit (and limit t)
+                     :keep-asks t :interrupted cancelled :reason (plist-get outcome :reason) :limit (and limit t)
                      :failure (and (romacs-agent--agy-auth-error-p object) 'authentication)
                      :context-window (plist-get state :window)))))))))
 
@@ -336,7 +337,11 @@ any non-plan mode under bypass is reported as `bypass'."
       ("initialize" (list (list :type 'handshake :state (list :initialized t))))
       ((or "session/new" "session/resume") (romacs-agent--agy-answer-session context state result))
       ("session/set_config_option" (romacs-agent--agy-answer-config state id result err))
-      ("session/prompt" (romacs-agent--agy-answer-prompt context state result err object id))
+      ("session/prompt"
+       ;; The peer has closed these requests.  No decision goes back on the wire.
+       (append (mapcar (lambda (handle) (list :type 'approval-withdrawn :request-id handle))
+                       (plist-get context :prompt-requests))
+               (romacs-agent--agy-answer-prompt context state result err object id)))
       (_ (and err (list (list :type 'error :text err)))))))
 
 ;;; Session updates

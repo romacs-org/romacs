@@ -235,7 +235,6 @@ connection, is answered on catching up."
   "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
 when its parent has it already."
   (let ((seq (plist-get completed :seq)))
-    (romacs-agent--apply-driver-state session '(:asks nil :questions nil :ask-running nil))
     (setf (romacs-agent-state session) 'idle
           (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
@@ -263,14 +262,14 @@ this one, given to its parent."
   (let* ((provider (romacs-agent-provider session))
          (room (and (plist-get event :limit) (not (romacs-agent--replay-copy-p session))
                     (romacs-agent-room-of provider)))
-         (before (list :turns (romacs-agent-turns session) :provider provider
-                       :model (romacs-agent-model session)
+         (before (list :turns (romacs-agent-turns session) :provider provider :model (romacs-agent-model session)
                        :context-window (romacs-agent-context-window session)
                        :cost (romacs-agent-cost session) :limited (romacs-agent-limited session)
                        :attempt-provider (romacs-agent--attempt-provider session))))
-    (romacs-agent--apply-completed-turn
-     session (romacs-agent--completed-turn before event room)
-     (romacs-agent--cut-end-told-p session event))
+    (romacs-agent--apply-driver-state session (if (plist-get event :keep-asks) '(:ask-running nil)
+                                                '(:asks nil :questions nil :ask-running nil)))
+    (romacs-agent--apply-completed-turn session (romacs-agent--completed-turn before event room)
+                                        (romacs-agent--cut-end-told-p session event))
     ;; Seen live only: a replay's, a copy's or a worker's fold says nothing now.
     (when (romacs-agent--live-p session)
       (romacs-agent--sign-in-seen session event)))
@@ -686,6 +685,7 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
     ('approval-withdrawn
      (let ((id (plist-get event :request-id)))
        (remhash id (romacs-agent-approvals session))
+       (romacs-agent--apply-answered-event session id)
        (when romacs-agent--forget-ask-function
          (funcall romacs-agent--forget-ask-function session id)))
      nil)
