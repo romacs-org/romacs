@@ -112,6 +112,8 @@ call's input, or nil for a plan, shown above it."
 (defun romacs-agent-log--ask-block (event)
   "Draw EVENT, a request, as a block its keys answer."
   (romacs-agent-log--close-stream)
+  ;; A harness may reuse an id after silently withdrawing its previous request.
+  (romacs-agent-log--settle-ask (plist-get event :request-id))
   (let ((id (plist-get event :request-id))
         (start (copy-marker romacs-agent-log--end)))
     (romacs-agent-log--put (propertize (romacs-agent-log--entry (romacs-agent-log--ask-text event) 'ask event)

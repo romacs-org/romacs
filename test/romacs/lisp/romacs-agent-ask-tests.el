@@ -115,13 +115,16 @@
         (kill-buffer layer)))))
 
 
-(defun romacs-agent-ask-tests--requests (session)
+(defun romacs-agent-ask-tests--init-chat (session)
   (romacs-agent-log-mode)
   (setq romacs-agent-log--session session
         romacs-agent-log--end (point-min-marker)
         romacs-agent-log--input (point-min-marker))
   (set-marker-insertion-type romacs-agent-log--end t)
-  (romacs-agent-log--separator t)
+  (romacs-agent-log--separator t))
+
+(defun romacs-agent-ask-tests--requests (session)
+  (romacs-agent-ask-tests--init-chat session)
   (dolist (id '("A" "B"))
     (puthash id (list id) (romacs-agent-approvals session))
     (let ((romacs-agent-approval-policy 'ask))
@@ -282,6 +285,30 @@
                   (romacs-agent-ask-pick)))
               (should (equal sent '(:answers (("New?" . "new"))))))
           (romacs-agent-ask-close-all session))))))
+
+(ert-deftest romacs-agent-ask-reasked-from-chat-uses-new-row ()
+  (romacs-agent-ask-tests--with-chat session
+    (romacs-agent-ask-tests--init-chat session)
+    (let ((romacs-agent-approval-policy 'ask) sent)
+      (unwind-protect
+          (cl-flet ((ask (question)
+                      (puthash "q" (list question) (romacs-agent-approvals session))
+                      (romacs-agent-log-draw session (list :type 'approval :request-id "q"
+                                                           :questions (list (list question :options '("yes")))))
+                      (goto-char (point-max))
+                      (romacs-agent-log-allow)
+                      (get-buffer (romacs-agent-ask--buffer-name session "q"))))
+            (with-current-buffer (ask "Old?") (romacs-agent-ask-hide))
+            (remhash "q" (romacs-agent-approvals session))
+            (with-current-buffer (ask "New?")
+              (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "later"))
+                        ((symbol-function 'romacs-agent-respond)
+                         (lambda (_session _id answer &rest _) (setq sent answer))))
+                (search-forward "Other")
+                (romacs-agent-ask-pick)))
+            (should (equal sent '(:answers (("New?" . "later")))))
+            (should (= (length romacs-agent-log--asks) 1)))
+        (romacs-agent-ask-close-all session)))))
 
 (ert-deftest romacs-agent-ask-refits-custom-rows ()
   (romacs-agent-ask-tests--with-chat session
