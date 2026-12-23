@@ -99,35 +99,23 @@ startup_order_tests! {
     startup_after_the_init_screen_keys: "screen-keys",
 }
 
-/// A boot takes no session's startup steps, so a world holds nothing of its
-/// builder's session: with the whole tree under the builder's HOME, which
-/// this test arranges, no `~` is cached from that HOME and
-/// `default-directory` stays absolute. The session then takes GNU's steps
-/// under its own HOME and locale: its directory is still there, its per-user
-/// directory is under its HOME, and its coding systems are its locale's.
+/// A session restored from its world takes GNU's startup steps under its own
+/// HOME and locale: its directory is there, its per-user directory is under
+/// its HOME, and its coding systems are its locale's.  That the world holds
+/// nothing of its builder's is tests/world_build.rs
+/// `a_gui_world_serves_a_session_however_it_was_started`.
 #[test]
-fn a_boot_under_home_keeps_nothing_of_the_builders_session() {
-    let (booted, started) = on_evaluator(|| {
-        let dir = lisp_dir().canonicalize().unwrap();
-        let builder = dir.ancestors().nth(2).unwrap().to_string_lossy().into_owned();
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        vm.eval_source(&format!("(setq process-environment (cons {} process-environment))", lisp_string(&format!("HOME={builder}")))).unwrap();
-        let loadup = initialize_chain(&mut vm, None, &dir).unwrap();
-        install_session_definitions(&mut vm, &dir).unwrap();
-        let state = "(list (string-prefix-p (expand-file-name \"~\") default-directory) (file-name-absolute-p default-directory) \
-                          (string-prefix-p \"~\" default-directory) abbreviated-home-dir command-line-processed)";
-        let booted = printed(&mut vm, state);
-        private_home(&mut vm, "boot-under-home");
+fn a_session_takes_its_startup_steps_under_its_own_home_and_locale() {
+    let started = on_evaluator(|| {
+        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
+        private_home(&mut vm, "own-home");
         vm.eval_source("(setq process-environment (append '(\"LANG=en_US.UTF-8\" \"LC_ALL\" \"LC_CTYPE\") process-environment))").unwrap();
         resume_loadup(&mut vm, loadup).unwrap();
-        (booted, printed(&mut vm, "(list (file-directory-p default-directory) (string-prefix-p \"~\" default-directory) command-line-processed \
-                                             (string-prefix-p (expand-file-name \"~\") (expand-file-name user-emacs-directory)) \
-                                             eol-mnemonic-dos current-locale-environment locale-coding-system)"))
+        printed(&mut vm, "(list (file-directory-p default-directory) (string-prefix-p \"~\" default-directory) command-line-processed \
+                                (string-prefix-p (expand-file-name \"~\") (expand-file-name user-emacs-directory)) \
+                                eol-mnemonic-dos current-locale-environment locale-coding-system)")
     });
-    assert_eq!(booted, "(t t nil nil nil)", "the boot: under HOME, absolute, no ~, no cached home, no command line");
-    assert_eq!(started, "(t nil t t \"(DOS)\" \"en_US.UTF-8\" utf-8-unix)",
-               "the session: its directory, no ~, GNU's steps under its own HOME and locale");
+    assert_eq!(started, "(t nil t t \"(DOS)\" \"en_US.UTF-8\" utf-8-unix)");
 }
 
 /// Keys every session has, and the command GNU's own files bind each to.

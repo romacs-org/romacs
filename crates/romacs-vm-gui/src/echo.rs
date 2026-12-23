@@ -463,7 +463,7 @@ mod tests {
         crate::test_home::private_home(&mut vm, "echo-keymap");
         let started = crate::startup::resume_loadup(&mut vm, loadup).unwrap();
         let loadup = &started.loadup;
-        assert!(loadup.rows.iter().any(|r| std::path::Path::new(&r.site.name).file_name().is_some_and(|name| name == "backquote")
+        assert!(loadup.rows.iter().any(|r| std::path::Path::new(&r.site.name).file_stem().is_some_and(|name| name == "backquote")
             && matches!(r.outcome, crate::loadup::Outcome::Complete { .. })), "{}", loadup.table());
         assert!(loadup.rows.iter().flat_map(|r| &r.nested).any(|n| n.0 == "elisp/pcase.el"), "{}", loadup.table());
         let (mut commands, mut presentation) = (crate::command::Commands::default(), crate::presentation::Presentation::default());

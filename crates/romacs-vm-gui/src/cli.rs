@@ -234,7 +234,13 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
         let end = match arg.as_str() {
             "--help" => { print!("{USAGE}"); None }
             "--help-all" => { print!("{USAGE}{ADVANCED}"); None }
-            "--version" => { println!("Romacs {}", env!("CARGO_PKG_VERSION")); None }
+            "--version" => {
+                // A restart asks a build this after the session's flags:
+                // one this build does not take is its answer.
+                if batch.is_none() { visit_all(std::mem::take(&mut actions))?; }
+                println!("Romacs {}", env!("CARGO_PKG_VERSION"));
+                None
+            }
             "--batch" | "-batch" => {
                 // GNU removes exact duplicates. A different spelling reaches
                 // command-line-1 as an unknown switch, before any action runs.
@@ -282,8 +288,7 @@ fn dispatch(mut options: Options, actions: Vec<String>, batch: bool) -> Result<C
         options.worlds.batch(options.session.init == Init::Quick, actions)?;
         return Ok(Command::Finished(None));
     }
-    let mut actions = actions.into_iter();
-    while let Some(arg) = actions.next() { visit(&arg, &mut actions)?; }
+    visit_all(actions)?;
     if let Some(everything) = options.worlds.reset {
         options.worlds.reset(everything)?;
         return Ok(Command::Finished(None));
@@ -357,6 +362,12 @@ impl Options {
         session.restart.flags.extend(operands);
         Ok(true)
     }
+}
+
+fn visit_all(actions: Vec<String>) -> Result<(), String> {
+    let mut actions = actions.into_iter();
+    while let Some(arg) = actions.next() { visit(&arg, &mut actions)?; }
+    Ok(())
 }
 
 fn visit(arg: &str, remaining: &mut Args) -> Result<(), String> {
@@ -438,6 +449,16 @@ mod tests {
             assert_eq!(options.session.restart.flags, ["--loadup", "-q"]);
         }
         assert_eq!(parse(vec!["--gnu-lisp".to_owned()]).err().as_deref(), Some("unknown option --gnu-lisp"));
+    }
+
+    /// A restart from a session with worlds off asks its target
+    /// `FLAGS --version`: flags the target would refuse are refused there,
+    /// while the session still runs.
+    #[test]
+    fn version_answers_only_for_options_this_build_takes() {
+        let answer = |args: &[&str]| parse(args.iter().map(|&arg| arg.to_owned()).collect());
+        assert!(matches!(answer(&["--loadup", "-q", "--version"]), Ok(Command::Finished(None))));
+        assert_eq!(answer(&["--gnu-lisp", "--loadup", "--version"]).err().as_deref(), Some("unknown option --gnu-lisp"));
     }
 
     #[test]

@@ -128,9 +128,14 @@ fn loadup_finds_bundled_lisp_through_a_symlinked_lisp_dir() {
     std::os::unix::fs::symlink(&real, root.join("lisp")).unwrap();
     let link = root.join("lisp");
     let gnosis = real.join("packages/gnosis");
-    let path = bundled_load_path(&lisp_root(&link).unwrap()).unwrap();
+    let found = on_evaluator(move || {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
+        initialize_loadup_from(&mut vm, None, &link).unwrap();
+        printed(&mut vm, &format!("(and (member {} load-path) t)", lisp_string(&gnosis.to_string_lossy())))
+    });
     std::fs::remove_dir_all(&root).unwrap();
-    assert!(path.contains(&gnosis), "bundled Lisp beside the symlink target is not on load-path: {path:?}");
+    assert_eq!(found, "t", "bundled Lisp beside the symlink target is not on load-path");
 }
 
 /// `--loadup` installs the bundled packages as GNU installs a package:

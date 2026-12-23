@@ -150,7 +150,7 @@ const GUI_EXTENSIONS: &str = "session/romacs-gui-extensions";
 /// Lisp directory `dir`. Both checkouts and installed `share/romacs` use
 /// `lisp/session/romacs-gui-extensions`; a missing directory is optional.
 /// Modules call `romacs-gui-install-command` with a key and quoted definition.
-/// Errors abort startup with the module path; GNU-only startup does not load them.
+/// Errors abort startup with the module path.
 ///
 /// # Errors
 /// Returns the path and cause of a directory, file read or evaluation failure.
