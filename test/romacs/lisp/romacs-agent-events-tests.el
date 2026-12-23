@@ -498,8 +498,12 @@ last one's message `m-sent' its caller's, the caller bound."
                       (romacs-agent--apply-status session (romacs-mcp--object "seq" 121 "turns" 60 "state" "idle")))
                ('on (let ((next (romacs-agent-events-tests--sent-turn 61 122 nil)))
                       (write-region (concat "\n" next) nil journal t 'silent)
+                      (romacs-agent--received session (list (list :id "m-late")))
                       (funcall fold next))))
-             (should (equal (list how (funcall told)) (list how (if (eq how 'on) 61 60)))))))))))
+             (should (equal (list how (funcall told)) (list how (if (eq how 'on) 61 60))))
+             ;; Its turn is the one it was given to, not moved twice.
+             (when (eq how 'on)
+               (should (= (plist-get (romacs-agent-received-message session "m-late") :turn) 61))))))))))
 
 (ert-deftest romacs-agent-events-pager-reads-one-snapshot ()
   ;; A pager reads its pages from one snapshot: a record added meanwhile
