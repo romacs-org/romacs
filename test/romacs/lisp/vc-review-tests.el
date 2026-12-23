@@ -297,6 +297,11 @@ HOME and global config, signing off."
       (should (stringp (plist-get work :error)))
       (should-not (string-blank-p (plist-get work :error))))))
 
+(ert-deftest vc-review-git-trunk-says-why-git-failed ()
+  (vc-review-tests--with-repo
+    (should (string-match-p "not a git repository"
+                            (plist-get (vc-review-tests--wait (lambda (cb) (vc-git-review-trunk scratch cb))) :error)))))
+
 (ert-deftest vc-review-git-work-without-a-process-for-detached-heads ()
   "It is answered all the same, and leaves no buffer."
   (vc-review-tests--with-repo
@@ -429,6 +434,13 @@ dirty, an even one clean."
                                     (lambda (_) (error "Stale answer applied")))))
       (vc-review-refresh)
       (funcall late '(:worktrees nil :branches nil)))))
+
+(ert-deftest vc-review-list-says-why-there-is-no-trunk ()
+  (dolist (case '((nil . "No trunk found") ((:error "fatal: no luck") . "fatal: no luck")))
+    (cl-letf (((symbol-function 'vc-fake-review-trunk) (lambda (_root callback) (funcall callback (car case)))))
+      (vc-review-tests--with-list
+        (should (string-search (cdr case) (buffer-string)))
+        (should-not vc-review--loading)))))
 
 (ert-deftest vc-review-list-toggles-settled-work ()
   (cl-letf (((symbol-function 'vc-fake-review-work)

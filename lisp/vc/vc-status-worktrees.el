@@ -295,7 +295,9 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
           (if trunk
               (vc-status-worktrees--list main trunk)
             (vc-status-worktrees--query 'review-trunk (list main)
-                                        (lambda (found) (vc-status-worktrees--list main found)))))))))
+                                        (lambda (found)
+                                          (if (consp found) (vc-status-worktrees--landed found)
+                                            (vc-status-worktrees--list main found))))))))))
 
 ;;;; Section helpers and actions
 

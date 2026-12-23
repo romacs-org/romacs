@@ -60,12 +60,13 @@ there is one, else the remote's), else main, else master, else nil."
           ((member "master" heads) "master"))))
 
 (defun vc-git-review-trunk (root callback)
-  "Find ROOT's trunk (`vc-git-review-parse-trunk'), call CALLBACK with it
-or nil."
+  "Find ROOT's trunk (`vc-git-review-parse-trunk'), call CALLBACK with it,
+nil when there is none, or (:error MESSAGE)."
   (vc-git--review-run root '("for-each-ref" "--format=%(refname)%00%(symref)"
                              "refs/remotes/origin/HEAD" "refs/heads/")
                       (lambda (exit text)
-                        (funcall callback (and (zerop exit) (vc-git-review-parse-trunk text))))))
+                        (funcall callback (if (zerop exit) (vc-git-review-parse-trunk text)
+                                            (list :error (string-trim text)))))))
 
 (defun vc-git-review-parse-worktrees (text)
   "The worktrees of TEXT, `git worktree list --porcelain -z' output: each

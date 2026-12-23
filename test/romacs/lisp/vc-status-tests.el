@@ -1182,6 +1182,15 @@ that holds the git whose command line has the word `hold' names, until
         (should-not (string-search "Listing failed" (refreshed)))
         (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))))
 
+(ert-deftest vc-status-says-why-looking-for-the-trunk-failed ()
+  (vc-status-tests--with-worktrees
+    (cl-letf (((symbol-function 'vc-git-review-trunk)
+               (lambda (_root callback) (funcall callback '(:error "fatal: no luck")) nil)))
+      (vc-status-refresh)
+      (vc-status-tests--settle)
+      (should (string-search "Listing failed: fatal: no luck" (buffer-string)))
+      (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0)))))))
+
 (ert-deftest vc-status-quit-listing-worktrees-is-a-quit ()
   "A quit as the listing starts goes on, and leaves nothing waited for."
   (vc-status-tests--with-worktrees
