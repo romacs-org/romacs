@@ -109,5 +109,19 @@
                                    (lambda (a b) (string< (car a) (car b)))))))
           (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*")))))))
 
+(ert-deftest gnosis-guards-double-links-follow-each-side ()
+  (gnosis-test-with-db
+    (pcase-let ((`(,forward ,reverse)
+                 (gnosis-save-thema
+                  '("NEW" "double" "Ask [[id:aaa][A]]" nil ("Reply [[id:bbb][B]]")
+                    "See [[id:ccc][C]]" nil)
+                  t)))
+      (cl-flet ((links (id) (sort (gnosis-select 'dest 'thema-links `(= source ,id) t)
+                                  #'string<)))
+        (should (equal '("aaa" "ccc") (links forward)))
+        (should (equal '("bbb" "ccc") (links reverse))))
+      (should-not (gnosis--stale-links))
+      (should-not (gnosis--missing-links)))))
+
 (provide 'gnosis-test-save-and-batch-guards)
 ;;; gnosis-test-save-and-batch-guards.el ends here

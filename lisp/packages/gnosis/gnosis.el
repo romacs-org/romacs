@@ -863,7 +863,8 @@ ACCEPTED-ALIASES applies only to the forward answer when supplied."
 		      (gnosis-add-thema-fields type keimenon hypothesis
 					       answer parathema tags suspend links nil nil accepted-aliases)
 		      (gnosis-add-thema-fields type (car answer) hypothesis
-					       (list keimenon) parathema tags suspend links))))
+					       (list keimenon) parathema tags suspend
+					       (gnosis--thema-expected-links (car answer) parathema)))))
 	    (gnosis-db-set-family ids (gnosis-db-new-family-key "double"))
 	    ids))
       (apply #'gnosis-update-thema id keimenon hypothesis answer
