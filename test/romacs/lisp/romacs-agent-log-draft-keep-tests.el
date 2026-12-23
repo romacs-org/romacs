@@ -490,7 +490,7 @@ back, and `put-back' ends the edit as RET does."
       (put-back)
       (later)
       (should (equal (draft chat) ""))
-      (should (equal (kept) ""))
+      (should (equal (or (kept) "") ""))
       (should (equal (romacs-agent-item-text item) (concat "queued" typed)))
       (should-not (romacs-agent-item-held item)))))
 
@@ -793,6 +793,34 @@ back, and `put-back' ends the edit as RET does."
           (romacs-agent-draft-tests--act 'ret))
         (later)
         (check after after "queued" nil)))))
+
+(ert-deftest romacs-agent-draft-table-of-a-late-desktop ()
+  ;; The chat is opened and a queued message edited before the desktop is
+  ;; restored: the draft in it, older than the edit, comes back, whether the
+  ;; edit goes on, was saved meanwhile or is over, and whatever it says.
+  (pcase-dolist (`(,state ,image ,queued ,after)
+                 '((unedited "before" "queued" "before")
+                   (edited "before" "queued!" "before")
+                   (edited "queued!" "queued!?" "queued!")
+                   (aside "before" "queued" "mine\n\nbefore")))
+    (dolist (saved '(nil idle desktop))
+      (dolist (when '(during after))
+        (ert-info ((format "%s %S, saved %s, restored %s" state image saved when))
+          (romacs-agent-draft-tests--in-state state
+            (let ((restore (lambda () (romacs-agent-log-desktop-restore nil nil (list :session "D" :draft image :at 1000.0)))))
+              (cl-letf (((symbol-function 'romacs-agent-get) (lambda (_) session)))
+                (pcase saved
+                  ('idle (later))
+                  ('desktop (with-current-buffer chat (romacs-agent-log--desktop-save nil))))
+                (when (eq when 'during) (funcall restore))
+                (when (string-suffix-p "?" queued) (type chat "?"))
+                (with-current-buffer chat (romacs-agent-draft-tests--act 'ret))
+                (when (eq when 'after) (funcall restore))
+                ;; Once, however often.
+                (funcall restore)))
+            (later)
+            (let ((after (if (and (eq state 'aside) (eq when 'after)) "minebefore" after)))
+              (check after after queued nil))))))))
 
 (ert-deftest romacs-agent-draft-table-of-discarding ()
   ;; The composer killed by the user: what is typed in it goes, asked about

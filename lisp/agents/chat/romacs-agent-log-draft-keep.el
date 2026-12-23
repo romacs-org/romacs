@@ -42,6 +42,10 @@
 (defvar-local romacs-agent-log--draft-loose nil
   "Draft text of this chat its composer is yet to take back: a queued
 message is in it to edit.")
+(defvar-local romacs-agent-log--draft-since nil
+  "When the edit of a queued message began, and when the draft held then
+was taken, as (BEGAN . AT), until a draft of the chat's own is taken.  What
+is taken of the edit says nothing of an image made before it.")
 
 (defun romacs-agent-log--draft-queued-p (text)
   "Whether TEXT is the queued message under edit as it waits, or blank,
@@ -75,7 +79,9 @@ between them.  A secret is still marked: only
 
 (defun romacs-agent-log--draft-saved ()
   "This chat's draft (`romacs-agent-log--draft-unsent') as it may reach a
-disk, its secrets starred."
+disk, its secrets starred.  It is held from now on: what gives it up is
+newer than the image it goes to."
+  (romacs-agent-log--draft-take-unsent)
   (warm-restart-redacted (romacs-agent-log--draft-unsent)))
 
 ;;; The files
@@ -152,6 +158,7 @@ one taken again while it was written."
   (when romacs-agent-log--draft-timer
     (cancel-timer romacs-agent-log--draft-timer)
     (setq romacs-agent-log--draft-timer nil))
+  (unless romacs-agent-log-queue--editing (setq romacs-agent-log--draft-since nil))
   (setq romacs-agent-log--draft-held (romacs-agent-log--draft-hold (romacs-agent-log--draft-file) text)))
 
 (defun romacs-agent-log--draft-take-unsent (&optional chat)
@@ -307,11 +314,11 @@ waited for the edit's end comes back."
 
 (defun romacs-agent-log--draft-put-back ()
   "The edit of a queued message, or a recall in it, is over: have this
-chat's composer hold all that is unsent, and keep that from now on, also
-for an older image."
-  (let ((text (romacs-agent-log--draft-unsent)))
-    (romacs-agent-log--draft-take text)
-    (setq romacs-agent-log--draft-loose nil)
+chat's composer hold all that is unsent, and keep that from now on, when
+anything else was kept of the edit."
+  (let ((text (romacs-agent-log--draft-unsent)) (since romacs-agent-log--draft-since))
+    (romacs-agent-log--draft-take-unsent)
+    (setq romacs-agent-log--draft-since since romacs-agent-log--draft-loose nil)
     (romacs-agent-log--recall-end)
     (unless (equal text (romacs-agent-log--draft-text))
       (romacs-agent-log--edit-draft
@@ -321,22 +328,30 @@ for an older image."
 (defun romacs-agent-log--draft-from-image (text at)
   "Take this chat's draft from a desktop image, TEXT as it was AT, unless
 the one kept is newer.  One edited here since goes before it; behind a
-queued message under edit it is kept at once, and shown after."
-  (let ((held romacs-agent-log--draft-held) (now (romacs-agent-log--draft-raw)))
-    (cond ((or romacs-agent-log--sending
-               (and held (<= (or at 0) (cdr held)))))
-          (romacs-agent-log-queue--editing
-           (unless (or (string-blank-p text) (equal text (romacs-agent-log--draft-saved))
-                       (member text (mapcar #'warm-restart-redacted (romacs-agent-log--draft-pieces))))
-             (setq romacs-agent-log--draft-loose
-                   (if (string-blank-p (or romacs-agent-log--draft-loose "")) text
-                     (concat romacs-agent-log--draft-loose "\n\n" text)))
-             (romacs-agent-log--draft-take-unsent)))
-          ((equal text now))
-          (t (when (equal now (or (car held) ""))
-               (romacs-agent-log--edit-draft
-                (lambda () (save-restriction (widen) (delete-region romacs-agent-log--input (point-max))))))
-             (romacs-agent-log--draft-put text)))))
+queued message under edit it is kept at once, and shown after.  Older than
+that edit, it is none of it (`romacs-agent-log--draft-since')."
+  (let* ((at (or at 0)) (since romacs-agent-log--draft-since) (older (and since (< at (car since))))
+         (kept-at (if older (cdr since) (cdr romacs-agent-log--draft-held)))
+         (now (romacs-agent-log--draft-raw)))
+    (unless (or romacs-agent-log--sending (and kept-at (<= at kept-at)))
+      (when older (setcdr since at))
+      (cond (romacs-agent-log-queue--editing (romacs-agent-log--draft-wait text older))
+            ((equal text now))
+            (t (when (and (not older) (equal now (or (car romacs-agent-log--draft-held) "")))
+                 (romacs-agent-log--edit-draft
+                  (lambda () (save-restriction (widen) (delete-region romacs-agent-log--input (point-max))))))
+               (romacs-agent-log--draft-put text))))))
+
+(defun romacs-agent-log--draft-wait (text older)
+  "Have TEXT, an image's draft, wait for the end of the edit under way,
+unless it is held: as it waits or, but for one OLDER than the edit, in it."
+  (let ((loose (or romacs-agent-log--draft-loose "")))
+    (unless (or (string-blank-p text)
+                (member text (mapcar #'warm-restart-redacted
+                                     (if older (list loose)
+                                       (cons (romacs-agent-log--draft-unsent) (romacs-agent-log--draft-pieces))))))
+      (setq romacs-agent-log--draft-loose (if (string-blank-p loose) text (concat loose "\n\n" text)))
+      (romacs-agent-log--draft-take-unsent))))
 
 (defun romacs-agent-log--draft-keep ()
   "Keep this new chat's draft from now on, and take back the one kept."

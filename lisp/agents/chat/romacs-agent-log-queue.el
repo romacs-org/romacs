@@ -238,7 +238,9 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
       ;; the message's: it waits for the end of the edit.
       (setq romacs-agent-log--draft-loose (romacs-agent-log--draft-unsent))
       (romacs-agent-log--recall-end)
-      (setq romacs-agent-log-queue--editing item)
+      (setq romacs-agent-log--draft-since (or romacs-agent-log--draft-since
+                                              (cons (float-time) (cdr romacs-agent-log--draft-held)))
+            romacs-agent-log-queue--editing item)
       ;; Its row says it is held, and the line under the rows how it goes
       ;; back, whatever tells views of the change.
       (romacs-agent-log--separator t)
