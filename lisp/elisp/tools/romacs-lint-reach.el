@@ -81,7 +81,7 @@
 (defconst romacs-lint-reach--deferrals
   '(run-with-timer run-at-time run-with-idle-timer isolate-spawn set-process-sentinel
     set-process-filter make-process make-network-process add-hook remove-hook file-notify-add-watch
-    insert-button insert-text-button make-button make-text-button buttonize widget-create propertize
+    insert-button insert-text-button make-button make-text-button buttonize propertize
     put-text-property define-key keymap-set local-set-key global-set-key url-retrieve setq setq-local)
   "Calls that keep a function argument for later instead of calling it.")
 

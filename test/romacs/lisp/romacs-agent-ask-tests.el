@@ -100,6 +100,19 @@
             (should-error (romacs-agent-ask-pick) :type 'user-error))
           (should (equal (buffer-string) "unfinished work")))))))
 
+(ert-deftest romacs-agent-ask-refused-other-stays-visible ()
+  (romacs-agent-ask-tests--with-chat session
+    (puthash "q" (list 'original) (romacs-agent-approvals session))
+    (let ((layer (romacs-agent-ask-open session "q" '(("Which?" :options ("A" "B"))))))
+      (unwind-protect
+          (with-current-buffer layer
+            (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "my answer"))
+                      ((symbol-function 'romacs-agent-respond) (lambda (&rest _) (user-error "Try again"))))
+              (should-error (romacs-agent-ask--other 0) :type 'user-error)
+              (should (equal romacs-agent-ask--picks '((0 "my answer"))))
+              (should (string-search "my answer" (buffer-string)))))
+        (romacs-agent-ask-close-all session)))))
+
 (ert-deftest romacs-agent-ask-other-replaced-request ()
   (romacs-agent-ask-tests--with-chat session
     (puthash "q" (list 'original) (romacs-agent-approvals session))
@@ -163,7 +176,7 @@
 (ert-deftest romacs-agent-ask-denial-reason-delivery ()
   (dolist (harness '(codex agy claude))
     (romacs-agent-ask-tests--with-chat session
-      (setf (romacs-agent-harness session) harness)
+      (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t)
       (romacs-agent-ask-tests--requests session)
       (puthash "A" (pcase harness
                      ('claude (romacs-mcp--object "tool_name" "Bash"))
@@ -171,9 +184,10 @@
                      ('agy '("7" "session/request_permission" nil)))
                (romacs-agent-approvals session))
       (let (prompt notes lines)
-        (cl-letf (((symbol-function 'read-string) (lambda (p &rest _) (setq prompt p) "save work"))
-                  ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes)))
-                  ((symbol-function 'romacs-agent--line) (lambda (_s obj &rest _) (push (json-serialize obj) lines))))
+        (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
+                  ((symbol-function 'read-string) (lambda (p &rest _) (setq prompt p) "save work"))
+                  ((symbol-function 'romacs-agent--send-answer)
+                   (lambda (_ obj note) (push note notes) (push (json-serialize obj) lines))))
           (call-interactively #'romacs-agent-log-deny))
         (should (equal "save work" (gethash "reason" (car notes))))
         (should (= (length lines) 1))

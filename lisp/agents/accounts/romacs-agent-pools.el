@@ -153,14 +153,38 @@ account's usage, by its driver's :usage-request: its answer comes as its
 
 (defconst romacs-agent--usage-answer-seconds 30
   "Seconds a session asked for its account's usage has to answer before
-the account is asked by its harness's :usage instead.")
+the account is asked by its harness itself instead.")
+
+(defun romacs-agent--probe-usage (instance probe callback)
+  "Run INSTANCE's usage PROBE (its driver's :usage-probe); CALLBACK as a
+driver's :usage calls it, its report as of when it was asked: a turn's
+report made meanwhile is newer."
+  (let ((asked (float-time)))
+    (pcase (funcall probe instance)
+      ((and (pred consp) words)
+       (romacs-agent--probe-process
+        instance words
+        (lambda (outcome)
+          (pcase outcome
+            (`(:report ,report) (funcall callback (append report (list :time asked))))
+            (_ (funcall callback nil (cadr outcome)))))))
+      (why (funcall callback nil (or why "only its sessions can say"))))))
+
+(defun romacs-agent--usage-asker (instance)
+  "How INSTANCE's harness is asked its account's usage with no session, a
+function of a callback (its driver's :usage or :usage-probe), or nil."
+  (let* ((harness (plist-get instance :harness)) (driver (romacs-agent--driver-of harness)))
+    (if-let* ((usage (plist-get driver :usage)))
+        (apply-partially usage (romacs-agent--home harness (plist-get instance :config-dir)))
+      (when-let* ((probe (plist-get driver :usage-probe)))
+        (apply-partially #'romacs-agent--probe-usage instance probe)))))
 
 (defun romacs-agent--ask-harness-usage (instance answer)
-  "Ask INSTANCE's usage by its harness's :usage, kept as its report
-\(`romacs-agent-note-room'), or its limits marked paused with why
+  "Ask INSTANCE's usage of its harness (`romacs-agent--usage-asker'), kept
+as its report (`romacs-agent-note-room'), or its limits marked paused with why
 \(`romacs-agent--note-paused'); ANSWER as `romacs-agent--ask-usage'."
-  (let* ((name (plist-get instance :name)) (harness (plist-get instance :harness))
-         (usage (plist-get (romacs-agent--driver-of harness) :usage))
+  (let* ((name (plist-get instance :name))
+         (usage (romacs-agent--usage-asker instance))
          (asked (float-time))
          (failed (lambda (why)
                    (with-demoted-errors "romacs-agent: marking usage paused: %S" (romacs-agent--note-paused name why asked))
@@ -168,7 +192,7 @@ the account is asked by its harness's :usage instead.")
     (if (not usage)
         (funcall answer nil)
       (condition-case err
-          (funcall usage (romacs-agent--home harness (plist-get instance :config-dir))
+          (funcall usage
                    (lambda (report &optional why)
                      (if (not report)
                          (funcall failed (or why "not known"))
@@ -178,10 +202,10 @@ the account is asked by its harness's :usage instead.")
 
 (defun romacs-agent--ask-usage (instance answer)
   "Ask INSTANCE's usage, without a turn: of a session of it when one can
-say, which needs no sign-in of Romacs's, else by its harness's :usage
-\(`romacs-agent--ask-harness-usage').  ANSWER with (:asked SESSION-ID),
-its report to come, the harness asked after all when none came in
-`romacs-agent--usage-answer-seconds' (its session ended, say);
+say, else of its harness (`romacs-agent--ask-harness-usage').  ANSWER
+with (:asked SESSION-ID), its report to come, the harness asked after all
+when none came in `romacs-agent--usage-answer-seconds' (its session ended,
+say);
 \(:report EVENT), kept; (:error WHY), its limits then marked paused; or
 nil when its harness cannot say."
   (let ((name (plist-get instance :name)) (asked (float-time)))
@@ -229,9 +253,8 @@ and its models (`romacs-agent-refresh-models'), kept for the pickers.
 For a change Romacs has not seen yet: a usage limit reset or lifted, or
 a newly released model.
 
-Each harness asks without renewing the account's sign-in (its :usage and
-:models-probe): one whose sign-in is due to renew says so, and its next
-session renews it.  DONE, when given, is called once every answer is
+An account's harness that must not be asked now, its sign-in due to
+renew, say, says why.  DONE, when given, is called once every answer is
 in, with a list of (NAME :usage OUTCOME :models OUTCOME), an outcome
 being (:report EVENT), (:asked SESSION-ID), (:models ROWS), (:error
 TEXT), or nil when the harness cannot be asked; interactively, each

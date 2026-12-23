@@ -14,12 +14,22 @@
 
 ;;; Code:
 
-(declare-function romacs-gui--visit-error "romacs-install-command" (file err))
-
 (defvar romacs-gui-displayable-buffers nil
   "The buffers --loadup's file arguments visited, the last one first:
 startup.el `command-line-1's `displayable-buffers', which
 `romacs-gui-loadup-command-line-1' displays.")
+
+(defvar romacs-gui-visit-errors nil
+  "Failed visits as (FILE . ERROR) pairs, most recent first.")
+
+(defun romacs-gui--visit-error (file err)
+  "Record ERR visiting FILE in *romacs visit errors*, made current."
+  (setq romacs-gui-visit-errors (cons (cons file err) romacs-gui-visit-errors))
+  (set-buffer (get-buffer-create "*romacs visit errors*"))
+  (goto-char (point-max))
+  (insert (format "romacs could not visit %s:\n  %S\n" file err))
+  (current-buffer))
+
 (defun romacs-gui-visit-file-noselect (file)
   "Visit FILE as startup.el's `process-file-arg' does: GNU's
 `find-file-noselect' visits it, it joins `file-name-history', the

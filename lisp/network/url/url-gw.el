@@ -92,7 +92,7 @@ This list will be executed as a command after logging in via telnet."
 
 (defcustom url-gateway-telnet-password nil
   "Password to use to log in via telnet with."
-  :type '(choice (const nil) string)
+  :type '(choice (const nil) (string :tag "Password" :secret ?*))
   :group 'url-gateway)
 
 (defcustom url-gateway-broken-resolution nil

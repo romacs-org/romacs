@@ -546,7 +546,9 @@ rest, each once."
   (romacs-agent-service-tests--with
     (dolist (id '("52" "51" "50" "4f" "4e" "4d")) (mk id 'idle :dir (expand-file-name id root)))
     (romacs-agent-service-start socket)
-    (let ((raw (romacs-agent-service-tests--raw socket)))
+    (let ((raw (romacs-agent-service-tests--raw socket))
+          ;; Every row on the first page, however busy the machine is.
+          (romacs-agent-service--page-time 3600))
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agents/hello\",\"params\":{\"protocol\":\"romacs-agents\",\"version\":[1,0]}}\n")
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"agents/sessions.watch\",\"params\":{\"since\":0}}\n")
       (should (wait (= (length (process-get raw 'lines)) 2)))
@@ -1966,10 +1968,9 @@ connected the way a machine is, and the one the board shows."
                  (lambda (_s provider model effort _next then)
                    (push (list 'select provider model effort (functionp then)) calls)
                    (pcase model ("bad" (user-error "No model bad")) ("same" nil) (_ 'selected))))
-                ;; Answered as the harness is written to: its line.
-                ((symbol-function 'romacs-agent--line)
-                 (lambda (_s line &rest _) (push (list 'line (if (stringp line) line (json-serialize line))) calls)))
-                ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes))))
+                ((symbol-function 'romacs-agent--send-answer)
+                 (lambda (_ line note) (push note notes)
+                   (push (list 'line (if (stringp line) line (json-serialize line))) calls))))
         (unwind-protect
             (progn
               (should (wait (romacs-agent-client-revision client)))
@@ -1997,7 +1998,8 @@ connected the way a machine is, and the one the board shows."
                 (should (= (cl-count 'select calls :key #'car) 1))
                 (should (equal (gethash "state" (car (funcall select "s2" "same"))) "unchanged"))
                 (should (equal (gethash "kind" (gethash "data" (cadr (funcall select "s3" "bad")))) "bad-params")))
-              ;; A question waits; answered by its handle, then again.
+              (setf (romacs-agent-connection session) (make-pipe-process :name "answer" :noquery t)
+                    (romacs-agent-caught-up session) t)
               (let ((request (make-hash-table :test #'equal)))
                 (puthash "tool_name" "AskUserQuestion" request)
                 (puthash "input" (json-parse-string "{\"questions\":[{\"question\":\"Tea or coffee?\",\"options\":[{\"label\":\"Tea\"},{\"label\":\"Coffee\"}]}]}") request)
@@ -2009,7 +2011,6 @@ connected the way a machine is, and the one the board shows."
                                         (romacs-agent-rpc-object "cid" cid "id" id "handle" handle "decision" "allow"
                                                                  "answers" (romacs-agent-rpc-object
                                                                             "q1" (romacs-agent-rpc-object "options" ["o2"] "text" :null)))))))
-                ;; Its handle whole: another run's is no request.
                 (should (equal (gethash "kind" (gethash "data" (cadr (funcall ask "agents/answer"
                                                                               (romacs-agent-rpc-object "cid" "c9" "id" id "handle" stale
                                                                                                        "decision" "allow")))))
@@ -2039,6 +2040,7 @@ connected the way a machine is, and the one the board shows."
                   (should (equal (romacs-agent-log--draft) "not sent"))
                   (should (wait (not romacs-agent-log--sending)))
                   (should (equal (romacs-agent-log--draft) "not sent")))))
+          (when-let* ((pipe (romacs-agent-connection session))) (delete-process pipe))
           (romacs-agent-remote-disconnect)
           (when remote (kill-buffer remote)))))))
 

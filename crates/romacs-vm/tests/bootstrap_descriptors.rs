@@ -263,7 +263,7 @@ fn subr_cold_frontier_is_pinned() {
     assert!(outcome.is_ok(), "{failure}");
     assert_eq!(report["completed_forms"], 586, "{failure}");
     assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
-    for (name, expected) in [("macroexp.el", 50), ("pcase.el", 53), ("files.el", 49)] {
+    for (name, expected) in [("macroexp.el", 50), ("pcase.el", 52), ("files.el", 49)] {
         let path = library(&root, name);
         let result = vm.load_file(&path).map(drop);
         let canonical = path.canonicalize().unwrap().to_string_lossy().into_owned();

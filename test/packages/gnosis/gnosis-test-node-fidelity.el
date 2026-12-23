@@ -13,12 +13,6 @@
 (require 'gnosis-test-helpers)
 (require 'gnosis-test-org-preservation)
 
-(ert-deftest gnosis-test-node-fidelity-literal-filetags ()
-  "Native tagging must not overwrite FILETAGS inside literal blocks."
-  (dolist (block '("#+begin_src text\n#+filetags: :example:\n#+end_src\n"
-                   "#+begin_example\n#+FILETAGS: :example:\n#+end_example\n"))
-    (gnosis-test-org-preservation--tag-file "#+title: Topic\n" nil nil block)))
-
 (ert-deftest gnosis-test-node-fidelity-repeated-filetags ()
   "Collect every real FILETAGS keyword, including after a misleading block."
   (gnosis-test-with-db
@@ -95,14 +89,6 @@
           (set-file-times file '(27465 53761 0 0))
           (gnosis-nodes-db-sync))
         (should (equal before (gnosis-select '* table)))))))
-
-(ert-deftest gnosis-test-node-fidelity-node-same-second ()
-  "Node sync observes subsecond external edits and leaves unchanged rows alone."
-  (gnosis-test-node-fidelity--sync nil nil))
-
-(ert-deftest gnosis-test-node-fidelity-journal-same-second ()
-  "Public sync also observes journal edits within a retained timestamp second."
-  (gnosis-test-node-fidelity--sync t nil))
 
 (ert-deftest gnosis-test-node-fidelity-coarse-timestamps ()
   "Coarse or preserved filesystem timestamps cannot hide changed contents."

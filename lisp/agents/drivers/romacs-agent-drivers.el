@@ -182,10 +182,14 @@ instances) is derived again when it changes.")
       sessions do, or a renewal rotates the tokens under them.  An
       account at its limit is asked again and again
       (`romacs-agent-room-check-interval'), any by `romacs-agent-refresh';
+  :usage-probe (INSTANCE)   optional, in place of :usage: how INSTANCE's
+      program is asked its account's usage with no session, as
+      :models-probe, its :read's answer (:report EVENT), a `rate-limit'
+      snapshot, or (:error TEXT).  The harness signs in by itself;
   :usage-request (SESSION)   optional: the line asking SESSION's live
       harness for its account's usage, its answer decoded as a
       `rate-limit' snapshot; nil when it cannot be asked yet.  Asked in
-      place of :usage while the account has such a session;
+      place of :usage or :usage-probe while the account has such a session;
   :credentials-stamp (HOME)   optional: the stamp of the account's
       sign-in configured at HOME, its credentials file's
       (`romacs-agent--file-stamp'), which changes as it signs in again:

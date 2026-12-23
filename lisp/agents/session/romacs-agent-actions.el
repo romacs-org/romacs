@@ -115,6 +115,8 @@ behalf: what it does not allow waits on the user."
 
 (setq romacs-agent--auto-answer-function #'romacs-agent--answer-unasked)
 
+(define-error 'romacs-agent-answer-not-sent "Answer not sent" 'user-error)
+
 (defun romacs-agent-respond (session request-id allow &optional message by)
   "Answer SESSION's approval REQUEST-ID: ALLOW, as a driver's :respond
 takes it, allows (t, or a plist of :answers or :always), else it is denied
@@ -124,52 +126,76 @@ note says so in SESSION's records first, so every view shows who decided
 \(doc/agent-protocol.org, Attribution).  A request is
 answered once in its run, by whoever answers first: an editor's user,
 its policy, or another machine's through its service."
-  (unless (gethash request-id (romacs-agent-approvals session)) (user-error "No such approval request"))
-  (when (member request-id (plist-get (romacs-agent-driver-state session) :answered))
-    (user-error "That request is answered"))
-  (let ((plan (when-let* ((plan-p (romacs-agent--harness-get session :presented-plan-p)))
-                (funcall plan-p session request-id))))
-    ;; Claimed before anything is written, which may wait on the host:
-    ;; let go of only should its answer not be written.
+  (let ((request (gethash request-id (romacs-agent-approvals session)))
+        (connection (romacs-agent-connection session)))
+    (unless request (user-error "No such approval request"))
+    (when (member request-id (plist-get (romacs-agent-driver-state session) :answered))
+      (user-error "That request is answered"))
+    ;; A new attachment may replay another run with the same harness id.
+    (unless (process-live-p connection)
+      (let ((socket (romacs-agent-host-socket session)))
+        (unless (and socket (file-exists-p socket) (processp (romacs-agent--attach session 0)))
+          (signal 'romacs-agent-answer-not-sent (list (romacs-agent--ended-text session)))))
+      (signal 'romacs-agent-answer-not-sent '("Try again once the session reconnects and catches up")))
+    (unless (romacs-agent-caught-up session)
+      (signal 'romacs-agent-answer-not-sent '("Try again once the session catches up")))
+    (let* ((plan (when-let* ((plan-p (romacs-agent--harness-get session :presented-plan-p)))
+                   (funcall plan-p session request-id)))
+           (allow (if (and plan allow) t allow))
+           (line (funcall (romacs-agent--harness-get session :respond) session request-id allow message))
+           (actor (romacs-agent--actor by))
+           (note (and actor (romacs-agent--answer-note request-id allow message actor)))
+           (turn-uuid (gethash session romacs-agent--turn-uuids)))
+      (unless (eq request (gethash request-id (romacs-agent-approvals session)))
+        (user-error "Answer not sent. That request has expired"))
+      (unless (and (eq connection (romacs-agent-connection session)) (process-live-p connection)
+                   (romacs-agent-caught-up session))
+        (signal 'romacs-agent-answer-not-sent '("Check the request again once the session catches up")))
+      (romacs-agent--answer session request-id connection line note)
+      (when (and plan allow (eq connection (romacs-agent-connection session))
+                 (process-live-p connection) (romacs-agent-caught-up session))
+        (romacs-agent-set-plan session nil))
+      (when (and note turn-uuid)
+        (puthash "turnUuid" turn-uuid note)
+        (romacs-agent--romacs-log session note)))))
+
+(defun romacs-agent--answer-note (request-id allow message actor)
+  "Build ACTOR's attribution note for REQUEST-ID, ALLOW and MESSAGE."
+  (let ((answers (romacs-mcp--object)))
+    (pcase-dolist (`(,question . ,answer) (and (consp allow) (plist-get allow :answers)))
+      (puthash question answer answers))
+    (romacs-mcp--object
+     "type" "answer" "request" request-id "by" (symbol-name (plist-get actor :kind))
+     "login" (or (plist-get actor :login) :null) "client" (or (plist-get actor :client) :null)
+     "decision" (if allow "allow" "deny")
+     "scope" (if (and (consp allow) (plist-get allow :always)) "session" "once")
+     "reason" (or message :null) "answers" answers)))
+
+(defun romacs-agent--answer (session request-id connection line note)
+  "Claim SESSION's REQUEST-ID while writing LINE and NOTE to CONNECTION."
+  ;; Sending can park.  A failed send must not release a newer run's claim.
+  (let ((claim (copy-sequence request-id)))
     (setf (romacs-agent-driver-state session)
           (plist-put (romacs-agent-driver-state session) :answered
-                     (cons request-id (plist-get (romacs-agent-driver-state session) :answered))))
+                     (cons claim (plist-get (romacs-agent-driver-state session) :answered))))
     (condition-case err
-        (romacs-agent--answer session request-id (if (and plan allow) t allow) message by)
-      ((error quit)
+        (romacs-agent--send-answer connection line note)
+      ;; A quit leaves queued bytes for the next send on this connection.
+      (quit
+       (message "The answer may still be delivered")
+       (signal (car err) (cdr err)))
+      (error
        (setf (romacs-agent-driver-state session)
              (plist-put (romacs-agent-driver-state session) :answered
-                        (delete request-id (plist-get (romacs-agent-driver-state session) :answered))))
-       (signal (car err) (cdr err))))
-    ;; Written: whatever follows, it stays answered.  Its presented plan
-    ;; allowed: the harness back in the mode it had before plan mode, as
-    ;; its own client does.
-    (when (and plan allow) (romacs-agent-set-plan session nil))))
+                        (delq claim (plist-get (romacs-agent-driver-state session) :answered))))
+       (signal (car err) (cdr err))))))
 
-(defun romacs-agent--answer (session request-id allow message by)
-  "Write SESSION's answer ALLOW (MESSAGE) to REQUEST-ID, BY's note first.
-A presented plan is allowed once: its ALLOW is t, no rule for the session."
-  (let ((line (funcall (romacs-agent--harness-get session :respond) session request-id allow message)))
-    (when-let* ((actor (romacs-agent--actor by)))
-      (let ((note (romacs-mcp--object
-                   "type" "answer" "request" request-id "by" (symbol-name (plist-get actor :kind))
-                   "login" (or (plist-get actor :login) :null) "client" (or (plist-get actor :client) :null)
-                   "decision" (if allow "allow" "deny")
-                   "scope" (if (and (consp allow) (plist-get allow :always)) "session" "once")
-                   "reason" (or message :null)
-                   "answers" (let ((object (romacs-mcp--object)))
-                               (pcase-dolist (`(,question . ,answer) (and (consp allow) (plist-get allow :answers)))
-                                 (puthash question answer object))
-                               object))))
-        (romacs-agent--note session note)
-        (when-let* ((turn-uuid (gethash session romacs-agent--turn-uuids)))
-          (let ((copy (copy-hash-table note)))
-            (puthash "turnUuid" turn-uuid copy)
-            (romacs-agent--romacs-log session copy)))))
-    (let ((connection (romacs-agent-connection session)))
-      (romacs-agent--line session line)
-      (when (gethash request-id (romacs-agent-approvals session))
-        (push (cons request-id connection) (gethash session romacs-agent--posted-answers))))))
+(defun romacs-agent--send-answer (connection line note)
+  "Send NOTE, if any, and LINE together.  Neither may follow a reattachment."
+  (process-send-string
+   connection
+   (concat (when note (concat (json-serialize (romacs-mcp--object "note" note)) "\n"))
+           (json-serialize (romacs-mcp--object "write" (romacs-agent--json line))) "\n")))
 
 (defun romacs-agent-settle-recorded (id &optional undo)
   "Settle the thread ID without loading it, or bring it back with UNDO.

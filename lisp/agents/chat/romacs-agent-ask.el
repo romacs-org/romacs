@@ -332,7 +332,9 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
   "Close SESSION's layers except requests still in the approvals table KEEP."
   (dolist (buffer (buffer-list))
     (when (and session (eq (buffer-local-value 'romacs-agent-ask--session buffer) session)
-               (not (and keep (gethash (buffer-local-value 'romacs-agent-ask--id buffer) keep))))
+               (not (and keep (romacs-agent-ask--same-request-p
+                               (buffer-local-value 'romacs-agent-ask--request buffer)
+                               (gethash (buffer-local-value 'romacs-agent-ask--id buffer) keep)))))
       (romacs-popup-hide buffer)
       (kill-buffer buffer))))
 
@@ -347,6 +349,11 @@ retires the previous run's requests even without an exit."
           ((memq type '(done exit))
            (romacs-agent-ask-close-all session (and (plist-get event :keep-asks) (romacs-agent-approvals session)))))))
 
+(defun romacs-agent-ask--caught-up (session)
+  "Keep only the questions still waiting after SESSION's replay."
+  (romacs-agent-ask-close-all session (romacs-agent-approvals session)))
+
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent-ask--caught-up)
 (add-hook 'romacs-agent-event-functions #'romacs-agent-ask--on-event)
 
 (defun romacs-agent-ask--step (forward)
@@ -394,9 +401,9 @@ them.")
   (let ((question (nth index romacs-agent-ask--questions)))
     (setq romacs-agent-ask--picks
           (romacs-agent-ask-repick romacs-agent-ask--picks index label (plist-get (cdr question) :multi)))
-    (if (romacs-agent-ask--at-once-p romacs-agent-ask--questions)
-        (romacs-agent-ask--send)
-      (romacs-agent-ask--draw))))
+    (romacs-agent-ask--draw)
+    (when (romacs-agent-ask--at-once-p romacs-agent-ask--questions)
+      (romacs-agent-ask--send))))
 
 (defun romacs-agent-ask-denial-prompt (session)
   "Ask for a denial reason, saying whether SESSION's harness receives it."

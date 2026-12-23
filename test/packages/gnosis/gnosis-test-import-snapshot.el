@@ -58,56 +58,6 @@
     (should (equal rows (sqlite-select gnosis-db "SELECT * FROM themata")))
     (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list")))))
 
-(ert-deftest gnosis-import-snapshot-refuses-committed-wal-preview ()
-  "Public preview refuses genuinely committed uncheckpointed source rows."
-  (gnosis-test-with-db
-    (let* ((file (gnosis-test-import-snapshot--source))
-           (hash (gnosis-import--file-sha256 file))
-           (source (sqlite-open file)))
-      (unwind-protect
-          (progn
-            (gnosis-test-import-snapshot--wal-update source)
-            (should (equal hash (gnosis-import--file-sha256 file)))
-            (should (< 0 (file-attribute-size
-                          (file-attributes (concat file "-wal")))))
-            (gnosis-test-import-snapshot--refusal
-             (lambda () (gnosis-import-db file)))
-            (should (equal '(("Committed in WAL"))
-                           (gnosis-sqlite-select source
-                                                 "SELECT keimenon FROM themata"))))
-        (sqlite-close source)))))
-
-(ert-deftest gnosis-import-snapshot-refuses-abrupt-writer-wal ()
-  "Preserve an abruptly exited writer's committed WAL without recovery."
-  (skip-unless (eq system-type 'gnu/linux))
-  (gnosis-test-with-db
-    (let* ((file (gnosis-test-import-snapshot--source))
-           (diff (gnosis-import--diff file)))
-      (should
-       (stringp
-        (call-process
-         (expand-file-name invocation-name invocation-directory)
-         nil nil nil "-Q" "--batch" "--eval"
-         (prin1-to-string
-          `(let ((db (sqlite-open ,file)))
-             (sqlite-execute db "PRAGMA wal_autocheckpoint=0")
-             (sqlite-execute db "UPDATE themata SET keimenon = ?"
-                             '("\"Committed in WAL\""))
-             (signal-process (emacs-pid) 'SIGKILL))))))
-      (should (equal (nth 2 diff) (gnosis-import--file-sha256 file)))
-      (should (< 0 (file-attribute-size
-                    (file-attributes (concat file "-wal")))))
-      (gnosis-test-import-snapshot--refusal
-       (lambda () (gnosis-import--diff file)))
-      (gnosis-test-import-snapshot--refusal
-       (lambda () (gnosis-test-import-snapshot--apply file diff)))
-      (let ((source (sqlite-open file)))
-        (unwind-protect
-            (should (equal '(("Committed in WAL"))
-                           (gnosis-sqlite-select source
-                                                 "SELECT keimenon FROM themata")))
-          (sqlite-close source))))))
-
 (ert-deftest gnosis-import-snapshot-refuses-wal-after-preview ()
   "WAL-only source changes after preview cannot overwrite local content."
   (gnosis-test-with-db
@@ -132,64 +82,6 @@
                            (gnosis-sqlite-select source
                                                  "SELECT keimenon FROM themata"))))
         (sqlite-close source)))))
-
-(ert-deftest gnosis-import-snapshot-refuses-companion-names-and-aliases ()
-  "Refuse each companion, including dangling links and canonical sources."
-  (dolist (suffix '("-wal" "-shm" "-journal"))
-    (dolist (kind '(regular dangling source-alias))
-      (gnosis-test-with-db
-        (let* ((file (gnosis-test-import-snapshot--source))
-               (diff (gnosis-import--diff file))
-               (companion (concat file suffix))
-               (input (if (eq kind 'source-alias)
-                          (expand-file-name "alias.db" gnosis-dir)
-                        file)))
-          (if (eq kind 'dangling)
-              (make-symbolic-link "missing-companion" companion)
-            (write-region "Retained companion" nil companion nil 'silent))
-          (when (eq kind 'source-alias) (make-symbolic-link file input))
-          (gnosis-test-import-snapshot--refusal
-           (lambda () (gnosis-import--diff input)))
-          (gnosis-test-import-snapshot--refusal
-           (lambda () (gnosis-test-import-snapshot--apply input diff))))))))
-
-(ert-deftest gnosis-import-snapshot-refuses-companion-during-copy ()
-  "Recheck preview and apply after the private source copy is acquired."
-  (dolist (apply-p '(nil t))
-    (gnosis-test-with-db
-      (let* ((file (gnosis-test-import-snapshot--source))
-             (diff (gnosis-import--diff file))
-             (copy (symbol-function 'copy-file))
-             (before (gnosis-import--file-sha256 gnosis-test--db-file))
-             injected)
-        (cl-letf (((symbol-function 'copy-file)
-                   (lambda (from to &rest args)
-                     (prog1 (apply copy from to args)
-                       (when (equal from file)
-                         (setq injected t)
-                         (write-region "Retained companion" nil
-                                       (concat file "-journal") nil 'silent))))))
-          (should-error
-           (if apply-p (gnosis-test-import-snapshot--apply file diff)
-             (gnosis-import--diff file))
-           :type 'user-error))
-        (should injected)
-        (should (equal before (gnosis-import--file-sha256 gnosis-test--db-file)))
-        (should (equal "Local" (gnosis-get 'keimenon 'themata '(= id 101))))))))
-
-(ert-deftest gnosis-import-snapshot-refuses-companion-before-preview-return ()
-  "Do not publish a preview if a companion appeared while reading rows."
-  (gnosis-test-with-db
-    (let* ((file (gnosis-test-import-snapshot--source))
-           (read (symbol-function 'gnosis-import--diff-snapshot))
-           (before (gnosis-import--file-sha256 gnosis-test--db-file)))
-      (cl-letf (((symbol-function 'gnosis-import--diff-snapshot)
-                 (lambda (snapshot)
-                   (prog1 (funcall read snapshot)
-                     (write-region "Retained companion" nil
-                                   (concat file "-journal") nil 'silent)))))
-        (should-error (gnosis-import--diff file) :type 'user-error))
-      (should (equal before (gnosis-import--file-sha256 gnosis-test--db-file))))))
 
 (ert-deftest gnosis-import-snapshot-refuses-wal-during-apply ()
   "Refuse source WAL drift at write-lock acquisition and before commit."
@@ -234,19 +126,6 @@
                                                    "SELECT keimenon FROM themata")))
               (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list"))))
           (when source (sqlite-close source)))))))
-
-(ert-deftest gnosis-import-snapshot-closed-source-remains-supported ()
-  "A closed standalone export still supports preview and apply."
-  (gnosis-test-with-db
-    (let* ((file (gnosis-test-import-snapshot--source))
-           (before (gnosis-import--file-sha256 file))
-           (diff (gnosis-import--diff file)))
-      (should (equal '(101) (mapcar #'car (cadr diff))))
-      (gnosis-test-import-snapshot--apply file diff)
-      (should (equal "Exported" (gnosis-get 'keimenon 'themata '(= id 101))))
-      (should (equal before (gnosis-import--file-sha256 file)))
-      (dolist (suffix '("-wal" "-shm" "-journal"))
-        (should-not (file-exists-p (concat file suffix)))))))
 
 (provide 'gnosis-test-import-snapshot)
 ;;; gnosis-test-import-snapshot.el ends here

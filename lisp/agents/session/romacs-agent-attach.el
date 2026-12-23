@@ -180,15 +180,13 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
-  (when-let* ((updates (romacs-agent--harness-get session :reset-on-attach)))
-    (romacs-agent--apply-driver-state session updates))
+  (romacs-agent--reset-after-replay session record)
   (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
     (process-put process 'host-run (gethash "hostRun" status)))
   (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
   (romacs-agent--kept session process)
   (romacs-agent--send-held session process)
   (remhash session romacs-agent--reattaching)
-  (romacs-agent--recover-answers session process record)
   (let ((ring (romacs-agent--apply-ring-attached session process record)))
     (when (and romacs-agent--recover-writes-function (gethash session romacs-agent--unconfirmed))
       (funcall romacs-agent--recover-writes-function session))
@@ -216,16 +214,15 @@ answer not handled leaves its session starting)."
   (let ((notes-only (process-get process 'notes-only)))
     (pcase (romacs-agent--attachment-record-kind record notes-only)
       ('journal
+       (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))
-       (when (and (not (romacs-agent-caught-up session))
-                  (> (or (gethash "seq" record) 0) (1+ (romacs-agent-seq session))))
-         (remhash session romacs-agent--posted-answers))
        (romacs-agent--record session record))
       ('storage-failing
        (romacs-agent--raise session (list :type 'error :text (format "Agent host cannot save to %s, retrying"
                                                                     (romacs-agent-dir session)))))
       ('storage-gap
-       (remhash session romacs-agent--posted-answers)
+       (unless (or notes-only (romacs-agent-caught-up session))
+         (romacs-agent--apply-driver-state session (list :answer-gap (plist-get (romacs-agent-driver-state session) :answered))))
        (romacs-agent--raise session (list :type 'error :text (format "Unreadable journal records skipped in %s"
                                                                     (romacs-agent-dir session)))))
       ('notes-refused (delete-process process))

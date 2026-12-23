@@ -287,7 +287,7 @@ no other process is ever stopped; nil when its records name no pid."
 
 (defun romacs-agent-tools--current-status (dir host manifest)
   "DIR's `status.json' when it is its supervisor's of the run HOST records,
-as a session's row trusts it (crates/romacs-vm/src/agent_log/rows.rs):
+as a session's row trusts it (crates/romacs-agent-log/src/rows.rs):
 HOST no notes host, its run named there too, and its harness MANIFEST's;
 else nil, a status left by an earlier run."
   (when-let* (((and (hash-table-p host) (hash-table-p manifest) (not (eq (gethash "notesOnly" host) t))))
@@ -521,9 +521,9 @@ there (`romacs-agent-tools--at-limit')."
 selection pending, once that is in effect, waiting at most
 `romacs-agent-start-deadline' since the wait began; with no account left,
 say so: its end then goes to its parent as it would have."
-  ;; A session no longer the one loaded (a load replaced it) is not this
-  ;; one's to move or wake: the one loaded waits for its own.
+  ;; Once on the new account, the commit itself decides where the end goes.
   (when (and (eql (romacs-agent-tools--moving-p session) seq)
+             (equal (romacs-agent-provider session) (plist-get (romacs-agent-limited session) :provider))
              (eq (romacs-agent-loaded (romacs-agent-id session)) session))
     (cond ((not (romacs-agent--limit-allowed-p session))
            (if (plist-get (romacs-agent-limited session) :moving-to)

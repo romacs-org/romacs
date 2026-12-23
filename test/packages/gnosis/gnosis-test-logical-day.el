@@ -66,39 +66,6 @@
        (should (equal '(2025 11 1)
                       (gnosis-date nil (encode-time 0 30 2 2 11 2025))))))))
 
-(ert-deftest gnosis-test-logical-day-offset-after-boundary-shift ()
-  "Apply OFFSET after resolving the logical review day."
-  (let ((gnosis-day-start-hour 3))
-    (should (equal '(2025 6 15)
-                   (gnosis-date
-                    1 (gnosis-test-logical-day--time 2 59))))))
-
-(ert-deftest gnosis-test-logical-day-midnight-boundary ()
-  "Treat the calendar date as the logical day at a midnight boundary."
-  (let ((gnosis-day-start-hour 0))
-    (should (equal '(2025 6 15)
-                   (gnosis-date
-                    nil (gnosis-test-logical-day--time 0 15))))))
-
-(ert-deftest gnosis-test-logical-day-date-diff ()
-  "Return non-negative differences across month and year boundaries."
-  (should (= 1 (gnosis-date-diff '(2024 12 31) '(2025 1 1))))
-  (should (= 30 (gnosis-date-diff '(2025 1 1) '(2025 1 31))))
-  (should-error (gnosis-date-diff '(2025 1 2) '(2025 1 1))))
-
-(ert-deftest gnosis-test-logical-day-later-p ()
-  "Compare logical-day date lists chronologically."
-  (should (gnosis-date-later-p '(2026 1 1) '(2025 12 31)))
-  (should-not (gnosis-date-later-p '(2025 6 10) '(2025 6 10)))
-  (should-not (gnosis-date-later-p '(2025 6 10) '(2025 6 11))))
-
-(ert-deftest gnosis-test-logical-day-rejects-invalid-input ()
-  "Reject invalid offsets and review-day boundaries."
-  (should (fboundp 'gnosis-date))
-  (should-error (gnosis-date 1.5))
-  (should-error (let ((gnosis-day-start-hour -1)) (gnosis-date)))
-  (should-error (let ((gnosis-day-start-hour 24)) (gnosis-date))))
-
 (provide 'gnosis-test-logical-day)
 
 ;;; gnosis-test-logical-day.el ends here

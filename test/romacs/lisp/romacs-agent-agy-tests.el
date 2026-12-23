@@ -64,13 +64,13 @@ journals what its harness writes."
   `(let* ((dir (make-temp-file "romacs-agy-" t))
           (romacs-agent--sessions (make-hash-table :test #'equal))
           (romacs-agent-agy-tests--written nil)
-          (romacs-agent-event-functions nil)
-          (seq 0)
+          (romacs-agent-event-functions nil) (seq 0)
           (session (romacs-agent--make :id "a" :harness 'agy :provider "agy" :cwd dir :dir dir
                                        :title "t" :state 'starting :caught-up t ,@fields)))
      (puthash "a" session romacs-agent--sessions)
      (unwind-protect
-         (cl-letf (((symbol-function 'romacs-agent--line)
+         (cl-letf (((symbol-function 'romacs-agent--send-answer) (lambda (_ line _note) (romacs-agent--line session line)))
+                   ((symbol-function 'romacs-agent--line)
                     (lambda (_session object &optional journal) (push (cons object journal) romacs-agent-agy-tests--written)))
                    ((symbol-function 'process-live-p) (lambda (_) t)))
            (cl-flet* ((feed (key object)
@@ -1769,6 +1769,24 @@ a page through `xdg-open' or `gio open'."
         (should (member var env))
         (should-not (cl-find-if (lambda (e) (string-prefix-p (concat var "=") e)) env)))
       (should (member "PATH=/usr/bin" env)))))
+
+;; The poll runs from a timer, in whatever buffer is current: one whose
+;; directory is relative or gone must not fail it.
+(ert-deftest romacs-agent-agy-usage-runs-in-the-users-home ()
+  (let* ((root (make-temp-file "romacs-agy-usage-home-" t))
+         (program (expand-file-name "agy" root))
+         (romacs-agent-agy-program program))
+    (unwind-protect
+        (progn
+          (with-temp-file program (insert "#!/bin/sh\nprintf '{\"error\":\"%s\"}' \"$(pwd -P)\"\n"))
+          (set-file-modes program #o755)
+          (dolist (directory (list "gone/relative/" (expand-file-name "gone/" root)))
+            (let ((default-directory directory) (got nil))
+              (romacs-agent--agy-usage nil (lambda (_report &optional why) (setq got (list why))))
+              (with-timeout (10 (ert-fail "No answer"))
+                (while (not got) (accept-process-output nil 0.05)))
+              (should (equal got (list (directory-file-name (file-truename "~/"))))))))
+      (delete-directory root t))))
 
 (ert-deftest romacs-agent-agy-usage-sign-in-prompt-reports-not-signed-in ()
   "An `agy' that waits on stdin for a sign-in gets its end at once and

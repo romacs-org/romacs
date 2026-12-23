@@ -5,6 +5,8 @@
 //! for a fresh compile and for the artifact the store holds already alike.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::Command;
 
@@ -34,6 +36,7 @@ fn a_compile_that_fails_exits_two_fresh_or_held_and_others_exit_zero() {
     let root = std::env::temp_dir().join(format!("romacs-compile-exit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let store = root.join("store");
+    compiled_store::seed(&store);
     for dir in ["home", "tmp", "worlds-2"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(dir)).unwrap();
     }

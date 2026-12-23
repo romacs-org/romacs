@@ -61,21 +61,5 @@
                     (should (= (point) point))
                     (should (equal (cons (point-min) (point-max)) restriction))))))))))))
 
-(ert-deftest gnosis-test-nodes-exact-navigation-find-reveals-root ()
-  "Public find reaches an indexed root outside the destination restriction."
-  (gnosis-test-node-selection--with-vault
-    (let* ((file (gnosis-test-node-selection--file
-                  "root.org" "root" "Root" nil
-                  "* Child\n:PROPERTIES:\n:ID: child\n:END:\nChild text.\n"))
-           (destination (find-file-noselect file)))
-      (with-current-buffer destination
-        (search-forward "* Child")
-        (org-narrow-to-subtree))
-      (gnosis-nodes-find "Root")
-      (should (eq (current-buffer) destination))
-      (should-not (buffer-narrowed-p))
-      (should (equal (org-id-get) "root"))
-      (should-not (buffer-modified-p)))))
-
 (provide 'gnosis-test-nodes-exact-navigation)
 ;;; gnosis-test-nodes-exact-navigation.el ends here

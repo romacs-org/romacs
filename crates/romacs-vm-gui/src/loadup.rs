@@ -99,15 +99,7 @@ pub struct FormFailure {
 /// Returns an error for unbalanced lists, a top-level atom or string,
 /// or a load site whose file name is not a literal string.
 pub fn load_sites(source: &str) -> Result<(Vec<Span>, Vec<Site>), String> {
-    scan_forms(source, true)
-}
-
-/// Read top-level form spans `(start, end, line)` without interpreting nested load calls.
-///
-/// # Errors
-/// Returns an error for unbalanced lists or a top-level atom or string.
-pub fn form_spans(source: &str) -> Result<Vec<Span>, String> {
-    scan_forms(source, false).map(|(spans, _)| spans)
+    scan_forms(source)
 }
 
 /// The wrapper every rewritten load site calls. Plain functions only, defined
@@ -205,8 +197,16 @@ fn run(vm: &mut Vm, file: &Path, search: &[PathBuf]) -> Result<Loadup, String> {
 #[derive(Default)]
 struct Trace {
     failures: Vec<FormFailure>,
-    // Steps of the VM's loader, per site invocation: (site, from, to).
-    windows: Vec<(usize, usize, usize)>,
+    windows: Vec<Window>,
+}
+
+/// One invocation of a load site: the file `load` found for it, and the
+/// steps of the VM's loader from its first to the next site's.
+struct Window {
+    site: usize,
+    path: Option<PathBuf>,
+    from: usize,
+    to: usize,
 }
 
 fn evaluate_forms(
@@ -230,11 +230,10 @@ fn evaluate_forms(
         let mut cursor = from;
         for site in invoked {
             let path = resolve(search, &sites[site - 1].name);
-            match first_step(vm, cursor, to, path.as_deref()) {
-                Some(begin) => { trace.windows.push((site, begin, to)); cursor = begin + 1; }
-                // No step of its own (missing file, or stopped before form 1).
-                None => trace.windows.push((site, to, to)),
-            }
+            let first = first_step(vm, cursor, to, path.as_deref());
+            if let Some(begin) = first { cursor = begin + 1; }
+            // None: no step of its own (missing file, or stopped before form 1).
+            trace.windows.push(Window { site, path, from: first.unwrap_or(to), to });
         }
         if let Err(error) = outcome {
             trace.failures.push(FormFailure { form: k, line, source: form.to_owned(), error });
@@ -243,8 +242,8 @@ fn evaluate_forms(
     // Close each site's window at the next site's own start.
     let windows = &mut trace.windows;
     for i in 0..windows.len() {
-        if let Some(next) = windows[i + 1..].iter().map(|w| w.1).find(|&n| n > windows[i].1) {
-            windows[i].2 = windows[i].2.min(next);
+        if let Some(next) = windows[i + 1..].iter().map(|w| w.from).find(|&n| n > windows[i].from) {
+            windows[i].to = windows[i].to.min(next);
         }
     }
     Ok(trace)
@@ -261,10 +260,13 @@ impl Trace {
         let mut rows = vec![];
         for site in sites {
             let entry = log_entry(vm, site.index)?;
-            let path = resolve(search, &site.name);
-            let window = self.windows.iter().find(|w| w.0 == site.index).map(|w| (w.1, w.2));
-            let (own, nested) = match (window, path.as_ref()) {
-                (Some((from, to)), Some(path)) => split_steps(&steps[from.min(steps.len())..to.min(steps.len())], path, gnu),
+            // A site called again has the steps of its first call and, as
+            // its outcome in the log, the file its last call found.
+            let calls = || self.windows.iter().filter(|w| w.site == site.index);
+            let window = calls().next();
+            let path = calls().next_back().and_then(|w| w.path.as_deref());
+            let (own, nested) = match (window, path) {
+                (Some(w), Some(path)) => split_steps(&steps[w.from.min(steps.len())..w.to.min(steps.len())], path, gnu),
                 _ => (vec![], vec![]),
             };
             let outcome = match entry.as_deref() {
@@ -274,7 +276,7 @@ impl Trace {
                 Some(error) if own.is_empty() && path.is_none() && error.starts_with("(file-missing") => {
                     Outcome::Missing { error: error.to_owned() }
                 }
-                Some(error) => partial(vm, &own, error, path.as_deref()),
+                Some(error) => partial(vm, &own, error, path),
             };
             rows.push(Row { site, outcome, nested });
         }

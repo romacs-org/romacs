@@ -68,26 +68,25 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from git_changes import changed  # noqa: E402
 import test_modules  # noqa: E402
 
+# The structural rules that only read sources, hosted in romacs-vm-test-build
+# so running them never compiles romacs-vm.
+SOURCE_RULES = tuple(f'romacs-vm-test-build::{name}' for name in (
+    'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
+
 # The rules a change can break anywhere, which no path would select: what may
 # run Lisp, what may hold a value across it, what each primitive declares,
 # which derived files match. A few minutes at worst, of which
 # compile_boundaries, the compile-fail fixtures of the rooting rules, is most.
-STRUCTURAL = ('romacs-vm::reentry_sites', 'romacs-vm::compile_boundaries', 'romacs-vm::rooting_brand_rules',
-              'romacs-vm::no_remote_references', 'romacs-vm::heap_boundary', 'romacs-vm::oclosure_boundary',
+STRUCTURAL = ('romacs-vm-test-build::reentry_sites', 'romacs-vm::compile_boundaries', 'romacs-vm-test-build::rooting_brand_rules',
+              'romacs-vm-test-build::no_remote_references', 'romacs-vm::heap_boundary', 'romacs-vm::oclosure_boundary',
               'romacs-vm::gc_threads_forbidden', 'romacs-vm::primitive_registry', 'romacs-vm::production_registry',
-              'romacs-vm::host_boundary_lint', 'romacs-vm::fault_lazy_lint', 'romacs-vm::primitive_gc_boundary',
-              'romacs-vm::quit_polls')
+              'romacs-vm-test-build::host_boundary_lint', 'romacs-vm-test-build::fault_lazy_lint', 'romacs-vm::primitive_gc_boundary',
+              'romacs-vm-test-build::quit_polls')
 
 # The structural rules whose compile-fail fixtures run the compiler: minutes
 # when their inputs changed, where the rest take seconds once the test target
 # is built. tools/dev-check leaves them to tools/gate.
 SLOW_RULES = ('romacs-vm::compile_boundaries', 'romacs-vm::primitive_gc_boundary')
-
-# The structural rules that only read sources. The edit loop runs them for a
-# change to romacs-vm, each in its own small target: they link the library its
-# unit tests build anyway, where `all' would build every integration test.
-SOURCE_RULES = tuple(f'romacs-vm::{name}' for name in (
-    'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
 
 NONINCREMENTAL_TESTS = 'tools/lib/nonincremental_tests.txt'
 
@@ -234,6 +233,7 @@ PYTHON_ONLY = {
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
     'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
+    'tools/slow-tests': ('tools/tests/test_slow_tests.py',),
     'tools/worktree-prune': ('tools/tests/test_worktree_prune.py',),
 }
 # The fast loop can test the gate itself without recursively running a gate.
@@ -245,6 +245,7 @@ QUICK_TOOLS = {
     'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
     'tools/romacs-lint': ('test_romacs_lint',),
+    'tools/check-source-rules': ('test_quick_selection',),
     'tools/dev-check': ('test_dev_check', 'test_dev_receipt', 'test_quick_selection'),
     'tools/lib/gate_evidence.py': ('test_gate_evidence', 'test_dev_receipt'),
     'tools/gate': ('gate_test', 'gate_vm_test', 'test_gate_changed', 'test_gate_features'),
@@ -743,7 +744,8 @@ def quick_runs(paths, root, metadata):
     """Return (focused runs, packages without a focused target).
     Select unit targets of directly changed crates, directly reached test
     files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
-    romacs-vm changed, its SOURCE_RULES. No downstream expansion."""
+    romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
+    downstream expansion."""
     answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
     if answer['everything']:
         return [], []
@@ -754,7 +756,8 @@ def quick_runs(paths, root, metadata):
         files['romacs-vm'] = set()
     for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
         readers.setdefault(package, []).append(test)
-    rules = [rule for rule in SOURCE_RULES if rule.split('::')[0] in answer['packages']]
+    rule_tests = any(path.startswith('crates/romacs-vm-test-build/tests/') for path in paths)
+    rules = SOURCE_RULES if 'romacs-vm' in answer['packages'] or rule_tests else ()
     for key in [*answer['files'], *rules]:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)

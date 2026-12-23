@@ -15,8 +15,8 @@ of the evaluator. Preserve the provenance of patched upstream crates under
 - `block` may wait for a peer. `escape` is externally visible or a write
   with no logged inverse. `acquisition` makes a resource. `take` consumes
   ready input. `logged-inverse` is a host write the VM can undo. `pure`
-  only queries. See `crates/romacs-vm/tests/host_boundary_lint.rs`.
+  only queries. See `crates/romacs-vm-test-build/tests/host_boundary_lint.rs`.
 
 ## Tests
-- `cargo test --profile gate --locked --offline -p romacs-vm --test host_boundary_lint`
+- `cargo test --profile gate --locked --offline -p romacs-vm-test-build --test host_boundary_lint`
   checks the host boundary across the runner's dependencies.

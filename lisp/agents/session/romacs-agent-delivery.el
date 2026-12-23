@@ -218,24 +218,22 @@ An unconfirmed write clears the old permission without granting another."
 (defvar romacs-agent--writing nil
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
 
-(defvar romacs-agent--posted-answers (make-hash-table :test #'eq :weakness 'key)
-  "SESSION to (ID . CONNECTION) for completed approval writes since attach.")
+(defun romacs-agent--answer-gap (session record &optional ack)
+  "Keep SESSION's claims across a replay gap before RECORD, inclusive for an ACK."
+  (when-let* ((seq (and record (gethash "seq" record)))
+              ((and (integerp seq) (> seq (+ (romacs-agent-seq session) (if ack 0 1)))))
+              (claims (plist-get (romacs-agent-driver-state session) :answered)))
+    (romacs-agent--apply-driver-state session (list :answer-gap claims))))
 
-(defun romacs-agent--recover-answers (session process record)
-  "Release old claims still waiting after PROCESS replayed through RECORD.
-Leave claims being written and those on the new attachment alone."
-  (when-let* ((posted (gethash session romacs-agent--posted-answers)))
-    (setf (gethash session romacs-agent--posted-answers)
-          (cl-remove-if-not (lambda (claim) (eq (cdr claim) process)) posted))
-    (when (and (not (and (hash-table-p record) (eq t (gethash "coldSummary" record))))
-               (or (not (and (hash-table-p record) (eq t (gethash "ring" record))))
-                   (and (equal (gethash "state" record) "ask")
-                        (eql (gethash "seq" record) (romacs-agent-seq session)))))
-      (let ((answered (plist-get (romacs-agent-driver-state session) :answered)))
-        (pcase-dolist (`(,id . ,owner) posted)
-          (when (and (not (eq process owner)) (gethash id (romacs-agent-approvals session)))
-            (setq answered (delete id answered))))
-        (romacs-agent--apply-driver-state session (list :answered answered))))))
+(defun romacs-agent--reset-after-replay (session record)
+  "Reset SESSION for a new attachment, preserving claims across gaps in RECORD."
+  (romacs-agent--answer-gap session record t)
+  (let* ((state (romacs-agent-driver-state session))
+         (keep (cl-loop for id in (plist-get state :answer-gap)
+                        when (and (gethash id (romacs-agent-approvals session)) (memq id (plist-get state :answered)))
+                        collect id)))
+    (romacs-agent--apply-driver-state
+     session (cl-list* :answered keep :answer-gap keep (romacs-agent--harness-get session :reset-on-attach)))))
 
 (defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
   "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.")

@@ -27,6 +27,7 @@
      (cl-letf (((symbol-function 'romacs-agent--manifest-put) #'ignore)
                ((symbol-function 'process-live-p) (lambda (_) t))
                ((symbol-function 'romacs-agent--line) (lambda (_s object &optional _j) (push object written)))
+               ((symbol-function 'romacs-agent--send-answer) (lambda (_ object _note) (push object written)))
                ((symbol-function 'romacs-agent--note) #'ignore)
                ((symbol-function 'run-at-time) (lambda (_time _repeat f &rest args) (apply f args)))
                ((symbol-function 'romacs-agent-respond)
@@ -215,6 +216,42 @@
               ((symbol-function 'romacs-agent--claude-respond) (lambda (&rest _) (romacs-mcp--object "type" "control_response"))))
       (romacs-agent-respond session "e1" t nil 'user))
     (should (plist-get (romacs-agent-options session) :plan))))
+
+(ert-deftest romacs-agent-plan-claude-restores-only-on-the-answered-connection ()
+  (dolist (change '(replace closed replay none))
+    (let* ((romacs-agent--turn-uuids (make-hash-table :test #'eq))
+           (old (make-pipe-process :name "old" :noquery t))
+           (new (make-pipe-process :name "new" :noquery t))
+           (options '(:plan t :plan-from "bypassPermissions"))
+           (session (romacs-agent--make :id "p" :harness 'claude :connection old :caught-up t
+                                        :options (copy-sequence options)))
+           sent mode)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-agent--manifest-put) #'ignore)
+                    ((symbol-function 'romacs-agent--note) #'ignore)
+                    ((symbol-function 'romacs-agent--romacs-log) (lambda (&rest _) (push 'log sent)))
+                    ((symbol-function 'process-send-string)
+                     (lambda (process text)
+                       (if sent
+                           (setq mode (json-parse-string (gethash "write" (json-parse-string text))))
+                         ;; The answer send parks and another turn changes the attachment.
+                         (pcase change
+                           ('replace (setf (romacs-agent-connection session) new))
+                           ('closed (delete-process old))
+                           ('replay (setf (romacs-agent-caught-up session) nil))))
+                       (push process sent))))
+            (puthash session "turn" romacs-agent--turn-uuids)
+            (puthash "p1" (romacs-mcp--object "tool_name" "ExitPlanMode") (romacs-agent-approvals session))
+            (romacs-agent-respond session "p1" t nil 'user)
+            (if (eq change 'none)
+                (progn
+                  (should (equal sent (list 'log old old)))
+                  (should (equal (gethash "mode" (gethash "request" mode)) "bypassPermissions"))
+                  (should-not (plist-get (romacs-agent-options session) :plan)))
+              (should (equal sent (list 'log old)))
+              (should (equal (romacs-agent-options session) options))))
+        (when (process-live-p old) (delete-process old))
+        (delete-process new)))))
 
 (ert-deftest romacs-agent-plan-codex-proceeds-out-of-plan-mode ()
   ;; Codex's plan is no request: its event says it is proceeded with by

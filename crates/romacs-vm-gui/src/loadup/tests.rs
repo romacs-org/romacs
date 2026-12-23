@@ -16,15 +16,6 @@ fn a_nested_file_is_named_from_the_lisp_directory() {
 }
 
 #[test]
-fn definition_spans_do_not_interpret_dynamic_loads() {
-    let source = "(defun example (file) (load file))\n(defvar example-format (lambda (x) x))";
-    let spans = form_spans(source).unwrap();
-    assert_eq!(spans.len(), 2);
-    assert_eq!(&source[spans[0].0..spans[0].1], "(defun example (file) (load file))");
-    assert!(load_sites(source).unwrap_err().contains("without a literal file name"));
-}
-
-#[test]
 fn load_sites_character_escapes_preserve_form_boundaries() {
     for literal in [r"?\n", r"?\s", r"?\(", r"?\)", r#"?\""#, r"?\\",
                     r"?\C-m", r"?\C-\(", r"?\M-\^@", r"?\^H", r"?\λ", "?λ"] {
@@ -116,6 +107,33 @@ fn failed_form_ends_its_file_but_not_the_drive() {
     assert_eq!(report.form_failures.iter().map(|f| f.form).collect::<Vec<_>>(), [5]);
     assert_eq!(report.gnu_would_stop().as_deref(), Some("load site 2 \"b\" (loadup.el line 3)"));
     assert_eq!((report.complete(), report.partial(), report.missing(), report.not_reached()), (4, 1, 1, 1));
+}
+
+/// The outcome reported for the one load site, of the library `a`, of a
+/// file of FORMS, in which the variable `a' names that library's file.
+fn outcome_of(forms: &str) -> Outcome {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("a.el");
+    std::fs::write(&library, "(setq a-1 t)\n").unwrap();
+    let source = format!(";;; -*- lexical-binding: t -*-\n(defalias 'again #'(lambda () (load \"a\")))\n(setq a {library:?})\n{forms}\n");
+    std::fs::write(dir.path().join("loadup.el"), source).unwrap();
+    let root = dir.path().to_owned();
+    on_evaluator(move || {
+        let mut vm = Vm::new();
+        drive_bootstrap(&mut vm, &root.join("loadup.el"), std::slice::from_ref(&root)).unwrap().rows.remove(0).outcome
+    })
+}
+
+/// A site called again is reported by the file its last call found, with the
+/// forms that ran, though another call in the same form found none.
+#[test]
+fn a_site_called_again_is_reported_once() {
+    let gone = outcome_of("(again)\n(delete-file a)\n(again)");
+    assert!(matches!(gone, Outcome::Missing { .. }), "{gone:?}");
+    for forms in ["(again)\n(again)", "(progn (condition-case nil (let ((load-path nil)) (again)) (error nil)) (again))"] {
+        let outcome = outcome_of(forms);
+        assert!(matches!(outcome, Outcome::Complete { forms: 1 }), "{forms}: {outcome:?}");
+    }
 }
 
 /// `load-path` as strings, read through `nth` (no GNU list function is
