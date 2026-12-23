@@ -104,7 +104,7 @@ lack worker activity in host status."
        (null (romacs-agent-queue session))
        (not (romacs-agent-live-subagent-p session))
        (<= (romacs-agent-requests session) (romacs-agent-inputs session))
-       (zerop (hash-table-count (romacs-agent-approvals session)))
+       (not (romacs-agent--status-active-p session))
        (or (process-live-p (romacs-agent-connection session)) (romacs-agent-unit session))))
 
 (defun romacs-agent-tools--processes (unit pid)
