@@ -573,8 +573,8 @@ search for matches for that word as a substring.  If it is a list of words,
 search for matches for any two (or more) of those words.
 
 Note that by default this command only searches in the functions predefined
-at Emacs startup, i.e., the primitives implemented in C or preloaded in the
-Emacs dump image.
+at Romacs startup, i.e., the built-in primitives and the preloaded
+libraries.
 With \\[universal-argument] prefix, or if `apropos-do-all' is non-nil, it searches
 all currently defined documentation strings.
 
@@ -1233,7 +1233,7 @@ For example:
 
 If PREDICATE is non-nil, it is a form evaluated to determine when
 a key should be bound. It must return non-nil in such cases.
-Emacs can evaluate this form at any time that it does redisplay
+Romacs can evaluate this form at any time that it does redisplay
 or operates on menu data structures, so you should write it so it
 can safely be called at any time.
 
@@ -1481,7 +1481,7 @@ confirmation.
 FILE defaults to `bookmark-default-file'.
 With prefix PARG, query user for a file to save in.
 If MAKE-DEFAULT is non-nil (interactively with prefix \\[universal-argument] \\[universal-argument])
-the file we save in becomes the new default in the current Emacs
+the file we save in becomes the new default in the current
 session (without affecting the value of `bookmark-default-file'.).
 
 When you want to load in the bookmarks from a file, use
@@ -1499,14 +1499,14 @@ If DEFAULT is non-nil make FILE the new bookmark file to watch.
 Interactively, a prefix arg makes OVERWRITE and DEFAULT non-nil.
 
 If you load a file that doesn't contain a proper bookmark alist, you
-will corrupt Emacs's bookmark list.  Generally, you should only load
+will corrupt Romacs's bookmark list.  Generally, you should only load
 in files that were created with the bookmark functions in the first
 place.  Your own personal bookmark file, specified by the variable
-`bookmark-default-file', is maintained automatically by Emacs; you
+`bookmark-default-file', is maintained automatically by Romacs; you
 shouldn't need to load it explicitly.
 
 If you load a file containing bookmarks with the same names as
-bookmarks already present in your Emacs, the new bookmarks will get
+bookmarks already present, the new bookmarks will get
 unique numeric suffixes \"<2>\", \"<3>\", etc.
 
 (fn FILE &optional OVERWRITE NO-MSG DEFAULT)" t)
@@ -1540,9 +1540,9 @@ Also see `browse-url-secondary-browser-function' and
 `browse-url-handlers'.")
 (custom-autoload 'browse-url-browser-function "browse-url" t)
 (defvar browse-url-default-handlers '(("\\`mailto:" . browse-url--mailto) ("\\`man:" . browse-url--man) ("\\`irc6?s?://" . browse-url--irc) (browse-url--non-html-file-url-p . browse-url-emacs))
-"Like `browse-url-handlers' but populated by Emacs and packages.
+"Like `browse-url-handlers' but populated by Romacs and packages.
 
-Emacs and external packages capable of browsing certain URLs
+Romacs and external packages capable of browsing certain URLs
 should place their entries in this alist rather than
 `browse-url-handlers' which is reserved for the user.")
 (autoload 'browse-url-select-handler "browse-url"
@@ -1556,8 +1556,8 @@ function symbol has the symbol-property `browse-url-browser-kind'
 set to KIND.
 
 Currently, it also consults `browse-url-browser-function' first
-if it is set to an alist, although this usage is deprecated since
-Emacs 28.1 and will be removed in a future release.
+if it is set to an alist, although this usage is deprecated and will
+be removed in a future release.
 
 (fn URL &optional KIND)")
 (autoload 'browse-url-of-file "browse-url"
@@ -1718,7 +1718,7 @@ If the selected frame isn't a GTK frame, fall back to
 
 (fn URL &optional NEW-WINDOW)" t)
 (autoload 'browse-url-emacs "browse-url"
-"Ask Emacs to load URL into a buffer and show it in another window.
+"Ask Romacs to load URL into a buffer and show it in another window.
 Optional argument SAME-WINDOW non-nil means show the URL in the
 currently selected window instead.
 
@@ -1757,7 +1757,7 @@ This function is a fit for options like `gnus-button-alist'.
 
 (fn URL &rest _)")
 (autoload 'browse-url-mail "browse-url"
-"Open a new mail message buffer within Emacs for the RFC 2368 URL.
+"Open a new mail message buffer within Romacs for the RFC 2368 URL.
 Default to using the mailto: URL around or before point as the
 recipient's address.  Supplying a non-nil interactive prefix argument
 will cause the mail to be composed in another window rather than the
@@ -1945,7 +1945,7 @@ If FORM is a lambda or a macro, byte-compile it as a function.
 "Display a call graph of a specified file.
 This lists which functions have been called, what functions called
 them, and what functions they call.  The list includes all functions
-whose definitions have been compiled in this Emacs session, as well as
+whose definitions have been compiled in this session, as well as
 all functions called by those functions.
 
 The call graph does not include macros, inline functions, or
@@ -1960,14 +1960,14 @@ invoked interactively.
 (autoload 'batch-byte-compile-if-not-done "bytecomp"
 "Like `byte-compile-file' but doesn't recompile if already up to date.
 Use this from the command line, with `-batch';
-it won't work in an interactive Emacs.")
+it won't work in an interactive session.")
 (autoload 'batch-byte-compile "bytecomp"
 "Run `byte-compile-file' on the files remaining on the command line.
 Use this from the command line, with `-batch';
-it won't work in an interactive Emacs.
+it won't work in an interactive session.
 
 Each file is processed even if an error occurred previously.  If
-a file name denotes a directory, all Emacs Lisp source files in
+a file name denotes a directory, all Lisp source files in
 that directory (that have previously been compiled) will be
 recompiled if newer than the compiled files.  In this case,
 NOFORCE is ignored.
@@ -1980,8 +1980,8 @@ already up-to-date.
 (fn &optional NOFORCE)")
 (autoload 'batch-byte-recompile-directory "bytecomp"
 "Run `byte-recompile-directory' on the dirs remaining on the command line.
-Must be used only with `-batch', and kills Emacs on completion.
-For example, invoke `emacs -batch -f batch-byte-recompile-directory .'.
+Must be used only with `-batch', and kills Romacs on completion.
+For example, invoke `romacs --batch -f batch-byte-recompile-directory .'.
 
 Optional argument ARG is passed as second argument ARG to
 `byte-recompile-directory'; see there for its possible values
@@ -2070,7 +2070,7 @@ the code is C or C++, and based on that chooses whether to enable
 ;;; Generated autoloads from ../calculator/calculator.el
 
 (autoload 'calculator "calculator"
-"Run the Emacs calculator.
+"Run the calculator.
 See the documentation for `calculator-mode' for more information." t)
 (register-definition-prefixes "calculator" '("calculator-"))
 
@@ -2087,7 +2087,7 @@ See the documentation for `calculator-mode' for more information." t)
 With prefix ARG, read the month to show.  The floater takes the keys
 of `calendar-mode-map', which move the selected day, pick it or close
 the floater; any other key closes it and runs.  The calendar buffer is
-current after the call, as GNU's `calendar' leaves it, for callers
+current after the call, as `calendar' leaves it, for callers
 that move it.
 
 (fn &optional ARG)" t)
@@ -2419,8 +2419,8 @@ and exists only for compatibility reasons.
 (autoload 'declare-ccl-program "ccl"
 "Declare NAME as a name of CCL program.
 
-This macro exists for backward compatibility.  In the old version of
-Emacs, to compile a CCL program which calls another CCL program not
+This macro exists for backward compatibility.  In older versions,
+to compile a CCL program which calls another CCL program not
 yet defined, it must be declared as a CCL program in advance.  But,
 now CCL program names are resolved not at compile time but before
 execution.
@@ -2734,7 +2734,7 @@ so when typing the search string in isearch while the cursor is on
 a ligature, the search won't try to immediately advance to the next
 complete match, but will stay on the partially matched ligature.
 
-If the resulting regexp would be too long for Emacs to handle,
+If the resulting regexp would be too long for Romacs to handle,
 just return the result of calling `regexp-quote' on STRING.
 
 FROM is for internal use.  It specifies an index in the STRING
@@ -2860,7 +2860,7 @@ buffer and save warnings in a separate buffer.
 
 (fn &optional TAKE-NOTES)" '(emacs-lisp-mode))
 (autoload 'checkdoc-comments "checkdoc"
-"Find missing comment sections in the current Emacs Lisp file.
+"Find missing comment sections in the current Lisp file.
 Prefix argument TAKE-NOTES non-nil means to save warnings in a
 separate buffer.  Otherwise print a message.  This returns the error
 if there is one.
@@ -2894,7 +2894,7 @@ space at the end of each line.
 (fn &optional NO-ERROR)" '(emacs-lisp-mode))
 (autoload 'checkdoc-dired "checkdoc"
 "In Dired, run `checkdoc' on marked files.
-Skip anything that doesn't have the Emacs Lisp library file
+Skip anything that doesn't have the Lisp library file
 extension (\".el\").
 When called from Lisp, FILES is a list of filenames.
 
@@ -3017,7 +3017,7 @@ The number of commands listed is controlled by `list-command-history-max'.
 The command history is filtered by `list-command-history-filter' if non-nil.
 Use \\<command-history-mode-map>\\[command-history-repeat] to repeat the command on the current line.
 
-Otherwise much like Emacs-Lisp Mode except that there is no self-insertion
+Otherwise much like `emacs-lisp-mode' except that there is no self-insertion
 and digits provide prefix arguments.  Tab does not indent.
 \\{command-history-mode-map}
 
@@ -3160,7 +3160,7 @@ print the object it returns true; otherwise it returns nil and the
 printer proceeds to the next function on the list.
 
 This variable is not used at present, but it is defined in hopes that
-a future Emacs interpreter will be able to use it.")
+a future Lisp interpreter will be able to use it.")
 (defalias 'cl-incf #'incf
 "Increment PLACE by X (1 by default).
 PLACE may be a symbol, or any generalized variable allowed by `setf'.
@@ -3169,8 +3169,7 @@ The return value is the incremented value of PLACE.
 If X is specified, it should be an expression that should
 evaluate to a number.
 
-This macro is deprecated in favor of the built-in macro `incf' that was
-added in Emacs 31.1.")
+This macro is deprecated in favor of the built-in macro `incf'.")
 (defvar cl-old-struct-compat-mode nil
 "Non-nil if Cl-Old-Struct-Compat mode is enabled.
 See the `cl-old-struct-compat-mode' command
@@ -3475,9 +3474,9 @@ Search happens in `native-comp-eln-load-path'.
 (fn FILENAME)")
 (autoload 'native-compile "comp"
 "Compile FUNCTION-OR-FILE into native code.
-This is the synchronous entry-point for the Emacs Lisp native compiler.
+This is the synchronous entry-point for the Lisp native compiler.
 FUNCTION-OR-FILE is a function symbol, a form, an interpreted-function,
-or the filename of an Emacs Lisp source file.  If OUTPUT is non-nil, use
+or the filename of a Lisp source file.  If OUTPUT is non-nil, use
 it as the filename for the compiled object.  If FUNCTION-OR-FILE is a
 filename, if the compilation was successful return the filename of the
 compiled object.  If FUNCTION-OR-FILE is a function symbol or a form, if
@@ -3497,7 +3496,7 @@ The search within DIRECTORY is performed recursively.
 
 Native compilation equivalent of `batch-byte-compile'.
 Use this from the command line, with `-batch'; it won't work
-in an interactive Emacs session.
+in an interactive session.
 Optional argument FOR-TARBALL non-nil means the file being compiled
 as part of building the source tarball, in which case the .eln file
 will be placed under the native-lisp/ directory (actually, in the
@@ -3512,17 +3511,17 @@ directory (the last entry in `native-comp-eln-load-path') unless
 `native-compile-target-directory' is non-nil.  If the environment
 variable \"NATIVE_DISABLED\" is set, only byte compile.")
 (autoload 'native-compile-prune-cache "comp"
-"Remove *.eln files that aren't usable by the current Emacs build.
+"Remove *.eln files that aren't usable by the current Romacs build.
 
 This command removes all the *.eln files in `native-comp-eln-load-path'
-which are incompatible with the Emacs session in which you invoke this
-command.  This includes the *.eln files compiled by all the Emacs
+which are incompatible with the session in which you invoke this
+command.  This includes the *.eln files compiled by all the Romacs
 sessions where `comp-native-version-dir' had a value different from the
 current session.
 
 Note that this command does not prune the *.eln files in the last
 directory in `native-comp-eln-load-path', which holds *.eln files
-compiled during the Emacs build process." t)
+compiled during the Romacs build process." t)
 (register-definition-prefixes "comp" '("comp-" "native-comp" "no-native-compile"))
 
 
@@ -3667,7 +3666,7 @@ The hook is run with one argument, the new process.")
 (custom-autoload 'compilation-start-hook "compile" t)
 (defvar compilation-window-height nil
 "Number of lines in a compilation window.
-If nil, use Emacs default.")
+If nil, use the default.")
 (custom-autoload 'compilation-window-height "compile" t)
 (defvar compilation-process-setup-function #'ignore
 "Function to call to customize the compilation process.
@@ -4552,7 +4551,7 @@ Consult `setopt-local-type-mismatch'.
 "Set the default for VARIABLE to VALUE, as `customize-set-variable' does.
 Return VALUE.  Nothing is written: the live image keeps the value, and
 a value meant to outlive the image goes in the init, by its owner.
-VARIABLE is marked saved, as GNU marks it, with COMMENT as its comment.
+VARIABLE is marked saved, with COMMENT as its comment.
 
 (fn VARIABLE VALUE &optional COMMENT)" t)
 (autoload 'customize-push-and-save "cus-edit"
@@ -4571,9 +4570,9 @@ Kept for packages that call it after setting options.")
 (fn SYMBOL)" t)
 (defalias 'toggle-option #'customize-toggle-option)
 (defvar customize-package-emacs-version-alist nil
-"Alist mapping versions of a package to Emacs versions.
+"Alist mapping versions of a package to `emacs-version' numbers.
 We use this for packages that have their own names, but are released
-as part of Emacs itself.
+as part of Romacs itself.
 
 Each elements looks like this:
 
@@ -4581,7 +4580,7 @@ Each elements looks like this:
 
 Here PACKAGE is the name of a package, as a symbol.  After
 PACKAGE come one or more elements, each associating a
-package version PVERSION with the first Emacs version
+package version PVERSION with the first `emacs-version'
 EVERSION in which it (or a subsequent version of PACKAGE)
 was first released.  Both PVERSION and EVERSION are strings.
 PVERSION should be a string that this package used in
@@ -4992,7 +4991,7 @@ In interactive sessions, this switches to a backtrace buffer and shows
 the Lisp backtrace of function calls there.  In batch mode (more accurately,
 when `noninteractive' is non-nil), it shows the Lisp backtrace on the
 standard error stream (unless `backtrace-on-error-noninteractive' is nil),
-and then kills Emacs, causing it to exit with a negative exit code.
+and then kills Romacs, causing it to exit with a negative exit code.
 
 Arguments are mainly for use when this is called from the internals
 of the evaluator.
@@ -5301,8 +5300,8 @@ or call the function `desktop-save-mode'.")
 (autoload 'desktop-save-mode "desktop"
 "Toggle desktop saving (Desktop Save mode).
 
-When Desktop Save mode is enabled, the state of Emacs is saved from one
-session to another.  The saved Emacs \"desktop configuration\" includes the
+When Desktop Save mode is enabled, the state of Romacs is saved from one
+session to another.  The saved \"desktop configuration\" includes the
 buffers, their file names, major modes, buffer positions, window and frame
 configuration, and some important global variables.
 
@@ -5311,19 +5310,17 @@ to t, or add this line in your init file:
 
     (desktop-save-mode 1)
 
-When this mode is enabled, Emacs will save the desktop when it exits
+When this mode is enabled, Romacs will save the desktop when it exits
 (this may prompt you, see the option `desktop-save').  The next time
-Emacs starts, if this mode is active it will restore the desktop.
+Romacs starts, if this mode is active it will restore the desktop.
 
 To manually save the desktop at any time, use the command \\[desktop-save].
 To load it, use \\[desktop-read].
 
-Once a desktop file exists, Emacs will auto-save it according to the
+Once a desktop file exists, Romacs will auto-save it according to the
 option `desktop-auto-save-timeout'.
 
 To see all the options you can set, browse the `desktop' customization group.
-
-For further details, see info node `(emacs)Saving Emacs Sessions'.
 
 This is a global minor mode.  If called interactively, toggle the
 `Desktop-Save mode' mode.  If the prefix argument is positive, enable
@@ -5450,7 +5447,7 @@ When called interactively and `desktop-restore-frames' is non-nil, it also
 deletes all frames except the selected one (and its minibuffer frame,
 if different)." t)
 (autoload 'desktop-save "desktop"
-"Save the state of Emacs in a desktop file in directory DIRNAME.
+"Save the state of Romacs in a desktop file in directory DIRNAME.
 Optional argument RELEASE non-nil says we're done with this
 desktop, in which case this function releases the lock of the
 desktop file in DIRNAME.
@@ -5462,22 +5459,19 @@ not rewrite the file.
 To restore the desktop, use `desktop-read'.
 
 This function can save the desktop in either format version
-208 (which only Emacs 25.1 and later can read) or version
-206 (which is readable by any Emacs from version 22.1 onwards).
+208 or the older version 206.
 By default, it will use the same format the desktop file had when
 it was last saved, or version 208 when writing a fresh desktop
 file.
 
 To upgrade a version 206 file to version 208, call this command
 explicitly with a prefix argument: \\[universal-argument] \\[desktop-save].
-If you are upgrading from Emacs 24 or older, we recommend to do
-this once you decide you no longer need compatibility with versions
-of Emacs before 25.1.
+Do this once nothing that reads only version 206 needs the file.
 
 To downgrade a version 208 file to version 206, use a double prefix
 argument: \\[universal-argument] \\[universal-argument] \\[desktop-save].
 
-Emacs will ask for confirmation when you upgrade or downgrade your
+Romacs will ask for confirmation when you upgrade or downgrade your
 desktop file.
 
 In a non-interactive call, VERSION can be given as an integer, either
@@ -5495,7 +5489,7 @@ directories listed in `desktop-path'.  If a desktop file is found, it
 is processed and `desktop-after-read-hook' is run.  If no desktop file
 is found, clear the desktop and run `desktop-no-desktop-file-hook'.
 Interactively, with prefix arg \\[universal-argument], ask for DIRNAME.
-This function is a no-op when Emacs is running in batch mode.
+This function is a no-op when Romacs is running in batch mode.
 It returns t if a desktop file was loaded, nil otherwise.
 
 (fn DIRNAME)" t)
@@ -6090,8 +6084,8 @@ This function produces a buffer with code to set up `standard-display-table'
 such that characters that cannot be displayed by the terminal, and
 don't already have their display set up in `standard-display-table', will
 be represented by a replacement character.  You can evaluate the produced
-code to use the setup for the current Emacs session, or copy the code
-into your init file, to make Emacs use it for subsequent sessions.
+code to use the setup for the current session, or copy the code
+into your init file, to make Romacs use it for subsequent sessions.
 
 Interactively, the produced code arranges for any character in
 the range [#x100..#x10FFFF] that the terminal cannot display to
@@ -6108,7 +6102,7 @@ The produced code sets up `standard-display-table' to show REPL with
 the `homoglyph' face, making the replacements stand out on display.
 
 This command is most useful with text-mode terminals, such as the
-Linux console, for which Emacs has a reliable way of determining
+Linux console, for which there is a reliable way of determining
 which characters can be displayed and which cannot.
 
 (fn &optional REPL FROM TO)" t)
@@ -6515,7 +6509,7 @@ For example, you could write
     :lighter \" Foo\" :require \\='foo :global t :group \\='hassle :version \"27.5\"
     ...BODY CODE...)
 
-For backward compatibility with the Emacs<21 calling convention,
+For backward compatibility with the old calling convention,
 the keywords can also be preceded by the obsolete triplet
 INIT-VALUE LIGHTER KEYMAP.
 
@@ -6670,13 +6664,13 @@ already is one.)" t)
 (push '(ediff 2 81 6) package--builtin-versions)
 (autoload 'ediff-files "ediff"
 "Run Ediff on a pair of files, FILE-A and FILE-B.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn FILE-A FILE-B &optional STARTUP-HOOKS)" t)
 (autoload 'ediff-files3 "ediff"
 "Run Ediff on three files, FILE-A, FILE-B, and FILE-C.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn FILE-A FILE-B FILE-C &optional STARTUP-HOOKS)" t)
@@ -6687,7 +6681,7 @@ arguments after setting up the Ediff buffers.
 This command can be used instead of `revert-buffer'.  If there is
 nothing to revert then this command fails.
 
-Non-interactively, STARTUP-HOOKS is a list of functions that Emacs calls
+Non-interactively, STARTUP-HOOKS is a list of functions that Romacs calls
 without arguments after setting up the Ediff buffers.
 
 (fn &optional STARTUP-HOOKS)" t)
@@ -6699,7 +6693,7 @@ If this file is a backup, `ediff' it with its original.
 (fn FILE)" t)
 (autoload 'ediff-buffers "ediff"
 "Run Ediff on a pair of buffers, BUFFER-A and BUFFER-B.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  JOB-NAME is a
 symbol describing the Ediff job type; it defaults to
 `ediff-buffers', but can also be one of
@@ -6711,7 +6705,7 @@ symbol describing the Ediff job type; it defaults to
 (defalias 'ebuffers #'ediff-buffers)
 (autoload 'ediff-buffers3 "ediff"
 "Run Ediff on three buffers, BUFFER-A, BUFFER-B, and BUFFER-C.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  JOB-NAME is a
 symbol describing the Ediff job type; it defaults to
 `ediff-buffers3', but can also be one of
@@ -6787,7 +6781,7 @@ With prefix argument, DUMB-MODE, or on a non-graphical display, works as
 follows:
 If WIND-A is nil, use selected window.
 If WIND-B is nil, use window next to WIND-A.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn DUMB-MODE &optional WIND-A WIND-B STARTUP-HOOKS)" t)
@@ -6798,7 +6792,7 @@ With prefix argument, DUMB-MODE, or on a non-graphical display, works as
 follows:
 If WIND-A is nil, use selected window.
 If WIND-B is nil, use window next to WIND-A.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn DUMB-MODE &optional WIND-A WIND-B STARTUP-HOOKS)" t)
@@ -6808,7 +6802,7 @@ BUFFER-A and BUFFER-B are the buffers to be compared.
 Regions (i.e., point and mark) can be set in advance or marked interactively.
 This function might be slow for large regions.  If you find it slow,
 use `ediff-regions-linewise' instead.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn BUFFER-A BUFFER-B &optional STARTUP-HOOKS)" t)
@@ -6819,7 +6813,7 @@ Regions (i.e., point and mark) can be set in advance or marked interactively.
 Each region is enlarged to contain full lines.
 This function is effective for large regions, over 100-200
 lines.  For small regions, use `ediff-regions-wordwise'.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn BUFFER-A BUFFER-B &optional STARTUP-HOOKS)" t)
@@ -6827,7 +6821,7 @@ arguments after setting up the Ediff buffers.
 (autoload 'ediff-merge-files "ediff"
 "Merge two files without ancestor.
 FILE-A and FILE-B are the names of the files to be merged.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  MERGE-BUFFER-FILE
 is the name of the file to be associated with the merge buffer..
 
@@ -6836,7 +6830,7 @@ is the name of the file to be associated with the merge buffer..
 "Merge two files with ancestor.
 FILE-A and FILE-B are the names of the files to be merged, and
 FILE-ANCESTOR is the name of the ancestor file.  STARTUP-HOOKS is
-a list of functions that Emacs calls without arguments after
+a list of functions that Romacs calls without arguments after
 setting up the Ediff buffers.  MERGE-BUFFER-FILE is the name of
 the file to be associated with the merge buffer.
 
@@ -6845,7 +6839,7 @@ the file to be associated with the merge buffer.
 (autoload 'ediff-merge-buffers "ediff"
 "Merge buffers without ancestor.
 BUFFER-A and BUFFER-B are the buffers to be merged.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  JOB-NAME is a
 symbol describing the Ediff job type; it defaults to
 `ediff-merge-buffers', but can also be one of
@@ -6859,7 +6853,7 @@ name of the file to be associated with the merge buffer.
 "Merge buffers with ancestor.
 BUFFER-A and BUFFER-B are the buffers to be merged, and
 BUFFER-ANCESTOR is their ancestor.  STARTUP-HOOKS is a list of
-functions that Emacs calls without arguments after setting up the
+functions that Romacs calls without arguments after setting up the
 Ediff buffers.  JOB-NAME is a symbol describing the Ediff job
 type; it defaults to `ediff-merge-buffers-with-ancestor', but can
 also be one of `ediff-merge-files-with-ancestor',
@@ -6871,7 +6865,7 @@ the name of the file to be associated with the merge buffer.
 (autoload 'ediff-merge-revisions "ediff"
 "Run Ediff by merging two revisions of a file.
 The file is the optional FILE argument or the file visited by the
-current buffer.  STARTUP-HOOKS is a list of functions that Emacs
+current buffer.  STARTUP-HOOKS is a list of functions that Romacs
 calls without arguments after setting up the Ediff buffers.
 MERGE-BUFFER-FILE is the name of the file to be associated with
 the merge buffer.
@@ -6880,7 +6874,7 @@ the merge buffer.
 (autoload 'ediff-merge-revisions-with-ancestor "ediff"
 "Run Ediff by merging two revisions of a file with a common ancestor.
 The file is the optional FILE argument or the file visited by the
-current buffer.  STARTUP-HOOKS is a list of functions that Emacs
+current buffer.  STARTUP-HOOKS is a list of functions that Romacs
 calls without arguments after setting up the Ediff buffers.
 MERGE-BUFFER-FILE is the name of the file to be associated with
 the merge buffer.
@@ -6911,7 +6905,7 @@ patch.  If not given, the user is prompted according to the prefix argument.
 The file is an optional FILE argument or the file entered at the prompt.
 Default: the file visited by the current buffer.
 Uses `vc.el' or `rcs.el' depending on `ediff-version-control-package'.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.
 
 (fn &optional FILE STARTUP-HOOKS)" t)
@@ -6986,7 +6980,7 @@ To change the default, set the variable `ediff-window-setup-function',
 which see." t)
 (autoload 'ediff-toggle-use-toolbar "ediff-util"
 "Enable or disable Ediff toolbar.
-Works only in versions of Emacs that support toolbars.
+Works only where toolbars are supported.
 To change the default, set the variable `ediff-use-toolbar-p', which see." t)
 (register-definition-prefixes "ediff-util" '("ediff-"))
 
@@ -7185,7 +7179,7 @@ needed.")
 (fn &rest _)" t)
 (put 'eglot-workspace-configuration 'safe-local-variable (lambda (v) (and (listp v) (not (functionp v)))))
 (put 'eglot--debbugs-or-github-bug-uri 'bug-reference-url-format t)
-(defun eglot--debbugs-or-github-bug-uri nil (format (if (string= (match-string 2) "github") "https://github.com/joaotavora/eglot/issues/%s" "https://debbugs.gnu.org/%s") (match-string 3)))
+(defun eglot--debbugs-or-github-bug-uri nil (when (string= (match-string 2) "github") (format "https://github.com/joaotavora/eglot/issues/%s" (match-string 3))))
 (register-definition-prefixes "eglot" '("eglot-"))
 
 
@@ -7528,7 +7522,7 @@ starting with a top-level form, by inspecting HEAD at each level:
   See more details about writing analyzer functions below.
 
 - If HEAD satisfies `functionp', which means it is a function in the
-  running Emacs session, analyze the form as a function call.
+  running Romacs session, analyze the form as a function call.
 
 - If HEAD is a safe macro (see `elisp-scope-safe-macro-p'), expand it
   and analyze the resulting form.
@@ -7691,7 +7685,7 @@ Comments begin with `#'.
 Inside your Eshell script file, you can add the following at the
 top in order to make it into an executable script:
 
-  #!/usr/bin/env -S emacs --batch -f eshell-batch-file")
+  #!/usr/bin/env -S romacs --batch -f eshell-batch-file")
 (register-definition-prefixes "em-script" '("eshell"))
 
 
@@ -7723,8 +7717,8 @@ top in order to make it into an executable script:
 ;;; Generated autoloads from ../editing/buffers/emacs-lock.el
 
 (autoload 'emacs-lock-mode "emacs-lock"
-"Toggle Emacs Lock mode in the current buffer.
-When a buffer is locked, it cannot be killed and/or Emacs cannot exit
+"Toggle locking of the current buffer.
+When a buffer is locked, it cannot be killed and/or Romacs cannot exit
 unless the buffer is unlocked first.  This protects buffers from
 being accidentally killed or lost.
 
@@ -7738,8 +7732,8 @@ used as the default instead.
 
 When called from Elisp code, ARG can be any locking mode:
 
- exit   -- Emacs cannot exit while the buffer is locked
- kill   -- the buffer cannot be killed, but Emacs can exit as usual
+ exit   -- Romacs cannot exit while the buffer is locked
+ kill   -- the buffer cannot be killed, but Romacs can exit as usual
  all    -- the buffer is locked against both actions
 
 Other values are interpreted as usual for turning modes on/off.
@@ -8219,7 +8213,7 @@ Macros in BODY are expanded when the test is defined, not when it
 is run.  If a macro (possibly with side effects) is to be tested,
 it has to be wrapped in `(eval (quote ...))'.
 
-If NAME is already defined as a test and Emacs is running
+If NAME is already defined as a test and Romacs is running
 in batch mode, an error is signaled.
 
 (fn NAME () [DOCSTRING] [:expected-result RESULT-TYPE] [:tags \\='(TAG...)] BODY...)" nil t)
@@ -8230,13 +8224,13 @@ in batch mode, an error is signaled.
 SELECTOR selects which tests to run as described in `ert-select-tests' when
 called with its second argument t, except if SELECTOR is nil, in which case
 all tests rather than none will be run; this makes the command line
- \"emacs -batch -l my-tests.el -f ert-run-tests-batch-and-exit\" useful.
+ \"romacs --batch -l my-tests.el -f ert-run-tests-batch-and-exit\" useful.
 
 Returns the stats object.
 
 (fn &optional SELECTOR)")
 (autoload 'ert-run-tests-batch-and-exit "ert"
-"Like `ert-run-tests-batch', but exits Emacs when done.
+"Like `ert-run-tests-batch', but exits Romacs when done.
 
 The exit status will be 0 if all test results were as expected, 1
 on unexpected results, or 2 if the tool detected an error outside
@@ -8309,7 +8303,7 @@ The function is meant to be run from within an ERT test.
 ;;; Generated autoloads from ../elisp/test/erts-mode.el
 
 (autoload 'erts-mode "erts-mode"
-"Major mode for editing erts (Emacs testing) files.
+"Major mode for editing erts (Lisp testing) files.
 This mode mainly provides some font locking.
 
 \\{erts-mode-map}
@@ -8343,7 +8337,7 @@ step during initialization." t)
 ;;; Generated autoloads from ../terminal/eshell/esh-mode.el
 
 (autoload 'eshell-mode "esh-mode"
-"Emacs shell interactive mode.
+"Romacs shell interactive mode.
 
 This mode runs the hook `eshell-mode-hook', as the final or
 penultimate step during initialization.
@@ -9814,7 +9808,7 @@ it finishes, type \\[kill-find].
 (autoload 'find-name-dired "find-dired"
 "Search DIR recursively for files matching the globbing PATTERN,
 and run Dired on those files.
-PATTERN is a shell wildcard (not an Emacs regexp) and need not be quoted.
+PATTERN is a shell wildcard (not a Lisp regexp) and need not be quoted.
 The default command run (after changing into DIR) is
 
     find . -name \\='PATTERN\\=' -ls
@@ -9924,7 +9918,7 @@ Variables of interest include:
 ;;; Generated autoloads from ../elisp/find-func.el
 
 (autoload 'find-library "find-func"
-"Find the Emacs Lisp source of LIBRARY.
+"Find the Lisp source of LIBRARY.
 
 Interactively, prompt for LIBRARY using the one at or near point.
 
@@ -9938,17 +9932,17 @@ customizing the candidate completions.
 (autoload 'read-library-name "find-func"
 "Read and return a library name, defaulting to the one near point.
 
-A library name is the filename of an Emacs Lisp library located
+A library name is the filename of a Lisp library located
 in a directory under `load-path' (or `find-library-source-path',
 if non-nil).")
 (autoload 'find-library-other-window "find-func"
-"Find the Emacs Lisp source of LIBRARY in another window.
+"Find the Lisp source of LIBRARY in another window.
 
 See `find-library' for more details.
 
 (fn LIBRARY)" t)
 (autoload 'find-library-other-frame "find-func"
-"Find the Emacs Lisp source of LIBRARY in another frame.
+"Find the Lisp source of LIBRARY in another frame.
 
 See `find-library' for more details.
 
@@ -9982,12 +9976,12 @@ not selected.  If the function definition can't be found in
 the buffer, returns (BUFFER).
 
 If FUNCTION is a built-in function, this function normally
-attempts to find it in the Emacs C sources; however, if LISP-ONLY
+attempts to find it in the C sources; however, if LISP-ONLY
 is non-nil, signal an error instead.
 
 (fn FUNCTION &optional LISP-ONLY)")
 (autoload 'find-function "find-func"
-"Find the definition of the Emacs Lisp FUNCTION near point.
+"Find the definition of the Lisp FUNCTION near point.
 
 Finds the source file containing the definition of the function
 near point (selected by `function-called-at-point') in a buffer and
@@ -9997,7 +9991,7 @@ Set mark before moving, if the buffer already existed.
 See also `find-function-recenter-line' and `find-function-after-hook'.
 
 Use \\[xref-find-definitions] to find definitions of functions and variables
-that are not part of Emacs.
+that are not part of Romacs.
 
 (fn FUNCTION)" t)
 (autoload 'find-function-other-window "find-func"
@@ -10055,7 +10049,7 @@ buffer nor display it.
 (autoload 'find-face-definition "find-func"
 "Find the definition of FACE.  FACE defaults to the name near point.
 
-Finds the Emacs Lisp library containing the definition of the face
+Finds the Lisp library containing the definition of the face
 near point (selected by `variable-at-point') in a buffer and
 places point before the definition.
 
@@ -10241,7 +10235,7 @@ region is invalid.  This function saves match data.
 (autoload 'flymake-mode "flymake"
 "Toggle Flymake mode on or off.
 
-Flymake is an Emacs minor mode for on-the-fly syntax checking.
+Flymake is a minor mode for on-the-fly syntax checking.
 Flymake collects diagnostic information from multiple sources,
 called backends, and visually annotates the buffer with the
 results.
@@ -10838,7 +10832,7 @@ See the `gdb-enable-debug' command
 for a description of this minor mode.")
 (custom-autoload 'gdb-enable-debug "gdb-mi" nil)
 (autoload 'gdb-enable-debug "gdb-mi"
-"Toggle logging of transaction between Emacs and Gdb.
+"Toggle logging of transaction between Romacs and Gdb.
 
 The log is stored in `gdb-debug-log' as an alist with elements
 whose cons is send, send-item or recv and whose cdr is the string
@@ -10891,9 +10885,6 @@ The following commands help control operation :
 
 `gdb-many-windows'    - Toggle the number of windows gdb uses.
 `gdb-restore-windows' - To restore the window layout.
-
-See Info node `(emacs)GDB Graphical Interface' for a more
-detailed description of this mode.
 
 
 +----------------------------------------------------------------------+
@@ -10963,8 +10954,8 @@ element of this list should have the same form as an element of
 `font-lock-keywords'.
 
 AUTO-MODE-LIST is a list of regular expressions to add to
-`auto-mode-alist'.  These regular expressions are added when Emacs
-runs the macro expansion.
+`auto-mode-alist'.  These regular expressions are added when the
+macro expansion runs.
 
 FUNCTION-LIST is a list of functions to call to do some additional
 setup.  The mode command calls these functions just before it runs the
@@ -11813,7 +11804,7 @@ relevant when using the mouse.  The presence of a `kbd-help'
 property guarantees that non mouse specific help is available.
 
 This variable only takes effect after a call to
-`help-at-pt-set-timer'.  The help gets printed after Emacs has
+`help-at-pt-set-timer'.  The help gets printed after Romacs has
 been idle for `help-at-pt-timer-delay' seconds.  You can call
 `help-at-pt-cancel-timer' to cancel the timer set by, and the
 effect of, `help-at-pt-set-timer'.
@@ -12196,7 +12187,7 @@ A sample format:
   000000b0: 7461 626c 6520 6368 6172 6163 7465 7220  table character
   000000c0: 7265 6769 6f6e 2e0a                      region..
 
-Movement is as simple as movement in a normal Emacs text buffer.
+Movement is as simple as movement in a normal text buffer.
 Most cursor movement bindings are the same: use \\[hexl-backward-char], \\[hexl-forward-char], \\[hexl-next-line], and \\[hexl-previous-line]
 to move the cursor left, right, down, and up.
 
@@ -12232,7 +12223,7 @@ into the buffer at the current address..
 
 \\[hexl-mode-exit] will exit `hexl-mode'.
 
-Note: saving the file with any of the usual Emacs commands
+Note: saving the file with any of the usual commands
 will actually convert it back to binary format while saving.
 
 You can use \\[hexl-find-file] to visit a file in Hexl mode.
@@ -12919,7 +12910,7 @@ penultimate step during initialization.
 (autoload 'htmlfontify-buffer "htmlfontify"
 "Create a new buffer, named for the current buffer + a .html extension,
 containing an inline CSS-stylesheet and formatted CSS-markup HTML
-that reproduces the look of the current Emacs buffer as closely
+that reproduces the look of the current buffer as closely
 as possible.
 
 Dangerous characters in the existing buffer are turned into HTML
@@ -13108,7 +13099,7 @@ If optional arg OTHER-WINDOW is non-nil, then use another window.
 "Write the events of the first iCalendar object in the current buffer as
 diary entries at the end of the file DIARY-FILENAME, visited and saved;
 read its name when nil.  NON-MARKING starts each entry with `&'.
-DO-NOT-ASK is accepted for GNU's callers: no event is asked about.
+DO-NOT-ASK is accepted for compatibility: no event is asked about.
 Return t, or nil when the buffer holds no iCalendar object.
 
 (fn &optional DIARY-FILENAME DO-NOT-ASK NON-MARKING)" t)
@@ -13167,7 +13158,6 @@ continuously displays a list of possible completions that match
 the string you have typed.  See `icomplete-completions' for a
 description of how prospective completions are displayed.
 
-For more information, see Info node `(emacs)Icomplete'.
 For options you can set, `\\[customize-group] icomplete'.
 
 You can use the following key bindings to navigate and select
@@ -13303,7 +13293,7 @@ with no args, if that value is non-nil." t)
 ;;; Generated autoloads from ../elisp/ielm.el
 
 (autoload 'ielm "ielm"
-"Interactively evaluate Emacs Lisp expressions.
+"Interactively evaluate Lisp expressions.
 Switches to the buffer named BUF-NAME if provided (`*ielm*' by default),
 or creates it if it does not exist.
 See `inferior-emacs-lisp-mode' for details.
@@ -13371,9 +13361,9 @@ be determined.
 (fn FILE)")
 (make-obsolete 'image-type-from-file-name 'image-supported-file-p "29.1")
 (autoload 'image-supported-file-p "image"
-"Return non-nil if Emacs can display the specified image FILE.
+"Return non-nil if Romacs can display the specified image FILE.
 The returned value is a symbol specifying the image type of FILE,
-or nil if Emacs cannot display that image type or if the type
+or nil if Romacs cannot display that image type or if the type
 cannot be determined.
 
 (fn FILE)")
@@ -13546,11 +13536,11 @@ This function is called at startup, after loading the init file.
 It registers the ImageMagick types returned by `imagemagick-filter-types'.
 
 Registered image types are added to `auto-mode-alist', so that
-Emacs visits them in Image mode.  They are also added to
+Romacs visits them in Image mode.  They are also added to
 `image-type-file-name-regexps', so that the `image-type' function
 recognizes these files as having image type `imagemagick'.
 
-If Emacs is compiled without ImageMagick support, this does nothing.")
+If Romacs is built without ImageMagick support, this does nothing.")
 (autoload 'image-at-point-p "image"
 "Return non-nil if there is an image at point.")
 (register-definition-prefixes "image" '("find-image--cache" "image" "unknown-image-type"))
@@ -13559,7 +13549,7 @@ If Emacs is compiled without ImageMagick support, this does nothing.")
 ;;; Generated autoloads from ../graphics/images/image-converter.el
 
 (autoload 'image-converter-add-handler "image-converter"
-"Make Emacs use CONVERTER to parse image files whose names end with SUFFIX.
+"Make Romacs use CONVERTER to parse image files whose names end with SUFFIX.
 CONVERTER is a function with two arguments, the file name or a string
 with the image data, and a non-nil value if the first argument is image data.
 The converter should produce the image in the current buffer, converted to
@@ -14058,7 +14048,7 @@ for more information.
 
 (fn FROM TO)")
 (autoload 'indian-2-column-to-ucs-region "ind-util"
-"Convert old Emacs Devanagari characters to UCS.
+"Convert old Devanagari glyph characters to UCS.
 
 (fn FROM TO)" t)
 (register-definition-prefixes "ind-util" '("combinatorial" "indian-" "is13194-"))
@@ -14131,10 +14121,10 @@ quoted using shell quote syntax.
 (defvar Info-default-directory-list nil
 "Default list of directories to search for Info documentation files.
 They are searched in the order they are given in the list.
-Therefore, the directory of Info files that come with Emacs
+Therefore, the directory of Info files that come with Romacs
 normally should come last (so that local files override standard ones),
-unless Emacs is installed into a non-standard directory.  In the latter
-case, the directory of Info files that come with Emacs should be
+unless Romacs is installed into a non-standard directory.  In the latter
+case, the directory of Info files that come with Romacs should be
 first in this list.
 
 Once Info is started, the list of directories to search
@@ -14172,14 +14162,10 @@ in all the directories in that path.
 See a list of available Info commands in `Info-mode'.
 
 (fn &optional FILE-OR-NODE BUFFER)" t)
-(autoload 'info-emacs-manual "info"
-"Display the Emacs manual in Info mode." t)
-(autoload 'info-emacs-bug "info"
-"Display the \"Reporting Bugs\" section of the Emacs manual in Info mode." t)
 (autoload 'info-standalone "info"
-"Run Emacs as a standalone Info reader.
-Usage:  emacs -f info-standalone [filename]
-In standalone mode, \\<Info-mode-map>\\[quit-window] exits Emacs itself.")
+"Run Romacs as a standalone Info reader.
+Usage:  romacs -f info-standalone [filename]
+In standalone mode, \\<Info-mode-map>\\[quit-window] exits Romacs itself.")
 (autoload 'Info-on-current-buffer "info"
 "Use Info mode to browse the current Info buffer.
 With a prefix arg, this queries for the node name to visit first;
@@ -14276,25 +14262,6 @@ Advanced commands:
 In addition to any hooks its parent mode `special-mode' might have
 run, this mode runs the hook `Info-mode-hook', as the final or
 penultimate step during initialization." t)
- (put 'Info-goto-emacs-command-node 'info-file "emacs")
-(autoload 'Info-goto-emacs-command-node "info"
-"Go to the Info node in the Emacs manual for command COMMAND.
-The command is found by looking up in Emacs manual's indices
-or in another manual found via COMMAND's `info-file' property or
-the variable `Info-file-list-for-emacs'.
-COMMAND must be a symbol or string.
-
-(fn COMMAND)" t)
- (put 'Info-goto-emacs-key-command-node 'info-file "emacs")
-(autoload 'Info-goto-emacs-key-command-node "info"
-"Go to the node in the Emacs manual which describes the command bound to KEY.
-KEY is a string.
-Interactively, if the binding is `execute-extended-command', a command is read.
-The command is found by looking up in Emacs manual's indices
-or in another manual found via COMMAND's `info-file' property or
-the variable `Info-file-list-for-emacs'.
-
-(fn KEY)" t)
 (autoload 'Info-bookmark-jump "info"
 "This implements the `handler' function interface for the record
 type returned by `Info-bookmark-make-record', which see.
@@ -14316,7 +14283,7 @@ completion alternatives to currently visited manuals.
 (autoload 'info-lookup-reset "info-look"
 "Throw away all cached data.
 This command is useful if the user wants to start at the beginning without
-quitting Emacs, for example, after some Info documents were updated on the
+quitting Romacs, for example, after some Info documents were updated on the
 system." t)
  (put 'info-lookup-symbol 'info-file "emacs")
 (autoload 'info-lookup-symbol "info-look"
@@ -14330,7 +14297,7 @@ The default symbol is the one found at point.
 
 MODE is the major mode whose Info manuals to search for the documentation
 of SYMBOL.  It defaults to the current buffer's `major-mode'; if that
-mode doesn't have any Info manuals known to Emacs, the command will
+mode doesn't have any Info manuals known to Romacs, the command will
 prompt for MODE to use, with completion.  With prefix arg, the command
 always prompts for MODE.
 
@@ -14350,7 +14317,7 @@ The default file name is the one found at point.
 
 MODE is the major mode whose Info manuals to search for the documentation
 of FILE.  It defaults to the current buffer's `major-mode'; if that
-mode doesn't have any Info manuals known to Emacs, the command will
+mode doesn't have any Info manuals known to Romacs, the command will
 prompt for MODE to use, with completion.  With prefix arg, the command
 always prompts for MODE.
 
@@ -14404,7 +14371,7 @@ checked.
 
 The search for \"all\" info files is rather permissive, since
 info files don't necessarily have a \".info\" extension and in
-particular the Emacs manuals normally don't.  If you have a
+particular the bundled manuals normally don't.  If you have a
 source code directory in `Info-directory-list' then a lot of
 extraneous files might be read.  This will be time consuming but
 should be harmless." t)
@@ -14428,7 +14395,7 @@ as per `info-xref-check' does.
 Interactively filenames are read as a wildcard pattern like
 \"foo*.el\", with the current file as a default.  Usually this
 will be lisp sources, but anything with such hyperlinks can be
-checked, including the Emacs .c sources (or the etc/DOC file of
+checked, including C sources (or the etc/DOC file of
 all builtins).
 
 Because info node hyperlinks are found by a simple regexp search
@@ -14468,9 +14435,9 @@ contains just the tag table and a directory of subfiles." t)
 Check that every node pointer points to an existing node." t)
 (autoload 'batch-info-validate "informat"
 "Run `Info-validate' on the files remaining on the command line.
-Must be used only with -batch, and kills Emacs on completion.
+Must be used only with -batch, and kills Romacs on completion.
 Each file will be processed even if an error occurred previously.
-For example, invoke \"emacs -batch -f batch-info-validate $info/ ~/*.info\"")
+For example, invoke \"romacs --batch -f batch-info-validate $info/ ~/*.info\"")
 (register-definition-prefixes "informat" '("Info-validate-"))
 
 
@@ -14978,7 +14945,7 @@ syllable.  In that case, FROM and TO are indexes to STR.
 ;;; Generated autoloads from ../international/latexenc.el
 
 (defvar latex-inputenc-coding-alist '(("ansinew" . windows-1252) ("applemac" . mac-roman) ("ascii" . us-ascii) ("cp1250" . windows-1250) ("cp1252" . windows-1252) ("cp1257" . cp1257) ("cp437de" . cp437) ("cp437" . cp437) ("cp850" . cp850) ("cp852" . cp852) ("cp858" . cp858) ("cp865" . cp865) ("latin1" . iso-8859-1) ("latin2" . iso-8859-2) ("latin3" . iso-8859-3) ("latin4" . iso-8859-4) ("latin5" . iso-8859-9) ("latin9" . iso-8859-15) ("latin10" . iso-8859-16) ("next" . next) ("utf8" . utf-8) ("utf8x" . utf-8))
-"Mapping from LaTeX encodings in \"inputenc.sty\" to Emacs coding systems.
+"Mapping from LaTeX encodings in \"inputenc.sty\" to coding systems.
 LaTeX encodings are specified with \"\\usepackage[encoding]{inputenc}\".
 Used by the function `latexenc-find-file-coding-system'.")
 (custom-autoload 'latex-inputenc-coding-alist "latexenc" t)
@@ -14994,7 +14961,7 @@ Return nil if no matching input encoding can be found.
 (fn CS)")
 (autoload 'latexenc-find-file-coding-system "latexenc"
 "Determine the coding system of a LaTeX file if it uses \"inputenc.sty\".
-The mapping from LaTeX's \"inputenc.sty\" encoding names to Emacs
+The mapping from LaTeX's \"inputenc.sty\" encoding names to
 coding system names is determined from `latex-inputenc-coding-alist'.
 
 (fn ARG-LIST)")
@@ -15201,7 +15168,7 @@ proceeds.
 `FEATURE-unload-function' has access to the package's list of
 definitions in the variable `unload-function-defs-list' and could
 remove symbols from it in the event that the package has done
-something strange, such as redefining an Emacs function.
+something strange, such as redefining a built-in function.
 
 (fn FEATURE &optional FORCE)" t)
 (register-definition-prefixes "loadhist" '("feature-" "file-" "loadhist-unload-filename" "read-feature" "unload-"))
@@ -15333,7 +15300,7 @@ See `lpr-command'.")
 "Name of program for printing a file.
 
 On MS-DOS and MS-Windows systems, if the value is an empty string then
-Emacs will write directly to the printer port named by `printer-name'.
+the output is written directly to the printer port named by `printer-name'.
 The programs `print' and `nprint' (the standard print programs on
 Windows NT and Novell Netware respectively) are handled specially, using
 `printer-name' as the destination for output; any other program is
@@ -15390,7 +15357,7 @@ for further customization of the printer command.
 
 (defvar ls-lisp-support-shell-wildcards t
 "Non-nil means ls-lisp treats file patterns as shell wildcards.
-Otherwise they are treated as Emacs regexps (for backward compatibility).")
+Otherwise they are treated as Lisp regexps (for backward compatibility).")
 (custom-autoload 'ls-lisp-support-shell-wildcards "ls-lisp" t)
 (register-definition-prefixes "ls-lisp" '("ls-lisp-"))
 
@@ -16045,7 +16012,7 @@ disabled.
 ;;; Generated autoloads from ../elisp/debug/memory-report.el
 
 (autoload 'memory-report "memory-report"
-"Generate a report of how Emacs is using memory.
+"Generate a report of how Romacs is using memory.
 
 This report is approximate, and will commonly over-count memory
 usage by variables, because shared data structures will usually
@@ -16157,9 +16124,9 @@ which specify the range to operate on.
 (autoload 'message-mailto "message"
 "Command to parse command line mailto: links.
 This is meant to be used for MIME handlers: Setting the handler
-for \"x-scheme-handler/mailto;\" to \"emacs -f message-mailto %u\"
-will then start up Emacs ready to compose mail.  For emacsclient use
-  emacsclient -e \\='(message-mailto \"%u\")'
+for \"x-scheme-handler/mailto;\" to \"romacs -f message-mailto %u\"
+will then start up Romacs ready to compose mail.  For a server session use
+  romacs --server NAME -e \\='(message-mailto \"%u\")'
 
 To facilitate the use of this function within window systems that
 provide message subject, body and attachments independent of URL
@@ -16359,7 +16326,7 @@ numeric argument.
 
 (fn &optional ARG)" t)
 (autoload 'list-dynamic-libraries "misc"
-"Display a list of all dynamic libraries known to Emacs.
+"Display a list of all dynamic libraries known to Romacs.
 (These are the libraries listed in `dynamic-library-alist'.)
 If optional argument LOADED-ONLY-P (interactively, prefix arg)
 is non-nil, only libraries already loaded are listed.
@@ -16665,7 +16632,7 @@ followed by the first character of the construct.
   \\[m2-var] var           \\[m2-while] while
   \\[m2-export] export        \\[m2-import] import
   \\[m2-begin-comment] begin-comment \\[m2-end-comment] end-comment
-  \\[suspend-emacs] suspend Emacs     \\[m2-toggle] toggle
+  \\[suspend-emacs] suspend Romacs    \\[m2-toggle] toggle
   \\[m2-compile] compile           \\[m2-next-error] next-error
   \\[m2-link] link
 
@@ -16746,7 +16713,7 @@ but still shows the full information.
 (fn ARG)" t)
 (autoload 'read-charset "mule-diag"
 "Read a character set from the minibuffer, prompting with string PROMPT.
-It must be an Emacs character set listed in the variable `charset-list'.
+It must be a character set listed in the variable `charset-list'.
 Return the charset as a symbol.
 
 Optional arguments are DEFAULT-VALUE and INITIAL-INPUT.
@@ -16825,7 +16792,7 @@ see the function `describe-fontset' for the format of the list.
 
 This shows various information related to the current multilingual
 environment, including lists of input methods, coding systems,
-character sets, and fontsets (if Emacs is running under a window
+character sets, and fontsets (if Romacs is running under a window
 system which uses fontsets)." t)
 (autoload 'font-show-log "mule-diag"
 "Show log of font listing and opening.
@@ -17113,7 +17080,7 @@ writes.  See `make-network-process' for details.
   customize `network-stream-use-client-certificates' to t.
 
 :use-starttls-if-possible is a boolean that says to do opportunistic
-STARTTLS upgrades even if Emacs doesn't have built-in TLS functionality.
+STARTTLS upgrades even if Romacs doesn't have built-in TLS functionality.
 
 :warn-unless-encrypted, if non-nil, warn the user if the connection
 isn't encrypted (i.e. STARTTLS failed).  Additionally, setting
@@ -17125,7 +17092,7 @@ a greeting from the server.
 :nowait, if non-nil, says the connection should be made
 asynchronously, if possible.
 
-:noquery - when exiting Emacs and the network process is running,
+:noquery - when exiting Romacs and the network process is running,
 don't query the user if it's non-nil.
 
 :shell-command is a `format-spec' string that can be used if
@@ -17608,10 +17575,10 @@ penultimate step during initialization." t)
 
 (fn SYM VALUE)")
 (autoload 'org-babel-load-file "org"
-"Load Emacs Lisp source code blocks in the Org FILE.
+"Load Romacs Lisp source code blocks in the Org FILE.
 This function exports the source code using `org-babel-tangle'
 and then loads the resulting file using `load-file'.  With
-optional prefix argument COMPILE, the tangled Emacs Lisp file is
+optional prefix argument COMPILE, the tangled Lisp file is
 byte-compiled before it is loaded.
 
 (fn FILE &optional COMPILE)" t)
@@ -17637,7 +17604,7 @@ Org mode develops organizational tasks around a NOTES file which
 contains information about projects as plain text.  Org mode is
 implemented on top of Outline mode, which is ideal to keep the content
 of large files well structured.  It supports ToDo items, deadlines and
-time stamps, which magically appear in the diary listing of the Emacs
+time stamps, which magically appear in the diary listing of the
 calendar.  Tables are easily created with a built-in table editor.
 Plain text URL-like links connect to websites, emails (VM), Usenet
 messages (Gnus), BBDB entries, and any files related to the project.
@@ -17664,15 +17631,15 @@ First, this expands any special file name abbreviations.  Then the
 configuration variable `org-file-apps' is checked if it contains an
 entry for this file type, and if yes, the corresponding command is launched.
 
-If no application is found, Emacs simply visits the file.
+If no application is found, Romacs simply visits the file.
 
-With optional prefix argument IN-EMACS, Emacs will visit the file.
-With a double \\[universal-argument] \\[universal-argument] prefix arg, Org tries to avoid opening in Emacs
+With optional prefix argument IN-EMACS, Romacs will visit the file.
+With a double \\[universal-argument] \\[universal-argument] prefix arg, Org tries to avoid opening in Romacs
 and to use an external application to visit the file.
 
 Optional LINE specifies a line to go to, optional SEARCH a string
 to search for.  If LINE or SEARCH is given, the file will be
-opened in Emacs, unless an entry from `org-file-apps' that makes
+opened in Romacs, unless an entry from `org-file-apps' that makes
 use of groups in a regexp matches.
 
 If you want to change the way frames are used when following a
@@ -17900,7 +17867,7 @@ of what a project is and how to check if it stuck, customize the variable
 (fn &rest IGNORE)" t)
 (autoload 'org-diary "org-agenda"
 "Return diary information from org files.
-This function can be used in a \"sexp\" diary entry in the Emacs calendar.
+This function can be used in a \"sexp\" diary entry in the calendar.
 It accesses org files and extracts information from those files to be
 listed in the diary.  The function accepts arguments specifying what
 items should be listed.  For a list of arguments allowed here, see the
@@ -17974,7 +17941,7 @@ This will let you select a template from `org-capture-templates', and
 then file the newly captured information.  The text is immediately
 inserted at the target location, and an indirect buffer is shown where
 you can edit it.  Pressing `\\[org-capture-finalize]' brings you back to the previous
-state of Emacs, so that you can continue your work.
+state of Romacs, so that you can continue your work.
 
 When called interactively with a `\\[universal-argument]' prefix argument GOTO, don't
 capture anything, just go to the file/headline where the selected
@@ -18630,12 +18597,12 @@ Return PDF file's name.
 
 (push '(package 1 1 0) package--builtin-versions)
 (defvar package-enable-at-startup t
-"Whether to make installed packages available when Emacs starts.
+"Whether to make installed packages available when Romacs starts.
 If non-nil, packages are made available before reading the init
 file (but after reading the early init file).  This means that if
 you wish to set this variable, you must do so in the early init
 file.  Regardless of the value of this variable, packages are not
-made available if `user-init-file' is nil (e.g. Emacs was started
+made available if `user-init-file' is nil (e.g. Romacs was started
 with \"-q\").
 
 Even if the value is nil, you can type \\[package-initialize] to
@@ -18649,20 +18616,20 @@ via Customize, you should save your customized setting into
 your `early-init-file'.")
 (custom-autoload 'package-enable-at-startup "package" t)
 (defcustom package-user-dir (locate-user-emacs-file "elpa")
-"Directory containing the user's Emacs Lisp packages.
+"Directory containing the user's Lisp packages.
 The directory name should be absolute.
-Apart from this directory, Emacs also looks for system-wide
+Apart from this directory, Romacs also looks for system-wide
 packages in `package-directory-list'." :type 'directory :initialize #'custom-initialize-delay :risky t :group 'applications :version "24.1")
 (custom-autoload 'package-user-dir "package" t)
 (defcustom package-directory-list (let (result) (dolist (f load-path) (and (stringp f) (equal (file-name-nondirectory f) "site-lisp") (push (expand-file-name "elpa" f) result))) (nreverse result))
-"List of additional directories containing Emacs Lisp packages.
+"List of additional directories containing Lisp packages.
 Each directory name should be absolute.
 
 These directories contain packages intended for system-wide; in
 contrast, `package-user-dir' contains packages for personal use." :type '(repeat directory) :initialize #'custom-initialize-delay :group 'applications :risky t :version "24.1")
 (custom-autoload 'package-directory-list "package" t)
 (autoload 'package-initialize "package"
-"Load Emacs Lisp packages, and activate them.
+"Load Lisp packages, and activate them.
 The variable `package-load-list' controls which packages to load.
 If optional arg NO-ACTIVATE is non-nil, don't activate packages.
 
@@ -18670,7 +18637,7 @@ It is not necessary to adjust `load-path' or `require' the
 individual packages after calling `package-initialize' -- this is
 taken care of by `package-initialize'.
 
-If `package-initialize' is called twice during Emacs startup,
+If `package-initialize' is called twice during Romacs startup,
 signal a warning, since this is a bad idea except in highly
 advanced use cases.  To suppress the warning, remove the
 superfluous call to `package-initialize' from your init-file.  If
@@ -18685,7 +18652,7 @@ that code in the early init-file.
 (autoload 'package-refresh-contents "package"
 "Download descriptions of all configured ELPA packages.
 For each archive configured in the variable `package-archives',
-inform Emacs about the latest versions of all packages it offers,
+inform Romacs about the latest versions of all packages it offers,
 and make them available for download.
 Optional argument ASYNC specifies whether to perform the
 downloads in the background.  This is always the case when the command
@@ -18724,7 +18691,7 @@ NAME should be a symbol.
 If QUERY, ask the user before upgrading packages.  When called
 interactively, QUERY is always true.
 
-Currently, packages which are part of the Emacs distribution are
+Currently, packages which are part of the Romacs distribution are
 not upgraded by this command.  To enable upgrading such a package
 using this command, first upgrade the package to a newer version
 from ELPA by either using `\\[package-upgrade]' or
@@ -18745,7 +18712,7 @@ you can restrict what files to install by marking specific files.
 Downloads and installs required packages as needed." t)
 (autoload 'package-install-file "package"
 "Install a package from FILE.
-The file can either be a tar file, an Emacs Lisp file, or a
+The file can either be a tar file, a Lisp file, or a
 directory.
 
 (fn FILE)" t)
@@ -18875,7 +18842,7 @@ or call the function `package-autosuggest-mode'.")
 (autoload 'package-autosuggest-mode "package-activate"
 "Enable automatic suggestions for installing add-on packages.
 
-When this minor mode is turned on, Emacs will suggest installing
+When this minor mode is turned on, Romacs will suggest installing
 add-on packages from ELPA whenever it determines that the buffer's
 contents and editing could benefit from a better major mode.
 
@@ -18919,7 +18886,7 @@ with the remote repository state.
 
 (fn PKG-DESC)" t)
 (autoload 'package-vc-install "package-vc"
-"Fetch a package described by PACKAGE and set it up for use with Emacs.
+"Fetch a package described by PACKAGE and set it up for use with Romacs.
 
 PACKAGE specifies which package to install, where to find its
 source repository and how to build it.
@@ -18942,9 +18909,7 @@ name, otherwise NAME is the package name as a symbol.
 
 PACKAGE can also be a cons cell (PNAME . SPEC) where PNAME is the
 package name as a symbol, and SPEC is a plist that specifies how
-to fetch and build the package.  For possible values, see the
-subsection \"Specifying Package Sources\" in the Info
-node `(emacs)Fetching Package Sources'.
+to fetch and build the package (see `package-vc-selected-packages').
 
 By default, this function installs the last revision of the
 package available from its repository.  If REV is a string, it
@@ -18963,7 +18928,7 @@ installs takes precedence.
 (autoload 'package-vc-checkout "package-vc"
 "Clone the sources for PKG-DESC into DIRECTORY and visit that directory.
 Unlike `package-vc-install', this does not yet set up the package for
-use with Emacs.  Optional argument REV means to clone a specific version
+use with Romacs.  Optional argument REV means to clone a specific version
 of the package; it defaults to the last version available from the
 package's repository.  If REV has the special value
 `:last-release' (interactively, the prefix argument), that stands for
@@ -18980,11 +18945,11 @@ If the optional argument INTERACTIVE is non-nil (as happens
 interactively), DIR must be an absolute file name.
 
 (fn DIR &optional NAME INTERACTIVE)" t)
-(make-obsolete 'package-vc-install-from-checkout '"Use the User Lisp directory instead, see Info node `(emacs) User Lisp Directory'." "31.1")
+(make-obsolete 'package-vc-install-from-checkout '"Use the User Lisp directory instead." "31.1")
 (autoload 'package-vc-rebuild "package-vc"
 "Rebuild the installation for package given by PKG-DESC.
 Rebuilding an installation means scraping for new autoload
-cookies, re-compiling Emacs Lisp files, building and installing
+cookies, re-compiling Lisp files, building and installing
 any documentation, downloading any missing dependencies.  This
 command does not fetch new revisions from a remote server.  That
 is the responsibility of `package-vc-upgrade'.  Interactively,
@@ -19155,7 +19120,7 @@ bound earlier in the pattern by a SYMBOL pattern.
 Additional patterns can be defined using `pcase-defmacro'.
 
 See Info node `(elisp) Pattern-Matching Conditional' in the
-Emacs Lisp manual for more information and examples.
+Lisp manual for more information and examples.
 
 (fn EXP &rest CASES)" nil t)
 (put 'pcase 'function-documentation '(pcase--make-docstring))
@@ -19293,11 +19258,11 @@ for the result of evaluating EXP (first arg to `pcase').
 ;;; Generated autoloads from ../completion/pcmpl-linux.el
 
 (autoload 'pcomplete/kill "pcmpl-linux"
-"Completion for GNU/Linux `kill', using /proc filesystem.")
+"Completion for Linux `kill', using /proc filesystem.")
 (autoload 'pcomplete/umount "pcmpl-linux"
-"Completion for GNU/Linux `umount'.")
+"Completion for Linux `umount'.")
 (autoload 'pcomplete/mount "pcmpl-linux"
-"Completion for GNU/Linux `mount'.")
+"Completion for Linux `mount'.")
 (autoload 'pcomplete/systemctl "pcmpl-linux"
 "Completion for the `systemctl' command.")
 (autoload 'pcomplete/journalctl "pcmpl-linux"
@@ -19911,7 +19876,7 @@ after OUT-BUFFER-NAME.
 (autoload 'pp-eval-expression "pp"
 "Evaluate EXPRESSION and pretty-print its value.
 Also add the value to the front of the list in the variable `values'.
-When called interactively, read an Emacs Lisp expression.
+When called interactively, read a Lisp expression.
 With a prefix argument (when called from Lisp, with optional argument
 INSERT-VALUE non-nil), insert the value into the current buffer instead
 of displaying it in the echo area or a temporary buffer.
@@ -19934,7 +19899,7 @@ Ignores leading comment characters.
 
 (fn ARG)" t)
 (autoload 'pp-emacs-lisp-code "pp"
-"Insert SEXP into the current buffer, formatted as Emacs Lisp code.
+"Insert SEXP into the current buffer, formatted as Lisp code.
 Use the `pp-max-width' variable to control the desired line length.
 Note that this could be slow for large SEXPs.
 Can also be called with two arguments, in which case they're taken to be
@@ -20267,7 +20232,7 @@ from that map which will take priority over the global ones.
 Works like `project-any-command', but also mixes in the shorter
 bindings from `project-prefix-map'." t)
 (autoload 'project-switch-project "project"
-"\"Switch\" to another project by running an Emacs command.
+"\"Switch\" to another project by running a Romacs command.
 The available commands are presented as a dispatch menu
 made from `project-switch-commands'.
 
@@ -20288,7 +20253,7 @@ would otherwise have the same name.
 "Whether to show current project name and Project menu on the mode line.
 This feature requires the presence of the following item in
 `mode-line-format': `(project-mode-line project-mode-line-format)'; it
-is part of the default mode line beginning with Emacs 30.  When the
+is part of the default mode line.  When the
 value is `non-remote', show the project name only for local files.")
 (custom-autoload 'project-mode-line "project" t)
 (register-definition-prefixes "project" '("project-" "vc-"))
@@ -20714,9 +20679,9 @@ function `quail-define-rules' for the detail.
 (fn KEY TRANS MAP &optional APPEND DECODE-MAP PROPS)")
 (autoload 'quail-update-leim-list-file "quail"
 "Update entries for Quail packages in `LEIM' list file in directory DIRNAME.
-DIRNAME is a directory containing Emacs input methods;
+DIRNAME is a directory containing input methods;
 normally, it should specify the `leim' subdirectory
-of the Emacs source tree.
+of the Romacs source tree.
 
 It searches for Quail packages under `quail' subdirectory of DIRNAME,
 and update the file \"leim-list.el\" in DIRNAME.
@@ -20779,7 +20744,7 @@ or call the function `recentf-mode'.")
 
 This mode maintains a list of recently opened files and makes it
 easy to visit them.  The recent files list is automatically saved
-across Emacs sessions.
+across sessions.
 
 You can use `recentf-open' or `recentf-open-files' to visit
 files.
@@ -20849,7 +20814,7 @@ You might prefer to use `delete-extract-rectangle' from a program.
 With a prefix (or a FILL) argument, also fill lines where nothing has to be
 deleted.
 
-If the buffer is read-only, Emacs will beep and refrain from deleting
+If the buffer is read-only, Romacs will beep and refrain from deleting
 the rectangle, but put it in `killed-rectangle' anyway.  This means that
 you can use this command to copy text from a read-only buffer.
 (If the variable `kill-read-only-ok' is non-nil, then this won't
@@ -21863,8 +21828,8 @@ or call the function `savehist-mode'.")
 "Toggle saving of minibuffer history (Savehist mode).
 
 When Savehist mode is enabled, minibuffer history is saved
-to `savehist-file' periodically and when exiting Emacs.  When
-Savehist mode is enabled for the first time in an Emacs session,
+to `savehist-file' periodically and when exiting Romacs.  When
+Savehist mode is enabled for the first time in a session,
 it loads the previous minibuffer histories from `savehist-file'.
 The variable `savehist-autosave-interval' controls the
 periodicity of saving minibuffer histories.
@@ -21884,7 +21849,7 @@ history variables you want to save.
 To ignore some history variables, add their symbols to the list
 in `savehist-ignored-variables'.
 
-This mode should normally be turned on from your Emacs init file.
+This mode should normally be turned on from your init file.
 Calling it at any other time replaces your current minibuffer
 histories, which is probably undesirable.
 
@@ -21941,8 +21906,8 @@ disabled.
 "Toggle whether to save your place in this file between sessions.
 
 If this mode is enabled, point is recorded when you kill the buffer
-or exit Emacs.  Visiting this file again will go to that position,
-even in a later Emacs session.
+or exit Romacs.  Visiting this file again will go to that position,
+even in a later session.
 
 To save places automatically in all files, put this in your init
 file:
@@ -22086,7 +22051,7 @@ disabled.
 (autoload 'send-to-supported-p "send-to"
 "Return non-nil for platforms where `send-to' is supported.")
 (autoload 'send-to "send-to"
-"Send file(s) or region text to (non-Emacs) applications or services.
+"Send file(s) or region text to (non-Romacs) applications or services.
 
 Sending is handled by the first supported handler from `send-to-handlers'.
 
@@ -22355,11 +22320,10 @@ when it decides whether to split the window horizontally or vertically.
 (put 'server-port 'risky-local-variable t)
 (put 'server-auth-dir 'risky-local-variable t)
 (autoload 'server-start "server"
-"Allow this Emacs process to be a server for client processes.
+"Allow this Romacs process to be a server for client processes.
 This starts a server communications subprocess through which client
-\"editors\" can send your editing commands to this Emacs job.
-To use the server, set up the program `emacsclient' in the Emacs
-distribution as your standard \"editor\".
+\"editors\" can send your editing commands to this Romacs job.
+To use the server, set up the program `emacsclient' as your standard \"editor\".
 
 Optional argument LEAVE-DEAD (interactively, a prefix arg) means just
 kill any existing server communications subprocess.
@@ -22393,8 +22357,7 @@ or call the function `server-mode'.")
 "Toggle Server mode.
 
 Server mode runs a process that accepts commands from the
-`emacsclient' program.  See Info node `Emacs server' and
-`server-start' for details.
+`emacsclient' program.  See `server-start' for details.
 
 This is a global minor mode.  If called interactively, toggle the
 `Server mode' mode.  If the prefix argument is positive, enable the
@@ -22418,14 +22381,14 @@ With ARG non-nil, silently save all file-visiting buffers, then kill.
 If emacsclient was started with a list of filenames to edit, then
 only these files will be asked to be saved.
 
-When running Emacs as a daemon and with
+When running Romacs as a daemon and with
 `server-stop-automatically' (which see) set to `kill-terminal' or
 `delete-frame', this function may call `save-buffers-kill-emacs'
 if there are no other active clients.
 
 (fn ARG)")
 (autoload 'server-stop-automatically "server"
-"Automatically stop the Emacs server as specified by VALUE.
+"Automatically stop the Romacs server as specified by VALUE.
 This sets the variable `server-stop-automatically' (which see).
 
 (fn VALUE)")
@@ -22595,14 +22558,14 @@ penultimate step during initialization.
 ;;; Generated autoloads from ../elisp/tools/shadow.el
 
 (autoload 'list-load-path-shadows "shadow"
-"Display a list of Emacs Lisp files that shadow other files.
+"Display a list of Lisp files that shadow other files.
 
 If STRINGP is non-nil, returns any shadows as a string.
 Otherwise, if interactive shows any shadows in a `*Shadows*' buffer;
 else prints messages listing any shadows.
 
 This function lists potential load path problems.  Directories in
-the `load-path' variable are searched, in order, for Emacs Lisp
+the `load-path' variable are searched, in order, for Lisp
 files.  When a previously encountered file name is found again, a
 message is displayed indicating that the later file is \"hidden\" by
 the earlier.
@@ -22615,17 +22578,17 @@ and that each of these directories contains a file called XXX.el.  Then
 XXX.el in the site-lisp directory is referred to by all of:
 (require \\='XXX), (autoload .... \"XXX\"), (load-library \"XXX\") etc.
 
-The first XXX.el file prevents Emacs from seeing the second (unless
+The first XXX.el file prevents Romacs from seeing the second (unless
 the second is loaded explicitly via `load-file').
 
 When not intended, such shadowings can be the source of subtle
 problems.  For example, the above situation may have arisen because the
-XXX package was not distributed with versions of Emacs prior to
-24.3.  A system administrator downloaded XXX from elsewhere and installed
-it.  Later, XXX was updated and included in the Emacs distribution.
+XXX package was not distributed with old versions of Romacs.  A
+system administrator downloaded XXX from elsewhere and installed it.
+Later, XXX was updated and included in the Romacs distribution.
 Unless the system administrator checks for this, the new version of XXX
 will be hidden behind the old (which may no longer work with the new
-Emacs version).
+Romacs version).
 
 This function performs these checks and flags all possible
 shadowings.  Because a .el file may exist without a corresponding .elc
@@ -22673,7 +22636,7 @@ function).  Each site can be either a hostname or the name of a cluster (see
 (defvar shell-dumb-shell-regexp "cmd\\(proxy\\)?\\.exe"
 "Regexp to match shells that don't save their command history, and
 don't handle the backslash as a quote character.  For shells that
-match this regexp, Emacs will write out the command history when the
+match this regexp, Romacs will write out the command history when the
 shell finishes, and won't remove backslashes when it unquotes shell
 arguments.")
 (custom-autoload 'shell-dumb-shell-regexp "shell" t)
@@ -23124,7 +23087,7 @@ disabled.
 The normal reason for this mode being active is that `global-so-long-mode' is
 enabled, and `so-long-predicate' has detected that the file contains long lines.
 
-Many Emacs modes struggle with buffers which contain excessively long lines,
+Many modes struggle with buffers which contain excessively long lines,
 and may consequently cause unacceptable performance issues.
 
 This is commonly on account of \"minified\" code (i.e. code that has been
@@ -23178,7 +23141,7 @@ or call the function `global-so-long-mode'.")
 (autoload 'global-so-long-mode "so-long"
 "Toggle automated performance mitigation for files with long lines.
 
-Many Emacs modes struggle with buffers which contain excessively long lines,
+Many modes struggle with buffers which contain excessively long lines,
 and may consequently cause unacceptable performance issues.
 
 This is commonly on account of \"minified\" code (i.e. code that has been
@@ -23436,7 +23399,7 @@ For information on how to create multiple SQLi buffers, see
 
 Note that SQL doesn't have an escape character unless you specify
 one.  If you specify backslash as escape character in SQL, you
-must tell Emacs.  Here's how to do that in your init file:
+must tell Romacs.  Here's how to do that in your init file:
 
 (add-hook \\='sql-mode-hook
           (lambda ()
@@ -24102,7 +24065,7 @@ If omitted, OBJECT defaults to the current buffer.
 Subword mode is a buffer-local minor mode.  Enabling it changes
 the definition of a word so that word-based commands stop inside
 symbols with mixed uppercase and lowercase letters,
-e.g. \"GtkWidget\", \"EmacsFrameClass\", \"NSGraphicsContext\".
+e.g. \"GtkWidget\", \"RomacsFrameClass\", \"NSGraphicsContext\".
 
 Here we call these mixed case symbols `nomenclatures'.  Each
 capitalized (or completely uppercase) part of a nomenclature is
@@ -24111,7 +24074,7 @@ called a `subword'.  Here are some examples:
   Nomenclature           Subwords
   ===========================================================
   GtkWindow          =>  \"Gtk\" and \"Window\"
-  EmacsFrameClass    =>  \"Emacs\", \"Frame\" and \"Class\"
+  RomacsFrameClass   =>  \"Romacs\", \"Frame\" and \"Class\"
   NSGraphicsContext  =>  \"NS\", \"Graphics\" and \"Context\"
 
 This mode changes the definition of a word so that word commands
@@ -24270,7 +24233,7 @@ block.")
 (autoload 'system-sleep-block-sleep "system-sleep"
 "Inhibit system idle sleep.
 Optional WHY is a string that identifies a sleep block to system utility
-commands that inspect system-wide blocks.  WHY defaults to \"Emacs\".
+commands that inspect system-wide blocks.  WHY defaults to \"Romacs\".
 
 Optional ALLOW-DISPLAY-SLEEP, when non-nil, allows the display to sleep
 or a screen saver to run while the system idle sleep is blocked.  The
@@ -24281,7 +24244,7 @@ it to `system-sleep-unblock-sleep' to unblock its associated block.
 
 Return nil if system sleep cannot be inhibited.
 
-Note: All active blocks are released when the Emacs process dies.
+Note: All active blocks are released when the Romacs process dies.
 Despite this, you should unblock your blocks when your processing is
 complete.  See `with-system-sleep-block' for an easy way to do that.
 
@@ -24290,7 +24253,7 @@ complete.  See `with-system-sleep-block' for an easy way to do that.
 "Unblock the system sleep block associated with TOKEN.
 Return non-nil TOKEN was unblocked, or nil if not.
 In the unlikely event that unblock fails, the block will be released
-when the Emacs process dies.
+when the Romacs process dies.
 
 (fn TOKEN)")
 (autoload 'with-system-sleep-block "system-sleep"
@@ -25782,7 +25745,7 @@ disabled.
 The variable `world-clock-list' specifies which time zones to use.
 To turn off the world time display, go to the window and type \\[quit-window]." t)
 (autoload 'emacs-uptime "time"
-"Return a string giving the uptime of this instance of Emacs.
+"Return a string giving the uptime of Romacs.
 FORMAT is a string to format the result, using `format-seconds'.
 For example, the Unix uptime command format is \"%D, %z%2h:%.2m\".
 If the optional argument HERE is non-nil, insert string at
@@ -25790,7 +25753,7 @@ point.
 
 (fn &optional FORMAT HERE)" t)
 (autoload 'emacs-init-time "time"
-"Return a string giving the duration of the Emacs initialization.
+"Return a string giving the duration of the Romacs initialization.
 FORMAT is a string to format the result, using `format'.  If nil,
 the default format \"%f seconds\" is used.
 
@@ -25812,7 +25775,7 @@ If DATE lacks time zone information, local time is assumed.
 
 (fn SECONDS)")
 (autoload 'days-to-time "time-date"
-"Convert Emacs-epoch DAYS into a time value.
+"Convert DAYS since 1970-01-01 into a time value.
 Note that this does not use the same epoch as `time-to-days'; you
 must subtract (time-to-days 0) first to convert, and may get nil
 if the result is before the start.
@@ -26301,7 +26264,7 @@ This command requires Git, a C compiler and (sometimes) a C++ compiler,
 and the linker to be installed and on PATH.  It also requires that the
 recipe for LANG exists in `treesit-language-source-alist'.
 
-See `exec-path' for the current path where Emacs looks for
+See `exec-path' for the current path where Romacs looks for
 executable programs, such as the C/C++ compiler and linker.
 
 Interactively, prompt for the directory in which to install the
@@ -26349,7 +26312,7 @@ and value. The following keyword arguments are currently supported:
 
   :auto-mode is a regular expression or a list of regular expressions
   to add to `auto-mode-alist'.  These regular expressions are added
-  when Emacs runs the macro expansion.
+  when Romacs runs the macro expansion.
 
   :parent is the name of the command for the parent mode.
 
@@ -26445,7 +26408,7 @@ This is a minor mode, but it is global to all buffers by default.
 When this mode is enabled, the user is encouraged to take typing breaks at
 appropriate intervals; either after a specified amount of time or when the
 user has exceeded a keystroke threshold.  When the time arrives, the user
-is asked to take a break.  If the user refuses at that time, Emacs will ask
+is asked to take a break.  If the user refuses at that time, Romacs will ask
 again in a short period of time.  The idea is to give the user enough time
 to find a good breaking point in his or her work, but be sufficiently
 annoying to discourage putting typing breaks off indefinitely.
@@ -26467,7 +26430,7 @@ affect the time schedule; it simply provides a default for the
 If set, the variable `type-break-good-rest-interval' specifies the minimum
 amount of time which is considered a reasonable typing break.  Whenever
 that time has elapsed, typing breaks are automatically rescheduled for
-later even if Emacs didn't prompt you to take one first.  Also, if a break
+later even if Romacs didn't prompt you to take one first.  Also, if a break
 is ended before this much time has elapsed, the user will be asked whether
 or not to continue.  A nil value for this variable prevents automatic
 break rescheduling, making `type-break-interval' an upper bound on the time
@@ -26505,7 +26468,7 @@ a typing break occur.  They include:
 The command `type-break-statistics' prints interesting things.
 
 Finally, a file (named `type-break-file-name') is used to store information
-across Emacs sessions.  This provides recovery of the break status between
+across Romacs sessions.  This provides recovery of the break status between
 sessions and after a crash.  Manual changes to the file may result in
 problems.
 
@@ -26893,9 +26856,9 @@ either customize it (see the info node `Easy Customization')
 or call the function `url-handler-mode'.")
 (custom-autoload 'url-handler-mode "url-handlers" nil)
 (autoload 'url-handler-mode "url-handlers"
-"Handle URLs as if they were file names throughout Emacs.
+"Handle URLs as if they were file names throughout Romacs.
 
-After switching on this minor mode, Emacs file primitives handle
+After switching on this minor mode, Romacs file primitives handle
 URLs.  For instance:
 
   (file-exists-p \"https://www.gnu.org/\")
@@ -27006,7 +26969,7 @@ if it had been inserted from a file named URL.
 
 (fn URL)")
 (autoload 'url-info "url-misc"
-"Fetch a GNU Info URL.
+"Fetch an Info URL.
 
 (fn URL)")
 (autoload 'url-generic-emulator-loader "url-misc"
@@ -27325,7 +27288,7 @@ deferred until the prefix key sequence is pressed.
 ;;; Generated autoloads from ../config/use-package-core.el
 
 (autoload 'use-package "use-package-core"
-"Declare an Emacs package by specifying a group of configuration options.
+"Declare a Lisp package by specifying a group of configuration options.
 
 For the full documentation, see Info node `(use-package) top'.
 Usage:
@@ -27382,7 +27345,7 @@ Usage:
 :diminish        Support for diminish.el (if installed).
 :delight         Support for delight.el (if installed).
 :custom          Call `customize-set-variable' on each variable
-                 definition without modifying the Emacs `custom-file'.
+                 definition without modifying the `custom-file'.
                  (compare with `custom-set-variables').
 :custom-face     Call `face-spec-set' with each face definition.
 :ensure          Loads the package using package.el if necessary.
@@ -27875,7 +27838,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -27883,7 +27846,7 @@ can be a remote branch name.
 
 When called interactively with a \\[universal-argument] \\[universal-argument] prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.  (With a double prefix argument, this command is like
 `vc-diff-outgoing' except that it includes uncommitted changes.)
 
@@ -27899,7 +27862,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -27907,7 +27870,7 @@ can be a remote branch name.
 
 When called interactively with a \\[universal-argument] \\[universal-argument] prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.  (With a double prefix argument, this command is like
 `vc-diff-outgoing' except that it includes uncommitted changes.)
 
@@ -27951,7 +27914,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -27959,7 +27922,7 @@ can be a remote branch name.
 
 When called interactively with a \\[universal-argument] \\[universal-argument] prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.
 
 When called from Lisp, optional argument FILESET overrides the fileset.
@@ -27974,7 +27937,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -27982,7 +27945,7 @@ can be a remote branch name.
 
 When called interactively with a \\[universal-argument] \\[universal-argument] prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.
 
 (fn &optional UPSTREAM-LOCATION)" t)
@@ -29061,7 +29024,7 @@ functions that enable or disable view mode.")
 (fn BUF)")
 (autoload 'view-file "view"
 "View FILE in View mode, returning to previous buffer when done.
-Emacs commands editing the buffer contents are not available; instead, a
+Commands that edit the buffer contents are not available; instead, a
 special set of commands (mostly letters and punctuation) are defined for
 moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -29075,7 +29038,7 @@ This command runs the normal hook `view-mode-hook'.
 When done, return that window to its previous buffer, and kill the
 buffer visiting FILE if unmodified and if it wasn't visited before.
 
-Emacs commands editing the buffer contents are not available; instead,
+Commands that edit the buffer contents are not available; instead,
 a special set of commands (mostly letters and punctuation)
 are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -29094,7 +29057,7 @@ When done, kill the buffer visiting FILE if unmodified and if it wasn't
 visited before; also, maybe delete other frame and/or return to previous
 buffer.
 
-Emacs commands editing the buffer contents are not available; instead,
+Commands that edit the buffer contents are not available; instead,
 a special set of commands (mostly letters and punctuation)
 are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -29105,7 +29068,7 @@ This command runs the normal hook `view-mode-hook'.
 (fn FILE)" t)
 (autoload 'view-buffer "view"
 "View BUFFER in View mode, returning to previous buffer when done.
-Emacs commands editing the buffer contents are not available; instead, a
+Commands that edit the buffer contents are not available; instead, a
 special set of commands (mostly letters and punctuation) are defined for
 moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -29129,7 +29092,7 @@ own View-like bindings.
 (fn BUFFER &optional EXIT-ACTION)" t)
 (autoload 'view-buffer-other-window "view"
 "View BUFFER in View mode in another window.
-Emacs commands editing the buffer contents are not available;
+Commands that edit the buffer contents are not available;
 instead, a special set of commands (mostly letters and
 punctuation) are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -29154,7 +29117,7 @@ when it decides whether to split the window horizontally or vertically.
 (fn BUFFER &optional NOT-RETURN EXIT-ACTION)" t)
 (autoload 'view-buffer-other-frame "view"
 "View BUFFER in View mode in another frame.
-Emacs commands editing the buffer contents are not available;
+Commands that edit the buffer contents are not available;
 instead, a special set of commands (mostly letters and
 punctuation) are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -29356,7 +29319,7 @@ Visual-Wrap-Prefix mode.
 (autoload 'wallpaper-set "wallpaper"
 "Set the desktop background to FILE in a graphical environment.
 
-On GNU/Linux and other Unix-like systems, this relies on an
+On Linux and other Unix-like systems, this relies on an
 external command.  Which command to use is automatically detected
 in most cases, but can be manually customized with the user
 options `wallpaper-command' and `wallpaper-command-args'.
@@ -29417,7 +29380,7 @@ LEVEL should be either :debug, :warning, :error, or :emergency
 (but see `warning-minimum-level' and `warning-minimum-log-level').
 Default is :warning.
 
-:emergency -- a problem that will seriously impair Emacs operation soon
+:emergency -- a problem that will seriously impair Romacs operation soon
 	      if you do not attend to it promptly.
 :error     -- data or circumstances that are inherently wrong.
 :warning   -- data or circumstances that are not inherently wrong,
@@ -29454,7 +29417,7 @@ can be whatever you like.)
 LEVEL should be either :debug, :warning, :error, or :emergency
 (but see `warning-minimum-level' and `warning-minimum-log-level').
 
-:emergency -- a problem that will seriously impair Emacs operation soon
+:emergency -- a problem that will seriously impair Romacs operation soon
 	      if you do not attend to it promptly.
 :error     -- invalid data or circumstances.
 :warning   -- suspicious data or circumstances.
@@ -29478,7 +29441,7 @@ this is equivalent to `display-warning', using
 \\<wdired-mode-map>
 In WDired mode, you can edit the names of the files in the
 buffer, the target of the links, and the permission bits of the
-files.  After typing \\[wdired-finish-edit], Emacs modifies the files and
+files.  After typing \\[wdired-finish-edit], Romacs modifies the files and
 directories to reflect your edits.
 
 See `wdired-mode'." t)
@@ -30982,8 +30945,8 @@ or call the function `xterm-mouse-mode'.")
 (autoload 'xterm-mouse-mode "xt-mouse"
 "Toggle XTerm mouse mode.
 
-In GNU Emacs this decodes mouse reports on text terminals compatible
-with xterm.  Romacs has no text terminal, so the mode only records
+Mouse reports come from text terminals compatible with xterm.
+Romacs has no text terminal, so the mode only records
 that it is on; the graphical display delivers mouse events itself.
 
 This is a global minor mode.  If called interactively, toggle the

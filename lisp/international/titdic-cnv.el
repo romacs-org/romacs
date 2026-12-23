@@ -33,7 +33,7 @@
 ;; Usage (within Emacs):
 ;;	M-x tit-dic-convert<CR>CXTERM-DICTIONARY-NAME<CR>
 ;; Usage (from shell):
-;;	% emacs -batch -l titdic-cnv -f batch-tit-dic-convert\
+;;	% romacs --batch -l titdic-cnv -f batch-tit-dic-convert\
 ;;		[-dir DIR] [DIR | FILE] ...
 ;;
 ;; When you run `tit-dic-convert' within Emacs, you have a chance to
@@ -550,9 +550,9 @@ To get complete usage, invoke \"romacs -batch -f batch-tit-dic-convert -h\"."
   (if (string= (car command-line-args-left) "-h")
       (progn
 	(message "To convert XXX.tit and YYY.tit into xxx.el and yyy.el:")
-	(message "  %% emacs -batch -l titdic-cnv -f batch-tit-dic-convert XXX.tit YYY.tit")
+	(message "  %% romacs --batch -l titdic-cnv -f batch-tit-dic-convert XXX.tit YYY.tit")
 	(message "To convert XXX.tit into DIR/xxx.el:")
-	(message "  %% emacs -batch -l titdic-cnv -f batch-tit-dic-convert -dir DIR XXX.tit"))
+	(message "  %% romacs --batch -l titdic-cnv -f batch-tit-dic-convert -dir DIR XXX.tit"))
     (let (targetdir filename files file)
       (if (string= (car command-line-args-left) "-dir")
 	  (progn

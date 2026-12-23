@@ -1433,7 +1433,7 @@ RESULT must be an `ert-test-result-with-condition'."
 SELECTOR selects which tests to run as described in `ert-select-tests' when
 called with its second argument t, except if SELECTOR is nil, in which case
 all tests rather than none will be run; this makes the command line
- \"emacs -batch -l my-tests.el -f ert-run-tests-batch-and-exit\" useful.
+ \"romacs --batch -l my-tests.el -f ert-run-tests-batch-and-exit\" useful.
 
 Returns the stats object."
   (unless selector (setq selector 't))
