@@ -65,6 +65,24 @@ descriptors gained, after reads that would run any sentinel."
       (delete-process named)
       (kill-buffer buffer))))
 
+(ert-deftest process-stderr-failed-start-leaves-the-callers-pipe-working ()
+  "It still takes text, and serves the child that does start."
+  (let* ((output "")
+         (given (make-pipe-process :name "stderr-given" :noquery t
+                                   :filter (lambda (_process text) (setq output (concat output text)))))
+         (start (lambda (&rest command)
+                  (make-process :name "stderr-test" :noquery t :connection-type 'pipe
+                                :command command :stderr given :sentinel #'ignore))))
+    (unwind-protect
+        (with-timeout (10 (error "Waited too long, with %S" output))
+          (should-error (funcall start "/romacs/no/such/program") :type 'file-missing)
+          (process-send-string given "taken")
+          (let ((child (funcall start "sh" "-c" "printf child >&2")))
+            (while (or (process-live-p child) (process-live-p given))
+              (accept-process-output nil 0.05)))
+          (should (string-prefix-p "child" output)))
+      (delete-process given))))
+
 (ert-deftest process-stderr-started-child-keeps-its-pipe ()
   (let* ((buffer (generate-new-buffer " *process-stderr*"))
          (process (make-process :name "stderr-ok" :noquery t :connection-type 'pipe
