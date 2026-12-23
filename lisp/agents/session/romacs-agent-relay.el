@@ -489,7 +489,8 @@ keep counting down TRIES even if the attachment disappears."
   "Each unit's in-flight stop, with its callbacks in reverse order.")
 
 (defun romacs-agent--systemctl-stop (unit then)
-  "Start or join UNIT's stop.  Call THEN with success in registration order."
+  "Start or join UNIT's stop.  Call THEN in registration order with t on
+success, nil on failure, or `unknown' if the client died by signal."
   (if-let* ((job (gethash unit romacs-agent--unit-stops)))
       (push then (cdr job))
     (let ((job (list unit then)))
@@ -503,16 +504,21 @@ keep counting down TRIES even if the attachment disappears."
             (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
                           :command (list "systemctl" "--user" "stop" unit)
                           :sentinel (lambda (process _event)
-                                      (unless (process-live-p process) (finish (zerop (process-exit-status process))))))
+                                      (unless (process-live-p process)
+                                        (finish (if (eq (process-status process) 'signal) 'unknown
+                                                  (zerop (process-exit-status process)))))))
           ((error quit) (finish nil)))))))
 
 (defun romacs-agent--stop-unit (session unit target tries)
   "Stop UNIT for SESSION's TARGET with TRIES retries."
   (let* ((request (cons (cons target nil) tries))
          (done (lambda (ok)
-                 (if (or ok (eq target 'wait))
-                     (run-at-time 0.3 nil #'romacs-agent--stop-when-ready session request (if ok 'success t))
-                   (romacs-agent--stop-when-ready session request t)))))
+                 (cond ((eq ok 'unknown)
+                        (when (eq request (gethash session romacs-agent--pending-stops))
+                          (remhash session romacs-agent--pending-stops)))
+                       ((or ok (eq target 'wait))
+                        (run-at-time 0.3 nil #'romacs-agent--stop-when-ready session request (if ok 'success t)))
+                       (t (romacs-agent--stop-when-ready session request t))))))
     (puthash session request romacs-agent--pending-stops)
     (romacs-agent--systemctl-stop unit done)))
 

@@ -714,6 +714,7 @@
                      (when (and (eq outcome 'missing) (= 1 (length calls)))
                        (romacs-agent--systemctl-stop "shared.service" #'second)
                        (signal 'file-missing '("systemctl")))))
+                  ((symbol-function 'process-status) (lambda (_) 'exit))
                   ((symbol-function 'process-exit-status) (lambda (_) (if (eq outcome 'failure) 1 0))))
           (romacs-agent--systemctl-stop "shared.service" #'first)
           (unless (eq outcome 'missing)
@@ -739,7 +740,8 @@
           (delete-process (romacs-agent-connection session))
           (romacs-agent-test-attach session t)
           (romacs-agent--run-hook 'romacs-agent-caught-up-functions session)
-          (funcall done nil "failed")
+          (cl-letf (((symbol-function 'process-status) (lambda (_) 'exit)))
+            (funcall done nil "failed"))
           (romacs-agent--stop-when-ready session (gethash session romacs-agent--pending-stops) t)
           (should-not (gethash session romacs-agent--pending-stops)))))))
 
