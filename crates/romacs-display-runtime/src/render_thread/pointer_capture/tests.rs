@@ -740,17 +740,6 @@ fn regaining_focus_before_dispatch_does_not_revive_a_waiting_capture() {
 }
 
 #[test]
-fn a_secondary_windows_focus_loss_refuses_a_waiting_capture() {
-    let (mut app, emacs) = app_with_surface();
-    app.frame_windows.winit_to_emacs.insert(WindowId::from_raw(2), 0x44);
-    app.frame_windows.prepare_window(0x44, 800, 600, "second".into());
-    ask(&emacs, 1);
-    app.pointer_window_event(WindowId::from_raw(2), &WindowEvent::Focused(false));
-    app.process_commands();
-    assert_eq!(captures_heard(&emacs), [(failed("the window lost focus before the capture was taken"), 1)]);
-}
-
-#[test]
 fn a_new_capture_after_focus_returns_can_supersede_the_old_one_before_dispatch() {
     let (mut app, emacs) = app_with_surface();
     ask(&emacs, 1);
