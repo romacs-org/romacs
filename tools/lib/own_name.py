@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""What Romacs shows calls it Romacs: find strings that name Emacs, GNU or the FSF.
+
+    own_name.py [--count] [PATH...]    (default: lisp, etc/DOC and the etc files users read)
+
+Romacs is its own project. Its strings (messages, prompts, menus, docstrings)
+and the first line of a library, which package lists show, do not name another
+program as this one. Comments, copyright and licence text are not looked at.
+ALLOWED holds the names that are right: other programs, licences, and the
+Emacs style of keys.
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+NAMED = re.compile(r"\b(?:GNU|FSF|Free Software Foundation|Emacs|Emacsen)\b|(?<![\w.])gnu\.org|\(emacs\)")
+ALLOWED = re.compile("|".join((
+    # Programs, formats and licences that are GNU's.
+    r"GNU (?:(?:['`‘]|\\\\=['`])?(?:make|tar|ls|find|grep|egrep|sed|diff3?|diffutils|coreutils|textutils|fileutils|findutils"
+    r"|binutils|readline|gettext|global|ld|linker|as|assembler|g?awk|sort|prolog|octave|cp|df|du|locate|stow|parallel|indent"
+    r"|g?roff|troff|time|date|screen|bash|bc|gdb|debugger|libc|libtool|autoconf|automake|m4|wget|aspell|ispell"
+    r"|compiler|gcc|c library|c\+\+|c\b|ada|fortran|pascal|cobol|style|coding|patch|shar|enscript|idutils|id-utils"
+    r"|pg\b|privacy guard|smalltalk|cpio|xargs|stat|tls|sasl|units|gv|ghostscript|plotutils|libidn|mailutils|apl|lilypond"
+    r"|long options?|extensions?))",
+    r"GNU (?:Affero |Lesser |Library )?General Public License", r"GNU (?:GPL|LGPL|AGPL|FDL)", r"GNU Free Documentation",
+    r"(?:published by|from) the\s+(?:;+\s*)?Free Software\s+(?:;+\s*)?Foundation",
+    # The keys, as other programs call them, and Evil's state for them.
+    r"Emacs[- ](?:style )?(?:keys|key ?bindings|bindings|states?\b)", r"Emacs[- ]style", r"Enlightened \(Emacs\)",
+    # The archives are GNU's own.
+    r"(?:Non)?GNU ELPA", r"(?:elpa\.gnu|elpa\.nongnu)\.org\S*",
+)), re.IGNORECASE)
+TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|;[^\n]*|\?\\?.', re.S)
+HEADER = re.compile(r"\A;;; \S+ --- (.*?)(?:-\*-.*)?$", re.M)
+# Generated from the libraries, or tables and data no one reads.
+SKIPPED = re.compile(r"(?:^|/)(?:[\w-]*loaddefs|ldefs-boot|cus-load)\.el$|/tables/|^lisp/international/(?:leim|quail)/")
+READ_IN_ETC = ("etc/DOC", "etc/DISTRIB", "etc/HELLO", "etc/manual.org", "etc/tutorial.org")
+# (file, text the string holds): right as it is, and why.
+EXCEPTIONS = {
+}
+
+
+def named(text):
+    """The names in TEXT that are not allowed."""
+    return NAMED.findall(ALLOWED.sub("", re.sub(r"\s+", " ", text)))
+
+
+def shown(path, text):
+    """Each (line, text) of a file that a user can be shown."""
+    if not path.endswith(".el"):
+        yield from enumerate(text.split("\n"), 1)
+        return
+    if header := HEADER.match(text):
+        yield 1, header[1]
+    line = at = 0
+    for token in TOKEN.finditer(text):
+        if token[0][0] == '"':
+            line += text.count("\n", at, token.start())
+            at = token.start()
+            yield line + 1, token[0]
+
+
+def findings(paths):
+    """(file, line, text) of each string that names another program."""
+    for path in paths:
+        text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        if not NAMED.search(text):
+            continue
+        for line, string in shown(path, text):
+            if named(string) and not any(path == f and part in string for f, part in EXCEPTIONS):
+                yield path, line, re.sub(r"\s+", " ", string)
+
+
+def files(paths):
+    listed = subprocess.run(["git", "ls-files", "--", *(paths or ("lisp/*.el", *READ_IN_ETC))],
+                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    return [f for f in listed if f and (f.endswith(".el") or f in READ_IN_ETC) and not SKIPPED.search(f)]
+
+
+def main(arguments):
+    count = "--count" in arguments
+    found = list(findings(files([a for a in arguments if a != "--count"])))
+    if not count:
+        for path, line, text in found:
+            print(f"{path}:{line}: {text[:200]}")
+    print(f"own-name: {len(found)} strings")
+    return bool(found)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
