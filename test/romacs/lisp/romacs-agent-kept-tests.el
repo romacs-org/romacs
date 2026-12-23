@@ -254,7 +254,10 @@
                      (lambda (dirs) (seq-filter (lambda (dir) (string-suffix-p "marked" dir)) dirs))))
             (should (= (romacs-agent-unload-idle) 2)))
           (should (equal (sort (hash-table-keys romacs-agent--sessions) #'string<) '("chat" "marked")))
-          (should-not (gethash "idle" romacs-agent--summaries)))
+          (should-not (gethash "idle" romacs-agent--summaries))
+          ;; Its buffer turned to another mode is its chat no more.
+          (with-current-buffer chat (fundamental-mode))
+          (should-not (romacs-agent--holds-p (gethash "chat" romacs-agent--sessions))))
       (when chat (kill-buffer chat)))))
 
 (ert-deftest romacs-agent-kept-unload-idle-leaves-one-given-work-while-it-waits ()

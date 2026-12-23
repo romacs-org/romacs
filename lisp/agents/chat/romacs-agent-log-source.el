@@ -158,7 +158,9 @@ source takes this editor's commands only (`romacs-agent-log--commands-p')."
 
 (defvar romacs-agent--chat-open-function)
 (setq romacs-agent--chat-open-function
-      (lambda (session) (buffer-live-p (gethash (romacs-agent-id session) romacs-agent-log--chats))))
+      (lambda (session)
+        (let ((chat (gethash (romacs-agent-id session) romacs-agent-log--chats)))
+          (and (buffer-live-p chat) (buffer-local-value 'romacs-agent-log--session chat)))))
 
 (cl-defmethod romacs-agent-log-source-answers-p ((_source romacs-agent-log-local-source) session event)
   (romacs-agent--auto-answer-p session event))
