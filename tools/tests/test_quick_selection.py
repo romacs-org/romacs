@@ -127,7 +127,8 @@ class Deleted(unittest.TestCase):
                            'lisp/a/lazy.el': '(autoload \'f "my-lib")', 'test/romacs/lisp/my-lib-tests.el': '(f)',
                            'tools/caller': "run('tools/my-tool')", 'tools/near': 'my-tool-2 a-my-tool',
                            'tools/lib/reader.py': 'import os, my_module', 'README.md': 'my-tool my-lib.el',
-                           'crates/p/tests/live.rs': 'load("p-test.el") // gone.rs test_gone.py'}.items():
+                           'crates/p/tests/live.rs': 'load("p-test.el") // #[path = "shared.rs"]',
+                           'tools/tests/test_user.py': 'import test_shared'}.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text + '\n')
         subprocess.run(['git', 'init', '-q', self.root], check=True)
@@ -135,11 +136,13 @@ class Deleted(unittest.TestCase):
     def test_a_deleted_path_gives_way_to_what_uses_it(self):
         for gone, users in (('lisp/a/my-lib.el', {'lisp/a/user.el', 'lisp/a/lazy.el', 'test/romacs/lisp/my-lib-tests.el'}),
                             ('tools/my-tool', {'tools/caller'}), ('tools/lib/my_module.py', {'tools/lib/reader.py'}),
-                            ('crates/p/tests/p-test.el', {'crates/p/tests/live.rs'})):
+                            ('crates/p/tests/p-test.el', {'crates/p/tests/live.rs'}),
+                            ('crates/p/tests/shared.rs', {'crates/p/tests/live.rs'}),
+                            ('tools/tests/test_shared.py', {'tools/tests/test_user.py'})):
             with self.subTest(gone=gone):
                 self.assertEqual(impact.settle_deleted([gone], self.root), (users, {gone}, []))
 
-    def test_a_deleted_test_or_unused_path_selects_nothing(self):
+    def test_a_deleted_path_nothing_uses_is_named(self):
         gone = ['crates/p/tests/gone.rs', 'test/packages/x/x-test-gone.el', 'tools/tests/test_gone.py', 'tools/unused']
         self.assertEqual(impact.settle_deleted([*gone, 'tools/near'], self.root), ({'tools/near'}, set(gone), gone))
 

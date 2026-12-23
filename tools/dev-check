@@ -7,8 +7,8 @@
               crates, directly reached integration tests, the Rust tests that
               read subr.el or files.el, and for romacs-vm its source-only
               rules. A deleted path selects the checks of what still uses it,
-              a deleted test file none. No landing verdict. Unmapped changes
-              need an explicit check.
+              and is named when nothing does. No landing verdict. Unmapped
+              changes need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -602,8 +602,8 @@ def quick(root, names, trunk, binary, threads):
     """Report only checks actually run. Never turn an empty selection into a pass."""
     stages = []
     names, deleted, unused = impact.settle_deleted(names, root)
-    if unused:
-        print('quick: deleted, and nothing left uses:', ', '.join(unused), flush=True)
+    for path in unused:
+        print(f'quick: deleted, nothing else uses it: {path}', flush=True)
     names = impact.quick_paths(names)
     files = [f for f in impact.python_files(names | deleted, quick=True) if (root / f).is_file()]
     if files:

@@ -416,8 +416,8 @@ def users_of(gone, root):
 
 def settle_deleted(paths, root):
     """(PATHS with each deleted one replaced by what still uses it, the
-    deleted paths, those of them nothing uses). A deleted test file selects
-    nothing."""
+    deleted paths, those of them nothing uses). A test file is no compiled
+    source or document here: another test can import it."""
     import python_tests
     kept, deleted, unused = set(), set(), []
     for path in sorted(paths):
@@ -428,7 +428,7 @@ def settle_deleted(paths, root):
         test = re.fullmatch(r'crates/[^/]+/tests/[^/]+\.rs', path) or python_tests.NAME.search(path)
         if not test and GONE_IN_PLACE.search(path):
             kept.add(path)
-        elif found := (set() if test else users_of(path, root)):
+        elif found := users_of(path, root):
             kept |= found
         else:
             unused.append(path)

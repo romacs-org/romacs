@@ -506,7 +506,7 @@ class Epoch(unittest.TestCase):
 # A tool, a library, suites and a harness module the tree does not have, and a
 # tool it has that the map cannot place.
 # The names are put together so that this file does not name them.
-G = 'gone'
+G = 'vanished'
 GONE = [f'tools/{G}-tool', f'lisp/files/{G}-library.el', f'test/packages/gnosis/gnosis-test-{G}.el',
         f'tools/tests/test_{G}.py', f'crates/romacs-vm-gui/tests/{G}-test.el', f'crates/romacs-vm-gui/tests/{G}.rs']
 UNMAPPED = 'tools/check-derived'
@@ -535,7 +535,7 @@ class Quick(unittest.TestCase):
              patch('sys.stdout', new_callable=io.StringIO) as output:
             for path in GONE:
                 self.assertEqual(check.quick(ROOT, [path], 'HEAD', None, 1), 0, path)
-                self.assertIn(f'nothing left uses: {path}\n', output.getvalue())
+                self.assertIn(f'quick: deleted, nothing else uses it: {path}\n', output.getvalue())
             self.assertEqual(check.quick(ROOT, [GONE[0], 'README.md'], 'HEAD', None, 1), 2)
         for call in self.python_stage.call_args_list:
             self.assertTrue(all((ROOT / file).is_file() for file in call.args[1]))
@@ -620,6 +620,7 @@ class Quick(unittest.TestCase):
              patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
              patch.object(check, 'toolchain_path', return_value=os.environ['PATH']), \
              patch.object(check.impact, 'metadata_of', return_value=metadata), \
+             patch.object(check.impact, 'users_of', return_value=set()), \
              patch.object(check.subprocess, 'run') as run:
             for result, expected in [(0, 0), (1, 1)]:
                 with self.subTest(result=result), patch('sys.stdout', new_callable=io.StringIO) as output:
@@ -631,7 +632,7 @@ class Quick(unittest.TestCase):
                     start = command.index('-p')
                     self.assertEqual(command[start:start + 4], ['-p', 'second', '--test', 'live'])
                     self.assertEqual(command[-2:], ['-E', 'binary_id(=second::live)'])
-                    self.assertIn('nothing left uses: crates/first/tests/gone.rs', output.getvalue())
+                    self.assertIn('nothing else uses it: crates/first/tests/gone.rs', output.getvalue())
 
 
 class Nonincremental(unittest.TestCase):
