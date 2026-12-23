@@ -30,8 +30,6 @@
 
 (eval-when-compile (require 'cl-lib))
 
-(declare-function widget-apply "wid-edit" (widget property &rest args))
-(declare-function widget-convert "wid-edit" (type &rest args))
 
 ;;; From compile.el
 (defvar compilation-current-error)
@@ -9875,13 +9873,9 @@ makes it easier to edit it."
        (not (get variable 'custom-type))
        (custom-load-symbol variable))
   (let ((type (get variable 'custom-type)))
-    (when type
-      ;; Match with custom type.
-      (require 'cus-edit)
-      (setq type (widget-convert type))
-      (unless (widget-apply type :match value)
-	(user-error "Value `%S' does not match type %S of %S"
-		    value (car type) variable))))
+    (when-let* ((reason (custom-type-mismatch type value)))
+      (user-error "Value `%S' does not match type %S of %S: %s"
+		  value (car (ensure-list type)) variable reason)))
 
   (if make-local
       (make-local-variable variable))

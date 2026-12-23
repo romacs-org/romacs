@@ -4491,8 +4491,8 @@ disabled.
 If VARIABLE has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If VARIABLE has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
+If VARIABLE has a `custom-type' property, `custom-type-read' reads a value
+of that type.
 
 If given a prefix (or a COMMENT argument), also prompt for a comment.
 
@@ -4507,8 +4507,8 @@ VARIABLE, otherwise `set-default' is used.
 If VARIABLE has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If VARIABLE has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
+If VARIABLE has a `custom-type' property, `custom-type-read' reads a value
+of that type.
 
 If given a prefix (or a COMMENT argument), also prompt for a comment.
 
@@ -4693,7 +4693,7 @@ GROUP is a symbol or its name; it defaults to `emacs'.
 (fn &optional FILENAME)" t)
 (defalias 'customize-changed-options #'customize-changed)
 (defalias 'customize-customized #'customize-unsaved)
-(register-definition-prefixes "cus-edit" '("custom" "help-customize-group" "setopt--local-accept-p" "widget-f"))
+(register-definition-prefixes "cus-edit" '("custom" "help-customize-group" "setopt--local-accept-p"))
 
 
 ;;; Generated autoloads from ../config/cus-start.el
@@ -4716,6 +4716,36 @@ GROUP is a symbol or its name; it defaults to `emacs'.
 
 (fn &optional THEME BUFFER)" t)
 (register-definition-prefixes "cus-theme" '("describe-theme-"))
+
+
+;;; Generated autoloads from ../config/custom-type.el
+
+(autoload 'widget-convert "custom-type"
+"Resolve TYPE, as a `defcustom' :type gives it, into its full form.
+The result is fresh: (NAME PROPERTY VALUE...), the members resolved too
+and under :args.  ARGS are more properties, and then members that
+replace TYPE's.
+
+(fn TYPE &rest ARGS)")
+(autoload 'widgetp "custom-type"
+"Whether WIDGET is a type: a name `define-widget' defined, or a list led by one.
+
+(fn WIDGET)")
+(autoload 'custom-type-match-p "custom-type"
+"Whether VALUE fits TYPE, a `defcustom' :type.  Any value fits a nil TYPE.
+
+(fn TYPE VALUE)")
+(autoload 'custom-type-mismatch "custom-type"
+"Why VALUE does not fit TYPE, a `defcustom' :type, or nil if it does.
+
+(fn TYPE VALUE)")
+(autoload 'custom-type-read "custom-type"
+"Read a value of TYPE, a `defcustom' :type, in the minibuffer with PROMPT.
+VALUE is the current one, unless UNBOUND.  Signal a `user-error' that
+says why if what is read does not fit TYPE.
+
+(fn TYPE PROMPT &optional VALUE UNBOUND)")
+(register-definition-prefixes "custom-type" '("custom-type-" "widget-"))
 
 
 ;;; Generated autoloads from ../languages/c/cwarn.el
@@ -5236,7 +5266,7 @@ See Info node `(elisp)Derived Modes' for more details.
 ;;; Generated autoloads from ../help/descr-text.el
 
 (autoload 'describe-text-properties "descr-text"
-"Describe widgets, buttons, overlays, and text properties at POS.
+"Describe buttons, overlays, and text properties at POS.
 POS is taken to be in BUFFER or in current buffer if nil.
 Interactively, describe them for the character after point.
 If optional second argument OUTPUT-BUFFER is non-nil,
@@ -5268,7 +5298,7 @@ The character information includes:
  the composition information for displaying the character (if relevant);
  the character's canonical name and other properties defined by the
    Unicode Data Base;
- and widgets, buttons, overlays, and text properties relevant to POS.
+ and buttons, overlays, and text properties relevant to POS.
 
 (fn POS &optional BUFFER)" t)
 (autoload 'describe-char-eldoc "descr-text"
@@ -7314,16 +7344,6 @@ It creates an autoload function for CNAME's constructor.
 
 (fn CNAME SUPERCLASSES FILENAME DOC)")
 (register-definition-prefixes "eieio-core" '("cl--generic-struct-tag" "class-" "eieio-" "inconsistent-class-hierarchy" "invalid-slot-" "unbound-slot"))
-
-
-;;; Generated autoloads from ../elisp/eieio-custom.el
-
-(autoload 'customize-object "eieio-custom"
-"Customize OBJ in a custom buffer.
-Optional argument GROUP is the sub-group of slots to display.
-
-(fn OBJ &optional GROUP)")
-(register-definition-prefixes "eieio-custom" '("eieio-"))
 
 
 ;;; Generated autoloads from ../elisp/eieio-opt.el
@@ -11113,10 +11133,6 @@ Guideline for numbers:
 ARGS are passed to `message'.
 
 (fn LEVEL &rest ARGS)")
-(autoload 'gmm-widget-p "gmm-utils"
-"Non-nil if SYMBOL is a widget.
-
-(fn SYMBOL)")
 (autoload 'gmm-tool-bar-from-list "gmm-utils"
 "Make a tool bar from ICON-LIST.
 
@@ -11820,8 +11836,8 @@ If INHIBIT-WARNING is non-nil, do not display a warning message when
 there is no help property at point.
 
 If DESCRIBE-BUTTON in non-nil (interactively, the prefix arg), and
-there's a button/widget at point, pop up a buffer describing that
-button/widget instead.
+there's a button at point, pop up a buffer describing that button
+instead.
 
 (fn &optional INHIBIT-WARNING DESCRIBE-BUTTON)" t)
 (autoload 'help-at-pt-cancel-timer "help-at-pt"
@@ -12032,9 +12048,8 @@ is enabled in the Help buffer.
 
 (fn &optional BUFFER)" t)
 (autoload 'describe-widget "help-fns"
-"Display a buffer with information about a widget.
-You can use this command to describe buttons (e.g., the links in a *Help*
-buffer), editable fields of the customization buffers, etc.
+"Display a buffer with information about a widget, such as a button.
+You can use this command to describe the links in a *Help* buffer.
 
 Interactively, click on a widget to describe it, or hit RET to describe the
 widget at point.

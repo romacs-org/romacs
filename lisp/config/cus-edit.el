@@ -34,8 +34,8 @@
 ;;   `setopt' and `setopt-local', which run an option's `:set';
 ;; - `customize-save-variable' and `customize-push-and-save', which set
 ;;   the value and save nothing;
-;; - the `face', `hook' and `fringe-bitmap' types that `:type' names,
-;;   and `custom-variable-type', an option's type as data;
+;; - `custom-variable-type', an option's type as data (custom-type.el
+;;   says what a type is, matches values and reads them);
 ;; - the root customization groups, as data;
 ;; - the `customize-*' commands, which describe: an option or a face in
 ;;   its help buffer, a group as a list of its members.
@@ -43,7 +43,7 @@
 ;;; Code:
 
 (require 'cus-face)
-(require 'wid-edit)
+(require 'custom-type)
 (require 'help-mode)
 
 (condition-case nil
@@ -306,40 +306,7 @@
   :group 'environment)
 
 
-;;; Custom mode keymaps.
-
-;; Packages extend these maps even without a Customize buffer.  Keep
-;; widget navigation, omitting commands that require the widget editor.
-(defvar-keymap custom-mode-map
-  :doc "Keymap for packages that customize `Custom-mode'."
-  :full t
-  :parent widget-keymap
-  "SPC"     #'scroll-up-command
-  "S-SPC"   #'scroll-down-command
-  "DEL"     #'scroll-down-command
-  "n"       #'widget-forward
-  "p"       #'widget-backward)
-
-(defvar-keymap custom-mode-link-map
-  :doc "Local keymap for links in `Custom-mode'."
-  :full t
-  :parent custom-mode-map
-  "<down-mouse-2>" nil
-  "<down-mouse-1>" #'mouse-drag-region
-  "<mouse-2>"      #'widget-move-and-invoke)
-
-
 ;;; Utilities.
-
-(defun custom-split-regexp-maybe (regexp)
-  "If REGEXP is a string, split it to a list at `\\|'.
-You can get the original back from the result with:
-  (mapconcat \\='identity result \"\\|\")
-
-IF REGEXP is not a string, return it unchanged."
-  (if (stringp regexp)
-      (split-string regexp "\\\\|")
-    regexp))
 
 (defun custom-unlispify-tag-name (symbol)
   "SYMBOL's `custom-tag', or its name as capitalized words."
@@ -369,34 +336,24 @@ the name of the variable.
 If the variable has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If the variable has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
-If the variable also has a `custom-get' property, that is used for finding
-the current value of the variable, otherwise `symbol-value' is used.
+If the variable has a `custom-type' property, `custom-type-read' reads a
+value of that type.  Its `custom-get' property, if it has one, finds the
+current value of the variable, otherwise `symbol-value' does.
 
 If optional COMMENT argument is non-nil, also prompt for a comment and return
 it as the third element in the list."
   (let* ((var (read-variable prompt-var))
 	 (minibuffer-help-form `(describe-variable ',var))
-	 (val
-	  (let ((prop (get var 'variable-interactive))
-		(type (get var 'custom-type))
-		(prompt (format prompt-val var)))
-            (setq type (ensure-list type))
-	    (cond (prop
-		   (call-interactively `(lambda (arg)
-					  (interactive ,prop)
-					  arg)))
-		  (type
-		   (widget-prompt-value type
-					prompt
-					(if (boundp var)
-                                            (funcall
-                                             (or (get var 'custom-get) 'symbol-value)
-                                             var))
-					(not (boundp var))))
-		  (t
-		   (eval-minibuffer prompt))))))
+	 (prop (get var 'variable-interactive))
+	 (type (get var 'custom-type))
+	 (prompt (format prompt-val var))
+	 (val (cond (prop (call-interactively `(lambda (arg) (interactive ,prop) arg)))
+		    (type (custom-type-read
+			   type prompt
+			   (and (boundp var)
+				(funcall (or (get var 'custom-get) #'symbol-value) var))
+			   (not (boundp var))))
+		    (t (eval-minibuffer prompt)))))
     (if comment
  	(list var val
  	      (read-string "Comment: " (get var 'variable-comment)))
@@ -409,8 +366,8 @@ it as the third element in the list."
 If VARIABLE has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If VARIABLE has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
+If VARIABLE has a `custom-type' property, `custom-type-read' reads a value
+of that type.
 
 If given a prefix (or a COMMENT argument), also prompt for a comment."
   (interactive (custom-prompt-variable "Set variable: "
@@ -433,8 +390,8 @@ VARIABLE, otherwise `set-default' is used.
 If VARIABLE has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If VARIABLE has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
+If VARIABLE has a `custom-type' property, `custom-type-read' reads a value
+of that type.
 
 If given a prefix (or a COMMENT argument), also prompt for a comment."
   (interactive (custom-prompt-variable "Set variable: "
@@ -461,8 +418,8 @@ Warn when VALUE does not fit its `:type'."
     (if (not (or type (get variable 'standard-value)))
         ;; `custom-declare-variable' has not run yet.  Postpone the check.
         (push value (get variable 'custom-check-values))
-      (unless (widget-apply (widget-convert type) :match value)
-        (warn "Value does not match %S's type `%S': %S" variable type value))))
+      (when-let* ((reason (custom-type-mismatch type value)))
+        (warn "Value does not match %S's type `%S': %S\n%s" variable type value reason))))
   (funcall (or (get variable 'custom-set) #'set-default) variable value))
 
 ;;;###autoload
@@ -512,15 +469,15 @@ Signal an error if a `custom-set' form does not support the
 
 (defun setopt--local-accept-p (variable value)
   "Whether VALUE may go to VARIABLE's local value, by `setopt-local-type-mismatch'."
-  (let ((type (get variable 'custom-type)))
-    (or (null type)
-        (widget-apply (widget-convert type) :match value)
-        (let ((msg (format-message "Value does not match %S's type `%S': %S"
-                                   variable type value)))
+  (let* ((type (get variable 'custom-type))
+         (reason (custom-type-mismatch type value)))
+    (or (null reason)
+        (let ((msg (format-message "Value does not match %S's type `%S': %S\n%s"
+                                   variable type value reason)))
           (pcase setopt-local-type-mismatch
             ('accept t)
             ('discard nil)
-            ('nil (warn msg) t)
+            ('nil (warn "%s" msg) t)
             (_ (eq ?a (car (read-multiple-choice
                             msg '((?a "accept" "Accept") (?d "discard" "Discard")))))))))))
 
@@ -630,7 +587,7 @@ Proceed to toggle?"
   "Alist of (MATCH TYPE).
 
 MATCH should be a regexp matching the name of a symbol, and TYPE should
-be a widget suitable for editing the value of that symbol.  The TYPE
+be the option type of that symbol's value.  The TYPE
 of the first entry where MATCH matches the name of the symbol will be
 used.
 
@@ -643,10 +600,9 @@ customize."
   '(("\\`\\*?Non-nil " boolean))
   "Alist of (MATCH TYPE).
 
-MATCH should be a regexp matching a documentation string, and TYPE
-should be a widget suitable for editing the value of a variable with
-that documentation string.  The TYPE of the first entry where MATCH
-matches the name of the symbol will be used.
+MATCH should be a regexp matching a documentation string, and TYPE the
+option type of a variable with that documentation string.  The first
+entry whose MATCH fits is used.
 
 This is used for guessing the type of variables not declared with
 customize."
@@ -654,7 +610,7 @@ customize."
   :group 'customize)
 
 (defun custom-guess-type (symbol)
-  "Guess a widget suitable for editing the value of SYMBOL.
+  "Guess the option type of SYMBOL's value.
 This is done by matching SYMBOL with `custom-guess-name-alist' and
 if that fails, the doc string with `custom-guess-doc-alist'."
   (let ((name (symbol-name symbol)))
@@ -666,7 +622,7 @@ if that fails, the doc string with `custom-guess-doc-alist'."
                           custom-guess-doc-alist))))))
 
 (defun custom-variable-type (symbol)
-  "Return a widget suitable for editing the value of SYMBOL.
+  "Return the option type of SYMBOL's value.
 If SYMBOL has a `custom-type' property, use that.
 Otherwise, try matching SYMBOL against `custom-guess-name-alist' and
 try matching its doc string against `custom-guess-doc-alist'."
@@ -679,9 +635,6 @@ try matching its doc string against `custom-guess-doc-alist'."
 		  (copy-sequence type)
 		(list type))))
     (when options
-      ;; With strict plists `widget-put' fails when TYPE is an
-      ;; even-length list, eg (repeat character); `widget-convert'
-      ;; makes the result a valid widget.
       (setcdr tmp (append (list :options options) (cdr tmp))))
     tmp))
 
@@ -849,86 +802,6 @@ Emacs that is associated with version VERSION of PACKAGE."
     (or (< major1 major2)
 	(and (= major1 major2)
 	     (< minor1 minor2)))))
-
-;;; The types `:type' names.
-
-(defvar widget-face-prompt-value-history nil
-  "History of input to `widget-face-prompt-value'.")
-
-(define-widget 'face 'symbol
-  "A Lisp face name."
-  :tag "Face"
-  :value 'default
-  :match (lambda (_widget value) (facep value))
-  :completions (apply-partially #'completion-table-with-predicate
-                                obarray #'facep 'strict)
-  :prompt-match 'facep
-  :prompt-history 'widget-face-prompt-value-history
-  :validate (lambda (widget)
-	      (unless (facep (widget-value widget))
-		(widget-put widget
-			    :error (format "Invalid face: %S"
-					   (widget-value widget)))
-		widget)))
-
-(define-widget 'hook 'list
-  "An Emacs Lisp hook."
-  :value-to-internal (lambda (_widget value)
-		       (if (and value (symbolp value))
-			   (list value)
-			 value))
-  :match (lambda (widget value)
-	   (or (symbolp value)
-	       (widget-group-match widget value)))
-  ;; Avoid adding undefined functions to the hook, especially for
-  ;; things like `find-file-hook' or even more basic ones, to avoid
-  ;; chaos.
-  :set (lambda (symbol value)
-	 (dolist (elt value)
-	   (if (fboundp elt)
-	       (add-hook symbol elt))))
-  :convert-widget 'custom-hook-convert-widget
-  :tag "Hook")
-
-(defun custom-hook-convert-widget (widget)
-  "Give the `hook' WIDGET its arguments, a checklist of its `:options' first."
-  (let* ((options (widget-get widget :options))
-	 (other '(editable-list :inline t
-				:entry-format "%i %d%v"
-				(function :format " %v")))
-	 (args (if options
-		   (list `(checklist :inline t
-				     ,@(mapcar (lambda (entry)
-						 `(function-item ,entry))
-					       options))
-			 other)
-		 (list other))))
-    (widget-put widget :args args)
-    widget))
-
-(defvar widget-fringe-bitmap-prompt-value-history nil
-  "History of input to `widget-fringe-bitmap-prompt-value'.")
-
-;; In no-X builds, fringe.el isn't preloaded.
-(autoload 'fringe-bitmap-p "fringe")
-
-(define-widget 'fringe-bitmap 'symbol
-  "A Lisp fringe bitmap name."
-  :format "%v"
-  :tag "Fringe bitmap"
-  :match (lambda (_widget value)
-           (or (not (boundp 'fringe-bitmaps))
-               (fringe-bitmap-p value)))
-  :completions (apply-partially #'completion-table-with-predicate
-                                obarray #'fringe-bitmap-p 'strict)
-  :prompt-match 'fringe-bitmap-p
-  :prompt-history 'widget-fringe-bitmap-prompt-value-history
-  :validate (lambda (widget)
-	      (unless (fringe-bitmap-p (widget-value widget))
-		(widget-put widget
-			    :error (format "Invalid fringe bitmap: %S"
-					   (widget-value widget)))
-		widget)))
 
 ;;; Icons.
 
