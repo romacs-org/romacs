@@ -39,7 +39,7 @@
   :package-version '(Org . "8.0"))
 
 (defcustom org-org-htmlized-css-url nil
-  "URL pointing to the CSS defining colors for htmlized Emacs buffers.
+  "URL pointing to the CSS defining colors for htmlized buffers.
 Normally when creating an htmlized version of an Org buffer,
 htmlize will create the CSS to define the font colors.  However,
 this does not work when converting in batch mode, and it also can

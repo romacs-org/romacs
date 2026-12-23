@@ -81,7 +81,7 @@ return that value, otherwise interpret it as a reference to an
 external resource and find its value using `org-babel-ref-resolve'.
 
 Return a list with two elements: the name of the variable, and an
-Emacs Lisp representation of the value of the variable."
+Lisp representation of the value of the variable."
   (when (string-match "\\(.+?\\)=" assignment)
     (let ((var (org-trim (match-string 1 assignment)))
 	  (ref (org-trim (substring assignment (match-end 0)))))

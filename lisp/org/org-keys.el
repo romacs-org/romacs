@@ -256,7 +256,7 @@ move some Org mode commands to other keys, set this variable and
 configure the keys with the variable `org-disputed-keys'.
 
 This option is only relevant at load-time of Org mode, and must be set
-*before* org.el is loaded.  Changing it requires a restart of Emacs to
+*before* org.el is loaded.  Changing it requires a restart of Romacs to
 become effective."
   :group 'org-startup
   :type 'boolean
@@ -284,7 +284,7 @@ the alternative to use when `org-replace-disputed-keys' is t.
 
 Keys can be specified in any syntax supported by `define-key'.
 The value of this option takes effect only at Org mode startup,
-therefore you'll have to restart Emacs to apply it after changing."
+therefore you'll have to restart Romacs to apply it after changing."
   :group 'org-startup
   :type 'alist)
 
@@ -694,10 +694,7 @@ star at the beginning of the headline, you can do this:
   (setopt org-use-speed-commands
           (lambda ()
             (and (looking-at org-outline-regexp)
-                 (looking-back \"^\\\\**\"))))
-
-Note that prior to Emacs 29, `setopt' is unavailable, and
-`custom-set-variables' or `setq' is used instead."
+                 (looking-back \"^\\\\**\"))))"
   :group 'org-structure
   :type '(choice
 	  (const :tag "Never" nil)

@@ -111,8 +111,8 @@ The variable definitions are defining in PARAMS."
    (org-babel--get-vars params)))
 
 (defun org-babel-lua-var-to-lua (var)
-  "Convert an Emacs Lisp value to a Lua variable.
-Convert an Emacs Lisp value, VAR, into a string of Lua source code
+  "Convert a Lisp value to a Lua variable.
+Convert a Lisp value, VAR, into a string of Lua source code
 specifying a variable of the same value."
   (if (listp var)
       (if (and (= 1 (length var)) (not (listp (car var))))
@@ -132,9 +132,9 @@ specifying a variable of the same value."
        (if (stringp var) (substring-no-properties var) var)))))
 
 (defun org-babel-lua-table-or-string (results)
-  "Convert RESULTS into an appropriate Emacs Lisp value.
-If the results look like a list or tuple, then convert them into an
-Emacs Lisp table, otherwise return the results as a string."
+  "Convert RESULTS into an appropriate Lisp value.
+If the results look like a list or tuple, then convert them into a
+Lisp table, otherwise return the results as a string."
   (let ((res (org-babel-script-escape results)))
     (if (listp res)
         (mapcar (lambda (el) (if (eq el 'None)
@@ -218,7 +218,7 @@ output:close()")
   "Evaluate BODY in external Lua process.
 If RESULT-TYPE equals `output' then return standard output as a
 string.  If RESULT-TYPE equals `value' then return the value of the
-last statement in BODY, as Emacs Lisp.
+last statement in BODY, as Lisp.
 RESULT-PARAMS list all the :result header arg parameters.
 PREAMBLE string is appended to BODY."
   (let ((raw
