@@ -717,7 +717,9 @@ be its last, after the reply."
                   (lambda (path items &rest more)
                     (if items (apply save path items more) (error "Disk full")))))
          (romacs-agent-send-later session "first")
-         (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-first")) 5 "reply"))
+         (romacs-agent-ring-tests--wait
+          (lambda () (and (romacs-agent-ring-tests--snap-has session "reply-first")
+                          (not (gethash session romacs-agent--unconfirmed)))) 5 "reply and input echo"))
        (should (= writes 1))
        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first")))
        (romacs-agent-ring-tests--action control "result")
@@ -734,8 +736,9 @@ be its last, after the reply."
            (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "reattach")
            (should (= writes 1))
            (should-not (romacs-agent-queue session))
-           (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first")))))
-       (should (= (length warnings) 2))))))
+           ;; The first cold replay proves delivery and clears the saved row.
+           (should-not (romacs-agent-store-queued id))))
+       (should (= (length warnings) 1))))))
 
 (ert-deftest romacs-agent-ring-cold-attach-and-exit-preserve-resume ()
   "LR-07: Cold-attaching to an idle ring host preserves --resume after exit via the non-empty log."
