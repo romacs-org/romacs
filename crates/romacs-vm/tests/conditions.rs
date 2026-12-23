@@ -231,6 +231,20 @@ fn the_signal_hook_hears_a_positioned_name() {
     }
 }
 
+/// GNU's search takes `memq` of the ancestry, so one that is no list is the
+/// error.
+#[test]
+fn an_ancestry_that_is_no_list_is_the_error() {
+    let mut vm = Vm::new();
+    vm.eval_source("(put 'bad 'error-conditions 1)").unwrap();
+    for call in ["(signal nil '(bad))", "(signal '(bad 2))", "(signal 'bad nil)"] {
+        for clauses in ["(error e) (t 'escaped)", "(t e)"] {
+            let source = format!("(condition-case e {call} {clauses})");
+            assert_eq!(vm.eval_source(&source).and_then(romacs_vm::Local::display).as_deref(), Ok("(wrong-type-argument listp 1)"), "{source}");
+        }
+    }
+}
+
 /// `aref` and `aset` check the index's type, the array's, then the range.
 #[test]
 fn array_access_blames_the_index_then_the_array_then_the_range() {

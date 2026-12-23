@@ -175,13 +175,19 @@ fn prepare<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, hooked: bool, faile
     }
     let mut replaced = !hooked && signal_hook(m, gc.by_ref(), failed_depth);
     let signalled = m.leaf((), |e, ()| {
-        let (condition, object) = match e.escape {
+        let (mut condition, mut object) = match e.escape {
             Some(Escape::Signal(condition, data)) => (condition, e.vm.alloc_cons(condition, data)),
             // The hook's own error arrives searched: its handlers have run.
             Some(Escape::Error { condition, object, conditions: Value::NIL, .. }) => (condition, object),
             _ => return false,
         };
-        let conditions = e.vm.signal_conditions(condition);
+        let mut conditions = e.vm.signal_conditions(condition);
+        // GNU's search takes `memq` of the ancestry, which an atom fails.
+        if conditions != Value::NIL && !conditions.tag_is(3) {
+            let (wrong, data) = e.vm.fault(crate::prim::Fault::Wrong("listp", conditions));
+            (condition, object) = (wrong, e.vm.alloc_cons(wrong, data));
+            conditions = e.vm.signal_conditions(wrong);
+        }
         e.escape = Some(Escape::Error { condition, object, conditions, target: None });
         true
     });
