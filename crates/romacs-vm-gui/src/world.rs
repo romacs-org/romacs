@@ -7,8 +7,8 @@
 //! are each process's: a restored launch sets its frame's geometry and
 //! floor, attaches its hosts, sets its launch font (`LaunchFont`, as GNU's
 //! `--font` is), runs `romacs-world-restart`, which takes the startup steps,
-//! and continues with the interactive session (`startup::start_session`)
-//! and the workspace. One world serves every launch of this executable over
+//! and continues with the interactive session (`startup::start_session`).
+//! One world serves every launch of this executable over
 //! this Lisp tree.
 //!
 //! A live `--loadup` launch uses a world unless `ROMACS_WORLD=off`: in
