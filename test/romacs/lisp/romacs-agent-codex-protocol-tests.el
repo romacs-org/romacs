@@ -492,5 +492,19 @@
            (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m" "reasoningEffort" "low")))
     (should-not (equal (romacs-agent-ui--current-effort session) "low"))))
 
+(ert-deftest romacs-agent-codex-sandbox-same-editor-reattach ()
+  (romacs-agent-codex-tests--with (:options '(:mode "on-request workspaceWrite user"))
+    (romacs-agent-codex-tests--ready session)
+    (notify "thread/settings/updated" "threadId" "th"
+            "threadSettings" (romacs-mcp--object "sandboxPolicy" (romacs-mcp--object "type" "workspaceWrite")))
+    (cl-flet ((policy () (gethash "sandboxPolicy" (gethash "params" (romacs-agent--codex-turn session 9 [])))))
+      (should-not (policy))
+      (setf (romacs-agent-caught-up session) nil)
+      ;; This attachment has no new settings to replay.
+      (setf (romacs-agent-caught-up session) t)
+      (romacs-agent--run-hook 'romacs-agent-caught-up-functions session)
+      (should (policy))
+      (should (equal (gethash "type" (policy)) "workspaceWrite")))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
