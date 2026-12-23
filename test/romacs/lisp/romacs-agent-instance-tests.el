@@ -411,7 +411,7 @@ conversation is in `one'; `told' collects what a task is told."
       (setf (romacs-agent-limited session) '(:provider "claude" :spent ("claude2"))
             (romacs-agent-own-turn session) romacs-agent--limit-continue
             (romacs-agent-done-seq session) 9)
-      (romacs-agent--write-json (romacs-agent--limit-file session) ["claude2" "claude3"])
+      (romacs-agent--write-json (romacs-agent--limit-file session) (romacs-mcp--object "claude2" t "claude3" t))
       (cl-letf (((symbol-function 'romacs-agent--enqueue-first)
                  (lambda (_s item &optional done) (push item sent) (when done (funcall done '(ok t))))))
         (romacs-agent-tools--arm-resume session 1)
