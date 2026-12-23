@@ -97,17 +97,22 @@
                       (header header-line-format)
                       (snapshot (gnosis-review--state-data gnosis-review--state))
                       (unread-command-events nil)
-                      timed-out context job send watchdog)
+                      timed-out context job loading send watchdog)
                   (define-key map "z"
                     (lambda ()
                       (interactive)
                       (setq context gnosis-review--model-context
                             job (plist-get context :preparation))
-                      (should (memq (plist-get job :timer) timer-list))
-                      (should (string-match-p "Loading" (gnosis-review--model-header)))
-                      (let ((case-fold-search nil))
-                        (should-not (string-match-p "Triangle" (buffer-string))))
-                      (should-error (gnosis-review-model-submit) :type 'user-error)
+                      ;; Recorded here, asserted outside: the command loop
+                      ;; would swallow a failed assertion.
+                      (setq loading
+                            (list (and (memq (plist-get job :timer) timer-list) t)
+                                  (and (string-match-p "Loading" (gnosis-review--model-header)) t)
+                                  (let ((case-fold-search nil))
+                                    (string-match-p "Triangle" (buffer-string)))
+                                  (condition-case nil
+                                      (progn (gnosis-review-model-submit) 'submitted)
+                                    (user-error 'refused))))
                       (setq send (run-at-time 0.02 nil
                                               (lambda () (setq unread-command-events (list key)))))))
                   (use-local-map map)
@@ -127,7 +132,7 @@
                                                       (abort-recursive-edit))))
                         ;; Do not mock recursive-edit or dispatch the commands by hand.
                         (should (condition-case nil (gnosis-review-model model) (quit t)))
-                        (should job)
+                        (should (equal loading '(t t nil refused)))
                         (should-not timed-out)
                         (should (plist-get job :cancelled))
                         (should-not (memq (plist-get job :timer) timer-list))
