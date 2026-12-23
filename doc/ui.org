@@ -661,7 +661,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
-| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text                        |
+| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)= |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
@@ -707,11 +707,16 @@ red.
 - Surfaces: =romacs-ui-surface= (plain) and =romacs-ui-surface-LOOK= for
   each tone and hue.  A surface is what a box is drawn in, never text's
   face: its background fills the box, its foreground is the box's hairline.
-  A tint is one fixed Oklch lightness step off the
-  background (+0.045 on a dark theme, at least to L 0.2 near black; -0.035
-  on a light one) at chroma 0.03 in its tone's hue, so cards weigh the
-  same on every theme; the step shrinks only where the text would fall
-  under 7:1 (or 85% of a low-contrast theme's own).
+  A tint is one fixed Oklch lightness step: +0.045 on a dark theme, off
+  the lighter of background and floating glass and at least to L 0.25 near
+  black; -0.035 off the background on a light one.  Its chroma is 0.03 in
+  its tone's hue, so cards weigh the same on every theme.  The step shrinks
+  only where the text would fall under 7:1 (or 85% of a low-contrast
+  theme's own).
+- Selected surfaces: =romacs-ui-surface-selected=, and
+  =romacs-ui-surface-selected-TONE= for =romacs-ui-selected-tones=
+  (=romacs-ui-selected-face= picks by tone): a plain box lifted, a tone's
+  card as it is, both under a bright neutral outline.  For the box point is on in a list of them.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 
@@ -805,8 +810,12 @@ a leaf.
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
   =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
   a list's empty text: the agents board's "All settled" carries it.  On
-  the board a project keeps one hue: a rail down each of its cards, its name
-  and its active sessions counted in the header.  Rows change in
+  the board a session stands on a card only when it needs you: the warning
+  surface while it waits, the error surface when it failed or never started.
+  Every other session is plain text.  The selected one has an outline, the
+  only outline there is, so a fill always means state.  A project keeps one
+  hue: a rail beside each of its sessions, its name and its active sessions
+  counted in the header.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,
   together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

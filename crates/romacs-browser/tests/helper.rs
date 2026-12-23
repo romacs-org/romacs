@@ -27,8 +27,9 @@ mod runtime;
 mod session;
 #[path = "support/software.rs"]
 mod software;
+#[path = "support/webstore.rs"]
+mod webstore;
 
-use std::io::Write;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -36,7 +37,7 @@ use http::{http_response, http_serve, http_server, http_trickle};
 use processes::{group_alive, leftovers, sandboxed_renderers};
 use romacs_browser_proto::{Ask, Dialog, DownloadStatus, FileMode, Go, POPUP_BASE, PageEvent, PageState, PopupDisposition, Push, Request, Viewport, exit};
 use runtime::cef;
-use session::{BOUND, Session, answered, evaluate_call, evaluate_on, fixture, next_prompt, page_with, scratch, shut, spawn, staged, value_of, viewport, wait};
+use session::{BOUND, Launch, Session, answered, evaluate_call, evaluate_on, fixture, next_prompt, page_launched, page_with, scratch, shut, spawn, staged, value_of, viewport, wait};
 
 /// The ELF stub the binary links: Linux's alone.
 #[cfg(target_os = "linux")]
@@ -143,56 +144,6 @@ fn a_second_helper_on_a_profile_in_use_is_refused() {
     assert!(stderr.contains("profile-locked:") && stderr.contains(&profile.display().to_string()), "{stderr}");
     session.send(&Request::Shutdown);
     assert_eq!(wait(&mut first).0, Some(0));
-}
-
-/// The Chrome Web Store's "Add to Chrome" calls `chrome.webstorePrivate`,
-/// whose install prompt libcef shows on a browser window a windowless page
-/// lacks, and crashed the helper: the store sees no such API, and the click
-/// leaves the helper serving. Needs the network: a store page that does not
-/// load says `skipped:`.
-#[test]
-fn the_web_store_cannot_prompt_an_install() {
-    const STORE: &str = "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh";
-    let Some(runtime) = cef() else { return };
-    let dir = scratch("webstore");
-    let staged = staged(&runtime, &dir.join("staged"));
-    let (mut child, mut session) = spawn(&staged, &dir.join("profile"));
-    session.until("Ready", |push| matches!(push, Push::Ready { .. }));
-    session.send(&Request::Open { page: 1, url: STORE.into(), viewport: viewport(), hidden: false, load: 1 });
-    let loaded = session.until("the store's load", |push| matches!(push, Push::Event { page: 1, event: PageEvent::LoadFinished | PageEvent::LoadFailed, .. }));
-    if matches!(loaded, Push::Event { event: PageEvent::LoadFailed, .. }) {
-        let _ = writeln!(std::io::stderr(), "skipped: the store page failed to load: {loaded:?}");
-        session.send(&Request::Shutdown);
-        wait(&mut child);
-        return;
-    }
-    // Google's consent page may come first, in the EU: it is declined.
-    let click = "(() => { const button = name => [...document.querySelectorAll('button')].find(b => name.test(b.innerText)); \
-                 button(/reject all/i)?.click(); const add = button(/add to chrome/i); add?.click(); \
-                 return JSON.stringify({ origin: location.origin, api: typeof chrome.webstorePrivate, clicked: !!add }); })()";
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let seen = loop {
-        let seen: serde_json::Value = session.evaluate(1, click).and_then(|text| serde_json::from_str(text.as_str()?).ok()).unwrap_or_default();
-        if seen["clicked"] == true || Instant::now() > deadline {
-            break seen;
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    };
-    println!("store: {seen}");
-    if seen["origin"] != "https://chromewebstore.google.com" {
-        let _ = writeln!(std::io::stderr(), "skipped: the store page did not load: {seen}");
-        session.send(&Request::Shutdown);
-        wait(&mut child);
-        return;
-    }
-    assert_eq!(seen["api"], "undefined", "{seen}");
-    // A prompt that crashed did so within a second or two of the click.
-    std::thread::sleep(Duration::from_secs(5));
-    assert_eq!(session.evaluate(2, "1+1"), Some(serde_json::json!(2)), "the helper died after the click");
-    session.send(&Request::Shutdown);
-    let (code, stderr) = wait(&mut child);
-    println!("exit {code:?}: {stderr}");
-    assert_eq!(code, Some(0), "{stderr}");
 }
 
 #[test]
@@ -579,18 +530,20 @@ fn media_access_is_the_sessions_to_give() {
     let Some(runtime) = cef() else { return };
     let dir = scratch("permission");
     let (url, stop) = http_serve(|_| http_response("200 OK", "Content-Type: text/html\r\n", "<!doctype html><title>Media</title>"));
-    let (child, mut session) = page_with(&dir, &runtime, "<p>media");
+    // Chromium's own device: it lists no microphone that is not plugged in,
+    // and the machine's is not to be opened.
+    let launch = Launch { switches: vec!["--use-fake-device-for-media-stream".into()], ..Launch::default() };
+    let (child, mut session) = page_launched(&dir, &runtime, "<p>media", &launch);
     session.send(&Request::Navigate { page: 1, url, load: 2 });
     session.wait_for_load(1, 2);
     let ask = "navigator.mediaDevices.getUserMedia({audio: true}).then(() => document.title = 'granted', e => document.title = e.name); true";
-    for (request, ok) in [(11, false), (12, true)] {
+    for (request, ok, answer) in [(11, false, "NotAllowedError"), (12, true, "granted")] {
         evaluate_call(&mut session, request, ask);
         let (prompt, asked) = next_prompt(&mut session);
         assert!(matches!(&asked, Ask::Permission { permissions, .. } if permissions == &["microphone"]), "{asked:?}");
         session.send(&Request::PromptReply { prompt, ok, values: Vec::new() });
-        let refused = |title: &str| title == "NotAllowedError";
-        session.until("the page's answer", |push| matches!(push, Push::State { page: 1, state: PageState { title, .. } }
-            if title != "Media" && refused(title) != ok));
+        let answered = session.until("the page's answer", |push| matches!(push, Push::State { page: 1, state: PageState { title, .. } } if title != "Media"));
+        assert!(matches!(&answered, Push::State { state: PageState { title, .. }, .. } if title == answer), "{ok}: {answered:?}");
         let _ = session.evaluate(request + 10, "document.title = 'Media'");
     }
     stop.store(true, Ordering::Release);

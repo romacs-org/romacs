@@ -3389,6 +3389,7 @@ dependencies = [
  "romacs-infra",
  "romacs-record",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
