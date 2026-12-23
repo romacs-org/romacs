@@ -85,6 +85,7 @@ fn draw(out: &mut Out, rows: &[Vec<Cell>], first: usize, widths: &[usize], colum
     for (r, row) in rows.iter().enumerate() {
         let lines: Vec<Vec<Range<usize>>> = cols.clone().zip(widths).map(|(i, &w)| wrap(&cell_at(row, i, &blank).text, w, columns)).collect();
         let height = lines.iter().map(Vec::len).max().unwrap_or(1);
+        let mut cursors = vec![0; widths.len()];
         for l in 0..height {
             out.border("| ");
             for (k, (i, &w)) in cols.clone().zip(widths).enumerate() {
@@ -95,7 +96,7 @@ fn draw(out: &mut Out, rows: &[Vec<Cell>], first: usize, widths: &[usize], colum
                 let piece = lines[k].get(l).cloned().unwrap_or(0..0);
                 let start = out.text.len();
                 out.text.push_str(&c.text[piece.clone()]);
-                carry(&mut out.spans, &c.runs, piece.clone(), start);
+                carry(&mut out.spans, runs_over(&c.runs, &mut cursors[k], &piece), &piece, start);
                 if r == 0 && !piece.is_empty() {
                     out.spans.push(Span { start, end: out.text.len(), kind: Kind::TableHeader, depth: HEADER });
                 }
@@ -198,9 +199,17 @@ fn wrap(text: &str, width: usize, columns: &dyn Fn(char) -> usize) -> Vec<Range<
     lines
 }
 
-/// RUNS of a cell, those over PIECE of it, as spans of the grid from AT.
-fn carry(spans: &mut Vec<Span>, runs: &[Run], piece: Range<usize>, at: usize) {
-    for run in runs.iter().filter(|r| r.start < piece.end && r.end > piece.start) {
+/// Those of a cell's RUNS over PIECE of it, CURSOR the first not before the
+/// piece: pieces come in order, so the runs are walked once.
+fn runs_over<'a>(runs: &'a [Run], cursor: &mut usize, piece: &Range<usize>) -> &'a [Run] {
+    *cursor += runs[*cursor..].iter().take_while(|r| r.end <= piece.start).count();
+    let over = runs[*cursor..].iter().take_while(|r| r.start < piece.end).count();
+    &runs[*cursor..*cursor + over]
+}
+
+/// RUNS, a cell's over PIECE of it, as spans of the grid from AT.
+fn carry(spans: &mut Vec<Span>, runs: &[Run], piece: &Range<usize>, at: usize) {
+    for run in runs {
         let (start, end) = (run.start.max(piece.start) - piece.start + at, run.end.min(piece.end) - piece.start + at);
         // Innermost first: the first kind deepest.
         for (depth, &kind) in (INLINE..).zip(run.kinds.iter().rev()) {
@@ -425,6 +434,21 @@ mod tests {
             let text = table(row).expect(row);
             assert_eq!(text.lines().last(), Some(aligned), "{row}");
         }
+    }
+
+    #[test]
+    fn wrapped_pieces_take_their_runs_in_one_walk() {
+        let runs: Vec<Run> = [(0, 2), (2, 9), (12, 14), (20, 30)]
+            .map(|(start, end)| Run { start, end, kinds: vec![Kind::Strong] }).into();
+        let mut cursor = 0;
+        for piece in [0..4, 4..8, 8..13, 13..14, 14..20, 20..25, 25..30, 0..0, 0..0] {
+            let over: Vec<&Run> = runs.iter().filter(|r| r.start < piece.end && r.end > piece.start).collect();
+            let before = cursor;
+            let found: Vec<&Run> = runs_over(&runs, &mut cursor, &piece).iter().collect();
+            assert_eq!(found, over, "{piece:?}");
+            assert!(cursor >= before, "{piece:?}");
+        }
+        assert_eq!(cursor, 3);
     }
 
     #[test]
