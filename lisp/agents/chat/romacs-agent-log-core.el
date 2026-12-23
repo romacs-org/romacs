@@ -589,6 +589,9 @@ end before TEXT."
                                     (dolist (key '(romacs-agent-log-rounds-quote romacs-block))
                                       (when-let* ((value (get-text-property 0 key match)))
                                         (put-text-property 0 (length prefix) key value prefix)))
+                                    ;; A card's own edge is its bar.
+                                    (when (get-text-property 0 'romacs-block match)
+                                      (setq prefix (apply #'propertize (make-string (length prefix) ?\s) (text-properties-at 0 prefix))))
                                     (concat prefix match)))
                                 text t t))))
 
