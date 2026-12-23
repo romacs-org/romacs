@@ -7,7 +7,7 @@
 ;; and `romacs-manual-answer' gives an agent the sections on a topic (the
 ;; MCP tool romacs_help).  The text names commands and options in ~tildes~
 ;; and never their keys: `romacs-manual--with-keys' adds the key each
-;; command has now.
+;; command has now.  help.el, which binds the commands, autoloads them.
 
 ;;; Code:
 
@@ -100,8 +100,8 @@ account names."
   (let ((start 0) names)
     (while (string-match romacs-manual--symbol text start)
       (setq start (match-end 0))
-      (cl-pushnew (match-string 1 text) names :test #'equal))
-    (delq nil (mapcar #'romacs-manual--fact (nreverse names)))))
+      (push (match-string 1 text) names))
+    (delq nil (mapcar #'romacs-manual--fact (seq-uniq (nreverse names))))))
 
 (defun romacs-manual--section-text (section)
   "SECTION as an agent reads it: its prose, then what it names, as of now."
@@ -109,7 +109,6 @@ account names."
                      (romacs-manual--facts (cdr section)))
                "\n"))
 
-;;;###autoload
 (defun romacs-manual-answer (query)
   "The manual's sections on QUERY as text, with current keys and options.
 When none matches, say so and list the manual's sections."
@@ -127,6 +126,8 @@ When none matches, say so and list the manual's sections."
   (let ((inhibit-read-only t))
     (erase-buffer)
     (insert (romacs-manual--with-keys (romacs-manual--text))))
+  ;; Before the mode's hooks: Flyspell leaves a read-only buffer alone.
+  (setq buffer-read-only t)
   (org-mode)
   (setq-local org-hide-emphasis-markers t)
   (font-lock-flush)
@@ -134,7 +135,6 @@ When none matches, say so and list the manual's sections."
   (set-buffer-modified-p nil)
   (view-mode 1))
 
-;;;###autoload
 (defun romacs-manual (&optional section)
   "Read the Romacs manual, at the heading SECTION when given.
 Each command is shown with the key that runs it now."
@@ -147,7 +147,6 @@ Each command is shown with the key that runs it now."
     (forward-line 0)
     (recenter 0)))
 
-;;;###autoload
 (defun romacs-manual-first-steps ()
   "Read the manual's first steps: open, edit and save a file."
   (interactive)

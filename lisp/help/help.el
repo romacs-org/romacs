@@ -59,6 +59,9 @@ buffer.")
   "Return `help-char' in a format suitable for the `keymap-set' KEY argument."
   (key-description (vector help-char)))
 
+(autoload 'romacs-manual "romacs-manual" "Read the Romacs manual." t)
+(autoload 'romacs-manual-first-steps "romacs-manual" "Read the manual's first steps." t)
+
 (defvar-keymap help-map
   :doc "Keymap for characters following the Help key."
   (help-key) #'help-for-help
@@ -90,6 +93,8 @@ buffer.")
   "h"    #'view-hello-file
   "u"    #'apropos-user-option
 
+  ;; Menus name the key bound last: C-h i.
+  "r"    #'romacs-manual
   "i"    #'romacs-manual
 
   "k"    #'describe-key
@@ -98,7 +103,6 @@ buffer.")
   "o"    #'describe-symbol
   "p"    #'finder-by-keyword
   "P"    #'describe-package
-  "r"    #'romacs-manual
   "R"    #'info-display-manual
   "s"    #'describe-syntax
   "t"    #'romacs-manual-first-steps

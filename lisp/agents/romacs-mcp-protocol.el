@@ -12,7 +12,7 @@
 (require 'romacs-mcp-peer)
 (require 'romacs-mcp-arguments)
 
-(declare-function romacs-manual-answer "romacs-manual" (query))
+(autoload 'romacs-manual-answer "romacs-manual")
 
 (defcustom romacs-mcp-full-access t
   "Non-nil means MCP clients may evaluate arbitrary Lisp in this editor.

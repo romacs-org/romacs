@@ -29,6 +29,13 @@
     (keymap-set map "RET" #'romacs-key-hint-tests-open)
     map))
 
+(ert-deftest romacs-key-hint-passes-over-workstation-keys ()
+  "A hint names the key on the keyboard, not <open> or <copy>."
+  (with-temp-buffer
+    (use-local-map (define-keymap "<open>" #'forward-char "C-c o" #'forward-char "<copy>" #'backward-char))
+    (should (equal (romacs-key-hint-key #'backward-char) [?\C-b]))
+    (should (equal (romacs-key-hint-key #'forward-char) [?\C-c ?o]))))
+
 (ert-deftest romacs-key-hints-show-the-buffers-keys-in-help-key-binding ()
   (romacs-key-hint-tests--in (romacs-key-hint-tests--map)
     (let ((line (romacs-key-hints '((romacs-key-hint-tests-search . "search")

@@ -21,8 +21,10 @@
 (declare-function keymap-popup-command-description "keymap-popup" (keymap command))
 
 (defconst romacs-key-hint--untyped-events
-  '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup)
-  "Events no keyboard types, which a hint never shows.")
+  '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup
+    again copy cut execute find menu open paste redo undo)
+  "Events a hint never shows: those no keyboard types, and the function
+keys of old workstations, which GNU binds beside the usual keys.")
 
 (defvar-local romacs-key-hint--kept nil
   "(GENERATION MAPS . TABLE): this buffer's hints since its keymaps changed.")

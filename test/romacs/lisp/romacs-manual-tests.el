@@ -7,7 +7,6 @@
 (require 'cl-lib)
 (require 'romacs-manual)
 (require 'org)
-(require 'romacs-bundled-autoloads)
 
 (defconst romacs-manual-tests--text
   "#+title: T\nIntro.\n* Mail\nRead ~forward-char~.\n** Sending mail\nSet ~fill-column~.\n* Browser\nOpen a page.\n")
@@ -61,6 +60,9 @@
 
 (ert-deftest romacs-manual-names-real-commands-and-options ()
   "Every name in ~tildes~ is a command or an option Romacs has."
+  (load "romacs-bundled-autoloads" nil t)
+  (mapc #'require '(romacs-agent-menu romacs-agent-reap romacs-agent-room romacs-agent-task
+                    romacs-browser-desktop romacs-mail romacs-term warm-restart))
   (let ((text (romacs-manual--text)) (start 0) names)
     (while (string-match romacs-manual--symbol text start)
       (push (match-string 1 text) names)
@@ -68,16 +70,18 @@
     (should (> (length names) 50))
     (should-not (seq-remove (lambda (name)
                               (let ((symbol (intern-soft name)))
-                                (or (commandp symbol) (boundp symbol)
-                                    (get symbol 'custom-autoload))))
+                                (or (commandp symbol) (boundp symbol))))
                             names))))
 
 (ert-deftest romacs-manual-shows-first-steps ()
-  "The manual opens read-only, at the section asked for."
+  "The manual opens read-only, at the section asked for.
+It is read-only when its mode's hooks run, so none treats it as writing."
   (save-window-excursion
     (unwind-protect
-        (progn
-          (romacs-manual-first-steps)
+        (let (writable)
+          (let ((org-mode-hook (list (lambda () (setq writable (not buffer-read-only))))))
+            (romacs-manual-first-steps))
+          (should-not writable)
           (should (equal (buffer-name) "*Romacs manual*"))
           (should buffer-read-only)
           (should-not (buffer-modified-p))
