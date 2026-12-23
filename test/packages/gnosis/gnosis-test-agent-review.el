@@ -242,6 +242,86 @@ Only recursive input and feedback choice are controlled; writers are real."
      (should (= 0 (gnosis-review-state-reviewed state)))
      (should-not (gnosis-select '* 'themata)))))
 
+(ert-deftest gnosis-test-local-native-answer-source-override-followup-save-resume ()
+  "Exercise the real command loop, native Next and paused explicit saving."
+  (skip-unless (not noninteractive))
+  (gnosis-test-local--with-session
+   (let* ((stage 0) failure driver requests
+          (origin (current-buffer))
+          (gnosis-agent-review-function
+           (lambda (request resolve _reject)
+             (push request requests)
+             (let* ((phase (plist-get request :phase))
+                    (first (= (length (plist-get request :transcript)) 0))
+                    (result
+                     (if (equal phase "evaluate")
+                         (list :verdict (if first "fail" "pass")
+                               :explanation (if first "Direction is reversed." "Correct repair."))
+                       (if (= (length (plist-get request :transcript)) 1)
+                           (list :agent-note "Repair the direction." :context '(:repair t)
+                                 :remaining (vector (gnosis-test-local--question "repair")) :done :false)
+                         '(:agent-note "Finished synthetic practice." :context nil :remaining [] :done t))))
+                    (timer (run-at-time 0.02 nil resolve result)))
+               (lambda () (cancel-timer timer)))))
+          (_driver
+           (setq driver
+                 (run-at-time
+                  0.01 0.01
+                  (lambda ()
+                    (condition-case err
+                        (let ((context (buffer-local-value 'gnosis-agent-eval--review-context origin)))
+                          (cond
+                           ((and (= stage 2) (bound-and-true-p gnosis-link-view-mode)
+                                 (> (recursion-depth) 0))
+                            (should (string-match-p "Synthetic source" (buffer-string)))
+                            (setq stage 3 unread-command-events
+                                  (listify-key-sequence (kbd "C-c C-c o n"))))
+                           ((and (memq stage '(1 4))
+                                 (bound-and-true-p gnosis-review-feedback-mode))
+                            (setq unread-command-events
+                                  (listify-key-sequence (kbd (if (= stage 1) "v" "q"))))
+                            (cl-incf stage))
+                           ((and context (eq (current-buffer) (plist-get context :buffer))
+                                 (= (recursion-depth) (1+ (plist-get context :depth)))
+                                 (gnosis-agent-eval--valid-p context))
+                            (cond
+                             ((memq stage '(0 3))
+                              (insert (if (= stage 0) "It closes.\nFlow decreases."
+                                        "It opens.\nFlow increases."))
+                              (cl-incf stage)
+                              (execute-kbd-macro (kbd "C-c C-c")))))))
+                      ((error quit)
+                       (setq failure err unread-command-events
+                             (listify-key-sequence (kbd "C-g"))))))))))
+     (unwind-protect
+         (with-timeout (15 (ert-fail "Native local-review journey timed out"))
+           (gnosis-review--run-state origin state))
+       (cancel-timer driver))
+     (when failure (signal (car failure) (cdr failure)))
+     (should (= stage 5))
+     (should (= 2 (gnosis-review-state-reviewed state)))
+     (should (equal (plist-get (gnosis-agent-review--data state) :phase) "adapt"))
+     (should-not (gnosis-review-state-remaining state))
+     (should-not (gnosis-select '* 'themata))
+     (let* ((id (gnosis-review-state-session-id state))
+            (receipt (gnosis-agent-review-save-question id "repair")))
+       (should (stringp (plist-get receipt :thema-id)))
+       (gnosis-sqlite-close gnosis-db)
+       (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
+       (gnosis-db-init)
+       (setq unread-command-events (list ?r))
+       (with-timeout (10 (ert-fail "Native adaptation recovery timed out"))
+         (gnosis-review--resume (gnosis-review--session-target)))
+       (should (equal (plist-get (gnosis-agent-status id) :status) "completed"))
+       (should (equal receipt (gnosis-agent-review-save-question id "repair")))
+       (should-not (gnosis-select '* 'review-events))
+       (should-not (gnosis-select '* 'practice-events)))
+     (let ((adapt (seq-find (lambda (r) (equal "adapt" (plist-get r :phase)))
+                            (reverse requests))))
+       (should (eq t (plist-get (plist-get adapt :accepted) :override)))
+       (should (eq t (plist-get (plist-get adapt :accepted) :source-viewed)))
+       (should (equal (plist-get (plist-get adapt :accepted) :outcome) "success"))))))
+
 (ert-deftest gnosis-test-local-submit-rollback-and-cancel-unsubmitted-draft ()
   (gnosis-test-local--with-session
    (let ((save (symbol-function 'gnosis-review--save-history))
@@ -300,6 +380,90 @@ Only recursive input and feedback choice are controlled; writers are real."
        (dolist (record (copy-sequence gnosis-agent--launches)) (gnosis-agent--release record))
        (when-let* ((buffer (get-buffer gnosis-review-buffer-name))) (kill-buffer buffer))))))
 
+(defun gnosis-test-local--cancel-settled (native)
+  "Preserve settled evidence through cancel, pause and reopen using NATIVE input."
+  (dolist (verdict '("pass" "fail" "ungradable" "error"))
+    (gnosis-test-local--with-session
+     (let* (before driver failure (stage 0)
+		   (gnosis-agent-review-function
+		    (lambda (_request resolve reject)
+                      ;; User cancellation already queued before settlement
+                      ;; wins over automatic presentation, without losing it.
+                      (when native
+                        (setq unread-command-events (listify-key-sequence (kbd "C-c C-k"))))
+		      (if (equal verdict "error") (funcall reject "Offline")
+			(funcall resolve (list :verdict verdict :explanation "Original explanation α")))
+                      (when native
+                        (setq before (gnosis-agent-review--copy
+                                      (plist-get (gnosis-agent-review--data state) :attempts))
+                              stage 2))
+		      #'ignore))
+		   (step
+		    (lambda ()
+		      (pcase stage
+			(0 (insert "Actual multiline\nresponse α")
+			   (setq stage 1)
+			   (if native
+                               (setq unread-command-events (listify-key-sequence (kbd "C-c C-c")))
+			     (gnosis-agent-eval-submit)))
+			(1 (when (and (> (length (plist-get (gnosis-agent-review--data state) :attempts)) 0)
+				      (not (plist-get gnosis-agent-eval--context :attempt)))
+			     (setq before (gnosis-agent-review--copy
+					   (plist-get (gnosis-agent-review--data state) :attempts))
+				   stage 2)
+			     (if native
+				 (setq unread-command-events (listify-key-sequence (kbd "C-c C-k")))
+                               (gnosis-agent-eval-cancel))))
+			(2 (when (and (not buffer-read-only)
+				      (not (plist-get (plist-get (gnosis-agent-review--data state) :current)
+						      :evaluation)))
+			     (setq stage 3)
+			     (if native
+				 (setq unread-command-events (listify-key-sequence (kbd "C-g")))
+                               (signal 'quit nil))))))))
+       (unwind-protect
+           (if native
+               (progn
+                 (setq driver
+                       (run-at-time
+                        0.02 0.02
+                        (lambda ()
+                          (when (and (eq major-mode 'gnosis-agent-eval-mode) (> (recursion-depth) 0))
+                            (condition-case err (funcall step)
+                              ((error quit) (setq failure err unread-command-events
+                                                  (listify-key-sequence (kbd "C-g")))))))))
+                 (with-timeout (10 (ert-fail "Native cancellation did not complete"))
+                   (condition-case nil (gnosis-agent-review--question-input state) (quit nil))))
+             (cl-letf (((symbol-function 'recursive-edit)
+                        (lambda () (funcall step) (funcall step) (funcall step))))
+               (condition-case nil (gnosis-agent-review--question-input state) (quit nil))))
+         (when driver (cancel-timer driver)))
+       (when failure (signal (car failure) (cdr failure)))
+       (should (= stage 3))
+       (should (= 1 (length before)))
+       (gnosis-sqlite-close gnosis-db)
+       (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
+       (gnosis-db-init)
+       (setq state (gnosis-review--read-session) gnosis-review--state state)
+       (should (equal before (plist-get (gnosis-agent-review--data state) :attempts)))
+       (should-not (plist-get (plist-get (gnosis-agent-review--data state) :current) :evaluation))
+       ;; Retrying the reopened response appends evidence, never replaces it.
+       (let ((gnosis-agent-review-function
+              (lambda (_request resolve _reject)
+                (funcall resolve '(:verdict "pass" :explanation "Retry result")) #'ignore)))
+         (cl-letf (((symbol-function 'recursive-edit)
+                    (lambda ()
+                      (should (equal (buffer-string) "Actual multiline\nresponse α"))
+                      (gnosis-agent-eval-submit)))
+                   ((symbol-function 'gnosis-review--read-action) (lambda (_) ?n)))
+           (gnosis-agent-review--question-input state)))
+       (should (equal (aref before 0) (aref (plist-get (gnosis-agent-review--data state) :attempts) 0)))
+       (should (= 2 (length (plist-get (gnosis-agent-review--data state) :attempts))))))))
+
+(ert-deftest gnosis-test-local-native-cancel-settled-pause-reopen ()
+  (skip-unless (not noninteractive))
+  (gnosis-test-local--cancel-settled t))
+
 (ert-deftest gnosis-test-local-cancel-pending-late-and-reentrant-retry ()
   (dolist (reentrant '(nil t))
     (gnosis-test-local--with-session
@@ -342,6 +506,226 @@ Only recursive input and feedback choice are controlled; writers are real."
          (should (equal (plist-get (plist-get (aref attempts 1) :evaluation) :explanation)
                         "Successor result")))))))
 
+(ert-deftest gnosis-test-local-native-one-submit-teaching ()
+  "One submit reaches readable native feedback without accepting evidence."
+  (skip-unless (not noninteractive))
+  (dolist (example '(("I don't know, please explain\nα 🧠" "fail")
+                     ("It closes; flow decreases." "fail")
+                     ("It opens." "fail")
+                     ("It opens; flow increases." "pass")))
+    (gnosis-test-local--with-session
+     (let* ((stage 0) failure driver
+            (response (car example))
+            (verdict (cadr example))
+            (gnosis-agent-review-function
+             (lambda (_request resolve _reject)
+               (let ((value (list :verdict verdict :explanation "Opening increases flow.")))
+                 (if (equal verdict "pass")
+                     (progn (funcall resolve value) #'ignore)
+                   (let ((timer (run-at-time 0.03 nil resolve value)))
+                     (lambda () (cancel-timer timer))))))))
+       (unwind-protect
+           (progn
+             (setq driver
+                   (run-at-time
+                    0.01 0.01
+                    (lambda ()
+                      (condition-case err
+                          (when (and (= stage 0) (derived-mode-p 'gnosis-agent-eval-mode))
+                            (insert response)
+                            (setq stage 1 unread-command-events
+                                  (listify-key-sequence (kbd "C-c C-c"))))
+                        (error (setq failure err))))))
+             (cl-letf (((symbol-function 'gnosis-review--read-action)
+                        (lambda (_context)
+                          (should (= stage 1))
+                          (should (= 0 (gnosis-review-state-reviewed state)))
+                          (should (eq (current-buffer) review))
+                          (should (looking-at "Recall:"))
+                          (should (string-match-p "Evaluator feedback:" (buffer-string)))
+                          (setq stage 2)
+                          ?n)))
+               (with-timeout (2 (ert-fail "Second submit still required"))
+                 (gnosis-agent-review--question-input state))))
+         (cancel-timer driver))
+       (when failure (signal (car failure) (cdr failure)))
+       (should (= stage 2))
+       (should (= 1 (gnosis-review-state-reviewed state)))
+       (should (equal response (plist-get (aref (plist-get (gnosis-agent-review--data state) :encounters) 0)
+                                         :response)))))))
+
+(ert-deftest gnosis-test-local-native-ready-through-foreign-event-wait ()
+  "Return feedback through a foreign event-preserving wait, not inside it."
+  (skip-unless (not noninteractive))
+  (dolist (same-buffer '(nil t))
+    (gnosis-test-local--with-session
+     (let* ((foreign (generate-new-buffer " *gnosis-test-event-wait*"))
+            (response "Unknown α → β\nPlease explain 🧠")
+            driver delivery resolver failure response-buffer undo
+            wait-returned replayed draft-preserved actions
+            (gnosis-agent-review-function
+             (lambda (_request resolve _reject)
+               (setq delivery
+                     (run-at-time
+                      0.01 nil
+                      (lambda ()
+			(condition-case err
+                            (with-current-buffer (if same-buffer response-buffer foreign)
+                              (setq resolver
+                                    (run-at-time
+                                     0.01 nil
+                                     (lambda ()
+                                       (funcall resolve '(:verdict "fail" :explanation "Opening increases flow."))
+                                       (setq draft-preserved
+                                             (with-current-buffer response-buffer
+                                               (and (equal response (buffer-string))
+                                                    (equal undo buffer-undo-list)))))))
+                              ;; `dbus-call-method' preserves non-D-Bus events
+                              ;; with this native reader.  Its current buffer
+                              ;; need not be the selected response buffer.
+                              (let ((event (let ((inhibit-redisplay t)
+						 unread-command-events)
+                                             (read-event nil nil 0.2))))
+				(setq wait-returned t replayed event)
+				(when event
+                                  (setq unread-command-events
+					(nconc unread-command-events (list event))))))
+                          (error (setq failure err))))))
+               #'ignore)))
+       (unwind-protect
+           (progn
+             (setq driver
+                   (run-at-time
+                    0.01 0.01
+                    (lambda ()
+                      (when (and (not response-buffer)
+				 (derived-mode-p 'gnosis-agent-eval-mode))
+			(setq response-buffer (current-buffer))
+			(buffer-enable-undo)
+			(insert response)
+			(undo-boundary)
+			(setq undo (copy-tree buffer-undo-list)
+                              unread-command-events
+                              (append unread-command-events
+                                      (listify-key-sequence (kbd "C-c C-c"))))))))
+             (cl-letf (((symbol-function 'gnosis-review--read-action)
+			(lambda (_context)
+                          (should wait-returned)
+                          (should (eq (car-safe replayed) 'gnosis-agent-eval-ready))
+                          (should draft-preserved)
+                          (should (zerop (gnosis-review-state-reviewed state)))
+                          (should (eq (current-buffer) review))
+                          (setq actions t)
+                          ?n)))
+               (with-timeout (2 (ert-fail "Ready event lost inside foreign native wait"))
+		 (gnosis-agent-review--question-input state))))
+	 (dolist (timer (list driver delivery resolver))
+           (when (timerp timer) (cancel-timer timer)))
+	 (kill-buffer foreign))
+       (when failure (signal (car failure) (cdr failure)))
+       (should actions)
+       (should (equal response
+                      (plist-get (aref (plist-get (gnosis-agent-review--data state) :encounters) 0)
+				 :response)))))))
+
+(ert-deftest gnosis-test-local-native-retry-feedback-readable ()
+  "Expose retry feedback immediately; copy its end and retain exact draft undo."
+  (skip-unless (not noninteractive))
+  (dolist (failure-kind '(ungradable error))
+    (gnosis-test-local--with-session
+     (switch-to-buffer review)
+     (let* ((stage 0) (calls 0) driver failure undo
+            (response "Uncertain α\nPlease explain 🧠")
+            (explanation (concat (make-string 4000 ?x) "\n\nFinal correction α 🧠."))
+            (gnosis-agent-review-function
+             (lambda (_request resolve reject)
+               (cl-incf calls)
+               (let ((timer
+                      (run-at-time
+                       0.03 nil
+                       (lambda ()
+                         (if (= calls 1)
+                             (if (eq failure-kind 'error) (funcall reject explanation)
+                               (funcall resolve (list :verdict "ungradable" :explanation explanation)))
+                           (funcall resolve '(:verdict "pass" :explanation "Essentials established.")))))))
+                 (lambda () (cancel-timer timer))))))
+       (unwind-protect
+           (progn
+             (setq driver
+                   (run-at-time
+                    0.01 0.01
+                    (lambda ()
+                      (condition-case err
+                          (when (derived-mode-p 'gnosis-agent-eval-mode)
+                            (pcase stage
+                              (0 (with-current-buffer review
+                                   (let ((inhibit-read-only t))
+                                     (goto-char (point-max))
+                                     (insert (make-string 100 ?\n))))
+                                 (buffer-enable-undo)
+                                 (insert response) (undo-boundary)
+                                 (setq undo (copy-tree buffer-undo-list)
+                                       stage 1 unread-command-events
+                                       (listify-key-sequence (kbd "C-c C-c"))))
+                              (1
+                               (when-let* ((section (plist-get gnosis-agent-eval--context :section))
+                                           (window (get-buffer-window review)))
+                                 (when (pos-visible-in-window-p (1+ (overlay-start section)) window)
+                                   (should (equal (buffer-string) response))
+                                   (should (equal buffer-undo-list undo))
+                                   (should-not buffer-read-only)
+                                   (should (= 0 (gnosis-review-state-reviewed state)))
+                                   (with-selected-window window
+                                     (execute-kbd-macro (kbd "M-> C-p C-a C-SPC C-e M-w"))
+                                     (should (equal (car kill-ring) "Final correction α 🧠.")))
+                                   (setq stage 2 unread-command-events
+                                         (listify-key-sequence (kbd "C-c C-c"))))))))
+                        (error (setq failure err unread-command-events
+                                     (listify-key-sequence (kbd "C-g"))))))))
+             (cl-letf (((symbol-function 'gnosis-review--read-action)
+                        (lambda (_context) (should (= stage 2)) ?n)))
+               (with-timeout (4 (ert-fail "Retry explanation was not exposed"))
+                 (gnosis-agent-review--question-input state))))
+         (cancel-timer driver))
+       (when failure (signal (car failure) (cdr failure)))
+       (should (= calls 2))
+       (should (= 1 (gnosis-review-state-reviewed state)))))))
+
+(ert-deftest gnosis-test-local-native-settled-reopen-needs-no-resubmit ()
+  "Restore a settled response directly to teaching, without provider replay."
+  (skip-unless (not noninteractive))
+  (gnosis-test-local--with-session
+   (let ((calls 0)
+         (gnosis-agent-review-function
+          (lambda (_request resolve _reject)
+            (funcall resolve '(:verdict "fail" :explanation "Opening increases flow.")) #'ignore)))
+     (cl-letf (((symbol-function 'recursive-edit)
+                (lambda ()
+                  (insert "I don't know, please explain")
+                  (gnosis-agent-eval-submit)
+                  (signal 'quit nil))))
+       (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
+     (should (= 0 (gnosis-review-state-reviewed state)))
+     (gnosis-sqlite-close gnosis-db)
+     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
+     (gnosis-db-init)
+     (setq state (gnosis-review--read-session) gnosis-review--state state)
+     (let ((gnosis-agent-review-function (lambda (&rest _) (cl-incf calls) #'ignore))
+           (choices 0))
+       (cl-letf (((symbol-function 'gnosis-review--read-action)
+                  (lambda (_context)
+                    (should (looking-at "Recall: not yet correct"))
+                    (cl-incf choices)
+                    (if (= choices 1) ?o ?n))))
+         (with-timeout (2 (ert-fail "Settled reopen still needs resubmission"))
+           (gnosis-agent-review--question-input state)))
+       (should (= choices 2)))
+     (should (zerop calls))
+     (let ((encounter (aref (plist-get (gnosis-agent-review--data state) :encounters) 0)))
+       (should (equal (plist-get encounter :outcome) "success"))
+       (should (eq (plist-get encounter :override) t))
+       (should (equal (plist-get (plist-get encounter :evaluation) :verdict) "fail"))))))
+
 (ert-deftest gnosis-test-local-prose-retired-response-cleanup-and-resume ()
   "Remove only owned prose after response retirement, retaining its exact draft."
   (dolist (retirement '(mode kill file))
@@ -382,6 +766,60 @@ Only recursive input and feedback choice are controlled; writers are real."
            (with-current-buffer draft
              (set-buffer-modified-p nil)
              (kill-buffer draft))))))))
+
+(ert-deftest gnosis-test-local-native-prose-retirement-resume ()
+  "Exercise mode, kill and file retirement from the native command loop."
+  (skip-unless (not noninteractive))
+  (dolist (retirement '(mode kill file))
+    (gnosis-test-local--with-session
+     (let* ((stage 0) timer failure draft entered
+            (response "Native exact draft α\nsecond line")
+            (gnosis-agent-review-function
+             (lambda (_request yes _no)
+               ;; Retirement already requested by the user takes precedence
+               ;; over the queued transition, even after synchronous settlement.
+               (setq stage 2 unread-command-events
+                     (listify-key-sequence
+                      (kbd (pcase retirement
+                             ('mode "M-x text-mode RET")
+                             ('kill "M-x kill-current-buffer RET")
+                             ('file (concat "M-x set-visited-file-name RET "
+                                            (expand-file-name "native-retired-draft" gnosis-dir)
+                                            " RET"))))))
+               (funcall yes '(:verdict "pass" :explanation "Native retired prose")) #'ignore)))
+       (setq timer
+             (run-at-time
+              0.03 0.03
+              (lambda ()
+                (when (and (eq major-mode 'gnosis-agent-eval-mode) (> (recursion-depth) 0))
+                  (condition-case err
+                      (when (= stage 0)
+                        (setq draft (current-buffer)) (insert response)
+                        (setq stage 1 unread-command-events (listify-key-sequence (kbd "C-c C-c"))))
+                    ((error quit) (setq failure err unread-command-events (listify-key-sequence (kbd "C-g")))))))))
+       (unwind-protect
+           (progn
+             (unwind-protect
+                 (condition-case nil
+                     (with-timeout (10 (ert-fail "Native retirement timed out"))
+                       (gnosis-agent-review--question-input state))
+                   (quit nil))
+               (cancel-timer timer))
+             (when failure (signal (car failure) (cdr failure)))
+             (should (= stage 2))
+             (should-not (string-match-p "Native retired prose" (buffer-string)))
+             (should (equal response
+                            (plist-get (plist-get (gnosis-agent-review--data (gnosis-review--read-session))
+                                                 :current) :response)))
+             (cl-letf (((symbol-function 'recursive-edit)
+                        (lambda ()
+                          (setq entered (buffer-substring-no-properties (point-min) (point-max)))
+                          (signal 'quit nil))))
+               (condition-case nil (gnosis-review-resume) (quit nil)))
+             (should (equal response entered)))
+         (cancel-timer timer)
+         (when (buffer-live-p draft)
+           (with-current-buffer draft (set-buffer-modified-p nil) (kill-buffer draft))))))))
 
 (provide 'gnosis-test-agent-review)
 ;;; gnosis-test-agent-review.el ends here

@@ -194,6 +194,22 @@
             (should (equal "missing" (plist-get (gnosis-agent-content-source "unknown") :status))))
         (delete-directory gnosis-nodes-dir t)))))
 
+(ert-deftest gnosis-content-empty-collections-and-ambiguous-source ()
+  (gnosis-test-with-db
+    (should (equal [] (plist-get (gnosis-agent-content-search) :items)))
+    (should (eq t (plist-get (gnosis-agent-content-search) :complete)))
+    (should-not (plist-get (gnosis-agent-content-search) :next))
+    (gnosis--insert-into 'nodes '(["same" "a.org" "Node" "1" nil nil nil]))
+    (gnosis--insert-into 'journal '(["same" "j.org" "Journal" "1" nil nil nil]))
+    (gnosis--insert-into 'nodes '(["z" "z.org" "Later" "1" nil nil nil]))
+    (let* ((page (gnosis-agent-content-vocabulary "sources" :limit 1))
+           (item (aref (plist-get page :items) 0))
+           (next (gnosis-agent-content-vocabulary "sources" :limit 1 :cursor (plist-get page :next))))
+      (should (equal "ambiguous" (plist-get item :kind)))
+      (should (equal "z" (plist-get (aref (plist-get next :items) 0) :id)))
+      (should (eq t (plist-get next :complete)))
+      (should (equal "ambiguous" (plist-get (gnosis-agent-content-source "same") :status))))))
+
 (ert-deftest gnosis-content-sources-preserve-cloze-and-correct-associations ()
   (gnosis-test-with-db
     (gnosis-test-content-source "artery")

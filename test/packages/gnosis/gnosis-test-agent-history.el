@@ -89,6 +89,39 @@
                       :type 'user-error)
         (should (= 4 (length (plist-get (gnosis-agent-sessions :connection gnosis-db) :items))))))))
 
+(ert-deftest gnosis-history-malformed-unsupported-and-oversized-advance ()
+  (gnosis-test-with-db
+    (gnosis-test-history--reserve)
+    (gnosis-sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
+                           '("future" (:version 99 :session-id "future" :mode practice)))
+    (gnosis-sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)" '("broken" "("))
+    (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
+                    (list "\"large\"" (make-string 2097153 ?x)))
+    (let* ((page (gnosis-agent-sessions :connection gnosis-db :kind "agent-review" :limit 3))
+           (next (gnosis-agent-sessions :connection gnosis-db :kind "agent-review" :limit 3
+                                         :cursor (plist-get page :next-cursor))))
+      (should (= (plist-get page :examined) 3))
+      (should (equal (plist-get page :items) []))
+      (should (equal (mapcar (lambda (issue) (plist-get issue :problem))
+                             (append (plist-get page :issues) nil))
+                     '("oversized" "malformed" "unsupported")))
+      (should (= 1 (length (plist-get next :items))))
+      (should (eq (plist-get next :complete) t)))))
+
+(ert-deftest gnosis-history-arguments-and-cursor-ownership ()
+  (gnosis-test-with-db
+    (should-error (gnosis-agent-sessions) :type 'user-error)
+    (dolist (limit '(0 -1 51 1.5))
+      (should-error (gnosis-agent-sessions :connection gnosis-db :limit limit) :type 'user-error))
+    (should-error (gnosis-agent-sessions :connection gnosis-db :kind "mastered") :type 'user-error)
+    (gnosis-test-history--collection "first" 'due)
+    (gnosis-test-history--collection "second" 'practice)
+    (let ((cursor (plist-get (gnosis-agent-sessions :connection gnosis-db :limit 1) :next-cursor)))
+      (gnosis-test-with-db
+        (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))
+      (gnosis-test-history--collection "third" 'due)
+      (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))))
+
 (ert-deftest gnosis-history-read-only-with-accepted-evidence ()
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Synthetic" "answer" nil nil 101)

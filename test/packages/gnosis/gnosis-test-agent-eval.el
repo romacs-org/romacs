@@ -32,6 +32,34 @@
   "Invoke KEY through the response buffer's actual binding."
   (call-interactively (key-binding (kbd key))))
 
+(defun gnosis-test-eval--key-face (text key)
+  "Assert that KEY in TEXT uses the native key hint face."
+  (let ((start (string-match (regexp-quote key) text)))
+    (should start)
+    (dotimes (offset (length key))
+      (let ((face (get-text-property (+ start offset) 'face text)))
+        (should (if (listp face) (memq 'help-key-binding face)
+                  (eq face 'help-key-binding)))))))
+
+(ert-deftest gnosis-test-eval-rendered-header-key-faces ()
+  "Native header rendering preserves literal bindings and their key faces."
+  ;; Batch Emacs returns an empty string from `format-mode-line'.
+  (skip-unless (not noninteractive))
+  (dolist (key '("C-c C-c" "C-c C-s" "C-c %"))
+    (let ((gnosis-agent-eval-mode-map (copy-keymap gnosis-agent-eval-mode-map)))
+      (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
+      (define-key gnosis-agent-eval-mode-map (kbd key) #'gnosis-agent-eval-submit)
+      (with-temp-buffer
+        (gnosis-agent-eval-mode)
+        (should (eq (key-binding (kbd key)) #'gnosis-agent-eval-submit))
+        (let ((header (format-mode-line header-line-format nil nil (current-buffer))))
+          (should (equal (substring-no-properties header)
+                         (concat " Response  " key " Evaluate/continue"
+                                 "  C-c C-k Cancel evaluation  C-g Quit")))
+          (gnosis-test-eval--key-face header key)
+          (gnosis-test-eval--key-face header "C-c C-k")
+          (gnosis-test-eval--key-face header "C-g"))))))
+
 (ert-deftest gnosis-test-eval-acceptance-and-override ()
   "Evaluation stays pending until native actions accept, in both study modes."
   (dolist (mode '(due practice))
