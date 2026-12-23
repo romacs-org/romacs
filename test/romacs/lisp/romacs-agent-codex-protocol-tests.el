@@ -374,5 +374,28 @@
     (should (string-match-p "queued" (plist-get (car events) :text)))
     (should (equal (plist-get (plist-get (cadr events) :state) :owed) '((:turn "s" "late" nil))))))
 
+(ert-deftest romacs-agent-codex-clear-effort-without-model ()
+  (dolist (thread '(nil "th"))
+    (romacs-agent-codex-tests--with (:harness-session thread :options '(:effort "low"))
+      (romacs-agent--manifest session nil)
+      (let ((start (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
+        (echo)
+        (out "id" (gethash "id" start) "result"
+             (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m"
+                                 "reasoningEffort" (if thread "low" "high"))))
+      (notify "thread/settings/updated" "threadId" "th"
+              "threadSettings" (romacs-mcp--object "model" "m" "effort" "low"))
+      (cl-letf (((symbol-function 'romacs-agent--note) #'ignore)
+                ((symbol-function 'romacs-agent--restart) (lambda (_) (ert-fail "Resume would restore low"))))
+        (should (romacs-agent-select session nil nil)))
+      (should-not (plist-get (romacs-agent-options session) :model))
+      (should-not (plist-get (romacs-agent-options session) :effort))
+      (romacs-agent-send session "next")
+      (let* ((params (gethash "params" (last-written)))
+             (settings (gethash "settings" (gethash "collaborationMode" params))))
+        (should-not (gethash "model" params))
+        (should (equal (gethash "model" settings) "m"))
+        (should (equal (gethash "reasoning_effort" settings) (unless thread "high")))))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here

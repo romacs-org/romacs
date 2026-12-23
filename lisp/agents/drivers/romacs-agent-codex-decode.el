@@ -248,7 +248,7 @@ MODE, when non-nil, is the session's configured `:mode' override."
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
        (cond (error (list (list :type 'unstarted :text (format "Codex could not start: %s" error))))
              ((equal method "initialize") (list (list :type 'handshake :state (list :initialized t))))
-             (t (romacs-agent--codex-thread-events result model mode interrupted))))
+             (t (romacs-agent--codex-thread-events result model mode interrupted (equal method "thread/resume")))))
       ("turn/start"
        (if error
            (append (when (equal id (plist-get state :compact-turn))
@@ -265,18 +265,21 @@ MODE, when non-nil, is the session's configured `:mode' override."
                          (list (list :type 'reverted))))
       (_ (and error (list (list :type 'error :text error)))))))
 
-(defun romacs-agent--codex-thread-events (result model mode interrupted)
+(defun romacs-agent--codex-thread-events (result model mode interrupted resume)
   "Open the thread in RESULT with fallback MODEL and configured MODE.
-Finish any prior turn cut short when INTERRUPTED."
+Finish any prior turn cut short when INTERRUPTED.  On RESUME Codex
+can report the last turn's effort as its own."
   (let* ((thread (gethash "thread" result))
          (id (gethash "id" thread))
          (title (gethash "name" thread))
          (selected (or (romacs-agent--value (gethash "model" result)) model))
          (effort (gethash "reasoningEffort" result))
+         (pair (and (stringp effort) (cons selected effort)))
          (reported (or mode (romacs-agent--codex-mode result)))
          (patch (append (list :thread id) (romacs-agent--codex-speed-patch result)
                         (romacs-agent--codex-sandbox-patch (gethash "sandbox" result))
-                        (and (stringp effort) (list :reported-effort (cons selected effort))))))
+                        (and pair (list :reported-effort pair))
+                        (and pair (not resume) (list :configured-effort pair)))))
     (append (list (list :type 'handshake :state patch)
                   (append (list :type 'session :harness-session id :model selected)
                           (and reported (list :permission-mode reported))))

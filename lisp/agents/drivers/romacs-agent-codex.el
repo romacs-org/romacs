@@ -265,11 +265,18 @@ question by no answers."
                 (_ (romacs-mcp--object "decision" (cond (always "acceptForSession") (allow "accept") (t "decline"))))))))
 
 (defun romacs-agent--codex-select (session model effort)
-  "Nothing to write: each turn names its model and effort.  Neither can be
-cleared in a live thread: `restart' then."
-  (let ((now (romacs-agent--selection session)))
-    (when (or (and (plist-get now :model) (not model)) (and (plist-get now :effort) (not effort)))
-      'restart)))
+  "Apply MODEL and EFFORT with the next turn or restart SESSION.
+With no chosen model, resuming restores the persisted effort.  Clear
+it in the next collaboration mode instead, using the configured effort
+when known and the model default otherwise."
+  (let ((now (romacs-agent--selection session))
+        (state (romacs-agent-driver-state session)))
+    (cond ((and (plist-get now :model) (not model)) 'restart)
+          ((and (plist-get now :effort) (not effort))
+           (if (or model (not (plist-get state :experimental)) (not (romacs-agent-model session)))
+               'restart
+             (romacs-agent--apply-driver-state session (list :reported-effort (plist-get state :configured-effort)))
+             nil)))))
 
 ;;; Startup and outstanding replies
 
