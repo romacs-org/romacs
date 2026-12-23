@@ -747,7 +747,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='run focused checks only')
     mode.add_argument('--no-tests', action='store_true', help='leave the tests out; the macos stage still type-checks')
-    parser.add_argument('--threads', type=positive, default=8, help='test workers of the tests stage, one for a display package')
+    parser.add_argument('--threads', type=positive, default=8, help="test workers of the tests stage; one for a display package, but not for the editor's unit tests with --quick")
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')
     parser.add_argument('--oracle', help='explicit oracle used by --gate-run (default: gate pin)')
