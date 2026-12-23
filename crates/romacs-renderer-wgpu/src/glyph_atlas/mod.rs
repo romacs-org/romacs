@@ -279,7 +279,6 @@ pub struct WgpuGlyphAtlas {
     scale_factor: f32,
     generation: u64,
     frame_number: u64,
-    cached_char_width: Option<f32>,
     cached_font_ascent: Option<f32>,
     subpixel_order: FontconfigSubpixelOrder,
     pub(crate) cache_hits_this_frame: usize,
@@ -366,7 +365,6 @@ impl WgpuGlyphAtlas {
             scale_factor: 1.0,
             generation: 0,
             frame_number: 0,
-            cached_char_width: None,
             cached_font_ascent: None,
             subpixel_order: default_subpixel_order(),
             frame_fonts: ResolvedFontTable::default(),
@@ -583,7 +581,6 @@ impl WgpuGlyphAtlas {
         self.atlas_composed_cache.clear();
         self.whitespace_skip.clear();
         self.atlas_pages.clear();
-        self.cached_char_width = None;
         self.cached_font_ascent = None;
         self.color_glyph_rasterizer.clear();
         // A missing/replaced platform font can become available after the
@@ -660,14 +657,6 @@ impl WgpuGlyphAtlas {
     /// Get the default font size
     pub fn default_font_size(&self) -> f32 {
         self.default_font_size
-    }
-
-    /// Get the default font's character width (logical pixels).
-    /// Measured from the first rasterized `face_id=0` glyph.
-    /// Falls back to `font_size * 0.6` until a glyph is rasterized.
-    pub fn default_char_width(&self) -> f32 {
-        self.cached_char_width
-            .unwrap_or(self.default_font_size * 0.6)
     }
 
     /// Get the default font's ascent (logical pixels).

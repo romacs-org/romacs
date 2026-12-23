@@ -7,6 +7,7 @@
 ;; packages the session has not loaded and realises every face for a
 ;; graphic display, which no other test should see.
 
+(require 'ert)
 (require 'romacs-theme)
 
 (defconst romacs-theme-test--fixtures
@@ -67,9 +68,9 @@ glyphs derived from the interface's error, warning and info colours by
   (frame-set-background-mode (selected-frame) t)
   (face-set-after-frame-default (selected-frame)))
 
-(romacs-deftest romacs-theme-rum-is-the-configured-rum ()
+(ert-deftest romacs-theme-rum-is-the-configured-rum ()
   (load-theme 'rum t)
-  (romacs-should (equal custom-enabled-themes '(rum)))
+  (should (equal custom-enabled-themes '(rum)))
   (let* ((fixture (with-temp-buffer
                     (insert-file-contents (expand-file-name "rum-configured.eld" romacs-theme-test--fixtures))
                     (read (current-buffer))))
@@ -98,9 +99,9 @@ glyphs derived from the interface's error, warning and info colours by
     (message "romacs-theme: the configured Rum look: %d of %d faces; differing %S"
              (- (length (plist-get fixture :faces)) (length skip) (length differing))
              (- (length (plist-get fixture :faces)) (length skip)) differing)
-    (romacs-should (equal (sort differing #'string<) romacs-theme-test-rum-divergences))))
+    (should (equal (sort differing #'string<) romacs-theme-test-rum-divergences))))
 
-(romacs-deftest romacs-theme-a-frame-s-faces-keep-the-new-frame-defaults ()
+(ert-deftest romacs-theme-a-frame-s-faces-keep-the-new-frame-defaults ()
   ;; faces.el face-set-after-frame-default, which a session runs for its
   ;; window: each face from its specs, then its new-frame defaults over
   ;; them (`internal-merge-in-global-face'); an unspecified default
@@ -109,20 +110,20 @@ glyphs derived from the interface's error, warning and info colours by
   (defface romacs-theme-test-global '((t :foreground "red" :weight bold)) "A fixture face.")
   (set-face-attribute 'romacs-theme-test-global t :foreground "blue")
   (face-set-after-frame-default (selected-frame))
-  (romacs-should (equal (list (face-attribute 'romacs-theme-test-global :foreground)
-                              (face-attribute 'romacs-theme-test-global :weight))
-                        '("blue" bold)))
+  (should (equal (list (face-attribute 'romacs-theme-test-global :foreground)
+                       (face-attribute 'romacs-theme-test-global :weight))
+                 '("blue" bold)))
   (set-face-attribute 'romacs-theme-test-global t :weight 'unspecified)
   (face-set-after-frame-default (selected-frame))
-  (romacs-should (equal (list (face-attribute 'romacs-theme-test-global :foreground)
-                              (face-attribute 'romacs-theme-test-global :weight))
-                        '("blue" unspecified)))
+  (should (equal (list (face-attribute 'romacs-theme-test-global :foreground)
+                       (face-attribute 'romacs-theme-test-global :weight))
+                 '("blue" unspecified)))
   ;; A slot a frame's own setter would not take arrives as is: a :fontset
   ;; of `reset'.  Pinned GNU: (reset reset).
   (set-face-attribute 'romacs-theme-test-global t :fontset 'reset)
   (face-set-after-frame-default (selected-frame))
-  (romacs-should (equal (list (internal-get-lisp-face-attribute 'romacs-theme-test-global :fontset (selected-frame))
-                              (internal-get-lisp-face-attribute 'romacs-theme-test-global :fontset t))
-                        '(reset reset))))
+  (should (equal (list (internal-get-lisp-face-attribute 'romacs-theme-test-global :fontset (selected-frame))
+                       (internal-get-lisp-face-attribute 'romacs-theme-test-global :fontset t))
+                 '(reset reset))))
 
 ;;; romacs-theme-rum-test.el ends here

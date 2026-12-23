@@ -251,22 +251,6 @@ impl WgpuRenderer {
         self.submit_commands([encoder.finish()]);
     }
 
-    /// Render IME preedit text at the cursor position with underline.
-    pub fn render_ime_preedit(
-        &mut self,
-        view: &wgpu::TextureView,
-        preedit_text: &str,
-        cursor_x: f32,
-        cursor_y: f32,
-        cursor_height: f32,
-        glyph_atlas: &mut WgpuGlyphAtlas,
-        surface_width: u32,
-        surface_height: u32,
-    ) {
-        self.render_ime_composition(view, preedit_text, None, cursor_x, cursor_y,
-            cursor_height, glyph_atlas, surface_width, surface_height);
-    }
-
     /// The range uses UTF-8 bytes from the IME, independent of buffer point.
     pub fn render_ime_composition(
         &mut self,

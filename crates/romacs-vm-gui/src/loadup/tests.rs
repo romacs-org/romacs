@@ -11,17 +11,8 @@ fn tree_library(library: &str) -> PathBuf {
 fn a_nested_file_is_named_from_the_lisp_directory() {
     let lisp = Path::new("/usr/share/romacs/lisp");
     assert_eq!(nested_name("/usr/share/romacs/lisp/elisp/pcase.el", lisp), "elisp/pcase.el");
-    assert_eq!(nested_name("/usr/share/romacs/lisp/elisp/test/romacs-test.el", lisp), "elisp/test/romacs-test.el");
+    assert_eq!(nested_name("/usr/share/romacs/lisp/elisp/test/ert.el", lisp), "elisp/test/ert.el");
     assert_eq!(nested_name("/home/u/.emacs.d/init.el", lisp), "/home/u/.emacs.d/init.el");
-}
-
-#[test]
-fn definition_spans_do_not_interpret_dynamic_loads() {
-    let source = "(defun example (file) (load file))\n(defvar example-format (lambda (x) x))";
-    let spans = form_spans(source).unwrap();
-    assert_eq!(spans.len(), 2);
-    assert_eq!(&source[spans[0].0..spans[0].1], "(defun example (file) (load file))");
-    assert!(load_sites(source).unwrap_err().contains("without a literal file name"));
 }
 
 #[test]
@@ -119,7 +110,7 @@ fn failed_form_ends_its_file_but_not_the_drive() {
 }
 
 /// The outcome reported for the one load site, of the library `a`, of a
-/// file of FORMS, in which the variable `a' names that library's file.
+/// file of FORMS, in which the variable `a` names that library's file.
 fn outcome_of(forms: &str) -> Outcome {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("a.el");

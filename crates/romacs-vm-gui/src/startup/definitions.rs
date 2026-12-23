@@ -3,10 +3,9 @@ use super::{bundled_load_path, load_lisp, mark_phase};
 use romacs_vm::Vm;
 
 /// Romacs's Lisp a `--loadup` launch takes from its runtime tree before the
-/// chain, on the VM's own `defun`: the session's startup steps and its
-/// install command. Every library here and below is named as `load` names
-/// it on the runtime tree's load path.
-pub(super) const CHAIN_LISP: [&str; 2] = ["romacs-startup", "romacs-install-command"];
+/// chain, on the VM's own `defun`: the session's startup steps. Every library
+/// here and below is named as `load` names it on the runtime tree's load path.
+pub(super) const CHAIN_LISP: [&str; 1] = ["romacs-startup"];
 
 /// Romacs's layers after the chain that only define, in order, each group
 /// where its Lisp test holds (None: always): icomplete, which its completion

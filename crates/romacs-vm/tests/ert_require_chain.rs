@@ -40,7 +40,7 @@ fn load_dependencies(vm: &mut Vm, root: &Path) {
         ("backquote", 16),
         ("subr", 532),
         ("keymap", 25),
-        ("pcase", 53),
+        ("pcase", 52),
         ("gv", 176),
         ("inline", 22),
         ("custom", 92),

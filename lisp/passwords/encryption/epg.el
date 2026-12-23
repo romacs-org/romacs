@@ -2096,35 +2096,6 @@ status keyword instead of ignoring it."
 
 ;;; Decode Functions
 
-(defun epg--decode-percent-escape (string)
-  (setq string (encode-coding-string string 'raw-text))
-  (let ((index 0))
-    (while (string-match "%\\(\\(%\\)\\|\\([[:xdigit:]][[:xdigit:]]\\)\\)"
-			 string index)
-      (if (match-beginning 2)
-	  (setq string (replace-match "%" t t string)
-		index (1- (match-end 0)))
-	(setq string (replace-match
-		      (byte-to-string
-                       (string-to-number (match-string 3 string) 16))
-		      t t string)
-	      index (- (match-end 0) 2))))
-    string))
-
-(defun epg--decode-percent-escape-as-utf-8 (string)
-  (declare (obsolete rfc6068-unhexify-string "28.1"))
-  (decode-coding-string (epg--decode-percent-escape string) 'utf-8))
-
-(defun epg--decode-hexstring (string)
-  (declare (obsolete rfc6068-unhexify-string "28.1"))
-  (let ((index 0))
-    (while (eq index (string-match "[[:xdigit:]][[:xdigit:]]" string index))
-      (setq string (replace-match (string (string-to-number
-					   (match-string 0 string) 16))
-				  t t string)
-	    index (1- (match-end 0))))
-    string))
-
 (defun epg--decode-quotedstring (string)
   (let ((index 0))
     (while (string-match "\\\\\\(\\([,=+<>#;\\\"]\\)\\|\
