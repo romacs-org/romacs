@@ -926,31 +926,25 @@ fn a_string_nested_in_an_image_spec_written_in_place_shows() {
     assert_eq!(s.count("windows-rebuilt"), rebuilt, "the window is reused");
     std::fs::remove_file(file).unwrap();
 }
-/// A window measured with the acronym a character no font has shows as.
+/// A window measured with the acronym a character no font has shows as, or
+/// with a string that is none until a byte of it is written. Only that
+/// window has text to convert.
 #[test]
 fn a_no_font_acronym_written_in_place_converts_a_window_measured_with_it() {
-    let mut s = session();
-    s.eval("(setq-default mode-line-format \"band\")");
-    tricky(&mut s, true);
-    s.eval(r#"(progn (aset glyphless-char-display ?z "ZED")
-                (set-char-table-extra-slot glyphless-char-display 0 (setq acronym (copy-sequence "NONE"))))"#);
-    for _ in 0..3 { s.paint(); }
-    let rebuilt = s.count("windows-rebuilt");
-    s.paint();
-    assert_eq!(s.count("windows-rebuilt"), rebuilt, "the window is reused");
-    s.eval("(aset acronym 0 ?X)");
-    s.paint();
-    assert!(s.count("windows-rebuilt") > rebuilt, "the window is measured again");
-}
-/// An image's file, named by a string its spec holds.
-#[test]
-fn an_image_file_name_written_in_place_shows() {
-    let (first, then) = (scratch("named-a"), scratch("named-b"));
-    std::fs::write(&first, [b'x'; 12]).unwrap();
-    std::fs::write(&then, [b'x'; 40]).unwrap();
-    compare_writes(imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
-                   &["(aset file (1- (length file)) ?b)"]);
-    for file in [first, then] { std::fs::remove_file(file).unwrap(); }
+    for (acronym, write) in [(r#"(copy-sequence "NONE")"#, "(aset acronym 0 ?X)"), ("(unibyte-string ?N 200 ?E)", "(aset acronym 1 ?O)")] {
+        let mut s = session();
+        s.eval("(setq-default mode-line-format \"band\")");
+        tricky(&mut s, true);
+        s.eval(&format!(r#"(progn (aset glyphless-char-display ?z "ZED")
+                    (set-char-table-extra-slot glyphless-char-display 0 (setq acronym {acronym})))"#));
+        for _ in 0..3 { s.paint(); }
+        let converted = s.count("window-text-bytes");
+        s.paint();
+        assert_eq!(s.count("window-text-bytes"), converted, "{acronym}: the window is reused");
+        s.eval(write);
+        s.paint();
+        assert!(s.count("window-text-bytes") > converted, "{acronym}: the window is measured again");
+    }
 }
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {

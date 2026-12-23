@@ -499,9 +499,9 @@ impl Vm {
         let method = self.cons_pair_if(method).map_or(method, |(graphical, _)| graphical);
         if method == self.known_symbol(crate::known::Known::HexCode) { NoFont::HexCode }
         else if method == self.known_symbol(crate::known::Known::ThinSpace) { NoFont::ThinSpace }
-        else if let Some(text) = self.str_view(method).and_then(|view| view.as_str().map(str::to_owned)) {
+        else if self.str_view(method).is_some() {
             self.note_string(method);
-            NoFont::Acronym(text)
+            self.str_view(method).and_then(|view| view.as_str()).map_or(NoFont::EmptyBox, |text| NoFont::Acronym(text.to_owned()))
         } else { NoFont::EmptyBox }
     }
 }
