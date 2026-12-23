@@ -1,14 +1,14 @@
 //! The harness logs a VM pages (`prims/agent_log.rs`): each transcript
-//! `crate::agent_log` opened, under a fixnum handle that is also its
-//! hole's token. The module reads the files itself, a page at a time, never
+//! the `romacs-agent-log` crate opened, under a fixnum handle that is also its
+//! hole's token. The crate reads the files itself, a page at a time, never
 //! past a fill's cap; a page's lines become Lisp strings only as it gives
 //! them.
 use super::{Fault, Leaf, Out, Value};
 use crate::prim::{Next, Step};
-use crate::agent_log::romacs_index::{LookupResult, RequestVal, RomacsIndexCache, ScanErr};
-use crate::agent_log::rows::{self, SessionRow};
-use crate::agent_log::transcripts::{self, ScannedTranscript, TranscriptHarness, TranscriptPlace};
-use crate::agent_log::{Budget, Direction, Error, Format, Item, Log, Page, SeamKind, Transcript};
+use romacs_agent_log::romacs_index::{LookupResult, RequestVal, RomacsIndexCache, ScanErr};
+use romacs_agent_log::rows::{self, SessionRow};
+use romacs_agent_log::transcripts::{self, ScannedTranscript, TranscriptHarness, TranscriptPlace};
+use romacs_agent_log::{Budget, Direction, Error, Format, Item, Log, Page, SeamKind, Transcript};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -20,7 +20,6 @@ type Result<T> = std::result::Result<T, Fault>;
 /// image never holds. A restored or copied VM has none open, and a handle
 /// its Lisp kept names none: its handles begin at the clock's microseconds
 /// when it first opens one, past any an earlier VM gave.
-#[derive(Default)]
 pub(crate) struct AgentLogs {
     /// The last handle given, 0 before the first.
     last: i64,
@@ -34,6 +33,15 @@ pub(crate) struct AgentLogs {
     pub(crate) store: rows::index::Store,
     /// Per-VM bounded incremental index cache for session `romacs.jsonl` files.
     romacs_indices: RomacsIndexCache,
+}
+
+impl Default for AgentLogs {
+    fn default() -> Self {
+        Self {
+            last: 0, open: HashMap::new(), owner_locks: HashMap::new(), scans: crate::worker_jobs::JobTickets::default(),
+            store: rows::index::Store::new(store::SYSTEM), romacs_indices: RomacsIndexCache::default(),
+        }
+    }
 }
 
 /// What a turn that waited on the store goes on with, as a worker leaves it.
@@ -177,7 +185,7 @@ impl Leaf<'_> {
         if self.agent_wait_would_block() { return Ok(Step::Done(Value::NIL)); }
         let upto = u64::try_from(upto).unwrap_or(0);
         let ticket = journal_counts()?.start(
-            move |stop| Scanned::Turns(crate::agent_log::journal::count_turns(&path, upto, stop)), || Scanned::Failed);
+            move |stop| Scanned::Turns(romacs_agent_log::journal::count_turns(&path, upto, stop)), || Scanned::Failed);
         self.job_park(ticket.map_err(|error| journal_failed(&error))?, &[])
     }
 
@@ -191,7 +199,7 @@ impl Leaf<'_> {
             if steps.tick() { self.native_poll()?; }
             pending.insert(self.string_text(id)?);
         }
-        let (complete, matched) = crate::agent_log::journal::inputs(&path, pending, || self.native_poll())?;
+        let (complete, matched) = romacs_agent_log::journal::inputs(&path, pending, || self.native_poll())?;
         let mut result = Value::NIL;
         for id in matched {
             if steps.tick() { self.native_poll()?; }
@@ -304,6 +312,7 @@ impl Leaf<'_> {
             self.opt_str(row.harness_session.as_deref()),
             self.opt_str(row.imported_path.as_deref()),
             Value::integer(row.owed).map_err(Fault::Error)?,
+            opt_i(row.turns)?,
         ];
         Ok(self.vm.list_value(&fields))
     }

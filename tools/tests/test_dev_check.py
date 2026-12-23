@@ -298,8 +298,10 @@ class Tests(unittest.TestCase):
         self.assertTrue(set(check.impact.SLOW_RULES) <= set(check.impact.STRUCTURAL))
         self.assertNotIn('compile_boundaries', runs['romacs-vm'][1])
         self.assertNotIn('primitive_gc_boundary', runs['romacs-vm'][1])
-        self.assertIn('no_remote_references', runs['romacs-vm'][1])
+        self.assertIn('heap_boundary', runs['romacs-vm'][1])
         self.assertEqual(runs['romacs-vm'][0], ['--test', 'all'])
+        self.assertIn('no_remote_references', runs['romacs-vm-test-build'][1])
+        self.assertEqual(runs['romacs-vm-test-build'][0], ['--tests'])
 
     def test_a_reached_package_runs_whole_but_for_the_slow_rules(self):
         runs = {package: rule for package, _, rule in check.plan(answer(packages=['romacs-vm']), ROOT)}
@@ -501,6 +503,15 @@ class Epoch(unittest.TestCase):
         self.git('commit', '-q', '-m', name)
 
 
+# A tool, a library, suites and a harness module the tree does not have, and a
+# tool it has that the map cannot place.
+# The names are put together so that this file does not name them.
+G = 'vanished'
+GONE = [f'tools/{G}-tool', f'lisp/files/{G}-library.el', f'test/packages/gnosis/gnosis-test-{G}.el',
+        f'tools/tests/test_{G}.py', f'crates/romacs-vm-gui/tests/{G}-test.el', f'crates/romacs-vm-gui/tests/{G}.rs']
+UNMAPPED = 'tools/check-derived'
+
+
 class Quick(unittest.TestCase):
     def quick(self, *names):
         with patch('builtins.print'):
@@ -513,11 +524,21 @@ class Quick(unittest.TestCase):
             setattr(self, stage, patcher.start())
             self.addCleanup(patcher.stop)
 
-    def test_docs_and_missing_lisp_are_incomplete(self):
+    def test_docs_alone_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
         self.python_stage.assert_not_called()
         self.gaps.assert_not_called()
-        self.assertEqual(self.quick('lisp/deleted.el'), 2)
+
+    def test_a_deletion_nothing_uses_completes(self):
+        with patch.object(check, 'tests', side_effect=AssertionError), \
+             patch.object(check, 'quick_ert', side_effect=AssertionError), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            for path in GONE:
+                self.assertEqual(check.quick(ROOT, [path], 'HEAD', None, 1), 0, path)
+                self.assertIn(f'quick: deleted, nothing else uses it: {path}\n', output.getvalue())
+            self.assertEqual(check.quick(ROOT, [GONE[0], 'README.md'], 'HEAD', None, 1), 2)
+        for call in self.python_stage.call_args_list:
+            self.assertTrue(all((ROOT / file).is_file() for file in call.args[1]))
 
     def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
         with patch.object(check, 'lint', return_value=('ok', '', [])), \
@@ -559,7 +580,7 @@ class Quick(unittest.TestCase):
                 self.assertEqual(self.quick('tools/install-desktop', 'README.md'), code)
                 stage.assert_called_with(ROOT, ['tools/tests/test_install_desktop.py'])
 
-    def test_focused_runs_give_display_packages_one_worker_in_one_build(self):
+    def test_quick_builds_incrementally_unless_a_changed_file_measures_code(self):
         runs = [('romacs-vm', ['--lib'], 'all()'), ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all)'),
                 ('romacs-face', ['--lib'], 'all()')]
         calls = []
@@ -572,40 +593,67 @@ class Quick(unittest.TestCase):
              patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
              patch.object(check.impact, 'metadata_of', return_value={'target_directory': '/lane/target'}), \
              patch.object(check.impact, 'quick_runs', return_value=(runs, [])), \
-             patch.dict(os.environ, CARGO_TARGET_DIR='/lane/target', CARGO_INCREMENTAL='1'), \
+             patch.object(check.impact, 'quick_exact', side_effect=[set(), {'romacs-vm'}]), \
+             patch.dict(os.environ, CARGO_TARGET_DIR='/lane/target', CARGO_INCREMENTAL='0'), \
              patch.object(check.subprocess, 'run', side_effect=run):
-            self.assertEqual(check.quick_rust(ROOT, ['crates/romacs-vm/src/gc.rs'], 8)[0], 'ok')
-        self.assertEqual(workers([cmd for cmd, _ in calls]), [('romacs-vm', '8'), ('romacs-vm-gui', '1'), ('romacs-face', '1')])
-        self.assertEqual({(env['CARGO_INCREMENTAL'], env['CARGO_TARGET_DIR']) for _, env in calls}, {('0', '/lane/target')})
+            for vm in ('stage', 'gate'):
+                calls.clear()
+                self.assertEqual(check.quick_rust(ROOT, ['crates/romacs-vm/src/gc.rs'], 8)[0], 'ok')
+                self.assertEqual(sorted(workers([cmd for cmd, _ in calls])),
+                                 [('romacs-face', '1'), ('romacs-vm', '8'), ('romacs-vm-gui', '1')])
+                for cmd, env in calls:
+                    profile = vm if 'romacs-vm' in cmd else 'stage'
+                    self.assertIn(profile, cmd)
+                    self.assertEqual(env['CARGO_INCREMENTAL'], '1' if profile == 'stage' else '0')
+                    self.assertEqual(env['CARGO_TARGET_DIR'], '/lane/target')
+                    if 'romacs-vm' in cmd:
+                        self.assertEqual('& not (' in cmd[-1] and 'every_dispatch_is_a_jump' in cmd[-1], vm == 'stage')
+
+    def test_quick_judges_a_changed_cost_test_in_the_gate_build(self):
+        entries = check.impact.nonincremental_tests(ROOT)
+        metadata = check.impact.metadata_of(ROOT)
+        for path, packages in (('crates/romacs-vm/tests/primitive_call_cost.rs', {'romacs-vm'}),
+                               ('crates/romacs-vm/tests/eval_depth.rs', {'romacs-vm'}),
+                               ('crates/romacs-vm-gui/tests/scaling.rs', {'romacs-vm-gui'}),
+                               ('crates/romacs-vm/src/gc.rs', set())):
+            with self.subTest(path=path):
+                self.assertEqual(check.impact.quick_exact([path], ROOT, metadata, entries), packages)
 
     def test_unmapped_edits_cannot_pass_on_a_python_result(self):
         with patch.object(check, 'python_stage', return_value=('ok', 'desktop', [])), \
              patch.object(check.impact, 'metadata_of', return_value={'workspace_root': str(ROOT), 'packages': [], 'workspace_members': []}):
-            self.assertEqual(self.quick('tools/install-desktop', 'unknown'), 2)
+            self.assertEqual(self.quick('tools/install-desktop', UNMAPPED, *GONE), 2)
 
     def test_deletion_in_one_package_keeps_another_packages_test(self):
-        packages = [{'id': name, 'name': name, 'manifest_path': str(ROOT / 'crates' / name / 'Cargo.toml'),
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        root = Path(home.name)
+        (root / 'crates/second/tests').mkdir(parents=True)
+        (root / 'crates/second/tests/live.rs').touch()
+        packages = [{'id': name, 'name': name, 'manifest_path': str(root / 'crates' / name / 'Cargo.toml'),
                      'dependencies': [], 'targets': [{'name': 'live', 'kind': ['test'], 'test': True}]}
                     for name in ('first', 'second')]
-        metadata = {'workspace_root': str(ROOT), 'workspace_members': ['first', 'second'],
+        metadata = {'workspace_root': str(root), 'workspace_members': ['first', 'second'],
                     'packages': packages, 'target_directory': '/lane/target'}
         paths = ['crates/first/tests/gone.rs', 'crates/second/tests/live.rs']
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
              patch.object(check, 'toolchain_path', return_value=os.environ['PATH']), \
              patch.object(check.impact, 'metadata_of', return_value=metadata), \
+             patch.object(check.impact, 'users_of', return_value=set()), \
+             patch.object(check.impact, 'nonincremental_tests', return_value=()), \
              patch.object(check.subprocess, 'run') as run:
-            for result, expected in [(0, 2), (1, 1)]:
+            for result, expected in [(0, 0), (1, 1)]:
                 with self.subTest(result=result), patch('sys.stdout', new_callable=io.StringIO) as output:
                     run.reset_mock()
                     run.return_value.returncode = result
-                    self.assertEqual(check.quick(ROOT, paths, 'HEAD', None, 1), expected)
+                    self.assertEqual(check.quick(root, paths, 'HEAD', None, 1), expected)
                     run.assert_called_once()
                     command = run.call_args.args[0]
                     start = command.index('-p')
                     self.assertEqual(command[start:start + 4], ['-p', 'second', '--test', 'live'])
                     self.assertEqual(command[-2:], ['-E', 'binary_id(=second::live)'])
-                    self.assertIn('no focused target for first', output.getvalue())
+                    self.assertIn('nothing else uses it: crates/first/tests/gone.rs', output.getvalue())
 
 
 class Nonincremental(unittest.TestCase):
@@ -645,7 +693,7 @@ class Nonincremental(unittest.TestCase):
                     self.assertTrue({'romacs-vm', 'romacs-vm-gui'} <= nonincremental, nonincremental)
         _, calls = self.run_stage(selections[0], threads=8)
         normal = [cmd for cmd, env in calls if cmd[1] == 'nextest' and env['CARGO_INCREMENTAL'] == '1']
-        self.assertEqual(workers(normal), [('romacs-vm', '8'), ('romacs-vm-gui', '1')])
+        self.assertEqual(workers(normal), [('romacs-vm', '8'), ('romacs-vm-gui', '1'), ('romacs-vm-test-build', '8')])
 
     def test_shared_nonincremental_target_for_the_gate_profile(self):
         stage, calls = self.run_stage(answer(files=[self.BINARY]), incremental='0')

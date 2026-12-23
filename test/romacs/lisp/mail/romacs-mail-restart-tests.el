@@ -61,6 +61,61 @@
         (should-not (romacs-mail--conn-retry-timer conn))
         (should-not romacs-mail--conn)))))
 
+;; A full listener makes the connect wait, and other turns run then.
+(ert-deftest romacs-mail-restart-connect-that-waits-stays-the-one ()
+  (dolist (attempt '(first retry))
+    (dolist (meanwhile '(request disconnect quit))
+      (ert-info ((format "%s attempt, %s" attempt meanwhile))
+        (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil)
+              (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
+              (refuse (eq attempt 'retry)) (connects 0) (failed 0) proc conn)
+          (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) (lambda () t))
+                    ((symbol-function 'run-at-time) (lambda (&rest _) (timer-create)))
+                    ((symbol-function 'make-network-process)
+                     (lambda (&rest _)
+                       (when refuse (error "No listener"))
+                       (cl-incf connects)
+                       (setq conn romacs-mail--conn)
+                       (if (eq meanwhile 'disconnect) (romacs-mail-disconnect)
+                         (romacs-mail-request "sync" nil))
+                       (when (eq meanwhile 'quit) (signal 'quit nil))
+                       (setq proc (make-pipe-process :name "mail-test" :noquery t)))))
+            (unwind-protect
+                (progn
+                  (romacs-mail-request "search" nil (lambda (_ err) (when err (cl-incf failed))))
+                  (when refuse
+                    (setq refuse nil)
+                    (romacs-mail--retry-connect))
+                  (should (= connects 1))
+                  (should (eq (not (romacs-mail--conn-retry-timer conn)) (not (eq meanwhile 'quit))))
+                  (if (eq meanwhile 'disconnect)
+                      (progn (should-not romacs-mail--conn)
+                             (should-not (process-live-p proc))
+                             (should (= failed 1)))
+                    (should (eq conn romacs-mail--conn))
+                    (should (eq (not (romacs-mail--socket-live-p conn)) (eq meanwhile 'quit)))
+                    (should (= failed 0))
+                    (should (equal (sort (mapcar #'car (romacs-mail--conn-queued conn)) #'string<)
+                                   '("search" "sync")))))
+              (when proc (delete-process proc)))))))))
+
+;; A daemon that retires leaves its queue to the next, which can be given up.
+(ert-deftest romacs-mail-restart-queue-of-a-retired-daemon-is-answered ()
+  (dolist (given-up '(nil t))
+    (ert-info ((format "Given up: %s" given-up))
+      (let* ((conn (romacs-mail--conn-make :retiring t)) (romacs-mail--conn conn)
+             (romacs-mail--was-connected nil) (romacs-mail--autostart-timer nil)
+             (romacs-mail--reconnect-timer nil) (failed nil))
+        (cl-letf (((symbol-function 'romacs-mail--try-socket)
+                   (lambda (_) (when given-up (romacs-mail-disconnect)) t)))
+          (dolist (method '("tag" "search"))
+            (push (list method nil (lambda (_ _err) (push method failed)) nil) (romacs-mail--conn-queued conn)))
+          (romacs-mail--drop conn)
+          (if given-up
+              (should (equal failed '("search" "tag")))
+            (should-not failed)
+            (should (equal (mapcar #'car (romacs-mail--take-queued romacs-mail--conn)) '("tag" "search")))))))))
+
 (defvar gnus-message-archive-group)
 
 (defun romacs-mail-restart-tests--write-draft (draft dir)
@@ -111,9 +166,8 @@
      (should (eq message-send-mail-function #'romacs-mail-send-it))
      (should (eq message-fcc-handler-function #'ignore))
      (should-not gnus-message-archive-group)
-     (let ((romacs-mail-send--pending-draft nil))
-       (run-hooks 'message-send-hook)
-       (should (equal romacs-mail-send--pending-draft (buffer-string)))))))
+     (run-hooks 'message-send-hook)
+     (should (equal message-romacs-mail-pending-draft (buffer-string))))))
 
 (ert-deftest romacs-mail-restart-transport-without-compose-keys ()
   (romacs-mail-restart-tests--roundtrip
@@ -129,8 +183,7 @@
 
 (defun romacs-mail-restart-tests--intercept-reply ()
   (should (eq message-send-mail-function #'romacs-mail-send-it))
-  (let ((romacs-mail-send--pending-draft nil)
-        (draft (buffer-string))
+  (let ((draft (buffer-string))
         dispatched)
     (cl-letf (((default-value 'message-send-mail-function)
                (lambda () (ert-fail "Send buffer lost the Romacs transport")))

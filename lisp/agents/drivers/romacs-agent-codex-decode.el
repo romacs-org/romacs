@@ -211,7 +211,7 @@ MODE, when non-nil, is the session's configured `:mode' override."
         (method (romacs-agent-driver-rpc-method id)))
     (pcase method
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
-       (cond (error (list (list :type 'error :text (format "Codex could not start: %s" error))))
+       (cond (error (list (list :type 'unstarted :text (format "Codex could not start: %s" error))))
              ((equal method "initialize") (list (list :type 'handshake :state (list :initialized t))))
              (t (romacs-agent--codex-thread-events result model mode interrupted))))
       ("turn/start"

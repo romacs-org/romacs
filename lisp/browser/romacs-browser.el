@@ -351,14 +351,21 @@ with no live buffer only runs `romacs-browser-page-functions'."
 (defvar romacs-browser--dispatching nil
   "Non-nil until the whole current batch has reached the page hooks.")
 
+(defvar romacs-browser-dispatched-hook nil
+  "Hook run when a whole batch of events has reached the page hooks.
+A function here may wait on a page: newer events are delivered meanwhile.")
+
 (defun romacs--browser-dispatch ()
   "Deliver pending events in order and return non-nil if any ran.
-A hook can park.  Leave newer events queued until this batch ends."
+A hook can park.  Leave newer events queued until this batch ends.  After
+one that delivered any, run `romacs-browser-dispatched-hook'."
   (unless romacs-browser--dispatching
     ;; A dynamic binding would be swapped out when the turn parks.
     (setq romacs-browser--dispatching t)
-    (unwind-protect (romacs-browser--deliver-batch)
-      (setq romacs-browser--dispatching nil))))
+    (when (unwind-protect (romacs-browser--deliver-batch)
+            (setq romacs-browser--dispatching nil))
+      (run-hooks 'romacs-browser-dispatched-hook)
+      t)))
 
 (defun romacs-browser--deliver-batch ()
   "Deliver one batch of events from the browser helper."

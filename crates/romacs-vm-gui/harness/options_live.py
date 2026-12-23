@@ -264,9 +264,9 @@ def whole_journey(args, base, name, init):
         j.start()
         j.everything()
         held = j.held()
-        libraries = j.eval("(list (featurep 'cus-edit) (featurep 'wid-edit))")
+        cus_edit = j.eval("(featurep 'cus-edit)")
         loaded = j.custom_loaded.exists()
-        return {'steps': j.steps, 'held': held, 'init': j.before, 'cus_edit_wid_edit': libraries,
+        return {'steps': j.steps, 'held': held, 'init': j.before, 'cus_edit': cus_edit,
                 'custom_loaded': loaded,
                 'ok': (all(held.values()) and not loaded
                        and all(s['init_unchanged'] and s['custom_unchanged'] for s in j.steps))}

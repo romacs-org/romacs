@@ -8,7 +8,7 @@ use romacs_mail::db::index::{index_maildir, index_sent_file};
 use romacs_mail::db::notmuch::{import_notmuch_dump, parse_notmuch_dump_line};
 use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::eval::Clock;
-use romacs_mail::db::search::{execute_count, execute_search, read_thread_page, read_thread_page_after};
+use romacs_mail::db::search::{execute_count, execute_search, read_thread_page};
 use romacs_mail::db::show::{extract_message_part, show_thread};
 use romacs_mail::db::tag::{apply_tags, apply_tags_shown};
 use romacs_mail::maildir::{
@@ -331,12 +331,12 @@ fn index_threading_show_spill_and_parts() {
     assert_eq!(p1[0].subject, "Huge Mail");
     assert_eq!(p1[0].attach, 1);
 
-    let p2 = read_thread_page_after(&conn, &search_all, p1[0].newest, p1[0].id, 10).unwrap();
-    assert_eq!(p2.len(), 1);
-    assert_eq!(p2[0].subject, "Thread Subject");
-    assert_eq!(p2[0].authors, "Alice, Bob");
-    assert_eq!(p2[0].total, 2);
-    assert_eq!(p2[0].unread, 1);
+    let both = read_thread_page(&conn, &search_all, 10).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[1].subject, "Thread Subject");
+    assert_eq!(both[1].authors, "Alice, Bob");
+    assert_eq!(both[1].total, 2);
+    assert_eq!(both[1].unread, 1);
 
     let big_msgs = show_thread(&conn, p1[0].id).unwrap().into_reply(&scratch_tmp).unwrap();
     assert_eq!(big_msgs.len(), 1);

@@ -3330,6 +3330,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "romacs-agent-log"
+version = "0.3.0"
+dependencies = [
+ "memchr",
+ "romacs-json",
+ "romacs-keeper",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "romacs-allocator"
 version = "0.3.0"
 dependencies = [
@@ -3868,6 +3881,7 @@ dependencies = [
  "num-integer",
  "pulldown-cmark",
  "rayon",
+ "romacs-agent-log",
  "romacs-allocator",
  "romacs-brand",
  "romacs-core",

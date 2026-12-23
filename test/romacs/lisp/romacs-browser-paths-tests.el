@@ -30,6 +30,10 @@
 (declare-function romacs-browser-search-words "romacs-browser-mode" ())
 (defvar romacs-browser-page)
 (defvar romacs-browser-cef-path)
+(defvar romacs-browser-adblock-lists)
+(defvar romacs-browser-adblock--synced)
+(defvar romacs-browser-search-engines)
+(defvar romacs-browser-default-search-engine)
 (defvar browse-url-secondary-browser-function)
 
 (defconst romacs-browser-paths-tests--entry-points
@@ -134,6 +138,8 @@ the entry points' autoloads."
                         (romacs-browser-paths-tests--serve dir)))
          (romacs-browser-helper-program (romacs-test-cef-helper))
          (romacs-browser-cef-path (list (romacs-test-cef-directory)))
+         (romacs-browser-adblock-lists nil)
+         (romacs-browser-adblock--synced nil)
          (romacs-browser-history-file (expand-file-name "history" dir))
          (romacs-browser--history nil)
          (romacs-browser--history-loaded nil))

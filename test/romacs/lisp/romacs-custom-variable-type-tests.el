@@ -42,17 +42,8 @@
 (ert-deftest romacs-custom-variable-type-copies-and-validates ()
   (let ((type (custom-variable-type 'romacs-cvt-tests--strings)))
     (should-not (eq type (get 'romacs-cvt-tests--strings 'custom-type)))
-    (should (widget-apply (widget-convert type) :match '("a")))
-    (should-not (widget-apply (widget-convert type) :match '(1)))))
-
-(ert-deftest romacs-custom-link-map-can-be-customized-independently ()
-  (should (eq (keymap-parent custom-mode-link-map) custom-mode-map))
-  (let ((links (copy-keymap custom-mode-link-map)))
-    (should (eq (lookup-key links (kbd "n")) #'widget-forward))
-    (set-keymap-parent links nil)
-    (define-key links (kbd "n") #'next-line)
-    (should (eq (lookup-key links (kbd "n")) #'next-line))
-    (should (eq (lookup-key custom-mode-map (kbd "n")) #'widget-forward))))
+    (should (custom-type-match-p type '("a")))
+    (should-not (custom-type-match-p type '(1)))))
 
 (provide 'romacs-custom-variable-type-tests)
 ;;; romacs-custom-variable-type-tests.el ends here

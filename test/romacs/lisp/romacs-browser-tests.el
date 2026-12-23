@@ -15,6 +15,7 @@
 (require 'seq)
 (require 'cl-lib)
 (require 'romacs-browser)
+(require 'romacs-server)
 
 (declare-function romacs-browser-status "prims/browser.rs" ())
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
@@ -450,7 +451,7 @@ old helper's end never marks it dead."
   "A helper's temporary profile is removed once it has ended, in the
 background."
   (romacs-browser-tests--with 'stub
-    (let* ((profiles (expand-file-name "romacs/browser/profiles" (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
+    (let* ((profiles (expand-file-name "../browser/profiles" (romacs-server-directory "any")))
            ;; This session's only: another's may be ending beside it.
            (mine (format "\\`romacs-browser-%d-" (emacs-pid)))
            (count (lambda () (length (and (file-directory-p profiles) (directory-files profiles nil mine)))))

@@ -326,7 +326,8 @@ When USAGE-HOME is non-nil, point `HOME' there and force file token storage."
 (defun romacs-agent--agy-usage (home callback)
   "Ask Antigravity account usage at HOME via `agy usage --json'.
 Calls CALLBACK with a `rate-limit' snapshot report, or nil and a reason."
-  (let* ((non-default (romacs-agent--agy-non-default-home home))
+  (let* ((default-directory (expand-file-name "~/")) ; a timer's buffer may have none that exists
+         (non-default (romacs-agent--agy-non-default-home home))
          (usage-home (and non-default (romacs-agent--agy-usage-home non-default))))
     (if (and non-default (null usage-home))
         (progn (funcall callback nil "not signed in") nil)

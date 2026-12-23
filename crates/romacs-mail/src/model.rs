@@ -86,7 +86,9 @@ impl From<crate::net::NetError> for MailError {
             crate::net::ErrorKind::Smtp => Self::Smtp(err.message),
             crate::net::ErrorKind::Unconfirmed => Self::Unconfirmed(err.message),
             crate::net::ErrorKind::Config => Self::Invalid(err.message),
-            crate::net::ErrorKind::Imap => Self::Internal(err.message),
+            crate::net::ErrorKind::Imap | crate::net::ErrorKind::ImapRefused => {
+                Self::Internal(err.message)
+            }
         }
     }
 }

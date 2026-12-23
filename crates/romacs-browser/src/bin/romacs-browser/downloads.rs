@@ -5,8 +5,6 @@
 //! once its page closed: the close cancels the page's downloads, each
 //! pushed as canceled.
 
-use std::collections::HashMap;
-
 // cef-rs's wrap macros name its traits and types unqualified.
 use cef::*;
 use romacs_browser_proto::{Ask, Download, DownloadAction, DownloadStatus, Push, prompt::bounded};
@@ -14,36 +12,13 @@ use romacs_browser_proto::{Ask, Download, DownloadAction, DownloadStatus, Push, 
 use crate::prompts::{self, Callback};
 use crate::state;
 
-/// One download under way.
-struct Under {
-    /// The page it came from.
-    page: u64,
-    /// What controls it, from its last update; none before the first.
-    control: Option<DownloadItemCallback>,
-    /// The session refused it, or asked to cancel it before an update
-    /// brought a control.
-    cancel: bool,
-    /// Its last pushed change; none before its first update.
-    last: Option<Download>,
-}
-
-/// The downloads under way, by CEF's id.
-#[derive(Default)]
-pub struct Downloads(HashMap<u32, Under>);
-
 /// The download handler of the page the session calls PAGE.
 pub fn handler(page: u64) -> DownloadHandler { PageDownloads::new(page) }
 
 /// Do ACTION to download ID: through its control, else (a cancel) at its
 /// first update.
 pub fn act(id: u32, action: DownloadAction) {
-    let control = state::with(|helper| {
-        let under = helper.downloads.0.get_mut(&id)?;
-        under.cancel |= action == DownloadAction::Cancel && under.control.is_none();
-        under.control.clone()
-    })
-    .flatten();
-    if let Some(control) = control {
+    if let Some(control) = state::with(|helper| helper.downloads.act(id, action)).flatten() {
         match action {
             DownloadAction::Cancel => control.cancel(),
             DownloadAction::Pause => control.pause(),
@@ -85,38 +60,23 @@ pub fn cancel_all(controls: Vec<DownloadItemCallback>) {
 }
 
 impl state::Helper {
-    /// Download ID of PAGE is asked about: it is PAGE's from now on.
-    fn download_asked(&mut self, page: u64, id: u32) {
-        self.downloads.0.entry(id).or_insert(Under { page, control: None, cancel: false, last: None });
-    }
-
     /// PAGE closed: its downloads leave, each said canceled; the controls
     /// they held, for the caller to cancel them outside the borrow.
     pub fn close_downloads(&mut self, page: u64) -> Vec<DownloadItemCallback> {
-        let ids: Vec<u32> = self.downloads.0.iter().filter(|(_, under)| under.page == page).map(|(id, _)| *id).collect();
         let mut controls = Vec::new();
-        for id in ids {
-            let Some(under) = self.downloads.0.remove(&id) else { continue };
-            if let Some(download) = under.last {
-                self.push(&Push::Download { page, download: Download { status: DownloadStatus::Canceled, speed: 0, ..download } });
-            }
-            controls.extend(under.control);
+        for (download, control) in self.downloads.close(page) {
+            self.push(&Push::Download { page, download });
+            controls.extend(control);
         }
         controls
     }
 
-    /// DOWNLOAD of PAGE changed, CONTROL controlling it: push it, and keep
-    /// the control while it runs. The control it replaces, for the caller
-    /// to release, and whether to cancel the download now.
+    /// DOWNLOAD of PAGE changed, CONTROL controlling it: push it. The
+    /// control it replaces, for the caller to release, and whether to
+    /// cancel the download now.
     fn download_updated(&mut self, page: u64, download: Download, control: Option<DownloadItemCallback>) -> (Option<DownloadItemCallback>, bool) {
-        let (id, ended) = (download.id, download.status.ended());
         self.push(&Push::Download { page, download: download.clone() });
-        if ended {
-            return (self.downloads.0.remove(&id).and_then(|under| under.control).or(control), false);
-        }
-        let under = self.downloads.0.entry(id).or_insert(Under { page, control: None, cancel: false, last: None });
-        under.last = Some(download);
-        (std::mem::replace(&mut under.control, control), std::mem::take(&mut under.cancel))
+        self.downloads.updated(page, download, control)
     }
 }
 
@@ -134,7 +94,8 @@ wrap_download_handler! {
             let name = suggested_name.map(ToString::to_string).unwrap_or_default();
             let ask = Ask::Download { download: item.id(), url: bounded(&text(&item.url())), name: bounded(&name),
                                       mime: text(&item.mime_type()), total: item.total_bytes() };
-            state::with(|helper| helper.download_asked(self.page, item.id()));
+            let asked = download(item);
+            state::with(|helper| helper.downloads.asked(self.page, asked));
             prompts::ask(self.page, Callback::Download { callback: callback.clone(), download: item.id() }, ask);
             1
         }

@@ -12,9 +12,6 @@
 (require 'cl-lib)
 (require 'romacs-gui-command-line)
 
-(load "romacs-install-command" nil t)
-(defvar romacs-gui-visit-errors)
-
 (ert-deftest romacs-gui-command-line-refused-file-without-workspace ()
   (let ((romacs-gui-visit-errors nil)
         (romacs-gui-displayable-buffers nil)

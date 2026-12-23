@@ -97,12 +97,6 @@
 	     (and (null x) (>= size 0) size)))
     (and (> size 0) (1- size))))
 
-(defun cl--simple-exprs-p (xs)
-  "Map `cl--simple-expr-p' to each element of list XS."
-  (while (and xs (cl--simple-expr-p (car xs)))
-    (setq xs (cdr xs)))
-  (not xs))
-
 (defun cl--safe-expr-p (x)
   "Check if no side effects."
   (or (not (and (consp x) (not (memq (car x) '(quote function cl-function)))))

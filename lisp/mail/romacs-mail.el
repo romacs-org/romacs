@@ -324,7 +324,7 @@ RETIRING is t for one that ends: what is queued goes to the next."
   rpc ready refused retiring hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  queued retry-timer (attempts 0) spawned)
+  queued retry-timer (attempts 0) spawned connecting)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -501,18 +501,24 @@ process this one starts and does not keep."
       t)))
 
 (defun romacs-mail--try-socket (conn)
-  "Attempt a non-blocking local socket connection for CONN; non-nil on success."
+  "Attempt a local socket connection for CONN; nil when it is to be retried.
+A full listener makes it wait, and CONN can be given up meanwhile.  A
+\\[keyboard-quit] ends that wait alone: CONN has requests of others queued."
   (let ((socket (romacs-mail-socket-path)))
-    (condition-case nil
-        (let ((proc (make-network-process
-                     :name "romacs-mail" :family 'local :service socket
-                     :noquery t :coding 'no-conversion
-                     :filter #'romacs-mail--filter
-                     :sentinel #'romacs-mail--sentinel)))
-          (process-put proc 'romacs-mail-conn conn)
-          (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn))
-          t)
-      (error nil))))
+    (setf (romacs-mail--conn-connecting conn) t)
+    (unwind-protect
+        (condition-case nil
+            (let ((proc (make-network-process
+                         :name "romacs-mail" :family 'local :service socket
+                         :noquery t :coding 'no-conversion
+                         :filter #'romacs-mail--filter
+                         :sentinel #'romacs-mail--sentinel)))
+              (if (not (eq conn romacs-mail--conn)) (delete-process proc)
+                (process-put proc 'romacs-mail-conn conn)
+                (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn)))
+              t)
+          ((error quit) (not (eq conn romacs-mail--conn))))
+      (setf (romacs-mail--conn-connecting conn) nil))))
 
 (defun romacs-mail--retry-connect ()
   "Timer callback retrying socket connection after spawning the daemon."
@@ -532,6 +538,7 @@ process this one starts and does not keep."
   "Ensure a non-blocking connection to the `romacs-mail' daemon is active."
   (if (and romacs-mail--conn
            (or (romacs-mail--socket-live-p romacs-mail--conn)
+               (romacs-mail--conn-connecting romacs-mail--conn)
                (romacs-mail--conn-retry-timer romacs-mail--conn)))
       romacs-mail--conn
     (let ((conn (romacs-mail--conn-make)))
@@ -565,6 +572,9 @@ to be written: when it returns nil the request is not, and CALLBACK gets
 an error of kind `withdrawn'."
   (let ((conn (romacs-mail-connect)))
     (cond
+     ((not (eq conn romacs-mail--conn))
+      (romacs-mail--fail-callbacks
+       (list callback) (romacs-mail--error "unavailable" "Mail daemon disconnected")))
      ((romacs-mail-connected-p) (romacs-mail--dispatch-request conn method params callback admit))
      ((romacs-mail--conn-refused conn)
       (when callback (funcall callback nil (romacs-mail--conn-refused conn)))
@@ -735,8 +745,12 @@ ended before it was ready would end so again: the next request starts it."
       (cond
        (retiring
         (let ((next (romacs-mail-connect)))
-          (setf (romacs-mail--conn-queued next)
-                (append (romacs-mail--conn-queued next) (nreverse waiting)))))
+          (if (eq next romacs-mail--conn)
+              (setf (romacs-mail--conn-queued next)
+                    (append (romacs-mail--conn-queued next) (nreverse waiting)))
+            ;; It was given up while its connect waited.
+            (romacs-mail--fail-callbacks
+             (mapcar #'caddr waiting) (romacs-mail--error "unavailable" "Mail daemon disconnected")))))
        ((null unready) (romacs-mail--schedule-reconnect))
        ((equal "upgrading" (gethash "kind" (gethash "data" unready)))
         (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"

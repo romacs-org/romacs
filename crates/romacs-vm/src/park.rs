@@ -95,7 +95,7 @@ impl Vm {
     /// As `run_turn`'s.
     pub fn run_redisplay_turn(&mut self, id: TurnId) -> Result<Option<Wait>> {
         if self.redisplay_inhibited()? { return Ok(None); }
-        self.run_pre_redisplay()?;
+        self.run_undeferred_pre_redisplay()?;
         self.display_state.hooks_ran_as_turn = true;
         if self.window_change_unchanged()? { return Ok(None); }
         self.begin_turn()?;

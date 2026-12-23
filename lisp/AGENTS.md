@@ -37,8 +37,7 @@ Keep the root free of .el files. Keep library names stable when moving files.
 
 ## Tests
 - `python3 tools/romacs-lint FILE` checks touched files against the machine
-  and merge-base. No new findings. Check actual behavior with ERT or
-  `python3 tools/test-elisp` for romacs-deftest files.
+  and merge-base. No new findings. Check actual behavior with ERT.
 - Run `python3 tools/lib/smells.py report-inherited` to find long functions
   and files in inherited libraries. Check their callers before extracting
   a pure operation. Preserve observable results and side effects in tests.

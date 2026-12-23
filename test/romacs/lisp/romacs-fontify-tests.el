@@ -357,5 +357,24 @@ no worker: `isolate-spawn' answers a future that never resolves."
                 (should (romacs-fontify-tests--rearmed-p token)))))
         (romacs-fontify-tests--kill buffers dir)))))
 
+(ert-deftest romacs-fontify-scan-ends-when-jit-lock-defers ()
+  "A worker whose session defers fontification still fontifies its text."
+  (let ((buffer (generate-new-buffer "*fontify scan*")) (steps 0))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert romacs-fontify-tests--text)
+          (emacs-lisp-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (should jit-lock-mode)
+          (let ((jit-lock-defer-time 0.2) (jit-lock-defer-timer (timer-create)) (jit-lock-defer-buffers nil)
+                (step (symbol-function 'jit-lock-function)))
+            (cl-letf (((symbol-function 'jit-lock-function)
+                       (lambda (start)
+                         (when (> (setq steps (1+ steps)) 100) (error "No progress"))
+                         (funcall step start))))
+              (funcall (eval romacs-fontify--job-scan t) (point-min) (point-max))))
+          (should-not (text-property-not-all (point-min) (point-max) 'fontified t)))
+      (kill-buffer buffer))))
+
 (provide 'romacs-fontify-tests)
 ;;; romacs-fontify-tests.el ends here

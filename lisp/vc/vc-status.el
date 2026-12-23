@@ -411,12 +411,13 @@ A write under way is never stopped; the read after one is, ending it."
 
 (add-hook 'vc-ops-changed-functions #'vc-status--repository-changed)
 
-(defun vc-status--marks-changed (_file)
-  "Reviewed marks changed: refresh worktree progress in live status buffers."
+(defun vc-status--marks-changed (file)
+  "The reviewed marks FILE changed: show the progress in its repository's
+status buffers."
   (dolist (buffer vc-status--buffers)
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (vc-status-worktrees-summary)
+        (when (and (vc-status-worktrees-summary) (equal (vc-change--marks-file) file))
           (vc-status-worktrees--recompute)
           (vc-status--worktrees-changed))))))
 
@@ -528,40 +529,47 @@ argument), the Untracked section's too.  Conflicts are left alone."
     (ignore-errors (delete-directory dir)))
   (ignore-errors (delete-directory directory)))
 
-(defun vc-status--delete (status change files &optional directory)
-  "Delete FILES, untracked paths of STATUS's repository, then refresh STATUS."
+(defun vc-status--unlinked-path (file root)
+  "FILE's path under ROOT, a true name; refused once a link leads there."
+  (let* ((path (vc-change-path file root)) (parent (file-name-directory path)))
+    (unless (equal (file-truename parent) parent) (error "%s is behind a link now" file))
+    path))
+
+(defun vc-status--delete (status change root files &optional directory)
+  "Delete FILES, untracked paths under ROOT, then refresh STATUS.
+ROOT is a true name from before the question (`vc-status--unlinked-path')."
   (with-current-buffer status
     (vc-change-write
      "discarded"
      (lambda ()
-       (let ((root (vc-status--root)))
-         (dolist (file files)
-           (let ((path (expand-file-name file root)))
-             (when (or (file-symlink-p path) (file-regular-p path))
-               (delete-file path delete-by-moving-to-trash))))
-         (when directory (vc-status--remove-empty-directories (expand-file-name directory root))))
+       (dolist (file files)
+         (let ((path (vc-status--unlinked-path file root)))
+           (when (or (file-symlink-p path) (file-regular-p path))
+             (delete-file path delete-by-moving-to-trash))))
+       (when directory (vc-status--remove-empty-directories (vc-status--unlinked-path directory root)))
        (vc-change-applied status change "discarded" nil)))))
 
-(defun vc-status--confirm-delete (status change directory files error)
-  "Ask to delete FILES in DIRECTORY, then do; ERROR says why listing failed."
+(defun vc-status--confirm-delete (status change root directory files error)
+  "Ask to delete FILES in ROOT's DIRECTORY, then do; ERROR says why listing failed."
   (cond (error (message "Not discarded: %s" error))
         ((not (vc-change--current-p status change)))
         ((null files) (message "No untracked file in %s" directory))
         ((y-or-n-p (format "Delete the %d untracked %s in %s? " (length files)
                            (if (cdr files) "files" "file") directory))
-         (vc-status--delete status change files directory))))
+         (vc-status--delete status change root files directory))))
 
 (defun vc-status--discard-untracked (entry)
   "Delete ENTRY's untracked file or directory after asking."
   (let ((file (plist-get entry :file))
         (status (current-buffer))
+        (root (file-truename (vc-status--root)))
         (change vc-change--change))
     (cond ((not (string-suffix-p "/" file))
-           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change (list file))))
+           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list file))))
           (t (message "Listing the untracked files in %s..." file)
              (vc-call-backend (vc-change-backend-name change) 'untracked-files (vc-status--root) file
                               (lambda (files error)
-                                (run-at-time 0 nil #'vc-status--confirm-delete status change file files error)))))))
+                                (run-at-time 0 nil #'vc-status--confirm-delete status change root file files error)))))))
 
 (defun vc-status-discard ()
   "Discard what point is on: lines in a hunk, a hunk, a file, an untracked
@@ -626,7 +634,7 @@ a file's line, the full review dashboard, or toggle a section."
   (if (vc-status-worktrees-at-point)
       (vc-status-worktrees-status)
     (let ((file (or (vc-change-file-section) (user-error "Not on a file or worktree"))))
-      (find-file-other-window (expand-file-name (plist-get (romacs-section-data file) :file) (vc-status--root))))))
+      (find-file-other-window (vc-change-path (plist-get (romacs-section-data file) :file) (vc-status--root))))))
 
 (defun vc-status-copy ()
   "Copy the identifier at point: worktree branch, commit id, file or branch."

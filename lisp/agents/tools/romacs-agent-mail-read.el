@@ -23,6 +23,7 @@
 (declare-function romacs-mail-find-view-buffer "romacs-mail-bridge" (thread &optional message))
 (declare-function romacs-mail-open-thread-buffer "romacs-mail-bridge" (thread &optional query keep-unread))
 
+(declare-function romacs-mail-attachment-file "romacs-mail-commands" (name dest))
 (defvar romacs-mail-snippets-functions)
 
 (defconst romacs-agent-mail--total-body-budget 60000
@@ -267,10 +268,13 @@ ROWS, and call ON-READY."
          (att-name (or (gethash "name" att) (format "part-%s" att-part)))
          (ctype (or (gethash "type" att) "application/octet-stream"))
          (saved (when save-to
-                  (let* ((dest (expand-file-name save-to))
-                         (target (if (file-directory-p dest) (expand-file-name att-name dest) dest)))
+                  (require 'romacs-mail-commands)
+                  (let ((target (romacs-mail-attachment-file att-name save-to)))
                     (make-directory (file-name-directory target) t)
-                    (copy-file path target t)
+                    (condition-case nil
+                        (copy-file path target)
+                      (file-already-exists
+                       (user-error "%s exists already: save to another file" target)))
                     target)))
          (obj (romacs-mcp--object
                "message" message "part" att-part "name" att-name "type" ctype

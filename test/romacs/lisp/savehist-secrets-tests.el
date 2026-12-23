@@ -190,5 +190,26 @@ ONLY the additional ones when non-nil."
     (should (equal (savehist-secrets-tests--value text 'savehist-secrets-tests--a) '((forward-char 3))))
     (should (eq (savehist-secrets-tests--value text 'savehist-secrets-tests--b) 'unsaved))))
 
+(defun savehist-secrets-tests-log-in (password)
+  "A command given a PASSWORD, as `documents-password' is."
+  (interactive (list (read-passwd "Password: ")))
+  (ignore password))
+
+(ert-deftest savehist-secrets-typed-password-is-no-command ()
+  ;; Typed, it carries no mark: the command it was given to is not recorded,
+  ;; and an agent looking at the prompt meanwhile sees stars.
+  (require 'romacs-mcp-session)
+  (let* ((command-history nil) (executing-kbd-macro t) (seen nil)
+         (unread-command-events (append (string-to-list "hunter2") (list 'f5 ?\r))))
+    (minibuffer-with-setup-hook
+        (:append (lambda ()
+                   (use-local-map (copy-keymap (current-local-map)))
+                   (local-set-key [f5] (lambda () (interactive)
+                                         (setq seen (json-serialize (romacs-mcp-session--minibuffer nil 5)))))))
+      (call-interactively #'savehist-secrets-tests-log-in t))
+    (should (string-search "\"contents\":\"*******\"" seen))
+    (should-not (string-search "hunter2" seen))
+    (should-not (string-search "hunter2" (prin1-to-string command-history)))))
+
 (provide 'savehist-secrets-tests)
 ;;; savehist-secrets-tests.el ends here

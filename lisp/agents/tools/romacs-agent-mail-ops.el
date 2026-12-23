@@ -463,15 +463,18 @@ ADMIT is checked before the fetch goes out."
         nil #'identity))
       (_ (user-error "Unknown mail_draft action %S; expected create, list, get, update, or discard" action)))))
 
-(defun romacs-agent-mail--kill-draft (buf)
-  "Kill the compose buffer BUF, if it lives, without asking."
-  (when (buffer-live-p buf)
+(defun romacs-agent-mail--kill-draft (buf &optional tick)
+  "Kill the compose buffer BUF, if it lives, without asking.
+With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
+  (when (and (buffer-live-p buf)
+             (or (null tick) (eql tick (buffer-chars-modified-tick buf))))
     (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
 
 (defun romacs-agent-mail--sent (result encoded buf resolve)
   "Answer RESOLVE that the server took ENCODED, as the daemon's RESULT says.
-Then tag the message replied to and kill the compose buffer BUF: neither
-can make the mail unsent, so what fails there is only told."
+Then tag the message replied to and kill the compose buffer BUF, unless it
+was edited since: neither can make the mail unsent, so what fails there is
+only told."
   (let* ((summary (plist-get encoded :summary))
          (replied-id (plist-get encoded :replied-id))
          (copy-error (gethash "sent_copy_error" result)))
@@ -487,28 +490,33 @@ can make the mail unsent, so what fails there is only told."
     (dolist (step (list (lambda ()
                           (when (and (stringp replied-id) (not (string-empty-p replied-id)))
                             (romacs-mail-tag-message replied-id '("replied") nil)))
-                        (lambda () (romacs-agent-mail--kill-draft buf))))
+                        (lambda () (romacs-agent-mail--kill-draft buf (plist-get encoded :tick)))))
       (condition-case failure
           (funcall step)
         ((error quit) (message "Mail sent, but then: %s" (error-message-string failure)))))))
 
-(defun romacs-agent-mail--send-failed (err encoded owned-buf reject)
+(defun romacs-agent-mail--send-failed (err encoded release owned-buf reject)
   "Answer REJECT that ENCODED was not sent, or may have been, as ERR says.
-The transient compose buffer OWNED-BUF goes, and so does the spool file
-unless the server may have the message: that file is kept, and named."
+The transient compose buffer OWNED-BUF goes.  Unless the server may have
+the message, so does the spool file, and RELEASE is called to let the
+caller's draft be sent again; else that file is kept, and named."
   (let* ((spool (plist-get encoded :spool))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (file (and unconfirmed (romacs-mail-send-keep-unsaved spool unconfirmed))))
+    ;; First: what follows can quit.
+    (unless unconfirmed (funcall release))
     (funcall reject (cond (file (format "%s (the message is in %s)" unconfirmed file))
                           (unconfirmed)
                           (t (romacs-agent-mail--err-text err))))
     (unless unconfirmed (ignore-errors (delete-file spool)))
     (romacs-agent-mail--kill-draft owned-buf)))
 
-(defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject &optional admit)
+(defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject
+                                                 &optional admit release)
   "Send ENCODED plist via daemon (or return dry-run) and clean up buffers.
 DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer.
-ADMIT is asked as the send is written, as in `romacs-mail-request'."
+ADMIT is asked as the send is written, as in `romacs-mail-request'.
+RELEASE is called when DRAFT-BUF may be sent again."
   (let ((spool (plist-get encoded :spool))
         (from (plist-get encoded :from))
         (summary (plist-get encoded :summary)))
@@ -527,7 +535,7 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
        "send" (romacs-agent-rpc-object "path" spool "from" from)
        (lambda (result err)
          (if err
-             (romacs-agent-mail--send-failed err encoded owned-buf reject)
+             (romacs-agent-mail--send-failed err encoded (or release #'ignore) owned-buf reject)
            (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))
        admit))))
 
@@ -538,15 +546,28 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
   (let* ((draft-name (romacs-agent-mail--nonempty-arg arguments "draft"))
          (mode (or (romacs-mcp-arg arguments "mode") "compose"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
-         (dispatched nil))
+         (dispatched nil) (claimed nil)
+         ;; Once: a later send of the draft has a claim of its own.
+         (release (lambda ()
+                    (when claimed (romacs-agent-mail--release-draft (prog1 claimed (setq claimed nil)))))))
     (romacs-agent-mail--defer
      romacs-agent-mail--long-timeout
      (lambda (resolve reject waiting-p)
        (cl-labels ((send (draft owned)
-                     (romacs-agent-mail--send-encoded
-                      (romacs-agent-mail--encode-to-spool (or draft owned)) draft owned dry-run resolve reject
-                      ;; Signing and a starting daemon can outlast the request.
-                      (lambda () (setq dispatched (funcall waiting-p)))))
+                     (let ((buf (or draft owned)))
+                       ;; Before signing, which can wait and let another send in.
+                       (unless dry-run
+                         (romacs-agent-mail--claim-draft buf)
+                         (setq claimed draft))
+                       (condition-case err
+                           (romacs-agent-mail--send-encoded
+                            (romacs-agent-mail--encode-to-spool buf) draft owned dry-run resolve reject
+                            ;; Signing and a starting daemon can outlast the request.
+                            (lambda () (setq dispatched (funcall waiting-p)))
+                            release)
+                         ((error quit)
+                          (unless dispatched (funcall release))
+                          (signal (car err) (cdr err))))))
                    (finish (orig-msg)
                      ;; Spares a retired request the composing and signing.
                      (when (funcall waiting-p)
@@ -559,7 +580,8 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
          (cond (draft-name (send (romacs-agent-mail--find-draft-buffer draft-name) nil))
                ((equal mode "compose") (finish nil))
                (t (romacs-agent-mail--fetch-target-message arguments #'finish reject)))))
-     nil
+     ;; The daemon can take minutes to start, and to say that nothing went.
+     (lambda () (unless dispatched (funcall release)))
      ;; Once dispatched the answer still comes, and tidies up.
      (lambda (why)
        (if dispatched (romacs-mail-send-unconfirmed-text why)

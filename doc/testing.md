@@ -10,13 +10,17 @@ working on a branch and landing it.
 | --- | --- | --- |
 | Rust | A named test, then `make gate-small` | `make gate-full` |
 | Lisp | `make quick`, `make check-MODULE` or a named test | `make check` |
-| Source rules and Python | The affected test module | `python3 tools/check-derived` |
+| Source rules and Python | `tools/check-source-rules` or the affected test module | `python3 tools/check-derived` |
 | Documentation only | Check references and examples | `python3 tools/lib/agents_md.py check` for instructions |
 
 `make quick` selects changed-crate unit targets, affected test files, Python
 suites, runtime Lisp lint and focused ERT suites. It checks affected source
 inventories and VM source rules. Changes to `subr.el` and `files.el` also
 run named Rust readers and bootstrap checks, which may need a build.
+Rust builds incrementally with the `stage` profile. Tests that measure
+instructions, stack or machine code need the gate build, so quick leaves
+them out and says how many the package has. It runs a package in that build when you change one of
+their integration test files. Run those your change affects as below.
 Other Lisp edits stay on the Lisp and Python path. For changes to other
 pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
 tests explicitly or expect their form counts to be checked at the full gate.
@@ -57,8 +61,14 @@ name its JUnit file or a gate run's directory. State one above the test as
 `// SLOW: reason`. It reports and fails nothing, as load stretches wall time.
 
 Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default, keeps
-`CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Use `--profile gate`
-for compute-heavy loading and oracle tests.
+`CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Both `dev-fast` and
+`stage` rebuild incrementally. Use `--profile stage` for tests too slow in
+`dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
+`gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
+which only a `--profile gate` build judges. Landing does not run them, so run
+those your change affects before submitting. Under Forge the same three builds
+are `forge focus CRATE [FILTER]`, `forge focus CRATE [FILTER] --optimized` and,
+for the gate build, `forge check tests -p CRATE --lib` or `--test TARGET`.
 
 In romacs-vm and romacs-vm-gui the gate builds groups of integration files
 together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,
@@ -113,9 +123,6 @@ Check new lint findings with
   unmatched and entirely skipped or filtered inputs make the run incomplete
   (runner exit 2). Other suites still run and failures take precedence (exit 1).
   Keep `make check` for acceptance.
-- For `romacs-deftest` files in [the Romacs suite](../test/romacs/romacs-test/)
-  use `python3 tools/test-elisp` with file arguments, `--test` or `--match`.
-  Use `--core` for the bare VM.
 - For a single ERT case, pass the file and test name to the runner, for example
   `python3 tools/test-ert --file test/romacs/lisp/process-read-tests.el --selector '(member process-read-carries-an-unfinished-character)'`.
 - For a suite run `make check-list` to find modules. Run one with

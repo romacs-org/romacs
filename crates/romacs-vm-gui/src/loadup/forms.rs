@@ -1,7 +1,7 @@
 //! Find top-level forms and literal load sites without evaluating any Lisp.
 use super::{Site, Span};
 
-pub(super) fn scan_forms(source: &str, collect_loads: bool) -> Result<(Vec<Span>, Vec<Site>), String> {
+pub(super) fn scan_forms(source: &str) -> Result<(Vec<Span>, Vec<Site>), String> {
     let bytes = source.as_bytes();
     let mut spans = vec![];
     let mut sites = vec![];
@@ -30,7 +30,7 @@ pub(super) fn scan_forms(source: &str, collect_loads: bool) -> Result<(Vec<Span>
             b'(' => {
                 if depth == 0 { start = (offset, line); }
                 depth += 1;
-                if collect_loads && let Some(name) = load_name(&source[i..], line)? {
+                if let Some(name) = load_name(&source[i..], line)? {
                     sites.push(Site { index: sites.len() + 1, name, line, form: spans.len(), byte: offset });
                 }
                 true

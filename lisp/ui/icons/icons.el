@@ -106,9 +106,6 @@ If OBJECT is an icon, return the icon properties."
       (user-error "%s is not a valid icon" icon))
     (nth 2 props)))
 
-(defun icons--spec (icon)
-  (nth 1 (iconp icon)))
-
 (defun icons--copy-spec (spec)
   (mapcar #'copy-sequence spec))
 

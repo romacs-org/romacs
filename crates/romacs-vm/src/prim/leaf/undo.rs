@@ -6,15 +6,6 @@ impl Leaf<'_> {
         self.vm.undo_boundary().map_err(Fault::Error)
     }
 
-    /// keyboard.c `command_loop_1`'s `point_before_last_command_or_undo`:
-    /// the current buffer and its point before a command, which
-    /// `record_point` puts in the undo list when the command's first change
-    /// is elsewhere.
-    pub(crate) fn note_command_point(&mut self) -> super::super::Out {
-        self.vm.note_command_point().map_err(Fault::Error)?;
-        Ok(Value::NIL)
-    }
-
     /// `Vm::undo_quietly`, which a quit may end between entries.
     pub(crate) fn undo_quietly(&mut self, list: Value) -> super::super::Out {
         self.quittable(|cx| cx.vm.undo_quietly(list))
