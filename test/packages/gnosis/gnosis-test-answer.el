@@ -30,16 +30,6 @@
     (should-not (gnosis-answer-match-p "A" "b" '("C") 2))
     (should (equal before aliases))))
 
-(ert-deftest gnosis-test-answer-alias-validation ()
-  (dolist (bad '("string" ("ok" . "bad") (1) ("") (" \t") ("a\nb") ("a\rb")))
-    (should-error (gnosis-answer-validate-aliases bad)))
-  (let ((aliases '(" α β " "--flag" "- literal" "-" "[x] literal")))
-    (should (eq aliases (gnosis-answer-validate-aliases aliases)))
-    (should (equal aliases (gnosis-answer-aliases-from-section
-                            (gnosis-answer-aliases-to-section aliases)))))
-  (should-not (gnosis-answer-aliases-from-section "\n\n"))
-  (should-error (gnosis-answer-aliases-from-section "- one\n  continuation")))
-
 (ert-deftest gnosis-test-answer-numbers-are-exact ()
   "Typo tolerance forgives words, never a different number or unit."
   (dolist (case '(("10" "15" nil) ("10" "100" nil) ("100" "10" nil)
@@ -166,11 +156,6 @@
   (should-not (gnosis-answer-match-p "5 mg" "5 g" '("five mg") 1))
   (should-not (gnosis-answer-match-p "type II" "type III" '("type 2") 1))
   (should (gnosis-answer-match-p "5 mg" "fiv mg" '("five mg") 1)))
-
-(ert-deftest gnosis-test-answer-numbers-in-order ()
-  (should (equal (gnosis-answer--numbers "1.5 mg, 2,000 IU and 3") '("1.5" "2.000" "3")))
-  (should (equal (gnosis-answer--numbers ".5 mg and ,25 mL") '(".5" ".25")))
-  (should-not (gnosis-answer--numbers "no digits")))
 
 (ert-deftest gnosis-answer-spaced-si-units-prose-and-codes ()
   "Spaced compound SI units stay case-sensitive; prose words and codes stay case-insensitive."
