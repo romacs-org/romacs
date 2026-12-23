@@ -16,6 +16,7 @@ struct Armed {
     stop: NativeStop,
     /// It said to stop. Input that did has arrived, whether or not the host
     /// still has it queued.
+    // CELL(Plain)
     stopped: Cell<bool>,
     /// Nothing may stop a search, nor one its caller runs meanwhile.
     held: bool,
@@ -34,7 +35,6 @@ impl Armed {
     }
 }
 thread_local! {
-    // CELL(Plain)
     static ARMED: RefCell<Armed> = const { RefCell::new(Armed::idle()) };
 }
 
