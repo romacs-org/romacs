@@ -8,6 +8,7 @@
 ;;   `romacs-ui-block'   TEXT on a box, the `romacs-block' property as data
 ;;   `romacs-ui-card'    a head (icon, title, state, meta), a body, a footer
 ;;   `romacs-ui-bubble'  a short message on a box as wide as its words
+;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;
 ;; The box is a property of the whole stretch, one record however many
 ;; lines it has: no face marks its lines, no character draws its edge.  So
@@ -28,11 +29,10 @@
   "How far, in pixels, a card's box grows past its rows: (SIDES . ENDS).
 Half a blank line, so two cards one blank line apart do not touch.")
 
-(defun romacs-ui-block (text &rest look)
-  "TEXT on one box drawn behind it: LOOK is `romacs-block's plist, as :face,
-:edge, :rail, :radius, :extent and :id.  A box TEXT has already is drawn
-on this one."
-  (let ((text (copy-sequence text)) (at 0) (block (cons 'romacs-block look)))
+(defun romacs-ui-on-block (text block)
+  "TEXT on BLOCK, the very `romacs-block' value of the box it joins.
+The boxes TEXT has already are drawn on it."
+  (let ((text (copy-sequence text)) (at 0))
     (while (< at (length text))
       (let ((inner (get-text-property at 'romacs-block text))
             (next (next-single-property-change at 'romacs-block text (length text))))
@@ -43,6 +43,18 @@ on this one."
                            text)
         (setq at next)))
     text))
+
+(defun romacs-ui-block (text &rest look)
+  "TEXT on one box of its own drawn behind it: LOOK is `romacs-block's plist,
+as :face, :edge, :rail, :radius, :extent and :id."
+  (romacs-ui-on-block text (cons 'romacs-block look)))
+
+(cl-defun romacs-ui-tag (text &key look)
+  "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
+a key and what it does.  Plain, in its own faces, without one."
+  (let ((text (concat " " text " ")))
+    (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
+                     :face (romacs-ui-surface-face look) :edge t :radius 9 :extent 'inline)))
 
 (defun romacs-ui-card--padded (text)
   "TEXT, its lines and those they wrap onto standing in from the box."
@@ -61,13 +73,13 @@ on this one."
 
 (cl-defun romacs-ui-card-head (title &key look icon state state-tone meta)
   "A card's head line: ICON (a string or a `romacs-icon' role), TITLE bold in
-LOOK's colour, STATE as a pill in STATE-TONE, or muted words without one,
+LOOK's colour, STATE as a tag in STATE-TONE, or muted words without one,
 and META at the right."
   (let ((ink (romacs-ui-card--ink look)))
     (concat (romacs-ui--icon (if (and ink (stringp icon)) (propertize icon 'face ink) icon) ink)
             (propertize title 'face (if ink (list 'bold ink) 'bold))
-            (cond ((or (null state) (string-empty-p state)) "")
-                  (state-tone (concat "  " (romacs-ui-pill state :tone state-tone)))
+            (cond ((member state '(nil "")) "")
+                  (state-tone (concat "  " (romacs-ui-tag state :look state-tone)))
                   (t (concat "  " (propertize state 'face 'romacs-ui-rule-label))))
             (if meta (romacs-ui-card--meta meta) ""))))
 
@@ -82,7 +94,7 @@ and META at the right."
 
 (cl-defun romacs-ui-card (body &key head footer look id outline column)
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
-`romacs-ui-surface-tones' or a face of `romacs-ui-hue-faces', with a rail in
+`romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', with a rail in
 its colour; plain without one.  HEAD (`romacs-ui-card-head') is its first
 line, FOOTER, muted, its last.  OUTLINE draws the edge alone, no surface
 nor rail: what goes out, beside what comes in.  COLUMN stands the box in
@@ -96,12 +108,15 @@ caller leaves a blank line above and below."
     (apply #'romacs-ui-block (if column text (romacs-ui-card--padded text))
            (cdr (romacs-ui-card-look look :id id :outline outline :column column)))))
 
-(cl-defun romacs-ui-bubble (text &key look id)
+(cl-defun romacs-ui-bubble (text &key look id column)
   "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as a
-card is.  ID is as `romacs-ui-card's.  Ends in a newline."
-  (apply #'romacs-ui-block (romacs-ui-card--padded (concat (string-trim-right text "\n") "\n"))
-         `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t
-           :radius 10 :extent fit :bleed (14 . 6))))
+card is.  With COLUMN, where its caller starts its lines, the box stands
+round them there.  ID is as `romacs-ui-card's.  Ends in a newline."
+  (let ((text (concat (string-trim-right text "\n") "\n")))
+    (apply #'romacs-ui-block (if column text (romacs-ui-card--padded text))
+           `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t :radius 10 :extent fit
+             ;; Its left edge on the text's, as a card's is.
+             :left ,(or column '(14)) :bleed (14 . ,(if column 4 6))))))
 
 (provide 'romacs-ui-card)
 ;;; romacs-ui-card.el ends here

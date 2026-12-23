@@ -287,7 +287,7 @@ text has changed from since it was last coloured."
 (defun romacs-markdown--box (beg end left)
   "Draw BEG..END, a code block's whole lines, on one box LEFT columns in."
   (let ((pad (and (zerop left) "  ")))
-    (add-text-properties beg end `(romacs-block (romacs-block :face romacs-markdown-code-surface :radius 8 :left ,left :bleed (0 . 5))
+    (add-text-properties beg end `(romacs-block (romacs-block :face romacs-markdown-code-surface :radius 8 :left ,left :bleed (0 . 2))
                                    line-prefix ,pad wrap-prefix ,pad))))
 
 (defun romacs-markdown--unbox (beg end)
@@ -362,9 +362,9 @@ from FROM's on has a fence's marks.  The faces come out as
 
 (defun romacs-markdown--hidden-faces ()
   "The faces of the elements whose marks `romacs-markdown-hide-markup'
-hides: inline ones and headings."
+hides: inline ones, headings, and code blocks, whose box says as much."
   (delq nil (mapcar (lambda (kind) (alist-get kind romacs-markdown-faces))
-                    '(emphasis strong strike code heading-1 heading-2 heading-3 heading-4 heading-5 heading-6))))
+                    '(emphasis strong strike code code-block heading-1 heading-2 heading-3 heading-4 heading-5 heading-6))))
 
 (defun romacs-markdown-clear-link-invisibility (beg end)
   "Remove `romacs-markdown-link' invisibility in BEG..END without
@@ -379,11 +379,12 @@ touching other `invisible' values."
 
 (defun romacs-markdown-hide-markup (beg end)
   "Make invisible, as `romacs-markdown-markup', the marks BEG..END is
-written with around inline elements and before headings (`**', `_',
-`~~', backticks, `#'), as `romacs-markdown-fontify-region' faced them:
+written with around inline elements and code, and before headings
+\(`**', `_', `~~', backticks, `#'), as `romacs-markdown-fontify-region'
+faced them:
 the text reads as it renders.  Only those characters are hidden, never
 a line break or another element's syntax nested in them (a quote's `>',
-a link's brackets); marks of blocks (fences, quotes, tables) stay, as
+a link's brackets); marks of quotes and tables stay, as
 structure.  Link brackets and destinations carry their own
 `romacs-markdown-link' invisibility from `romacs-markdown-fontify-region'.
 A mark hidden before that is a mark no more shows again; text another

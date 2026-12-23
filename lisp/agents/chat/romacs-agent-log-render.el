@@ -141,7 +141,9 @@ call's input, or nil for a plan, shown above it."
               (let* ((props (text-properties-at at))
                      (event (list :questions (plist-get props 'romacs-agent-log-questions)
                                   :plan (plist-get props 'romacs-agent-log-plan)))
-                     (row (concat "  " (romacs-agent-log--ask-keys event))))
+                     (row (romacs-ui-on-block (concat "  " (romacs-agent-log--ask-keys event))
+                                              (plist-get props 'romacs-block))))
+                (cl-remf props 'romacs-block)
                 ;; Keep the newline so point and window markers stay on this request.
                 (add-text-properties 0 (length row) props row)
                 (goto-char at)

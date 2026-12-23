@@ -142,8 +142,8 @@ the settled ones are still dots."
                                                (error error "Error" "A failed read says what failed, in Lisp terms.")))
     (insert (romacs-ui-card text :look look :head (romacs-ui-card-head title :look look :icon icon)) "\n"))
   (insert (romacs-ui-card "The full log is one key away."
-                          :look 'romacs-ui-hue-3
-                          :head (romacs-ui-card-head "Mail lane" :look 'romacs-ui-hue-3 :icon "←"
+                          :look 'romacs-ui-hue-5
+                          :head (romacs-ui-card-head "Mail lane" :look 'romacs-ui-hue-5 :icon "←"
                                                      :state "completed" :state-tone 'success :meta "17:32")
                           :footer "A sender keeps its hue")
           "\n" (romacs-ui-card "What goes out is an outline." :outline t :head (romacs-ui-card-head "Sent"))

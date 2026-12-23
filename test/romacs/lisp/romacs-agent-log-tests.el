@@ -2181,15 +2181,16 @@ none when dropped.")
     (draw :type 'delta :text "On it.")
     (let ((text (romacs-agent-log-tests--transcript)))
       (should (string-match-p "← lead  parent\nGo on\nand on\n\nOn it." text)))
-    ;; Two in a row: each a round, the air a round opens after between them.
+    ;; Two in a row: a blank line between their cards.
     (draw :type 'input :text (concat "<romacs-message id=\"m-2\" kind=\"parent\" from=\"lead\">\nAgain\n</romacs-message>\n"
                                      "Reply to this message with romacs_task_reply(messageId=\"m-2\", text=...)."))
     (draw :type 'input :text (concat "<romacs-message id=\"m-3\" kind=\"parent\" from=\"lead\">\nThird\n</romacs-message>\n"
                                      "Reply to this message with romacs_task_reply(messageId=\"m-3\", text=...)."))
-    (should (string-match-p "Again\n\n\n← lead  parent\nThird" (romacs-agent-log-tests--transcript)))
+    (should (string-match-p "Again\n\n← lead  parent\nThird" (romacs-agent-log-tests--transcript)))
     ;; A line cut short: RET shows the rest.
-    (let ((romacs-agent-log-output-width 20) (truncate-string-ellipsis "…"))
-      (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n" (make-string 40 ?x) "\n</romacs-message>\n"
+    (let ((truncate-string-ellipsis "…"))
+      (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n"
+                                       (make-string (1+ romacs-agent-log-message-width) ?x) "\n</romacs-message>\n"
                                        "Reply to this message with romacs_task_reply(messageId=\"m-4\", text=...).")))
     (should (string-match-p "x+…\n\\.\\.\\. [^\n]* shows all" (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
@@ -2246,13 +2247,13 @@ none when dropped.")
     ;; Two prompts, two rounds: the air a round opens after between them.
     (draw :type 'input :text "one" :request 1)
     (draw :type 'input :text "two" :request 2)
-    (should (equal (romacs-agent-log-tests--transcript) "❯ one\n\n\n❯ two\n\n"))
+    (should (equal (romacs-agent-log-tests--transcript) "\n❯ one\n\n\n❯ two\n\n"))
     ;; Thinking of line breaks only, a call, then the reply: no trace of
     ;; the thinking, one blank line before the reply.
     (draw :type 'thinking :text "\n\n")
     (draw :type 'tool :state 'started :id "t1" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
     (draw :type 'delta :text "Done.")
-    (should (string-match-p "\\`❯ one\n\n\n❯ two\n\n  \\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "\\`\n❯ one\n\n\n❯ two\n\n  \\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-rounds-arrival-without-its-call-is-top-level ()
   ;; Its parent call never drawn: a round of its own at the top level.

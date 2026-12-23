@@ -489,20 +489,17 @@ of it (`romacs-agent-rows-ended'), after its mark."
     (when ended (romacs-agent-log--replace-tool-row block ended))))
 
 (defun romacs-agent-log--sent-card (block words full)
-  "Draw WORDS, what BLOCK's call sent another session, under its row, both
-on one card; RET on it shows FULL."
-  (pcase-let* ((start (romacs-agent-log-call-start block))
-               (depth (romacs-agent-log-call-depth block))
-               (`(,shown . ,count) (romacs-agent-log--lines words romacs-agent-log-output-lines))
+  "Draw WORDS, what BLOCK's call sent another session, in an outlined
+bubble under its row; RET on it shows FULL."
+  (pcase-let* ((depth (romacs-agent-log-call-depth block))
+               (indent (concat romacs-agent-log--tool-indent "  "))
+               (`(,shown . ,count) (let ((romacs-agent-log-output-width romacs-agent-log-message-width))
+                                     (romacs-agent-log--lines words romacs-agent-log-output-lines)))
                (more (romacs-agent-log--more count romacs-agent-log-output-lines words))
-               (body (replace-regexp-in-string "^" (concat romacs-agent-log--tool-indent "  ")
-                                               (propertize shown 'face 'romacs-agent-log-other)))
-               (card (romacs-ui-card (concat body (and more (concat "\n" romacs-agent-log--tool-indent "  " more)))
-                                     :outline t :column (1+ (romacs-agent-log--indent-width depth)))))
-    (romacs-agent-log--put (romacs-agent-log--indent (concat (propertize card 'romacs-agent-log-full full) "\n") depth) block)
-    (romacs-agent-log--writing
-      (put-text-property start (save-excursion (goto-char start) (line-beginning-position 2))
-                         'romacs-block (get-text-property 0 'romacs-block card)))))
+               (text (replace-regexp-in-string "^" indent (concat shown (and more (concat "\n" more)))))
+               (card (romacs-ui-bubble (propertize text 'wrap-prefix indent) :look 'muted
+                                       :column (+ (length indent) (romacs-agent-log--indent-width depth)))))
+    (romacs-agent-log--put (romacs-agent-log--indent (concat (propertize card 'romacs-agent-log-full full) "\n") depth) block)))
 
 (defun romacs-agent-log--failure (output)
   "A failed call's OUTPUT as its error says it, normalized by its driver."

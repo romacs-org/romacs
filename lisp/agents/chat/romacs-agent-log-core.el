@@ -15,6 +15,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-source)
 (require 'romacs-key-hint)
+(require 'romacs-ui-card)
 (require 'romacs-working)
 
 (declare-function romacs-agent-state "romacs-agent-core" (session))
@@ -24,6 +25,10 @@
   "How many lines of a tool's output, or of its input, a chat shows
 under its call; RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
+
+(defconst romacs-agent-log-message-width 280
+  "Columns of each line of a message between sessions that show on its
+card, where a long line wraps.")
 
 (defcustom romacs-agent-log-output-width 96
   "How many columns of each line of a tool's output a chat shows under
@@ -668,8 +673,8 @@ Offer to open the full text only when this view has that command."
 key its block binds the command to."
   (let ((map (if (romacs-agent-log--navigating-p)
                  'romacs-agent-log-mode-map 'romacs-agent-log-ask-map)))
-    (mapconcat (lambda (pair) (concat (romacs-agent-log--key (car pair) map) " " (cadr pair)))
-               (seq-partition pairs 2) "  ")))
+    (mapconcat (lambda (pair) (romacs-ui-tag (concat (romacs-agent-log--key (car pair) map) " " (cadr pair))))
+               (seq-partition pairs 2) " ")))
 
 (defun romacs-agent-log--json (value)
   "VALUE, a tool's input, as indented JSON text."

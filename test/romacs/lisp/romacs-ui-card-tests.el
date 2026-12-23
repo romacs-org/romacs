@@ -46,7 +46,7 @@
     (should (eq (plist-get look :extent) 'fit))))
 
 (ert-deftest romacs-ui-surface-faces-exist-for-every-look ()
-  (dolist (look (append (list nil) romacs-ui-surface-tones romacs-ui-hue-faces nil))
+  (dolist (look (append (list nil) romacs-ui-surface-tones romacs-ui-who-faces nil))
     (should (facep (romacs-ui-surface-face look)))))
 
 (provide 'romacs-ui-card-tests)
