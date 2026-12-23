@@ -314,7 +314,11 @@ On a persistent connection keep the rows and callbacks until echoed."
                   (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
       ((error quit)
-       (when (eq (car romacs-agent--failed) session) (setcdr romacs-agent--failed parts))
+       ;; Admission tells its caller.  A later dispatch has only the chat.
+       (if (eq (car romacs-agent--failed) session)
+           (setcdr romacs-agent--failed parts)
+         (when (and romacs-agent--write-group (not (eq (car err) 'quit)) (memq next (romacs-agent-queue session)))
+           (romacs-agent--raise session (list :type 'error :text (format "Message still queued: %s" (error-message-string err))))))
        (signal (car err) (cdr err))))))
 
 (defun romacs-agent--dispatch-one (session)

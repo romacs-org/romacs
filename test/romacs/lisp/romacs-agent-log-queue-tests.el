@@ -547,5 +547,35 @@ is; a message changed in place shows all the same, and so does usage."
         (should (= 0 (held)))
         (should (= 3 (said)))))))
 
+(ert-deftest romacs-agent-log-queue-failed-transport ()
+  (dolist (queued '(nil t))
+    (dolist (harness '(claude codex agy))
+      (romacs-agent-test-with-store
+        (make-directory (romacs-agent--state-root) t)
+        (let* ((id (romacs-agent--uuid))
+               (session (romacs-agent-test-attach
+                         (romacs-agent--make :id id :harness harness :title "test" :harness-session "thread"
+                                             :state (if queued 'running 'idle)) t))
+               failed)
+          (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+          (romacs-agent-log-queue-tests--chat session
+            (cl-letf (((symbol-function 'process-send-string)
+                       (lambda (p _) (setq failed t) (delete-process p) (error "Lost test transport"))))
+              (if queued
+                  (progn
+                    (romacs-agent-log-queue-tests--queue "later")
+                    (setf (romacs-agent-state session) 'idle)
+                    (should-error (romacs-agent--dispatch session))
+                    (should failed)
+                    (should (equal (romacs-agent-log-queue-tests--rows) '("later")))
+                    (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("later")))
+                    (should (string-search "Lost test transport" (buffer-string))))
+                (romacs-agent-log-queue-tests--compose "typed")
+                (romacs-agent-log--submit 'send)
+                (romacs-agent-log-queue-tests--answered)
+                (should failed)
+                (should-not (romacs-agent-store-queued id))
+                (should (equal (romacs-agent-log--draft) "typed"))))))))))
+
 (provide 'romacs-agent-log-queue-tests)
 ;;; romacs-agent-log-queue-tests.el ends here
