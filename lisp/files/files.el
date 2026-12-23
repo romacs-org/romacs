@@ -8731,6 +8731,8 @@ only these files will be asked to be saved."
       (server-save-buffers-kill-terminal arg)
     (save-buffers-kill-emacs arg)))
 
+(declare-function romacs-restart "warm-restart" (&optional force))
+
 (defun restart-emacs ()
   "Restart Romacs with `romacs-restart', which carries this session over."
   (interactive)
