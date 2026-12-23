@@ -748,7 +748,7 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
 ;;;###autoload
 (defun romacs-mail-resend ()
   "Retry sending the last failed spooled wire message without re-encoding.
-Ask first when the server may have it.  Its reopened draft counts as sent."
+Ask first when it may have gone.  Its reopened draft counts as sent."
   (interactive)
   (let* ((failed romacs-mail-send--last-failed)
          (spool (plist-get failed :spool))
@@ -758,7 +758,10 @@ Ask first when the server may have it.  Its reopened draft counts as sent."
          (buffer (plist-get failed :buffer)))
     (unless (and (stringp spool) (file-readable-p spool))
       (user-error "No failed spooled message to resend"))
-    (when (and (plist-get failed :unconfirmed)
+    ;; A marked draft is on its way, though it may still be signed.
+    (when (and (or (plist-get failed :unconfirmed)
+                   (and (buffer-live-p buffer)
+                        (memq 'mail (buffer-local-value 'message-sent-message-via buffer))))
                (not (y-or-n-p "The mail may have been sent.  Send it again? ")))
       (user-error "Not sent again"))
     ;; It can have gone while that was asked.

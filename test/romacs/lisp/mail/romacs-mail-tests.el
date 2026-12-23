@@ -849,8 +849,15 @@ and `fake-toasts'."
                      (should (memq 'mail (buffer-local-value 'message-sent-message-via draft))))
                     ('draft
                      (setq answer t)
-                     (with-current-buffer draft (message-send))
-                     (should (= asked (if unsure 1 0))))
+                     (let ((encode (symbol-function 'message-encode-message-body)))
+                       (cl-letf (((symbol-function 'message-encode-message-body)
+                                  (lambda ()
+                                    ;; Signing waits, and the file can be asked for then.
+                                    (setq answer nil)
+                                    (should-error (romacs-mail-resend) :type 'user-error)
+                                    (funcall encode))))
+                         (with-current-buffer draft (message-send))))
+                     (should (= asked (if unsure 2 1))))
                     ('agent
                      (let ((send (lambda ()
                                    (romacs-agent-mail--send
