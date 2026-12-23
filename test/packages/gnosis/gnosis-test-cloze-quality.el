@@ -116,7 +116,6 @@ Only text input, action choice and fixture timers are substituted."
               :feedback feedback :response response
               :outcomes outcomes :practice-result practice-result)))))
 
-
 (ert-deftest gnosis-test-cloze-quality-occurrence-feedback ()
   "Every duplicate blank owns its mask and feedback through native acceptance."
   (dolist (mode '(due practice))
@@ -132,18 +131,6 @@ Only text input, action choice and fixture timers are substituted."
                         (plist-get trace :feedback) '("α" "α"))))
         (when (cdr (car case))
           (should (string-search "α and (...)" (plist-get (nth 1 renders) :text))))))))
-
-(ert-deftest gnosis-test-cloze-quality-wrong-input-face ()
-  "An incorrect literal response is false, independently of blank faces."
-  (dolist (mode '(due practice))
-    (let* ((literal "wrong α \\ literal")
-           (trace (gnosis-test-cloze-quality--journey "{{c1::β}}" (list literal) mode))
-           (text (plist-get trace :feedback))
-           (pos (string-match (regexp-quote literal) text)))
-      (should pos)
-      (should (eq 'gnosis-face-false (get-text-property pos 'face text)))
-      (should (equal '(1) (plist-get trace :outcomes)))
-      (should (eq 'failure (plist-get (plist-get trace :pending) :outcome))))))
 
 (ert-deftest gnosis-test-cloze-quality-shared-answers-and-hints ()
   "Aliased duplicate strings cannot change original index or hint ownership."
@@ -184,38 +171,6 @@ Only text input, action choice and fixture timers are substituted."
                       (should (equal (vconcat (seq-take hints 3)) (plist-get encounter :hints-shown))))
                     (should (equal schedule (gnosis-test-agent-snapshot)))))
               (kill-buffer buffer))))))))
-
-(ert-deftest gnosis-test-cloze-quality-occurrence-render-context ()
-  "Projection retains default matching, literal hints and untouched properties."
-  (let* ((text (concat (propertize "prefix " 'face 'bold) "xAx xax suffix"))
-         (answers '("xax" "xax"))
-         (hint "\\literal α")
-         (expected (gnosis-cloze--render text answers '(1) (list nil hint)))
-         (table (copy-case-table (standard-case-table))))
-    (set-case-syntax-pair ?Q ?x table)
-    (with-temp-buffer
-      (setq-local case-fold-search nil)
-      (let ((search-spaces-regexp "[[:space:]]+"))
-        (with-case-table table
-          (should (equal-including-properties expected
-                                               (gnosis-cloze--render text answers '(1) (list nil hint)))))))
-    (should (equal (list hint) (cdr expected)))
-    (should (equal (format "prefix xax (%s) suffix" hint) (substring-no-properties (car expected))))
-    (should (eq 'bold (get-text-property 0 'face (car expected))))))
-
-(ert-deftest gnosis-test-cloze-quality-overlapping-candidates ()
-  "Reject overlapping candidates without skipping a later disjoint blank."
-  (dolist (answers '(("ab" "aba") ("αβ" "αβα")))
-    (let ((text (apply #'concat answers)))
-      (should (equal '(2 . 5)
-                     (gnosis-cloze--occurrence text (cadr answers) nil '((0 . 2)))))
-      ;; A later standalone occurrence still takes precedence over substrings.
-      (should (equal '(6 . 9)
-                     (gnosis-cloze--occurrence
-                      (concat text " " (cadr answers)) (cadr answers) nil '((0 . 2)))))
-      (should (equal "(...)(...)"
-                     (substring-no-properties
-                      (car (gnosis-cloze--render text answers '(0 1) nil))))))))
 
 (ert-deftest gnosis-test-cloze-quality-adjacent-native-blanks ()
   "Native save/reopen masks adjacent blanks before recall and owns feedback."

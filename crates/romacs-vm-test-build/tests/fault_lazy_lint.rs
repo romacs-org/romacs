@@ -8,7 +8,8 @@
 //! expectation on Clippy's `unnecessary_lazy_evaluations` lint.
 #[path = "support/source_files.rs"]
 mod source_files;
-use std::path::Path;
+#[path = "support/vm_root.rs"]
+mod vm_root;
 
 /// The calls whose argument is evaluated even when the call returns its receiver.
 const EAGER: &[&str] = &[".ok_or(", ".unwrap_or(", ".map_or(", ".unwrap_or(Err(", ".map_or(Err(", ".or(Err("];
@@ -106,10 +107,10 @@ fn eager_lines(src: &str) -> Vec<usize> {
 
 #[test]
 fn no_fault_is_built_on_success() {
-    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crate_dir = vm_root::vm_root();
     let mut sites = Vec::new();
     for path in source_files::under(&crate_dir.join("src"), Some("rs")) {
-        let rel = path.strip_prefix(crate_dir).unwrap().display().to_string();
+        let rel = path.strip_prefix(&crate_dir).unwrap().display().to_string();
         sites.extend(eager_lines(&std::fs::read_to_string(&path).unwrap()).into_iter().map(|n| format!("{rel}:{n}")));
     }
     sites.sort();
