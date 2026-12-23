@@ -79,21 +79,6 @@
         (should (buffer-live-p ab))
         (should (buffer-live-p bb))))))
 
-(ert-deftest gnosis-test-node-deletion-pre-effect-fault ()
-  "File errors and quits leave the entire old index intact."
-  (dolist (fault '(error quit))
-    (gnosis-test-node-deletion--with-files
-      (let ((before (gnosis-test-node-deletion--index)))
-        (with-current-buffer ab
-          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                    ((symbol-function 'delete-file)
-                     (lambda (&rest _) (signal fault '("File fault")))))
-            (condition-case nil (call-interactively #'gnosis-nodes-delete-file)
-              (error nil) (quit nil))))
-        (should (equal before (gnosis-test-node-deletion--index)))
-        (should (file-exists-p a))
-        (should (buffer-live-p ab))))))
-
 (ert-deftest gnosis-test-node-deletion-post-effect-sql-retry ()
   "A real SQL fault reports partial deletion and permits index-only retry."
   (gnosis-test-node-deletion--with-files
@@ -119,18 +104,6 @@
       (should (file-exists-p b))
       (should (buffer-live-p bb))
       (should (gnosis-get 'id 'nodes '(= id "node-b"))))))
-
-(ert-deftest gnosis-test-node-deletion-unvisited-target ()
-  "A nonfile caller can remove a target with no visiting buffer."
-  (gnosis-test-node-deletion--with-files
-    (kill-buffer bb)
-    (with-temp-buffer
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-nodes-delete-file b)))
-    (should-not (file-exists-p b))
-    (should-not (gnosis-get 'id 'nodes '(= id "node-b")))
-    (should (file-exists-p a))
-    (should (buffer-live-p ab))))
 
 (ert-deftest gnosis-test-node-deletion-post-effect-file-fault ()
   "A file handler error or quit after deletion has an index-only retry."

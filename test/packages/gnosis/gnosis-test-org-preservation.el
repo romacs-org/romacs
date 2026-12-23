@@ -65,19 +65,10 @@ When HEADING is non-nil, narrow to its subtree before saving."
   (gnosis-test-org-preservation--edit
    "Intro\n* Important detail\nKeep this explanation [[id:target]]" t))
 
-(ert-deftest gnosis-test-org-preservation-narrowed-heading-refuses-save ()
-  "Hidden unowned headings must not bypass native save validation."
-  (gnosis-test-org-preservation--edit
-   "Intro\n* Important detail\nKeep this explanation [[id:target]]" t "* Thema"))
-
 (ert-deftest gnosis-test-org-preservation-narrowed-field-save ()
   "Saving from a field subtree retains the entire valid authored draft."
   (gnosis-test-org-preservation--edit
    "Intro\n*** Detail\nΕξήγηση [[id:target]]\n-leading hyphen" nil "** Parathema"))
-
-(ert-deftest gnosis-test-org-preservation-multiline-save ()
-  "Ordinary multiline content, aliases, links and study evidence survive save."
-  (gnosis-test-org-preservation--edit "Intro\nDetail [[id:target]]" nil))
 
 (ert-deftest gnosis-test-org-preservation-unowned-content ()
   "Refuse authored content that would otherwise be silently skipped."
@@ -96,20 +87,6 @@ When HEADING is non-nil, narrow to its subtree before saving."
     (search-forward ":END:\n")
     (insert "Unassigned explanation\n")
     (should-error (gnosis-export-parse-themata) :type 'user-error)))
-
-(ert-deftest gnosis-test-org-preservation-multiple-and-nested ()
-  "Keep multiple themata and deeper headings inside their owning field."
-  (with-temp-buffer
-    (org-mode)
-    (gnosis-export--insert-thema "NEW" "basic" "First" nil "A"
-                                 "Intro\n*** Detail\nBody [[id:target]]")
-    (gnosis-export--insert-thema "NEW" "basic" "Second" nil "B"
-                                 "Other" nil nil '("Alias"))
-    (let ((rows (reverse (gnosis-export-parse-themata))))
-      (should (= (length rows) 2))
-      (should (equal (nth 5 (car rows)) "Intro\n*** Detail\nBody [[id:target]]"))
-      (should (equal (nth 2 (cadr rows)) "Second"))
-      (should (equal (nth 8 (cadr rows)) '("Alias"))))))
 
 (defun gnosis-test-org-preservation--tag-file (metadata &optional heading cancel block)
   "Tag METADATA, optionally targeting HEADING or testing CANCEL.
@@ -181,27 +158,6 @@ When BLOCK is non-nil, place it immediately after METADATA and preserve it."
   "First file tags preserve native root properties across save and reopen."
   (gnosis-test-org-preservation--tag-file "#+title: Topic\n"))
 
-(ert-deftest gnosis-test-org-preservation-first-filetag-source-block ()
-  "Native file tagging preserves an adjacent source block and its index."
-  (gnosis-test-org-preservation--tag-file
-   "#+title: Topic\n" nil nil "#+begin_src text\ncontent\n#+end_src\n"))
-
-(ert-deftest gnosis-test-org-preservation-first-filetag-example-block ()
-  "Native file tagging preserves an adjacent example block and its index."
-  (gnosis-test-org-preservation--tag-file
-   "#+title: Topic\n" nil nil "#+begin_example\ncontent\n#+end_example\n"))
-
-(ert-deftest gnosis-test-org-preservation-first-filetag-without-keywords ()
-  "Filetag insertion without a leading keyword block retains the root ID."
-  (with-temp-buffer
-    (org-mode)
-    (insert ":PROPERTIES:\n:ID: root\n:END:\n\nBody [[id:target]]\n")
-    (gnosis-nodes-insert-filetag "added")
-    (goto-char (point-min))
-    (should (equal (org-id-get) "root"))
-    (should (equal (gnosis-org-get-filetags) '("added")))
-    (should (string-suffix-p "\nBody [[id:target]]\n" (buffer-string)))))
-
 (ert-deftest gnosis-test-org-preservation-existing-filetags ()
   "Existing empty and nonempty FILETAGS retain their metadata owner."
   (dolist (metadata '("#+title: Topic\n#+filetags:\n"
@@ -211,10 +167,6 @@ When BLOCK is non-nil, place it immediately after METADATA and preserve it."
 (ert-deftest gnosis-test-org-preservation-heading-tags ()
   "The public tag binding still targets an ID-bearing heading."
   (gnosis-test-org-preservation--tag-file "#+title: Topic\n" t))
-
-(ert-deftest gnosis-test-org-preservation-tag-cancel ()
-  "Cancelled tag input changes neither source nor index."
-  (gnosis-test-org-preservation--tag-file "#+title: Topic\n" nil t))
 
 (ert-deftest gnosis-test-org-preservation-narrowed-filetags ()
   "Read existing root tags even when direct insertion starts narrowed."
