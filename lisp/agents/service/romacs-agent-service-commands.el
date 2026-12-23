@@ -504,7 +504,13 @@ ANSWERS to its questions.  A request is answered once
                      (cond (answers (list :answers answers)) ((equal scope "session") (list :always t)) (t t))))
               (and (stringp reason) reason) (romacs-agent-service--actor rpc))
              (romacs-agent-rpc-object "state" "written"))
-         (user-error (romacs-agent-service--fail -32011 "request-gone" (error-message-string err)))
+         (user-error
+          ;; A refused answer releases its claim.  A written one can
+          ;; still be in the approvals table until its echo arrives.
+          (if (and (not (member (car asked) (plist-get (romacs-agent-driver-state session) :answered)))
+                   (romacs-agent-service--asked-by session handle))
+              (romacs-agent-service--fail -32602 "bad-params" (error-message-string err))
+            (romacs-agent-service--fail -32011 "request-gone" (error-message-string err))))
          (error (romacs-agent-service--fail -32012 "not-live" (error-message-string err))))))))
 
 ;;; Starting sessions
