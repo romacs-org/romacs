@@ -219,6 +219,7 @@ replaces an earlier one.")
   "Begin a launch attempt of SESSION: its token."
   (romacs-agent--attempt-over session)
   (remhash session romacs-agent--pending-stops)
+  (remhash session romacs-agent--launch-ends)
   (let ((token (list 'attempt)))
     (puthash session (list token nil nil) romacs-agent--attempts)
     token))
@@ -267,6 +268,7 @@ come up."
 logged (`romacs-agent-issues-record', the usage log), its held notes
 sent through another host, unless its supervisor is RUNNING."
   (romacs-agent--raise session (list :type 'unstarted :seq (1+ (romacs-agent-seq session)) :text why))
+  (puthash session (romacs-agent-done-seq session) romacs-agent--launch-ends)
   (when (fboundp 'romacs-usage-log-note)
     (romacs-usage-log-note "agent-unstarted" :session (romacs-agent-id session) :reason why))
   (unless running (romacs-agent--no-supervisor session)))

@@ -254,6 +254,41 @@ whatever TMPDIR is); `delivered' collects wakes."
               (should (string-match-p "No such directory" (romacs-agent-reply session))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-launch-a-refusal-past-the-deadline-corrects-its-end ()
+  ;; The deadline ended the launch, its harness left running: refused after
+  ;; that, its reason is the harness's, and its parent has one end of it,
+  ;; whether or not that end had gone to it by then.
+  (require 'romacs-agent-codex)
+  (dolist (handed '(nil t))
+    (romacs-agent-launch-tests--with
+      (setf (romacs-agent-harness child) 'codex (romacs-agent-state child) 'starting (romacs-agent-caught-up child) t)
+      (let ((token (romacs-agent--attempt child)) (seq 0))
+        (cl-flet ((feed (key object)
+                    (romacs-agent--record child (romacs-mcp--object "seq" (cl-incf seq) key object)))
+                  (hand-on () (romacs-agent-tools--wake child) (romacs-agent-tools--flush parent)))
+          (cl-letf (((symbol-function 'romacs-agent--line) #'ignore))
+            (feed "note" (romacs-mcp--object "type" "run" "harness" "codex"))
+            (setf (romacs-agent-state child) 'starting)
+            (romacs-agent--attempt-due child token)
+            (should (string-match-p "did not come up" (romacs-agent-reply child)))
+            (when handed (hand-on))
+            (feed "in" (romacs-mcp--object "id" "initialize:1" "method" "initialize"
+                                            "params" (romacs-mcp--object "capabilities" (romacs-mcp--object))))
+            (feed "out" (romacs-mcp--object "id" "initialize:1" "error" (romacs-mcp--object "code" -1 "message" "bad"))))
+          (should (eq (romacs-agent-state child) 'unstarted))
+          (should (equal (romacs-agent-reply child) "Codex could not start: bad"))
+          (hand-on)
+          (should (= (length delivered) 1))
+          (should (string-match-p (if handed "did not come up" "Codex could not start: bad") (car delivered)))
+          ;; The next launch's refusal is an end of its own.
+          (romacs-agent--attempt child)
+          (setf (romacs-agent-state child) 'starting)
+          (cl-letf (((symbol-function 'romacs-agent--line) #'ignore))
+            (feed "note" (romacs-mcp--object "type" "run" "harness" "codex"))
+            (feed "out" (romacs-mcp--object "id" "initialize:2" "error" (romacs-mcp--object "code" -1 "message" "again"))))
+          (hand-on)
+          (should (= (length delivered) 2)))))))
+
 (defun romacs-agent-launch-tests--resuming (body)
   "Call BODY with an ended session that can be resumed, with no supervisor,
 and two functions: FIRE calls its launch attempt's last deadline, DUE
