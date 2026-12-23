@@ -199,20 +199,11 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
         (romacs-agent--continue existing)
       (romacs-agent--import-create id harness thread transcript cwd title provider config-dir options))))
 
-(defun romacs-agent-fork (session)
-  "Start a session going on from SESSION's conversation as it stands, in
-its directory, on its instance, model and effort, by its harness's own
-fork: SESSION's harness and its transcript are not touched, and both go
-on apart.  Its first record says what it was forked from, so its chat
-shows SESSION's transcript to there.  Refused while SESSION's harness is
-busy, or after it ended in the middle of a turn: half a turn is no state
-to go on from.  A delegating session's fork has none of its tasks: they
-go on reporting to SESSION.  A delegated task's fork works in its
-directory, the task's worktree, but has no :worktree or :branch of its
-own: the task's parent merges the task's.  Return the new session."
+(defun romacs-agent--check-fork (session)
+  "Refuse to fork SESSION unless its native transcript is current."
   (unless (romacs-agent--harness-get session :forks)
     (user-error "%s cannot fork a session" (romacs-agent--harness-get session :display)))
-  (unless (romacs-agent--harness-free-p session)
+  (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent--held-p session)))
     (user-error "Session %s is busy: fork it when it is idle" (romacs-agent-title session)))
   (when (romacs-agent-interrupted session)
     (user-error "Session %s ended in the middle of a turn: resume it, then fork it when it is idle"
@@ -222,11 +213,29 @@ own: the task's parent merges the task's.  Return the new session."
                     "Session %s is a fork with nothing of its own yet: send it a message first"
                   "Session %s has no conversation to fork yet")
                 (romacs-agent-title session)))
+  (when (or (romacs-agent-brief session)
+            (pcase (romacs-agent-harness session)
+              ('claude (romacs-agent--claude-head session))
+              ('codex (not (romacs-agent-harness-session session)))))
+    (user-error "Session %s needs a message before it can be forked" (romacs-agent-title session)))
   (let ((instance (romacs-agent--configured (romacs-agent-provider session))))
     ;; The harness finds the conversation in the directory it was kept in.
     (unless (and instance (equal (romacs-agent--config-dir instance) (romacs-agent-config-dir session)))
       (user-error "Session %s's instance %s no longer keeps its conversations where it did"
-                  (romacs-agent-title session) (romacs-agent-provider session))))
+                  (romacs-agent-title session) (romacs-agent-provider session)))))
+
+(defun romacs-agent-fork (session)
+  "Start a session going on from SESSION's conversation as it stands, in
+its directory, on its instance, model and effort, by its harness's own
+fork: SESSION's harness and its transcript are not touched, and both go
+on apart.  Its first record says what it was forked from, so its chat
+shows SESSION's transcript to there.  Refused while SESSION's harness is
+busy, after an interrupted turn, or until its native transcript reflects
+a rollback or renewal.  A delegating session's fork has none of its tasks: they
+go on reporting to SESSION.  A delegated task's fork works in its
+directory, the task's worktree, but has no :worktree or :branch of its
+own: the task's parent merges the task's.  Return the new session."
+  (romacs-agent--check-fork session)
   (romacs-agent-start (romacs-agent-cwd session) nil
                       (format "%s (fork)" (string-remove-suffix " (fork)" (romacs-agent-title session)))
                       (romacs-agent-provider session)
