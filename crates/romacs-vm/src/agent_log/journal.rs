@@ -11,6 +11,7 @@ use romacs_json::scanner::{EventKind, Scanner};
 use serde::Deserialize;
 
 use super::Transcript;
+use crate::worker_jobs::Stop;
 
 const CHUNK: usize = 1 << 16;
 
@@ -51,23 +52,38 @@ fn ends_turn(line: &[u8]) -> bool {
         && !of_subagent(line)
 }
 
-/// The turns the journal at PATH saw end, counted without parsing a line but
-/// those that end a Codex turn.
+/// The seq of LINE, a record of a harness's line: the host writes it after
+/// the line, whose own keys it so never is.
+fn seq(line: &[u8]) -> Option<u64> {
+    const KEY: &[u8] = b",\"seq\":";
+    let digits = &line[memmem::rfind(line, KEY)? + KEY.len()..];
+    let end = digits.iter().position(|byte| !byte.is_ascii_digit())?;
+    std::str::from_utf8(&digits[..end]).ok()?.parse().ok()
+}
+
+/// The turns the journal at PATH saw end up to its record of seq UPTO,
+/// counted without parsing a line but those that end a Codex turn. Seqs
+/// rise through a journal, so the first turn end past UPTO ends the count.
+/// A line with no seq is no record, which no session folds, and a last line
+/// with no newline is still being written: neither is counted.
 ///
 /// # Errors
 ///
-/// Returns any I/O error opening or reading `path`.
-pub fn count_turns(path: &Path) -> io::Result<u64> {
+/// Any I/O error opening or reading `path`, or `Interrupted` once STOP holds.
+pub(crate) fn count_turns(path: &Path, upto: u64, stop: Stop<'_>) -> io::Result<u64> {
     let mut reader = open(path)?;
     let mut line = Vec::new();
     let mut turns = 0u64;
-    while reader.read_until(b'\n', &mut line)? > 0 {
-        if ends_turn(&line) {
+    loop {
+        if stop() { return Err(io::ErrorKind::Interrupted.into()); }
+        if reader.by_ref().take(CHUNK as u64).read_until(b'\n', &mut line)? == 0 { return Ok(turns); }
+        if line.last() != Some(&b'\n') { continue; }
+        if ends_turn(&line) && let Some(seq) = seq(&line) {
+            if seq > upto { return Ok(turns); }
             turns += 1;
         }
         line.clear();
     }
-    Ok(turns)
 }
 
 #[derive(Default, Deserialize)]
@@ -292,11 +308,27 @@ mod tests {
             r#"{"out":{"id":"turn/start:9","result":{"turn":{"id":"t"}}},"seq":9}"#,
             r#"{"out":{"id":"turn/start:9","error":{"message":"refused"}},"seq":10}"#,
             r#"{"out":{"type":"turn.completed"},"seq":11}"#,
-            r#"{"out":{"type":"turn.failed"},"seq":12}"#,
+            r#"{"out":{"type":"turn.failed","seq":99},"seq":12,"t":1794600000.25}"#,
+            r#"{"out":{"type":"result"}}"#,
+            r#"{"out":{"type":"result"},"seq":13}"#,
         ];
-        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
-        assert_eq!(count_turns(&path).unwrap(), 9);
+        // The last still being written.
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let counted = [0, 3, 6, 11, 12, 13].map(|upto| count_turns(&path, upto, &|| false).unwrap());
+        assert_eq!(counted, [0, 1, 5, 8, 9, 9]);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_count_given_up_stops_within_a_long_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        std::fs::write(&path, vec![b'x'; CHUNK * 4]).unwrap();
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let stop = || looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 2;
+        let stopped = count_turns(&path, u64::MAX, &stop).unwrap_err();
+        assert_eq!(stopped.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(looks.into_inner(), 3);
     }
 }

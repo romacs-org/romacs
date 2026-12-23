@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
@@ -224,10 +224,21 @@ fn serve_agents(stream: UnixStream, service: &Path, head: Head) {
     pump(&mut ws, agents, carried, Budgeted::refill);
 }
 
+const ACCEPT_RETRY: Duration = Duration::from_millis(200);
+
+/// The connections INCOMING gives. An accept that fails (no descriptor
+/// left) is tried again shortly: the listener lives as long as its relay.
+fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>) -> impl Iterator<Item = T> {
+    incoming.filter_map(|stream| stream.inspect_err(|error| {
+        let _ = writeln!(std::io::stderr(), "romacs-relay: accept: {error}");
+        std::thread::sleep(ACCEPT_RETRY);
+    }).ok())
+}
+
 pub(super) fn serve(socket: &Path, service: &Path, page: Option<&Path>) -> Result<(), String> {
     let (listener, _lock) = listen(socket)?;
     let file = allowlist_file();
-    for stream in listener.incoming().map_while(Result::ok) {
+    for stream in accepted(listener.incoming()) {
         // Read anew for each caller: an edited allowlist counts at once.
         let allowed = allowlist(&file);
         let (service, page) = (service.to_owned(), page.map(Path::to_owned));
@@ -289,7 +300,7 @@ pub(super) fn connect(url: &str, socket: &Path) -> Result<(), String> {
     let endpoint = endpoint(url)?;
     let (listener, _lock) = listen(socket)?;
     let tls = tls();
-    for local in listener.incoming().map_while(Result::ok) {
+    for local in accepted(listener.incoming()) {
         let (url, endpoint, tls) = (url.to_owned(), endpoint.clone(), tls.clone());
         std::thread::spawn(move || connect_one(local, url, endpoint, tls));
     }
@@ -365,6 +376,15 @@ mod tests {
                    Some("another site's page"));
         // A native client sends no Origin.
         assert_eq!(refusal(&head(&["Host: box.ts.net", "Tailscale-User-Login: me@example"]), &allowed), None);
+    }
+
+    #[test]
+    fn a_failed_accept_does_not_end_the_listener() {
+        const EMFILE: i32 = 24;
+        let incoming = [Ok(1), Err(std::io::Error::from_raw_os_error(EMFILE)), Ok(2)];
+        let began = Instant::now();
+        assert_eq!(accepted(incoming.into_iter()).collect::<Vec<_>>(), [1, 2]);
+        assert!(began.elapsed() >= ACCEPT_RETRY, "it waits before it tries again");
     }
 
     #[test]
