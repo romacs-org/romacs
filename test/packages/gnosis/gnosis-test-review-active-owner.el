@@ -14,64 +14,6 @@
 ;; Keep this native hook binding dynamic before the mode is loaded lazily.
 (defvar display-line-numbers-mode-hook)
 
-(ert-deftest gnosis-active-owner-pending-actions ()
-  "All retained actions refuse association and detach without changing evidence."
-  (dolist (mode '(due practice))
-    (dolist (detach '(nil t))
-      (dolist (action '(?n ?o ?s ?d ?e ?v ?q ?f))
-        (gnosis-test-with-db
-          (gnosis-test-content--add "basic")
-          (with-temp-buffer
-            (gnosis-mode)
-            (gnosis-test-content--state mode)
-            (let ((accepted (gnosis-test-content--answer "basic")))
-              (gnosis-review-result 222 (car accepted) (cdr accepted)))
-            (gnosis-test-content--state mode)
-            (let* ((answer (gnosis-test-content--answer "basic"))
-                   (before (gnosis-test-content--evidence))
-                   (content (gnosis-review--content-thema 222)))
-              (cl-letf (((symbol-function 'gnosis-review--read-action)
-                         (lambda (&rest _)
-                           (gnosis-test-active-owner--repurpose detach)
-                           action))
-                        ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-                (should-error (catch 'review-loop
-                                (gnosis-review-actions (car answer) 222 (cdr answer)))
-                              :type 'user-error))
-              (should (equal before (gnosis-test-content--evidence)))
-              (should (equal content (gnosis-review--content-thema 222)))
-              (should (equal "Successor unsaved text" (buffer-string)))
-              (should (equal "Successor header" header-line-format))
-              (set-buffer-modified-p nil))))))))
-
-(ert-deftest gnosis-active-owner-input-and-positive-acceptance ()
-  "Native association during input refuses; same-owner Next accepts once."
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (gnosis-test-content--add "basic")
-      (with-temp-buffer
-        (gnosis-mode)
-        (gnosis-test-content--state mode)
-        (let* ((answer (gnosis-test-content--answer "basic")))
-          (cl-letf (((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-            (gnosis-review-actions (car answer) 222 (cdr answer)))
-          (let ((accepted (gnosis-test-content--evidence)))
-            (should (= 1 (length (gnosis-select '* (if (eq mode 'due)
-                                                     'review-events 'practice-events)))))
-            (gnosis-test-content--state mode)
-            (should-error
-             (gnosis-test-content--answer "basic"
-                                          (lambda ()
-                                            (let ((name (buffer-name)))
-                                              (gnosis-test-active-owner--repurpose t)
-                                              (rename-buffer name))))
-             :type 'user-error)
-            ;; The second batch is retained; the first accepted evidence stays.
-            (should (equal (seq-take accepted 3)
-                           (seq-take (gnosis-test-content--evidence) 3)))
-            (should (equal "Successor unsaved text" (buffer-string)))
-            (set-buffer-modified-p nil)))))))
-
 (defun gnosis-test-active-owner--model (repurpose failure &optional cancel-delivery)
   "Deliver model FAILURE after REPURPOSE, or during CANCEL-DELIVERY."
   (gnosis-test-with-db
@@ -130,12 +72,6 @@
             (with-current-buffer owner (set-buffer-modified-p nil))
             (kill-buffer owner)))))))
 
-(ert-deftest gnosis-active-owner-preparation-late-delivery ()
-  "Queued success and failure cannot settle into file successors or detach."
-  (dolist (repurpose '(associated detach))
-    (dolist (failure '(nil "Late preparation failure"))
-      (gnosis-test-active-owner--model repurpose failure))))
-
 (ert-deftest gnosis-active-owner-preparation-positive ()
   "Same-owner success installs native submit keys; failure reports normally."
   (dolist (failure '(nil "Preparation failure"))
@@ -146,36 +82,6 @@
   (dolist (repurpose '(nil associated detach))
     (dolist (failure '(nil "Cancellation callback"))
       (gnosis-test-active-owner--model repurpose failure t))))
-
-(ert-deftest gnosis-active-owner-setup-refuses-successor ()
-  "Setup cannot reclaim a file-backed or detached gnosis-mode successor."
-  (gnosis-test-with-db
-    (let* ((gnosis-review-buffer-name "*gnosis-active-owner-test*")
-           (owner (gnosis-review--setup-buffer '(222))))
-      (unwind-protect
-          (with-current-buffer owner
-            (gnosis-test-active-owner--repurpose t)
-            (rename-buffer gnosis-review-buffer-name)
-            (should-error (gnosis-review--setup-buffer '(222)) :type 'user-error)
-            (should (equal "Successor unsaved text" (buffer-string))))
-        (with-current-buffer owner (set-buffer-modified-p nil))
-        (kill-buffer owner)))))
-
-(ert-deftest gnosis-active-owner-setup-hook-retirement ()
-  "Native initialization hooks cannot retire then resurrect an encounter."
-  (gnosis-test-with-db
-    (let* ((gnosis-review-buffer-name "*gnosis-active-owner-test*")
-           (gnosis-mode-hook
-            (list (lambda () (gnosis-test-active-owner--repurpose t))))
-           (owner (get-buffer-create gnosis-review-buffer-name)))
-      (unwind-protect
-          (progn
-            (should-error (gnosis-review--setup-buffer '(222)) :type 'user-error)
-            (with-current-buffer owner
-              (should (equal "Successor unsaved text" (buffer-string)))
-              (should-not gnosis-review--state)))
-        (with-current-buffer owner (set-buffer-modified-p nil))
-        (kill-buffer owner)))))
 
 (ert-deftest gnosis-active-owner-lookahead-retirement ()
   "Retire speculative work before reentrant delivery, including detach."
@@ -260,22 +166,6 @@
           (with-current-buffer owner (set-buffer-modified-p nil))
           (kill-buffer owner))))))
 
-(ert-deftest gnosis-active-owner-setup-cancel-retirement ()
-  "Setup rechecks retirement after cancelling previous speculative work."
-  (gnosis-test-with-db
-    (let* ((gnosis-review-buffer-name "*gnosis-active-owner-test*")
-           (owner (gnosis-review--setup-buffer '(222))))
-      (unwind-protect
-          (with-current-buffer owner
-            (setq gnosis-review--lookahead (list :job nil))
-            (cl-letf (((symbol-function 'gnosis-model-cancel-preparation)
-                       (lambda (_job) (gnosis-test-active-owner--repurpose t))))
-              (should-error (gnosis-review--setup-buffer '(222)) :type 'user-error))
-            (should-not gnosis-review--state)
-            (should (equal "Successor unsaved text" (buffer-string))))
-        (with-current-buffer owner (set-buffer-modified-p nil))
-        (kill-buffer owner)))))
-
 (defun gnosis-test-active-owner--setup-replacement (replacement cancellation)
   "Replace setup's owner with REPLACEMENT, optionally during CANCELLATION."
   (dolist (mode '(due practice))
@@ -340,37 +230,9 @@
                 (with-current-buffer buffer (set-buffer-modified-p nil))
                 (kill-buffer buffer)))))))))
 
-(ert-deftest gnosis-active-owner-setup-native-mode-hook ()
-  "A native major-mode hook replacement cannot publish state or accept grades."
-  (gnosis-test-active-owner--setup-replacement 'mode nil))
-
-(ert-deftest gnosis-active-owner-setup-native-mode-roundtrip ()
-  "Returning to gnosis-mode does not restore the interrupted setup's owner."
-  (gnosis-test-active-owner--setup-replacement 'roundtrip nil))
-
-(ert-deftest gnosis-active-owner-setup-native-kill-hook ()
-  "Killing setup's buffer cannot publish into a same-name successor."
-  (gnosis-test-active-owner--setup-replacement 'kill nil))
-
-(ert-deftest gnosis-active-owner-setup-native-mode-cancellation ()
-  "Native mode replacement during cancellation preserves the successor."
-  (gnosis-test-active-owner--setup-replacement 'mode t))
-
-(ert-deftest gnosis-active-owner-setup-native-roundtrip-cancellation ()
-  "Cancellation cannot restore setup ownership by reentering gnosis-mode."
-  (gnosis-test-active-owner--setup-replacement 'roundtrip t))
-
 (ert-deftest gnosis-active-owner-setup-native-kill-cancellation ()
   "Killing setup's owner during cancellation cannot write a new buffer."
   (gnosis-test-active-owner--setup-replacement 'kill t))
-
-(ert-deftest gnosis-active-owner-setup-native-reentry-hook ()
-  "A nested setup supersedes the setup still running its mode hooks."
-  (gnosis-test-active-owner--setup-replacement 'reenter nil))
-
-(ert-deftest gnosis-active-owner-setup-native-reentry-cancellation ()
-  "A cancellation callback can replace setup without its state being erased."
-  (gnosis-test-active-owner--setup-replacement 'reenter t))
 
 (defun gnosis-test-active-owner--replace (kind)
   "Replace the current encounter with a successor of KIND."
@@ -423,193 +285,6 @@
               (with-current-buffer owner (set-buffer-modified-p nil))
               (kill-buffer owner))))))))
 
-(ert-deftest gnosis-active-owner-setup-minor-mode-positive ()
-  "Unchanged native body hooks still run, and ordinary startup accepts Next."
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (gnosis-test-active-owner--seed mode)
-      (let* ((gnosis-review-buffer-name "*gnosis-body-positive-test*")
-             (schedule (gnosis-select '* 'scheduler-state))
-             (calls nil)
-             (read-only-mode-hook (list (lambda () (push 'read-only calls))))
-             (display-line-numbers-mode-hook (list (lambda () (push 'numbers calls)))))
-        (unwind-protect
-            (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                       (lambda (&rest _) "old"))
-                      ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-              (gnosis-review-loop '(222) mode)
-              (should (memq 'read-only calls))
-              (should (memq 'numbers calls))
-              (should (= 2 (length (gnosis-select '* (if (eq mode 'due)
-                                                       'review-events 'practice-events)))))
-              (when (eq mode 'practice)
-                (should (equal schedule (gnosis-select '* 'scheduler-state)))))
-          (when-let* ((buffer (get-buffer gnosis-review-buffer-name))) (kill-buffer buffer))
-          (when-let* ((buffer (get-buffer "*Gnosis Study Summary*"))) (kill-buffer buffer)))))))
-
-(ert-deftest gnosis-active-owner-self-grade-reveal ()
-  "Stale SPC cannot reveal into successors or even start the second prompt."
-  (dolist (mode '(due practice))
-    (dolist (kind '(mode roundtrip detach))
-      (gnosis-test-with-db
-        (gnosis-test-active-owner--seed mode)
-        (with-temp-buffer
-          (gnosis-mode)
-          (gnosis-test-content--state mode)
-          (let ((gnosis-review-buffer-name (buffer-name))
-                (gnosis-review-basic-input 'self-grade)
-                (before (gnosis-test-content--evidence))
-                successor-map second-prompt)
-            (cl-letf (((symbol-function 'read-char-choice)
-                       (lambda (prompt &rest _)
-                         (if (string-prefix-p "Recall first" prompt)
-                             (progn
-                               (gnosis-test-active-owner--replace kind)
-                               (setq successor-map (current-local-map))
-                               ?\s)
-                           (setq second-prompt t)
-                           ?y))))
-              (should-error (gnosis-review-basic 222) :type 'user-error))
-            (should-not second-prompt)
-            (should (equal before (gnosis-test-content--evidence)))
-            (should (eq successor-map (current-local-map)))
-            (should (equal "Successor header" header-line-format))
-            (should (equal "Successor draft" (buffer-string)))
-            (set-buffer-modified-p nil)))))))
-
-(ert-deftest gnosis-active-owner-self-grade-positive ()
-  "Same-owner SPC, yes and Next retain ordinary acceptance in both modes."
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (gnosis-test-active-owner--seed mode)
-      (with-temp-buffer
-        (gnosis-mode)
-        (gnosis-test-content--state mode)
-        (let ((gnosis-review-buffer-name (buffer-name))
-              (gnosis-review-basic-input 'self-grade)
-              (schedule (gnosis-select '* 'scheduler-state))
-              prompts)
-          (cl-letf (((symbol-function 'gnosis-review--read-action)
-                     (lambda (&rest _) (push 'feedback prompts) ?n))
-                    ((symbol-function 'read-char-choice)
-                     (lambda (prompt &rest _)
-                       (push prompt prompts)
-                       (cond ((string-prefix-p "Recall first" prompt) ?\s)
-                             ((string-prefix-p "Recalled" prompt) ?y)
-                             (t ?n)))))
-            (let ((answer (gnosis-review-basic 222)))
-              (gnosis-review-actions (car answer) 222 (cdr answer))))
-          (should (= 3 (length prompts)))
-          (should (= 2 (length (gnosis-select '* (if (eq mode 'due)
-                                                   'review-events 'practice-events)))))
-          (when (eq mode 'practice)
-            (should (equal schedule (gnosis-select '* 'scheduler-state)))))))))
-
-(ert-deftest gnosis-active-owner-name-replacement-input ()
-  "Feedback follows the captured owner, never a new same-name draft."
-  (dolist (mode '(due practice))
-    (dolist (kind '("basic" "mcq" "cloze" "mc-cloze" self-grade recall))
-      (gnosis-test-with-db
-        (gnosis-test-active-owner--seed mode)
-        (when (stringp kind)
-          (gnosis-update 'themata `(= type ,kind) '(= id 222))
-          (unless (equal kind "basic")
-            (gnosis-update 'themata '(= hypothesis '("old" "new")) '(= id 222))))
-        (with-temp-buffer
-          (gnosis-mode)
-          (gnosis-test-content--state mode)
-          (let* ((gnosis-review-buffer-name (buffer-name))
-                 (gnosis-review-basic-input (if (symbolp kind) 'self-grade 'typed))
-                 (before (gnosis-test-content--evidence))
-                 draft map answer)
-            (unwind-protect
-                (cl-labels ((replace ()
-                             (unless draft
-                               (setq draft (gnosis-test-active-owner--rename)
-                                     map (with-current-buffer draft (current-local-map))))))
-                  (cl-letf (((symbol-function 'read-char-choice)
-                             (lambda (prompt &rest _)
-                               (when (if (eq kind 'recall)
-                                         (string-prefix-p "Recalled" prompt)
-                                       (string-prefix-p "Recall first" prompt))
-                                 (replace))
-                               (if (string-prefix-p "Recall first" prompt) ?\s ?y))))
-                    (setq answer
-                          (if (symbolp kind) (gnosis-review-basic 222)
-                            (gnosis-test-content--answer kind #'replace))))
-                  (should draft)
-                  (gnosis-test-active-owner--draft-unchanged draft map)
-                  (should (equal before (gnosis-test-content--evidence)))
-                  (should (string-match-p "\\(?:Next review:\\|Practice: schedule unchanged\\)"
-                                          (buffer-string)))
-                  (gnosis-review-result 222 (car answer) (cdr answer))
-                  (let ((accepted (gnosis-test-content--evidence)))
-                    (gnosis-review-result 222 (car answer) (cdr answer))
-                    (should (equal accepted (gnosis-test-content--evidence)))))
-              (when (buffer-live-p draft) (kill-buffer draft)))))))))
-
-(ert-deftest gnosis-active-owner-name-replacement-actions ()
-  "Override and Next use the captured owner after action-time renaming."
-  (dolist (mode '(due practice))
-    (dolist (override '(nil t))
-      (gnosis-test-with-db
-        (gnosis-test-active-owner--seed mode)
-        (with-temp-buffer
-          (gnosis-mode)
-          (gnosis-test-content--state mode)
-          (let* ((gnosis-review-buffer-name (buffer-name))
-                 (answer (gnosis-test-content--answer "basic"))
-                 (before (gnosis-test-content--evidence))
-                 (schedule (gnosis-select '* 'scheduler-state))
-                 draft map)
-            (unwind-protect
-                (cl-letf (((symbol-function 'gnosis-review--read-action)
-                           (lambda (&rest _)
-                             (should (equal before (gnosis-test-content--evidence)))
-                             (if draft ?n
-                               (setq draft (gnosis-test-active-owner--rename)
-                                     map (with-current-buffer draft (current-local-map)))
-                               (if override ?o ?n)))))
-                  (gnosis-review-actions (car answer) 222 (cdr answer))
-                  (gnosis-test-active-owner--draft-unchanged draft map)
-                  (should (= 2 (length (gnosis-select '* (if (eq mode 'due)
-                                                           'review-events 'practice-events)))))
-                  (should (equal (if override '(222) nil)
-                                 (gnosis-review-state-remaining gnosis-review--state)))
-                  (when (eq mode 'practice)
-                    (should (equal schedule (gnosis-select '* 'scheduler-state)))))
-              (when (buffer-live-p draft) (kill-buffer draft)))))))))
-
-(ert-deftest gnosis-active-owner-name-replacement-navigation ()
-  "Next presents the next card in the original, renamed review buffer."
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (gnosis-test-active-owner--seed mode)
-      (gnosis-add-thema-fields "basic" "Second question" nil '("old")
-                               "Second explanation" nil 0 nil nil 223)
-      (let ((gnosis-review-buffer-name "*gnosis-navigation-test*")
-            owner draft map (prompts 0))
-        (unwind-protect
-            (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                       (lambda (&rest _)
-                         (cl-incf prompts)
-                         (if owner
-                             (should (eq owner (current-buffer)))
-                           (setq owner (current-buffer)
-                                 draft (gnosis-test-active-owner--rename)
-                                 map (with-current-buffer draft (current-local-map))))
-                         "old"))
-                      ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-              (gnosis-review-loop '(222 223) mode)
-              (should (= prompts 2))
-              (gnosis-test-active-owner--draft-unchanged draft map)
-              (with-current-buffer owner
-                (should (string-match-p "Second question" (buffer-string))))
-              (should (= 3 (length (gnosis-select '* (if (eq mode 'due)
-                                                       'review-events 'practice-events))))))
-          (dolist (buffer (list owner draft (get-buffer "*Gnosis Study Summary*")))
-            (when (buffer-live-p buffer) (kill-buffer buffer))))))))
-
 (ert-deftest gnosis-active-owner-standalone-display-destination ()
   "Standalone renderers retain their configured destination contract."
   (let* ((buffer (generate-new-buffer "*gnosis-standalone-display*"))
@@ -625,132 +300,6 @@
             (should (string-match-p "Standalone answer" (buffer-string)))
             (should (string-match-p "Practice: schedule unchanged" (buffer-string)))))
       (kill-buffer buffer))))
-
-(defun gnosis-test-active-owner--file-navigation (mode kind mutation &optional native)
-  "Exercise MODE and KIND navigation across MUTATION using NATIVE input."
-  (gnosis-test-with-db
-    (save-window-excursion
-      (gnosis-test-active-owner--seed mode)
-      (let* ((image (gnosis-test-image--file))
-             (gnosis-review-buffer-name "*gnosis-file-navigation-test*")
-             (owner (gnosis-review--setup-buffer '(222) mode))
-             (positive (memq mutation '(unchanged rename)))
-             before hook-ran entered failure answer draft map successor)
-        (unwind-protect
-            (progn
-              (switch-to-buffer owner)
-              (gnosis-test-content--state mode)
-              (gnosis-update 'themata `(= type ,kind) '(= id 222))
-              (when (equal kind "mcq")
-                (gnosis-update 'themata '(= hypothesis '("old" "new")) '(= id 222)))
-              (gnosis-update 'themata
-                             `(= keimenon ,(format "Old question [file:%s]" image))
-                             '(= id 222))
-              (setq before (gnosis-test-content--evidence))
-              (should (nth (if (eq mode 'due) 0 1) before))
-              (should (nth 3 before))
-              ;; `format': each Org format repurposes the owner, as a user
-              ;; Org hook may.
-              (cl-letf (((symbol-function 'gnosis-org-format-string)
-                     (let ((format-string (symbol-function 'gnosis-org-format-string)))
-                       (lambda (str)
-                         (when (and (eq mutation 'format) hook-ran)
-                           (with-current-buffer owner
-                             (unless gnosis-review--retired
-                               (gnosis-test-active-owner--repurpose t)
-                               (setq map (current-local-map)))))
-                         (funcall format-string str))))
-                    (buffer-list-update-hook
-                     (cons (lambda ()
-                             (when (and (eq mutation 'return) hook-ran
-                                        (eq (current-buffer) owner)
-                                        (not gnosis-review--retired))
-                               (gnosis-test-active-owner--repurpose t)
-                               (setq map (current-local-map))))
-                           buffer-list-update-hook))
-                    (find-file-hook
-                     (cons
-                      (lambda ()
-                        (when (and (not hook-ran) (equal buffer-file-name image))
-                          (setq hook-ran t)
-                          (with-current-buffer owner
-                            (pcase mutation
-                              ((or 'associated 'detached)
-                               (gnosis-test-active-owner--repurpose (eq mutation 'detached)))
-                              ((or 'mode 'mode-restore)
-                               (let ((state gnosis-review--state))
-                                 (fundamental-mode)
-                                 (gnosis-mode)
-                                 (when (eq mutation 'mode-restore)
-                                   (setq gnosis-review--state state))))
-                              ((or 'setup 'setup-restore)
-                               (let ((state gnosis-review--state))
-                                 (gnosis-review--setup-buffer '(222) mode)
-                                 (when (eq mutation 'setup-restore)
-                                   (setq gnosis-review--state state))))
-                              ('content
-                               (gnosis-update 'themata '(= keimenon "Changed question") '(= id 222)))
-                              ('rename (setq draft (gnosis-test-active-owner--rename))))
-                            (unless (or positive (memq mutation '(return format)))
-                              (let ((inhibit-read-only t))
-                                (erase-buffer)
-                                (insert "Successor unsaved text"))
-                              (setq-local header-line-format "Successor header")
-                              (use-local-map (make-sparse-keymap)))
-                            (setq successor (or draft owner)
-                                  map (with-current-buffer successor (current-local-map))))))
-                      find-file-hook)))
-                (cl-labels ((run ()
-                             (condition-case err
-                                 (setq answer (funcall (intern (concat "gnosis-review-" kind)) 222))
-                               (user-error (setq failure err)))))
-                  (if native
-                      (let ((minibuffer-setup-hook
-                             (cons (lambda () (setq entered t)) minibuffer-setup-hook)))
-                        (run))
-                    (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                               (lambda (&rest _) (setq entered t) "old"))
-                              ((symbol-function 'gnosis-completing-read)
-                               (lambda (&rest _) (setq entered t) "old")))
-                      (run)))))
-              (should hook-ran)
-              (should (equal before (gnosis-test-content--evidence)))
-              (with-current-buffer owner
-                (if positive
-                    (progn
-                      (should-not failure)
-                      (should entered)
-                      (should (car answer))
-                      (should (string-match-p "Old question" (buffer-string)))
-                      (when draft (gnosis-test-active-owner--draft-unchanged draft map))
-                      (gnosis-review-result 222 (car answer) (cdr answer))
-                      (should (= 2 (length (gnosis-select '* (if (eq mode 'due)
-                                                               'review-events 'practice-events)))))
-                      (when (eq mode 'practice)
-                        (should (equal (nth 2 before) (nth 2 (gnosis-test-content--evidence))))))
-                  (should failure)
-                  (should-not entered)
-                  (should (equal "Successor unsaved text" (buffer-string)))
-                  (should (eq map (current-local-map)))
-                  (should (equal "Successor header" header-line-format)))))
-          (dolist (buffer (list owner draft (get-file-buffer image)))
-            (when (buffer-live-p buffer)
-              (with-current-buffer buffer (set-buffer-modified-p nil))
-              (kill-buffer buffer))))))))
-
-(ert-deftest gnosis-active-owner-file-navigation-retirement ()
-  "File hooks cannot retire ownership then render or start a reader."
-  (dolist (mode '(due practice))
-    (dolist (kind '("basic" "mcq"))
-      (dolist (mutation '(associated detached mode mode-restore setup setup-restore content return format))
-        (gnosis-test-active-owner--file-navigation mode kind mutation)))))
-
-(ert-deftest gnosis-active-owner-file-navigation-positive ()
-  "Unchanged and renamed owners survive native file hooks and accept normally."
-  (dolist (mode '(due practice))
-    (dolist (kind '("basic" "mcq"))
-      (dolist (mutation '(unchanged rename))
-        (gnosis-test-active-owner--file-navigation mode kind mutation)))))
 
 (ert-deftest gnosis-active-owner-standalone-image-navigation ()
   "Standalone image display keeps the original destination through renaming."

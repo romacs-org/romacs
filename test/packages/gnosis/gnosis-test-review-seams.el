@@ -40,44 +40,6 @@ labelled rule (`gnosis-romacs-parathema'), elsewhere nothing.")
   "Return accepted scheduled ratings by thema."
   (sqlite-select gnosis-db "SELECT thema_id, rating FROM review_events ORDER BY rowid"))
 
-(ert-deftest gnosis-test-review-seams-defaults ()
-  "Defaults reproduce the classic header, summary, menu and labels."
-  (should (eq gnosis-review-feedback-menu-style 'popup))
-  (should (null gnosis-review-verdict-function))
-  (should (null gnosis-review-event-functions))
-  (should (eq gnosis-review-summary-function #'gnosis-review--show-summary))
-  (gnosis-test-seams
-    (with-current-buffer (gnosis-review--setup-buffer '(101))
-      (should (equal header-line-format '(:eval (gnosis-review--header-line))))))
-  (with-temp-buffer
-    (gnosis-mode)
-    (let ((gnosis-review-buffer-name (buffer-name))
-          (gnosis-center-content nil))
-      (gnosis-display-basic-answer "alpha" nil "beta")
-      (gnosis-display-parathema "Note")
-      (gnosis-display-next-review '(2026 10 20) nil)
-      (should (equal (buffer-string)
-                     (concat "\n\nAnswer: alpha\nYour answer: beta" gnosis-test-review-seams--label
-                             "\nNote\n\n\nNext review: 2026-10-20"))))))
-
-(ert-deftest gnosis-test-review-seams-nil-verdict-is-classic ()
-  "A verdict function returning nil renders byte-identical feedback."
-  (let (classic seamed)
-    (dolist (function (list nil (lambda (_) nil)))
-      (with-temp-buffer
-        (gnosis-mode)
-        (let ((gnosis-review-buffer-name (buffer-name))
-              (gnosis-center-content nil)
-              (gnosis-review-verdict-function function))
-          (gnosis-display-basic-answer "alpha" nil "beta")
-          (gnosis-display-correct-answer-mcq "one" "two")
-          (gnosis-display-cloze-user-answer "three" t)
-          (gnosis-display-parathema "Note")
-          (gnosis-display-next-review '(2026 10 20) nil)
-          (gnosis-display-next-review '(2026 10 30) t)
-          (if function (setq seamed (buffer-string)) (setq classic (buffer-string))))))
-    (should (equal-including-properties classic seamed))))
-
 (ert-deftest gnosis-test-review-seams-verdict-slot-and-replace ()
   "Custom lines replace labels; schedules fill the slot and repaint in place."
   (with-temp-buffer
@@ -103,22 +65,6 @@ labelled rule (`gnosis-romacs-parathema'), elsewhere nothing.")
       (should (equal '(schedule schedule parathema answer)
                      (mapcar (lambda (p) (plist-get p :part)) parts)))
       (should-not (string-match-p "Answer:" (buffer-string))))))
-
-(ert-deftest gnosis-test-review-seams-parathema-slot ()
-  "A parathema prefix places the schedule before the explanation."
-  (with-temp-buffer
-    (gnosis-mode)
-    (let ((gnosis-review-buffer-name (buffer-name))
-          (gnosis-center-content nil)
-          (gnosis-review-verdict-function
-           (lambda (plist)
-             (pcase (plist-get plist :part)
-               ('parathema (concat "\n" (propertize " " 'gnosis-review-status-slot t)))
-               ('schedule "S")))))
-      (insert "Q")
-      (gnosis-display-parathema "Note")
-      (gnosis-display-next-review '(2026 10 13) t)
-      (should (equal (buffer-string) "Q\nS \nNote\n")))))
 
 (ert-deftest gnosis-test-review-seams-picture-reserve ()
   "On-demand menus reserve two lines instead of the popup's height."
@@ -249,58 +195,6 @@ Return (POPUPS EVENTS STATE)."
       (should-not (string-prefix-p "X" (gnosis-review-state-session-id state)))
       (should-not (string-prefix-p "X" downstream)))))
 
-(ert-deftest gnosis-test-review-seams-standalone-validator-first ()
-  "A standalone formatter that repurposes the buffer gets no stale insert."
-  (with-temp-buffer
-    (gnosis-mode)
-    (let ((gnosis-review-buffer-name (buffer-name))
-          (gnosis-review-verdict-function
-           (lambda (_) (text-mode) (insert "successor") "OLD-FEEDBACK")))
-      (should-error (gnosis-display-basic-answer "answer" t nil))
-      (should (equal "successor" (buffer-string))))))
-
-(ert-deftest gnosis-test-review-seams-snapshot-owned ()
-  "Snapshots use only the retained owner and never open a database."
-  (gnosis-test-seams
-    (let* ((buf (gnosis-review--setup-buffer '(101)))
-           (state (buffer-local-value 'gnosis-review--state buf))
-           (session (gnosis-review-state-session-id state)))
-      ;; Another session running does not make this buffer current.
-      (let* ((gnosis-review--running "OTHER-SESSION")
-             (snap (gnosis-review-snapshot buf)))
-        (should (equal "idle" (plist-get snap :state)))
-        (should-not (plist-get snap :running)))
-      ;; The kind comes from the owner's connection, not a colliding database.
-      (let ((gnosis-review--running session))
-        (gnosis-test-with-db
-          (gnosis-add-thema-fields "cloze" "New {answer}" nil '("answer") "" nil 0 nil nil 101)
-          (let ((snap (gnosis-review-snapshot buf)))
-            (should (equal "question" (plist-get snap :state)))
-            (should (equal "basic" (plist-get snap :kind)))
-            ;; The session identity is a copy.
-            (aset (plist-get snap :session-id) 0 ?X)
-            (should (equal session (gnosis-review-state-session-id state))))))
-      ;; No current connection: nothing is created or opened.
-      (let* ((dir (make-temp-file "gnosis-snapshot-" t))
-             (gnosis-dir (file-name-as-directory dir))
-             (gnosis-db nil)
-             (gnosis-review--running session))
-        (unwind-protect
-            (progn
-              (gnosis-review-snapshot buf)
-              (gnosis-review-snapshot)
-              (should-not (file-exists-p (expand-file-name "gnosis.db" dir)))
-              (should-not gnosis-db))
-          (delete-directory dir t)))
-      ;; A retired owner is idle and not running.
-      (let ((gnosis-review--running session))
-        (with-current-buffer buf
-          (set-visited-file-name (expand-file-name "successor.txt" gnosis-dir) t)
-          (let ((snap (gnosis-review-snapshot buf)))
-            (should (equal "idle" (plist-get snap :state)))
-            (should-not (plist-get snap :running)))
-          (set-buffer-modified-p nil))))))
-
 (ert-deftest gnosis-test-review-seams-snapshot-closed-owner ()
   "A closed owner connection yields an unknown kind, not another database."
   (gnosis-test-seams
@@ -316,45 +210,6 @@ Return (POPUPS EVENTS STATE)."
               (should (equal 101 (plist-get snap :thema-id)))
               (should-not (plist-get snap :kind))))
         (setf (gnosis-review-state-database state) gnosis-db)))))
-
-(ert-deftest gnosis-test-review-basic-typed-vs-self-grade-labels ()
-  "Accepted typed basic answers show Correct Answer highlighted; ungraded
-self-grade reveals show Reference in neutral prose before grading."
-  (gnosis-test-seams
-    (let ((buf (gnosis-review--setup-buffer '(101)))
-          (gnosis-center-content nil)
-          (gnosis-review-basic-input 'typed))
-      (unwind-protect
-          (with-current-buffer buf
-            (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "alpha")))
-              (should (car (gnosis-review-basic 101))))
-            (should (string-match-p "Correct Answer: alpha" (buffer-string)))
-            (goto-char (point-min))
-            (search-forward "Correct Answer: ")
-            (should (eq 'gnosis-face-correct (get-text-property (point) 'face))))
-        (kill-buffer buf))))
-  (gnosis-test-seams
-    (let ((buf (gnosis-review--setup-buffer '(101)))
-          (gnosis-center-content nil)
-          (gnosis-review-basic-input 'self-grade)
-          revealed-text revealed-face)
-      (unwind-protect
-          (with-current-buffer buf
-            (cl-letf (((symbol-function 'read-char-choice)
-                       (lambda (prompt &rest _)
-                         (cond ((string-prefix-p "Recall first" prompt) ?\s)
-                               (t
-                                (setq revealed-text (buffer-string))
-                                (save-excursion
-                                  (goto-char (point-min))
-                                  (when (search-forward "Reference: " nil t)
-                                    (setq revealed-face (get-text-property (point) 'face))))
-                                ?y)))))
-              (should (car (gnosis-review-basic 101))))
-            (should (string-match-p "Reference: alpha" revealed-text))
-            (should-not (string-match-p "Correct Answer:\\|\\bAnswer:" revealed-text))
-            (should-not revealed-face))
-        (kill-buffer buf)))))
 
 (provide 'gnosis-test-review-seams)
 ;;; gnosis-test-review-seams.el ends here

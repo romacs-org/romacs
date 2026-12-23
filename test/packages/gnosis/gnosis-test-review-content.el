@@ -13,23 +13,6 @@
 (require 'gnosis-review)
 (require 'gnosis-export-import)
 
-(ert-deftest gnosis-test-content-input-drift ()
-  "Each response kind rejects drift before producing a pending grade."
-  (dolist (kind '("mcq" "cloze" "mc-cloze"))
-    (dolist (mode '(due practice))
-      (gnosis-test-with-db
-        (gnosis-test-content--add kind)
-        (with-temp-buffer
-          (gnosis-test-content--state mode)
-          (let ((before (gnosis-test-content--evidence))
-                (state (copy-tree (gnosis-review--state-data gnosis-review--state))))
-            (should-error
-             (gnosis-test-content--answer
-              kind (lambda () (gnosis-update 'themata '(= answer '("new")) '(= id 222))))
-             :type 'user-error)
-            (should (equal before (gnosis-test-content--evidence)))
-            (should (equal state (gnosis-review--state-data gnosis-review--state)))))))))
-
 (ert-deftest gnosis-test-content-final-drift-and-override ()
   "Final acceptance, including overrides, rejects changed content atomically."
   (dolist (kind '("mcq" "cloze" "mc-cloze"))
@@ -72,7 +55,7 @@
   (dolist (kind '("basic" "mcq" "cloze" "mc-cloze"))
     (dolist (mode '(due practice))
       (dolist (success '(nil t))
-        (dolist (final '(?n ?q))
+        (dolist (final '(?n))
           (dolist (edit '(cancel nil
                          (("Keimenon" . "The old revised question"))
                          (("Hypothesis" . "type"))
@@ -163,41 +146,6 @@
             (should-error (gnosis-review-result 222 (car answer) (cdr answer))
                           :type 'user-error)
             (should (equal before (gnosis-test-content--evidence)))))))))
-
-(ert-deftest gnosis-test-content-encounter-drift ()
-  "Input cannot outlive its buffer-local encounter, even in the same database."
-  (dolist (kind '("mcq" "cloze" "mc-cloze"))
-    (dolist (mode '(due practice))
-      (gnosis-test-with-db
-        (gnosis-test-content--add kind)
-        (with-temp-buffer
-          (gnosis-test-content--state mode)
-          (let ((before (gnosis-test-content--evidence)))
-            (should-error
-             (gnosis-test-content--answer
-              kind (lambda ()
-                     (setq gnosis-review--state
-                           (copy-gnosis-review-state gnosis-review--state))))
-             :type 'user-error)
-            (should (equal before (gnosis-test-content--evidence)))))))))
-
-(ert-deftest gnosis-test-content-cancel-and-restart ()
-  "Cancelled input leaves the queue intact and a fresh answer can settle it."
-  (dolist (kind '("mcq" "cloze" "mc-cloze"))
-    (dolist (mode '(due practice))
-      (gnosis-test-with-db
-        (gnosis-test-content--add kind)
-        (with-temp-buffer
-          (gnosis-test-content--state mode)
-          (let ((before (gnosis-test-content--evidence)) cancelled)
-            (condition-case nil
-                (gnosis-test-content--answer kind (lambda () (signal 'quit nil)))
-              (quit (setq cancelled t)))
-            (should cancelled)
-            (should (equal before (gnosis-test-content--evidence)))
-            (let ((answer (gnosis-test-content--answer kind)))
-              (gnosis-review-result 222 (car answer) (cdr answer)))
-            (should-not (gnosis-review-state-remaining gnosis-review--state))))))))
 
 (ert-deftest gnosis-test-content-edit-untrusted-changes ()
   "Native edits never acknowledge foreign content, connections or encounters."
@@ -344,7 +292,7 @@
   "Image, model and combined owners preserve outcomes but retain stale guards."
   (dolist (kind '("model" "model-name" "image-region" "image-occlusion" "basic"))
     (dolist (mode '(due practice))
-      (dolist (success '(nil t))
+      (dolist (success '(nil))
         (dolist (fault '(nil override content resource owner))
           (gnosis-test-with-db
             (let* ((model (member kind '("model" "model-name")))

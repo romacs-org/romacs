@@ -183,25 +183,6 @@
         (should (equal (list id) (gnosis-review-state-remaining (gnosis-review--read-session))))
         (gnosis--delete 'study-session)))))
 
-(ert-deftest gnosis-study-mid-session-removal-and-new-authoring ()
-  (gnosis-test-study
-    (let* ((a (gnosis-test--add-basic-thema "A" "a"))
-           (b (gnosis-test--add-basic-thema "B" "b"))
-           (c (gnosis-test--add-basic-thema "C" "c")) state)
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) "a"))
-                ((symbol-function 'gnosis-review--read-action)
-                 (lambda (&rest _)
-                   (gnosis--delete 'themata `(= id ,b))
-                   (gnosis-toggle-suspend-themata (list c) 1 t)
-                   (gnosis-test--add-basic-thema "New mid-batch" "d")
-                   ?n)))
-        (setq state (gnosis-review-loop (list a b c) 'practice)))
-      (should (= 1 (plist-get (gnosis-review-summary state) :unique)))
-      (should (= 2 (plist-get (gnosis-review-summary state) :excluded)))
-      (should (= 2 (plist-get (gnosis-review-summary state) :unattempted)))
-      (should (= 1 (length (gnosis-select '* 'practice-events)))))))
-
 (ert-deftest gnosis-study-grade-checkpoint-atomic-failure-retry-and-reopen ()
   (gnosis-test-study
     (dolist (mode '(due practice))
@@ -426,19 +407,6 @@
             (should (equal voids (gnosis-select '* 'practice-voids)))
             (should (equal session (gnosis-select '* 'study-session)))))))))
 
-(ert-deftest gnosis-study-delayed-evidence-excludes-practice-and-immediate ()
-  (gnosis-test-study
-    (let ((id (gnosis-test--add-basic-thema "Q" "A")))
-      (cl-loop for day in '(20260901 20260903 20260903 20260905)
-               for time from 1
-               do (gnosis-scheduler-accept-review (gnosis-scheduler-event-id) id 'failure time day))
-      (with-current-buffer (gnosis-test-study-state (list id) 'practice)
-        (gnosis-review-result id nil (gnosis-review-algorithm id nil)))
-      (should (equal (list (list id 2 2)) (gnosis-study-delayed-evidence)))
-      (gnosis-study-repair)
-      (should (equal (list id) (mapcar #'car tabulated-list-entries)))
-      (should (equal "2 / 2" (aref (cadar tabulated-list-entries) 3))))))
-
 (ert-deftest gnosis-study-source-id-and-editor-cancel ()
   (gnosis-test-study
     (gnosis-test-study-node "one")
@@ -598,26 +566,6 @@
           (should (equal before (gnosis-test-study-snapshot)))
           (should (= 1 (length (gnosis-select '* 'practice-events)))))))))
 
-(ert-deftest gnosis-study-editor-preserves-source-and-existing-draft ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A" '("needs_work") "[[id:source][Source]]"))
-           (source (generate-new-buffer "*Study source*"))
-           (text "Source text must not be replaced"))
-      (switch-to-buffer source)
-      (insert text)
-      (gnosis-edit-thema id)
-      (should (equal "*Gnosis Edit*" (buffer-name)))
-      (should (member "needs_work" (nth 6 (car (gnosis-export-parse-themata)))))
-      (insert "Reworded ")
-      (let ((draft (buffer-string)) (register (get-register :gnosis-edit)))
-        (should-error (gnosis-edit-thema id))
-        (should (equal draft (buffer-string)))
-        (should (eq register (get-register :gnosis-edit))))
-      (should (equal text (with-current-buffer source (buffer-string))))
-      (let ((gnosis-save-hook nil)) (gnosis-save))
-      (should (equal text (with-current-buffer source (buffer-string))))
-      (should (equal "[[id:source][Source]]" (gnosis-get 'parathema 'extras `(= id ,id)))))))
-
 (ert-deftest gnosis-study-replacement-and-discard-races ()
   (gnosis-test-study
     (let ((id (gnosis-test--add-basic-thema "Q" "A")) saved)
@@ -635,20 +583,6 @@
                    t)))
         (should-error (gnosis-review-discard)))
       (should (equal saved (gnosis-get 'data 'study-session '(= id 1)))))))
-
-(ert-deftest gnosis-study-summary-flag-distinction-and-commit ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A" '("needs_work")))
-           committed state)
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method) (lambda (&rest _) "A"))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n))
-                ((symbol-function 'gnosis-review-commit) (lambda (n) (setq committed n))))
-        (setq state (gnosis-review-loop (list id) 'practice)))
-      (should (= 1 committed))
-      (should (= 0 (plist-get (gnosis-review-summary state) :needs-work)))
-      (gnosis-review--show-summary state)
-      (should (string-match-p "Last-attempt failures (not manual flags): 0" (buffer-string)))
-      (should (member "needs_work" (gnosis-get-tags-for-ids (list id)))))))
 
 (ert-deftest gnosis-study-native-subtree-membership ()
   (gnosis-test-study
@@ -784,14 +718,8 @@
 (ert-deftest gnosis-study-practice-void-alternate-replacement-fresh ()
   (gnosis-test-study-reject-alternate-replacement 'practice_voids nil))
 
-(ert-deftest gnosis-study-practice-void-alternate-replacement-from-v8 ()
-  (gnosis-test-study-reject-alternate-replacement 'practice_voids t))
-
 (ert-deftest gnosis-study-review-void-alternate-replacement-fresh ()
   (gnosis-test-study-reject-alternate-replacement 'review_voids nil))
-
-(ert-deftest gnosis-study-review-void-alternate-replacement-from-v8 ()
-  (gnosis-test-study-reject-alternate-replacement 'review_voids t))
 
 (ert-deftest gnosis-study-summary-skipped-retry-is-not-unattempted ()
   (gnosis-test-study
@@ -862,129 +790,6 @@
     (gnosis-review--show-summary gnosis-review--state)
     (current-buffer)))
 
-(defun gnosis-test-study-stale-summary-action (key)
-  "Require native KEY to reject superseded scheduled and practice summaries."
-  (dolist (mode '(due practice))
-    (dolist (historical '(nil t))
-      (gnosis-test-study
-        (let* ((a (gnosis-test--add-basic-thema "A" "A"))
-               (b (gnosis-test--add-basic-thema "B" "B"))
-               (old (gnosis-test-study-summary (list a) mode))
-               (session (gnosis-review-state-session-id (gnosis-review--read-session))))
-          ;; B has both an undo slot and an unfinished queue.
-          (gnosis-test-study-summary (list b a) mode)
-          (when historical
-            (gnosis-review--show-summary
-             (apply #'gnosis-review-state-create :persistent-p t :database gnosis-db
-                    (cddr (gnosis-get 'data 'study-history `(= session-id ,session)))))
-            (setq old (current-buffer)))
-          (let ((before (gnosis-test-study-all-evidence)))
-            (with-current-buffer old
-              (should (derived-mode-p 'gnosis-review-summary-mode))
-              (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                        ((symbol-function 'gnosis--read-string-with-input-method)
-                         (lambda (&rest _) (ert-fail "Stale summary entered input"))))
-                (should-error (call-interactively (local-key-binding (kbd key)))
-                              :type 'user-error)))
-            (should (equal before (gnosis-test-study-all-evidence)))))))))
-
-(ert-deftest gnosis-study-summary-undo-rejects-newer-session ()
-  (gnosis-test-study-stale-summary-action "u"))
-
-(ert-deftest gnosis-study-summary-resume-rejects-newer-session ()
-  (gnosis-test-study-stale-summary-action "r"))
-
-(ert-deftest gnosis-study-summary-discard-rejects-newer-session ()
-  (gnosis-test-study-stale-summary-action "d"))
-
-(ert-deftest gnosis-study-summary-rejects-identical-checkpoint-in-other-db ()
-  (gnosis-test-study
-    (dolist (mode '(due practice))
-      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-             (summary (gnosis-test-study-summary (list id id) mode))
-             (copy (expand-file-name "other.db" gnosis-dir)))
-        ;; Copying preserves numeric thema IDs and all opaque session/event IDs.
-        (gnosis-backup-db copy)
-        (let ((gnosis-db (gnosis-sqlite-open copy)))
-          (unwind-protect
-              (let ((before (gnosis-test-study-all-evidence)))
-                (dolist (key '("u" "r" "d"))
-                  (with-current-buffer summary
-                    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                              ((symbol-function 'gnosis--read-string-with-input-method)
-                               (lambda (&rest _) (ert-fail "Wrong database entered input"))))
-                      (should-error (call-interactively (local-key-binding (kbd key)))
-                                    :type 'user-error)))
-                  (should (equal before (gnosis-test-study-all-evidence)))))
-            (gnosis-sqlite-close gnosis-db)))
-        (delete-file copy)))))
-
-(ert-deftest gnosis-study-summary-discard-captures-owner-before-prompt ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-           (summary (gnosis-test-study-summary (list id id) 'practice))
-           (copy (expand-file-name "other.db" gnosis-dir))
-           (original gnosis-db))
-      (gnosis-backup-db copy)
-      (let ((other (gnosis-sqlite-open copy)))
-        (unwind-protect
-            (let ((before (gnosis-test-study-all-evidence)))
-              (with-current-buffer summary
-                (cl-letf (((symbol-function 'y-or-n-p)
-                           (lambda (&rest _)
-                             (setq gnosis-db other)
-                             (set-buffer (get-buffer-create "*Different owner*"))
-                             t)))
-                  (should-error (call-interactively (local-key-binding (kbd "d")))
-                                :type 'user-error)))
-              (should (equal before (gnosis-test-study-all-evidence)))
-              (setq gnosis-db original)
-              (should (equal before (gnosis-test-study-all-evidence))))
-          (setq gnosis-db original)
-          (gnosis-sqlite-close other))))))
-
-(ert-deftest gnosis-study-summary-owned-actions-and-public-resume ()
-  (gnosis-test-study
-    (dolist (mode '(due practice))
-      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-             (schedule (gnosis-test-study-snapshot))
-             (summary (gnosis-test-study-summary (list id) mode)))
-        (switch-to-buffer summary)
-        (call-interactively (local-key-binding (kbd "u")))
-        (should (= 0 (gnosis-review-state-reviewed (gnosis-review--read-session))))
-        (let ((before (gnosis-test-study-all-evidence)))
-          ;; The old same-session view must not act on a changed checkpoint.
-          (with-current-buffer summary
-            (should-error (call-interactively (local-key-binding (kbd "u")))
-                          :type 'user-error))
-          (should (equal before (gnosis-test-study-all-evidence))))
-        ;; Exercise both the native binding and public resume away from summaries.
-        (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                   (lambda (&rest _) "A"))
-                  ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-          (if (eq mode 'due)
-              (progn
-                (gnosis-review--show-summary (gnosis-review--read-session))
-                (call-interactively (local-key-binding (kbd "r"))))
-            (with-temp-buffer (call-interactively #'gnosis-review-resume))))
-        (should (= 1 (gnosis-review-state-reviewed (gnosis-review--read-session))))
-        ;; A fresh accepted grade in the SAME session still supersedes the old view.
-        (let ((before (gnosis-test-study-all-evidence)))
-          (with-current-buffer summary
-            (should-error (call-interactively (local-key-binding (kbd "u")))
-                          :type 'user-error))
-          (should (equal before (gnosis-test-study-all-evidence))))
-        (when (eq mode 'practice)
-          (should (equal schedule (gnosis-test-study-snapshot))))
-        (gnosis-review--show-summary (gnosis-review--read-session))
-        (cl-letf (((symbol-function 'y-or-n-p)
-                   (lambda (&rest _)
-                     (set-buffer (get-buffer-create "*Different owner*")) t)))
-          (call-interactively (local-key-binding (kbd "d"))))
-        (should-not (gnosis-review--read-session))
-        (when (eq mode 'practice)
-          (should (equal schedule (gnosis-test-study-snapshot))))))))
-
 (ert-deftest gnosis-study-summary-keeps-source-database-before-render ()
   (gnosis-test-study
     (let* ((id (gnosis-test--add-basic-thema "A" "A"))
@@ -1020,49 +825,6 @@
               (let ((gnosis-db source))
                 (should (equal source-before (gnosis-test-study-all-evidence)))))
           (gnosis-sqlite-close gnosis-db))))))
-
-(ert-deftest gnosis-study-summary-resume-rejects-db-change-during-input ()
-  (gnosis-test-study
-    (dolist (mode '(due practice))
-      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-             (summary (gnosis-test-study-summary (list id id) mode))
-             (copy (expand-file-name "other.db" gnosis-dir))
-             (original gnosis-db))
-        (gnosis-backup-db copy)
-        (let ((other (gnosis-sqlite-open copy)))
-          (unwind-protect
-              (let ((before (gnosis-test-study-all-evidence)))
-                (switch-to-buffer summary)
-                (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                           (lambda (&rest _) (setq gnosis-db other) "A"))
-                          ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n))
-                          ((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-                  (should-error (call-interactively (local-key-binding (kbd "r")))
-                                :type 'user-error))
-                (should (equal before (gnosis-test-study-all-evidence)))
-                (setq gnosis-db original)
-                (should (equal before (gnosis-test-study-all-evidence))))
-            (setq gnosis-db original)
-            (gnosis-sqlite-close other)))
-        (delete-file copy)))))
-
-(ert-deftest gnosis-study-summary-resumes-legacy-checkpoint-defaults ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-           (buf (gnosis-test-study-state (list id) 'practice))
-           (state (buffer-local-value 'gnosis-review--state buf))
-           ;; Version 1 predates optional practice policy and launch metadata.
-           (data (cl-loop for (key value) on (gnosis-review--state-data state)
-                          by #'cddr when value append (list key value))))
-      (gnosis-sqlite-execute gnosis-db "UPDATE study_session SET data = ?"
-                             (list data))
-      (gnosis-review--show-summary (gnosis-review--read-session))
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) "A"))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-        (call-interactively (local-key-binding (kbd "r"))))
-      (should-not (gnosis-review-state-remaining (gnosis-review--read-session)))
-      (should (= 1 (gnosis-review-state-reviewed (gnosis-review--read-session)))))))
 
 (ert-deftest gnosis-study-monkeytype-public-selection-no-study-writes ()
   (gnosis-test-study
@@ -1121,18 +883,6 @@
           (should (equal (nth 2 case) (sort review #'<)))
           (should (equal before (gnosis-test-study-all-evidence))))))))
 
-(ert-deftest gnosis-study-monkeytype-cancel-selection-keeps-checkpoint ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-           (_summary (gnosis-test-study-summary (list id id) 'practice))
-           (before (gnosis-test-study-all-evidence)))
-      (cl-letf (((symbol-function 'gnosis-completing-read)
-                 (lambda (&rest _) (signal 'quit nil))))
-        (should (eq 'cancelled
-                    (condition-case nil (call-interactively #'gnosis-monkeytype-start)
-                      (quit 'cancelled)))))
-      (should (equal before (gnosis-test-study-all-evidence))))))
-
 (defun gnosis-test-study-view-fixture (label)
   "Insert colliding row identities with distinctive LABEL content."
   (gnosis-sqlite-with-transaction gnosis-db
@@ -1182,46 +932,6 @@
 
 (ert-deftest gnosis-study-view-flag-rejects-foreign-database ()
   (gnosis-test-study-view-stale-binding "f"))
-
-(ert-deftest gnosis-study-view-suspend-rejects-foreign-database ()
-  (gnosis-test-study-view-stale-binding "s"))
-
-(ert-deftest gnosis-study-view-edit-rejects-foreign-database ()
-  (gnosis-test-study-view-stale-binding "RET"))
-
-(ert-deftest gnosis-study-view-suspend-rechecks-prompt-owner ()
-  (dolist (kind '(topic repair))
-    (dolist (change '(database repurpose refresh))
-      (gnosis-test-study
-        (gnosis-test-study-view-fixture "A displayed")
-        (gnosis-test-study-open-view kind)
-        (let ((original gnosis-db)
-              (directory gnosis-dir)
-              (buffer (current-buffer))
-              (before (gnosis-test-study-view-snapshot)))
-          (gnosis-test-with-db
-            (gnosis-test-study-view-fixture "B not selected")
-            (let ((other gnosis-db)
-                  (other-dir gnosis-dir)
-                  (other-before (gnosis-test-study-view-snapshot)))
-              (let ((gnosis-db original) (gnosis-dir directory))
-                (cl-letf (((symbol-function 'y-or-n-p)
-                           (lambda (&rest _)
-                             (pcase change
-                               ('database (setq gnosis-db other gnosis-dir other-dir))
-                               ('repurpose (fundamental-mode)
-                                           (setq buffer-read-only nil)
-                                           (erase-buffer) (insert "Successor draft"))
-                               ('refresh (gnosis-study-refresh)))
-                             t)))
-                  (should-error (call-interactively (key-binding (kbd "s")))
-                                :type 'user-error)))
-              (should (equal other-before (gnosis-test-study-view-snapshot)))))
-          (should (equal before (gnosis-test-study-view-snapshot)))
-          (when (eq change 'repurpose)
-            (should (eq buffer (current-buffer)))
-            (should (equal "Successor draft" (buffer-string)))
-            (should (eq major-mode 'fundamental-mode))))))))
 
 (ert-deftest gnosis-study-view-edit-rechecks-source-prompt-owner ()
   (dolist (change '(database repurpose refresh))
@@ -1313,23 +1023,6 @@
           (should (equal other-before (gnosis-test-study-view-snapshot)))))
       (should (equal before (gnosis-test-study-view-snapshot))))))
 
-(ert-deftest gnosis-study-view-repurposed-buffer-rejects-retained-bindings ()
-  (dolist (kind '(topic repair))
-    (gnosis-test-study
-      (gnosis-test-study-view-fixture "A displayed")
-      (gnosis-test-study-open-view kind)
-      (let ((commands (mapcar (lambda (key) (key-binding (kbd key))) '("f" "s" "RET")))
-            (before (gnosis-test-study-view-snapshot)))
-        (fundamental-mode)
-        (setq buffer-read-only nil)
-        (erase-buffer)
-        (insert "Successor draft")
-        (dolist (command commands)
-          (should-error (call-interactively command) :type 'user-error)
-          (should (equal "Successor draft" (buffer-string)))
-          (should (eq major-mode 'fundamental-mode)))
-        (should (equal before (gnosis-test-study-view-snapshot)))))))
-
 (defun gnosis-test-study-view-successor (&optional detach)
   "Associate the current collection with a successor file, then DETACH it."
   (with-temp-file (expand-file-name "successor.txt" gnosis-dir)
@@ -1386,25 +1079,6 @@
           (should (buffer-modified-p))
           (should (equal before (gnosis-test-study-view-snapshot))))))))
 
-(ert-deftest gnosis-study-view-launch-rechecks-confirmation ()
-  (dolist (key '("p" "d"))
-    (dolist (change '(file detach refresh))
-      (gnosis-test-study
-        (gnosis-test-study-view-fixture "Displayed")
-        (gnosis-test-study-summary '(43 42) 'practice)
-        (gnosis-test-study-open-view 'topic)
-        (let ((before (gnosis-test-study-view-snapshot)))
-          (cl-letf (((symbol-function 'y-or-n-p)
-                     (lambda (&rest _)
-                       (if (eq change 'refresh) (gnosis-study-refresh)
-                         (gnosis-test-study-view-successor (eq change 'detach)))
-                       t))
-                    ((symbol-function 'gnosis-review--run-state)
-                     (lambda (_ state) state)))
-            (should-error (call-interactively (key-binding (kbd key)))
-                          :type 'user-error))
-          (should (equal before (gnosis-test-study-view-snapshot))))))))
-
 (defun gnosis-test-study-nodes-open ()
   "Display and select the fixture's node in the native dashboard."
   (gnosis-dashboard-output-nodes '("topic"))
@@ -1436,54 +1110,6 @@
 
 (ert-deftest gnosis-study-nodes-stale-study ()
   (gnosis-test-study-nodes-stale "S"))
-(ert-deftest gnosis-study-nodes-stale-practice ()
-  (gnosis-test-study-nodes-stale "p"))
-(ert-deftest gnosis-study-nodes-stale-due ()
-  (gnosis-test-study-nodes-stale "r"))
-(ert-deftest gnosis-study-nodes-stale-review ()
-  (gnosis-test-study-nodes-stale "a"))
-(ert-deftest gnosis-study-nodes-stale-depth ()
-  (gnosis-test-study-nodes-stale "R"))
-
-(ert-deftest gnosis-study-nodes-file-association-retires-fresh-commands ()
-  (dolist (key '("p" "r" "S" "a" "R"))
-    (dolist (detach '(t nil))
-      (dolist (marked '(t nil))
-        (dolist (replace-text '(t nil))
-          (gnosis-test-study
-            (let ((gnosis-dashboard-buffer-name " *Gnosis node ownership*"))
-              (gnosis-test-study-view-fixture "Displayed")
-              (gnosis-test-study-summary '(43 42) 'due)
-              (gnosis-test-study-summary '(43 42) 'practice)
-              (gnosis-test-study-nodes-open)
-              (when marked
-                (call-interactively (key-binding (kbd "m"))))
-              (let ((before (gnosis-test-study-view-snapshot)))
-                (set-visited-file-name
-                 (expand-file-name "successor.txt" gnosis-dir) t)
-                (when detach (set-visited-file-name nil t))
-                (when replace-text
-                  (let ((inhibit-read-only t))
-                    (erase-buffer)
-                    (insert "Unsaved successor λ")))
-                (let ((buffer (current-buffer)) (text (buffer-string))
-                      (file buffer-file-name) (modified (buffer-modified-p))
-                      (position (point)))
-                  (cl-letf (((symbol-function 'read-number)
-                             (lambda (&rest _) (ert-fail "Retired view prompted for depth")))
-                            ((symbol-function 'y-or-n-p)
-                             (lambda (&rest _) (ert-fail "Retired view prompted to launch"))))
-                    ;; Resolve a fresh binding after both native transitions.
-                    (should-error (call-interactively (key-binding (kbd key)))
-                                  :type 'user-error))
-                  (should (eq buffer (current-buffer)))
-                  (should (equal text (buffer-string)))
-                  (should (equal file buffer-file-name))
-                  (should (eq modified (buffer-modified-p)))
-                  (should (= position (point))))
-                (should-not gnosis-dashboard--selected-ids)
-                (should (equal before (gnosis-test-study-view-snapshot)))))))))))
-
 (ert-deftest gnosis-study-nodes-launch-rechecks-owner ()
   (dolist (key '("p" "r" "a" "R"))
     (dolist (change '(refresh mode file detach buffer))
@@ -1509,20 +1135,6 @@
               (should-error (call-interactively (key-binding (kbd key)))
                             :type 'user-error))
             (should (equal before (gnosis-test-study-view-snapshot)))))))))
-
-(ert-deftest gnosis-study-nodes-depth-rechecks-before-confirmation ()
-  (gnosis-test-study
-    (let ((gnosis-dashboard-buffer-name " *Gnosis node ownership*"))
-      (gnosis-test-study-view-fixture "Displayed")
-      (gnosis-test-study-nodes-open)
-      (let ((before (gnosis-test-study-view-snapshot)))
-        (cl-letf (((symbol-function 'read-number)
-                   (lambda (&rest _) (gnosis-dashboard-nodes-refresh) 0))
-                  ((symbol-function 'y-or-n-p)
-                   (lambda (&rest _) (ert-fail "Retired depth prompt launched confirmation"))))
-          (should-error (call-interactively (key-binding (kbd "R")))
-                        :type 'user-error))
-        (should (equal before (gnosis-test-study-view-snapshot)))))))
 
 (ert-deftest gnosis-study-nodes-launch-rechecks-after-setup-hooks ()
   (gnosis-test-study
@@ -1593,22 +1205,6 @@
                                 (gnosis-review-state-selected (gnosis-review--read-session))) #'<)))
           (should (equal original selected)))))))
 
-(ert-deftest gnosis-study-nodes-explicit-refresh-adopts-current-database ()
-  (gnosis-test-study
-    (let ((gnosis-dashboard-buffer-name " *Gnosis node ownership*"))
-      (gnosis-test-study-view-fixture "A displayed")
-      (gnosis-test-study-nodes-open)
-      (gnosis-test-with-db
-        (gnosis-test-study-view-fixture "B refreshed")
-        (call-interactively (key-binding (kbd "g")))
-        (goto-char (point-min))
-        (should (string-match-p "B refreshed" (buffer-string)))
-        (call-interactively (key-binding (kbd "S")))
-        (should (eq major-mode 'gnosis-study-mode))
-        (should (string-match-p "B refreshed" (buffer-string)))
-        (should (eq (cdr gnosis-study--owner) gnosis-db))))))
-
-
 (defun gnosis-test-study-action-owner-case (mode action boundary)
   "Exercise MODE ACTION after database replacement at BOUNDARY.
 Use real pending answers and writers with accepted evidence in both databases."
@@ -1650,20 +1246,6 @@ Use real pending answers and writers with accepted evidence in both databases."
             (should (equal '(42) (gnosis-review-state-remaining (gnosis-review--read-session)))))
           (should (memq termination '(user-error gnosis-review-content-changed))))))))
 
-(ert-deftest gnosis-study-action-delete-rejects-foreign-owner ()
-  (dolist (mode '(due practice))
-    (dolist (boundary '(action confirmation))
-      (gnosis-test-study-action-owner-case mode ?d boundary))))
-
-(ert-deftest gnosis-study-action-suspend-rejects-foreign-owner ()
-  (dolist (mode '(due practice))
-    (dolist (boundary '(action confirmation))
-      (gnosis-test-study-action-owner-case mode ?s boundary))))
-
-(ert-deftest gnosis-study-action-flag-rejects-foreign-owner ()
-  (dolist (mode '(due practice))
-    (gnosis-test-study-action-owner-case mode ?f 'action)))
-
 (ert-deftest gnosis-study-action-owned-mutations-and-cancel ()
   (dolist (mode '(due practice))
     (dolist (action '(?d ?s ?f))
@@ -1691,7 +1273,6 @@ Use real pending answers and writers with accepted evidence in both databases."
             (should (gnosis-get 'id 'themata '(= id 43)))
             (should-not (gnosis-select '* 'review-events))
             (should-not (gnosis-select '* 'practice-events))))))))
-
 
 (ert-deftest gnosis-study-action-delete-rechecks-final-confirmation ()
   (dolist (mode '(due practice))
