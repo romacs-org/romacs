@@ -681,16 +681,16 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
            (puthash (plist-get event :request-id) wire (romacs-agent-approvals session))
            (romacs-agent--without event '(:approval-wire)))
        event))
-    ('approval-withdrawn
-     (let ((id (plist-get event :request-id)))
+    ((or 'approval-withdrawn 'answered)
+     (let ((id (plist-get event :request-id)) (silent (eq (plist-get event :type) 'approval-withdrawn))
+           (claims (plist-get (romacs-agent-driver-state session) :answered)))
        (remhash id (romacs-agent-approvals session))
-       (romacs-agent--apply-answered-event session id)
-       (when romacs-agent--forget-ask-function
-         (funcall romacs-agent--forget-ask-function session id)))
-     nil)
-    ('answered
-     (remhash (plist-get event :request-id) (romacs-agent-approvals session))
-     event)
+       (when (or silent (eq (plist-get event :how) 'harness))
+         (romacs-agent--apply-driver-state session (list :answered (remove id claims))))
+       (if (not silent) event
+         (romacs-agent--apply-answered-event session id)
+         (when romacs-agent--forget-ask-function (funcall romacs-agent--forget-ask-function session id))
+         nil)))
     ('tool
      (when (eq (plist-get event :state) 'started)
        (puthash (plist-get event :id) (or (plist-get event :parent) t) (romacs-agent-tools session)))
