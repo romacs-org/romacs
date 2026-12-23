@@ -503,6 +503,15 @@ class Epoch(unittest.TestCase):
         self.git('commit', '-q', '-m', name)
 
 
+# A tool, a library, suites and a harness module the tree does not have, and a
+# tool it has that the map cannot place.
+# The names are put together so that this file does not name them.
+G = 'vanished'
+GONE = [f'tools/{G}-tool', f'lisp/files/{G}-library.el', f'test/packages/gnosis/gnosis-test-{G}.el',
+        f'tools/tests/test_{G}.py', f'crates/romacs-vm-gui/tests/{G}-test.el', f'crates/romacs-vm-gui/tests/{G}.rs']
+UNMAPPED = 'tools/check-derived'
+
+
 class Quick(unittest.TestCase):
     def quick(self, *names):
         with patch('builtins.print'):
@@ -515,11 +524,21 @@ class Quick(unittest.TestCase):
             setattr(self, stage, patcher.start())
             self.addCleanup(patcher.stop)
 
-    def test_docs_and_missing_lisp_are_incomplete(self):
+    def test_docs_alone_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
         self.python_stage.assert_not_called()
         self.gaps.assert_not_called()
-        self.assertEqual(self.quick('lisp/deleted.el'), 2)
+
+    def test_a_deletion_nothing_uses_completes(self):
+        with patch.object(check, 'tests', side_effect=AssertionError), \
+             patch.object(check, 'quick_ert', side_effect=AssertionError), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            for path in GONE:
+                self.assertEqual(check.quick(ROOT, [path], 'HEAD', None, 1), 0, path)
+                self.assertIn(f'quick: deleted, nothing else uses it: {path}\n', output.getvalue())
+            self.assertEqual(check.quick(ROOT, [GONE[0], 'README.md'], 'HEAD', None, 1), 2)
+        for call in self.python_stage.call_args_list:
+            self.assertTrue(all((ROOT / file).is_file() for file in call.args[1]))
 
     def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
         with patch.object(check, 'lint', return_value=('ok', '', [])), \
@@ -583,31 +602,37 @@ class Quick(unittest.TestCase):
     def test_unmapped_edits_cannot_pass_on_a_python_result(self):
         with patch.object(check, 'python_stage', return_value=('ok', 'desktop', [])), \
              patch.object(check.impact, 'metadata_of', return_value={'workspace_root': str(ROOT), 'packages': [], 'workspace_members': []}):
-            self.assertEqual(self.quick('tools/install-desktop', 'unknown'), 2)
+            self.assertEqual(self.quick('tools/install-desktop', UNMAPPED, *GONE), 2)
 
     def test_deletion_in_one_package_keeps_another_packages_test(self):
-        packages = [{'id': name, 'name': name, 'manifest_path': str(ROOT / 'crates' / name / 'Cargo.toml'),
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        root = Path(home.name)
+        (root / 'crates/second/tests').mkdir(parents=True)
+        (root / 'crates/second/tests/live.rs').touch()
+        packages = [{'id': name, 'name': name, 'manifest_path': str(root / 'crates' / name / 'Cargo.toml'),
                      'dependencies': [], 'targets': [{'name': 'live', 'kind': ['test'], 'test': True}]}
                     for name in ('first', 'second')]
-        metadata = {'workspace_root': str(ROOT), 'workspace_members': ['first', 'second'],
+        metadata = {'workspace_root': str(root), 'workspace_members': ['first', 'second'],
                     'packages': packages, 'target_directory': '/lane/target'}
         paths = ['crates/first/tests/gone.rs', 'crates/second/tests/live.rs']
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
              patch.object(check, 'toolchain_path', return_value=os.environ['PATH']), \
              patch.object(check.impact, 'metadata_of', return_value=metadata), \
+             patch.object(check.impact, 'users_of', return_value=set()), \
              patch.object(check.subprocess, 'run') as run:
-            for result, expected in [(0, 2), (1, 1)]:
+            for result, expected in [(0, 0), (1, 1)]:
                 with self.subTest(result=result), patch('sys.stdout', new_callable=io.StringIO) as output:
                     run.reset_mock()
                     run.return_value.returncode = result
-                    self.assertEqual(check.quick(ROOT, paths, 'HEAD', None, 1), expected)
+                    self.assertEqual(check.quick(root, paths, 'HEAD', None, 1), expected)
                     run.assert_called_once()
                     command = run.call_args.args[0]
                     start = command.index('-p')
                     self.assertEqual(command[start:start + 4], ['-p', 'second', '--test', 'live'])
                     self.assertEqual(command[-2:], ['-E', 'binary_id(=second::live)'])
-                    self.assertIn('no focused target for first', output.getvalue())
+                    self.assertIn('nothing else uses it: crates/first/tests/gone.rs', output.getvalue())
 
 
 class Nonincremental(unittest.TestCase):
