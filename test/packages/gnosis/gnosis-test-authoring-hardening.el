@@ -509,6 +509,33 @@ REPLACEMENT is the journal's new heading ID.  Return all fixture paths."
                    '("entry" "removed")))
     (list gnosis-journal-file other source)))
 
+(ert-deftest gnosis-test-authoring-journal-sync-rejects-unknown-owner ()
+  "Normal sync rejects unknown or conflicting snapshots; force stays index-only."
+  (dolist (conflict '(nil t))
+    (gnosis-test-with-db
+      (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
+             (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
+             (gnosis-journal-file (expand-file-name "single.org" gnosis-dir))
+             (gnosis-journal-todo-files nil)
+             (org-id-track-globally nil)
+             (files (gnosis-test-authoring--legacy-sync-files (if conflict "entry" "new"))))
+        (when conflict
+          ;; Both current files claim the same legacy snapshot.
+          (with-temp-file (cadr files)
+            (insert "#+title: Other\n* Conflict\n:PROPERTIES:\n:ID: entry\n:END:\n"))
+          (set-file-times (cadr files) (encode-time 0 0 0 1 1 2001)))
+        (let ((before (gnosis-test-authoring--index-snapshot))
+              (bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
+          (should-error (gnosis-nodes-db-sync) :type 'user-error)
+          (should (equal before (gnosis-test-authoring--index-snapshot)))
+          (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
+          (unless conflict
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+              (gnosis-nodes-db-force-sync))
+            (should (equal (sort (gnosis-select 'id 'nodes nil t) #'string<) '("other" "source")))
+            (should (equal (gnosis-select 'id 'journal nil t) '("new")))
+            (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files)))))))))
+
 (defun gnosis-test-authoring--save-ordinary (file)
   "Edit ordinary FILE through its native save hook."
   (with-current-buffer (find-file-noselect file)

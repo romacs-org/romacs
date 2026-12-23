@@ -112,6 +112,25 @@
                                     :key "ice-float")))))
         (should (equal '("exists") (gnosis-test-cards--statuses changed)))))))
 
+(ert-deftest gnosis-test-cards-dry-run-writes-nothing ()
+  "A dry run reports what each card would make and keeps nothing."
+  (gnosis-test-with-db
+    (let ((result (gnosis-agent-content-create gnosis-test-cards--batch :dry-run t)))
+      (should (eq t (plist-get result :dry-run)))
+      (should (eq :false (plist-get result :written)))
+      (should (equal (make-list 7 "would-create") (gnosis-test-cards--statuses result)))
+      (should (equal '(1 2 1 1 1 1 2)
+                     (mapcar (lambda (card) (plist-get card :themata))
+                             (plist-get result :cards))))
+      (should (= 0 (gnosis-test-cards--count)))
+      ;; The real call afterwards still creates them.
+      (should (equal (make-list 7 "created")
+                     (gnosis-test-cards--statuses
+                      (gnosis-agent-content-create gnosis-test-cards--batch))))
+      ;; Not inside another transaction, which could not roll back alone.
+      (should-error (gnosis-sqlite-with-transaction gnosis-db
+                      (gnosis-agent-content-create gnosis-test-cards--batch :dry-run t))))))
+
 (ert-deftest gnosis-test-cards-errors-name-each-card-and-write-nothing ()
   "Every invalid card says why; with any invalid, nothing is written."
   (gnosis-test-with-db
