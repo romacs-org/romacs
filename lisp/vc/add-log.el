@@ -1,4 +1,4 @@
-;;; add-log.el --- change log maintenance commands for Emacs  -*- lexical-binding: t; -*-
+;;; add-log.el --- change log maintenance commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985-1986, 1988, 1993-1994, 1997-1998, 2000-2026 Free
 ;; Software Foundation, Inc.
@@ -41,7 +41,6 @@
 (defgroup change-log nil
   "Change log maintenance."
   :group 'tools
-  :link '(custom-manual "(emacs)Change Log")
   :prefix "change-log-"
   :prefix "add-log-")
 

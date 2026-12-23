@@ -434,11 +434,11 @@ the answers to them all come with the list.")
     (vc-registered . romacs-remote--vc-registered)
     (verify-visited-file-modtime . romacs-remote--verify-visited-file-modtime)
     (write-region . romacs-remote--write-region))
-  "Dispatch alist from Emacs file-name operations to `romacs-remote' handlers.")
+  "Dispatch alist from file-name operations to `romacs-remote' handlers.")
 
 ;;;###autoload
 (defun romacs-remote-file-name-handler (operation &rest args)
-  "Dispatch Emacs file-name OPERATION on ARGS to the native remote client."
+  "Dispatch file-name OPERATION on ARGS to the native remote client."
   (if (not romacs-remote-mode)
       (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
             (inhibit-file-name-operation operation))

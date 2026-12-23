@@ -1253,7 +1253,7 @@ This is especially useful when comparing buffers side-by-side."
   (interactive)
   (ediff-barf-if-not-control-buffer)
   (or (display-graphic-p)
-      (user-error "Emacs is not running as a window application"))
+      (user-error "Romacs is not running as a window application"))
   (ediff-recenter 'no-rehighlight) ; make sure buffs are displayed in windows
   (let ((ctl-buf ediff-control-buffer))
     (setq ediff-wide-display-p (not ediff-wide-display-p))
@@ -1280,7 +1280,7 @@ which see."
   (interactive)
   (let (window-setup-func)
     (or (display-graphic-p)
-	(user-error "Emacs is not running as a window application"))
+	(user-error "Romacs is not running as a window application"))
 
     (cond ((eq ediff-window-setup-function #'ediff-setup-windows-multiframe)
            (setq ediff-multiframe nil)
@@ -1309,14 +1309,14 @@ which see."
 ;;;###autoload
 (defun ediff-toggle-use-toolbar ()
   "Enable or disable Ediff toolbar.
-Works only in versions of Emacs that support toolbars.
+Works only where toolbars are supported.
 To change the default, set the variable `ediff-use-toolbar-p', which see."
   (interactive)
   ;; FIXME: Make it work in Emacs!
   (if (featurep 'ediff-tbar)
       (progn
         (or (display-graphic-p)
-	    (user-error "Emacs is not running as a window application"))
+	    (user-error "Romacs is not running as a window application"))
 	;; do this only after killing the toolbar
 	(setq ediff-use-toolbar-p (not ediff-use-toolbar-p))
 

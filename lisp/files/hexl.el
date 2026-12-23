@@ -67,7 +67,7 @@ and \"-de\" when dehexlifying a buffer."
   :type 'string)
 
 (defcustom hexl-iso ""
-  "If your Emacs can handle ISO characters, this should be set to
+  "If Romacs can handle ISO characters, this should be set to
 \"-iso\" otherwise it should be \"\"."
   :type 'string)
 
@@ -294,7 +294,7 @@ A sample format:
   000000b0: 7461 626c 6520 6368 6172 6163 7465 7220  table character
   000000c0: 7265 6769 6f6e 2e0a                      region..
 
-Movement is as simple as movement in a normal Emacs text buffer.
+Movement is as simple as movement in a normal text buffer.
 Most cursor movement bindings are the same: use \\[hexl-backward-char], \\[hexl-forward-char], \\[hexl-next-line], and \\[hexl-previous-line]
 to move the cursor left, right, down, and up.
 
@@ -330,7 +330,7 @@ into the buffer at the current address..
 
 \\[hexl-mode-exit] will exit `hexl-mode'.
 
-Note: saving the file with any of the usual Emacs commands
+Note: saving the file with any of the usual commands
 will actually convert it back to binary format while saving.
 
 You can use \\[hexl-find-file] to visit a file in Hexl mode.

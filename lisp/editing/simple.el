@@ -1,4 +1,4 @@
-;;; simple.el --- basic editing commands for Emacs  -*- lexical-binding: t -*-
+;;; simple.el --- basic editing commands  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-1987, 1993-2026 Free Software Foundation, Inc.
 
@@ -40,8 +40,8 @@
 (make-obsolete-variable 'idle-update-delay 'which-func-update-delay "30.1")
 (defcustom idle-update-delay 0.5
   "Idle time delay before updating various things on the screen.
-Various Emacs features that update auxiliary information when point moves
-wait this many seconds after Emacs becomes idle before doing an update."
+Various Romacs features that update auxiliary information when point moves
+wait this many seconds after Romacs becomes idle before doing an update."
   :type 'number
   :group 'display
   :version "22.1")
@@ -2038,7 +2038,7 @@ display the result of expression evaluation."
   "Hook run by `eval-expression' when entering the minibuffer.")
 
 (defun read--expression (prompt &optional initial-contents)
-  "Read an Emacs Lisp expression from the minibuffer.
+  "Read a Lisp expression from the minibuffer.
 
 PROMPT and optional argument INITIAL-CONTENTS do the same as in
 function `read-from-minibuffer'."
@@ -2058,7 +2058,7 @@ function `read-from-minibuffer'."
                           'read-expression-history)))
 
 (defun read--expression-try-read ()
-  "Try to read an Emacs Lisp expression in the minibuffer.
+  "Try to read a Lisp expression in the minibuffer.
 
 Exit the minibuffer if successful, else report the error to the
 user and move point to the location of the error.  If point is
@@ -2116,7 +2116,7 @@ of the prefix argument for `eval-expression' and
 ;; for the sake of completion of names like eval-region, eval-buffer.
 (defun eval-expression (exp &optional insert-value no-truncate char-print-limit)
   "Evaluate EXP and print value in the echo area.
-When called interactively, read an Emacs Lisp expression and
+When called interactively, read a Lisp expression and
 evaluate it.  Value is also consed on to front of the variable
 `values'.  Optional argument INSERT-VALUE non-nil (interactively,
 with a non `-' prefix argument) means insert the result into the
@@ -3415,7 +3415,7 @@ record, a record used to undo an undo is called redo record.
 `undo-redo' uses this table to set the correct `pending-undo-list'.
 
 When you undo, `pending-undo-list' shrinks and `buffer-undo-list'
-grows, and Emacs maps the tip of `buffer-undo-list' to the tip of
+grows, and Romacs maps the tip of `buffer-undo-list' to the tip of
 `pending-undo-list' in this table.
 
 For example, consider this undo list where each node represents an
@@ -4450,15 +4450,15 @@ HANDLE is as returned by `prepare-change-group'."
 
 (defcustom undo-ask-before-discard nil
   "If non-nil ask about discarding undo info for the current command.
-Normally, Emacs discards the undo info for the current command if
+Normally, Romacs discards the undo info for the current command if
 it exceeds `undo-outer-limit'.  But if you set this option
 non-nil, it asks in the echo area whether to discard the info.
-If you answer no, there is a slight risk that Emacs might crash, so
+If you answer no, there is a slight risk that Romacs might crash, so
 do it only if you really want to undo the command.
 
 This option is mainly intended for debugging.  You have to be
 careful if you use it for other purposes.  Garbage collection is
-inhibited while the question is asked, meaning that Emacs might
+inhibited while the question is asked, meaning that Romacs might
 leak memory.  So you should make sure that you do not wait
 excessively long before answering the question."
   :type 'boolean
@@ -4509,7 +4509,7 @@ to the buffer.  In that case, to prevent similar problems in the
 future, set `undo-outer-limit' to a value that is large enough to
 cover the maximum size of normal changes you expect a single
 command to make, but not so large that it might exceed the
-maximum memory allotted to Emacs.
+maximum memory allotted to Romacs.
 
 If you did not execute any such command, the situation is
 probably due to a bug and you should report it.
@@ -5506,7 +5506,7 @@ File name handlers might not support pty association, if PROGRAM is nil."
   "d" #'process-menu-delete-process)
 
 (define-derived-mode process-menu-mode tabulated-list-mode "Process Menu"
-  "Major mode for listing the processes called by Emacs."
+  "Major mode for listing the processes called by Romacs."
   (setq tabulated-list-format [("Process" 15 t)
 			       ("PID"      7 t)
 			       ("Status"   7 t)
@@ -5601,7 +5601,7 @@ Also, delete any process that is exited or signaled."
   (display-buffer (button-get button 'process-buffer)))
 
 (defun list-processes (&optional query-only buffer)
-  "Display a list of all processes that are Emacs sub-processes.
+  "Display a list of all subprocesses of Romacs.
 If optional argument QUERY-ONLY is non-nil, only processes with
 the query-on-exit flag set are listed.
 Any process listed as exited or signaled is actually eliminated
@@ -5610,7 +5610,7 @@ Optional argument BUFFER specifies a buffer to use, instead of
 \"*Process List*\".
 The return value is always nil.
 
-This function lists only processes that were launched by Emacs.  To
+This function lists only processes that were launched by Romacs.  To
 see other processes running on the system, use `list-system-processes'."
   (interactive)
   (or (fboundp 'process-list)
@@ -5849,7 +5849,7 @@ Most window systems provide a facility for cutting and pasting
 text between different programs, such as the clipboard on X and
 MS-Windows, or the pasteboard on Nextstep/Mac OS.
 
-This variable holds a function that Emacs calls whenever text is
+This variable holds a function that Romacs calls whenever text is
 put in the kill ring, to make the new kill available to other
 programs.  The function takes one argument, TEXT, which is a
 string containing the text that should be made available.")
@@ -5860,11 +5860,11 @@ Most window systems provide a facility for cutting and pasting
 text between different programs, such as the clipboard on X and
 MS-Windows, or the pasteboard on Nextstep/Mac OS.
 
-This variable holds a function that Emacs calls to obtain text
+This variable holds a function that Romacs calls to obtain text
 that other programs have provided for pasting.  The function is
 called with no arguments.  If no other program has provided text
 to paste, the function should return nil (in which case the
-caller, usually `current-kill', should use the top of the Emacs
+caller, usually `current-kill', should use the top of the Romacs
 kill ring).  If another program has provided text to paste, the
 function should return that text as a string (in which case the
 caller should put this string in the kill ring as the latest
@@ -5876,12 +5876,12 @@ used as the pasted text, but the other will be placed in the kill
 ring for easy access via `yank-pop'.
 
 Note that the function should return a string only if a program
-other than Emacs has provided a string for pasting; if Emacs
+other than Romacs has provided a string for pasting; if Romacs
 provided the most recent string, the function should return nil.
-If it is difficult to tell whether Emacs or some other program
+If it is difficult to tell whether Romacs or some other program
 provided the current string, it is probably good enough to return
 nil if the string is equal (according to `string=') to the last
-text Emacs provided.")
+text Romacs provided.")
 
 
 
@@ -5910,7 +5910,7 @@ ring directly.")
   "Whether to save existing clipboard text into kill ring before replacing it.
 A non-nil value means the clipboard text is saved to the `kill-ring'
 prior to any kill command.  Such text can subsequently be retrieved
-via \\[yank] \\[yank-pop].  This ensures that Emacs kill operations
+via \\[yank] \\[yank-pop].  This ensures that Romacs kill operations
 do not irrevocably overwrite existing clipboard text.
 
 The value of this variable can also be a number, in which case the
@@ -6033,7 +6033,7 @@ boundary in the current buffer."
 (defcustom yank-pop-change-selection nil
   "Whether rotating the kill ring changes the window system selection.
 If non-nil, whenever the kill ring is rotated (usually via the
-`yank-pop' command), Emacs also calls `interprogram-cut-function'
+`yank-pop' command), Romacs also calls `interprogram-cut-function'
 to copy the new kill to the window system selection."
   :type 'boolean
   :group 'killing
@@ -6125,7 +6125,7 @@ The killed text is filtered by `filter-buffer-substring' before it is
 saved in the kill ring, so the actual saved text might be different
 from what was killed.
 
-If the buffer is read-only, Emacs will beep and refrain from deleting
+If the buffer is read-only, Romacs will beep and refrain from deleting
 the text, but put the text in the kill ring anyway.  This means that
 you can use the killing commands to copy text from a read-only buffer.
 
@@ -6986,7 +6986,7 @@ by typing \\[move-beginning-of-line] \\[kill-line].
 If you want to append the killed line to the last killed text,
 use \\[append-next-kill] before \\[kill-line].
 
-If the buffer is read-only, Emacs will beep and refrain from deleting
+If the buffer is read-only, Romacs will beep and refrain from deleting
 the line, but put the line in the kill ring anyway.  This means that
 you can use this command to copy text from a read-only buffer.
 \(If the variable `kill-read-only-ok' is non-nil, then this won't
@@ -7349,7 +7349,7 @@ mark position to be lost.
 Normally, when a new mark is set, the old one should go on the stack.
 This is why most applications should use `push-mark', not `set-mark'.
 
-Novice Emacs Lisp programmers often try to use the mark for the wrong
+Novice Lisp programmers often try to use the mark for the wrong
 purposes.  The mark saves a location for the user's convenience.
 Most editing commands should not alter the mark.
 To remember a location for internal use in the Lisp program,
@@ -7400,8 +7400,7 @@ store it in a Lisp variable.  Example:
           (run-hooks 'deactivate-mark-hook))))))
 
 (defmacro save-mark-and-excursion (&rest body)
-  "Like `save-excursion', but also save and restore the mark state.
-This macro does what `save-excursion' did before Emacs 25.1."
+  "Like `save-excursion', but also save and restore the mark state."
   (declare (indent 0) (debug t))
   (let ((saved-marker-sym (make-symbol "saved-marker")))
     `(let ((,saved-marker-sym (save-mark-and-excursion--save)))
@@ -7665,7 +7664,7 @@ after \\[universal-argument] \\[set-mark-command]."
   "Set the mark where point is, and activate it; or jump to the mark.
 Setting the mark also alters the region, which is the text
 between point and mark; this is the closest equivalent in
-Emacs to what some editors call the \"selection\".
+Romacs to what some editors call the \"selection\".
 
 With no prefix argument, set the mark at point, and push the
 old mark position on local mark ring.  Also push the new mark on
@@ -7688,7 +7687,7 @@ With \\[universal-argument] \\[universal-argument] as prefix
 argument, unconditionally set mark where point is, even if
 `set-mark-command-repeat-pop' is non-nil.
 
-Novice Emacs Lisp programmers often try to use the mark for the wrong
+Novice Lisp programmers often try to use the mark for the wrong
 purposes.  See the documentation of `set-mark' for more information."
   (interactive "P")
   (cond ((eq transient-mark-mode 'lambda)
@@ -7728,7 +7727,7 @@ If the last global mark pushed was not in the current buffer,
 also push LOCATION on the global mark ring.
 Display `Mark set' unless the optional second arg NOMSG is non-nil.
 
-Novice Emacs Lisp programmers often try to use the mark for the wrong
+Novice Lisp programmers often try to use the mark for the wrong
 purposes.  See the documentation of `set-mark' for more information.
 
 In Transient Mark mode, activate mark if optional third arg ACTIVATE non-nil."
@@ -8432,7 +8431,7 @@ as well.
 If you want to append the killed line to the last killed text,
 use \\[append-next-kill] before \\[kill-line].
 
-If the buffer is read-only, Emacs will beep and refrain from deleting
+If the buffer is read-only, Romacs will beep and refrain from deleting
 the line, but put the line in the kill ring anyway.  This means that
 you can use this command to copy text from a read-only buffer.
 \(If the variable `kill-read-only-ok' is non-nil, then this won't
@@ -8854,7 +8853,7 @@ constitute a word."
 A Unix-word is whitespace-delimited.
 A negative N means go backwards to the beginning of Unix-words.
 
-Unix-words differ from Emacs words in that they are always delimited by
+Unix-words differ from ordinary words in that they are always delimited by
 whitespace, regardless of the buffer's syntax table.  This function
 emulates how C-w at the Unix terminal or shell identifies words.
 
@@ -8882,7 +8881,7 @@ A Unix-word is whitespace-delimited.
 Interactively, ARG is the numeric prefix argument, defaulting to 1.
 A negative ARG means to kill forwards.
 
-Unix-words differ from Emacs words in that they are always delimited by
+Unix-words differ from ordinary words in that they are always delimited by
 whitespace, regardless of the buffer's syntax table.
 Thus, this command emulates C-w at the Unix terminal or shell.
 See also this command's namesake in Info node
@@ -9283,7 +9282,7 @@ Any other value means that it will not."
 (define-minor-mode auto-save-mode
   "Toggle auto-saving in the current buffer (Auto Save mode).
 
-When this mode is enabled, Emacs periodically saves each file-visiting
+When this mode is enabled, Romacs periodically saves each file-visiting
 buffer in a separate \"auto-save file\".  This is a safety measure to
 prevent you from losing more than a limited amount of work if the
 system crashes.
@@ -9291,9 +9290,7 @@ system crashes.
 Auto-saving does not alter the file visited by the buffer: the visited
 file is changed only when you request saving it explicitly (such as
 with \\[save-buffer]).  If you want to save the buffer into its
-visited files automatically, use \\[auto-save-visited-mode]).
-
-For more details, see Info node `(emacs) Auto Save'."
+visited files automatically, use \\[auto-save-visited-mode])."
   :variable ((and buffer-auto-save-file-name
                   ;; If auto-save is off because buffer has shrunk,
                   ;; then toggling should turn it on.
@@ -9322,7 +9319,7 @@ For more details, see Info node `(emacs) Auto Save'."
 (defcustom blink-matching-paren t
   "Non-nil means show matching open-paren when close-paren is inserted.
 If this is non-nil, then when you type a closing delimiter, such as a
-closing parenthesis or brace, Emacs briefly indicates the location
+closing parenthesis or brace, Romacs briefly indicates the location
 of the matching opening delimiter.
 
 The valid values are:
@@ -9661,7 +9658,7 @@ See also `mail-user-agent' concerning sending mail."
 
 (defcustom mail-user-agent 'message-user-agent
   "Your preference for a mail composition package.
-Various Emacs Lisp packages (e.g. Reporter) require you to compose an
+Various Lisp packages (e.g. Reporter) require you to compose an
 outgoing email message.  This variable lets you specify which
 mail-sending package you prefer.
 
@@ -9670,7 +9667,6 @@ Valid values include:
   `message-user-agent'  -- use the Message package.
                            See Info node `(message)'.
   `sendmail-user-agent' -- use the Mail package.
-                           See Info node `(emacs)Sending Mail'.
 
 Additional valid symbols may be available; check in the manual of
 your mail user agent package for details.  You may also define
@@ -9969,7 +9965,7 @@ for the commands bound to the TAB key."
 (defcustom completion-auto-select nil
   "If non-nil, automatically select the window showing the *Completions* buffer.
 When the value is t, pressing TAB will switch to the completion list
-buffer when Emacs pops up a window showing that buffer.
+buffer when Romacs pops up a window showing that buffer.
 If the value is `second-tab', then the first TAB will pop up the
 window showing the completions list buffer, and the next TAB will
 select that window.
@@ -10922,7 +10918,7 @@ backward.
 
 If set to nil, both Delete and Backspace keys delete backward.
 
-If set to `maybe' (which is the default), Emacs automatically
+If set to `maybe' (which is the default), Romacs automatically
 selects a behavior.  On window systems, the behavior depends on
 the keyboard used.  If the keyboard has both a Backspace key and
 a Delete key, and both are mapped to their usual meanings, the
@@ -11142,7 +11138,7 @@ If it does not exist, create it and switch it to `messages-buffer-mode'."
 ;; flexible as it could be.  See the thread:
 ;; https://lists.gnu.org/r/emacs-devel/2007-08/msg00300.html
 (defconst bad-packages-alist nil
-  "Alist of packages known to cause problems in this version of Emacs.
+  "Alist of packages known to cause problems in this version of Romacs.
 Each element has the form (PACKAGE SYMBOL REGEXP STRING).
 PACKAGE is either a regular expression to match file names, or a
 symbol (a feature name), like for `with-eval-after-load'.
