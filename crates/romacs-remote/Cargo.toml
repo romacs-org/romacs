@@ -11,7 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 crossbeam-channel.workspace = true
-flate2.workspace = true
 getrandom.workspace = true
 romacs-keeper = { path = "../romacs-keeper" }
 romacs-remote-proto = { path = "../romacs-remote-proto" }
@@ -20,8 +19,6 @@ rustix = { workspace = true, features = ["event", "fs", "net", "param", "pipe", 
 serde_json.workspace = true
 sha2.workspace = true
 signal-hook = { version = "0.4", default-features = false }
-thiserror.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

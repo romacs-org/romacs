@@ -3740,7 +3740,6 @@ name = "romacs-remote"
 version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
- "flate2",
  "getrandom 0.4.3",
  "romacs-keeper",
  "romacs-remote-proto",
@@ -3750,8 +3749,6 @@ dependencies = [
  "sha2",
  "signal-hook",
  "tempfile",
- "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]

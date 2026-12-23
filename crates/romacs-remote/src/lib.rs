@@ -8,11 +8,16 @@
 #![expect(clippy::must_use_candidate, reason = "internal helpers do not require must_use boilerplate")]
 #![expect(clippy::similar_names, reason = "POSIX atime/mtime/ctime and uid/gid pairs follow standard OS naming")]
 #![expect(clippy::too_many_arguments, reason = "RPC wrappers mirror Emacs primitive argument lists")]
-#![expect(clippy::cast_possible_truncation, reason = "bounded lengths, microsecond RTTs, and line counts fit target integer widths")]
 
 pub mod client;
+mod endpoint;
 pub mod server;
-mod sys;
+pub mod sys;
+
+/// MUTEX, locked, though a thread panicked while it held it.
+pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Zero-dependency Python 3 fallback agent speaking `RMTR` (`Codec::Json`).
 pub const FALLBACK_PYTHON_AGENT: &str = include_str!("fallback_agent.py");

@@ -21,6 +21,7 @@
 (declare-function romacs--remote-drain-watches "remote.rs" ())
 (declare-function romacs--proc-make "process.rs" (name))
 (declare-function romacs--proc-set "process.rs" (proc slot value))
+(declare-function romacs--remove-unstarted-child "process-creation" (proc made-stderr))
 
 (defvar tramp-version)
 
@@ -122,9 +123,12 @@ as GNU TRAMP tags it."
     (let ((coding (plist-get contact :coding)))
       (romacs--proc-set proc 'decode (if (consp coding) (car coding) (or coding coding-system-for-read 'utf-8-unix)))
       (romacs--proc-set proc 'encode (if (consp coding) (cdr coding) (or coding coding-system-for-write 'utf-8-unix))))
-    (romacs--remote-proc-spawn proc (expand-file-name default-directory) command
-                               (romacs-remote--process-environment)
-                               (and use-pty 80) (and use-pty 24) stderrproc)
+    (unwind-protect
+        (romacs--remote-proc-spawn proc (expand-file-name default-directory) command
+                                   (romacs-remote--process-environment)
+                                   (and use-pty 80) (and use-pty 24) stderrproc)
+      (romacs--remove-unstarted-child
+       proc (unless (processp (plist-get contact :stderr)) stderrproc)))
     proc))
 
 (defun romacs-remote--start-file-process (name buffer program &rest program-args)
@@ -194,7 +198,8 @@ DISPLAY non-nil shows BUF."
   "Idle/periodic timer draining remote inotify watch events.")
 
 (defun romacs-remote--drain-watches ()
-  "Dispatch queued remote `inotify' events to their Lisp callbacks."
+  "Dispatch queued remote `inotify' events to their Lisp callbacks.
+A callback's error is reported, and the other events still go out."
   (dolist (ev (romacs--remote-drain-watches))
     (pcase-let* ((`(,key ,id ,local-path ,kind ,renamed-to) ev)
                  (desc (cons key id))
@@ -206,7 +211,7 @@ DISPLAY non-nil shows BUF."
                (payload (if renamed-to
                             (list desc kind full (concat prefix renamed-to))
                           (list desc kind full))))
-          (condition-case nil (funcall cb payload) (error nil)))))))
+          (with-demoted-errors "Remote file watch: %S" (funcall cb payload)))))))
 
 (defun romacs-remote--ensure-watch-timer ()
   "Ensure the remote file-watch drain timer is running."
