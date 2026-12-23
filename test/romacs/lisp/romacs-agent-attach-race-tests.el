@@ -564,5 +564,24 @@
               (romacs-agent-attach-race-tests--echo session sent))
             (should-not (romacs-agent-renew--unechoed-p session))))))))
 
+(ert-deftest romacs-agent-attach-race-explicit-resume-during-stop ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-attach-race-tests--replay
+      (let ((romacs-agent--unit-stops (make-hash-table :test #'equal))
+            (romacs-agent--pending-stops (make-hash-table :test #'eq)) starts)
+        (setf (romacs-agent-unit session) "fixture.service" (romacs-agent-harness session) harness
+              (romacs-agent-caught-up session) t)
+        (cl-letf (((symbol-function 'make-process) (lambda (&rest _) (make-pipe-process :name "unit" :noquery t)))
+                  ((symbol-function 'romacs-agent--resume-now) (lambda (&rest _) (push t starts))))
+          (romacs-agent-stop session)
+          (delete-process old)
+          (romacs-agent--connection-closed session)
+          (should (gethash "fixture.service" romacs-agent--unit-stops))
+          (should-error (romacs-agent-resume session) :type 'user-error)
+          (should-not starts)
+          (romacs-agent--end-unit-stop "fixture.service" t)
+          (romacs-agent-resume session)
+          (should (equal starts '(t))))))))
+
 (provide 'romacs-agent-attach-race-tests)
 ;;; romacs-agent-attach-race-tests.el ends here

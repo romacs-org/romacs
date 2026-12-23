@@ -431,8 +431,11 @@ to it."
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
     (if (and (memq tracking '(unit unit-or-setsid))
-             (progn (romacs-agent--end-unit-stop unit t)
-                    (romacs-agent--launch-unit unit command)))
+             (progn
+               ;; A new Stop during command preparation owns this unit.
+               (when (romacs-agent-stopped session) (romacs-agent--check-unit-stop session))
+               (romacs-agent--end-unit-stop unit t)
+               (romacs-agent--launch-unit unit command)))
         (setf (romacs-agent-unit session) unit)
       (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
@@ -669,6 +672,11 @@ unstarted if none did."
   "Romacs: your process ended in the middle of your last turn. The message below came since. Read it first, then go on with that turn's work unless it says otherwise.\n\n"
   "What a harness resumed for a message reads before it, its turn cut.")
 
+(defun romacs-agent--check-unit-stop (session)
+  "Refuse to resume SESSION into the unit being stopped."
+  (when (gethash (romacs-agent-unit session) romacs-agent--unit-stops)
+    (user-error "Session %s is stopping. Resume it once it has stopped" (romacs-agent-title session))))
+
 (defun romacs-agent-resume (session &optional message)
   "Run SESSION's harness again on its conversation, after it ended, in the
 configuration directory its instance had when it started: the harness
@@ -679,6 +687,7 @@ first it reads.  Else it takes that turn up again, where it can."
     (user-error "Session %s is still attached" (romacs-agent-title session)))
   (when (romacs-agent--per-turn-p session)
     (user-error "Session %s continues with its next message" (romacs-agent-title session)))
+  (romacs-agent--check-unit-stop session)
   ;; Resumed already, waiting for its move: that launch drains the queue.
   (unless (gethash (romacs-agent-id session) romacs-agent--resuming)
     (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session)))))
@@ -756,7 +765,9 @@ is moved."
        (let ((process-environment environment))
          ;; A conversation that never began (its first run never started) is
          ;; begun, under its own id: there is none to resume.
-         (romacs-agent--launch session (romacs-agent--argv session (romacs-agent--conversation-p session))))
+         (let ((argv (romacs-agent--argv session (romacs-agent--conversation-p session))))
+           (romacs-agent--check-unit-stop session)
+           (romacs-agent--launch session argv)))
        ;; What waited goes once it is ready: after a turn its harness's end
        ;; cut, when it takes that up (`romacs-agent--may-write-p').
        (romacs-agent--attach session romacs-agent--launch-tries)))))
