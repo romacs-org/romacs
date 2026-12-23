@@ -106,6 +106,31 @@ CLOSE, whose first line is \"one\"."
                    '("```sh\none\n\ntwo\n```" "  ```\n  in\n  ```" "    indented")))
     (should-not (text-property-not-all (point-min) (point-max) 'line-prefix nil))))
 
+(ert-deftest romacs-document-boxes-markdown-box-goes-with-its-fence ()
+  (dolist (mode '(romacs-markdown-mode romacs-markdown-view-mode))
+    (romacs-document-boxes-tests--with mode "Top.\n\n```sh\none\n```\n"
+      (should (equal (romacs-document-boxes-tests--texts) '("```sh\none\n```")))
+      (let ((inhibit-read-only t))
+        (search-forward "```sh\n")
+        (delete-region (match-beginning 0) (point))
+        (search-forward "```")
+        (delete-region (match-beginning 0) (point)))
+      (font-lock-ensure)
+      (should-not (romacs-document-boxes-tests--boxes)))
+    (romacs-document-boxes-tests--with mode "```sh\none\n```\n"
+      (font-lock-unfontify-buffer)
+      (should-not (romacs-document-boxes-tests--boxes)))))
+
+(ert-deftest romacs-document-boxes-markdown-reads-an-open-fence-once ()
+  "A fence left open at the top of a file is not read a second time."
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode "````\none\n\n```\ntwo\n"
+    (should (equal (romacs-document-boxes-tests--texts) '("````\none\n\n```\ntwo")))
+    (cl-letf (((symbol-function 'romacs-markdown--blocks) (lambda (&rest _) (error "Read again"))))
+      (search-forward "one")
+      (insert-and-inherit "x")
+      (font-lock-ensure))
+    (should (equal (romacs-document-boxes-tests--texts) '("````\nonex\n\n```\ntwo")))))
+
 (ert-deftest romacs-document-boxes-markdown-follows-edits ()
   (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
     (romacs-document-boxes-tests--edits "```sh" "```")))

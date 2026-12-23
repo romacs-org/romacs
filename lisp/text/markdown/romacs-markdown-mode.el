@@ -40,6 +40,17 @@
   "The end of the last line of BEG..END, a code block's, that has text."
   (save-excursion (goto-char end) (skip-chars-backward " \t\n" beg) (pos-eol)))
 
+(defun romacs-markdown--block-code-places (beg end)
+  "`romacs-markdown--code-places' of the top-level block BEG..END.
+One that opens with a fence is that code block and is not read again: a
+fence left open holds the rest of the file."
+  (save-excursion
+    (goto-char beg)
+    (skip-chars-forward " \t\n" end)
+    (if (and (looking-at-p "```\\|~~~") (< (current-column) 4))
+        (list (list (pos-bol) end (current-column)))
+      (romacs-markdown--code-places beg end))))
+
 (defun romacs-markdown--box-written (beg end codes)
   "Stand the code blocks of BEG..END, text just faced, on their boxes and
 the rest of it on none.  CODES, what `romacs-markdown--fontify-buffer' says
@@ -50,7 +61,7 @@ of its code, names the top-level blocks to read them from."
       (pcase-let ((`(,start . ,stop) (romacs-markdown--block-at (max (point-min) (1- body)))))
         (when (>= start read)
           (setq read stop)
-          (pcase-dolist (`(,from ,to ,left) (romacs-markdown--code-places start (min stop (point-max))))
+          (pcase-dolist (`(,from ,to ,left) (romacs-markdown--block-code-places start (min stop (point-max))))
             (let ((to (romacs-markdown--box-text-end from to)))
               (romacs-ui-unbox-code at from)
               (romacs-ui-box-code from to left)
