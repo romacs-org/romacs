@@ -82,6 +82,9 @@ fn inet_socket(mut addrs: Vec<SocketAddr>, server: bool) -> Result<Socket, OpenE
     Err(last)
 }
 
+/// How soon a wait for a peer sees that it was given up.
+const SLICE: Duration = Duration::from_millis(50);
+
 /// Connect to the first of ADDRS that answers, until STOP gives up.
 fn connect(addrs: Vec<SocketAddr>, stop: &mut dyn FnMut() -> bool) -> Result<Socket, OpenError> {
     let mut last = OpenError::Unresolved;
@@ -96,8 +99,6 @@ fn connect(addrs: Vec<SocketAddr>, stop: &mut dyn FnMut() -> bool) -> Result<Soc
 }
 
 fn connect_one(addr: SocketAddr, stop: &mut dyn FnMut() -> bool) -> io::Result<OwnedFd> {
-    /// How soon a wait for the peer sees that it was given up.
-    const SLICE: Duration = Duration::from_millis(50);
     let fd = host::connect_nonblocking(addr)?;
     while sp::poll_retrying(&[(fd.as_raw_fd(), libc::POLLOUT)], Some(SLICE), || false)? == [0] {
         if stop() { return Err(io::ErrorKind::Interrupted.into()); }
@@ -108,10 +109,26 @@ fn connect_one(addr: SocketAddr, stop: &mut dyn FnMut() -> bool) -> io::Result<O
     }
 }
 
-fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, OpenError> {
+fn local_path(path: &[u8]) -> &std::path::Path {
+    std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path))
+}
+
+/// Connect to PATH once its listener's queue has room, until STOP gives up.
+fn connect_local(path: Vec<u8>, stop: &mut dyn FnMut() -> bool) -> Result<Socket, OpenError> {
+    loop {
+        match host::connect_local(local_path(&path), SLICE) {
+            Ok(fd) => return Ok(Socket { fd, remote: Some(Address::Local(path)), connecting: None }),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) && !stop() => {}
+            Err(e) => return Err(OpenError::Failed(e)),
+        }
+    }
+}
+
+/// Listen on PATH, or connect to it, which a local socket does at once or
+/// not at all.
+fn local_socket(path: &[u8], server: bool, nowait: bool) -> Result<Socket, OpenError> {
     use crate::host::LOCAL_SOCKET_PATH_MAX;
-    use std::os::unix::ffi::OsStrExt;
-    let file = std::path::Path::new(std::ffi::OsStr::from_bytes(&path));
+    let file = local_path(path);
     if path.len() > LOCAL_SOCKET_PATH_MAX {
         return Err(OpenError::Name(format!("Service name too long: {} ({} bytes, maximum {LOCAL_SOCKET_PATH_MAX})",
                                            file.display(), path.len())));
@@ -120,8 +137,8 @@ fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, Ope
         let listener = host::listen_local(file).map_err(OpenError::Bind)?;
         return Ok(Socket { fd: listener.into(), remote: None, connecting: None });
     }
-    let fd = if nowait { host::connect_local_nonblocking(file) } else { host::connect_local(file).map(OwnedFd::from) };
-    Ok(Socket { fd: fd.map_err(OpenError::Failed)?, remote: Some(Address::Local(path)), connecting: nowait.then(Vec::new) })
+    let fd = host::connect_local_nonblocking(file).map_err(OpenError::Failed)?;
+    Ok(Socket { fd, remote: Some(Address::Local(path.to_vec())), connecting: nowait.then(Vec::new) })
 }
 
 impl Leaf<'_> {
@@ -132,12 +149,19 @@ impl Leaf<'_> {
     /// :nowait connection that failed at once, ERROR the file error's data
     /// (GNU's status); signals GNU's file-error with CONTACT when it cannot
     /// connect. The turn parks while a name resolves and, without NOWAIT,
-    /// while it connects.
+    /// while it connects, to a local socket only when its queue is full.
     pub(crate) fn process_network(&mut self, target: Target, args: [Value; 4]) -> Next {
+        let connects = args[1] == Value::NIL && args[2] == Value::NIL;
         match target {
-            Target::Local(path) => self.network_open(&args, |server, nowait| local_socket(path, server, nowait)),
+            Target::Local(path) => {
+                let opened = local_socket(&path, args[1] != Value::NIL, args[2] != Value::NIL);
+                if connects && matches!(&opened, Err(OpenError::Failed(e)) if e.kind() == io::ErrorKind::WouldBlock) {
+                    let name = String::from_utf8_lossy(&path).into_owned();
+                    return self.resolve(name, false, &args, move |_, stop| Resolved::Connected(connect_local(path, stop)));
+                }
+                self.network_open(&args, |_, _| opened)
+            }
             Target::Inet { host, port, family } => {
-                let connects = args[1] == Value::NIL && args[2] == Value::NIL;
                 let quick = !connects && host.parse::<IpAddr>().is_ok();
                 self.resolve(host, quick, &args, move |host, stop| {
                     let mut peers = host::resolve(host, port).unwrap_or_default();
@@ -477,6 +501,54 @@ mod tests {
         resumed(&mut vm, step);
         assert_eq!(text(&mut vm, "(list r (mapcar #'process-name (process-list)) (process-status \"s\"))"),
                    r#"((error "Process deleted while connecting") ("s") listen)"#);
+    }
+
+    /// A local listener at PATH whose queue is full, and what fills it.
+    #[cfg(target_os = "linux")]
+    fn saturated_local(path: &std::path::Path) -> (std::os::unix::net::UnixListener, Vec<std::os::fd::OwnedFd>) {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        rustix::net::listen(&listener, 0).unwrap();
+        let mut queued = Vec::new();
+        loop {
+            match crate::host::connect_local_nonblocking(path) {
+                Ok(fd) => queued.push(fd),
+                Err(error) => { assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock); return (listener, queued); }
+            }
+            assert!(queued.len() < 64, "the accept queue never filled");
+        }
+    }
+
+    // Linux's: macOS refuses a connection its listener has no room for.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_local_listener_parks_its_client_until_it_has_room_or_a_quit() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s");
+        let (listener, _queued) = saturated_local(&path);
+        let mut vm = vm();
+        let client = format!("(process-status (make-network-process :name \"c\" :family 'local :service {path:?} :noquery t))");
+        parked(&mut vm, &client);
+        assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "(list r (process-list))"), "((quit) nil)");
+        let step = parked(&mut vm, &client);
+        // It serves whoever comes: the client that quit may still be leaving.
+        std::thread::spawn(move || while listener.accept().is_ok() {});
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "r"), "open");
+        assert!(vm.subprocesses.resolving.is_empty(), "no residual ticket");
+    }
+
+    /// A local listener with room is reached at once, with no worker's job.
+    #[test]
+    fn a_local_connect_with_room_waits_for_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s");
+        let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let mut vm = vm();
+        let client = format!("(setq r (process-status (make-network-process :name \"c\" :family 'local :service {path:?} :noquery t)))");
+        assert_eq!(vm.run_turn(TurnId(1), &client).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "r"), "open");
+        assert!(vm.owner_turns.held.is_zero(), "the turn held for a job");
     }
 
     #[test]
