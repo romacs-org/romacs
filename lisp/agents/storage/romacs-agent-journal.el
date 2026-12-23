@@ -110,11 +110,19 @@ run, or a harness whose driver cannot say): unknown."
     (cl-loop for (key value) on updates by #'cddr do (setq state (plist-put state key value)))
     (setf (romacs-agent-driver-state session) state)))
 
-(defun romacs-agent--exit-transition (event state input-seq completed-seq per-turn)
-  "Compute an exit EVENT's effect on the turn from its prior state.
+(defun romacs-agent--run-cut-p (session)
+  "Would ending SESSION's run cut off a turn the next run can resume?
+A turn begun after renewal but before relaunch belongs to the old conversation."
+  (and (not (romacs-agent-renewing session))
+       (not (romacs-agent--per-turn-p session))
+       (or (plist-get (romacs-agent-driver-state session) :turn-open)
+           (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))))
+
+(defun romacs-agent--exit-transition (session event)
+  "Compute the effect of exit EVENT before resetting SESSION's driver.
 A start that failed has told its own end, and why."
-  (list :interrupted (and (not per-turn) (> (or input-seq 0) completed-seq))
-        :failure (unless (memq state '(idle unstarted))
+  (list :interrupted (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
+        :failure (unless (memq (romacs-agent-state session) '(idle unstarted))
                    (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
         :seq (or (plist-get event :seq) 0)))
 

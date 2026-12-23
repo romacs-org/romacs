@@ -703,6 +703,9 @@ is moved."
   (remhash session romacs-agent--relaunching)
   (romacs-agent--rehome session)
   (romacs-agent--refork session)
+  ;; A lost host may have left no exit record before this reset.
+  (when (romacs-agent--run-cut-p session)
+    (setf (romacs-agent-interrupted session) t))
   (setf (romacs-agent-brief session) (romacs-agent--resume-brief session message)
         (romacs-agent-state session) 'starting
         (romacs-agent-driver-state session)

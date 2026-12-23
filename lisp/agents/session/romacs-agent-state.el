@@ -298,13 +298,14 @@ through, a refusal of that login is kept no more
   "Apply the harness identity and permission mode in EVENT to SESSION."
   (let ((native (plist-get event :harness-session))
         (before (romacs-agent-harness-session session))
+        (driver (romacs-agent-driver-state session))
         (opens (plist-get event :turn-open)))
     (setf (romacs-agent-model session) (or (plist-get event :model) (romacs-agent-model session))
           (romacs-agent-harness-session session) native)
     ;; Claude can send init before the first prompt.  A resumed interrupted
     ;; turn already has work even when this run has received no prompt.
     (when (or (not opens)
-              (plist-get (romacs-agent-driver-state session) :spoken)
+              (plist-get driver :spoken) (plist-get driver :worked)
               (romacs-agent-interrupted session))
       (setf (romacs-agent-state session) 'running)
       (when opens (romacs-agent--apply-driver-state session '(:turn-open t))))
@@ -398,12 +399,12 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
   "Start SESSION's run from EVENT on the currently defined driver: its
 harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
 Approvals belong to one run, even on a turn the harness started itself.
-A prompt left unfinished without an `exit' record means the prior supervisor
-died.  Mark that turn interrupted so resume ends it."
-  (romacs-agent--clear-approvals session)
-  (when (and (not (romacs-agent--per-turn-p session))
-             (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))
+A new run can be the first evidence that the earlier supervisor died."
+  (when (romacs-agent--run-cut-p session)
     (setf (romacs-agent-interrupted session) t))
+  (romacs-agent--clear-approvals session)
+  (when (eq (romacs-agent-state session) 'waiting-approval)
+    (setf (romacs-agent-state session) 'starting))
   (when-let* ((harness (plist-get event :harness))) (setf (romacs-agent-harness session) harness))
   (setf (romacs-agent-driver session) nil
         (romacs-agent-renewing session) nil
@@ -450,14 +451,11 @@ died.  Mark that turn interrupted so resume ends it."
 
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
-  (setf (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
-        (romacs-agent-startup-pending session) nil)
-  (romacs-agent--clear-approvals session)
-  (let ((transition (romacs-agent--exit-transition event (romacs-agent-state session)
-                                                   (romacs-agent-input-seq session)
-                                                   (romacs-agent-completed-seq session)
-                                                   (romacs-agent--per-turn-p session))))
-    (setf (romacs-agent-interrupted session) (plist-get transition :interrupted))
+  (let ((transition (romacs-agent--exit-transition session event)))
+    (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
+          (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
+          (romacs-agent-startup-pending session) nil)
+    (romacs-agent--clear-approvals session)
     (when-let* ((failure (plist-get transition :failure)))
       (setf (romacs-agent-failed session) t
             (romacs-agent-reply session) failure
@@ -477,11 +475,9 @@ died.  Mark that turn interrupted so resume ends it."
              (romacs-agent--set-options session (romacs-agent--without options '(:mode))))))))))
 
 (defun romacs-agent--apply-renewed-event (session event)
-  "Apply a `renewed' EVENT to SESSION, clearing any cut-off turn on switch."
-  (when (and (plist-get event :switch)
-             (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))
-    ;; A turn the old harness was cut off in is left with it:
-    ;; the new one has no such turn to finish or steer.
+  "Apply a `renewed' EVENT to SESSION and discard the old turn."
+  (when (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
+    (romacs-agent--apply-driver-state session '(:turn-open nil))
     (setf (romacs-agent-input-seq session) nil (romacs-agent-interrupted session) nil))
   (setf (romacs-agent-harness-session session) (plist-get event :to)
         ;; A cleared conversation has no brief to carry.
@@ -629,17 +625,6 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   "SESSION was recorded before its turn ends were kept as seen: what it
 caught up with counts as seen, not news."
   (unless (romacs-agent-seen-seq session) (romacs-agent-mark-seen session)))
-
-(defun romacs-agent--keep-settlement (session undo)
-  "Keep SESSION's settlement in its manifest and record."
-  (let ((seen (romacs-agent-done-seq session))
-        (settled (unless undo romacs-agent--inactive-settlement))
-        (copy (romacs-agent--replay-copy-p session)))
-    (apply #'romacs-agent--manifest-put session "seenSeq" seen "settledSeq" (or settled :null)
-           (when settled (list "resumeAt" :null "switch" :null)))
-    (setf (romacs-agent-seen-seq session) seen
-          (romacs-agent-settled-seq session) settled)
-    (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
 
 (defun romacs-agent--note-end (session &optional told)
   "Keep SESSION's turn end for its parent, when it has one.
