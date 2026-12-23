@@ -251,9 +251,13 @@ as LEADING when there is text before that invocation."
        ("stream_event" (list :message (romacs-agent-message session)))
        ("command_lifecycle" (list :sent (plist-get (romacs-agent-driver-state session) :sent)))
        ("result" (let ((state (romacs-agent-driver-state session)))
-                   (list :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
+                   (list :model (romacs-agent-model session)
+                         :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
        ("assistant"
         (list :streamed (gethash (gethash "id" (gethash "message" line)) (romacs-agent-streamed session))))
+       ("control_cancel_request"
+        (list :owed (plist-get (romacs-agent-driver-state session) :owed)
+              :approval (and (gethash (gethash "request_id" line) (romacs-agent-approvals session)) t)))
        ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed)))
        ("control_response"
         (let ((id (gethash "request_id" (gethash "response" line))))
@@ -408,8 +412,13 @@ else nothing to say.  Judged as it is written, on the file as it is then."
 
 (defun romacs-agent--claude-reply (_session owed)
   "The line OWED asks for, written live only: (:hook ID REQUEST), the
-answer to a hook; (:line ID MODE), a switch to permission mode MODE."
+answer to a hook; (:elicitation ID), an unsupported form; (:line ID MODE),
+a switch to permission mode MODE."
   (pcase (car owed)
+    (:elicitation
+     (romacs-mcp--object "type" "control_response"
+                         "response" (romacs-mcp--object "subtype" "error" "request_id" (cadr owed)
+                                                        "error" "Romacs does not support MCP elicitation in Claude Code")))
     (:line (romacs-agent--claude-request (cadr owed) "set_permission_mode" "mode" (nth 2 owed)))
     (_ (romacs-mcp--object "type" "control_response"
                            "response" (romacs-mcp--object "subtype" "success" "request_id" (cadr owed)
@@ -473,6 +482,8 @@ quoted key."
 (defun romacs-agent--claude-session-rules (request)
   "The permission updates allowing REQUEST's tool for the rest of the
 session: what Claude Code suggests, kept to the session, else its tool."
+  (when (eq (gethash "suppress_always_allow_rule" request) t)
+    (user-error "Claude Code only permits a one-time approval for this request"))
   (let ((suggestions (gethash "permission_suggestions" request)))
     (if (and (vectorp suggestions) (> (length suggestions) 0))
         (vconcat (mapcar (lambda (suggestion)

@@ -454,19 +454,22 @@ Further mentions remain ordinary text."
       (when (and (null (plist-get state :subagents))
                  (or (null (plist-get state :prompt))
                      (not (plist-get state :seen-seeded))))
-        (let* ((seen (plist-get state :seen-subagents))
+        (let* ((connection (romacs-agent-connection session))
+               (seen (plist-get state :seen-subagents))
                (next-seen (romacs-agent--agy-keep-seen
                            seen (romacs-agent--agy-existing-subagent-ids session)))
                (retired (plist-get state :retired-subagents))
-               (next-retired (if retired retired
-                               (romacs-agent--agy-merge-retired
-                                nil nil (romacs-agent--agy-resumable-subagents session))))
+               (next-retired (or retired
+                                 (and (romacs-agent--same-attachment-p session connection)
+                                      (romacs-agent--agy-merge-retired
+                                       nil nil (romacs-agent--agy-resumable-subagents session)))))
                (next (plist-put (copy-sequence state) :seen-seeded t)))
           (unless (equal next-seen seen)
             (setq next (plist-put next :seen-subagents next-seen)))
           (unless (equal next-retired retired)
             (setq next (plist-put next :retired-subagents next-retired)))
-          (setf (romacs-agent-driver-state session) next))))))
+          (when (romacs-agent--same-attachment-p session connection)
+            (setf (romacs-agent-driver-state session) next)))))))
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--agy-caught-up)
 

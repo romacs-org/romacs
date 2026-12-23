@@ -83,16 +83,18 @@
   "Return SESSION's checkpoint metadata across supervisor changes."
   (plist-get (romacs-agent-driver-state session) :checkpoint-record))
 
-(defun romacs-agent-checkpoint--save (session record)
-  "Save RECORD before SESSION can steer or send a continuation."
-  (when (romacs-agent-dir session)
-    (romacs-agent--manifest-put session "checkpoint" record)
-    (unless (when-let* ((manifest (romacs-agent--manifest-of session))
-                        (saved (gethash "checkpoint" manifest)))
-              (and (hash-table-p saved) (equal (gethash "marker" saved) (gethash "marker" record))
-                   (equal (gethash "phase" saved) (gethash "phase" record))))
-      (error "Cannot persist Codex checkpoint")))
-  (romacs-agent--apply-driver-state session (list :checkpoint-record record)))
+(defun romacs-agent-checkpoint--save (session record &optional expected)
+  "Save RECORD unless SESSION replaced EXPECTED during the manifest write."
+  (cl-flet ((current () (or (not expected) (eq expected (romacs-agent-checkpoint--record session)))))
+    (when (romacs-agent-dir session)
+      (romacs-agent--manifest-put session (lambda () (when (current) (list "checkpoint" record))))
+      (let* ((manifest (romacs-agent--manifest-of session))
+             (saved (and manifest (gethash "checkpoint" manifest))))
+        (when (and (current)
+                   (not (and (hash-table-p saved) (equal (gethash "marker" saved) (gethash "marker" record))
+                             (equal (gethash "phase" saved) (gethash "phase" record)))))
+          (error "Cannot persist Codex checkpoint"))))
+    (when (current) (romacs-agent--apply-driver-state session (list :checkpoint-record record)))))
 
 (defun romacs-agent-checkpoint-start (session event)
   "Fence SESSION's checkpoint EVENT before a steer can reach the host."
@@ -141,10 +143,19 @@
     :null))
 
 (defun romacs-agent-checkpoint-before-input (session)
-  "Fence any fallback before handing SESSION's next input to the host."
+  "Fence SESSION's next input and return (SENDING . PREVIOUS) for rollback."
   (when-let* ((record (romacs-agent-checkpoint--record session))
               ((member (gethash "phase" record) '("ready" "switch"))))
-    (romacs-agent-checkpoint--save session (romacs-agent-checkpoint--change session "sending"))))
+    (let ((sending (romacs-agent-checkpoint--change session "sending")))
+      (romacs-agent-checkpoint--save session sending record)
+      (cons sending record))))
+
+(defun romacs-agent-checkpoint-deferred (session fence)
+  "Undo FENCE if SESSION still owns the unsent input."
+  (when (and (consp fence) (eq (car fence) (romacs-agent-checkpoint--record session)))
+    (romacs-agent--apply-driver-state session (list :checkpoint-record (cdr fence)))
+    (romacs-agent--after-write "Restoring Codex checkpoint"
+                               (lambda () (romacs-agent-checkpoint--save session (cdr fence) (cdr fence))))))
 
 (defun romacs-agent-checkpoint-observe (session event)
   "Remember boundaries in live SESSION that volatile EVENT replay may lose."

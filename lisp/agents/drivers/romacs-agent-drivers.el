@@ -358,9 +358,13 @@ A command cannot carry IMAGES."
                  (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))
              :idle-compact-prompt))
 
+(defun romacs-agent--next-request-id (session)
+  "The id SESSION can use next, without reserving it during preparation."
+  (1+ (max (romacs-agent-requests session) (romacs-agent-inputs session))))
+
 (defun romacs-agent-request-id (session)
   "A new request id for SESSION's harness, above every line it was given."
-  (setf (romacs-agent-requests session) (1+ (max (romacs-agent-requests session) (romacs-agent-inputs session)))))
+  (setf (romacs-agent-requests session) (romacs-agent--next-request-id session)))
 
 (defun romacs-agent--harness-display (harness)
   (or (plist-get (romacs-agent--driver-of harness) :display) (capitalize (symbol-name harness))))

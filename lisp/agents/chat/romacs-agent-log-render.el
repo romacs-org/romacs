@@ -96,6 +96,8 @@ call's input, or nil for a plan, shown above it."
          (romacs-agent-log--keys 'romacs-agent-log-allow "choose" 'romacs-agent-log-deny "decline"))
         ((plist-get event :plan)
          (romacs-agent-log--keys 'romacs-agent-log-allow "proceed" 'romacs-agent-log-deny "keep planning, saying why"))
+        ((plist-get event :once-only)
+         (romacs-agent-log--keys 'romacs-agent-log-allow "allow" 'romacs-agent-log-deny "deny"))
         (t (romacs-agent-log--keys 'romacs-agent-log-allow "allow" 'romacs-agent-log-allow-always "allow for this session"
                                    'romacs-agent-log-deny "deny"))))
 
@@ -131,6 +133,7 @@ call's input, or nil for a plan, shown above it."
                                        'romacs-agent-log-request id
                                        'romacs-agent-log-full (list (plist-get event :input))
                                        'romacs-agent-log-questions (plist-get event :questions)
+                                       'romacs-agent-log-once-only (plist-get event :once-only)
                                        'romacs-agent-log-plan (plist-get event :plan)
                                        'keymap romacs-agent-log-ask-map))
     (push (romacs-agent-log-ask--make :id id :start start :end (copy-marker romacs-agent-log--end))
@@ -150,6 +153,7 @@ call's input, or nil for a plan, shown above it."
                         (at (text-property-any start end 'romacs-agent-log-keys t)))
               (let* ((props (text-properties-at at))
                      (event (list :questions (plist-get props 'romacs-agent-log-questions)
+                                  :once-only (plist-get props 'romacs-agent-log-once-only)
                                   :plan (plist-get props 'romacs-agent-log-plan)))
                      (row (romacs-ui-on-block (concat "  " (romacs-agent-log--ask-keys event))
                                               (plist-get props 'romacs-block))))
@@ -200,7 +204,8 @@ recorded answer settles its block."
     (dolist (ask romacs-agent-log--asks)
       (let* ((id (romacs-agent-log-ask-id ask))
              (why (cond ((and (not romacs-agent-log--replaying)
-                              (member id (plist-get (romacs-agent-driver-state session) :answered)))
+                              (or (member id (plist-get event :submitted-answers))
+                                  (member id (plist-get (romacs-agent-driver-state session) :answered))))
                          "answer submitted, delivery unconfirmed")
                         ((member id romacs-agent-log--attributed) "an answer not delivered: the harness never took it")
                         ((eq how 'exit) "the harness exited with it unanswered")
@@ -365,7 +370,7 @@ RET on the rule shows the cost."
           (text (concat " " (string-join facts " · "))))
      (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
      (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
-                 'romacs-agent-log-full (and cost (cons nil (format "This turn cost $%.2f." cost))))))
+                 'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost))))))
   (romacs-agent-log-rounds-end))
 
 (defun romacs-agent-log--retire-offer ()
