@@ -1119,36 +1119,6 @@ READ is the backend function reading it."
     (should (file-directory-p (expand-file-name "d" root)))
     (should (equal (vc-ops-tests--read root "f") "theirs\n"))))
 
-(ert-deftest vc-ops-reset-hard-counts-only-submodules-it-replaces ()
-  (vc-ops-tests--with-repo
-    (let ((sub (expand-file-name "sub" root)))
-      (cl-flet ((submodule ()
-                  (vc-ops-tests--git root "init" "-q" sub)
-                  (vc-ops-tests--commit sub "s.txt" "s\n" "s")))
-        (vc-ops-tests--git root "checkout" "-q" "-b" "file")
-        (vc-ops-tests--commit root "sub" "theirs\n" "file")
-        (vc-ops-tests--git root "checkout" "-q" "main")
-        (vc-ops-tests--git root "checkout" "-q" "-b" "link")
-        (submodule)
-        (vc-ops-tests--git root "add" "sub")
-        (vc-ops-tests--git root "commit" "-q" "-m" "link")
-        ;; Replaced by a file, with what it ignores.
-        (vc-ops-tests--write root "sub/keep" "mine\n")
-        (vc-ops-tests--do nil #'vc-ops-reset-hard "file")
-        (should (string-match-p "overwriting 1 untracked paths" (car vc-ops-tests--questions)))
-        ;; One not there is an empty directory.
-        (delete-directory sub t)
-        (make-directory sub)
-        (vc-ops-tests--do nil #'vc-ops-reset-hard "file")
-        (should-not (string-match-p "overwriting" (car vc-ops-tests--questions)))
-        ;; A repository where a submodule goes stays as it is.
-        (vc-ops-tests--git root "checkout" "-q" "main")
-        (delete-directory sub t)
-        (submodule)
-        (should-not (vc-ops-tests--do t #'vc-ops-reset-hard "link"))
-        (should-not (string-match-p "overwriting" (car vc-ops-tests--questions)))
-        (should (equal (vc-ops-tests--read root "sub/s.txt") "s\n"))))))
-
 (ert-deftest vc-ops-remove-sees-every-untracked-file-and-looks-at-head-last ()
   (vc-ops-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)) (asked nil) (steps nil) (step (symbol-function 'vc-ops-step)))

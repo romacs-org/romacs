@@ -343,39 +343,21 @@ function of a path in an untracked directory, says what is there: `file',
   (when-let* ((attributes (file-attributes path)))
     (if (eq (file-attribute-type attributes) t) 'directory 'file)))
 
-(defun vc-git--ops-tree-files (text)
-  "The files of TEXT, `git ls-tree -r -z' output, but for submodules: git
-leaves what is at the path of one."
-  (cl-loop for entry in (split-string text "\0" t)
-           unless (string-prefix-p "160000 " entry)
-           collect (substring entry (1+ (string-search "\t" entry)))))
-
-(defun vc-git--ops-replaced-submodules (text)
-  "The submodules of the index, a slash after each, that a commit has a
-file in place of: TEXT is `git diff --cached --raw -z' output against it."
-  (cl-loop for (change path) on (split-string text "\0" t) by #'cddr
-           when (string-match-p "\\`:[0-7]+ 160000 " change) collect (concat path "/")))
-
 (defun vc-git-ops-overwritten (root revision callback)
   "Start listing the untracked files of ROOT, ignored ones too, in the way
-of REVISION's: those moving the files to it overwrites or removes, and
-the submodules it replaces with a file.
+of REVISION's: those moving the files to it overwrites or removes.
 CALLBACK gets them and nil, or nil and an error.  Return a stopper.  An
 untracked directory is one entry, never walked: a build output's is cheap."
-  (let* ((kind (lambda (path) (vc-git--ops-kind (vc-change-path path root))))
-         (join (vc-git--change-join
-                3 (lambda (lists error)
-                    (funcall callback
-                             (and lists (nconc (vc-git-ops-occupied (car lists) (cadr lists) kind)
-                                               ;; One without a repository is an empty directory.
-                                               (seq-filter (lambda (dir) (funcall kind (concat dir ".git"))) (nth 2 lists))))
-                             error))))
-         (paths (lambda (index parse) (vc-git--change-output (lambda (v e) (funcall join index v e)) parse)))
-         (stops (list (vc-git--async root (list "ls-tree" "-r" "-z" revision) (funcall paths 0 #'vc-git--ops-tree-files))
-                      (vc-git--async root '("ls-files" "-z" "--others" "--directory")
-                                     (funcall paths 1 (lambda (text) (split-string text "\0" t))))
-                      (vc-git--async root (list "diff" "--cached" "--raw" "-z" "--diff-filter=T" "--ignore-submodules=none" revision)
-                                     (funcall paths 2 #'vc-git--ops-replaced-submodules)))))
+  (let* ((join (vc-git--change-join 2 (lambda (lists error)
+                                        (funcall callback
+                                                 (and lists (vc-git-ops-occupied
+                                                             (car lists) (cadr lists)
+                                                             (lambda (path) (vc-git--ops-kind (vc-change-path path root)))))
+                                                 error))))
+         (paths (lambda (index) (vc-git--change-output (lambda (v e) (funcall join index v e))
+                                                       (lambda (text) (split-string text "\0" t)))))
+         (stops (list (vc-git--async root (list "ls-tree" "-r" "-z" "--name-only" revision) (funcall paths 0))
+                      (vc-git--async root '("ls-files" "-z" "--others" "--directory") (funcall paths 1)))))
     (lambda () (mapc #'funcall stops))))
 
 (defun vc-git-ops-stash (root action name callback)
