@@ -4,7 +4,7 @@
 //! Snapshots share the ID trie and arena chunks off the edited paths.
 
 use crate::anchors::{AnchorId, narrow};
-use crate::cuts::{Cut, moved};
+use crate::cuts::{Cut, alike, moved};
 use crate::persist::{PMap, PVec};
 use crate::tree::slot_priority;
 
@@ -452,8 +452,8 @@ impl<T: Payload> Positions<T> {
     }
 
     /// CUTS deleted together: one walk over the positions between the
-    /// first one's start and the last one's end, which a lone cut clamps
-    /// with a tag, and a shift of those after them.
+    /// first one's start and the last one's end (`move_in`), and a shift of
+    /// those after them.
     pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) {
         let (Some(first), Some(last)) = (cuts.first(), cuts.last()) else { return };
         if self.len() == 0 {
@@ -466,11 +466,7 @@ impl<T: Payload> Positions<T> {
             if mid != NIL || hi != NIL {
                 self.has_tags[tree] = true;
             }
-            if cuts.len() == 1 {
-                self.apply(mid, Tag { assign: first.to, add: 0 });
-            } else {
-                self.move_in(mid, cuts);
-            }
+            self.move_in(mid, (first.start + 1, last.end), cuts);
             self.apply(hi, Tag { assign: NIL, add: last.to.wrapping_sub(last.end) });
             let tagged = self.has_tags[tree];
             let t = self.merge(lo, mid, tagged);
@@ -479,15 +475,24 @@ impl<T: Payload> Positions<T> {
         }
     }
 
-    /// Each position of the subtree T moved as CUTS move it.
-    fn move_in(&mut self, t: u32, cuts: &[Cut]) {
+    /// Each position of the subtree T, all from LOW to HIGH, moved as CUTS
+    /// move it. Where they all go to one place, or all move as far, a tag
+    /// moves them unread.
+    fn move_in(&mut self, t: u32, (low, high): (u32, u32), cuts: &[Cut]) {
         if t == NIL {
             return;
         }
+        let to = moved(cuts, low);
+        if to == moved(cuts, high) {
+            return self.apply(t, Tag { assign: to, add: 0 });
+        }
+        if alike(cuts, low, high) {
+            return self.apply(t, Tag { assign: NIL, add: to.wrapping_sub(low) });
+        }
         let Entry { l, r, pos, .. } = self.push_entry(t);
         self.entry_mut(t).pos = moved(cuts, pos);
-        self.move_in(l, cuts);
-        self.move_in(r, cuts);
+        self.move_in(l, (low, pos), cuts);
+        self.move_in(r, (pos, high), cuts);
     }
 
     pub(crate) fn remap(&mut self, f: &impl Fn(usize) -> usize) {

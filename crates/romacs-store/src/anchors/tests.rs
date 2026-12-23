@@ -1,4 +1,4 @@
-use super::{AnchorId, Anchors, Bias};
+use super::{AnchorId, Anchors, Bias, Cut};
 use std::cell::Cell;
 
 thread_local! {
@@ -203,6 +203,27 @@ fn the_first_edit_after_a_snapshot_copies_a_path() {
         for n in [insert, delete, set] {
             assert!(n <= 10 * log, "{m} anchors: {n} nodes copied");
         }
+    }
+}
+
+/// 100,000 anchors between two cuts far apart move by a tag, and as many
+/// inside one of two cuts are clamped by one.
+#[test]
+fn anchors_the_cuts_move_alike_are_not_read() {
+    let n = 100_000_u32;
+    for cuts in [[1..2, 50..51], [1..2, 15..40]] {
+        let mut t = Anchors::default();
+        for i in 0..n {
+            t.create(id(i), 20 + i as usize % 11, if i % 2 == 0 { Bias::Right } else { Bias::Left });
+        }
+        let snap = t.clone();
+        t.index.delete_cuts(&Cut::many(&cuts));
+        for i in (0..n).step_by(97) {
+            let place = if cuts[1].start == 50 { 19 + i as usize % 11 } else { 14 };
+            assert_eq!(t.resolve(id(i)), Some(place));
+        }
+        let copied = t.index.unshared(&snap.index);
+        assert!(copied <= 6 * n.ilog2() as usize, "{cuts:?}: {copied} chunks copied");
     }
 }
 

@@ -780,6 +780,23 @@ mod tests {
         (visits, copied)
     }
 
+    /// N overlays end between two deletions far apart: a tag moves their
+    /// ends, so few chunks a snapshot holds are copied.
+    #[test]
+    fn ends_between_two_deletions_move_unread() {
+        let (n, mut o) = (100_000_u32, Overlays::default());
+        for i in 0..n {
+            o.make(id(i), 10..20 + i as usize % 11, false, i % 2 == 0, 0);
+        }
+        let snap = o.clone();
+        assert_eq!(o.delete_cuts(&Cut::many(&[1..2, 50..51])), (vec![], vec![]));
+        for i in (0..n).step_by(97) {
+            assert_eq!(o.range(id(i)), Some(9..19 + i as usize % 11));
+        }
+        let copied = o.trees[0].1.ends.unshared(&snap.trees[0].1.ends);
+        assert!(copied <= 6 * n.ilog2() as usize, "{copied} chunks copied");
+    }
+
     /// N overlays over 0..10 that do not advance at their rear: a query
     /// just past them, an insert at their end and a delete from it meet
     /// O(log N) of them and copy nothing a snapshot holds, and so does an
