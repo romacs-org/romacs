@@ -1,0 +1,122 @@
+//! However a search or a compilation spends its time, it looks for `C-g`
+//! after so much work, counted at each loop (`gap`), not timed.
+use super::bound_tests::{FAMILIES, Random, texts};
+use crate::EmacsStr;
+use crate::engine::gap;
+use crate::engine::pattern::{CompiledPattern, regex_compile_lisp_with_translation};
+use crate::engine::run::Recording;
+use crate::engine::search::{STARTS, Search, Window};
+use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::engine::translate::CaseTranslation;
+use crate::test_utils::{find, lab};
+
+fn compile(source: &str, fold: bool) -> Result<CompiledPattern, String> {
+    regex_compile_lisp_with_translation(&EmacsStr::new(source.as_bytes(), true), false, fold.then(CaseTranslation::standard), gap::look).map_err(|error| format!("{error:?}"))
+}
+
+/// The longest gap of a search each way over TEXT, or a part of it, until
+/// its deadline.
+fn searched(pattern: &CompiledPattern, text: &str, more: bool, recording: Recording) -> usize {
+    let size = text.len().cast_signed();
+    let each = |(start, range)| gap::longest(300, || {
+        drop(lab(|lab| (lab.quit, lab.recording) = (gap::look, recording), || {
+            find(pattern, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, more)
+        }));
+    });
+    each((0, size)).max(each((text.len(), -size)))
+}
+
+/// SOURCE's gaps over TEXTS, however failures are recorded.
+fn gaps(source: &str, texts: &[String]) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    for fold in [false, true] {
+        let pattern = compile(source, fold).expect("compiles");
+        for (shape, text) in texts.iter().enumerate() {
+            for mode in [Recording::WHEN_BUSY, Recording::ALWAYS] {
+                let gap = searched(&pattern, text, shape % 2 == 0, mode);
+                found.push((gap, format!("{} text {shape} fold {fold} {mode:?}", head(source))));
+            }
+        }
+    }
+    found
+}
+
+fn head(source: &str) -> String {
+    source.chars().take(120).collect()
+}
+
+fn assert_under(limit: usize, mut found: Vec<(usize, String)>) {
+    found.sort_unstable();
+    let worst: Vec<_> = found.iter().rev().take(8).map(|(gap, what)| format!("{gap} {what}")).collect();
+    println!("{limit}:\n{}", worst.join("\n"));
+    assert!(found.last().is_some_and(|worst| worst.0 <= limit), "over {limit}:\n{}", worst.join("\n"));
+}
+
+#[test]
+fn searches_look_after_a_few_thousand_steps() {
+    let mut random = Random(20_261_223);
+    let random = (0..40).map(|_| random.pattern(2) + ";;");
+    let texts = texts(16_384);
+    assert_under(32_768, FAMILIES.iter().map(|&source| source.to_owned()).chain(random).flat_map(|source| gaps(&source, &texts)).collect());
+}
+
+/// Long stacks, wide unions, long literals, groups and minimums.
+#[test]
+fn searches_under_stress_look_as_often() {
+    let arms = |n: u8| (0..n).map(|i| format!(r"[{}é]", char::from(b'a' + i))).collect::<Vec<_>>().join(r"\|");
+    let sources = [
+        r"\(?:\(?:\(?:\|a\)\{50000\}\)\{18\}\(?:\|\)\{20\}\)*b".to_owned(),
+        r"\(?:\(?:\|a\)\{60000\}\(?:\|\)\{20\}\)*b".to_owned(),
+        r"\(?:\(a*?\)\{3,9\}\(?:\|b\)\{2,30\}\)*?;;".to_owned(),
+        format!(r"\(?:{}\)*;;", arms(26)),
+        format!(r"\(?:{}\)*;;", arms(26).replace(']', r"]?")),
+        "a".repeat(40_000) + "b",
+        format!(r"\(?:{}\)*b", "a".repeat(5000)),
+        r"\(a*\)\1b".to_owned(),
+        r"a\{60000\}b".to_owned(),
+        r"\(?:a\{30000\}\)*?b".to_owned(),
+    ];
+    let texts = ["a".repeat(150_000), "aA".repeat(75_000)];
+    assert_under(32_768, sources.iter().flat_map(|source| gaps(source, &texts)).collect());
+}
+
+/// Bytes a filter passes over are cheap, and it looks once in a stretch.
+#[test]
+fn filters_look_once_in_a_stretch() {
+    let texts = texts(1 << 20);
+    let sources = [r"\s-+?ab;;", "é;;", r"\(?:foo\|bar\);", r"[0-9]+;;", r"\sw\s-\s-;;"];
+    assert_under(STARTS + 32_768, sources.iter().flat_map(|source| gaps(source, &texts)).collect());
+}
+
+/// So it does over many windows, though it finds no start in any.
+#[test]
+fn a_search_over_many_windows_looks() {
+    let text = "a".repeat(4096);
+    let pattern = compile(r"\s-b", false).expect("compiles");
+    let window = |text| Window { text, stop: 4096, more: true, syntax: &DefaultSyntaxLookup, point: 0 };
+    let gap = gap::longest(0, || {
+        let mut search = Search::new(gap::look);
+        for _ in 0..1000 { assert_eq!(search.find(&pattern, window(text.as_bytes()), 0, 4096), Ok(None)); }
+    });
+    assert!(gap <= STARTS + 4096, "{gap}");
+}
+
+/// The passes over a whole program look between them only, and a program's
+/// size is limited.
+#[test]
+fn a_compilation_looks_after_a_bounded_stretch() {
+    let ranges: String = (0..60_000u32).filter_map(|i| char::from_u32(0x1_0000 + 2 * i)).collect();
+    let nested = |n: usize| r"\(?:".repeat(n) + "a" + &r"\)*".repeat(n);
+    let sources = [
+        "a".repeat(1 << 20), "a*".repeat(20_000), "ab?".repeat(10_000), r"a\|".repeat(10_000) + "b", r"\(a\)".repeat(8000),
+        "*".repeat(1 << 18), format!("a{}", "*".repeat(1 << 18)), format!("a{}", r"\{0\}".repeat(50_000)),
+        nested(5000), nested(20_000), format!("[{ranges}]"), format!("[{ranges}]").repeat(4),
+        "[[:alpha:]".repeat(20_000), "[a".repeat(200_000), r"\(".repeat(200_000), r"[a-\U0010FFFF]".to_owned(),
+        "[\u{0}-\u{10FFFF}]".repeat(200), "\n".repeat(200_000) + "^", r"\`".repeat(20_000) + "^a",
+        r"\(?:a*b\)\{2,9\}".repeat(500),
+    ];
+    let found = sources.iter().flat_map(|source| [false, true].map(|fold| {
+        (gap::longest(0, || drop(compile(source, fold))), format!("{} fold {fold}", head(source)))
+    }));
+    assert_under(1 << 21, found.collect());
+}

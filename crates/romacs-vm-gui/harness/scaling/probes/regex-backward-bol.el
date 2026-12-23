@@ -1,8 +1,8 @@
 ;;; regex-backward-bol.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; Backward regexp search: a failing greedy pattern (`[ \t]+bar`) over a
-;; growing run of N spaces (O(N^2) without the linear backward Pike VM,
-;; O(N) with it) paired with `^\s(` (`beginning-of-defun`) jumping
+;; growing run of N spaces (O(N^2) if every start rescans the run,
+;; O(N) as the matcher records it) paired with `^\s(` (`beginning-of-defun`) jumping
 ;; line-to-line via `memrchr`.  Total work stays linear in N (:budget 1.25).
 (scaling-probe regex-backward-bol :n 8000 :k 8 :budget 1.25
   :setup (with-current-buffer (get-buffer-create " *scaling-regex-backward-bol*")

@@ -97,7 +97,7 @@ impl Encoding {
         }
     }
 
-    pub(crate) fn summary(self, raw_len: usize, chars: usize, newlines: usize, high_bytes: usize, non_printable: bool, unproved: u32) -> TextSummary {
+    pub(crate) fn summary(self, raw_len: usize, chars: usize, newlines: usize, high_bytes: usize, non_printable: bool) -> TextSummary {
         let has_raw = match self {
             Self::Internal { utf8 } => !utf8,
             Self::Raw { .. } => high_bytes != 0,
@@ -106,7 +106,6 @@ impl Encoding {
             bytes: self.gnu_len(raw_len, high_bytes),
             chars,
             newlines,
-            unproved,
             ltr: Proof::default(),
             flags: (u8::from(non_printable) * NON_PRINTABLE)
                 | (u8::from(has_raw || chars != raw_len) * NON_ASCII)
@@ -210,7 +209,6 @@ pub(crate) struct TextSummary {
     pub(crate) chars: usize,
     pub(crate) newlines: usize,
     flags: u8,
-    unproved: u32,
     pub(crate) ltr: Proof,
 }
 
@@ -221,22 +219,6 @@ const NON_ASCII: u8 = 2;
 const HAS_RAW: u8 = 4;
 
 impl TextSummary {
-    /// A run of bytes at most 0x20 can touch two partial chunks. All whole
-    /// chunks inside it contribute at least their character count.
-    pub(crate) fn low_ascii_run_bound(&self) -> Option<usize> {
-        (self.unproved != u32::MAX)
-            .then(|| self.chars.min((self.unproved as usize).saturating_add(2 * CHUNK_BYTES)))
-    }
-
-    /// The inserted piece and the old chunk now form one chunk. Remove
-    /// any charge made redundant by their shared byte above 0x20.
-    pub(crate) fn grow(&mut self, added: &Self, retired: u32) {
-        *self = self.add(added);
-        if self.unproved != u32::MAX {
-            self.unproved -= retired;
-        }
-    }
-
     pub(crate) fn non_printable(&self) -> bool { self.flags & NON_PRINTABLE != 0 }
     pub(crate) fn non_ascii(&self) -> bool { self.flags & NON_ASCII != 0 }
     pub(crate) fn has_raw(&self) -> bool { self.flags & HAS_RAW != 0 }
@@ -264,7 +246,6 @@ impl CumulativeSummary for TextSummary {
             newlines: self.newlines + other.newlines,
             ltr: Proof::default(),
             flags: self.flags | other.flags,
-            unproved: self.unproved.saturating_add(other.unproved),
         }
     }
 }
@@ -281,7 +262,6 @@ pub(crate) struct Chunk {
     pub(crate) chars: usize,
     newlines: usize,
     pub(crate) non_printable: bool,
-    unproved: u32,
     pub(crate) ltr: Proof,
     high_bytes: usize,
     blocks: Option<Blocks>,
@@ -307,22 +287,6 @@ pub(crate) fn non_printable(bytes: &[u8]) -> bool {
     if let [b] = bytes { return !(b' '..=b'~').contains(b); }
     let (blocks, rest) = bytes.as_chunks::<BLOCK_BYTES>();
     blocks.iter().any(|block| controls(block)) || controls(rest)
-}
-
-/// The charge for one chunk. Space and the lower ASCII controls
-/// are their own bytes in every encoding. Any other byte breaks a run.
-#[inline]
-pub(crate) fn unproved(bytes: &[u8]) -> u32 {
-    if bytes.first().is_some_and(|&b| b > b' ') { return 0; }
-    let (blocks, tail) = bytes.as_chunks::<BLOCK_BYTES>();
-    let low = |block: &[u8; BLOCK_BYTES]| {
-        block.iter().fold(0u8, |max, &b| max.max(b)) <= b' '
-    };
-    if blocks.iter().all(low) && tail.iter().all(|&b| b <= b' ') {
-        u32::try_from(bytes.len()).unwrap_or(u32::MAX)
-    } else {
-        0
-    }
 }
 
 
@@ -352,8 +316,7 @@ impl Chunk {
             Encoding::Raw { multibyte } => Encoding::raw(multibyte, high_bytes),
             internal @ Encoding::Internal { .. } => internal,
         };
-        let unproved = unproved(bytes);
-        Self { buf, start, end, enc, chars, newlines, non_printable, unproved, high_bytes, blocks, ltr: Proof::default() }
+        Self { buf, start, end, enc, chars, newlines, non_printable, high_bytes, blocks, ltr: Proof::default() }
     }
 
     /// Build a fresh chunk of its own holding BYTES, with room for CAPACITY.
@@ -369,7 +332,6 @@ impl Chunk {
             newlines: summary.newlines,
             ltr: Proof::default(),
             non_printable: summary.non_printable(),
-            unproved: summary.unproved,
             high_bytes: enc.high_bytes(bytes, summary),
             blocks: None,
         }
@@ -390,11 +352,11 @@ impl Chunk {
 
     /// Grow the whole backing in place when unique. Small views and shared
     /// chunks can take the same edit by copying just the visible bytes.
-    /// Return the charge retired by combining the two pieces.
-    pub(crate) fn try_insert(&mut self, local: usize, bytes: &[u8], enc: Encoding, summary: &TextSummary) -> Option<u32> {
+    /// False leaves the chunk as it was.
+    pub(crate) fn try_insert(&mut self, local: usize, bytes: &[u8], enc: Encoding, summary: &TextSummary) -> bool {
         debug_assert!(self.raw_len() > 0 && !bytes.is_empty());
         if !self.can_grow(bytes.len(), enc, !summary.non_ascii()) {
-            return None;
+            return false;
         }
         let len = self.raw_len() + bytes.len();
         let mid = if self.is_expanded_raw() { self.raw_multibyte_pos(local).0 } else { local };
@@ -402,7 +364,7 @@ impl Chunk {
             buf.splice(mid..mid, bytes.iter().copied());
         } else {
             if self.raw_len() > COPY_BYTES {
-                return None;
+                return false;
             }
             let (left, right) = self.raw_slice().split_at(mid);
             let mut buf = Vec::with_capacity(len);
@@ -417,10 +379,8 @@ impl Chunk {
         self.chars += summary.chars;
         self.newlines += summary.newlines;
         self.non_printable |= summary.non_printable();
-        let separate = self.unproved + summary.unproved;
-        self.unproved = if self.unproved != 0 && summary.unproved != 0 { separate } else { 0 };
         self.high_bytes += enc.high_bytes(bytes, summary);
-        Some(separate - self.unproved)
+        true
     }
 
     pub(crate) fn raw_slice(&self) -> &[u8] {
@@ -477,7 +437,6 @@ impl Chunk {
                 newlines: self.newlines,
                 ltr: Proof::default(),
                 non_printable: self.non_printable,
-                unproved: self.unproved,
                 high_bytes: count_raw_metrics(self.raw_slice()).0,
                 blocks: None,
             },
@@ -670,7 +629,6 @@ impl Chunk {
             && !(matches!(enc, Encoding::Internal { utf8: true }) && chars == range.len());
         Self {
             buf: self.buf.clone(),
-            unproved: unproved(&self.buf[range.clone()]),
             ltr: self.ltr.part(),
             non_printable: self.non_printable && (newlines != 0 || high_bytes != 0
                 || chars != range.len() || non_printable(&self.buf[range.clone()])),
@@ -695,7 +653,7 @@ impl Summarized for Chunk {
 
 impl Item for Chunk {
     fn summary(&self) -> TextSummary {
-        self.enc.summary(self.raw_len(), self.chars, self.newlines, self.high_bytes, self.non_printable, self.unproved)
+        self.enc.summary(self.raw_len(), self.chars, self.newlines, self.high_bytes, self.non_printable)
     }
 
     fn fix_summary(

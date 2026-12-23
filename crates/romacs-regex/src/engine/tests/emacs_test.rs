@@ -1,18 +1,10 @@
+//! What each construct of the syntax matches.
+
 use crate::SyntaxClass;
 use crate::case_table::EmacsStr;
-use crate::engine::compile::{regex_compile, regex_compile_lisp};
-use crate::engine::dfa;
-use crate::engine::fastmap::recompute_fastmap;
-use crate::engine::matcher::re_match;
-use crate::engine::matcher::route::{
-    RegexEngineOverride, force_backtrack, force_pike, matcher_entry_count, pike_fallback_count,
-    with_regex_engine_override,
-};
-use crate::engine::opcode::RegexOp;
-use crate::engine::optimize::pattern_max_match_chars;
-use crate::engine::pattern::{CompiledPattern, PREFILTER_MIN_BUILD_SPAN, RewindView};
-use crate::engine::search::{fastmap_force_disabled, re_search, with_fastmap_disabled};
+use crate::engine::pattern::{CompiledPattern, regex_compile, regex_compile_lisp};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::test_utils::{re_match, re_search};
 use smallvec::SmallVec;
 
 type MatchSnapshot = Option<(usize, SmallVec<[i64; 8]>, SmallVec<[i64; 8]>)>;
@@ -20,7 +12,6 @@ type BoundaryOracle = fn(bool, bool, bool) -> bool;
 type CharPredicate = fn(char) -> bool;
 
 struct MatchCase(&'static str, &'static str, usize, Option<&'static [(i64, i64)]>);
-struct FastmapCase(&'static str, bool, &'static [&'static [u8]]);
 struct SpanCase(&'static str, &'static str, Option<(usize, i64)>);
 
 fn char_positions(text: &str) -> Vec<usize> {
@@ -52,61 +43,7 @@ fn snapshot_from_groups(groups: &[(i64, i64)]) -> (usize, SmallVec<[i64; 8]>, Sm
 }
 
 #[test]
-fn sparse_fastmap_search_agrees_with_exhaustive_candidates() {
-    crate::test_utils::init_test_tracing();
-    let patterns = [
-        "a", "[ab]", "[abc]", "[abcd]", "[^ab]", "é", "[aé]", ".", "\\(a\\|b\\|c\\)",
-        "\\(a\\|b\\|c\\|d\\)", "[abc]$", "[ab]?", "[ab]*c", "\\(a\\)\\1", "[ab]\\{1,2\\}",
-        "\\b[abc]", "^a", "", "\0", "\u{7f}",
-    ];
-    let texts = ["", "a", "zzz", "abca\nd", " éaB中c", "\0a\u{7f}b"];
-    for pattern in patterns {
-        for case_fold in [false, true] {
-            for posix in [false, true] {
-                let compiled = regex_compile(pattern, posix, case_fold).expect("compile");
-                for text in texts {
-                    let positions = char_positions(text);
-                    for &start in &positions {
-                        for &limit in &positions {
-                            let range = limit.cast_signed() - start.cast_signed();
-                            let run = || search_snapshot(&compiled, text.as_bytes(), start, range, start);
-                            assert_eq!(
-                                run(),
-                                with_fastmap_disabled(run),
-                                "{pattern:?}, {text:?}, {start} -> {limit}, fold={case_fold}, posix={posix}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn sparse_fastmap_rebuild_does_not_reuse_an_old_skip_byte() {
-    crate::test_utils::init_test_tracing();
-    let syntax = DefaultSyntaxLookup;
-    let mut compiled = regex_compile("a", false, false).expect("compile");
-    let search = |pattern: &CompiledPattern, text: &[u8]| {
-        re_search(pattern, text, 0, text.len().cast_signed(), &syntax, 0).map(|(p, r)| (p, r.end[0]))
-    };
-    assert_eq!(search(&compiled, b"xa"), Some((1, 2)));
-    let original = compiled.clone();
-    // Mutating the literal operand leaves bytecode boundaries intact, so a
-    // stale cached skip byte would miss the new target after recomputation.
-    assert_eq!(&compiled.buffer[..3], &[RegexOp::Exactn as u8, 1, b'a']);
-    compiled.buffer[2] = b'b';
-    recompute_fastmap(&mut compiled, &syntax);
-    assert_eq!(search(&compiled, b"xb"), Some((1, 2)));
-    assert_eq!(search(&compiled, b"xa"), None);
-    assert_eq!(search(&original, b"xa"), Some((1, 2)));
-    assert_eq!(search(&original, b"xb"), None);
-}
-
-#[test]
 fn bounded_search_view_one_character_context_agrees_with_full_text() {
-    crate::test_utils::init_test_tracing();
     let texts = ["", "aaTAIL", "aa TAIL", "a_a\nTAIL", "a\n\nz\n", "é中日\nZ"];
     let patterns = [
         "", "a", "a$", "a\\'", "\\`", "\\'", "^", "$", "\\b", "\\B", "\\<", "\\>", "\\_<", "\\_>",
@@ -138,7 +75,6 @@ fn bounded_search_view_one_character_context_agrees_with_full_text() {
 
 #[test]
 fn core_matching_constructs_report_exact_spans_and_groups() {
-    crate::test_utils::init_test_tracing();
     let cases = [
         MatchCase("hello", "say hello world", 0, Some(&[(4, 9)])),
         MatchCase("h.llo", "say hello world", 0, Some(&[(4, 9)])),
@@ -169,20 +105,11 @@ fn core_matching_constructs_report_exact_spans_and_groups() {
         let range = (text.len() - start).cast_signed();
         let got = search_snapshot(&compiled, text.as_bytes(), start, range, start);
         assert_eq!(got, want, "{pattern:?} in {text:?} from {start}");
-        if compiled.pike_eligible {
-            for engine in [RegexEngineOverride::Backtracker, RegexEngineOverride::PikeVm] {
-                let actual = with_regex_engine_override(engine, || {
-                    search_snapshot(&compiled, text.as_bytes(), start, range, start)
-                });
-                assert_eq!(actual, want, "{engine:?} {pattern:?} in {text:?} from {start}");
-            }
-        }
     }
 }
 
 #[test]
 fn test_nongreedy_optional_prefers_zero() {
-    crate::test_utils::init_test_tracing();
     // Behavioral law for `P??Q` (no shared captures): try `Q` first; only if
     // `Q` fails at `pos`, backtrack into `PQ`.
     for (body, tail) in [("a", ""), (".", ""), ("a", "b"), ("a", "a"), ("[a-z]", "b")] {
@@ -210,7 +137,6 @@ fn test_nongreedy_optional_prefers_zero() {
 
 #[test]
 fn test_word_boundary_at_string_edges() {
-    crate::test_utils::init_test_tracing();
     let syn = DefaultSyntaxLookup;
     let is_word = |c: Option<char>| c.is_some_and(|ch| syn.char_syntax(ch) == SyntaxClass::Word);
     let specs: [(&str, BoundaryOracle); 4] = [
@@ -221,7 +147,6 @@ fn test_word_boundary_at_string_edges() {
     ];
     for (pattern, oracle) in specs {
         let compiled = regex_compile(pattern, false, false).expect("compile");
-        for engine in [RegexEngineOverride::Backtracker, RegexEngineOverride::PikeVm] {
             for text in ["", ".", "a", "ab", ".)_aA", "a,b", "é.", "中文 "] {
                 let mut first_expected = None;
                 for pos in char_positions(text) {
@@ -229,24 +154,18 @@ fn test_word_boundary_at_string_edges() {
                     let next = is_word(text[pos..].chars().next());
                     let want = oracle(pos == 0 || pos == text.len(), prev, next);
                     first_expected = first_expected.or(want.then_some(pos));
-                    let matched = with_regex_engine_override(engine, || {
-                        re_match(&compiled, text.as_bytes(), pos, text.len(), &syn, 0).is_some()
-                    });
-                    assert_eq!(matched, want, "{engine:?} {pattern:?} in {text:?} at {pos}");
+                    let matched = re_match(&compiled, text.as_bytes(), pos, text.len(), &syn, 0).is_some();
+                    assert_eq!(matched, want, "{pattern:?} in {text:?} at {pos}");
                 }
-                let found = with_regex_engine_override(engine, || {
-                    re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &syn, 0).map(|(p, _)| p)
-                });
-                assert_eq!(found, first_expected, "{engine:?} search {pattern:?} in {text:?}");
+                let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &syn, 0).map(|(p, _)| p);
+                assert_eq!(found, first_expected, "search {pattern:?} in {text:?}");
             }
-        }
     }
     assert_eq!(search_span("\\W\\b", ","), Some((0, 1)));
 }
 
 #[test]
 fn test_explicit_group_number_collision_and_re_nsub() {
-    crate::test_utils::init_test_tracing();
     for bad in ["\\(\\(?1:\\)\\)", "\\(\\(\\(?2:\\)\\)\\)", "\\(?0:a\\)", "\\(?1a\\)"] {
         let err = regex_compile(bad, false, false).err().unwrap_or_else(|| panic!("{bad:?} must fail"));
         assert_eq!(err.message, "Invalid regular expression", "{bad:?}");
@@ -274,7 +193,6 @@ fn test_explicit_group_number_collision_and_re_nsub() {
 
 #[test]
 fn default_syntax_lookup_uses_gnu_standard_classes() {
-    crate::test_utils::init_test_tracing();
     let syn = DefaultSyntaxLookup;
     for (ch, expected) in [
         ('a', SyntaxClass::Word),
@@ -294,7 +212,6 @@ fn default_syntax_lookup_uses_gnu_standard_classes() {
 
 #[test]
 fn test_compile_errors_report_gnu_messages() {
-    crate::test_utils::init_test_tracing();
     for (pattern, expected) in [
         ("\\([^ \t\n]+ \\1\\)", "Invalid back reference"),
         ("\\(a\\)\\2", "Invalid back reference"),
@@ -305,56 +222,49 @@ fn test_compile_errors_report_gnu_messages() {
         ("a\\", "Trailing backslash"),
         ("\\)", "Unmatched ) or \\)"),
         ("\\(a", "Unmatched ( or \\("),
+        ("\\(?", "Unmatched ( or \\("),
+        ("\\(?1", "Premature end of regular expression"),
+        ("\\c", "Premature end of regular expression"),
+        ("\\C", "Premature end of regular expression"),
     ] {
         let err = regex_compile(pattern, false, false).err().unwrap_or_else(|| panic!("{pattern:?} must fail"));
         assert_eq!(err.message, expected, "{pattern:?}");
     }
 }
 
+/// Folding case, a class asks the syntax table about the folded character,
+/// and `\w` about the one in the text.
 #[test]
-fn test_fastmap_matches_direct_oracle_and_skips_positions() {
-    crate::test_utils::init_test_tracing();
-    let cases = [
-        FastmapCase("hello", false, &[b"ello"]),
-        FastmapCase("Hello", true, &[b"ello"]),
-        FastmapCase("[abc]", false, &[b""]),
-        FastmapCase("[^abc]", false, &[b""]),
-        FastmapCase(".", false, &[b""]),
-        FastmapCase("^hello", false, &[b"ello"]),
-        FastmapCase("\\(foo\\|bar\\)", false, &[b"oo", b"ar"]),
-        FastmapCase("[0-9]\\{3\\}", false, &[b"00"]),
-    ];
-    for FastmapCase(pattern, case_fold, suffixes) in cases {
-        let compiled = regex_compile(pattern, false, case_fold).expect("compile");
-        assert!(compiled.can_skip(), "{pattern:?}");
-        for byte in 0u8..128 {
-            let oracle = suffixes.iter().any(|suffix| {
-                let probe = [&[byte][..], suffix].concat();
-                re_match(&compiled, &probe, 0, probe.len(), &DefaultSyntaxLookup, 0).is_some()
-            });
-            assert_eq!(compiled.fastmap[usize::from(byte)], oracle, "{pattern:?} fold={case_fold} byte={byte:#04x}");
+fn classes_read_the_syntax_of_the_folded_character() {
+    struct Accents;
+    impl SyntaxLookup for Accents {
+        fn char_syntax(&self, c: char) -> SyntaxClass {
+            if c == 'é' { SyntaxClass::Punctuation } else { crate::standard_syntax_class_for_char(c) }
         }
+        fn char_has_category(&self, _: char, _: u8) -> bool { false }
+        fn position_dependent(&self) -> bool { false }
     }
-    // Prove fastmap skips non-candidate bytes instead of entering the matcher.
-    let compiled = regex_compile("zing", false, false).expect("compile");
-    let text = b"aaaaaaaaaazing";
-    let range = text.len().cast_signed();
-    dfa::filter::with_dfa_mode(dfa::filter::DfaMode::Off, || {
-        let b0 = matcher_entry_count();
-        let fast = search_snapshot(&compiled, text, 0, range, 0);
-        let fast_entries = matcher_entry_count() - b0;
-        let b1 = matcher_entry_count();
-        let slow = with_fastmap_disabled(|| search_snapshot(&compiled, text, 0, range, 0));
-        assert_eq!(fast, slow);
-        assert_eq!(fast.map(|(pos, _, ends)| (pos, ends[0])), Some((10, 14)));
-        assert_eq!(fast_entries, 1, "fastmap must enter matcher only at 'z'");
-        assert_eq!(matcher_entry_count() - b1, 11, "unskipped control scans all 11 starts");
-    });
+    for (source, fold, upper) in [("[[:punct:]]", false, false), ("[[:punct:]]", true, true), ("[[:word:]]", false, true), ("[[:word:]]", true, false), ("\\w", true, true)] {
+        let pattern = regex_compile(source, false, fold).expect("compiles");
+        assert_eq!(re_match(&pattern, "É".as_bytes(), 0, 2, &Accents, 0).is_some(), upper, "{source} {fold}");
+    }
+}
+
+/// A syntax class or a category is named by a character, whatever its length.
+/// None beyond ASCII names one. GNU's `W` names what `w` does.
+#[test]
+fn a_designator_is_a_whole_character() {
+    let word = regex_compile("\\sW", false, false).expect("compiles");
+    assert_eq!(re_search(&word, b" xy", 0, 3, &DefaultSyntaxLookup, 0).map(|(at, _)| at), Some(1));
+    for (source, expected) in [("\\Sé$", Some(1)), ("\\Cé$", Some(1)), ("\\cé", None), ("\\Cλ\\C]", Some(0)), ("\\C\u{80}\\'", Some(1))] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        let found = re_search(&pattern, b"xy", 0, 2, &DefaultSyntaxLookup, 0).map(|(at, _)| at);
+        assert_eq!(found, expected, "{source}");
+    }
 }
 
 #[test]
 fn test_multibyte_charset_matches_character_predicate_oracle() {
-    crate::test_utils::init_test_tracing();
     let alphabet = [
         'a', 'b', 'z', 'à', 'á', 'â', 'è', 'é', 'ö', 'ü', 'ý', '你', '好', '世', '中', '😀',
     ];
@@ -386,7 +296,6 @@ fn test_multibyte_charset_matches_character_predicate_oracle() {
 /// table holds them: none stands in for another, nor for U+FFFD.
 #[test]
 fn test_multibyte_charset_beyond_unicode_matches_only_its_own_codes() {
-    crate::test_utils::init_test_tracing();
     assert_eq!(search_emacs_multibyte(b"[\xf4\x90\x80\x80]", b"a\xf4\x9f\x98\x80b\xf4\x90\x80\x80"), Some(6));
     assert_eq!(search_emacs_multibyte(b"[\xef\xbf\xb8-\xf0\x90\x80\x88]", b"a\xf4\x90\x80\x80b\xef\xbf\xbd"), Some(6));
     assert_eq!(search_emacs_multibyte(b"[[:nonascii:]]", b"a\xf4\x90\x80\x80"), Some(1));
@@ -397,7 +306,6 @@ fn test_multibyte_charset_beyond_unicode_matches_only_its_own_codes() {
 /// both.
 #[test]
 fn test_print_and_graph_refuse_codes_without_a_category() {
-    crate::test_utils::init_test_tracing();
     for code in [&b"\xed\xa0\x80"[..], b"\xf4\x90\x80\x80", b"\xc1\xa9"] {
         let before = [code, b"\xef\xbf\xbd"].concat();
         let after = [&b"\xef\xbf\xbd"[..], code].concat();
@@ -410,32 +318,25 @@ fn test_print_and_graph_refuse_codes_without_a_category() {
     }
 }
 
-/// Every bytecode splice, relocation, clone, or truncation (`\|`, `*`, `+`,
-/// `?`, `*?`, `+?`, `??`, `\{n,m\}`) must keep `multibyte_charsets` and
-/// `charset_class_bits` keyed to their opcode positions.
+/// Brackets of every kind under every operator.
 #[test]
-fn test_charset_side_tables_survive_bytecode_shifts_and_clones() {
-    crate::test_utils::init_test_tracing();
+fn test_brackets_under_operators() {
     let cases = [
         SpanCase("[é]\\|x", "é", Some((0, 2))),
         SpanCase("[ç-ï]\\|x", "é", Some((0, 2))),
         SpanCase("[ç-ï]\\|x", "z", None),
         SpanCase("[ç-ï]*x", "ééx", Some((0, 5))),
-        // Greedy `+` clones the body (`PP*`): the second `é` uses the cloned key.
         SpanCase("[ç-ï]+x", "ééx", Some((0, 5))),
         SpanCase("[ç-ï]+x", "x", None),
         SpanCase("[ç-ï]?x", "éx", Some((0, 3))),
         SpanCase("[ç-ï]*?x", "ééx", Some((0, 5))),
         SpanCase("[ç-ï]+?x", "ééx", Some((0, 5))),
-        // Non-greedy `??` truncates and re-emits the body at a new offset.
         SpanCase("[ç-ï]??x", "éx", Some((0, 3))),
         SpanCase("[ç-ï]\\{2\\}x", "ééx", Some((0, 5))),
         SpanCase("[ç-ï]\\{0\\}x", "éx", Some((2, 3))),
-        // POSIX class side-table keys must relocate and clone identically.
         SpanCase("[[:alpha:]]\\|0", "é", Some((0, 2))),
         SpanCase("[[:alpha:]]+0", "éé0", Some((0, 5))),
         SpanCase("[[:alpha:]]??0", "é0", Some((0, 3))),
-        // ASCII bitmap classes coexist with shifted multibyte classes.
         SpanCase("[a-c]\\|x", "b", Some((0, 1))),
         SpanCase("[a-c]\\|x", "x", Some((0, 1))),
         SpanCase("[a-c]\\|x", "z", None),
@@ -450,7 +351,6 @@ fn test_charset_side_tables_survive_bytecode_shifts_and_clones() {
 
 #[test]
 fn test_stacked_quantifiers_fold_like_gnu() {
-    crate::test_utils::init_test_tracing();
     let pairs = [
         ("a**", "a*"), ("a*+", "a*"), ("a+*", "a*"), ("a?*", "a*"), ("a?+", "a*"),
         ("a++", "a+"), ("a*?*", "a*?"), ("a+?+", "a+?"), ("a???", "a??"),
@@ -481,7 +381,6 @@ fn test_stacked_quantifiers_fold_like_gnu() {
 
 #[test]
 fn cntrl_class_excludes_del_like_gnu() {
-    crate::test_utils::init_test_tracing();
     // Test both unfolded (compile-time bitmap) and folded (runtime class predicate)
     // paths so DEL (0x7F) is excluded in both; mirrors json.el's `(rx (in ?\" ?\\ cntrl))`.
     for case_fold in [false, true] {
@@ -505,7 +404,6 @@ fn cntrl_class_excludes_del_like_gnu() {
 
 #[test]
 fn posix_space_class_matches_newline_cr_under_standard_syntax() {
-    crate::test_utils::init_test_tracing();
     let syn = DefaultSyntaxLookup;
     let space = regex_compile("[[:space:]]", false, false).expect("compile");
     for byte in 0u8..128 {
@@ -517,170 +415,19 @@ fn posix_space_class_matches_newline_cr_under_standard_syntax() {
     }
 }
 
+/// An assertion at the search's end reads the character after it, but a
+/// word or symbol start does not hold there.
 #[test]
-fn differential_overrides_restore_nested_and_unwound_state() {
-    assert!(!force_backtrack() && !force_pike() && !fastmap_force_disabled());
-    with_regex_engine_override(RegexEngineOverride::Backtracker, || {
-        assert!(force_backtrack() && !force_pike());
-        let panic = std::panic::catch_unwind(|| {
-            with_regex_engine_override(RegexEngineOverride::PikeVm, || {
-                assert!(!force_backtrack() && force_pike());
-                panic!("exercise override unwinding");
-            });
-        });
-        assert!(panic.is_err() && force_backtrack() && !force_pike());
-    });
-    let panic = std::panic::catch_unwind(|| {
-        with_fastmap_disabled(|| {
-            assert!(fastmap_force_disabled());
-            panic!("exercise optimization-override unwinding");
-        });
-    });
-    assert!(panic.is_err() && !force_backtrack() && !force_pike() && !fastmap_force_disabled());
-}
-
-#[test]
-fn backward_syntax_assertions_share_gnu_stop_semantics_across_engines() {
-    crate::test_utils::init_test_tracing();
-    let syntax = DefaultSyntaxLookup;
-    let text = b"one two three";
-    for engine in [RegexEngineOverride::Backtracker, RegexEngineOverride::PikeVm] {
-        for (pattern, expected_start) in [(" \\<", 3usize), (" \\_<", 3), (" \\b", 7)] {
-            let compiled = regex_compile(pattern, false, false).expect("compile");
-            assert!(compiled.pike_eligible, "{pattern:?} must exercise both engines");
-            let (start, registers) = with_regex_engine_override(engine, || {
-                re_search(&compiled, text, 8, -8, &syntax, 8).expect("backward match")
-            });
-            let start_i64 = i64::try_from(expected_start).expect("small offset");
-            assert_eq!(start, expected_start, "{engine:?} {pattern:?}");
-            assert_eq!((registers.start[0], registers.end[0]), (start_i64, start_i64 + 1));
-        }
+fn a_backward_match_asserts_at_its_end_like_gnu() {
+    for (pattern, start, end) in [(" \\<", 3, 4), (" \\_<", 3, 4), (" \\b", 7, 8)] {
+        let compiled = regex_compile(pattern, false, false).expect("compile");
+        let found = re_search(&compiled, b"one two three", 8, -8, &DefaultSyntaxLookup, 8);
+        assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((start, end)), "{pattern:?}");
     }
-}
-
-#[test]
-fn pike_no_catastrophic_backtracking() {
-    let cp = regex_compile("a*a*b", false, false).expect("compile");
-    assert!(cp.pike_eligible, "a*a*b must be pike-eligible");
-    let syn = DefaultSyntaxLookup;
-    let mut text = vec![b'a'; 20_000];
-    text.push(b'!');
-    let before = pike_fallback_count();
-    let t0 = std::time::Instant::now();
-    assert!(re_match(&cp, &text, 0, text.len(), &syn, 0).is_none());
-    assert!(pike_fallback_count() > before, "catastrophic run must fall back to Pike");
-    assert!(t0.elapsed() < std::time::Duration::from_secs(2), "a*a*b over 20_000 a's was not linear");
-    let mut matching = vec![b'a'; 500];
-    matching.push(b'b');
-    assert_eq!(re_match(&cp, &matching, 0, matching.len(), &syn, 0).map(|(e, _)| e), Some(501));
-}
-
-#[test]
-fn pike_capture_in_nullable_loop_is_ineligible() {
-    for pattern in ["\\(a*\\)*", "\\(a\\|\\)*", "\\(?:\\(x*\\)\\)*", "\\(.??\\)+"] {
-        let cp = regex_compile(pattern, false, false).expect("compile");
-        assert!(!cp.pike_eligible, "{pattern:?} has a capture in a nullable loop; must be Pike-ineligible");
-    }
-}
-
-#[test]
-fn rewind_view_is_built_for_every_pattern() {
-    for (pattern, posix, keep_string) in [
-        ("[a-z]*:", false, true),
-        ("[a-z]*:", true, true),
-        ("\\(x\\)\\1[a-z]*:", false, true),
-        ("x??[a-z]*:", false, true),
-        ("a*a", false, false),
-    ] {
-        let compiled = regex_compile(pattern, posix, false).expect("compile");
-        let keep_op = RegexOp::OnFailureKeepStringJump as u8;
-        assert_eq!(compiled.buffer.contains(&keep_op), keep_string, "{pattern:?}");
-        let view = compiled.rewind_bytecode().expect("a rewind view");
-        assert_eq!(view.len(), compiled.buffer.len(), "{pattern:?}");
-        assert!(!view.contains(&keep_op), "{pattern:?}: rewind view has no keep-string jump left");
-        assert_eq!(matches!(compiled.rewind, RewindView::Rewritten(_)), keep_string, "{pattern:?}");
-    }
-}
-
-#[test]
-fn pike_fallback_only_on_catastrophe() {
-    let syn = DefaultSyntaxLookup;
-    for (pat, text) in [
-        ("\\(foo\\|bar\\)+baz", &b"foobarbaz foo bar"[..]),
-        ("[a-z]+\\_>", b"hello world twelve"),
-        ("a.*b", b"axxxxxxxxxxb and more"),
-    ] {
-        let cp = regex_compile(pat, false, false).unwrap();
-        let before = pike_fallback_count();
-        assert!(re_search(&cp, text, 0, text.len().cast_signed(), &syn, 0).is_some());
-        assert_eq!(pike_fallback_count(), before, "{pat:?} should not trip catastrophe fallback");
-    }
-}
-
-#[test]
-fn prefilter_none_for_nonliteral_or_single_byte_head() {
-    for pattern in [
-        "(\\(\\(?:\\w\\|\\s_\\|\\\\.\\)+\\)\\_>",
-        "\\w+foo",
-        ".*bar",
-        "[a-z]+baz",
-        "\\(?:\\w\\|x\\)y",
-    ] {
-        let cp = regex_compile(pattern, false, false).expect("compile");
-        assert!(cp.literal_prefilter().is_none(), "must not build a prefilter for {pattern:?}");
-    }
-}
-
-#[test]
-fn test_pattern_max_match_chars() {
-    crate::test_utils::init_test_tracing();
-    let max_of = |pat: &str| pattern_max_match_chars(&regex_compile(pat, false, false).unwrap());
-    for (pat, expected) in [("hello", Some(5)), ("\\_<byte-compile\\_>", Some(12)), ("^foo$", Some(3)), ("a??", Some(1))] {
-        assert_eq!(max_of(pat), expected, "{pat:?}");
-    }
-    assert_eq!(max_of(&"a".repeat(512)), Some(512));
-    assert_eq!(max_of(&"a".repeat(513)), None);
-    for (pat, probe) in [("a\\|bb", "bb"), ("\\(ab\\)c", "abc"), ("[abc]x", "bx"), ("\\sw\\s-", "a "), ("é", "é")] {
-        let bound = max_of(pat).unwrap_or_else(|| panic!("{pat:?} should have a finite bound"));
-        let (pos, end) = search_span(pat, probe).unwrap_or_else(|| panic!("{pat:?} must match {probe:?}"));
-        let matched_chars = probe[pos..usize::try_from(end).expect("non-negative end")].chars().count();
-        assert!(bound >= matched_chars, "{pat:?}: bound {bound} < matched chars {matched_chars}");
-    }
-    for unbounded in ["a*", "a+b", "a*?", "a\\{2,5\\}", "\\(x\\)\\1", ".*foo"] {
-        assert_eq!(max_of(unbounded), None, "{unbounded:?}");
-    }
-}
-
-#[test]
-fn prefilter_is_built_by_the_first_long_forward_search() {
-    let needle = b"unread-command-events";
-    let cp = regex_compile("unread-command-events", false, false).expect("compile");
-    assert!(cp.prefilter.get().is_none(), "compiling builds no prefilter");
-    let mut short = vec![b'x'; PREFILTER_MIN_BUILD_SPAN - 1 - needle.len()];
-    short.extend_from_slice(needle);
-    assert_eq!(
-        search_snapshot(&cp, &short, 0, short.len().cast_signed(), 0).map(|(p, _, _)| p),
-        Some(short.len() - needle.len())
-    );
-    assert!(cp.prefilter.get().is_none(), "a search below PREFILTER_MIN_BUILD_SPAN builds no prefilter");
-
-    let mut long = vec![b'u'; 1000];
-    long.extend_from_slice(needle);
-    let long_range = long.len().cast_signed();
-    dfa::filter::with_dfa_mode(dfa::filter::DfaMode::Off, || {
-        let before = matcher_entry_count();
-        let found = search_snapshot(&cp, &long, 0, long_range, 0);
-        let entries = matcher_entry_count() - before;
-        assert_eq!(found, with_fastmap_disabled(|| search_snapshot(&cp, &long, 0, long_range, 0)));
-        assert_eq!(found.map(|(pos, _, _)| pos), Some(1000));
-        assert_eq!(entries, 1, "prefilter should skip directly to the literal");
-    });
-    assert!(cp.prefilter.get().is_some_and(Option::is_some), "a long search builds and caches the prefilter");
 }
 
 #[test]
 fn bounded_bol_search_agrees_with_exhaustive_candidates() {
-    crate::test_utils::init_test_tracing();
     for text in ["", "aa\nz", "a\n\nz\n", "é中\n日\nz\nZ"] {
         let positions = char_positions(text);
         for pattern in ["^", "^z", "^\\(\\)", "^\\(z\\)", "^z?", "^$", "^日"] {

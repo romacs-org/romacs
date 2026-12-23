@@ -2,18 +2,14 @@
 //! `\sC` enters the matcher only at characters of that class, where the
 //! table alone gives the classes.
 
-use crate::engine::compile::regex_compile;
-use crate::engine::dfa;
-use crate::engine::matcher::route::matcher_entry_count;
-use crate::engine::pattern::MatchRegisters;
-use crate::engine::search::{build_search_optimizations, re_search, with_fastmap_disabled};
+use crate::engine::pattern::{MatchRegisters, regex_compile};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
-use crate::engine::syntax_lead::syntax_lead;
+use crate::test_utils::{attempts, every_start, find_within, re_match, re_search};
 use crate::syntax_class::SyntaxClass;
 
-fn lead_of(pattern: &str) -> Option<(Vec<u8>, u16)> {
-    let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
-    syntax_lead(&compiled).map(|lead| lead.parts())
+fn lead_of(pattern: &str, fold: bool) -> Option<(Vec<u8>, u16)> {
+    let compiled = regex_compile(pattern, false, fold).expect("pattern compiles");
+    compiled.program.lead.map(|lead| ((0..128u8).filter(|&byte| lead.bytes >> byte & 1 != 0).collect(), lead.classes))
 }
 
 #[test]
@@ -26,21 +22,18 @@ fn syntax_leads() {
         ("\\=\\s-*#", Some((b"#".to_vec(), class(SyntaxClass::Whitespace)))),
         ("\\S-a", Some((vec![], !class(SyntaxClass::Whitespace)))),
         ("\\(?:\\sw\\|\\s_\\)+:", Some((vec![], class(SyntaxClass::Word) | class(SyntaxClass::Symbol)))),
+        ("\\sw\\|[[:space:]]", Some((vec![], class(SyntaxClass::Word) | class(SyntaxClass::Whitespace)))),
+        ("\\sw\\|[[:digit:]]", Some((b"0123456789".to_vec(), class(SyntaxClass::Word)))),
         // No class leads, a nullable start, or anything can lead.
         ("abc", None),
         ("\\sw*", None),
-        ("\\sw\\|.", None),
-        ("\\sw\\|[^a]", None),
         ("\\sw\\|\\S-\\|\\s-", None),
-        ("\\sw\\|[[:alpha:]]", None),
         ("\\sw\\|\\cg", None),
+        ("\\(\\sw\\)?\\1", None),
     ] {
-        assert_eq!(lead_of(pattern), expected, "{pattern:?}");
+        assert_eq!(lead_of(pattern, false), expected, "{pattern:?}");
     }
-    let folded_pure = regex_compile("\\s|", false, true).expect("pattern compiles");
-    assert_eq!(syntax_lead(&folded_pure).map(|l| l.parts()), Some((vec![], class(SyntaxClass::StringFence))));
-    let folded_lit = regex_compile("\\s|\\|a", false, true).expect("pattern compiles");
-    assert_eq!(syntax_lead(&folded_lit), None);
+    assert_eq!(lead_of("\\s|\\|a", true), Some((b"Aa".to_vec(), class(SyntaxClass::StringFence))));
 }
 
 /// The standard table with `syntax-table` properties at some positions.
@@ -67,33 +60,27 @@ fn norm(found: &Found) -> Option<(usize, Vec<i64>, Vec<i64>)> {
     found.as_ref().map(|(at, regs)| (*at, regs.start.to_vec(), regs.end.to_vec()))
 }
 
-/// A search for a string fence over text without one enters the matcher
-/// only where a property could make one.  (The existence DFA's filter stays
-/// off: entries count the scan.)
+/// A search for a string fence over text without one tries only where a
+/// property could make one.
 #[test]
-fn syntax_led_search_enters_the_matcher_at_its_classes_only() {
-    dfa::filter::with_dfa_mode(dfa::filter::DfaMode::Off, || {
-        let text = "a comment of words, (some) punctuation; and no fence at all\n".repeat(100);
-        let text = text.as_bytes();
-        let compiled = regex_compile("\\s|", false, false).unwrap();
-        let before = matcher_entry_count();
-        let found = re_search(&compiled, text, 0, isize::try_from(text.len()).unwrap(), &DefaultSyntaxLookup, 0);
-        assert!(found.is_none());
-        let entries = matcher_entry_count() - before;
-        assert!(entries <= 1, "{entries} matcher entries with no candidate");
+fn a_syntax_led_search_tries_its_classes_only() {
+    let text = "a comment of words, (some) punctuation; and no fence at all\n".repeat(100);
+    let text = text.as_bytes();
+    let size = text.len().cast_signed();
+    let compiled = regex_compile("\\s|", false, false).unwrap();
+    let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &DefaultSyntaxLookup, 0));
+    assert!(found.is_none());
+    assert!(tried <= 1, "{tried} starts tried with no candidate");
 
-        // Three propertied positions, one of them a fence: each is tried.
-        let mut properties = vec![None; text.len()];
-        properties[100] = Some(SyntaxClass::Word);
-        properties[2000] = Some(SyntaxClass::StringFence);
-        properties[3000] = Some(SyntaxClass::Punctuation);
-        let syntax = Propertized { properties };
-        let before = matcher_entry_count();
-        let found = re_search(&compiled, text, 0, isize::try_from(text.len()).unwrap(), &syntax, 0);
-        assert_eq!(found.map(|(at, _)| at), Some(2000));
-        let entries = matcher_entry_count() - before;
-        assert!(entries <= 2, "{entries} matcher entries for two propertied positions");
-    });
+    // Three propertied positions, one of them a fence: each is tried.
+    let mut properties = vec![None; text.len()];
+    properties[100] = Some(SyntaxClass::Word);
+    properties[2000] = Some(SyntaxClass::StringFence);
+    properties[3000] = Some(SyntaxClass::Punctuation);
+    let syntax = Propertized { properties };
+    let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &syntax, 0));
+    assert_eq!(found.map(|(at, _)| at), Some(2000));
+    assert!(tried <= 2, "{tried} starts tried for two propertied positions");
 }
 
 /// Random syntax-led patterns over texts with multibyte characters,
@@ -124,8 +111,7 @@ fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
         }
         let pattern = format!("\\(?:{pattern}\\){}", rests[next(rests.len())]);
         let Ok(compiled) = regex_compile(&pattern, false, false) else { continue };
-        build_search_optimizations(&compiled);
-        if compiled.syntax_lead().is_some() {
+        if compiled.program.lead.is_some() {
             scanned += 1;
         }
         let text: String = (0..next(24)).map(|_| alphabet[next(alphabet.len())]).collect();
@@ -134,15 +120,46 @@ fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
         let syntax = Propertized { properties };
         let starts: Vec<usize> = (0..=text.len()).filter(|&at| at == text.len() || (text[at] & 0xC0) != 0x80).collect();
         for &start in &starts {
-            for &stop in starts.iter().filter(|&&stop| stop >= start) {
+            for &stop in &starts {
                 let point = starts[next(starts.len())];
-                let range = isize::try_from(stop - start).unwrap();
+                let range = stop.cast_signed() - start.cast_signed();
                 let got = re_search(&compiled, text, start, range, &syntax, point);
-                let want = with_fastmap_disabled(|| re_search(&compiled, text, start, range, &syntax, point));
+                let want = every_start(|| re_search(&compiled, text, start, range, &syntax, point));
                 assert_eq!(norm(&got), norm(&want), "{pattern:?} in {:?} from {start} to {stop}, point {point}",
                     String::from_utf8_lossy(text));
             }
         }
     }
     assert!(scanned > 150, "the generator must produce syntax-led patterns: {scanned}");
+}
+
+/// With case folded, a bracket class holds a letter if either case has the
+/// syntax, and `\s-` only what has it: GNU's answers. The filter by syntax
+/// passes over none of them.
+#[test]
+fn a_folded_class_holds_both_cases_of_a_letter() {
+    struct One(char);
+    impl SyntaxLookup for One {
+        fn char_syntax(&self, c: char) -> SyntaxClass {
+            if c == self.0 { SyntaxClass::Whitespace } else { crate::standard_syntax_class_for_char(c) }
+        }
+        fn char_has_category(&self, c: char, cat: u8) -> bool {
+            default_char_has_category(c, cat)
+        }
+        fn position_dependent(&self) -> bool {
+            false
+        }
+    }
+    for (changed, text, own) in [('a', "A", false), ('a', "a", true), ('A', "a", false), ('A', "A", true)] {
+        for (source, matches) in [("[[:space:]]", true), ("[^[:space:]]", false), (r"\s-", own), (r"\S-", !own), (r"\s-\|[[:space:]]", true)] {
+            let pattern = regex_compile(source, false, true).expect("compiles");
+            let syntax = One(changed);
+            let found = [
+                re_search(&pattern, text.as_bytes(), 0, 1, &syntax, 0).is_some(),
+                find_within(&pattern, text.as_bytes(), 1, -1, (1, false), &syntax, 0).expect("an answer").is_some(),
+                re_match(&pattern, text.as_bytes(), 0, 1, &syntax, 0).is_some(),
+            ];
+            assert_eq!(found, [matches; 3], "{source} on {text}, {changed} is whitespace");
+        }
+    }
 }

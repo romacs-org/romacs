@@ -7,12 +7,13 @@ table -- and in a fresh `regex_probe` process (this crate's
 `examples/regex_probe.rs`), which runs the engine alone over the same pattern
 and subject with the same tables.  Both print GNU's `(match-data t)` in
 character positions, `nil`, or `overflow` for "Stack overflow in regexp
-matcher"; the strings are compared whole.
+matcher"; the strings are compared whole.  Where GNU's fail stack overflows
+the crate answers, so those cases record GNU's `overflow` and expect `nil`
+(ledger/divergences/RX1.md).
 
 The pathological families are sized so GNU finishes (its time is recorded,
 never claimed): GNU's backtracker is exponential on them, so a little larger
-and it does not.  Replay gives each romacs case `--timeout` seconds; a
-backtracking engine that freezes like GNU fails there.
+and it does not.  Replay gives each romacs case `--timeout` seconds.
 
 Recording needs GNU; `--replay` never runs GNU and needs only the evidence:
 
@@ -29,7 +30,7 @@ import tempfile
 import time
 
 PROTOCOL = "regex-string-match-compiled-v1"
-GNU_REVISION = "b28750b822dc45ffdceda3ea44a3c8b93f4e5a6b"
+GNU_REVISION = "45b0f7699df36b3849edc3bdef37d4cb9e75b9ea"
 GNU_SOURCES = ["regex-emacs.c", "search.c", "syntax.c", "casetab.c"]
 
 A = lambda n: "a" * n  # noqa: E731
@@ -151,7 +152,7 @@ CASES = [
     ("pathological", r"\(?:a*\)*\(?:a*\)*b", A(15), 0, False),
     ("pathological", r".*.*=.*;", "x" * 400, 0, False),
     ("pathological", r"\(?:\w+\s-*\)+;", "ab " * 9, 0, False),
-    # GNU's fail-stack limit: an error both sides
+    # GNU's fail-stack limit; no text here holds a match
     ("overflow", r"\(?:a\|b\)*c", "ab" * 150000, 0, False),
     ("overflow", r"x\(?:a\|b\)*c", "x" + "ab" * 100000, 0, False),
     ("overflow", r"a*a*a*b", A(400000), 0, False),
@@ -228,6 +229,10 @@ def subject_of(row):
     return subject
 
 
+def answer_for(gnu):
+    return "nil" if gnu == "overflow" else gnu
+
+
 def replay(binary, evidence, timeout):
     if evidence["generator_sha256"] != digest(__file__):
         raise RuntimeError("generator differs from the one that recorded the evidence")
@@ -241,7 +246,7 @@ def replay(binary, evidence, timeout):
                                     capture_output=True, timeout=timeout)
             row["actual"] = result.stdout.strip()
             row["stderr"] = result.stderr[-2000:]
-            ok = result.returncode == 0 and row["actual"] == row["expected"]
+            ok = result.returncode == 0 and row["actual"] == answer_for(row["expected"])
         except subprocess.TimeoutExpired:
             row["actual"], row["stderr"], ok = f"timeout after {timeout}s", "", False
         row["romacs_seconds"] = round(time.monotonic() - t0, 3)

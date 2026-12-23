@@ -87,10 +87,12 @@ fn primitive_value(
         display_error(e, start, argc);
         return None;
     }
-    if matches!(adapter, Adapter::Condition | Adapter::Hash | Adapter::Regexp) {
+    if adapter == Adapter::Regexp {
+        return e.vm.regexp_call(p, start, argc, &mut e.error, &mut e.escape);
+    }
+    if matches!(adapter, Adapter::Condition | Adapter::Hash) {
         let mut signal = None;
         let result = match adapter {
-            Adapter::Regexp => e.vm.regexp_call(p, start, argc, &mut e.error, &mut signal),
             Adapter::Hash => e.vm.hash_call(p, start, argc, &mut e.error, &mut signal),
             _ => e.vm.condition_call(p, start, argc, &mut e.error, &mut signal),
         };

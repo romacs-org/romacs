@@ -1,0 +1,127 @@
+//! Native searches hear a C-g pressed before them: each one asks as it
+//! starts, so a press made first needs no clock.
+use crate::{HostEvent, HostFrame, HostInput, QuitSignal, Value, Vm, WindowEnd, prim::Fault, quit::ESCAPED};
+use std::sync::Arc;
+use std::time::Duration;
+
+fn busy_vm() -> (Vm, Arc<QuitSignal>) {
+    let mut vm = Vm::new();
+    let signal = Arc::new(QuitSignal::new());
+    vm.share_quit_signal(signal.clone());
+    vm.enter_busy();
+    (vm, signal)
+}
+
+fn is_quit<T>(vm: &mut Vm, result: &Result<T, Fault>) -> bool {
+    let quit = vm.intern("quit");
+    matches!(result, Err(Fault::Signal(condition, _)) if *condition == quit)
+}
+
+/// SEARCH answers, quits after a press, and answers again.
+fn hears<T>(name: &str, vm: &mut Vm, signal: &QuitSignal, mut search: impl FnMut(&mut Vm) -> Result<T, Fault>) {
+    assert!(search(vm).is_ok(), "{name}");
+    assert!(signal.interrupt());
+    let stopped = search(vm);
+    assert!(is_quit(vm, &stopped), "{name}");
+    assert!(search(vm).is_ok(), "{name}: the press is spent");
+}
+
+#[test]
+fn a_native_search_quits() {
+    let (mut vm, signal) = busy_vm();
+    vm.eval_source_raw(r#"(insert "abc\nшал")"#).unwrap();
+    let [pattern, string] = [r#""b""#, r#""abc""#].map(|source| vm.eval_source_raw(source).unwrap());
+    hears("bytes_search", &mut vm, &signal, |vm| vm.bytes_search(pattern, b"abc", false, None));
+    hears("string_looking_at", &mut vm, &signal, |vm| vm.string_looking_at(string, pattern, 1, 1));
+    hears("with_paragraphs", &mut vm, &signal, |vm| vm.with_paragraphs(None, |_, point, base| base(point)));
+    hears("file_name_match", &mut vm, &signal, |vm| vm.file_name_match(pattern, string));
+}
+
+/// A pattern whose compilation a quit stops is not kept, nor taken for an
+/// invalid one: the search after it raises the quit.
+#[test]
+fn compiling_a_file_name_pattern_quits() {
+    let (mut vm, signal) = busy_vm();
+    let pattern = vm.eval_source_raw("(make-string 300 ?b)").unwrap();
+    let string = vm.eval_source_raw(r#""abc""#).unwrap();
+    assert!(vm.table_free_pattern(pattern).is_some());
+    assert!(signal.interrupt());
+    assert!(vm.table_free_pattern(pattern).is_none());
+    let stopped = vm.file_name_match(pattern, string);
+    assert!(is_quit(&mut vm, &stopped));
+    assert_eq!(vm.file_name_match(pattern, string).ok(), Some(None));
+}
+
+/// Layout finds a paragraph's direction without a quit when none could be
+/// raised, and leaves the press for the next poll. Inside a primitive's
+/// scope the quit is that primitive's.
+#[test]
+fn layout_quits_only_inside_a_scope() {
+    let (mut vm, signal) = busy_vm();
+    vm.eval_source_raw(r#"(progn (switch-to-buffer (get-buffer-create "bidi")) (insert "abc\n\nשלום\n") (goto-char 6))"#).unwrap();
+    let (window, buffer) = (vm.eval_source_raw("(selected-window)").unwrap(), vm.buffer_cell());
+    let direction = |vm: &mut Vm| vm.with_layout_bidi(window, buffer, |_, _, base| Ok(base.map(|base| base(5))));
+    assert_eq!(direction(&mut vm), Ok(Some(true)));
+    assert!(signal.interrupt());
+    assert_eq!(direction(&mut vm), Ok(Some(true)));
+    let result = vm.inside_quit_scope(direction);
+    assert_eq!(result, Err(ESCAPED.to_owned()));
+    let fault: Result<Value, Fault> = Err(vm.rows_fault(ESCAPED.to_owned()));
+    assert!(is_quit(&mut vm, &fault));
+    assert_eq!(vm.inside_quit_scope(direction), Ok(Some(true)));
+}
+
+/// A keyboard whose input is there at its asks'th ask, and after it if it
+/// stays.
+struct Typed {
+    asks: usize,
+    stays: bool,
+}
+impl HostInput for Typed {
+    fn input_pending(&mut self) -> bool {
+        let now = self.asks == 1;
+        self.asks = self.asks.saturating_sub(1).max(usize::from(now && self.stays));
+        now
+    }
+    fn redisplay(&mut self, _: HostFrame) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
+    fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> { Ok(HostEvent::Timeout) }
+}
+
+/// `throw-on-input` throws whenever the input comes: before a search or a
+/// compilation, at any look of its matcher, or as it ends. It never turns
+/// into a quit or an error, nor is it lost.
+#[test]
+fn input_throws_out_of_a_search() {
+    let (mut vm, _signal) = busy_vm();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    let long = r#"(string-match "\\(a*\\)*\\1b" (make-string 40 ?a))"#;
+    let quick = r#"(while t (string-match "b" "aab") (looking-at "x") (re-search-forward "b" nil t))"#;
+    let compiling = r#"(let ((n 0)) (while t (string-match (concat (make-string 5000 ?.) (number-to-string (setq n (1+ n)))) "")))"#;
+    for body in [long, quick, compiling] {
+        for (asks, stays) in (1..60).flat_map(|asks| [(asks, true), (asks, false)]) {
+            vm.set_host_input(Some(Box::new(Typed { asks, stays })));
+            let source = format!("(condition-case e (catch 'typed (let ((throw-on-input 'typed)) {body}) 'ended) ((quit error) e))");
+            let value = vm.eval_source_raw(&source).unwrap();
+            assert!(value != Value::NIL && value == vm.eval_source_raw("t").unwrap(), "{body} at ask {asks}, stays {stays}");
+            assert_eq!(vm.eval_source_raw("quit-flag").unwrap(), Value::NIL);
+        }
+    }
+}
+
+/// Under `inhibit-quit` a press waits, and the one that forces a quit stops
+/// a search as it does every native loop.
+#[test]
+fn a_forced_quit_stops_a_search_that_inhibits_quits() {
+    let (mut vm, signal) = busy_vm();
+    let [pattern, string] = [r#""\\(a*\\)*\\1b""#, "(make-string 40 ?a)"].map(|source| vm.eval_source_raw(source).unwrap());
+    vm.eval_source_raw("(setq inhibit-quit t)").unwrap();
+    vm.enter_non_command_busy();
+    signal.interrupt();
+    let search = |vm: &mut Vm| vm.string_looking_at(string, pattern, 1, 1);
+    let held = search(&mut vm);
+    assert!(!is_quit(&mut vm, &held));
+    assert!(signal.interrupt(), "the second press forces");
+    let stopped = search(&mut vm);
+    assert!(is_quit(&mut vm, &stopped));
+    vm.leave_busy();
+}
