@@ -85,6 +85,9 @@ always takes precedence."
 (defvar-local romacs-agent-board--all-history nil "Every transcript shows in Settled, not only the newest slice.")
 (defvar-local romacs-agent-board--window-size nil "Current unloaded root window size, growing as the user scrolls.")
 (defvar-local romacs-agent-board--more-sessions 0 "How many threads of the view lie beyond the current board window.")
+(defvar-local romacs-agent-board--finished-function nil
+  "Test a summary and its children index for batch settlement.")
+
 (defvar-local romacs-agent-board--finished-count 0 "Number of finished threads on the drawn board.")
 (defvar-local romacs-agent-board--drawn-source nil
   "The source whose sessions the board shows, drawn whole; `drawing' mid-draw.")
@@ -220,6 +223,9 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
   (let ((project (gethash (romacs-agent-summary-cwd session) projects))
         (key (gethash session keys)))
     (list :kind 'thread :id (romacs-agent-summary-id session) :summary session
+          :finished (and romacs-agent-board--finished-function
+                         (romacs-agent-log-source-commands-p romacs-agent-board-source)
+                         (funcall romacs-agent-board--finished-function session children))
           :key key :cwd (car project) :project (cdr project)
           :age (unless (eq key 'working) (romacs-agent-board--age (romacs-agent-summary-last-time session) now))
           :children (romacs-agent-board--child-keys session children keys))))
@@ -316,12 +322,6 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
                (romacs-truncate (concat "  " (romacs-agent-glyph 'board-history) " Reading sessions...")
                                 (max 1 width))
                'face 'romacs-agent-dim))))
-
-(defun romacs-agent-board--finished-p (row)
-  "Whether ROW shows a thread with nothing going on that can be settled."
-  (and (eq (plist-get row :kind) 'thread)
-       (let ((key (plist-get row :key)))
-         (not (or (eq key 'settled) (memq key romacs-agent-ui--live-keys))))))
 
 (defun romacs-agent-board--keys-of (rows)
   "The states of every thread ROWS show."
@@ -531,7 +531,7 @@ On REFRESH keep unchanged rows of the same source and layout."
                        (equal-including-properties glyphs romacs-agent-board--drawn-glyphs))))
       (setq romacs-agent-board--drawn-source 'drawing
             romacs-agent-board--finished-count
-            (if romacs-agent-board--settled 0 (cl-count-if #'romacs-agent-board--finished-p rows))
+            (if romacs-agent-board--settled 0 (cl-count-if (lambda (row) (plist-get row :finished)) rows))
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
       (romacs-agent-board--paint buffer rows width reuse)

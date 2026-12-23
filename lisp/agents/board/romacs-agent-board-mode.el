@@ -18,6 +18,7 @@
 (require 'subr-x)
 (require 'romacs-agent-board-view)
 (require 'romacs-agent-session)
+(require 'romacs-agent-settle)
 (require 'romacs-agent-summary)
 (require 'romacs-desktop-view)
 (require 'romacs-key-hint)
@@ -191,22 +192,53 @@ all transcripts."
   (apply #'romacs-agent-adopt (romacs-agent-read-adoption (romacs-agent-id (romacs-agent-board--session))))
   (romacs-agent-board--redraw t))
 
+(defun romacs-agent-board--finished-p (shown &optional children parents)
+  "Can SHOWN and its descendants retire?  Use the listing's CHILDREN
+when drawing.  Without it, read each family anew, checking the same
+turn after any waits.  PARENTS guards against a malformed cycle."
+  (let ((id (romacs-agent-summary-id shown)))
+    (and (not (member id parents))
+         (cl-every (lambda (child)
+                     (romacs-agent-board--finished-p child children (cons id parents)))
+                   (if children (gethash id children) (romacs-agent-summaries-under id)))
+         (when-let* ((now (if children shown (romacs-agent-summary id))))
+           (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
+                (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
+                (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
+                (or (and parents (eq (romacs-agent-summary-state-key now) 'settled))
+                    (and (memq (romacs-agent-summary-state-key now) '(completed idle ended detached))
+                         (not (or (romacs-agent-tools--settled-p now) (romacs-agent-summary-failed now)
+                                  (romacs-agent-summary-limited now)))))
+                (not (or (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
+                         (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
+                         (romacs-agent-summary-undelivered now)
+                         (> (or (romacs-agent-summary-waiting-count now) 0) 0)
+                         (when-let* ((live (romacs-agent-loaded id)))
+                           (or (not (romacs-agent--read-through-p live))
+                               (romacs-agent-settle--work-p live)
+                               (romacs-agent-settle--pending-requests-p live))))))))))
+
 (defun romacs-agent-board-settle-finished ()
-  "Settle every thread shown with nothing going on."
+  "Settle the finished threads shown that are still done after confirmation."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
   (let ((finished (cl-loop for row in (romacs-list-shown-rows)
-                           when (romacs-agent-board--finished-p row)
-                           collect (plist-get row :id))))
+                           when (plist-get row :finished) collect (plist-get row :summary)))
+        changed)
     (unless finished (user-error "No finished threads"))
     (when (y-or-n-p (format "Settle %d finished thread%s? " (length finished) (if (cdr finished) "s" "")))
-      (dolist (id finished)
-        (romacs-agent-log-settle-recorded id))
-      (push finished romacs-agent-board--settled-undo)
+      (unwind-protect
+          (dolist (summary finished)
+            (let ((id (romacs-agent-summary-id summary)))
+              (when (and (ignore-error romacs-agent-store-unread (romacs-agent-board--finished-p summary))
+                         (romacs-agent-log-settle-recorded id))
+                (push id changed))))
+        (when changed (push (reverse changed) romacs-agent-board--settled-undo)))
       (romacs-agent-board--redraw t)
-      (message "%s" (romacs-key-hint
-                     (format "Settled %d thread%s (\\[romacs-agent-board-undo-settle] to undo)"
-                             (length finished) (if (cdr finished) "s" "")))))))
+      (if (not changed) (message "No threads still finished")
+        (message "%s" (romacs-key-hint
+                       (format "Settled %d thread%s (\\[romacs-agent-board-undo-settle] to undo)"
+                               (length changed) (if (cdr changed) "s" ""))))))))
 
 (defun romacs-agent-board-new (&optional source)
   "Start a new thread on SOURCE, offering this item's project directory."
@@ -445,7 +477,8 @@ after it."
               romacs-list-empty-mark 'romacs-agent-board-mark
               romacs-list-banner t
               romacs-list-live-function #'romacs-agent-board--live-p
-              romacs-list-fresh-function #'romacs-agent-board--fresh)
+              romacs-list-fresh-function #'romacs-agent-board--fresh
+              romacs-agent-board--finished-function #'romacs-agent-board--finished-p)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
