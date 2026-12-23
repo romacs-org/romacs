@@ -1960,11 +1960,8 @@ key, a click, or a menu-item"))
     (define-key menu [sep1]
       menu-bar-separator)
     (define-key menu [send-emacs-bug-report]
-      '(menu-item "Send Bug Report..." report-emacs-bug
-                  :help "Report a bug in Romacs"))
-    (define-key menu [emacs-manual-bug]
-      '(menu-item "How to Report a Bug" report-emacs-bug-where
-                  :help "Say where to report a Romacs bug"))
+      '(menu-item "Report a Bug" report-emacs-bug
+                  :help "Open the Romacs issue tracker"))
     (define-key menu [emacs-tutorial-language-specific]
       '(menu-item "Emacs Tutorial (choose language)..."
                   help-with-tutorial-spec-language

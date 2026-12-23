@@ -1,4 +1,4 @@
-;;; emacsbug.el --- say where to report Romacs bugs, or mail them  -*- lexical-binding: t; -*-
+;;; emacsbug.el --- report Romacs bugs in the browser, or by mail  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985-2026 Free Software Foundation, Inc.
 
@@ -24,9 +24,9 @@
 
 ;;; Commentary:
 
-;; Romacs has no bug mailing list: `M-x report-emacs-bug' and
-;; `M-x submit-emacs-patch' say where its home is.  Once a user sets
-;; `report-emacs-bug-address' they compose mail to that address.
+;; `M-x report-emacs-bug' and `M-x submit-emacs-patch' open the Romacs
+;; issue tracker.  Once a user sets `report-emacs-bug-address' they
+;; compose mail to that address instead.
 
 ;;; Code:
 
@@ -203,34 +203,28 @@ This requires either the macOS \"open\" command, or the freedesktop
 (defvar message-send-mail-function)
 (defvar message-sendmail-envelope-from)
 
-(defun report-emacs-bug--where ()
-  "Return the text saying where to report a Romacs bug: `romacs-project-url'."
-  (format "Romacs has no bug mailing list; report bugs at %s"
-          romacs-project-url))
+(defun report-emacs-bug--mail-p ()
+  "Return non-nil if the user set `report-emacs-bug-address'."
+  (not (string-empty-p (or report-emacs-bug-address ""))))
 
-;;;###autoload
-(defun report-emacs-bug-where ()
-  "Say in the echo area where to report a Romacs bug: `romacs-project-url'."
-  (interactive)
-  (message "%s" (report-emacs-bug--where)))
-
-(defun report-emacs-bug--check-address ()
-  "Signal a `user-error' saying where to report a bug when
-`report-emacs-bug-address' is empty: Romacs has no bug mailing list."
-  (when (string-empty-p (or report-emacs-bug-address ""))
-    (user-error "%s (or set `report-emacs-bug-address')"
-                (report-emacs-bug--where))))
+(defun report-emacs-bug--browse ()
+  "Open the Romacs issue tracker, `romacs-bug-url', in the browser."
+  (browse-url romacs-bug-url)
+  (message "Report Romacs bugs at %s" romacs-bug-url))
 
 ;;;###autoload
 (defun report-emacs-bug (topic &optional _unused)
-  "Report a bug by mail to `report-emacs-bug-address'.
-Prompts for bug subject.  Leaves you in a mail buffer.
-Romacs has no bug mailing list, so while that address is empty
-this only says where to report: `romacs-project-url'."
+  "Report a Romacs bug: open the issue tracker, `romacs-bug-url'.
+With `report-emacs-bug-address' set, compose mail about TOPIC to it instead."
   (declare (advertised-calling-convention (topic) "24.5"))
-  (interactive (progn (report-emacs-bug--check-address)
-                      (list (read-string "Bug Subject: "))))
-  (report-emacs-bug--check-address)
+  (interactive (list (when (report-emacs-bug--mail-p)
+                       (read-string "Bug Subject: "))))
+  (if (report-emacs-bug--mail-p)
+      (report-emacs-bug--compose topic)
+    (report-emacs-bug--browse)))
+
+(defun report-emacs-bug--compose (topic)
+  "Compose mail about the bug TOPIC to `report-emacs-bug-address'."
   ;; The syntax `version;' is preferred to `[version]' because the
   ;; latter could be mistakenly stripped by mailing software.
   (setq topic (concat emacs-version "; " topic))
@@ -465,22 +459,29 @@ copy text to your preferred mail program.\n"
 
 ;;;###autoload
 (defun submit-emacs-patch (subject file)
-  "Mail a Romacs patch to `report-emacs-bug-address'.
-Interactively, you will be prompted for SUBJECT and a patch FILE
-name (which will be attached to the mail).  You will end up in a
-Message buffer where you can explain more about the patch.
-While `report-emacs-bug-address' is empty, as in Romacs, this only
-says where to report: `romacs-project-url'."
+  "Submit a Romacs patch: open the issue tracker, `romacs-bug-url'.
+With `report-emacs-bug-address' set, compose mail to it instead, about
+SUBJECT with the patch FILE attached."
   (interactive
-   (let* ((_ (report-emacs-bug--check-address))
-          (file (read-file-name "Patch file name: "))
-          (guess (with-temp-buffer
-                   (insert-file-contents file)
-                   (mail-fetch-field "Subject"))))
-     (list (read-string (format-prompt "This patch is about" guess)
-                        nil nil guess)
-           file)))
-  (report-emacs-bug--check-address)
+   (if (report-emacs-bug--mail-p)
+       (report-emacs-bug--read-patch)
+     (list nil nil)))
+  (if (report-emacs-bug--mail-p)
+      (report-emacs-bug--compose-patch subject file)
+    (report-emacs-bug--browse)))
+
+(defun report-emacs-bug--read-patch ()
+  "Read a patch file and its subject, and return (SUBJECT FILE)."
+  (let* ((file (read-file-name "Patch file name: "))
+         (guess (with-temp-buffer
+                  (insert-file-contents file)
+                  (mail-fetch-field "Subject"))))
+    (list (read-string (format-prompt "This patch is about" guess)
+                       nil nil guess)
+          file)))
+
+(defun report-emacs-bug--compose-patch (subject file)
+  "Compose mail to `report-emacs-bug-address' about SUBJECT, attaching FILE."
   (pop-to-buffer-same-window "*Patch Help*")
   (let ((inhibit-read-only t))
     (erase-buffer)
