@@ -168,19 +168,19 @@ executable there running the shell SCRIPT; BINDINGS, of `let*', see them."
                             (string-prefix-p "romacs-agent--models" (format "%s" (timer--function timer))))
                           timer-list)))
 
-(defun romacs-agent-models-tests--claude-home (expires)
-  "A Claude configuration directory whose sign-in EXPIRES then (seconds)."
+(defun romacs-agent-models-tests--claude-home (age)
+  "A Claude configuration directory whose sign-in was written AGE seconds ago."
   (let ((home (make-temp-file "claude-home" t)))
     (with-temp-file (expand-file-name ".credentials.json" home)
-      (insert (format "{\"claudeAiOauth\":{\"accessToken\":\"t\",\"expiresAt\":%d}}"
-                      (round (* 1000 expires)))))
+      (insert "{}"))
+    (set-file-times (expand-file-name ".credentials.json" home) (time-subtract nil age))
     home))
 
 (ert-deftest romacs-agent-models-claude-probe-renews-no-sign-in ()
   ;; A sign-in due to renew: not asked, as the probe would renew it under
   ;; its sessions; a fresh one, or none, is.
-  (let ((due (romacs-agent-models-tests--claude-home (+ (float-time) 60)))
-        (fresh (romacs-agent-models-tests--claude-home (+ (float-time) 3600)))
+  (let ((due (romacs-agent-models-tests--claude-home (* 8 3600)))
+        (fresh (romacs-agent-models-tests--claude-home 3600))
         (none (make-temp-file "claude-home" t)))
     (unwind-protect
         (progn
@@ -199,13 +199,14 @@ executable there running the shell SCRIPT; BINDINGS, of `let*', see them."
       (should (equal (romacs-agent--models-due (list instance) romacs-agent--models-probes) (list instance))))))
 
 (ert-deftest romacs-agent-models-refresh-asks-every-account ()
-  ;; Each enabled account: its usage by its harness's :usage, its models
+  ;; Each enabled account: its usage by its harness, its models
   ;; by its probe; one answer list once every answer is in.
   (romacs-agent-models-tests--with
       (format "read a; read b; read c\necho '{\"id\":\"initialize:1\",\"result\":{}}'\necho '%s'\nexec sleep 60\n"
               romacs-agent-models-tests--listed)
-      ((home (romacs-agent-models-tests--claude-home (+ (float-time) 60)))
+      ((home (romacs-agent-models-tests--claude-home (* 8 3600)))
        (romacs-agent-providers `(("codex" :program ,program) ("claude" :program ,program :config-dir ,home)))
+       (romacs-agent--probe-timeout 2)
        (noted nil) (results nil) (said nil))
     (cl-letf (((symbol-function 'romacs-agent-note-room) (lambda (name report) (push (cons name report) noted)))
               ((symbol-function 'message) (lambda (&rest args) (push (apply #'format-message args) said))))
@@ -218,12 +219,13 @@ executable there running the shell SCRIPT; BINDINGS, of `let*', see them."
           ;; Codex: no usage to ask; its models reported and kept.
           (should-not (plist-get codex :usage))
           (should (eq (car (plist-get codex :models)) :models))
-          ;; Claude, its sign-in due to renew: neither asked, both say why.
-          (should (equal (plist-get claude :usage) (list :error (romacs-agent--claude-renew-due (romacs-agent--claude-token home)))))
-          (should (equal (plist-get claude :models) (list :error (romacs-agent--claude-renew-due (romacs-agent--claude-token home)))))
+          ;; Claude, its sign-in due to renew: its models not asked, and why;
+          ;; its usage asked all the same, this program saying nothing of it.
+          (should (equal (plist-get claude :usage) '(:error "no answer")))
+          (should (equal (plist-get claude :models) (list :error (romacs-agent--claude-renew-due home))))
           ;; Its limits kept as last checked, marked paused, and why.
           (should (equal (mapcar (lambda (n) (list (car n) (plist-get (cdr n) :paused))) noted)
-                         (list (list "claude" (romacs-agent--claude-renew-due (romacs-agent--claude-token home))))))
+                         '(("claude" "no answer"))))
           (should (string-match-p "codex: no usage to ask; 2 models" (car said))))
       (delete-directory home t))))
 
