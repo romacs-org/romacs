@@ -46,9 +46,14 @@ def passed(result):
 
 
 def report(results):
-    """What romacs-check reads of a live harness, from RESULTS in order."""
+    """What romacs-check reads of a live harness, from RESULTS in order: a run
+    passes when none failed and at least one did more than skip. `skipped'
+    names those that did not, only when there are some: Forge compares the
+    report of a run without skips whole."""
     failed = [name for name, result in results.items() if not passed(result)]
-    return {'status': 'FAIL' if failed else 'PASS', 'failed': failed}
+    skipped = [name for name, result in results.items() if name not in failed and result['ok'] is None]
+    verdict = {'status': 'FAIL' if failed or len(skipped) == len(results) else 'PASS', 'failed': failed}
+    return {**verdict, 'skipped': skipped} if skipped else verdict
 
 
 def group(pgid):
