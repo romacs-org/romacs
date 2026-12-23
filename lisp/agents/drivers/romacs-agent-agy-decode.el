@@ -65,7 +65,7 @@
                for label = (and (hash-table-p choice) (romacs-agent--value (gethash "name" choice)))
                when (stringp id)
                collect (let* ((efforts (romacs-agent--agy-model-efforts id available))
-                              (default-effort (and (member current-effort efforts) current-effort)))
+                              (default-effort (and (equal id current-model) (member current-effort efforts) current-effort)))
                          (cons id (append (list :label (or label id) :efforts efforts)
                                           (when (equal id current-model) (list :default-model t))
                                           (when default-effort (list :default-effort default-effort)))))))

@@ -222,5 +222,11 @@
           (should (= (scan) 1))
           (should (= (scan) 0)))))))
 
+(ert-deftest romacs-agent-agy-effort-belongs-to-the-current-family ()
+  (dolist (level '("high" "low"))
+    (let ((models (romacs-agent--agy-models (romacs-agent-agy-tests--session-result "s" "gemini-4-neon" level))))
+      (should (equal level (plist-get (cdr (assoc "gemini-4-neon" models)) :default-effort)))
+      (should-not (plist-get (cdr (assoc "gemini-3.8-flash" models)) :default-effort)))))
+
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here
