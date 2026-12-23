@@ -58,24 +58,29 @@ struct Copied { base: usize, begv: usize }
 /// The scan stopped short, its matcher having given up or been stopped.
 pub(crate) struct Declined;
 
+/// What a search looks for, and what may stop it.
+#[derive(Clone, Copy)]
+struct Ask<'a> { pattern: &'a regex::CompiledPattern, quit: regex::Quit<'a> }
+
 /// What one window of a search found.
 enum Seek { Found((usize, usize), Registers), Absent, More }
 
 impl LineScan {
-    /// A scan that ARMED may stop, which must outlive it.
-    pub(crate) fn new(armed: &ArmedQuit, kind: LineKind, lines: &Lines<'_>, at: usize, start: usize, end: usize) -> Self {
+    pub(crate) fn new(kind: LineKind, lines: &Lines<'_>, at: usize, start: usize, end: usize) -> Self {
         Self { kind, at, end, cursor: at, start, begv: lines.low, skip: kind == LineKind::Keep, skipping: false,
                done: at >= end, window: None, scratch: Vec::new(),
-               search: regex::Search::new(armed.probe()), plan: Planned::default() }
+               search: regex::Search::default(), plan: Planned::default() }
     }
 
-    /// Run the loop with PATTERN until done or BUDGET is spent: whether it
-    /// is done.
-    pub(crate) fn advance(&mut self, lines: &Lines<'_>, pattern: &regex::CompiledPattern, budget: &mut Budget)
+    /// Run the loop with PATTERN until done or BUDGET is spent, unless ARMED
+    /// stops it: whether it is done.
+    pub(crate) fn advance(&mut self, armed: &ArmedQuit<'_>, lines: &Lines<'_>, pattern: &regex::CompiledPattern, budget: &mut Budget)
         -> Result<bool, Declined> {
+        let quit = || armed.due();
+        let ask = Ask { pattern, quit: &quit };
         while !self.done {
             let from = self.cursor;
-            match (self.seek(lines, pattern)?, self.kind) {
+            match (self.seek(lines, ask)?, self.kind) {
                 (Seek::More, _) => {}
                 (Seek::Found(span, registers), LineKind::Keep) => self.keep(lines, span, registers),
                 (Seek::Found(span, registers), LineKind::Flush) => self.flush(lines, span, registers),
@@ -90,17 +95,17 @@ impl LineScan {
     /// passes its stop: a line's end, or a chunk's last, is found once
     /// however many matches lie before it, and a line read across chunk
     /// seams is copied once.
-    fn seek(&mut self, lines: &Lines<'_>, pattern: &regex::CompiledPattern) -> Result<Seek, Declined> {
+    fn seek(&mut self, lines: &Lines<'_>, ask: Ask<'_>) -> Result<Seek, Declined> {
         if let Some(window) = self.window.filter(|w| w.from <= self.cursor && self.cursor <= w.stop) {
             match window.copied {
-                Some(copied) if copied.begv == self.begv => return self.search_copy(pattern, copied.base, window.stop),
+                Some(copied) if copied.begv == self.begv => return self.search_copy(ask, copied.base, window.stop),
                 None => if let Some((slice, low)) = self.chunk_window(lines, window.stop) {
-                    return self.run_window(pattern, slice, low, window.stop);
+                    return self.run_window(ask, slice, low, window.stop);
                 },
                 Some(_) => {}
             }
         }
-        self.open_window(lines, pattern)
+        self.open_window(lines, ask)
     }
 
     /// The chunk holding the cursor from `begv`, and where it starts, when
@@ -113,7 +118,7 @@ impl LineScan {
 
     /// Open a window at the cursor and search it: the complete lines of
     /// the cursor's chunk zero-copy, else the cursor's line copied whole.
-    fn open_window(&mut self, lines: &Lines<'_>, pattern: &regex::CompiledPattern) -> Result<Seek, Declined> {
+    fn open_window(&mut self, lines: &Lines<'_>, ask: Ask<'_>) -> Result<Seek, Declined> {
         if let Some((slice, low, high)) = lines.chunk_slice(self.begv, self.cursor) {
             let has_left = self.cursor == self.begv || self.cursor > low;
             let stop = if high >= self.end && (self.end == lines.high || high > self.end) {
@@ -124,12 +129,12 @@ impl LineScan {
             };
             if has_left && let Some(stop) = stop {
                 self.window = Some(Window { from: self.cursor, stop, copied: None });
-                return self.run_window(pattern, slice, low, stop);
+                return self.run_window(ask, slice, low, stop);
             }
         }
         let (base, stop) = self.copy_line(lines);
         self.window = Some(Window { from: self.cursor, stop, copied: Some(Copied { base, begv: self.begv }) });
-        self.search_copy(pattern, base, stop)
+        self.search_copy(ask, base, stop)
     }
 
     /// Copy the cursor's line into `scratch`, with the byte either side of
@@ -157,16 +162,16 @@ impl LineScan {
     }
 
     /// Search the copied line, which starts at BASE, up to STOP.
-    fn search_copy(&mut self, pattern: &regex::CompiledPattern, base: usize, stop: usize) -> Result<Seek, Declined> {
+    fn search_copy(&mut self, ask: Ask<'_>, base: usize, stop: usize) -> Result<Seek, Declined> {
         let text = std::mem::take(&mut self.scratch);
-        let out = self.run_window(pattern, &text, base, stop);
+        let out = self.run_window(ask, &text, base, stop);
         self.scratch = text;
         out
     }
 
-    fn run_window(&mut self, pattern: &regex::CompiledPattern, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
-        let window = regex::Window { text, stop: stop_at - base, more: false, syntax: &regex::DefaultSyntaxLookup, point: 0 };
-        let found = self.search.find(pattern, window, self.cursor - base, stop_at - base).map_err(|_| Declined)?;
+    fn run_window(&mut self, ask: Ask<'_>, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
+        let window = regex::Window { text, stop: stop_at - base, more: false, syntax: &regex::DefaultSyntaxLookup, point: 0, quit: ask.quit };
+        let found = self.search.find(ask.pattern, window, self.cursor - base, stop_at - base).map_err(|_| Declined)?;
         let seek = match found {
             Some(found) => {
                 let shifted = |(from, to)| (base + from, base + to);
@@ -175,7 +180,7 @@ impl LineScan {
             None if stop_at == self.end => Seek::Absent,
             None => { self.cursor = stop_at + 1; return Ok(Seek::More); }
         };
-        self.search.renew().map_err(|_| Declined)?;
+        self.search.renew();
         Ok(seek)
     }
 

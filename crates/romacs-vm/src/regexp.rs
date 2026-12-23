@@ -399,8 +399,9 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(&armed, compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
-        self.regexp_quit(armed)?;
+        let found = search::string_match(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
+        let due = armed.end();
+        self.regexp_quit(due)?;
         let found = found?;
         self.regexp_publish(registers, Value::NIL);
         let Some(at) = found else { return Ok(Value::NIL) };
@@ -436,9 +437,10 @@ impl Vm {
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
-        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase };
-        let outcome = search.run(&armed, self.text_at(index)?, query, save.then_some(&mut registers))?;
-        self.regexp_quit(armed)?;
+        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let outcome = search.run(self.text_at(index)?, query, save.then_some(&mut registers))?;
+        let due = armed.end();
+        self.regexp_quit(due)?;
         // Even a failed repetition, or a search given up, publishes its last match.
         self.regexp_publish(registers, self.buffer_cell());
         let (point, result) = match outcome? {

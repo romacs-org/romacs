@@ -11,7 +11,7 @@ use crate::engine::translate::CaseTranslation;
 use crate::test_utils::{find, lab};
 
 fn compile(source: &str, fold: bool) -> Result<CompiledPattern, String> {
-    regex_compile_lisp_with_translation(&EmacsStr::new(source.as_bytes(), true), false, fold.then(CaseTranslation::standard), gap::look).map_err(|error| format!("{error:?}"))
+    regex_compile_lisp_with_translation(&EmacsStr::new(source.as_bytes(), true), false, fold.then(CaseTranslation::standard), &gap::look).map_err(|error| format!("{error:?}"))
 }
 
 /// The longest gap of a search each way over TEXT, or a part of it, until
@@ -93,9 +93,9 @@ fn filters_look_once_in_a_stretch() {
 fn a_search_over_many_windows_looks() {
     let text = "a".repeat(4096);
     let pattern = compile(r"\s-b", false).expect("compiles");
-    let window = |text| Window { text, stop: 4096, more: true, syntax: &DefaultSyntaxLookup, point: 0 };
+    let window = |text| Window { text, stop: 4096, more: true, syntax: &DefaultSyntaxLookup, point: 0, quit: &gap::look };
     let gap = gap::longest(0, || {
-        let mut search = Search::new(gap::look);
+        let mut search = Search::default();
         for _ in 0..1000 { assert_eq!(search.find(&pattern, window(text.as_bytes()), 0, 4096), Ok(None)); }
     });
     assert!(gap <= STARTS + 4096, "{gap}");

@@ -61,9 +61,9 @@ impl Vm {
         }
         let run = |vm: &mut Self| {
             let armed = vm.arm_regexp_quit();
-            let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), armed.probe());
+            let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), &|| armed.due());
             // One that ended leaves a press to the next poll.
-            if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { vm.regexp_quit(armed)?; }
+            if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { let due = armed.end(); vm.regexp_quit(due)?; }
             compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })
         };
         let compiled = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) }?;

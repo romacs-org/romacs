@@ -1,6 +1,6 @@
 //! Native searches hear a C-g pressed before them: each one asks as it
-//! starts, so a press made first needs no clock.
-use crate::{HostEvent, HostFrame, HostInput, QuitSignal, Value, Vm, WindowEnd, prim::Fault, quit::ESCAPED};
+//! ends, so a press made first needs no clock.
+use crate::{HostEvent, HostFrame, HostInput, Primitive, QuitSignal, Value, Vm, WindowEnd, prim::Fault, quit::ESCAPED, threaded::Escape};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,6 +35,38 @@ fn a_native_search_quits() {
     hears("string_looking_at", &mut vm, &signal, |vm| vm.string_looking_at(string, pattern, 1, 1));
     hears("with_paragraphs", &mut vm, &signal, |vm| vm.with_paragraphs(None, |_, point, base| base(point)));
     hears("file_name_match", &mut vm, &signal, |vm| vm.file_name_match(pattern, string));
+}
+
+/// A press made before a search too short to look for one raises the quit as
+/// the search ends, which then leaves point and the match data as they were.
+/// Under `inhibit-quit` the search answers and the press waits.
+#[test]
+fn a_short_search_ends_in_a_press_made_before_it() {
+    let (mut vm, signal) = busy_vm();
+    let quit = vm.intern("quit");
+    vm.eval_source_raw(r#"(progn (insert "foo bar foo") (goto-char 5) (string-match "\\(a\\)" "xa"))"#).unwrap();
+    let [word, group, string] = [r#""bar""#, r#""\\(o\\)o""#, r#""foo""#].map(|source| vm.eval_source_raw(source).unwrap());
+    let nil = Value::NIL;
+    let run = |vm: &mut Vm, p: Primitive| match p {
+        Primitive::StringMatch => vm.regexp_string_match([group, string, nil, nil], false),
+        Primitive::LookingAt => vm.regexp_buffer_search(p, false, [word, nil, nil, nil]),
+        p => vm.regexp_buffer_search(p, false, [group, nil, nil, nil]),
+    };
+    for p in [Primitive::StringMatch, Primitive::LookingAt, Primitive::ReSearchForward, Primitive::ReSearchBackward] {
+        vm.eval_source_raw("(goto-char 5)").unwrap();
+        let before = vm.mutator.regexp.groups.clone();
+        assert!(signal.interrupt());
+        assert!(matches!(run(&mut vm, p), Err(super::Fault::Escape(Escape::Signal(condition, _))) if condition == quit), "{p:?}");
+        assert_eq!(vm.mutator.regexp.groups, before, "{p:?}");
+        assert_eq!(vm.eval_source_raw("(point)").unwrap(), Value::integer(5).unwrap(), "{p:?}");
+        vm.eval_source_raw("(setq inhibit-quit t)").unwrap();
+        assert!(signal.interrupt());
+        assert!(run(&mut vm, p).is_ok_and(|found| found != nil), "{p:?}");
+        assert!(vm.quit_input_pending(), "{p:?}: the press waits");
+        assert_ne!(vm.mutator.regexp.groups, before, "{p:?}");
+        signal.take();
+        vm.eval_source_raw("(setq quit-flag nil inhibit-quit nil)").unwrap();
+    }
 }
 
 /// A pattern whose compilation a quit stops is not kept, nor taken for an

@@ -9,7 +9,7 @@ pub(crate) mod starts;
 use super::pattern::{CompiledPattern, MatchRegisters, register_position};
 use super::required;
 use super::run::{Matcher, Stop};
-use super::subject::Subject;
+use super::subject::{Quit, Subject};
 use super::syntax::SyntaxLookup;
 use std::cell::Cell;
 
@@ -36,6 +36,9 @@ pub struct Window<'a> {
     pub syntax: &'a dyn SyntaxLookup,
     /// Where `\\=` matches.
     pub point: usize,
+    /// Asked once every few thousand steps, first when a search has done
+    /// that many: its host looks itself after a short one.
+    pub quit: Quit<'a>,
 }
 
 /// Starts a filter may pass between looks for `C-g`: at worst it compares some
@@ -44,8 +47,7 @@ pub(super) const STARTS: usize = 1 << 18;
 
 /// One logical search: a match at a position or the first from a start, over
 /// as many windows of the text as its host needs. Its limits hold for all of
-/// them together, and it asks QUIT, which must not run Lisp, every few
-/// thousand steps.
+/// them together.
 pub struct Search {
     /// Taken by `drop`, whose storage the next search reuses.
     matcher: Option<Box<Matcher>>,
@@ -61,23 +63,18 @@ impl Drop for Search {
     }
 }
 
-impl Search {
-    #[must_use]
-    pub fn new(quit: fn() -> bool) -> Self {
-        let mut matcher = KEPT.take().unwrap_or_else(|| Box::new(Matcher::new(quit)));
-        matcher.quit = quit;
+impl Default for Search {
+    fn default() -> Self {
+        let mut matcher = KEPT.take().unwrap_or_else(|| Box::new(Matcher::new()));
         matcher.renew();
         Self { matcher: Some(matcher) }
     }
+}
 
+impl Search {
     /// Start on another logical search.
-    ///
-    /// # Errors
-    /// [`Stop::Quit`]: a search that never fails has not asked.
-    pub fn renew(&mut self) -> Result<(), Stop> {
-        let matcher = self.matcher();
-        matcher.renew();
-        matcher.poll()
+    pub fn renew(&mut self) {
+        self.matcher().renew();
     }
 
     /// The work done since it was new: instructions run, characters passed,
@@ -142,7 +139,7 @@ impl Search {
         let matcher = self.matcher();
         let reach = subject.stop.saturating_sub(lowest);
         // A filter may pass over window after window and find nothing.
-        if matcher.ends_stretch(reach, STARTS) { matcher.poll()?; }
+        if matcher.ends_stretch(reach, STARTS) { subject.poll()?; }
         matcher.enter(program, start, reach);
         let hopeless = !window.more && !matcher.filters_off() && pattern.required.may_reject()
             && required::rejects(pattern, subject.text, lowest, subject.stop);
@@ -155,8 +152,8 @@ impl Search {
 
 fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> {
     // A host's limit may lie past the text.
-    let Window { text, stop, syntax, point, .. } = window;
-    Subject { pattern, text, stop: stop.min(text.len()), syntax, point }
+    let Window { text, stop, syntax, point, quit, .. } = window;
+    Subject { pattern, text, stop: stop.min(text.len()), syntax, point, quit }
 }
 
 /// A window under search. What finds the next start may pass one that no
@@ -179,7 +176,7 @@ impl Scan<'_, '_> {
             self.last = if forward { last.min(start.saturating_add(STARTS)) } else { last.max(start.saturating_sub(STARTS)) };
             let found = if forward { self.forward(start) } else { self.backward(start) };
             if found.is_some() || self.last == last { return found; }
-            if let Err(stop) = self.matcher.poll() { return Some(Err(stop)); }
+            if let Err(stop) = self.subject.poll() { return Some(Err(stop)); }
             start = if forward { self.last + 1 } else { self.last - 1 };
         }
     }

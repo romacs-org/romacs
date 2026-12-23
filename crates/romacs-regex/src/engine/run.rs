@@ -125,7 +125,6 @@ enum End {
 /// One logical search: its limits, what it has spent of them and its
 /// storage, over all the windows of text it looks at.
 pub(crate) struct Matcher {
-    pub(super) quit: fn() -> bool,
     recording: Recording,
     frames: Vec<Frame>,
     undo: Vec<(u32, usize)>,
@@ -168,11 +167,11 @@ pub(crate) struct Matcher {
 }
 
 impl Matcher {
-    pub(crate) fn new(quit: fn() -> bool) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            quit, recording: Recording::WHEN_BUSY,
+            recording: Recording::WHEN_BUSY,
             frames: Vec::new(), undo: Vec::new(), marks: Vec::new(), slots: Vec::new(), groups: 0, best: None, memo: None,
-            fuel: 0, filled: 0, work: 0, longest: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
+            fuel: QUANTUM, filled: QUANTUM, work: 0, longest: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
             #[cfg(test)]
             tried: 0,
             #[cfg(test)]
@@ -197,9 +196,11 @@ impl Matcher {
         false
     }
 
-    /// Start another search, with nothing spent.
+    /// Start another search, with nothing spent. It looks for `C-g` when the
+    /// one before would have, so that many short ones look as often as a long
+    /// one.
     pub(crate) fn renew(&mut self) {
-        (self.fuel, self.filled) = (0, 0);
+        self.filled = self.fuel;
         (self.work, self.longest, self.bytes, self.covered) = (0, 0, 0, 0);
     }
 
@@ -225,7 +226,7 @@ impl Matcher {
 
     /// Done with a window. Keep a little storage for the next.
     pub(crate) fn leave(&mut self) {
-        self.settle(0);
+        self.settle(self.fuel);
         #[cfg(test)]
         { self.peak = self.peak.max(self.storage()); }
         self.covered += self.at.abs_diff(self.origin);
@@ -248,7 +249,7 @@ impl Matcher {
         self.work
     }
 
-    /// Move the fuel burnt into `work`, and refill.
+    /// Move the fuel burnt into `work`, and go on with FUEL.
     fn settle(&mut self, fuel: i64) {
         let burnt = (self.filled - self.fuel).cast_unsigned();
         self.work = self.work.saturating_add(burnt);
@@ -257,9 +258,10 @@ impl Matcher {
     }
 
     /// Whether the search may go on working, and in this way.
-    fn check(&mut self, program: &Program, d: usize) -> Result<(), Spent> {
+    fn check(&mut self, subject: &Subject<'_>, d: usize) -> Result<(), Spent> {
+        let program = &subject.pattern.program;
         self.settle(QUANTUM);
-        self.poll().map_err(Spent::Stop)?;
+        subject.poll().map_err(Spent::Stop)?;
         if self.work > LEAST_WORK && self.work > work_limit(program, self.bytes, self.longest as u64) {
             return Err(Spent::Stop(Stop::GaveUp(if program.backrefs { BACKREF_SPENT } else { WORK_SPENT })));
         }
@@ -278,10 +280,10 @@ impl Matcher {
     }
 
     /// Within a long step, which has charged its work: hear `C-g`.
-    fn breathe(&mut self) -> Result<(), Stop> {
+    fn breathe(&mut self, subject: &Subject<'_>) -> Result<(), Stop> {
         if self.fuel >= -QUANTUM { return Ok(()); }
         self.settle(0);
-        self.poll()
+        subject.poll()
     }
 
     /// Whether STATE has failed at D, as far as the record knows.
@@ -319,10 +321,6 @@ impl Matcher {
         true
     }
 
-    pub(super) fn poll(&self) -> Result<(), Stop> {
-        if (self.quit)() { Err(Stop::Quit) } else { Ok(()) }
-    }
-
     #[cfg(test)]
     fn storage(&self) -> usize {
         let slots = self.slots.capacity() + self.best.as_ref().map_or(0, |(_, slots)| slots.capacity());
@@ -343,7 +341,7 @@ impl Matcher {
         self.at = pos;
         if !self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos]) {
             // Many in a row must still hear `C-g`.
-            self.breathe()?;
+            self.breathe(subject)?;
             return Ok(None);
         }
         self.reset();
@@ -552,7 +550,7 @@ impl Machine<'_> {
     #[cold]
     #[inline(never)]
     fn refuel(&mut self, pc: usize, d: usize) -> Flow<()> {
-        self.matcher.check(self.program, d).map_err(|spent| match spent {
+        self.matcher.check(self.subject, d).map_err(|spent| match spent {
             Spent::Stop(stop) => End::Stopped(stop),
             Spent::Plain => End::Record(pc, d),
         })
@@ -582,7 +580,7 @@ impl Machine<'_> {
                 self.matcher.frames.pop();
                 if !private { self.matcher.record(frame.pc as usize, frame.d); }
                 self.matcher.fuel -= 1;
-                self.matcher.breathe()?;
+                self.matcher.breathe(self.subject)?;
                 continue;
             }
             if let Some(d) = self.next_exit::<RECORD>(frame, private)? {
@@ -705,7 +703,7 @@ impl Machine<'_> {
             self.matcher.fuel -= (a.len() / 128).cast_signed() as i64;
             same = a == b;
             if !same { break; }
-            self.matcher.breathe()?;
+            self.matcher.breathe(self.subject)?;
         }
         Ok((same || (self.reader.translate.is_some() && self.folds_to(captured, window)?), next))
     }
@@ -721,7 +719,7 @@ impl Machine<'_> {
             };
             if x != y && re_tr(self.reader.translate, x) != re_tr(self.reader.translate, y) { return Ok(false); }
             (at, other, seen) = (at + width, other + wide, seen + 1);
-            if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
+            if seen.is_multiple_of(STRETCH) { self.subject.poll()?; }
             if seen.is_multiple_of(4) { self.matcher.fuel -= 1; }
         }
     }

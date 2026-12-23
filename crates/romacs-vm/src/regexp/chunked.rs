@@ -1,7 +1,7 @@
 //! Bounded-horizon regex search and match directly over `romacs_store::Text`
 //! chunks, eliminating the duplicate `SearchView`/`GapText` buffer copy.
-use crate::{line_events::Registers, regexp::{ArmedQuit, SEARCH_MARGIN}, text_access::TextRef};
-use romacs_regex::{self as regex, Answer, CompiledPattern, Found, Stop, SyntaxLookup};
+use crate::{line_events::Registers, regexp::SEARCH_MARGIN, text_access::TextRef};
+use romacs_regex::{self as regex, Answer, CompiledPattern, Found, Quit, Stop, SyntaxLookup};
 use romacs_store::{Cursor, Slice, Text};
 use std::cell::RefCell;
 use std::ops::Range;
@@ -91,12 +91,14 @@ impl Asked {
     }
 }
 
-/// A search's pattern, the syntax it reads and how a chunk rebases it.
+/// A search's pattern, the syntax it reads and how a chunk rebases it, and
+/// what may stop it.
 #[derive(Clone, Copy)]
 pub(super) struct Query<'a> {
     pub(super) pat: &'a CompiledPattern,
     pub(super) syntax: &'a dyn SyntaxLookup,
     pub(super) rebase: &'a dyn Fn(usize),
+    pub(super) quit: Quit<'a>,
 }
 
 /// Bytes of the text from `start`. A match ends by `stop`, past which the
@@ -115,7 +117,7 @@ impl Query<'_> {
         (self.rebase)(start);
         search.base = start;
         let point = rel_point(point, start, start + bytes.len());
-        match ask(&mut search.engine, regex::Window { text: bytes, stop: stop - start, more, syntax: self.syntax, point }) {
+        match ask(&mut search.engine, regex::Window { text: bytes, stop: stop - start, more, syntax: self.syntax, point, quit: self.quit }) {
             Ok(found) => Ok(found.map(|found| Found { start: start + found.start, end: start + found.end })),
             Err(Stop::More(at)) => Err(Stop::More(start + at)),
             Err(stop) => Err(stop),
@@ -198,14 +200,13 @@ impl<'a> Accessible<'a> {
 }
 
 impl<'a> ChunkSearch<'a> {
-    /// A search that ARMED may stop.
-    pub(super) fn new(buffer: TextRef<'a>, armed: &ArmedQuit) -> Self {
+    pub(super) fn new(buffer: TextRef<'a>) -> Self {
         let visible = buffer.accessible();
         let of = Accessible {
             text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
             multibyte: buffer.multibyte(), point: buffer.point().0,
         };
-        Self { of, scratch: Vec::new(), search: Asked { engine: regex::Search::new(armed.probe()), base: 0 } }
+        Self { of, scratch: Vec::new(), search: Asked { engine: regex::Search::default(), base: 0 } }
     }
 
     /// The match at `origin` (`looking-at`) that ends by `stop`.
@@ -244,11 +245,10 @@ impl<'a> ChunkSearch<'a> {
         let mut point = self.of.point;
         let mut cur = self.of.text.cursor();
         for _ in 0..count.unsigned_abs() {
-            let found = self.search.engine.renew().and_then(|()| {
-                if looking { self.match_at(&mut cur, q, point, self.of.high) }
+            self.search.engine.renew();
+            let found = if looking { self.match_at(&mut cur, q, point, self.of.high) }
                 else if count > 0 { self.search_forward(&mut cur, q, point, limit) }
-                else { self.search_backward(&mut cur, q, point, limit) }
-            });
+                else { self.search_backward(&mut cur, q, point, limit) };
             #[cfg(test)]
             super::note(&super::WORK, usize::try_from(self.search.engine.work()).unwrap_or(usize::MAX));
             let Some(found) = found? else { return Ok(None) };
@@ -414,17 +414,15 @@ struct StoreBidiText<'a> {
 impl ChunkSearch<'_> {
     /// Bidi probes use offsets relative to the accessible text. Keep a
     /// separate cursor for the reader while the matcher visits chunks.
-    pub(super) fn with_bidi<T>(&mut self, patterns: &[&CompiledPattern], syntax: &dyn SyntaxLookup, rebase: &dyn Fn(usize),
-        replacement: &dyn Fn(usize) -> Option<usize>,
+    pub(super) fn with_bidi<T>(&mut self, queries: &[Query<'_>], replacement: &dyn Fn(usize) -> Option<usize>,
         body: impl FnOnce(&dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> T {
         let Accessible { text, low, high, point, .. } = self.of;
         self.of.point = point.clamp(low, high);
         let mut cursor = text.cursor();
         let mut looks = |index: usize, at: usize| {
-            let query = Query { pat: patterns[index], syntax, rebase };
+            self.search.engine.renew();
             // As in GNU, a match given up is none.
-            let found = self.search.engine.renew().and_then(|()| self.match_at(&mut cursor, query, low + at, high));
-            found.ok().flatten().map(|found| found.end - (low + at))
+            self.match_at(&mut cursor, queries[index], low + at, high).ok().flatten().map(|found| found.end - (low + at))
         };
         let view = StoreBidiText { replacement, text, low, high, cursor: RefCell::new(text.cursor()) };
         body(&view, point.clamp(low, high) - low, &mut looks)

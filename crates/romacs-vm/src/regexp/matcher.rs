@@ -1,5 +1,5 @@
 //! Native callers that reuse compiled patterns across strings, lines and buffer positions.
-use super::{ArmedQuit, Fault, PatternId, STALE, SearchResult, Translation, chunked, plain::FileNamePattern, search, syntax};
+use super::{Fault, PatternId, STALE, SearchResult, Translation, chunked, plain::FileNamePattern, search, syntax};
 use crate::{Value, Vm, line_events::Registers, lstring::OwnedStr, prim};
 use romacs_regex as regex;
 
@@ -139,8 +139,9 @@ impl Vm {
                 NativePattern::FileName(slot) => vm.file_name_patterns.plain(slot).ok_or_else(|| Fault::Internal(STALE.into()))?,
             };
             let syntax = source.map(|source| syntax::VmSyntax::new(vm, source));
-            let found = search::find(&armed, compiled, syntax::lookup(syntax.as_ref()), bytes, 0, groups);
-            vm.regexp_quit(armed)?;
+            let found = search::find(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), bytes, 0, groups);
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(found?.map(|found| found.start))
         };
         let found = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) };
@@ -224,10 +225,12 @@ impl Vm {
     /// each of PATTERNS: case-sensitive, current syntax, no match data. BODY
     /// gets a `BidiText` view, point's byte in it, and a matcher from a
     /// pattern's index and a byte of the text to the length of its match there.
-    /// If ARMED stops a match, what BODY made of it gives way to the quit.
-    pub(crate) fn with_buffer_looking_at<T>(&mut self, armed: ArmedQuit, patterns: &[OwnedStr],
+    /// If a quit stops a match, what BODY made of it gives way to it; unless
+    /// it QUITS, none does.
+    pub(crate) fn with_buffer_looking_at<T>(&mut self, quits: bool, patterns: &[OwnedStr],
         replacement: impl Fn(&Self, usize) -> Option<usize>,
         body: impl FnOnce(&Self, &dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> std::result::Result<T, prim::Fault> {
+        let _held = (!quits).then(super::quit::Held::new);
         let run = |vm: &mut Self| -> SearchResult<T> {
             if !vm.current_text()?.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
             let source = vm.regexp_syntax(None)?;
@@ -235,11 +238,15 @@ impl Vm {
             let index = vm.buffer_index()?;
             let text = vm.text_at(index)?;
             if !text.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
-            let compiled = ids.iter().map(|&id| vm.mutator_rest.regexp_cache.pattern(id)).collect::<SearchResult<Vec<_>>>()?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let result = chunked::ChunkSearch::new(text, &armed).with_bidi(&compiled, &syntax, &|base| syntax.set_base(base),
-                &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks));
-            vm.regexp_quit(armed)?;
+            let armed = vm.arm_regexp_quit();
+            let (rebase, quit) = (|base| syntax.set_base(base), || armed.due());
+            let queries = ids.iter()
+                .map(|&id| Ok(chunked::Query { pat: vm.mutator_rest.regexp_cache.pattern(id)?, syntax: &syntax, rebase: &rebase, quit: &quit }))
+                .collect::<SearchResult<Vec<_>>>()?;
+            let result = chunked::ChunkSearch::new(text).with_bidi(&queries, &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks));
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(result)
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
@@ -262,8 +269,9 @@ impl Vm {
             let armed = vm.arm_regexp_quit();
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = search::find(&armed, compiled, &syntax, bytes, 0, None);
-            vm.regexp_quit(armed)?;
+            let found = search::find(&|| armed.due(), compiled, &syntax, bytes, 0, None);
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(found?.is_some())
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
@@ -295,10 +303,11 @@ impl Vm {
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let input = vm.regexp_subject(string)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = regex::Search::new(armed.probe()).match_at(compiled, search::whole(input.bytes, &syntax), at_byte);
+            let found = regex::Search::default().match_at(compiled, search::whole(input.bytes, &syntax, &|| armed.due()), at_byte);
             // As in GNU, a match given up is no composition, not an error.
             let end = found.ok().flatten().map(|found| search::string_positions(input, (at_byte, at))(found.end));
-            vm.regexp_quit(armed)?;
+            let due = armed.end();
+            vm.regexp_quit(due)?;
             Ok(end)
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
