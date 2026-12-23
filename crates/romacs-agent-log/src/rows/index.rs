@@ -13,8 +13,8 @@ mod scan;
 mod store;
 mod view;
 use scan::{Known, Read, Scan, Stamps};
-pub(crate) use store::{State, Store, queue_behind};
-pub(crate) use view::{Beside, Term};
+pub use store::{Found, Job, State, Store, System, Taking};
+pub use view::{Beside, Listed, Term};
 
 /// A row's time as a key that sorts as the time does.
 fn time_key(time: Option<f64>) -> i64 {
@@ -39,7 +39,7 @@ type Ordered = BTreeSet<(u8, i64, String)>;
 
 /// The sessions a window is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Group {
+pub enum Group {
     All,
     /// The roots not settled, the most urgent first.
     Open,
@@ -53,7 +53,7 @@ pub(crate) enum Group {
 
 /// What a session can be found by besides its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Name {
+pub enum Name {
     Title,
     /// Its harness's own id of the conversation.
     Conversation,
@@ -64,7 +64,7 @@ pub(crate) enum Name {
 /// Every session under one state root. Its places count changes on from the
 /// clock's microseconds when it was first read, so one given before then is
 /// a time, which its files' stamps answer.
-pub(crate) struct Index {
+pub struct Index {
     entries: BTreeMap<String, Entry>,
     children: HashMap<String, BTreeSet<String>>,
     /// The sessions of each `Group`.
@@ -103,7 +103,7 @@ fn names(row: &SessionRow) -> impl Iterator<Item = (Name, String)> {
 }
 
 impl Index {
-    pub(crate) fn new(first: i64) -> Self {
+    pub(super) fn new(first: i64) -> Self {
         Self {
             entries: BTreeMap::new(), children: HashMap::new(), groups: Default::default(), names: HashMap::new(), waiting: BTreeSet::new(),
             requests: HashMap::new(), hosts: BTreeMap::new(), unwatched: BTreeSet::new(), changes: BTreeMap::new(),
@@ -195,12 +195,14 @@ impl Index {
     pub(super) fn stamps(&self, id: &str) -> Option<&Stamps> { self.entries.get(id).map(|entry| &entry.read.stamps) }
 
     /// The place after every change so far.
-    pub(crate) fn place_now(&self) -> i64 { self.rev }
+    #[must_use]
+    pub fn place_now(&self) -> i64 { self.rev }
 
-    pub(crate) fn row(&self, id: &str) -> Option<&SessionRow> { self.entries.get(id)?.read.row.as_ref() }
+    pub(super) fn row(&self, id: &str) -> Option<&SessionRow> { self.entries.get(id)?.read.row.as_ref() }
 
     /// The sessions written, made or gone since PLACE, sorted.
-    pub(crate) fn since(&self, place: i64) -> Vec<String> {
+    #[must_use]
+    pub fn since(&self, place: i64) -> Vec<String> {
         let mut ids: Vec<String> = if place >= self.first {
             self.changes.range(place + 1..).map(|(_, id)| id.clone()).collect()
         } else {
@@ -212,7 +214,8 @@ impl Index {
     }
 
     /// The sessions QUERY keeps, sorted.
-    pub(crate) fn ids(&self, query: &IdQuery) -> Vec<String> {
+    #[must_use]
+    pub fn ids(&self, query: &IdQuery) -> Vec<String> {
         let kept = |(id, entry): (&String, &Entry)| {
             (query.unrecorded || entry.read.stamps.manifest().is_some()).then(|| id.clone())
         };
@@ -225,7 +228,8 @@ impl Index {
 
     /// The LIMIT newest of PARENT's children, or with none of every
     /// session, but for those SKIP holds of, newest first.
-    pub(crate) fn rows(&self, parent: Option<&str>, limit: usize, mut skip: impl FnMut(&str) -> bool) -> Vec<SessionRow> {
+    #[must_use]
+    pub fn rows(&self, parent: Option<&str>, limit: usize, mut skip: impl FnMut(&str) -> bool) -> Vec<SessionRow> {
         let mut rows: Vec<SessionRow> = match parent {
             Some(parent) => self.children.get(parent).into_iter().flatten()
                 .filter(|id| !skip(id)).filter_map(|id| self.row(id)).cloned().collect(),
@@ -242,10 +246,11 @@ impl Index {
     }
 
     /// Every session, newest first.
-    pub(crate) fn outline(&self) -> impl Iterator<Item = &SessionRow> { self.newest(Group::All).map(|(_, row)| row) }
+    pub fn outline(&self) -> impl Iterator<Item = &SessionRow> { self.newest(Group::All).map(|(_, row)| row) }
 
     /// Each directory sessions worked in and when one last did, by name.
-    pub(crate) fn directories(&self) -> BTreeMap<&str, f64> {
+    #[must_use]
+    pub fn directories(&self) -> BTreeMap<&str, f64> {
         let mut last = BTreeMap::new();
         for row in self.outline() {
             let Some(cwd) = row.cwd.as_deref() else { continue };
@@ -256,13 +261,15 @@ impl Index {
     }
 
     /// The sessions of NAME, sorted.
-    pub(crate) fn named(&self, kind: Name, name: &str) -> Vec<String> {
+    #[must_use]
+    pub fn named(&self, kind: Name, name: &str) -> Vec<String> {
         self.names.get(&(kind, name.to_owned())).into_iter().flatten().cloned().collect()
     }
 
     /// The newest session PARENT asked for as REQUEST, but for those SKIP
     /// holds of.
-    pub(crate) fn requested(&self, parent: Option<&str>, request: &str, mut skip: impl FnMut(&str) -> bool) -> Option<String> {
+    #[must_use]
+    pub fn requested(&self, parent: Option<&str>, request: &str, mut skip: impl FnMut(&str) -> bool) -> Option<String> {
         let key = (parent.map(str::to_owned), request.to_owned());
         let (_, id) = self.requests.get(&key)?.iter().rev().find(|(_, id)| !skip(id))?;
         self.row(id).map(|row| row.id.clone())
@@ -281,18 +288,6 @@ fn sort_newest(rows: &mut [SessionRow]) {
     rows.sort_by(|a, b| {
         time_key(b.last_time).cmp(&time_key(a.last_time)).then_with(|| b.id.cmp(&a.id)).then_with(|| b.dir.cmp(&a.dir))
     });
-}
-
-/// A test's slow scan: under a root named `held*`, each session waits
-/// until its parent holds `release` or the scan is given up.
-#[cfg(test)]
-pub(crate) fn held(root: &std::path::Path, stop: super::Stop<'_>) {
-    let Some(release) = root.parent().map(|p| p.join("release")) else { return };
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while root.file_name().is_some_and(|n| n.to_string_lossy().starts_with("held"))
-        && !release.exists() && !stop() && std::time::Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
 }
 
 #[cfg(test)]

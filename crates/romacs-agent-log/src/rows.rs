@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use crate::worker_jobs::Stop;
+use super::Stop;
 
 fn stopped() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "scan given up")
@@ -24,8 +24,8 @@ fn stopped() -> io::Error {
 pub type Stamp = (i64, i64);
 
 mod ids;
-pub(crate) mod index;
-pub(crate) use ids::{IdQuery, Prefixes, list_ids};
+pub mod index;
+pub use ids::{IdQuery, Prefixes, list_ids};
 
 /// A session's summary row, matching the columns of
 /// `romacs-agent-store--row-columns` plus `request` for idempotency lookups.
@@ -63,7 +63,11 @@ pub struct SessionRow {
 }
 
 /// The process whose life a busy row's state depends on: its pid and start time.
-pub(crate) type Host = (u32, Option<u64>);
+pub type Host = (u32, Option<u64>);
+
+/// Whether the process PID runs and is the one that started at START, when
+/// that was recorded.
+pub type Alive = fn(u32, Option<u64>) -> bool;
 
 /// Open `root` as a directory fd, or `None` when `root` does not exist.
 fn open_root(root: &Path) -> io::Result<Option<OwnedFd>> {
@@ -148,13 +152,13 @@ fn host_pid(host: &Json) -> Option<u32> {
 }
 /// One liveness rule for every harness: a host with a PID in `host.json` or
 /// `hostRun` is alive iff that process runs and started at `host.json`'s
-/// `startTime` when recorded (`host::process_alive`).
+/// `startTime` when recorded (`Alive`).
 fn host_process(host: &Json) -> Option<Host> {
     host_pid(host).map(|pid| (pid, host.get("startTime").and_then(Json::as_u64)))
 }
 
-fn runs(host: Option<Host>) -> bool {
-    host.is_none_or(|(pid, start)| crate::host::process_alive(pid, start))
+fn runs(host: Option<Host>, alive: Alive) -> bool {
+    host.is_none_or(|(pid, start)| alive(pid, start))
 }
 
 fn read_valid_status(
@@ -289,13 +293,8 @@ fn derive_state(
         "ended"
     } else if let Some(st) = read_stopped_state(root_fd, id, rel, buf) {
         st
-    } else if let Some((st, host)) = valid {
-        let mapped = map_host_state(st.get("state").and_then(Json::as_str).unwrap_or("detached"));
-        if matches!(mapped, "starting" | "running" | "waiting-approval") && !runs(host_process(host)) {
-            "ended"
-        } else {
-            mapped
-        }
+    } else if let Some((st, _)) = valid {
+        map_host_state(st.get("state").and_then(Json::as_str).unwrap_or("detached"))
     } else if has_journal || json_i64(manifest, "seenSeq").is_some() {
         "idle"
     } else {
@@ -374,7 +373,8 @@ pub(crate) struct Session {
 /// Read one session directory (using validated `status.json` when
 /// `host.json` matches and the supervisor PID is live, else deriving
 /// legacy/ended state from `manifest.json`, markers, and `journal.jsonl`).
-fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, rel: &mut String, buf: &mut Vec<u8>) -> Option<Session> {
+/// A busy session whose host runs no more by ALIVE ended with it.
+fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, alive: Alive, rel: &mut String, buf: &mut Vec<u8>) -> Option<Session> {
     let manifest = read_json_at(root_fd, rel_path(rel, id, "/manifest.json"), buf)?;
     let valid = read_valid_status(root_fd, id, &manifest, rel, buf);
     let journal_stamp = if valid.is_none() {
@@ -388,7 +388,8 @@ fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, rel: &mut String, buf:
     let dir = root.join(id).to_string_lossy().into_owned();
     let mut row = build_row(id, dir, &manifest, status, state.to_owned(), last_time)?;
     row.owed = statx_exists(root_fd, &format!("marks/{id}.owed"));
-    let host = valid.as_ref().filter(|_| row.busy()).and_then(|(_, host)| host_process(host));
+    let mut host = valid.as_ref().filter(|_| row.busy()).and_then(|(_, host)| host_process(host));
+    if !runs(host, alive) { (row.state, host) = ("ended".to_owned(), None); }
     Some(Session { row, host, status: valid.is_some() })
 }
 
@@ -396,7 +397,7 @@ fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, rel: &mut String, buf:
 ///
 /// # Errors
 /// Returns an I/O error if `root` exists but cannot be opened.
-pub fn read_one(root: &Path, id: &str) -> io::Result<Option<SessionRow>> {
+fn read_one(root: &Path, id: &str, alive: Alive) -> io::Result<Option<SessionRow>> {
     if !is_candidate_name(id) || id.contains('/') {
         return Ok(None);
     }
@@ -404,7 +405,7 @@ pub fn read_one(root: &Path, id: &str) -> io::Result<Option<SessionRow>> {
         return Ok(None);
     };
     let (mut rel, mut buf) = (String::with_capacity(id.len() + 16), Vec::with_capacity(4096));
-    Ok(read_session(root, &root_fd, id, &mut rel, &mut buf).map(|session| session.row))
+    Ok(read_session(root, &root_fd, id, alive, &mut rel, &mut buf).map(|session| session.row))
 }
 
 /// Acquire a non-blocking exclusive `flock` on `root/owner.lock` (`0o600`).
@@ -433,6 +434,10 @@ mod tests {
     use rustix::fs::{Timespec, Timestamps};
     use serde_json::json;
     use tempfile::TempDir;
+
+    fn read_one(root: &Path, id: &str) -> io::Result<Option<SessionRow>> {
+        super::read_one(root, id, romacs_keeper::process::alive)
+    }
 
     fn set_mtime(path: &Path, secs: i64, nsec: i64) {
         let ts = Timespec { tv_sec: secs, tv_nsec: nsec };
