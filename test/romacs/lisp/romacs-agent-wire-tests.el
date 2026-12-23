@@ -472,4 +472,14 @@ raised: each sent field as it held it, the last of them marked :last."
         (should (eq (plist-get event :type) 'status))
         (should (string-match-p (if fields "3.*60000.*1970" "Retry") (plist-get event :text)))))))
 
+(ert-deftest romacs-agent-wire-claude-context-window ()
+  (let* ((usage (romacs-mcp--object "claude-sonnet-4-6" (romacs-mcp--object "contextWindow" 200000)
+                                    "claude-sonnet-4-6[1m]" (romacs-mcp--object "contextWindow" 1000000)))
+         (line (romacs-mcp--object "type" "result" "modelUsage" usage)))
+    (pcase-dolist (`(,model ,size) '(("claude-sonnet-4-6" 200000) ("claude-sonnet-4-6[1m]" 1000000)
+                                     ("sonnet" 1000000) ("unknown" 1000000) ("sonnet-4-6" 200000)))
+      (let* ((session (romacs-agent--make :harness 'claude :model model))
+             (events (romacs-agent--decode-driver-record session 'out line)))
+        (should (equal (plist-get (car (last events)) :context-window) size))))))
+
 ;;; romacs-agent-wire-tests.el ends here

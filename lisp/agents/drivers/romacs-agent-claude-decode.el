@@ -101,7 +101,7 @@ UNNAMED: LINE's prompt is the first to name the session."
                           ;; A replay may lack the user line.  A result proves work,
                           ;; but even a refused launch can send one before it is ready.
                           (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
-                                (romacs-agent--claude-result-events line api-error refused))))
+                                (romacs-agent--claude-result-events line api-error refused (plist-get context :model)))))
               ("control_cancel_request"
                (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
@@ -260,10 +260,25 @@ Keep API errors until turn end."
           (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
         (romacs-agent--value (gethash "result" result))))))
 
-(defun romacs-agent--claude-result-events (line api-error &optional refused)
+(defun romacs-agent--claude-context-window (usage model)
+  "Prefer MODEL in cumulative USAGE, preserving context variants like [1m]."
+  (when (hash-table-p usage)
+    (let ((name (and (stringp model) (string-remove-prefix "claude-" model)))
+          exact matches largest)
+      (maphash (lambda (key data)
+                 (let ((size (and (hash-table-p data) (gethash "contextWindow" data))))
+                   (when (numberp size)
+                     (setq largest (max size (or largest 0)))
+                     (cond ((equal key model) (setq exact size))
+                           ((and (stringp key) (equal name (string-remove-prefix "claude-" key)))
+                            (push size matches))))))
+               usage)
+      (or exact (and (length= matches 1) (car matches)) largest))))
+
+(defun romacs-agent--claude-result-events (line api-error refused model)
   "Decode a Claude Code result LINE, API-ERROR the code its turn's API
 error said (`romacs-agent--claude-assistant-events'), or nil; REFUSED,
-its account refused a request of the turn
+its account refused a request of the turn on MODEL
 \(`romacs-agent--claude-rate-limit-event')."
   (list (list :type 'done :cost (gethash "total_cost_usd" line)
               :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
@@ -280,13 +295,7 @@ its account refused a request of the turn
                        ('nil (and refused (not api-error) t)))
               :reason (romacs-agent--claude-reason line)
               :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
-              :context-window (let ((usage (gethash "modelUsage" line)) (window nil))
-                                (when (hash-table-p usage)
-                                  (maphash (lambda (_ model)
-                                             (let ((size (and (hash-table-p model) (gethash "contextWindow" model))))
-                                               (when (numberp size) (setq window (max size (or window 0))))))
-                                           usage))
-                                window))))
+              :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model))))
 
 ;;; Control requests and replies
 

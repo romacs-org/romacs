@@ -249,7 +249,8 @@ as LEADING when there is text before that invocation."
      (pcase (gethash "type" line)
        ("stream_event" (list :message (romacs-agent-message session)))
        ("result" (let ((state (romacs-agent-driver-state session)))
-                   (list :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
+                   (list :model (romacs-agent-model session)
+                         :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
        ("assistant"
         (list :streamed (gethash (gethash "id" (gethash "message" line)) (romacs-agent-streamed session))))
        ("control_cancel_request"
