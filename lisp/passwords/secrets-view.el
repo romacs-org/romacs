@@ -85,17 +85,19 @@ to its attributes.  A password shows only when asked for."
   (secrets--hide)
   (romacs-tree-draw
    (lambda ()
-     (dolist (coll (secrets-list-collections))
-       (romacs-tree-insert (propertize coll 'face 'romacs-ui-section-heading) 0 (list coll)
-                           #'secrets--insert-items)))))
+     ;; Labels may repeat, so a node keeps the object paths.
+     (dolist (coll (secrets-get-collections))
+       (romacs-tree-insert (propertize (secrets-collection-label coll) 'face 'romacs-ui-section-heading)
+                           0 (list coll) #'secrets--insert-items)))))
 
 (defun secrets--insert-items (section)
   "Insert the items of the collection SECTION is."
   (let ((coll (car (romacs-section-data section))))
     (romacs-tree-fill section
                       (lambda ()
-                        (dolist (item (secrets-list-items coll))
-                          (romacs-tree-insert item 1 (list coll item) #'secrets--insert-attributes))))))
+                        (dolist (item (secrets-get-items (secrets-unlock-collection coll)))
+                          (romacs-tree-insert (secrets-get-item-property item "Label") 1 (list coll item)
+                                              #'secrets--insert-attributes))))))
 
 (defconst secrets--hidden (propertize "••••••••" 'face 'shadow)
   "What shows for a password not asked for.")
@@ -113,24 +115,25 @@ to its attributes.  A password shows only when asked for."
 
 (defun secrets--write-password (section text)
   "Make TEXT what shows as the password of the item SECTION is."
-  (save-excursion
-    (let* ((inhibit-read-only t)
-           (start (text-property-any (romacs-section-body section) (romacs-section-end section)
-                                     'secrets-password t))
-           (end (next-single-property-change start 'secrets-password))
-           (invisible (get-text-property start 'invisible)))
-      (goto-char end)
-      (insert (propertize text 'secrets-password t 'romacs-section section 'invisible invisible))
-      (delete-region start end))))
+  (save-restriction
+    (widen)
+    (save-excursion
+      (let* ((inhibit-read-only t)
+             (start (text-property-any (romacs-section-body section) (romacs-section-end section)
+                                       'secrets-password t))
+             (end (next-single-property-change start 'secrets-password))
+             (invisible (get-text-property start 'invisible)))
+        (goto-char end)
+        (insert (propertize text 'secrets-password t 'romacs-section section 'invisible invisible))
+        (delete-region start end)))))
 
 (defun secrets--hide ()
-  "Take the password that shows out of its buffer."
-  (remove-hook 'post-command-hook #'secrets--hide-left)
-  (when-let* ((section secrets--shown))
-    (setq secrets--shown nil)
-    (when (romacs-sections-live-p section)
-      (with-current-buffer (marker-buffer (romacs-section-start section))
-        (secrets--write-password section secrets--hidden)))))
+  "Take the password that shows out of its buffer, and only then forget it."
+  (when (and secrets--shown (romacs-sections-live-p secrets--shown))
+    (with-current-buffer (marker-buffer (romacs-section-start secrets--shown))
+      (secrets--write-password secrets--shown secrets--hidden)))
+  (setq secrets--shown nil)
+  (remove-hook 'post-command-hook #'secrets--hide-left))
 
 (defun secrets--shown-p ()
   "Whether the password that shows is still looked at: its buffer shows,
@@ -156,8 +159,10 @@ or no window shows the buffer."
     (unless showing
       (when (romacs-section-hidden section) (romacs-sections-expand section))
       (let ((secret (apply #'secrets-get-secret data)))
-        (secrets--write-password section (if secret (propertize secret 'romacs-secret t)
-                                           (propertize "none" 'face 'shadow))))
+        ;; Text, always: what shows here is what gets hidden.
+        (secrets--write-password section (if (or (null secret) (string-empty-p secret))
+                                             (propertize (if secret "empty" "none") 'face 'shadow)
+                                           (propertize secret 'romacs-secret t))))
       (setq secrets--shown section)
       (add-hook 'post-command-hook #'secrets--hide-left))))
 

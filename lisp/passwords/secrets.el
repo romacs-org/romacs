@@ -418,23 +418,29 @@ returned, and it will be stored in `secrets-session-path'."
      :session secrets-service collection-path
      secrets-interface-collection property)))
 
+(defun secrets-collection-label (collection-path)
+  "Return the name of the collection identified by COLLECTION-PATH."
+  (if (string-equal collection-path secrets-session-collection-path)
+      "session"
+    (secrets-get-collection-property collection-path "Label")))
+
 (defun secrets-list-collections ()
   "Return a list of collection names."
-  (mapcar
-   (lambda (collection-path)
-     (if (string-equal collection-path secrets-session-collection-path)
-	 "session"
-       (secrets-get-collection-property collection-path "Label")))
-   (secrets-get-collections)))
+  (mapcar #'secrets-collection-label (secrets-get-collections)))
 
 (defun secrets-collection-path (collection)
   "Return the object path of collection labeled COLLECTION.
 If COLLECTION is nil, return the session collection path.
-If there is no such COLLECTION, return nil."
+If there is no such COLLECTION, return nil.
+
+COLLECTION can also be an object path, which is returned if a
+collection has it."
   (or
    ;; The "session" collection.
    (if (or (null collection) (string-equal "session" collection))
        secrets-session-collection-path)
+   ;; An object path.
+   (car (member collection (secrets-get-collections)))
    ;; Check for an alias.
    (let ((collection-path
 	  (dbus-call-method
