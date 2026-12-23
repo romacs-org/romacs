@@ -18,6 +18,7 @@ pub use arguments::{StartupOption, lisp_string, visit_at_startup};
 pub use commands::{Binding, STAND_INS};
 pub use definitions::install_session_definitions;
 pub use phases::{Phases, begin_phases, mark_phase};
+use runtime::load_path_after_gnu;
 pub use runtime::{
     LOADUP_BOOTSTRAP, bundled_autoloads, bundled_load_path, cache_dir, lisp_dir, lisp_root, lisp_subdirs_recipe,
     load_gui_extensions, loadup_bootstrap, own_lisp, runtime_load_path, runtime_of,
@@ -86,13 +87,18 @@ pub const SELECTED_TAIL: &str = "(length (memq (selected-window) (romacs-gui-lea
 /// cannot run, or the VM cannot record the errors encountered during the drive.
 pub fn drive_loadup(vm: &mut Vm, dir: &std::path::Path) -> Result<crate::loadup::Loadup, String> {
     let dir = &dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
-    let path: Vec<_> = crate::loadup::installed_load_path(dir)?.into_iter().chain(bundled_load_path(dir)?).collect();
+    drive_chain(vm, dir, &bundled_load_path(dir)?)
+}
+
+/// [`drive_loadup`] with the canonical DIR, whose [`bundled_load_path`] is OWN.
+fn drive_chain(vm: &mut Vm, dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<crate::loadup::Loadup, String> {
+    let path = load_path_after_gnu(dir, own)?;
     // GNU preloads in batch (`temacs --batch -l loadup`), and so does the
     // batch runner: files.el, startup.el and others decide by
     // `noninteractive' while they load.  The interactive session begins
     // after the chain (lisp/session/romacs-gui-loadup.el).
     vm.eval_source("(setq noninteractive t)")?;
-    let loadup = crate::loadup::drive_bootstrap(vm, &loadup_bootstrap(dir)?, &path)?;
+    let loadup = crate::loadup::drive_bootstrap(vm, &loadup_bootstrap(own)?, &path)?;
     // A file of the chain that signalled, which the chain goes on past
     // where GNU's dump would stop, is noted as one of Romacs's Lisp is.
     for failure in chain_failures(vm, &loadup, &path) {
@@ -200,14 +206,14 @@ pub fn initialize_chain(vm: &mut Vm, launch: Launch, font: Option<&str>, dir: &s
     // Plain functions only, defined with Romacs's own `defun` before GNU's
     // byte-run.el replaces it; the host's paint and quit checks read them.
     vm.eval_source(GUI_SUPPORT)?;
+    let own = if launch == Launch::Loadup { bundled_load_path(dir)? } else { vec![] };
     if launch == Launch::Loadup {
-        let own = bundled_load_path(dir)?;
         for name in CHAIN_LISP { load_lisp(vm, &own, name)?; }
         crate::eval_last_sexp::define(vm)?;
     }
     if let Some(font) = font { vm.eval_source(font)?; }
     snapshot_gnu_commands(vm)?;
-    let loadup = if launch == Launch::Loadup { drive_loadup(vm, dir)? } else {
+    let loadup = if launch == Launch::Loadup { drive_chain(vm, dir, &own)? } else {
         // A runtime tree's loadup.el runs on that tree's load path.  GNU's
         // original tree's loadup.el and subdirs.el step (done by the drive)
         // compute GNU's own load-path, which the runtime tree's follows.

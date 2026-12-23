@@ -150,7 +150,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
         let tree = lisp_dir().canonicalize().unwrap().to_string_lossy().into_owned();
         assert!(!nested.iter().any(|n| n.starts_with(&tree)), "{}", loadup.table());
         let complete = (loadup.complete(), loadup.form_failures.len(), printed(&mut vm, "(list noninteractive (featurep 'romacs-loadup-bootstrap) (display-graphic-p))"));
-        let text = std::fs::read_to_string(loadup_bootstrap(&lisp_dir()).unwrap()).unwrap();
+        let text = std::fs::read_to_string(loadup_bootstrap(&bundled_load_path(&lisp_dir()).unwrap()).unwrap()).unwrap();
         let sites: Vec<String> = crate::loadup::load_sites(&text).unwrap().1.into_iter().map(|s| s.name).collect();
         let snapshot = vm.frame_snapshot(1200, 800).unwrap();
         let mode_line = snapshot.windows[0].snapshot.mode_line.is_some();

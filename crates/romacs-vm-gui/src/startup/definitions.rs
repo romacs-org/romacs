@@ -1,5 +1,5 @@
 //! Session libraries and the GNU forms needed even without a complete loadup.
-use super::{Launch, bundled_load_path, load_lisp, mark_phase, runtime_load_path};
+use super::{Launch, bundled_load_path, load_lisp, load_path_after_gnu, mark_phase};
 use romacs_vm::Vm;
 
 /// Romacs's Lisp a `--loadup` launch takes from its runtime tree before the
@@ -90,7 +90,7 @@ pub fn install_session_definitions(vm: &mut Vm, launch: Launch, dir: &std::path:
     // A chain that stopped short leaves GNU editing functions romacs-editing.el
     // calls undefined: each comes from the GNU file on the session's load
     // path that defines it, GNU's original tree's first.
-    define_gnu_editing(vm, &runtime_load_path(dir)?)?;
+    define_gnu_editing(vm, &load_path_after_gnu(dir, &own)?)?;
     // Preload GUI startup definitions into the world (`romacs--dumping' skips
     // running `romacs-gui-loadup-start') so restored launches skip parsing them.
     if vm.eval_source("(and (fboundp 'romacs--dumping) (romacs--dumping) (fboundp 'normal-top-level))")? != romacs_vm::Fixed::NIL {
