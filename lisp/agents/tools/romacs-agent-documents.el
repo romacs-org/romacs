@@ -273,13 +273,15 @@ a deferred result."
                                  (setq result (if (= 0 (process-exit-status process))
                                                   (list (with-current-buffer output (buffer-string)))
                                                 (list 'error (process-exit-status process))))
-                                 (romacs-mcp-deferred-wake))))))
+                                 (romacs-mcp-deferred-wake)))))
+         (deadline (+ (float-time) 120)))
     (romacs-mcp-defer
      (lambda ()
        (pcase result
          (`(error ,status) (user-error "Tesseract failed (%s)" status))
-         (`(,text) (list (romacs-mcp--object "pages" (vector (romacs-agent-documents--text labels page text)) "ocr" t)))))
-     (+ (float-time) 120)
+         (`(,text) (list (romacs-mcp--object "pages" (vector (romacs-agent-documents--text labels page text)) "ocr" t)))
+         (_ (when (>= (float-time) deadline) (user-error "Document OCR timed out")))))
+     deadline
      (lambda ()
        (when (process-live-p process) (delete-process process))
        (when (buffer-live-p output) (kill-buffer output))

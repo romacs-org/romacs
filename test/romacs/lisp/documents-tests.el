@@ -474,6 +474,37 @@ database is not made, and the selected window and current buffer stay."
                      (should (equal '("top-secret") (delete-dups passwords))))
             (kill-buffer buffer)))))))
 
+(ert-deftest documents-agent-ocr-retires-on-timeout-or-cancel ()
+  (dolist (cancel '(nil t))
+    (let* ((image (make-temp-file "ocr"))
+           (request (list :peer 'peer :message (romacs-mcp--object)))
+           (romacs-mcp--deferred-index (make-hash-table :test #'equal))
+           (romacs-mcp--deferred nil) (romacs-mcp--deferred-alarm nil)
+           (romacs-mcp--deferred-timer nil) (cleaned 0) child output reply)
+      (cl-letf (((symbol-function 'romacs-agent-documents--picture) (lambda (&rest _) (list image)))
+                ((symbol-function 'executable-find) (lambda (_) "tesseract"))
+                ((symbol-function 'make-process)
+                 (lambda (&rest args)
+                   (setq output (plist-get args :buffer)
+                         child (make-pipe-process :name "ocr-stall" :buffer output :noquery t))))
+                ((symbol-function 'romacs-mcp--live-p) (lambda (&rest _) t))
+                ((symbol-function 'romacs-mcp--send) (lambda (_ result) (setq reply result))))
+        (pcase-let ((`(romacs-mcp--deferred ,poll ,deadline ,cleanup)
+                     (romacs-agent-documents--ocr nil 1 nil)))
+          (unwind-protect
+              (progn
+                (romacs-mcp--defer-request request 7 poll nil deadline
+                                           (lambda () (cl-incf cleaned) (funcall cleanup)))
+                (should-not (funcall poll))
+                (if cancel (romacs-mcp--cancel 'peer 7)
+                  (cl-letf (((symbol-function 'float-time) (lambda (&rest _) deadline)))
+                    (romacs-mcp--poll-woken)))
+                (should (= cleaned 1))
+                (should-not (or (process-live-p child) (buffer-live-p output) (file-exists-p image)
+                                romacs-mcp--deferred-alarm romacs-mcp--deferred))
+                (if cancel (should-not reply) (should (eq t (gethash "isError" (gethash "result" reply))))))
+            (romacs-mcp--cancel 'peer 7)))))))
+
 (ert-deftest documents-agent-ocr-reads-a-file-without-visiting-it ()
   (documents-tests--with-pdf file
     (let* ((bin (file-name-directory file))
