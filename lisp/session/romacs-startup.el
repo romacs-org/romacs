@@ -42,15 +42,10 @@ minibuffer's buffer behind its back is erased by the next idle pass."
   "Ask to confirm the quit with `y'/`n' in the current buffer's local map.
 A menu taking keys is dismissed first: its map over every key would take
 the answer.  The question shows until `romacs-gui-answer-no', which every
-answer runs."
+answer runs.  The answers are taken only once it shows: an error before
+that leaves nothing for a `y' to consent to."
   (when (fboundp 'romacs-popup-dismiss) (romacs-popup-dismiss))
   (when romacs-gui-pending (romacs-gui-answer-no))
-  (setq romacs-gui-pending (cons (current-buffer) (current-local-map)))
-  (let ((map (make-sparse-keymap)))
-    (define-key map [121] 'romacs-gui-answer-yes)
-    (define-key map [110] 'romacs-gui-answer-no)
-    (define-key map [7] 'romacs-gui-answer-no)
-    (use-local-map map))
   (let ((question
          (substitute-command-keys
           (concat
@@ -59,7 +54,13 @@ answer runs."
              "Modified file buffers exist; discard unsaved changes?")
            " (\\`y'/\\`n'; \\`C-g' cancels)"))))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
-    (romacs-gui-echo question)))
+    (romacs-gui-echo question))
+  (let ((map (make-sparse-keymap)))
+    (define-key map [121] 'romacs-gui-answer-yes)
+    (define-key map [110] 'romacs-gui-answer-no)
+    (define-key map [7] 'romacs-gui-answer-no)
+    (setq romacs-gui-pending (cons (current-buffer) (current-local-map)))
+    (use-local-map map)))
 (defun romacs-gui-answer-no ()
   (interactive)
   (when romacs-gui-pending

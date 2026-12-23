@@ -463,16 +463,20 @@ mod tests {
     }
 
     /// A quit question that signals ends no session: the window stays, with
-    /// the error shown.
+    /// the error shown, and a `y` after it is typed, never consent.
     #[test]
     fn a_close_whose_question_signals_keeps_the_session() {
         let mut vm = workspace();
         vm.set_echo_area_host(true);
         vm.eval_source("(setq buffer-file-name \"/nonexistent/close-signals\") (insert \"unsaved\")
                         (defun substitute-command-keys (&rest _) (error \"No question\"))").unwrap();
-        assert!(!Presentation::default().window_close(&mut vm).unwrap(), "the session goes on");
+        vm.set_host_input(Some(Box::new(PromptKeys(['y'].into()))));
+        let mut presentation = Presentation::default();
+        assert!(!presentation.window_close(&mut vm).unwrap(), "the session goes on");
         assert!(crate::echo::text(&mut vm).unwrap().contains("No question"));
-        assert_eq!(vm.eval_source("(buffer-string)").unwrap().display().unwrap(), "\"unsaved\"");
+        presentation.host_command(&mut vm, Some(&key('y'))).unwrap();
+        let state = vm.eval_source("(list romacs-gui-pending romacs-gui-quit-requested (buffer-string))").unwrap();
+        assert_eq!(state.display().unwrap(), "(nil nil \"unsavedy\")");
     }
 
     fn native_key(code: char) -> InputEvent {
