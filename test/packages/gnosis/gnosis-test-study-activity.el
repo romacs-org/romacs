@@ -72,6 +72,46 @@
           (should (string-search "Practice: 2" (buffer-string))))
         (should (equal before (gnosis-test-activity-snapshot)))))))
 
+(ert-deftest gnosis-study-activity-agent-only-day-history-keys-and-evidence ()
+  "Expose agent-launched native practice even without scheduled reviews."
+  (gnosis-test-activity
+    (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
+           (before (gnosis-test-activity-snapshot))
+           (status (gnosis-agent-start-practice :thema-ids (list id) :limit 1))
+           (session (plist-get status :session-id))
+           (answers '("wrong" "A" "A")))
+      (should-not (gnosis-study-practice-history))
+      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
+                 (lambda (&rest _) (pop answers)))
+                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
+        (gnosis-agent--launch (car gnosis-agent--launches)))
+      (should-not answers)
+      (should (equal '(:total 3 :scheduled 0 :practice 3 :new 0)
+                     (gnosis-study-activity)))
+      (with-temp-buffer
+        (funcall gnosis-dashboard-module-today-stats)
+        (should (string-search "Studied today: 3 attempts" (buffer-string)))
+        (should (string-search "Scheduled: 0 (New: 0) · Practice: 3" (buffer-string))))
+      (with-temp-buffer
+        (gnosis-dashboard-mode)
+        (call-interactively (key-binding (kbd "H"))))
+      (with-current-buffer "*Gnosis History*"
+        (should (derived-mode-p 'gnosis-dashboard-history-mode))
+        (should (= 1 (length tabulated-list-entries)))
+        (should (equal (cons 'practice session) (tabulated-list-get-id)))
+        (should (string-search "Practice session" (buffer-string)))
+        (should (string-search "Completed · 1 distinct · 0 voided" (buffer-string)))
+        (call-interactively (key-binding (kbd "RET"))))
+      (with-current-buffer "*Gnosis Practice Evidence*"
+        (should (derived-mode-p 'help-mode))
+        (should buffer-read-only)
+        (should (string-search session (buffer-string)))
+        (dolist (row (gnosis-study-practice-events session))
+          (should (string-search (car row) (buffer-string))))
+        (should (string-search "Failure" (buffer-string)))
+        (should (string-search "Success" (buffer-string))))
+      (should (equal before (gnosis-test-activity-snapshot))))))
+
 (ert-deftest gnosis-study-activity-resume-replacement-undo-and-refresh ()
   "Retain exact sessions through retries, replacement, undo and database reopen."
   (gnosis-test-activity
@@ -174,6 +214,26 @@
     (should (derived-mode-p 'gnosis-dashboard-history-mode))
     (should-not (string-search "Old daily history rendering" (buffer-string)))
     (should (eq (key-binding (kbd "RET")) #'gnosis-dashboard-history-details))))
+
+(ert-deftest gnosis-study-activity-repeated-midnight ()
+  "Count both occurrences of midnight with a midnight logical-day cutoff."
+  (gnosis-test-activity
+    (let ((old-zone (getenv "TZ"))
+          (gnosis-day-start-hour 0)
+          (id (gnosis-test--add-basic-thema "Q" "A")))
+      (unwind-protect
+          (progn
+            (set-time-zone-rule "America/Havana")
+            (cl-loop for stamp in '("2026-11-01T04:30:00Z" "2026-11-01T05:30:00Z")
+                     for attempt from 1 do
+                     (gnosis-test-activity-event
+                      id "midnight" attempt
+                      (car (time-convert (date-to-time stamp) 1000000))))
+            ;; Prime the libc time conversion with standard time, not a
+            ;; coincidental DST choice for the ambiguous midnight boundary.
+            (encode-time 0 0 12 1 11 2026)
+            (should (= 2 (plist-get (gnosis-study-activity 20261101) :practice))))
+        (set-time-zone-rule old-zone)))))
 
 (provide 'gnosis-test-study-activity)
 ;;; gnosis-test-study-activity.el ends here

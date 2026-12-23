@@ -51,7 +51,7 @@
               (should (equal scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state"))))))))))
 
 (ert-deftest gnosis-test-content-edit-action ()
-  "Native e/save/Next or Quit accepts the original answer exactly once."
+  "Native e/save/Next accepts the original answer exactly once."
   (dolist (kind '("basic" "mcq" "cloze" "mc-cloze"))
     (dolist (mode '(due practice))
       (dolist (success '(nil t))

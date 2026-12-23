@@ -195,6 +195,16 @@ Return (POPUPS EVENTS STATE)."
       (should-not (string-prefix-p "X" (gnosis-review-state-session-id state)))
       (should-not (string-prefix-p "X" downstream)))))
 
+(ert-deftest gnosis-test-review-seams-standalone-validator-first ()
+  "A standalone formatter that repurposes the buffer gets no stale insert."
+  (with-temp-buffer
+    (gnosis-mode)
+    (let ((gnosis-review-buffer-name (buffer-name))
+          (gnosis-review-verdict-function
+           (lambda (_) (text-mode) (insert "successor") "OLD-FEEDBACK")))
+      (should-error (gnosis-display-basic-answer "answer" t nil))
+      (should (equal "successor" (buffer-string))))))
+
 (ert-deftest gnosis-test-review-seams-snapshot-closed-owner ()
   "A closed owner connection yields an unknown kind, not another database."
   (gnosis-test-seams

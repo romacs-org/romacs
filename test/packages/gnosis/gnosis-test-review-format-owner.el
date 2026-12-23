@@ -200,6 +200,58 @@ after each fresh owner has checked the evidence on its active handle."
                          (when (member kind '("cloze" "mc-cloze" "image-occlusion")) '(reveal)))
        '(associated detached mode setup unchanged rename)))))
 
+(ert-deftest gnosis-format-owner-shared-standalone-sinks ()
+  "Standalone renderers validate before writing, but allow renamed owners."
+  (gnosis-test-with-db
+    (dolist (renderer '((gnosis-display-keimenon "Prompt")
+                        (gnosis-display-basic-answer "Answer" nil "Wrong")
+                        (gnosis-display-hint "Hint")
+                        (gnosis-display-cloze-user-answer "Wrong")
+                        (gnosis-display-correct-answer-mcq "Right" "Wrong")
+                        (gnosis-display-parathema "Explanation")
+                        (gnosis-display-next-review (2026 9 16) t)))
+      (dolist (mutation '(associated detached mode setup unchanged rename))
+        (with-temp-buffer
+          (gnosis-mode)
+          (let* ((owner (current-buffer))
+                 (gnosis-review-buffer-name (buffer-name))
+                 (formatter (symbol-function 'gnosis-review--format-string))
+                 fired failure draft map)
+            (unwind-protect
+                (progn
+                  (cl-letf (((symbol-function 'gnosis-review--format-string)
+                             (lambda (&rest args)
+                               (prog1 (apply formatter args)
+                                 (unless fired
+                                   (setq fired t)
+                                   (with-current-buffer owner
+                                     (pcase mutation
+                                       ('rename (setq draft (gnosis-test-active-owner--rename)))
+                                       ((or 'associated 'detached)
+                                        (gnosis-test-active-owner--repurpose (eq mutation 'detached)))
+                                       ('mode (fundamental-mode) (gnosis-mode))
+                                       ('setup (gnosis-review--setup-buffer nil)))
+                                     (unless (memq mutation '(associated detached unchanged rename))
+                                       (insert "Successor unsaved text")
+                                       (setq-local header-line-format "Successor header")
+                                       (use-local-map (make-sparse-keymap)))
+                                     (setq map (current-local-map))))))))
+                    (condition-case err (apply (car renderer) (cdr renderer))
+                      (user-error (setq failure err))))
+                  (should fired)
+                  (if (memq mutation '(unchanged rename))
+                      (progn (should-not failure)
+                             (should (> (buffer-size) 0))
+                             (when draft
+                               (gnosis-test-active-owner--draft-unchanged
+                                draft (with-current-buffer draft (current-local-map)))))
+                    (should failure)
+                    (should (equal "Successor unsaved text" (buffer-string)))
+                    (should (eq map (current-local-map)))
+                    (should (equal "Successor header" header-line-format))))
+              (set-buffer-modified-p nil)
+              (when (buffer-live-p draft) (kill-buffer draft)))))))))
+
 (ert-deftest gnosis-format-owner-model-preparation-boundaries ()
   "Retired preparation continuations cannot start work, install maps or read."
   (dolist (mode '(due practice))
@@ -248,6 +300,46 @@ after each fresh owner has checked the evidence on its active handle."
                       (should (equal before (gnosis-test-content--evidence))))
                   (with-current-buffer owner (set-buffer-modified-p nil))
                   (kill-buffer owner))))))))))
+
+(ert-deftest gnosis-format-owner-standalone-org-capture ()
+  "Standalone Org renderers capture the destination before formatting."
+  (gnosis-test-with-db
+    (dolist (kind '(cloze explanation))
+      (dolist (mutation '(detached rename))
+        (with-temp-buffer
+          (gnosis-mode)
+          (let* ((owner (current-buffer))
+                 (gnosis-review-buffer-name (buffer-name))
+                 draft map failure
+                 (format-string (symbol-function 'gnosis-org-format-string))
+                 (on-format
+                  (lambda ()
+                    (with-current-buffer owner
+                      (if (eq mutation 'rename)
+                          (setq draft (gnosis-test-active-owner--rename))
+                        (gnosis-test-active-owner--repurpose t))
+                      (setq map (current-local-map))))))
+            (unwind-protect
+                (progn
+                  (condition-case err
+                      (cl-letf (((symbol-function 'gnosis-org-format-string)
+                                 (lambda (str) (funcall on-format) (funcall format-string str))))
+                        (if (eq kind 'cloze)
+                            (with-temp-buffer
+                              (gnosis-display-cloze-string "The old answer" '("old") nil nil nil))
+                          (gnosis-display-parathema "Explanation")))
+                    (user-error (setq failure err)))
+                  (if (eq mutation 'rename)
+                      (progn (should-not failure)
+                             (should (> (buffer-size) 0))
+                             (gnosis-test-active-owner--draft-unchanged
+                              draft (with-current-buffer draft (current-local-map))))
+                    (should failure)
+                    (should (equal "Successor unsaved text" (buffer-string)))
+                    (should (eq map (current-local-map)))
+                    (should (equal "Successor header" header-line-format))))
+              (set-buffer-modified-p nil)
+              (when (buffer-live-p draft) (kill-buffer draft)))))))))
 
 (provide 'gnosis-test-review-format-owner)
 ;;; gnosis-test-review-format-owner.el ends here
