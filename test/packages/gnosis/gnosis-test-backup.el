@@ -36,23 +36,6 @@
          (value (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))
     (with-temp-file file (insert (json-serialize (funcall change value))))))
 
-(ert-deftest gnosis-backup-roundtrip-empty-assets ()
-  (gnosis-test-with-db
-    (let ((snapshot (expand-file-name "snapshot" gnosis-dir))
-          (restore (expand-file-name "restore" gnosis-dir))
-          (owner gnosis-db))
-      (gnosis-test--add-basic-thema "Question" "Answer")
-      (should (equal snapshot (gnosis-backup-data snapshot)))
-      (should (gnosis-backup-verify snapshot))
-      (should (equal restore (gnosis-backup-restore snapshot restore)))
-      (should (gnosis-backup-verify restore))
-      (should (eq owner gnosis-db))
-      (let ((copy (sqlite-open (expand-file-name "database.sqlite" restore))))
-        (unwind-protect
-            (should (equal (sqlite-select owner "SELECT * FROM themata")
-                           (sqlite-select copy "SELECT * FROM themata")))
-          (sqlite-close copy))))))
-
 (ert-deftest gnosis-backup-connected-path-and-all-managed-bytes ()
   (gnosis-test-with-db
     (let* ((file (gnosis-test-backup--asset))
@@ -61,12 +44,19 @@
            (restore (expand-file-name "restore" gnosis-dir))
            (root (gnosis-assets-root))
            (before (gnosis-backup--inventory root)))
+      (gnosis-test--add-basic-thema "Question" "Answer")
       (let ((gnosis-dir "/not-the-connected-database"))
-        (gnosis-backup-data snapshot))
+        (should (equal snapshot (gnosis-backup-data snapshot))))
       (let ((gnosis-db nil))
         (should (gnosis-backup-verify snapshot))
-        (gnosis-backup-restore snapshot restore)
+        (should (equal restore (gnosis-backup-restore snapshot restore)))
+        (should (gnosis-backup-verify restore))
         (should-not gnosis-db))
+      (let ((copy (sqlite-open (expand-file-name "database.sqlite" restore))))
+        (unwind-protect
+            (should (equal (sqlite-select gnosis-db "SELECT * FROM themata")
+                           (sqlite-select copy "SELECT * FROM themata")))
+          (sqlite-close copy)))
       (should (equal before (gnosis-backup--inventory (expand-file-name "assets" restore))))
       (should (equal before (gnosis-backup--inventory root)))
       (should (equal hash (gnosis-assets-hash file)))
@@ -109,46 +99,87 @@
       (should-not (file-exists-p root))
       (gnosis-test-backup--no-stage))))
 
-(ert-deftest gnosis-backup-rejects-source-links-and-unsafe-names ()
-  (dolist (kind '(root revision file unsafe fifo))
-    (gnosis-test-with-db
-      (let* ((file (gnosis-test-backup--asset))
-             (snapshot (expand-file-name "snapshot" gnosis-dir))
-             (outside (expand-file-name "outside" gnosis-dir)))
-        (make-directory outside)
-        (pcase kind
-          ('root (delete-directory (gnosis-assets-root) t)
-                 (make-symbolic-link outside (gnosis-assets-root)))
-          ('revision (make-symbolic-link outside (expand-file-name "assets/link" gnosis-dir)))
-          ('file (delete-file file) (make-symbolic-link outside file))
-          ('unsafe (gnosis-test-backup--bytes (expand-file-name "assets/bad name" gnosis-dir) "bad"))
-          ('fifo (should (= 0 (call-process "mkfifo" nil nil nil
-                                            (expand-file-name "assets/pipe" gnosis-dir))))))
-        (should-error (gnosis-backup-data snapshot))
-        (should-not (file-exists-p snapshot))
-        (should (file-directory-p outside))
-        (gnosis-test-backup--no-stage)))))
+;; Each row makes one change: before the snapshot (PREPARE, given the
+;; asset file) or right after that file is copied (DURING, given it and
+;; its staged copy).  LEFT lists what the destination holds afterwards;
+;; without it the destination must not exist, not even as an empty directory.
+(defconst gnosis-test-backup--refusals
+  `((root-link :prepare ,(lambda (_file)
+                           (delete-directory (gnosis-assets-root) t)
+                           (make-symbolic-link
+                            (expand-file-name "outside" gnosis-dir) (gnosis-assets-root))))
+    (directory-link :prepare ,(lambda (_file)
+                                (make-symbolic-link
+                                 (expand-file-name "outside" gnosis-dir)
+                                 (expand-file-name "assets/link" gnosis-dir))))
+    (file-link :prepare ,(lambda (file)
+                           (delete-file file)
+                           (make-symbolic-link (expand-file-name "outside" gnosis-dir) file)))
+    (unsafe-name :prepare ,(lambda (_file)
+                             (gnosis-test-backup--bytes
+                              (expand-file-name "assets/bad name" gnosis-dir) "bad")))
+    (fifo :prepare ,(lambda (_file)
+                      (should (= 0 (call-process "mkfifo" nil nil nil
+                                                 (expand-file-name "assets/pipe" gnosis-dir))))))
+    (open-transaction :prepare ,(lambda (_file) (sqlite-execute gnosis-db "BEGIN")))
+    (source-modified :during ,(lambda (file _to)
+                                (gnosis-test-backup--bytes file "changed")))
+    (source-deleted :during ,(lambda (file _to) (delete-file file)))
+    (source-file-added :during ,(lambda (_file _to)
+                                  (gnosis-test-backup--bytes
+                                   (expand-file-name "assets/late" gnosis-dir) "new")))
+    (source-directory-added :during ,(lambda (_file _to)
+                                       (make-directory
+                                        (expand-file-name "assets/late" gnosis-dir))))
+    (source-link-added :during ,(lambda (file _to)
+                                  (make-symbolic-link
+                                   file (expand-file-name "assets/late" gnosis-dir))))
+    (earlier-copy-corrupted
+     :prepare ,(lambda (_file)
+                 (gnosis-test-backup--bytes
+                  (expand-file-name "assets/alpha.bin" gnosis-dir) "First"))
+     :during ,(lambda (_file to)
+                (gnosis-test-backup--bytes
+                 (expand-file-name "../alpha.bin" (file-name-directory to))
+                 "Corrupt after its hash check")))
+    (database-altered-after-vacuum
+     :during ,(lambda (_file to)
+                (let ((db (sqlite-open
+                           (expand-file-name "database.sqlite"
+                                             (locate-dominating-file to "database.sqlite")))))
+                  (unwind-protect (sqlite-execute db "CREATE TABLE injected (id)")
+                    (sqlite-close db)))))
+    (destination-created :left ("keep")
+     :during ,(lambda (_file _to)
+                (gnosis-test-backup--bytes
+                 (expand-file-name "snapshot/keep" gnosis-dir) "keep")))))
 
-(ert-deftest gnosis-backup-detects-source-drift-during-copy ()
-  (dolist (kind '(modify delete add directory symlink))
-    (gnosis-test-with-db
-      (let* ((file (gnosis-test-backup--asset))
-             (snapshot (expand-file-name "snapshot" gnosis-dir))
-             (copy (symbol-function 'copy-file)))
-        (cl-letf (((symbol-function 'copy-file)
-                   (lambda (from to &rest args)
-                     (prog1 (apply copy from to args)
-                       (when (equal from file)
-                         (pcase kind
-                           ('modify (gnosis-test-backup--bytes file "changed"))
-                           ('delete (delete-file file))
-                           ('add (gnosis-test-backup--bytes
-                                  (expand-file-name "assets/late" gnosis-dir) "new"))
-                           ('directory (make-directory (expand-file-name "assets/late" gnosis-dir)))
-                           ('symlink (make-symbolic-link file (expand-file-name "assets/late" gnosis-dir)))))))))
-          (should-error (gnosis-backup-data snapshot)))
-        (should-not (file-exists-p snapshot))
-        (gnosis-test-backup--no-stage)))))
+(ert-deftest gnosis-backup-refuses-without-publication ()
+  "Unsafe sources and changes during the copy publish nothing."
+  (pcase-dolist (`(,name . ,row) gnosis-test-backup--refusals)
+    (ert-info ((symbol-name name))
+      (gnosis-test-with-db
+        (let* ((file (gnosis-test-backup--asset))
+               (snapshot (expand-file-name "snapshot" gnosis-dir))
+               (outside (expand-file-name "outside" gnosis-dir))
+               (copy (symbol-function 'copy-file))
+               (during (plist-get row :during)))
+          (make-directory outside)
+          (when-let* ((prepare (plist-get row :prepare))) (funcall prepare file))
+          (cl-letf (((symbol-function 'copy-file)
+                     (lambda (from to &rest args)
+                       (prog1 (apply copy from to args)
+                         (when (and during (equal from file))
+                           (funcall during file to))))))
+            (should-error (gnosis-backup-data snapshot)))
+          (should (equal (plist-get row :left)
+                         (and (file-exists-p snapshot)
+                              (or (directory-files snapshot nil
+                                                   directory-files-no-dot-files-regexp)
+                                  'empty))))
+          (should (file-directory-p outside))
+          (should (equal '((1)) (sqlite-select gnosis-db "SELECT 1")))
+          (gnosis-test-backup--no-stage))))))
 
 (ert-deftest gnosis-backup-detects-source-drift-after-stage-validation ()
   (gnosis-test-with-db
@@ -203,20 +234,6 @@
             (gnosis-test-backup--no-stage))
         (setq gnosis-db original)
         (sqlite-close other)))))
-
-(ert-deftest gnosis-backup-refuses-publication-destination-created-mid-copy ()
-  (gnosis-test-with-db
-    (let* ((asset (gnosis-test-backup--asset))
-           (snapshot (expand-file-name "snapshot" gnosis-dir))
-           (copy (symbol-function 'copy-file)))
-      (cl-letf (((symbol-function 'copy-file)
-                 (lambda (from to &rest args)
-                   (prog1 (apply copy from to args)
-                     (when (equal from asset)
-                       (gnosis-test-backup--bytes (expand-file-name "keep" snapshot) "keep"))))))
-        (should-error (gnosis-backup-data snapshot)))
-      (should (equal '("keep") (directory-files snapshot nil directory-files-no-dot-files-regexp)))
-      (gnosis-test-backup--no-stage))))
 
 (ert-deftest gnosis-backup-corrupt-missing-extra-and-wrong-type-payloads ()
   (dolist (kind '(modify truncate missing extra extra-directory db db-missing db-extra link directory))
@@ -447,54 +464,6 @@
                                            directory-files-no-dot-files-regexp))
               (should-not (file-exists-p (expand-file-name "legacy.png" restore))))
           (sqlite-close copy))))))
-
-(ert-deftest gnosis-backup-refuses-open-transaction-without-publication ()
-  (gnosis-test-with-db
-    (let ((snapshot (expand-file-name "snapshot" gnosis-dir)))
-      (sqlite-execute gnosis-db "BEGIN")
-      (unwind-protect
-          (progn
-            (should-error (gnosis-backup-data snapshot))
-            (should-not (file-exists-p snapshot))
-            (gnosis-test-backup--no-stage)
-            (should (equal '((1)) (sqlite-select gnosis-db "SELECT 1"))))
-        (sqlite-execute gnosis-db "ROLLBACK")))))
-
-(ert-deftest gnosis-backup-rejects-earlier-copied-file-corruption ()
-  (gnosis-test-with-db
-    (gnosis-test-backup--asset)
-    (gnosis-test-backup--bytes (expand-file-name "assets/alpha.bin" gnosis-dir) "First")
-    (let ((snapshot (expand-file-name "snapshot" gnosis-dir))
-          (copy (symbol-function 'copy-file)) first-copy)
-      (cl-letf (((symbol-function 'copy-file)
-                 (lambda (from to &rest args)
-                   (prog1 (apply copy from to args)
-                     (cond
-                      ((string-suffix-p "/alpha.bin" from) (setq first-copy to))
-                      ((and first-copy (string-suffix-p "/payload.bin" from))
-                       (gnosis-test-backup--bytes first-copy "Corrupt after its hash check")))))))
-        (should-error (gnosis-backup-data snapshot)))
-      (should-not (file-exists-p snapshot))
-      (gnosis-test-backup--no-stage))))
-
-(ert-deftest gnosis-backup-pins-vacuum-output-before-copy-callbacks ()
-  (gnosis-test-with-db
-    (let ((asset (gnosis-test-backup--asset))
-          (snapshot (expand-file-name "snapshot" gnosis-dir))
-          (copy (symbol-function 'copy-file)))
-      (cl-letf (((symbol-function 'copy-file)
-                 (lambda (from to &rest args)
-                   (prog1 (apply copy from to args)
-                     (when (equal from asset)
-                       (let ((db (sqlite-open
-                                  (expand-file-name "database.sqlite"
-                                                    (locate-dominating-file to "database.sqlite")))))
-                         (unwind-protect
-                             (sqlite-execute db "CREATE TABLE injected (id)")
-                           (sqlite-close db))))))))
-        (should-error (gnosis-backup-data snapshot)))
-      (should-not (file-exists-p snapshot))
-      (gnosis-test-backup--no-stage))))
 
 (provide 'gnosis-test-backup)
 ;;; gnosis-test-backup.el ends here

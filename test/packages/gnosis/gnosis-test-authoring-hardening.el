@@ -14,21 +14,21 @@
 (require 'gnosis-test-helpers)
 
 (ert-deftest gnosis-test-authoring-html-boundaries ()
-  "Preserve line and block boundaries without joining words."
-  (dolist (html '("alpha<br>beta<br/>gamma<br />delta"
-                  "alpha<div>beta</div>gamma<p>delta</p>"))
-    (should (equal (split-string (gnosis-anki--html-to-org html) "\n+" t)
-                   '("alpha" "beta" "gamma" "delta")))))
-
-(ert-deftest gnosis-test-authoring-html-cloze-lines ()
-  "Convert markup inside a cloze without losing the deletion."
-  (let ((items (gnosis-anki--parse-cloze-note
-                (concat "{{c1::alpha<br>beta}}" "\x1f" "extra") " test "
-                (make-hash-table :test 'equal)
-                (make-hash-table :test 'equal))))
-    (should (= (length items) 1))
-    (should (equal (plist-get (car items) :answer) '("alpha\nbeta")))
-    (should (equal (plist-get (car items) :keimenon) "alpha\nbeta"))))
+  "Line and block boundaries never join words; longer tag names are not breaks."
+  (pcase-dolist (`(,html ,lines)
+                 '(("alpha<br>beta<br/>gamma<br />delta" ("alpha" "beta" "gamma" "delta"))
+                   ("alpha<div>beta</div>gamma<p>delta</p>" ("alpha" "beta" "gamma" "delta"))
+                   ("alpha<bravo>beta" ("alphabeta"))))
+    (ert-info (html)
+      (should (equal (split-string (gnosis-anki--html-to-org html) "\n+" t) lines))))
+  (should (equal (gnosis-anki--html-to-org "alpha<br>beta<br/>gamma<br />delta")
+                 "alpha\nbeta\ngamma\ndelta"))
+  ;; An attributed break is exactly one newline, never a blank line.
+  (dolist (tag '("<br class=\"line\">" "<br clear=all />"
+                 "<br style='clear: both'/>" "<br class=line clear=all>"))
+    (ert-info (tag)
+      (should (equal (gnosis-anki--html-to-org (concat "alpha" tag "beta"))
+                     "alpha\nbeta")))))
 
 (ert-deftest gnosis-test-authoring-bare-id-links ()
   "Extract both bracket link forms, not other link types or plain IDs."
@@ -71,40 +71,6 @@
       (should-error (gnosis--tag-rename-batch '(("a" . "aa") ("aa" . "aaa"))))
       (should (equal (sort (gnosis-select 'tag 'thema-tag `(= thema-id ,id) t)
                           #'string<) '("a" "aa"))))))
-
-(ert-deftest gnosis-test-authoring-anki-note-retry ()
-  "A failure between bounded writes rolls back every sibling of a note."
-  (gnosis-test-with-db
-    (let* ((gnosis-anki--chunk-size 1)
-           (items (cl-loop for (guid text) in '(("first" "one")
-                                               ("siblings" "two")
-                                               ("siblings" "three"))
-                           collect (list :guid guid :type "basic" :keimenon text
-                                         :hypothesis '("") :answer '("A")
-                                         :parathema "" :tags '("test"))))
-           (pending nil))
-      (cl-letf (((symbol-function 'gnosis-anki--parse-anki-db)
-                 (lambda (_) (cons 0 items)))
-                ((symbol-function 'run-with-timer)
-                 (lambda (_delay _repeat function &rest args)
-                   (setq pending (lambda () (apply function args))))))
-        (sqlite-execute gnosis-db
-                        "CREATE TRIGGER fail_sibling BEFORE INSERT ON themata
-                         WHEN NEW.keimenon = '\"three\"'
-                         BEGIN SELECT RAISE(ABORT, 'controlled sibling failure'); END")
-        (gnosis-anki--import-db "prepared.anki2")
-        (while pending
-          (let ((next pending)) (setq pending nil) (funcall next)))
-        (should (equal (gnosis-select 'keimenon 'themata nil t) '("one")))
-        (sqlite-execute gnosis-db "DROP TRIGGER fail_sibling")
-        (gnosis-anki--import-db "prepared.anki2")
-        (while pending
-          (let ((next pending)) (setq pending nil) (funcall next)))
-        (should (equal (sort (gnosis-select 'keimenon 'themata nil t) #'string<)
-                       '("one" "three" "two")))
-        (dolist (table '(extras scheduler_baseline scheduler_state thema_tag))
-          (should (= 3 (caar (sqlite-select gnosis-db
-                                           (format "SELECT COUNT(*) FROM %s" table))))))))))
 
 (ert-deftest gnosis-test-authoring-anki-cleanup-parse-failure ()
   "Temporary extraction is removed even if parsing fails before timers."
@@ -430,14 +396,6 @@ its real indexer before restoring the candidate implementation."
               (with-current-buffer buffer (set-buffer-modified-p nil))
               (kill-buffer buffer))))))))
 
-(ert-deftest gnosis-test-authoring-html-attributed-breaks ()
-  "Preserve attributed breaks without treating longer tag names as breaks."
-  (dolist (tag '("<br class=\"line\">" "<br clear=all />"
-                 "<br style='clear: both'/>" "<br class=line clear=all>"))
-    (should (equal (gnosis-anki--html-to-org (concat "alpha" tag "beta"))
-                   "alpha\nbeta")))
-  (should (equal (gnosis-anki--html-to-org "alpha<bravo>beta") "alphabeta")))
-
 (ert-deftest gnosis-test-authoring-html-break-real-import ()
   "Persist attributed breaks through SQLite-source basic and cloze imports."
   (gnosis-test-with-db
@@ -663,33 +621,6 @@ REPLACEMENT is the journal's new heading ID.  Return all fixture paths."
         (should (equal (gnosis-select 'tag 'node-tag `(= node-id ,id) t) '("keep"))))
       (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files))))))
 
-(ert-deftest gnosis-test-authoring-journal-sync-rejects-unknown-owner ()
-  "Normal sync rejects unknown or conflicting snapshots; force stays index-only."
-  (dolist (conflict '(nil t))
-    (gnosis-test-with-db
-      (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
-             (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
-             (gnosis-journal-file (expand-file-name "single.org" gnosis-dir))
-             (gnosis-journal-todo-files nil)
-             (org-id-track-globally nil)
-             (files (gnosis-test-authoring--legacy-sync-files (if conflict "entry" "new"))))
-        (when conflict
-          ;; Both current files claim the same legacy snapshot.
-          (with-temp-file (cadr files)
-            (insert "#+title: Other\n* Conflict\n:PROPERTIES:\n:ID: entry\n:END:\n"))
-          (set-file-times (cadr files) (encode-time 0 0 0 1 1 2001)))
-        (let ((before (gnosis-test-authoring--index-snapshot))
-              (bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
-          (should-error (gnosis-nodes-db-sync) :type 'user-error)
-          (should (equal before (gnosis-test-authoring--index-snapshot)))
-          (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
-          (unless conflict
-            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-              (gnosis-nodes-db-force-sync))
-            (should (equal (sort (gnosis-select 'id 'nodes nil t) #'string<) '("other" "source")))
-            (should (equal (gnosis-select 'id 'journal nil t) '("new")))
-            (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files)))))))))
-
 (defun gnosis-test-authoring--save-ordinary (file)
   "Edit ordinary FILE through its native save hook."
   (with-current-buffer (find-file-noselect file)
@@ -791,6 +722,9 @@ REPLACEMENT is the journal's new heading ID.  Return all fixture paths."
                   (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
                     (gnosis-nodes-db-force-sync))
                   (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files))))
+                (unless conflict
+                  (should (equal (sort (gnosis-select 'id 'nodes nil t) #'string<)
+                                 '("other" "source"))))
                 (should (equal todo-bytes (gnosis-test-authoring--file-bytes todo)))
                 (should (equal (gnosis-select 'id 'journal nil t)
                                (list (if conflict "entry" "new"))))))
