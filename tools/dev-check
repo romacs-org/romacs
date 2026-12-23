@@ -6,7 +6,9 @@
               stale, runtime Lisp lint and ERT, Rust unit targets in changed
               crates, directly reached integration tests, the Rust tests that
               read subr.el or files.el, and for romacs-vm its source-only
-              rules. No landing verdict. Unmapped changes need an explicit check.
+              rules. Rust builds incrementally (profile stage), except a
+              package whose changed test file measures instructions or stack.
+              No landing verdict. Unmapped changes need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -440,23 +442,23 @@ COMPANIONS = {
 }
 
 
-def companion_build(runs):
-    """The command that builds the editor's companions into the gate profile's
+def companion_build(runs, profile='gate'):
+    """The command that builds the editor's companions into PROFILE's
     directory before RUNS, or None when no run is the editor's. Cargo makes it
     a no-op once they are built."""
     if all(package != HOST for package, _, _ in runs):
         return None
-    return ['cargo', 'build', '--profile', 'gate', '--locked', '--offline',
+    return ['cargo', 'build', '--profile', profile, '--locked', '--offline',
             *(flag for package in COMPANIONS for flag in ('-p', package)),
             *(flag for names in COMPANIONS.values() for name in names for flag in ('--bin', name))]
 
 
-def commands(runs, threads):
+def commands(runs, threads, profile='gate'):
     """Run each display package serially and give other packages THREADS workers."""
-    build = companion_build(runs)
+    build = companion_build(runs, profile)
     display = gate().DISPLAY_PACKAGES
     return ([build] if build else []) + [
-        ['cargo', 'nextest', 'run', '--cargo-profile', 'gate', '--locked', '--offline', '-p', package, *flags,
+        ['cargo', 'nextest', 'run', '--cargo-profile', profile, '--locked', '--offline', '-p', package, *flags,
          '--test-threads', str(1 if package in display else threads), '--no-fail-fast', '--retries', '0', '--no-tests=fail',
          '--message-format', 'human', '--color', 'never',
          '--status-level', 'fail', '--final-status-level', 'fail', '-E', rule]
@@ -506,21 +508,23 @@ def run_tests(root, names, threads):
     return 'ok', f'{reached} hold ({spent}); {gate_runs(answer)}', []
 
 
-def execute(root, runs, threads, separate, target, *, nonincremental=False):
+def execute(root, runs, threads, separate, target):
     """Run each selection, sharing builds with the same codegen. Return (FAILED, LOG, SPENT)."""
+    if separate and os.environ.get('CARGO_INCREMENTAL') != '1':
+        return run_builds(root, [(commands(runs + separate, threads), {'CARGO_INCREMENTAL': '0'})])
+    sibling = Path(target).with_name(Path(target).name + '-nonincremental')
+    return run_builds(root, [(commands(runs, threads), {}), (commands(separate, threads), {
+        'CARGO_INCREMENTAL': '0', 'CARGO_TARGET_DIR': str(sibling)})])
+
+
+def run_builds(root, builds):
+    """Run BUILDS, each its commands and what they change in the tests'
+    environment. Return (FAILED, LOG, SPENT)."""
     log, started = log_path(root), time.monotonic()
     with log.open('w', encoding='utf-8', errors='replace') as sink, \
          tempfile.TemporaryDirectory(prefix='rdc-', dir=log.parent) as scratch:
         env = test_environment(scratch)
-        if nonincremental or (separate and env.get('CARGO_INCREMENTAL') != '1'):
-            env['CARGO_INCREMENTAL'] = '0'
-            runs, separate = runs + separate, []
-        codes = run_commands(root, commands(runs, threads), env, sink)
-        if separate:
-            sibling = Path(target).with_name(Path(target).name + '-nonincremental')
-            sink.write(f'\nNon-incremental tests in {sibling}\n')
-            codes.extend(run_commands(root, commands(separate, threads),
-                                      {**env, 'CARGO_INCREMENTAL': '0', 'CARGO_TARGET_DIR': str(sibling)}, sink))
+        codes = [code for work, changes in builds for code in run_commands(root, work, env | changes, sink)]
     return any(codes), log, f'{time.monotonic() - started:.0f} s, log {log}'
 
 
@@ -558,6 +562,19 @@ def python_stage(root, files):
     return status, done.stdout.strip() or 'Python runner did not finish', done.stderr.splitlines()
 
 
+def quick_builds(runs, entries, exact, threads):
+    """RUNS as builds: incremental without ENTRIES, whose costs and code only a
+    non-incremental build shows, and that build for the EXACT packages."""
+    incremental = [run for run in runs if run[0] not in exact]
+    for package in sorted({run[0] for run in incremental}):
+        if left := sum(binary.partition('::')[0] == package for binary, _ in entries):
+            print(f'quick: {package}: {left} instruction and stack tests need the gate build, '
+                  f'not run here ({impact.NONINCREMENTAL_TESTS})', flush=True)
+    normal, _ = split_runs(incremental, entries)
+    return [(commands(normal, threads, 'stage'), {'CARGO_INCREMENTAL': '1'}),
+            (commands([run for run in runs if run[0] in exact], threads), {'CARGO_INCREMENTAL': '0'})]
+
+
 def quick_rust(root, names, threads):
     metadata = impact.metadata_of(root)
     runs, missing = impact.quick_runs(names, root, metadata)
@@ -567,7 +584,9 @@ def quick_rust(root, names, threads):
         return 'SKIP', skipped, [fix]
     for package, flags, rule in runs:
         print('quick:', package, *flags, '-E', rule, flush=True)
-    failed, log, spent = execute(root, runs, threads, [], metadata['target_directory'], nonincremental=True)
+    entries = impact.nonincremental_tests(root)
+    exact = impact.quick_exact(names, root, metadata, entries)
+    failed, log, spent = run_builds(root, quick_builds(runs, entries, exact, threads))
     if failed:
         status, summary, findings = failed_runs(log.read_text(errors='replace'), spent)
         if missing:

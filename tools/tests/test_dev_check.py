@@ -561,7 +561,7 @@ class Quick(unittest.TestCase):
                 self.assertEqual(self.quick('tools/install-desktop', 'README.md'), code)
                 stage.assert_called_with(ROOT, ['tools/tests/test_install_desktop.py'])
 
-    def test_focused_runs_give_display_packages_one_worker_in_one_build(self):
+    def test_quick_builds_incrementally_unless_a_changed_file_measures_code(self):
         runs = [('romacs-vm', ['--lib'], 'all()'), ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all)'),
                 ('romacs-face', ['--lib'], 'all()')]
         calls = []
@@ -574,11 +574,31 @@ class Quick(unittest.TestCase):
              patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
              patch.object(check.impact, 'metadata_of', return_value={'target_directory': '/lane/target'}), \
              patch.object(check.impact, 'quick_runs', return_value=(runs, [])), \
-             patch.dict(os.environ, CARGO_TARGET_DIR='/lane/target', CARGO_INCREMENTAL='1'), \
+             patch.object(check.impact, 'quick_exact', side_effect=[set(), {'romacs-vm'}]), \
+             patch.dict(os.environ, CARGO_TARGET_DIR='/lane/target', CARGO_INCREMENTAL='0'), \
              patch.object(check.subprocess, 'run', side_effect=run):
-            self.assertEqual(check.quick_rust(ROOT, ['crates/romacs-vm/src/gc.rs'], 8)[0], 'ok')
-        self.assertEqual(workers([cmd for cmd, _ in calls]), [('romacs-vm', '8'), ('romacs-vm-gui', '1'), ('romacs-face', '1')])
-        self.assertEqual({(env['CARGO_INCREMENTAL'], env['CARGO_TARGET_DIR']) for _, env in calls}, {('0', '/lane/target')})
+            for vm in ('stage', 'gate'):
+                calls.clear()
+                self.assertEqual(check.quick_rust(ROOT, ['crates/romacs-vm/src/gc.rs'], 8)[0], 'ok')
+                self.assertEqual(sorted(workers([cmd for cmd, _ in calls])),
+                                 [('romacs-face', '1'), ('romacs-vm', '8'), ('romacs-vm-gui', '1')])
+                for cmd, env in calls:
+                    profile = vm if 'romacs-vm' in cmd else 'stage'
+                    self.assertIn(profile, cmd)
+                    self.assertEqual(env['CARGO_INCREMENTAL'], '1' if profile == 'stage' else '0')
+                    self.assertEqual(env['CARGO_TARGET_DIR'], '/lane/target')
+                    if 'romacs-vm' in cmd:
+                        self.assertEqual('& not (' in cmd[-1] and 'every_dispatch_is_a_jump' in cmd[-1], vm == 'stage')
+
+    def test_quick_judges_a_changed_cost_test_in_the_gate_build(self):
+        entries = check.impact.nonincremental_tests(ROOT)
+        metadata = check.impact.metadata_of(ROOT)
+        for path, packages in (('crates/romacs-vm/tests/primitive_call_cost.rs', {'romacs-vm'}),
+                               ('crates/romacs-vm/tests/eval_depth.rs', {'romacs-vm'}),
+                               ('crates/romacs-vm-gui/tests/scaling.rs', {'romacs-vm-gui'}),
+                               ('crates/romacs-vm/src/gc.rs', set())):
+            with self.subTest(path=path):
+                self.assertEqual(check.impact.quick_exact([path], ROOT, metadata, entries), packages)
 
     def test_unmapped_edits_cannot_pass_on_a_python_result(self):
         with patch.object(check, 'python_stage', return_value=('ok', 'desktop', [])), \

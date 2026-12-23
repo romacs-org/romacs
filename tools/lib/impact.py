@@ -781,6 +781,14 @@ def quick_runs(paths, root, metadata):
     return runs, missing
 
 
+def quick_exact(paths, root, metadata, entries):
+    """Packages whose directly reached test files hold one of the ENTRIES that
+    only a non-incremental build can judge."""
+    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
+    reached = selected_nonincremental(entries, {**answer, 'everything': False, 'packages': {}})
+    return {binary.partition('::')[0] for binary, _ in reached}
+
+
 def metadata_of(root):
     """`cargo metadata --no-deps` of the workspace at ROOT: its packages and
     their declared dependencies, which is all `select` reads."""
