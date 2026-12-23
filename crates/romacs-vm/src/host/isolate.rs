@@ -525,6 +525,24 @@ pub fn spawn_isolate(program: &Path, args: &[OsString], socket: OwnedFd) -> io::
     Ok((pid, watch))
 }
 
+/// The control socket `spawn_isolate` gave this worker as its standard
+/// input, on a close-on-exec descriptor of its own, which nothing but its
+/// owner reads: standard input is null from here on, for this process's
+/// Lisp and its children. What the spawner queued stays on the socket.
+///
+/// # Errors
+/// A world build returns `EPERM`. Otherwise the error duplicating standard
+/// input or opening /dev/null, both before standard input changes, or
+/// redirecting it.
+// HOST(acquisition): moves the inherited socket to a new descriptor, /dev/null in its place
+pub fn take_control_socket() -> io::Result<OwnedFd> {
+    gate(|| "worker control socket".into())?;
+    let socket = std::os::fd::AsFd::as_fd(&io::stdin()).try_clone_to_owned()?;
+    let null = std::fs::File::open("/dev/null")?;
+    rustix::stdio::dup2_stdin(&null).map_err(os)?;
+    Ok(socket)
+}
+
 /// End this process now with CODE: no destructor, atexit handler or
 /// buffered output of it runs, so a forked child leaves nothing it shares
 /// with its parent flushed twice.

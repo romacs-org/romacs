@@ -1,16 +1,16 @@
-//! `--isolate FD`: this binary as a worker isolate (`romacs_vm::isolate`,
+//! `--isolate 0`: this binary as a worker isolate (`romacs_vm::isolate`,
 //! lisp/vm/isolate.el). The worker boots as its spawner did: `--world
 //! STORE KEY` adopts that exact world and refuses any other; with
 //! `--live-image-fd GENERATION` too, the live image of its spawner's
 //! session made from that world at that write generation
 //! (lisp/vm/live-image.el), or the world when that image cannot be had: it
-//! takes it from the first packet on FD, queued there by its spawner before
+//! takes it from the first packet on its control socket, queued there by its spawner before
 //! it started (`romacs_vm::isolate_take_live_image`);
 //! `--source` runs the GNU loadup chain from source, `--bare` is a VM with
 //! `*scratch*` current and the Lisp prelude alone (`Vm::bare_worker`);
 //! `--compiled-store DIR` loads compiled Lisp from the store its spawner
-//! loads from. It then serves the spawner on descriptor FD until the
-//! spawner's bye, its death, or SIGTERM.
+//! loads from. It then serves the spawner on that socket, its standard
+//! input as it starts (the 0), until the spawner's bye, its death, or SIGTERM.
 use romacs_vm::Vm;
 use std::path::PathBuf;
 
@@ -26,14 +26,17 @@ fn key(hex: &str) -> Result<[u8; 32], String> {
     Ok(key)
 }
 
-struct Start { fd: i32, parent: Option<i32>, boot: Boot, compiled: Option<PathBuf> }
+struct Start { parent: Option<i32>, boot: Boot, compiled: Option<PathBuf> }
 
 fn parse(args: Vec<String>) -> Result<Start, String> {
     let mut args = args.into_iter();
-    let (mut fd, mut parent, mut boot, mut compiled, mut live) = (None, None, None, None, None);
+    let (mut isolate, mut parent, mut boot, mut compiled, mut live) = (false, None, None, None, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--isolate" => fd = Some(args.next().ok_or("missing descriptor")?.parse::<i32>().map_err(|e| e.to_string())?),
+            "--isolate" => {
+                if args.next().as_deref() != Some("0") { return Err("--isolate takes 0, its standard input".into()); }
+                isolate = true;
+            }
             "--parent" => parent = Some(args.next().ok_or("missing parent pid")?.parse::<i32>().map_err(|e| e.to_string())?),
             "--world" => {
                 let store = PathBuf::from(args.next().ok_or("missing world store")?);
@@ -49,13 +52,13 @@ fn parse(args: Vec<String>) -> Result<Start, String> {
             other => return Err(format!("unsupported worker argument {other}")),
         }
     }
-    let fd = fd.ok_or("--isolate FD required")?;
+    if !isolate { return Err("--isolate 0 required".into()); }
     let boot = match (boot.ok_or("a boot is required: --world, --source or --bare")?, live) {
         (Boot::World(store, key), Some(generation)) => Boot::Live { generation, store, key },
         (_, Some(_)) => return Err("a live image needs the --world it was made from".into()),
         (boot, None) => boot,
     };
-    Ok(Start { fd, parent, boot, compiled })
+    Ok(Start { parent, boot, compiled })
 }
 
 /// Run as a worker with ARGS (after `--isolate`, which the caller saw).
@@ -64,8 +67,8 @@ fn parse(args: Vec<String>) -> Result<Start, String> {
 /// policy that pins processes by name), the worker priority, and, for a
 /// world boot, the compiled Lisp its spawner loads.
 pub fn run(args: Vec<String>) -> Result<(), String> {
-    let Start { fd, parent, boot, compiled } = parse(args)?;
-    let socket = romacs_vm::isolate_worker_socket(fd, parent)?;
+    let Start { parent, boot, compiled } = parse(args)?;
+    let socket = romacs_vm::isolate_worker_socket(parent)?;
     let _ = romacs_vm::host::set_thread_name("romacs-worker");
     romacs_vm::host::lower_priority(romacs_vm::host::Priority::Worker);
     if let (Boot::World(..) | Boot::Live { .. }, Some(store)) = (&boot, compiled) {
@@ -188,7 +191,8 @@ mod tests {
         let start = parse(args(&["--isolate", "0", "--parent", "7", "--world", "/w", &key, "--compiled-store", "/s"])).unwrap();
         assert!(matches!(start.boot, Boot::World(ref store, k) if store == std::path::Path::new("/w") && k == [0xab; 32]));
         assert_eq!(start.compiled.as_deref(), Some(std::path::Path::new("/s")));
-        assert_eq!((start.fd, start.parent), (0, Some(7)));
+        assert_eq!(start.parent, Some(7));
+        assert!(parse(args(&["--isolate", "3", "--bare"])).is_err(), "the socket is standard input");
         let start = parse(args(&["--isolate", "0", "--world", "/w", &key])).unwrap();
         assert!(start.compiled.is_none());
         // A live image's worker is given the world it falls back to.
