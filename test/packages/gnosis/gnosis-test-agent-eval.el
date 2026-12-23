@@ -4,6 +4,7 @@
 
 (require 'ert)
 (require 'gnosis-agent-eval)
+(require 'gnosis-export-import)
 (require 'gnosis-test-helpers)
 
 (defmacro gnosis-test-eval--with-review (mode &rest body)
@@ -31,14 +32,123 @@
   "Invoke KEY through the response buffer's actual binding."
   (call-interactively (key-binding (kbd key))))
 
+(defun gnosis-test-eval--key-face (text key)
+  "Assert that KEY in TEXT uses the native key hint face."
+  (let ((start (string-match (regexp-quote key) text)))
+    (should start)
+    (dotimes (offset (length key))
+      (let ((face (get-text-property (+ start offset) 'face text)))
+        (should (if (listp face) (memq 'help-key-binding face)
+                  (eq face 'help-key-binding)))))))
+
+(ert-deftest gnosis-test-eval-header-key-faces ()
+  "The response header advertises the actual bindings with native key faces."
+  (dolist (rebound '(nil t))
+    (let ((gnosis-agent-eval-mode-map (copy-keymap gnosis-agent-eval-mode-map)))
+      (when rebound
+        (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
+        (define-key gnosis-agent-eval-mode-map (kbd "C-c C-s")
+                    #'gnosis-agent-eval-submit))
+      (with-temp-buffer
+        (gnosis-agent-eval-mode)
+        (gnosis-test-eval--key-face header-line-format (if rebound "C-c C-s" "C-c C-c"))
+        (gnosis-test-eval--key-face header-line-format "C-c C-k")
+        (gnosis-test-eval--key-face header-line-format "C-g")))))
+
+(ert-deftest gnosis-test-eval-rendered-header-key-faces ()
+  "Native header rendering preserves literal bindings and their key faces."
+  ;; Batch Emacs returns an empty string from `format-mode-line'.
+  (skip-unless (not noninteractive))
+  (dolist (key '("C-c C-c" "C-c C-s" "C-c %"))
+    (let ((gnosis-agent-eval-mode-map (copy-keymap gnosis-agent-eval-mode-map)))
+      (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
+      (define-key gnosis-agent-eval-mode-map (kbd key) #'gnosis-agent-eval-submit)
+      (with-temp-buffer
+        (gnosis-agent-eval-mode)
+        (should (eq (key-binding (kbd key)) #'gnosis-agent-eval-submit))
+        (let ((header (format-mode-line header-line-format nil nil (current-buffer))))
+          (should (equal (substring-no-properties header)
+                         (concat " Response  " key " Evaluate/continue"
+                                 "  C-c C-k Cancel evaluation  C-g Quit")))
+          (gnosis-test-eval--key-face header key)
+          (gnosis-test-eval--key-face header "C-c C-k")
+          (gnosis-test-eval--key-face header "C-g"))))))
+
+(ert-deftest gnosis-test-eval-feedback-key-faces-and-literal-content ()
+  "Pending and settled hints keep faces without interpreting learner content."
+  (gnosis-test-eval--with-review 'practice
+    (let* ((before (gnosis-test-eval--evidence))
+           (literal "Ελληνικά 🧠\nC-c C-c \\[gnosis-agent-eval-submit] `literal' 100%")
+           resolve reject
+           (gnosis-agent-eval-function
+            (lambda (_request yes no) (setq resolve yes reject no) #'ignore)))
+      (cl-letf (((symbol-function 'recursive-edit)
+                 (lambda ()
+                   (insert literal)
+                   (dolist (outcome '(cancel pass fail ungradable rejection))
+                     (gnosis-test-eval--key "C-c C-c")
+                     (gnosis-test-eval--key-face
+                      (overlay-get (plist-get gnosis-agent-eval--context :overlay) 'after-string)
+                      "C-c C-k")
+                     (pcase outcome
+                       ('cancel (gnosis-test-eval--key "C-c C-k"))
+                       ('rejection (with-temp-buffer (funcall reject literal)))
+                       (_ (with-temp-buffer
+                            (funcall resolve (list :verdict outcome :explanation literal)))))
+                     (let* ((display (overlay-get (plist-get gnosis-agent-eval--context :overlay)
+                                                  'after-string))
+                            (face (pcase outcome ('pass 'success) ('fail 'error) (_ 'warning)))
+                            (instruction (substring display (1+ (string-match "\n[^\n]*\n\\'" display)))))
+                       (should (eq (get-text-property 2 'face display) face))
+                       (gnosis-test-eval--key-face instruction "C-c C-c")
+                       (when (memq outcome '(ungradable rejection))
+                         (gnosis-test-eval--key-face instruction "C-g"))
+                       (unless (eq outcome 'cancel)
+                         (let ((start (string-match (regexp-quote literal) display)))
+                           (should start)
+                           (should (equal (substring-no-properties display start (+ start (length literal)))
+                                          literal))
+                           (should (eq (get-text-property start 'face display) face))
+                           (should (eq (get-text-property (+ start (string-match "C-c C-c" literal))
+                                                         'face display) face)))))
+                     (should (equal (buffer-string) literal))
+                     (should (equal before (gnosis-test-eval--evidence)))
+                     ;; Permit the next request after a provisional binary verdict.
+                     (when (memq outcome '(pass fail))
+                       (gnosis-test-eval--key "C-c C-k")))
+                   (gnosis-test-eval--key "C-g"))))
+        (should-error (gnosis-review-agent-eval id) :type 'user-error))
+      (should (equal before (gnosis-test-eval--evidence))))))
+
+(ert-deftest gnosis-test-eval-settled-hints-respect-rebinding ()
+  "Substituted bindings are literal text, not format directives."
+  (dolist (key '("C-c C-c" "C-c C-s" "C-c %" "%"))
+    (let ((gnosis-agent-eval-mode-map (copy-keymap gnosis-agent-eval-mode-map)))
+      (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
+      (define-key gnosis-agent-eval-mode-map (kbd key) #'gnosis-agent-eval-submit)
+      (gnosis-test-eval--with-review 'practice
+        (cl-letf (((symbol-function 'recursive-edit)
+                   (lambda ()
+                     (insert "Answer")
+                     (dolist (verdict '(ungradable pass))
+                       (let ((gnosis-agent-eval-function
+                              (lambda (_request resolve _reject)
+                                (funcall resolve (list :verdict verdict :explanation "Feedback"))
+                                #'ignore)))
+                         (gnosis-test-eval--key key))
+                       (let ((display (overlay-get (plist-get gnosis-agent-eval--context :overlay)
+                                                    'after-string)))
+                         (should (string-match-p (if (eq verdict 'pass)
+                                                     "Pass: Feedback" "Not graded: Feedback")
+                                                 display))
+                         (gnosis-test-eval--key-face display key))))))
+          (should (car (gnosis-review-agent-eval id))))))))
+
 (ert-deftest gnosis-test-eval-acceptance-and-override ()
-  "Evaluation stays pending until native actions accept, in both study modes.
-A narrowed response is evaluated whole; a thema may lack its extras row."
+  "Evaluation stays pending until native actions accept, in both study modes."
   (dolist (mode '(due practice))
     (gnosis-test-eval--with-review mode
-      (when (eq mode 'due) (gnosis--delete 'extras `(= id ,id)))
       (let* ((before (gnosis-test-eval--evidence))
-             (response "Context β\nMy mechanism\nand consequence α")
              (cancelled 0) request resolve reject
              (gnosis-agent-eval-function
               (lambda (req yes no)
@@ -48,13 +158,8 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
               (cl-letf (((symbol-function 'recursive-edit)
                          (lambda ()
                            (should (eq major-mode 'gnosis-agent-eval-mode))
-                           (insert response)
-                           ;; A middle line: text before and after is hidden.
-                           (goto-char (point-min))
-                           (forward-line 1)
-                           (narrow-to-region (point) (line-end-position))
+                           (insert "My mechanism\nand consequence α")
                            (gnosis-test-eval--key "C-c C-c")
-                           (should (equal "My mechanism" (buffer-string)))
                            (should buffer-read-only)
                            (should-error (gnosis-test-eval--key "C-c C-c") :type 'user-error)
                            (should (equal before (gnosis-test-eval--evidence)))
@@ -64,9 +169,9 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
                            (should (equal before (gnosis-test-eval--evidence))))))
                 (gnosis-review-agent-eval id))))
         (should (= cancelled 1))
-        (should (equal request `(:question "Explain α" :reference-answer "Mechanism\nand consequence"
+        (should (equal request '(:question "Explain α" :reference-answer "Mechanism\nand consequence"
                                 :rubric "Essential: mechanism. Error: reverse causality."
-                                :response ,response)))
+                                :response "My mechanism\nand consequence α")))
         (should-not (car result))
         (should (equal before (gnosis-test-eval--evidence)))
         ;; Existing override preserves the captured content, including rubric.
@@ -78,7 +183,7 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
         (when (eq mode 'practice)
           (let ((encounter (gnosis-get 'data 'practice-encounters)))
             (should (equal (plist-get encounter :response)
-                           (list :kind "text" :text response)))
+                           '(:kind "text" :text "My mechanism\nand consequence α")))
             (should (equal (plist-get encounter :match-rule)
                            '(:kind "agent-eval"
                              :rubric "Essential: mechanism. Error: reverse causality.")))
@@ -89,24 +194,141 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
             (should (equal (plist-get encounter :hints-shown) ["Optional hint"])))
           (should (equal (car before) (gnosis-select '* 'scheduler-state)))
           (should-not (gnosis-select '* 'review-events)))
-        (when (eq mode 'due)
-          (should-not (equal (car before) (gnosis-select '* 'scheduler-state)))
-          (should-not (gnosis-select '* 'practice-events)))
         (let ((after (gnosis-test-eval--evidence)))
           (funcall resolve '(:verdict pass :explanation "Late"))
           (funcall reject "Late failure")
           (should (equal after (gnosis-test-eval--evidence))))))))
 
+(ert-deftest gnosis-test-eval-narrowed-response-cancel-retry-and-accept ()
+  "Narrowing never truncates evaluation or accepted evidence in either mode."
+  (dolist (mode '(due practice))
+    (gnosis-test-eval--with-review mode
+      (let* ((before (gnosis-test-eval--evidence))
+             (response "Context α\nMechanism is correct.\nBut consequence is wrong.")
+             (cancelled 0) request resolve reject stale
+             (gnosis-agent-eval-function
+              (lambda (req yes no)
+                (setq request req resolve yes reject no)
+                (lambda () (cl-incf cancelled))))
+             (result
+              (cl-letf (((symbol-function 'recursive-edit)
+                         (lambda ()
+                           (insert response)
+                           (goto-char (point-min))
+                           (forward-line 1)
+                           (narrow-to-region (point) (line-end-position))
+                           (let ((bounds (cons (point-min) (point-max))))
+                             (dolist (action '(cancel reject accept))
+                               (gnosis-test-eval--key "C-c C-c")
+                               (should (equal (plist-get request :response) response))
+                               (should (equal bounds (cons (point-min) (point-max))))
+                               (when stale
+                                 (funcall stale '(:verdict pass :explanation "Stale"))
+                                 (should-not (plist-get gnosis-agent-eval--context :result)))
+                               (pcase action
+                                 ('cancel
+                                  (setq stale resolve)
+                                  (gnosis-test-eval--key "C-c C-k"))
+                                 ('reject (funcall reject "Offline"))
+                                 ('accept
+                                  (funcall resolve '(:verdict fail :explanation "Incorrect consequence; reverse its direction."))))
+                               (should (eq (not buffer-read-only) (not (eq action 'accept))))
+                               (should (buffer-narrowed-p))
+                               (should (equal bounds (cons (point-min) (point-max))))
+                               (should (equal (save-restriction (widen) (buffer-string)) response))
+                               (should (equal before (gnosis-test-eval--evidence))))))))
+                (gnosis-review-agent-eval id))))
+        (should (= cancelled 3))
+        (should-not (car result))
+        (should (equal before (gnosis-test-eval--evidence)))
+        (cl-letf (((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
+          (gnosis-review-actions (car result) id (cdr result)))
+        (should (= 1 (length (gnosis-select '* (if (eq mode 'practice) 'practice-events 'review-events)))))
+        (if (eq mode 'practice)
+            (progn
+              (should (equal (seq-take before 3) (seq-take (gnosis-test-eval--evidence) 3)))
+              (should (equal (plist-get (gnosis-get 'data 'practice-encounters) :response)
+                             (list :kind "text" :text response))))
+          (should-not (gnosis-select '* 'practice-events))
+          (should-not (equal (car before) (gnosis-select '* 'scheduler-state))))))))
+
+(ert-deftest gnosis-test-eval-import-without-extras ()
+  "Absent optional extras preserve rubric and normal study acceptance."
+  (gnosis-test-with-db
+    (let* ((id (gnosis-generate-id))
+           (file (expand-file-name "without-extras.db" gnosis-dir))
+           (rubric "Essential: mechanism α.\nError: reverse causality.")
+           (gnosis-review-buffer-name "*gnosis-eval-import-test*")
+           (gnosis-review-centered nil))
+      (gnosis-add-thema-fields
+       "agent-eval" "Explain causality" nil '("Mechanism\nand consequence")
+       "Teaching" '("test") 0 nil nil id nil rubric)
+      (gnosis-export-db file)
+      (let ((source (sqlite-open file)))
+        (unwind-protect (sqlite-execute source "DELETE FROM extras")
+          (sqlite-close source)))
+      (dolist (existing '(nil t))
+        (dolist (mode '(due practice))
+          (gnosis-test-with-db
+            (when existing
+              (gnosis-add-thema-fields
+               "agent-eval" "Old question" nil '("Old reference")
+               "Old teaching" '("test") 0 nil nil id nil "Old rubric"))
+            (let ((diff (gnosis-import--diff file)))
+              (should (equal (mapcar #'car (nth (if existing 1 0) diff))
+                             (list id)))
+              (gnosis-import--apply-changes
+               file (unless existing (list id)) (when existing (list id))
+               (nth 2 diff) (nth 3 diff)))
+            (gnosis-db--check-schema gnosis-db gnosis-db-version)
+            (should-not (gnosis-select '* 'extras `(= id ,id)))
+            (should (equal rubric (gnosis-get 'rubric 'themata `(= id ,id))))
+            (let ((review (gnosis-review--setup-buffer (list id) mode)))
+              (unwind-protect
+                  (with-current-buffer review
+                    (let* ((before (gnosis-test-eval--evidence))
+                           request resolve
+                           (gnosis-agent-eval-function
+                            (lambda (req yes _no)
+                              (setq request req resolve yes)
+                              #'ignore))
+                           (result
+                            (cl-letf (((symbol-function 'recursive-edit)
+                                       (lambda ()
+                                         (insert "Mechanism\nand consequence α")
+                                         (gnosis-test-eval--key "C-c C-c")
+                                         (should (equal before (gnosis-test-eval--evidence)))
+                                         (funcall resolve '(:verdict pass :explanation "Essentials covered"))
+                                         (should (equal before (gnosis-test-eval--evidence))))))
+                              (gnosis-review-agent-eval id))))
+                      (should (car result))
+                      (should (equal request
+                                     (list :question "Explain causality"
+                                           :reference-answer "Mechanism\nand consequence"
+                                           :rubric rubric
+                                           :response "Mechanism\nand consequence α")))
+                      (should (equal (gnosis-review--content-thema id)
+                                     (list (list "agent-eval" "Explain causality" nil
+                                                 '("Mechanism\nand consequence")
+                                                 nil nil nil rubric))))
+                      (should (equal before (gnosis-test-eval--evidence)))
+                      (cl-letf (((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
+                        (gnosis-review-actions (car result) id (cdr result)))
+                      (if (eq mode 'practice)
+                          (progn
+                            (should (equal (seq-take before 3)
+                                           (seq-take (gnosis-test-eval--evidence) 3)))
+                            (should (= 1 (length (gnosis-select '* 'practice-events)))))
+                        (should (= 1 (length (gnosis-select '* 'review-events))))
+                        (should-not (equal (car before) (gnosis-select '* 'scheduler-state)))
+                        (should-not (gnosis-select '* 'practice-events)))))
+                (when (buffer-live-p review) (kill-buffer review))))))))))
+
 (ert-deftest gnosis-test-eval-ungradable-retry-and-late-callback ()
-  "Every no-grade outcome preserves multiline input and permits retry.
-Evaluator prose is shown as literal text, never as key or format markup."
+  "Every no-grade outcome preserves multiline input and permits retry."
   (gnosis-test-eval--with-review 'practice
     (let* ((before (gnosis-test-eval--evidence)) resolve reject old-resolve
           (cancels 0)
-          (literal "α 🧠 \\[gnosis-agent-eval-submit] `literal' 100%")
-          (shown (lambda ()
-                   (overlay-get (plist-get gnosis-agent-eval--context :overlay)
-                                'after-string)))
           (gnosis-agent-eval-function
            (lambda (_request yes no)
              (setq resolve yes reject no)
@@ -116,23 +338,19 @@ Evaluator prose is shown as literal text, never as key or format markup."
       (cl-letf (((symbol-function 'recursive-edit)
                  (lambda ()
                    (insert "Retained\nresponse")
-                   (dolist (result `(nil (:verdict unknown :explanation "?")
+                   (dolist (result '(nil (:verdict unknown :explanation "?")
                                     (:verdict fail :explanation " ")
                                     (:verdict pass :explanation "ok" :extra t)
                                     (:verdict fail :verdict pass)
-                                    (:verdict ungradable :explanation ,literal)))
+                                    (:verdict ungradable :explanation "Ambiguous reference")))
                      (gnosis-test-eval--key "C-c C-c")
                      (funcall resolve result)
                      (should-not buffer-read-only)
                      (should-not (plist-get gnosis-agent-eval--context :result))
-                     (when (eq (plist-get result :verdict) 'ungradable)
-                       (should (string-search (plist-get result :explanation)
-                                              (funcall shown))))
                      (should (equal (buffer-string) "Retained\nresponse"))
                      (should (equal before (gnosis-test-eval--evidence))))
                    (gnosis-test-eval--key "C-c C-c")
-                   (funcall reject literal)
-                   (should (string-search literal (funcall shown)))
+                   (funcall reject "Offline")
                    (should-not buffer-read-only)
                    (gnosis-test-eval--key "C-c C-c")
                    (setq old-resolve resolve)
@@ -144,8 +362,7 @@ Evaluator prose is shown as literal text, never as key or format markup."
                      (gnosis-agent-eval--settle context (plist-get context :attempt) nil "Evaluation timed out"))
                    (should-not buffer-read-only)
                    (gnosis-test-eval--key "C-c C-c")
-                   (funcall resolve (list :verdict 'pass :explanation literal))
-                   (should (string-search literal (funcall shown))))))
+                   (funcall resolve '(:verdict pass :explanation "Essentials covered")))))
         (should (car (gnosis-review-agent-eval id))))
       (should (= cancels 10))
       (should (equal before (gnosis-test-eval--evidence))))))
@@ -224,7 +441,7 @@ Evaluator prose is shown as literal text, never as key or format markup."
                  (lambda ()
                    (insert "Preserved after timeout")
                    (gnosis-test-eval--key "C-c C-c")
-                   (cl-loop repeat 500 while (plist-get gnosis-agent-eval--context :attempt)
+                   (cl-loop repeat 50 while (plist-get gnosis-agent-eval--context :attempt)
                             do (accept-process-output nil 0.01))
                    (should-not (plist-get gnosis-agent-eval--context :attempt))
                    (should-not buffer-read-only)

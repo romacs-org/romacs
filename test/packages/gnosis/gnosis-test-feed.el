@@ -67,10 +67,22 @@
     (should (= 2 (length (gnosis-feed-plan '(1 2 3) nil nil 2 1 nil))))
     (should (equal '(90 91) (gnosis-feed-plan nil '(90 91) nil 10 1 4)))))
 
-(ert-deftest gnosis-test-feed-rhythm ()
-  "A burst shows verdict lines, no popup, dots, a streak and the end screen."
+(ert-deftest gnosis-test-feed-classic-unchanged ()
+  "Classic review keeps its popup, labels and header outside the feed."
   (gnosis-test-feed
-    (let ((popups 0) (gnosis-feed-streak-threshold 1) texts headers)
+    (let ((popups 0) text)
+      (cl-letf (((symbol-function 'gnosis-review--feedback-show) (lambda () (cl-incf popups))))
+        (gnosis-test-drive '("alpha") (list (lambda () (setq text (gnosis-test-feed--text))) "n")
+                           (lambda () (gnosis-review-loop '(101) 'due))))
+      (should (= 1 popups))
+      (should (string-match-p "Answer: alpha" text))
+      (should (string-match-p "Next review: " text))
+      (should-not (string-match-p "✓" text)))))
+
+(ert-deftest gnosis-test-feed-rhythm ()
+  "A burst shows verdict lines, no popup, dots and the burst-end screen."
+  (gnosis-test-feed
+    (let ((popups 0) texts headers)
       (cl-letf (((symbol-function 'gnosis-review--feedback-show) (lambda () (cl-incf popups))))
         (gnosis-test-feed--run
          '("alpha" "nope" "gamma" "beta")
@@ -81,41 +93,22 @@
                          ;; Let the wrong guard elapse without waiting.
                          (gnosis-feed--card-put :feedback-at (time-subtract nil 5))))))
            (list look "SPC" look "SPC" look "n" look "SPC"))))
+      (setq texts (nreverse texts) headers (nreverse headers))
       (should (= 0 popups))
-      (should (equal '((101 3) (102 1) (103 3) (102 3)) (gnosis-test-feed--ratings)))
+      (should (string-match-p "^✓  alpha    next " (nth 0 texts)))
+      (should-not (string-match-p "Answer:\\|Next review:" (nth 0 texts)))
       ;; The verdict sits before the explanation.
-      (cl-loop for text in (nreverse texts)
-               for regexp in '("^✓  alpha    next .*\n\\(?:.*\n\\)*.*Alpha note"
-                               "^✗  beta    you typed  nope\nagain later this burst · then "
-                               "^✓  gamma    next " "^✓  beta    next ")
-               do (should (string-match-p regexp text))
-               (should-not (string-match-p "Answer:\\|Next review:" text)))
-      (cl-loop for header in (nreverse headers)
-               for (dots streak) in '(("○○○" nil) ("●○○" "1 in a row") ("●◌○" nil)
-                                      ("●◌●" "1 in a row"))
-               do (should (string-prefix-p (concat " " dots " ") header))
-               (should (equal streak (and (string-match "1 in a row" header)
-                                          (match-string 0 header))))
-               (should (string-match-p "SPC next" header)))
+      (should (< (string-match "✓" (nth 0 texts)) (string-match "Alpha note" (nth 0 texts))))
+      (should (string-match-p "^✗  beta    you typed  nope\nagain later this burst · then " (nth 1 texts)))
+      (should (string-match-p "^ ○○○ .*SPC next" (nth 0 headers)))
+      (should (string-match-p "^ ●○○ " (nth 1 headers)))
+      (should (string-match-p "^ ●◌○ " (nth 2 headers)))
+      (should (string-match-p "^ ●◌● " (nth 3 headers)))
+      (should (equal '((101 3) (102 1) (103 3) (102 3)) (gnosis-test-feed--ratings)))
       (with-current-buffer gnosis-feed--end-buffer
         (should (string-match-p "●◍●" (buffer-string)))
         (should (string-match-p "3 cards · 2 ✓ · 1 fixed" (buffer-string))))
       (should (equal "burst-end" (plist-get (gnosis-feed-snapshot) :burst-state))))))
-
-(ert-deftest gnosis-test-feed-streak-counts-up ()
-  "Each accepted first-try success adds one, shown from the threshold on."
-  (gnosis-test-feed
-    (let* ((gnosis-feed-streak-threshold 2) streaks
-           (look (lambda ()
-                   (with-current-buffer gnosis-review-buffer-name
-                     (let ((header (gnosis-feed--header)))
-                       (push (and (string-match "✓ [0-9]+ in a row" header)
-                                  (match-string-no-properties 0 header))
-                             streaks))))))
-      (gnosis-test-feed--run '("alpha" "beta" "gamma")
-                             (list look "SPC" look "SPC" look "SPC"))
-      (should (equal '(nil nil "✓ 2 in a row") (nreverse streaks)))
-      (should (= 3 (plist-get (gnosis-feed-snapshot) :streak))))))
 
 (ert-deftest gnosis-test-feed-override-current-outcome ()
   "Override repaints the verdict with the current outcome and date in place."
@@ -131,10 +124,12 @@
       (should (string-match-p "^✓  alpha  · overridden    next " after))
       ;; Same explanation, one verdict: nothing was appended.
       (should (= 1 (with-temp-buffer (insert after) (how-many "Alpha note" (point-min)))))
-      (should (equal '((101 3) (102 3) (103 3)) (gnosis-test-feed--ratings)))
-      ;; Overridden successes do not count as first-try correct.
+      (should (equal 3 (cadr (car (gnosis-test-feed--ratings)))))
+      ;; The summary accounts for the overridden card.
       (with-current-buffer gnosis-feed--end-buffer
-        (should (string-match-p "3 cards · 2 ✓ · 1 overridden" (buffer-string)))))))
+        (should (string-match-p "3 cards · 2 ✓ · 1 overridden" (buffer-string))))
+      ;; Overridden successes do not count as first-try correct.
+      (should (eq 'override (alist-get 101 (gnosis-feed--burst-outcomes gnosis-feed--current)))))))
 
 (ert-deftest gnosis-test-feed-wrong-guard ()
   "SPC right after a wrong answer accepts nothing."
@@ -147,6 +142,50 @@
                (gnosis-feed--card-put :feedback-at (time-subtract nil 120)))
              "SPC" "SPC" "SPC" "SPC"))
       (should (equal '((101 1) (102 3) (103 3) (101 3)) (gnosis-test-feed--ratings))))))
+
+(ert-deftest gnosis-test-feed-dwell-advance ()
+  "Correct answers queue one advance event; any command stops the clock."
+  (gnosis-test-feed
+    (let ((gnosis-feed-correct-dwell 0.3) queued)
+      (gnosis-test-feed--run
+       '("alpha" "beta" "gamma")
+       (list
+        ;; The dwell's timer only queues input; the reader dispatches it.
+        (lambda ()
+          (should (timerp (gnosis-feed--burst-dwell gnosis-feed--current)))
+          (gnosis-feed--card-put :feedback-at (time-subtract nil 1))
+          (let ((unread-command-events nil))
+            (gnosis-feed--tick gnosis-feed--current (gnosis-feed--card-get :token))
+            ;; Later ticks keep the reader awake without queueing again.
+            (gnosis-feed--tick gnosis-feed--current (gnosis-feed--card-get :token))
+            (setq queued unread-command-events))
+          (should (equal 1 (length queued)))
+          (should (null (gnosis-test-feed--ratings)))
+          (with-current-buffer gnosis-review-buffer-name
+            (should (eq #'gnosis-feed--advance (key-binding (vector (caar queued)))))
+            (gnosis-feed--advance (car queued))))
+        ;; A stale event from an earlier reader does nothing.
+        (lambda ()
+          (with-current-buffer gnosis-review-buffer-name
+            (gnosis-feed--advance (car queued))
+            (should (equal 1 (length (gnosis-test-feed--ratings))))
+            (let ((this-command 'forward-char)) (gnosis-feed--pre-command))
+            (should (null (gnosis-feed--burst-dwell gnosis-feed--current)))))
+        "SPC" "SPC"))
+      (should (equal '((101 3) (102 3) (103 3)) (gnosis-test-feed--ratings))))))
+
+(ert-deftest gnosis-test-feed-streak ()
+  "The streak appears from five first-try successes and vanishes on a miss."
+  (let ((burst (gnosis-feed--burst-create :ids '(1 2 3 4 5 6 7) :started (current-time)))
+        (gnosis-review--state nil))
+    (let ((gnosis-feed--current burst))
+      (dolist (id '(1 2 3 4 5)) (gnosis-feed--outcome burst id t))
+      (should (= 5 (gnosis-feed--burst-streak burst)))
+      (let ((gnosis-review--feedback '(:success t)))
+        (should (string-match-p "✓ 5 in a row" (gnosis-feed--header))))
+      (gnosis-feed--outcome burst 6 nil)
+      (let ((gnosis-review--feedback '(:success t)))
+        (should-not (string-match-p "in a row" (gnosis-feed--header)))))))
 
 (ert-deftest gnosis-test-feed-header-never-leaks ()
   "Question headers show dots and hints, never tags or answers."
@@ -180,13 +219,9 @@
 
 (defun gnosis-test-feed--queue ()
   "Let the running dwell finish and return the advance event it queued."
-  (should (timerp (gnosis-feed--burst-dwell gnosis-feed--current)))
   (gnosis-feed--card-put :feedback-at (time-subtract nil 1))
   (let ((unread-command-events nil))
-    ;; Later ticks keep the reader awake without queueing again.
-    (dotimes (_ 2)
-      (gnosis-feed--tick gnosis-feed--current (gnosis-feed--card-get :token)))
-    (should (= 1 (length unread-command-events)))
+    (gnosis-feed--tick gnosis-feed--current (gnosis-feed--card-get :token))
     (car unread-command-events)))
 
 (ert-deftest gnosis-test-feed-queued-advance-revoked ()
@@ -198,6 +233,7 @@
        (list
         (lambda ()
           (setq event (gnosis-test-feed--queue))
+          (should event)
           ;; Navigation already read runs first, then the queued event.
           (with-current-buffer gnosis-review-buffer-name
             (gnosis-test-feed--command-loop (list ?\C-a event))
@@ -217,12 +253,7 @@
             (gnosis-test-feed--command-loop (list event event))))
         ;; An override, even one flipped back, refuses the earlier event.
         (lambda ()
-          (let ((earlier event))
-            (setq event (gnosis-test-feed--queue))
-            ;; So does an event left over from the previous card.
-            (with-current-buffer gnosis-review-buffer-name
-              (gnosis-feed--advance earlier))
-            (should (equal 2 (length (gnosis-test-feed--ratings))))))
+          (setq event (gnosis-test-feed--queue)))
         "o" "o"
         (lambda ()
           (with-current-buffer gnosis-review-buffer-name
@@ -248,40 +279,83 @@
              "SPC" "SPC" "SPC"))
       (should (equal '((nil nil 37)) seen)))))
 
-(ert-deftest gnosis-test-feed-dwell-probe ()
-  "The probe learns only from its own event and leaves only foreign input.
-A quit, an error, a typed key or a late timer keeps the verdict unknown."
-  (pcase-dolist
-      (`(,label ,queue ,fire ,read ,caught ,verdict)
-       `((supported nil t ,(lambda () (pop unread-command-events)) nil t)
-         (asleep (mine) t ignore nil nil)
-         (typed-over (?a ?b) t ,(lambda () (pop unread-command-events)) nil unknown)
-         (stale-event (gnosis-feed--wakeup) nil ,(lambda () (pop unread-command-events)) nil unknown)
-         (late-timer (mine) nil ignore nil unknown)
-         (quit-early (?x mine) nil ,(lambda () (signal 'quit nil)) quit unknown)
-         (quit-late (?x mine) t ,(lambda () (signal 'quit nil)) quit unknown)
-         (error-late (?x mine) t ,(lambda () (error "Reader failure")) error unknown)))
-    (ert-info ((symbol-name label))
-      (let ((gnosis-feed--dwell-supported 'unknown)
-            (unread-command-events (copy-sequence queue))
-            (timers (copy-sequence timer-list))
-            (noninteractive nil)
-            (executing-kbd-macro nil)
-            (defining-kbd-macro nil)
-            (inhibit-message t))
-        (cl-letf (((symbol-function 'read-event)
-                   (lambda (&rest _)
-                     (let ((probe (seq-difference timer-list timers)))
-                       (should (= 1 (length probe)))
-                       ;; Run the probe's timer rather than wait for it.
-                       (when fire (apply (timer--function (car probe)) (timer--args (car probe)))))
-                     (funcall read))))
-          (should (eq (or caught (eq verdict t))
-                      (condition-case err (gnosis-feed--dwell-supported-p)
-                        ((quit error) (car err))))))
-        (should (eq verdict gnosis-feed--dwell-supported))
-        (should (equal queue unread-command-events))
-        (should-not (seq-difference timer-list timers))))))
+(defun gnosis-test-feed--probe (delay &optional signal)
+  "Run the dwell probe with a reader that waits DELAY seconds.
+The reader then signals SIGNAL or returns the next unread event.  Return a plist
+of the outcome, the residue and the probe's leftover timers."
+  (let ((before (copy-sequence timer-list))
+        (noninteractive nil)
+        (executing-kbd-macro nil)
+        (defining-kbd-macro nil)
+        (inhibit-message t)
+        caught result)
+    (cl-letf (((symbol-function 'read-event)
+               (lambda (&rest _)
+                 (sleep-for delay)
+                 (if signal (signal signal nil) (pop unread-command-events)))))
+      (condition-case err
+          (setq result (gnosis-feed--dwell-supported-p))
+        ((quit error) (setq caught (car err)))))
+    (let ((leaked (seq-difference timer-list before)))
+      (sleep-for 0.06)
+      (mapc #'cancel-timer leaked)
+      (list :caught caught :result result :timers (length leaked)
+            :queue (copy-sequence unread-command-events)
+            :cached gnosis-feed--dwell-supported))))
+
+(ert-deftest gnosis-test-feed-dwell-probe-interrupted ()
+  "A quit or error in the probe leaves no timer, event or cached verdict."
+  (dolist (case '((0 quit) (0.06 quit) (0 error) (0.06 error)))
+    (let ((gnosis-feed--dwell-supported 'unknown)
+          (unread-command-events (list ?x 'mine)))
+      (let ((out (gnosis-test-feed--probe (car case) (cadr case))))
+        (should (eq (cadr case) (plist-get out :caught)))
+        (should (equal 0 (plist-get out :timers)))
+        (should (equal (list ?x 'mine) (plist-get out :queue)))
+        (should (eq 'unknown (plist-get out :cached))))
+      ;; An old probe event left in the queue never proves a later probe.
+      (setq unread-command-events (list 'gnosis-feed--wakeup))
+      (let ((out (cl-letf (((symbol-function 'sleep-for) #'ignore))
+                   (gnosis-test-feed--probe 0))))
+        (should-not (plist-get out :result))
+        (should (equal '(gnosis-feed--wakeup) (plist-get out :queue)))))))
+
+(ert-deftest gnosis-test-feed-dwell-probe-outcomes ()
+  "Supported, unsupported and typed-over probes leave only foreign input."
+  ;; Supported: the reader returns the probe's own event.
+  (let ((gnosis-feed--dwell-supported 'unknown)
+        (unread-command-events nil))
+    (let ((out (gnosis-test-feed--probe 0.06)))
+      (should (eq t (plist-get out :result)))
+      (should (equal 0 (plist-get out :timers)))
+      (should-not (plist-get out :queue))
+      (should (eq t (plist-get out :cached)))))
+  ;; Unsupported: the event is still queued at the timeout.
+  (let ((gnosis-feed--dwell-supported 'unknown)
+        (unread-command-events nil))
+    (cl-letf (((symbol-function 'read-event)
+               (lambda (&rest _) (sleep-for 0.06) nil)))
+      (let ((noninteractive nil) (inhibit-message t))
+        (should-not (gnosis-feed--dwell-supported-p))))
+    (should-not unread-command-events)
+    (should-not gnosis-feed--dwell-supported))
+  ;; Typed over: the key returns in order, the verdict stays unknown.
+  (let ((gnosis-feed--dwell-supported 'unknown)
+        (unread-command-events (list ?a ?b)))
+    (let ((out (gnosis-test-feed--probe 0.06)))
+      (should-not (plist-get out :result))
+      (should (equal 0 (plist-get out :timers)))
+      (should (equal (list ?a ?b) (plist-get out :queue)))
+      (should (eq 'unknown (plist-get out :cached)))))
+  ;; Delayed timer: nothing queued yet, unknown, nothing left behind.
+  (let ((gnosis-feed--dwell-supported 'unknown)
+        (unread-command-events (list 'mine)))
+    (cl-letf (((symbol-function 'read-event) (lambda (&rest _) nil)))
+      (let ((noninteractive nil))
+        (should-not (gnosis-feed--dwell-supported-p))))
+    (sleep-for 0.06)
+    (should (equal '(mine) unread-command-events))
+    (should (eq 'unknown gnosis-feed--dwell-supported))))
 
 (defvar-keymap gnosis-test-feed--custom-map
   :doc "A pre-existing overriding map the feed must preserve."
@@ -411,6 +485,19 @@ A quit, an error, a typed key or a late timer keeps the verdict unknown."
       (should (string-match-p "1 of 3 cards · 1 ✓" (buffer-string)))
       (should (string-match-p "Stopped early" (buffer-string))))
     (should (equal 1 (plist-get (gnosis-feed-snapshot) :reviewed)))))
+
+(ert-deftest gnosis-feed-flash-tints-toward-success ()
+  "The flash tints the header a quarter of the way to `success', from
+the theme, and adds nothing where the colours are unknown."
+  (cl-letf (((symbol-function 'face-background) (lambda (&rest _) "#000000"))
+            ((symbol-function 'face-foreground) (lambda (&rest _) "#ffffff")))
+    (should (equal (gnosis-feed--flash-tint)
+                   (list :background (apply #'color-rgb-to-hex
+                                            (append (color-blend '(1 1 1) '(0 0 0) 0.25) '(2))))))
+    (should-not (member (plist-get (gnosis-feed--flash-tint) :background) '("#000000" "#ffffff"))))
+  (cl-letf (((symbol-function 'face-background) (lambda (&rest _) "unspecified-bg"))
+            ((symbol-function 'face-foreground) (lambda (&rest _) "#ffffff")))
+    (should-not (gnosis-feed--flash-tint))))
 
 (provide 'gnosis-test-feed)
 ;;; gnosis-test-feed.el ends here

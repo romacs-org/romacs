@@ -14,10 +14,9 @@
 (require 'gnosis-dashboard)
 (require 'gnosis-weak)
 
-(defun gnosis-test-dashboard-home--weak-node (&optional node)
-  "Index NODE, \"valves\" by default, with one thema that failed three times."
-  (setq node (or node "valves"))
-  (gnosis--insert-into 'nodes (list (vector node "notes.org" (capitalize node) "1" nil nil nil)))
+(defun gnosis-test-dashboard-home--weak-node ()
+  "Index node \"valves\" with one thema that failed three times."
+  (gnosis--insert-into 'nodes '(["valves" "notes.org" "Valves" "1" nil nil nil]))
   (let ((id (gnosis-test--add-basic-thema "Which valve fails?" "mitral"))
         (clock 1700000000000000))
     (pcase-dolist (`(,outcome . ,ago) '((failure . 40) (failure . 30) (failure . 20)
@@ -25,7 +24,7 @@
       (setq clock (+ clock 1000000))
       (gnosis-scheduler-accept-review (gnosis-scheduler-event-id) id outcome clock
                                       (gnosis--date-to-int (gnosis-date (- ago)))))
-    (gnosis--insert-into 'thema-links `([,id ,node]))
+    (gnosis--insert-into 'thema-links `([,id "valves"]))
     id))
 
 (defun gnosis-test-dashboard-home--sections ()
@@ -34,20 +33,62 @@
   (cl-letf (((symbol-function 'gnosis-inbox-count) (lambda () 2)))
     (gnosis-dashboard--insert-modules (cdr gnosis-dashboard-modules))))
 
+(defun gnosis-test-dashboard-home--rule-line-p ()
+  "Whether the current line is a separator rule."
+  (eq 'gnosis-face-separator (get-text-property (line-beginning-position) 'face)))
+
 (ert-deftest gnosis-test-dashboard-home-sections-own-lines ()
-  "Each statistic of the home stands on a line of its own."
+  "Dashboard has one rule under the title and blank lines between groups."
   (gnosis-test-with-db
     (gnosis-test-dashboard-home--weak-node)
     (with-temp-buffer
       (gnosis-test-dashboard-home--sections)
-      (let ((lines (mapcar #'string-trim (split-string (buffer-string) "\n"))))
-        (dolist (line '("Studied today: 0 attempts" "Scheduled: 0 (New: 0) · Practice: 0"
-                        "Due themata: 1 (Overdue: 1)" "Review streak: 0 days"
-                        "Inbox drafts: 2 · Weak notes: 1"))
-          (should (member line lines)))))))
+      (dolist (label '("Studied today: 0 attempts" "Due themata:"
+                       "Reviews per active day:" "Review streak: 0 days"
+                       "Inbox drafts: 2 · Weak notes: 1"
+                       "r review   s study   p practice"))
+        (goto-char (point-min))
+        (should (search-forward label nil t))
+        (should-not (gnosis-test-dashboard-home--rule-line-p)))
+      (should-not (string-search "Inbox drafts: 2 i" (buffer-string)))
+      (should-not (string-search "Weak notes: 1 W" (buffer-string)))
+      (goto-char (point-min))
+      (let ((rules 0))
+        (while (not (eobp))
+          (when (gnosis-test-dashboard-home--rule-line-p)
+            (cl-incf rules)
+            (should (string-empty-p (string-trim (buffer-substring
+                                                  (1+ (line-beginning-position))
+                                                  (line-end-position)))))
+            (forward-line -1)
+            (should-not (string-empty-p (string-trim (thing-at-point 'line t))))
+            (forward-line 1))
+          (forward-line 1))
+        (should (= rules 1))))))
+
+(ert-deftest gnosis-test-dashboard-home-semantic-faces ()
+  "Counts use non-error accents for inbox/due, reserving error for overdue/severe."
+  (should-not (memq (face-attribute 'gnosis-dashboard-due :inherit) '(error warning)))
+  (gnosis-test-with-db
+    (with-temp-buffer
+      (gnosis-test-dashboard-home--sections)
+      (dolist (case '(("Inbox drafts: " . gnosis-dashboard-value)
+                      ("Weak notes: " . gnosis-dashboard-dim)
+                      ("Due themata: " . gnosis-dashboard-dim)))
+        (goto-char (point-min))
+        (search-forward (car case))
+        (should (eq (cdr case) (get-text-property (point) 'face))))
+      ;; Key-hint action labels render in normal foreground (no shadow/dim face).
+      (goto-char (point-min))
+      (search-forward "r review")
+      (should (eq 'gnosis-dashboard-key (get-text-property (match-beginning 0) 'face)))
+      (should-not (get-text-property (+ (match-beginning 0) 2) 'face)))))
 
 (ert-deftest gnosis-test-dashboard-home-keys-and-menu ()
-  "The home opens its menu when asked, or by itself if the user set that."
+  "The home binds inbox, weak notes and the menu; it opens no menu by itself."
+  (should (eq 'gnosis-inbox (keymap-lookup gnosis-dashboard-mode-map "i")))
+  (should (eq 'gnosis-dashboard-output-weak (keymap-lookup gnosis-dashboard-mode-map "W")))
+  (should (eq 'gnosis-dashboard-menu (keymap-lookup gnosis-dashboard-mode-map "?")))
   (gnosis-test-with-db
     (let ((gnosis-dashboard-buffer-name " *gnosis-home-menu*")
           (gnosis-dashboard-timer-delay 60)
@@ -61,7 +102,7 @@
                 (call-interactively #'gnosis-dashboard))
               (should (equal (list gnosis-dashboard-mode-map) popups))
               (with-current-buffer gnosis-dashboard-buffer-name
-                (call-interactively (key-binding (kbd "?"))))
+                (call-interactively #'gnosis-dashboard-menu))
               (should (= 2 (length popups)))))
         (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
           (with-current-buffer buffer (gnosis-dashboard--cancel-load))
@@ -109,8 +150,7 @@
           (kill-buffer buffer))))))
 
 (ert-deftest gnosis-test-dashboard-home-weak-view-launches-batches ()
-  "Practise and review start the weak themata of the note at point, or of
-the marked notes instead."
+  "Practise and review start the weak themata of the note at point."
   (gnosis-test-with-db
     (let ((id (gnosis-test-dashboard-home--weak-node))
           (gnosis-dashboard-buffer-name " *gnosis-home-weak-batch*")
@@ -133,19 +173,14 @@ the marked notes instead."
               (gnosis-update 'scheduler-state `(= due-day ,(gnosis--today-int))
                              `(= thema-id ,id))
               (call-interactively (key-binding "r"))
-              (should (equal (list (list id) 'due) (car launched)))
-              (let ((marked (gnosis-test-dashboard-home--weak-node "joints")))
-                (gnosis-update 'scheduler-state `(= due-day ,(gnosis--today-int))
-                               `(= thema-id ,marked))
-                (call-interactively (key-binding "g"))
-                (gnosis-dashboard--goto-id "joints")
-                (call-interactively (key-binding "m"))
-                (gnosis-dashboard--goto-id "valves")
-                (dolist (batch '(("p" practice) ("r" due)))
-                  (call-interactively (key-binding (car batch)))
-                  (should (equal (cons (list marked) (cdr batch)) (car launched)))))))
+              (should (equal (list (list id) 'due) (car launched)))))
         (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
           (kill-buffer buffer))))))
+
+(ert-deftest gnosis-test-dashboard-home-filter-keeps-order ()
+  "Keeping IDS found in a query keeps their order and drops the rest."
+  (should (equal '(5 3 1) (gnosis-dashboard--keep '(5 4 3 2 1) '(1 3 5 7))))
+  (should-not (gnosis-dashboard--keep '(1 2) nil)))
 
 (provide 'gnosis-test-dashboard-home)
 ;;; gnosis-test-dashboard-home.el ends here

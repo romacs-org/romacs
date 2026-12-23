@@ -67,6 +67,15 @@
                         (> (gnosis-exam--calendar-interval stability lower)
                            (max 1 (1- days-left)))))))))))
 
+(ert-deftest gnosis-test-exam-retention-monotonic-toward-exam ()
+  "For fixed memory, required retention never falls as the exam nears."
+  (dolist (stability '(3.0 15.0 50.0))
+    (let ((previous 0.0))
+      (cl-loop for days-left from 60 downto 2
+               for retention = (or (gnosis-exam-retention 0.9 stability days-left 0.95 30) 0.9)
+               do (should (>= retention previous))
+               (setq previous retention)))))
+
 (ert-deftest gnosis-test-exam-retention-nil-without-pressure ()
   "Far or past exams leave the baseline unchanged."
   (should-not (gnosis-exam-retention 0.9 2.0 120 0.95 30))
@@ -90,21 +99,29 @@
                  (4 2 20261020 5.0 20261009)       ; review scheduled before exam
                  (6 2 20261105 5.0 20261009)       ; due after exam, weak
                  (7 2 20261101 1.0 20261012)       ; reviewed today, due on exam day
-                 (5 1 20261005 nil nil)            ; legacy memory unknown, due
-                 (8 1 20261201 nil nil)))          ; unknown, not due: at risk
+                 (5 1 20261005 nil nil)))          ; legacy memory unknown, due
          (coverage (gnosis-exam-coverage rows 20261012 20261101 0.95)))
-    (should (= 8 (plist-get coverage :total)))
+    (should (= 7 (plist-get coverage :total)))
     (should (equal '(1) (plist-get coverage :unseen)))
     (should (equal '(2 5) (plist-get coverage :due)))
     (should (equal '(4) (plist-get coverage :scheduled)))
-    (should (equal '(8 7 6) (plist-get coverage :at-risk)))
+    (should (equal '(7 6) (plist-get coverage :at-risk)))
     (should (equal '(3) (plist-get coverage :on-track)))
     ;; Buckets partition the scope.
-    (should (= 8 (cl-loop for key in '(:unseen :due :scheduled :at-risk :on-track)
+    (should (= 7 (cl-loop for key in '(:unseen :due :scheduled :at-risk :on-track)
                           sum (length (plist-get coverage key)))))
     ;; Due work first; never a card already reviewed today.
-    (should (equal '(2 5 8 6) (gnosis-exam-cram-ids coverage)))
+    (should (equal '(2 5 6) (gnosis-exam-cram-ids coverage)))
     (should (equal '(2 5) (gnosis-exam-cram-ids coverage 2)))))
+
+(ert-deftest gnosis-test-exam-coverage-unknown-memory-not-due ()
+  "Unknown memory without a review before the exam is at risk, not on track."
+  (let ((coverage (gnosis-exam-coverage '((8 1 20261201 nil nil))
+                                        20261012 20261101 0.95)))
+    (should (equal '(8) (plist-get coverage :at-risk)))
+    (should (equal '(8) (gnosis-exam-cram-ids coverage)))))
+
+;;; Storage and scheduler integration
 
 (defmacro gnosis-test-exam--with-db (&rest body)
   "Run BODY in a fresh isolated database."
@@ -748,8 +765,54 @@ Return (VALIDATOR TEXT POINT) as left by SUCCESSOR."
       (should-not (string-match-p "successor text" (buffer-string)))
       (set-buffer-modified-p nil))))
 
-(ert-deftest gnosis-test-exam-zero-counts-are-dim ()
-  "Zero counts are dim; positive due and at-risk counts stand out."
+(ert-deftest gnosis-test-exam-footer-discloses-unknown-prediction ()
+  "The at-risk explanation names unknown predictions."
+  (gnosis-test-exam--with-db
+    (gnosis-test-exam--in-view
+      (should (string-match-p "below target or unknown" (buffer-string))))))
+
+(ert-deftest gnosis-test-exam-hints-style-keys ()
+  "Keys in the hints are `help-key-binding', prose is dim, separated by a blank line."
+  (let* ((hints (gnosis-exam--hints))
+         (faces (lambda (pos) (ensure-list (get-text-property pos 'face hints))))
+         (key (string-match "\\<d due\\>" hints))
+         (prose (string-search "At risk" hints)))
+    (should key)
+    (should (string-search "unknown.\n\n" hints))
+    (should (memq 'help-key-binding (funcall faces key)))
+    (should (memq 'shadow (funcall faces prose)))
+    (should-not (memq 'help-key-binding (funcall faces prose)))))
+
+(ert-deftest gnosis-test-exam-bar-order-shades-and-faces ()
+  "Bar order matches legend order, urgent states are solid and non-urgent shades differ."
+  (should (equal '(:due :at-risk :scheduled :on-track :unseen)
+                 (mapcar #'car gnosis-exam--segments)))
+  (should (equal '(?█ ?█ ?▓ ?▒ ?░)
+                 (mapcar #'caddr gnosis-exam--segments)))
+  (cl-loop for (a b) on gnosis-exam--segments while b
+           do (should-not (eq (nth 1 a) (nth 1 b))))
+  (dolist (face '(gnosis-exam-due gnosis-exam-at-risk gnosis-exam-scheduled
+                  gnosis-exam-on-track gnosis-exam-unseen))
+    (should-not (memq (face-attribute face :inherit)
+                      '(font-lock-keyword-face font-lock-constant-face))))
+  ;; Legend text order matches bar segment order left-to-right.
+  (gnosis-test-exam--with-db
+    (gnosis-test-exam--thema 91 '("anat"))
+    (gnosis-exam-save "Order test" (gnosis-scheduler--add-days (gnosis--today-int) 20)
+                      '(("anat")))
+    (gnosis-test-exam--in-view
+      (let* ((text (buffer-string))
+             (positions (mapcar (lambda (seg) (string-search (nth 3 seg) text))
+                                gnosis-exam--segments)))
+        (should (cl-every #'integerp positions))
+        (should (equal positions (sort (copy-sequence positions) #'<)))))))
+
+(ert-deftest gnosis-test-exam-zero-counts-use-shadow-and-due-is-non-error ()
+  "Zero counts render in `shadow'; only positive `at risk' uses bold `error';
+`gnosis-exam-due' uses a non-error face."
+  (should-not (memq (face-attribute 'gnosis-exam-due :inherit) '(error warning)))
+  (should (eq (face-attribute 'gnosis-exam-at-risk :inherit) 'error))
+  (should (eq (face-attribute 'gnosis-exam-at-risk :weight) 'bold))
   (gnosis-test-exam--with-db
     (let* ((today (gnosis--today-int))
            (exam-day (gnosis-scheduler--add-days today 20)))

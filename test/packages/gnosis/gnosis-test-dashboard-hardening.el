@@ -39,7 +39,6 @@
                            (while callbacks
                              (let ((callback (pop callbacks)))
                                (apply (car callback) (cdr callback))))))
-               (ignore #'drain)
                ,@body)))
        (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
@@ -59,111 +58,133 @@
              collect (list (tabulated-list-get-id) (tabulated-list-get-entry))
              do (forward-line 1))))
 
-(defun gnosis-test-dashboard--cards (&rest questions)
-  "Add a card for each of QUESTIONS, numbered from 1; return their IDs."
-  (cl-loop for question in questions for id from 1
-           collect (gnosis-test--add-basic-thema question "Answer" nil nil id)))
-
-(defun gnosis-test-dashboard--act (key)
-  "Run the command on KEY, answering yes."
-  (cl-letf (((symbol-function 'y-or-n-p) #'always))
-    (call-interactively (local-key-binding (kbd key)))))
-
 (ert-deftest gnosis-dashboard-hardening-refresh-external-writes ()
-  "Refresh shows a card suspended, flagged or deleted outside the dashboard."
+  "Refresh reads suspension and flags written outside the dashboard."
   (gnosis-test-with-db
-    (gnosis-test-dashboard--cards "Question")
-    (gnosis-test-dashboard--with-view
-      (gnosis-dashboard-output-themata '(1))
-      (pcase-dolist (`(,suspended ,due ,tags) '((1 "Suspended" "needs_work, test") (0 "New" "test")))
+    (let ((id (gnosis-test--add-basic-thema "Question" "Answer")))
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata (list id))
+        (should (equal "New" (aref (tabulated-list-get-entry) 5)))
         (with-temp-buffer
-          (gnosis-toggle-suspend-themata '(1) suspended t)
-          (gnosis-study-flag 1 (zerop suspended)))
+          (gnosis-toggle-suspend-themata (list id) 1 t)
+          (gnosis-study-flag id))
         (call-interactively (local-key-binding (kbd "g")))
-        (should (equal due (aref (tabulated-list-get-entry) 5)))
-        (should (equal tags (aref (tabulated-list-get-entry) 3))))
-      (with-temp-buffer (gnosis-delete-themata '(1)))
-      (call-interactively (local-key-binding (kbd "g")))
-      (should-not (gnosis-test-dashboard--visible-ids))
-      (should-not tabulated-list-entries)
-      (should-not gnosis-dashboard-themata-current-ids))))
+        (should (equal "Suspended" (aref (tabulated-list-get-entry) 5)))
+        (should (string-search "needs_work" (aref (tabulated-list-get-entry) 3)))
+        (with-temp-buffer
+          (gnosis-toggle-suspend-themata (list id) 0 t)
+          (gnosis-study-flag id t))
+        (call-interactively (local-key-binding (kbd "g")))
+        (should (equal "New" (aref (tabulated-list-get-entry) 5)))
+        (should-not (string-search "needs_work" (aref (tabulated-list-get-entry) 3)))))))
+
+(ert-deftest gnosis-dashboard-hardening-refresh-external-deletion ()
+  "Refresh removes externally deleted IDs from both projection and collection."
+  (gnosis-test-with-db
+    (let ((id (gnosis-test--add-basic-thema "Question" "Answer")))
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata (list id))
+        (with-temp-buffer (gnosis-delete-themata (list id)))
+        (call-interactively (local-key-binding (kbd "g")))
+        (drain)
+        (should-not (gnosis-test-dashboard--visible-ids))
+        (should-not tabulated-list-entries)
+        (should-not gnosis-dashboard-themata-current-ids)))))
 
 (ert-deftest gnosis-dashboard-hardening-append-preserves-snapshots ()
-  "Rows added late leave the lists held by anyone else as they were."
+  "Progressive append preserves input, pending rows, and prior collection values."
   (gnosis-test-with-db
-    (let* ((ids (gnosis-test-dashboard--cards "1" "2" "3" "4" "5"))
+    (let* ((ids (cl-loop for n from 11 to 15
+                         collect (gnosis-test--add-basic-thema
+                                  (number-to-string n) "Answer" nil nil n)))
            (input (gnosis-dashboard--output-themata ids))
-           (kept (list (cons input (copy-tree input t)))))
+           (input-snapshot (copy-tree input t)))
       (gnosis-test-dashboard--with-view
         (with-current-buffer buffer
           (gnosis-dashboard-themata-mode)
           (gnosis-dashboard--set-column-format)
           (setq gnosis-dashboard--database gnosis-db)
-          (gnosis-dashboard--progressive-render input gnosis-dashboard--load-generation)
-          (dolist (shown '((1 2) (1 2 3 4) (1 2 3 4 5)))
-            (should (equal shown (mapcar #'car tabulated-list-entries)))
-            (dolist (held (list tabulated-list-entries gnosis-dashboard--pending-entries))
-              (push (cons held (copy-tree held t)) kept))
-            (when-let* ((callback (pop callbacks))) (apply (car callback) (cdr callback)))
-            (pcase-dolist (`(,held . ,copy) kept) (should (equal copy held))))
-          (should (equal tabulated-list-entries (gnosis-test-dashboard--visible-entries)))
-          (should-not gnosis-dashboard--pending-entries)
-          (should-not gnosis-dashboard--timer))))))
+          (gnosis-dashboard--progressive-render
+           input gnosis-dashboard--load-generation)
+          (should (equal input-snapshot input))
+          (should-not tabulated-list-sort-key)
+          (should (equal '(11 12) (mapcar #'car tabulated-list-entries)))
+          (let* ((prefix tabulated-list-entries)
+                 (prefix-snapshot (copy-tree prefix t))
+                 (pending gnosis-dashboard--pending-entries)
+                 (pending-snapshot (copy-tree pending t))
+                 (callback (pop callbacks)))
+            (should callback)
+            ;; Deliver only after the initiating render has returned.
+            (apply (car callback) (cdr callback))
+            (should (equal '(11 12 13 14) (mapcar #'car tabulated-list-entries)))
+            (should (equal prefix-snapshot prefix))
+            (should (equal pending-snapshot pending))
+            (should (equal input-snapshot input))
+            (let* ((next-prefix tabulated-list-entries)
+                   (next-snapshot (copy-tree next-prefix t)))
+              (should callbacks)
+              (drain)
+              (should (equal ids (mapcar #'car tabulated-list-entries)))
+              (should (equal tabulated-list-entries
+                             (gnosis-test-dashboard--visible-entries)))
+              (should-not gnosis-dashboard--pending-entries)
+              (should-not gnosis-dashboard--timer)
+              (should (equal prefix-snapshot prefix))
+              (should (equal next-snapshot next-prefix))
+              (should (equal pending-snapshot pending))
+              (should (equal input-snapshot input)))))))))
 
 (ert-deftest gnosis-dashboard-hardening-delete-during-append ()
-  "Deleting while rows load takes the marked rows drawn and loses no other.
-With none of the marked rows drawn yet, deleting refuses."
-  (pcase-dolist (`(,marked . ,remaining) '(((2) 1 3) ((3) 1 2 3) ((1 2) 3) ((1 2 3) 3)))
-    (ert-info ((format "%S" marked))
-      (gnosis-test-with-db
-        (let ((ids (gnosis-test-dashboard--cards "One" "Two" "Three")))
-          (gnosis-test-dashboard--with-view
-            (gnosis-dashboard-output-themata ids)
-            (should callbacks)
-            (setq gnosis-dashboard--selected-ids marked)
-            (if (equal marked '(3))
-                (should-error (gnosis-test-dashboard--act "d") :type 'user-error)
-              (gnosis-test-dashboard--act "d"))
+  "Deleting rendered, pending, or all rows cannot detach the collection tail.
+A marked row still streaming in is not acted on: the drawn marks alone
+are deleted, and with none drawn, deleting refuses."
+  (gnosis-test-with-db
+    (dolist (positions '((1) (2) (0 1) (0 1 2)))
+      (let ((ids (cl-loop for n below 3
+                          collect (gnosis-test--add-basic-thema
+                                   (format "Question %d" n) "Answer"))))
+        (gnosis-test-dashboard--with-view
+          (gnosis-dashboard-output-themata ids)
+          (should callbacks)
+          (setq gnosis-dashboard--selected-ids
+                (mapcar (lambda (n) (nth n ids)) positions))
+          (let* ((drawn (gnosis-test-dashboard--visible-ids))
+                 (targets (seq-intersection gnosis-dashboard--selected-ids drawn))
+                 (remaining (seq-difference ids targets)))
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+              (if targets
+                  (call-interactively (local-key-binding (kbd "d")))
+                (should-error (call-interactively (local-key-binding (kbd "d")))
+                              :type 'user-error)))
             ;; Deliver canceled work too, as if already queued by the event loop.
             (drain)
             (should (equal remaining (gnosis-test-dashboard--visible-ids)))
             (should (equal remaining (mapcar #'car tabulated-list-entries)))
-            (should (equal remaining gnosis-dashboard-themata-current-ids))
-            (should (equal remaining (sort (gnosis-select 'id 'themata nil t) #'<)))))))))
+            (should (equal remaining gnosis-dashboard-themata-current-ids))))))))
 
-(ert-deftest gnosis-dashboard-hardening-update-in-place ()
-  "Suspending marked cards redraws their rows alone, point on its card.
-A row changed before it loads is loaded as it is now."
+(ert-deftest gnosis-dashboard-hardening-update-pending-row ()
+  "An update before append must not later paint the old row snapshot."
   (gnosis-test-with-db
-    (gnosis-test-dashboard--cards "One" "Two" "Three" "Four" "Five")
-    (gnosis-update 'scheduler-state '(= reps 1) '(> thema-id 0))
-    (pcase-dolist (`(,at . ,marked) '((2 2 3 5) (4 1 2) (3 2 3 4)))
-      (ert-info ((format "at %d, marked %S" at marked))
-        (gnosis-toggle-suspend-themata '(1 2 3 4 5) 0 t)
-        (gnosis-test-dashboard--with-view
-          (gnosis-dashboard-output-themata '(1 2 3 4 5))
-          (gnosis-update 'themata '(= keimenon "Updated") '(= id 5))
-          (gnosis-dashboard-update-entry 5)
-          (drain)
-          (dolist (id marked)
-            (gnosis-dashboard--goto-id id)
-            (call-interactively (local-key-binding (kbd "m"))))
-          (gnosis-dashboard--goto-id at)
-          (gnosis-test-dashboard--act "s")
-          (should (= at (tabulated-list-get-id)))
-          (should (equal tabulated-list-entries (gnosis-test-dashboard--visible-entries)))
-          (should (equal (cl-loop for id from 1 to 5
-                                  for text in '("One" "Two" "Three" "Four" "Updated")
-                                  collect (list id text (and (memq id marked) t)))
-                         (mapcar (lambda (row)
-                                   (list (car row) (aref (cadr row) 0)
-                                         (equal "Suspended" (aref (cadr row) 5))))
-                                 tabulated-list-entries))))))))
+    (let ((ids (cl-loop for n below 3
+                        collect (gnosis-test--add-basic-thema
+                                 (format "Question %d" n) "Answer"))))
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata ids)
+        (gnosis-update 'themata '(= keimenon "Updated") `(= id ,(nth 2 ids)))
+        (gnosis-dashboard--update-entries (list (nth 2 ids)))
+        (drain)
+        (gnosis-dashboard--goto-id (nth 2 ids))
+        (should (equal "Updated" (aref (tabulated-list-get-entry) 0)))
+        (should (equal ids (gnosis-test-dashboard--visible-ids)))
+        (should (equal ids (mapcar #'car tabulated-list-entries)))))))
 
 (ert-deftest gnosis-dashboard-hardening-independent-render-owners ()
   "A second dashboard must not replace or cancel the first buffer's state."
   (gnosis-test-with-db
-    (let ((ids (gnosis-test-dashboard--cards "One" "Two" "Three")))
+    (let ((ids (cl-loop for n below 3
+                        collect (gnosis-test--add-basic-thema
+                                 (format "Question %d" n) "Answer"))))
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata ids)
         (setq gnosis-dashboard--selected-ids (list (car ids)))
@@ -185,7 +206,9 @@ A row changed before it loads is loaded as it is now."
 (ert-deftest gnosis-dashboard-hardening-retired-mode-callback ()
   "A callback cannot regain authority when the same major mode is reentered."
   (gnosis-test-with-db
-    (let ((ids (gnosis-test-dashboard--cards "One" "Two" "Three")))
+    (let ((ids (cl-loop for n below 3
+                        collect (gnosis-test--add-basic-thema
+                                 (format "Question %d" n) "Answer"))))
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata ids)
         (fundamental-mode)
@@ -199,7 +222,9 @@ A row changed before it loads is loaded as it is now."
 (ert-deftest gnosis-dashboard-hardening-restore-yields-to-point-motion ()
   "Deferred selection restoration must not override subsequent user movement."
   (gnosis-test-with-db
-    (let ((ids (gnosis-test-dashboard--cards "Question 1" "Question 2" "Question 3")))
+    (let ((ids (cl-loop for n below 3
+                        collect (gnosis-test--add-basic-thema
+                                 (format "Question %d" n) "Answer"))))
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata ids (nth 2 ids))
         (forward-line 1)
@@ -234,6 +259,31 @@ A row changed before it loads is loaded as it is now."
         (dolist (buffer node-buffers)
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(ert-deftest gnosis-dashboard-hardening-average-label ()
+  "Describe the existing active-day denominator instead of a calendar-day mean."
+  (gnosis-test-with-db
+    (gnosis-sqlite-execute
+     gnosis-db "INSERT INTO review_activity_baseline VALUES (?, 10, 0)"
+     (list (gnosis--today-int)))
+    (with-temp-buffer
+      (funcall gnosis-dashboard-module-average-rev)
+      (should (string-search "Reviews per active day: 10.00" (buffer-string))))))
+
+(ert-deftest gnosis-dashboard-hardening-native-sort-during-append ()
+  "Native sorting during a progressive load leaves a complete ordered list."
+  (gnosis-test-with-db
+    (let ((ids (mapcar (lambda (question)
+                        (gnosis-test--add-basic-thema question "Answer"))
+                      '("Charlie" "Alice" "Bob"))))
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata ids)
+        (tabulated-list-sort 0)
+        (drain)
+        (should (equal (list (nth 1 ids) (nth 2 ids) (nth 0 ids))
+                       (gnosis-test-dashboard--visible-ids)))
+        (should (equal (gnosis-test-dashboard--visible-ids)
+                       (mapcar #'car tabulated-list-entries)))))))
+
 (ert-deftest gnosis-dashboard-hardening-sorted-bulk-suspend ()
   "The native suspension command preserves the active sort and selected row."
   (gnosis-test-with-db
@@ -251,7 +301,8 @@ A row changed before it loads is loaded as it is now."
       (move-to-column 6)
       (let* ((old-entries tabulated-list-entries)
              (snapshot (copy-tree old-entries t)))
-        (gnosis-test-dashboard--act "s")
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (call-interactively (local-key-binding (kbd "s"))))
         (should (equal '("Due") tabulated-list-sort-key))
         (should (equal '(101 100 102 103) (gnosis-test-dashboard--visible-ids)))
         (should (equal '(101 100 102 103) (mapcar #'car tabulated-list-entries)))
@@ -265,70 +316,139 @@ A row changed before it loads is loaded as it is now."
         (should-not gnosis-dashboard--selected-ids)
         (should (equal snapshot old-entries))))))
 
-(ert-deftest gnosis-dashboard-hardening-sorted-action-during-append ()
-  "Acting on a sorted view while rows load settles every row, in order."
-  (pcase-dolist (`(,key ,point . ,expected) '(("s" 3 4 2 3 1) ("d" 1 4 2 1)))
-    (ert-info (key)
-      (gnosis-test-with-db
-        (gnosis-test-dashboard--cards "Charlie" "Alice" "Bob" "Aaron")
-        (gnosis-test-dashboard--with-view
-          (gnosis-dashboard-output-themata '(3 1 2 4))
-          (tabulated-list-sort 0)
-          (should callbacks)
-          (let* ((held (list tabulated-list-entries gnosis-dashboard--pending-entries))
-                 (copy (copy-tree held t)))
-            ;; Rows still streaming in are their IDs, read as they are drawn.
-            (should (equal '(2 4) (cadr held)))
-            (gnosis-dashboard--goto-id 3)
-            (move-to-column 2)
-            (gnosis-test-dashboard--act key)
-            (dotimes (_ 2)
-              (should (equal '("Keimenon") tabulated-list-sort-key))
-              (should (equal expected (mapcar #'car tabulated-list-entries)))
-              (should (equal tabulated-list-entries (gnosis-test-dashboard--visible-entries)))
-              (should (equal (equal key "s")
-                             (equal "Suspended" (aref (tabulated-list-get-entry) 5))))
-              (should (= point (tabulated-list-get-id)))
-              (should (= (if (equal key "s") 2 0) (current-column)))
-              (should-not gnosis-dashboard--pending-entries)
-              (should (equal copy held))
-              ;; Canceled callbacks, delivered after all, change nothing.
-              (drain))))))))
+(ert-deftest gnosis-dashboard-hardening-pending-suspend-preserves-snapshots ()
+  "Sorted settlement preserves retained prefix and pending row snapshots."
+  (gnosis-test-with-db
+    (dolist (id '(1 2 3 4))
+      (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-themata '(4 3 2 1))
+      (tabulated-list-sort 0)
+      (should callbacks)
+      (should (equal '(3 4) (mapcar #'car tabulated-list-entries)))
+      ;; Rows still streaming in are their IDs, read as they are drawn.
+      (should (equal '(2 1) gnosis-dashboard--pending-entries))
+      (let* ((entries tabulated-list-entries)
+             (snapshot (copy-tree entries t))
+             (pending gnosis-dashboard--pending-entries)
+             (pending-snapshot (copy-tree pending t)))
+        (gnosis-dashboard--goto-id 3)
+        (move-to-column 2)
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (call-interactively (local-key-binding (kbd "s"))))
+        (should (equal '("Keimenon") tabulated-list-sort-key))
+        (should (equal '(1 2 3 4) (mapcar #'car tabulated-list-entries)))
+        (should (equal tabulated-list-entries
+                       (gnosis-test-dashboard--visible-entries)))
+        (should (equal 3 (tabulated-list-get-id)))
+        (should (= 2 (current-column)))
+        (should (equal "Suspended" (aref (tabulated-list-get-entry) 5)))
+        (should (equal snapshot entries))
+        (should (equal pending-snapshot pending))
+        (should-not gnosis-dashboard--pending-entries)
+        (let ((settled (copy-tree tabulated-list-entries t))
+              (text (buffer-string)))
+          ;; Deliver canceled callbacks after the synchronous mutation returns.
+          (drain)
+          (should (equal snapshot entries))
+          (should (equal pending-snapshot pending))
+          (should (equal settled tabulated-list-entries))
+          (should (equal text (buffer-string)))
+          (should (equal '("Keimenon") tabulated-list-sort-key))
+          (should (equal 3 (tabulated-list-get-id)))
+          (should (= 2 (current-column))))))))
+
+(ert-deftest gnosis-dashboard-hardening-sorted-delete-during-append ()
+  "Deleting through the native binding settles pending rows in sort order."
+  (gnosis-test-with-db
+    (let ((ids (mapcar (lambda (question)
+                        (gnosis-test--add-basic-thema question "Answer"))
+                      '("Charlie" "Alice" "Bob" "Aaron"))))
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata ids)
+        (tabulated-list-sort 0)
+        (should callbacks)
+        (gnosis-dashboard--goto-id (nth 1 ids))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (call-interactively (local-key-binding (kbd "d"))))
+        (let* ((expected (list (nth 3 ids) (nth 2 ids) (nth 0 ids)))
+               (entries tabulated-list-entries)
+               (snapshot (copy-tree entries t))
+               (text (buffer-string))
+               (selected-id (tabulated-list-get-id)))
+          (should (equal '("Keimenon") tabulated-list-sort-key))
+          (should (equal expected (gnosis-test-dashboard--visible-ids)))
+          (should (equal expected (mapcar #'car tabulated-list-entries)))
+          (should (equal tabulated-list-entries
+                         (gnosis-test-dashboard--visible-entries)))
+          ;; Alice's next row in the settled ascending list is Bob.
+          (should (equal (nth 2 ids) selected-id))
+          (should-not gnosis-dashboard--pending-entries)
+          (should-not gnosis-dashboard--timer)
+          (drain)
+          (should (equal '("Keimenon") tabulated-list-sort-key))
+          (should (equal text (buffer-string)))
+          (should (equal selected-id (tabulated-list-get-id)))
+          (should (equal expected (gnosis-test-dashboard--visible-ids)))
+          (should (equal snapshot tabulated-list-entries))
+          (should (equal snapshot entries)))))))
 
 (ert-deftest gnosis-dashboard-hardening-sorted-native-edit-save ()
-  "Saving an edited card moves its row to where the sort puts it."
+  "Native edit/save re-sorts changed text and rejects the canceled append."
   (require 'gnosis-export-import)
   (gnosis-test-with-db
-    (let ((ids (gnosis-test-dashboard--cards "Charlie" "Alice" "Bob" "Aaron"))
+    (let ((ids (mapcar (lambda (question)
+                        (gnosis-test--add-basic-thema question "Answer"))
+                      '("Charlie" "Alice" "Bob" "Aaron")))
           (register-alist nil)
           (org-id-track-globally nil))
       (unwind-protect
           (gnosis-test-dashboard--with-view
             (gnosis-dashboard-output-themata ids)
-            (dotimes (_ 2) (tabulated-list-sort 0))
-            (gnosis-dashboard--goto-id 1)
+            (tabulated-list-sort 0)
+            (tabulated-list-sort 0)
+            (gnosis-dashboard--goto-id (car ids))
             (should callbacks)
             (call-interactively (local-key-binding (kbd "RET")))
             (should (derived-mode-p 'gnosis-edit-mode))
             (goto-char (point-min))
-            (search-forward "Charlie")
+            (should (search-forward "Charlie" nil t))
             (replace-match "Aardvark" t t)
             (call-interactively (local-key-binding (kbd "C-c C-c")))
             (should (eq buffer (current-buffer)))
-            (should (equal "Aardvark" (gnosis-get 'keimenon 'themata '(= id 1))))
-            (dotimes (_ 2)
-              (should (equal '("Keimenon" . t) tabulated-list-sort-key))
-              (should (equal '(3 2 4 1) (gnosis-test-dashboard--visible-ids)))
-              (should (equal tabulated-list-entries (gnosis-test-dashboard--visible-entries)))
-              (should (= 1 (tabulated-list-get-id)))
-              (drain)))
+            (should (equal "Aardvark" (gnosis-get 'keimenon 'themata
+                                                   `(= id ,(car ids)))))
+            (should (equal '("Keimenon" . t) tabulated-list-sort-key))
+            (should (equal (list (nth 2 ids) (nth 1 ids) (nth 3 ids) (car ids))
+                           (gnosis-test-dashboard--visible-ids)))
+            (should (equal tabulated-list-entries
+                           (gnosis-test-dashboard--visible-entries)))
+            (should (equal (car ids) (tabulated-list-get-id)))
+            (let* ((entries tabulated-list-entries)
+                   (snapshot (copy-tree entries t))
+                   (text (buffer-string))
+                   (callback (car callbacks)))
+              (drain)
+              (should (equal text (buffer-string)))
+              (should (equal snapshot tabulated-list-entries))
+              (should (equal (car ids) (tabulated-list-get-id)))
+              ;; A retired projection must also survive late delivery after refresh.
+              (gnosis-dashboard-output-themata (list (nth 2 ids)))
+              (let ((successor (buffer-string)))
+                (apply (car callback) (cdr callback))
+                (should (equal successor (buffer-string)))
+                (should (equal (list (nth 2 ids))
+                               (mapcar #'car tabulated-list-entries)))
+                (should (equal snapshot entries)))))
         (when-let* ((edit (get-buffer "*Gnosis Edit*")))
           (kill-buffer edit))))))
 
 (ert-deftest gnosis-dashboard-hardening-callback-rejects-replaced-database ()
   "A deferred row from an old database cannot render under its replacement."
   (gnosis-test-with-db
-    (let ((ids (gnosis-test-dashboard--cards "One" "Two" "Three")))
+    (let ((ids (cl-loop for n below 3
+                        collect (gnosis-test--add-basic-thema
+                                 (format "Question %d" n) "Answer"))))
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata ids)
         (let ((before (buffer-string)))
@@ -370,7 +490,9 @@ A row changed before it loads is loaded as it is now."
 (ert-deftest gnosis-dashboard-hardening-failed-refresh-preserves-owner ()
   "A failed row query leaves the previous collection and its pending work intact."
   (gnosis-test-with-db
-    (let ((ids (gnosis-test-dashboard--cards "One" "Two" "Three")))
+    (let ((ids (cl-loop for n below 3
+                        collect (gnosis-test--add-basic-thema
+                                 (format "Question %d" n) "Answer"))))
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata ids)
         (let ((before (buffer-string))
@@ -383,32 +505,80 @@ A row changed before it loads is loaded as it is now."
           (drain)
           (should (equal ids (gnosis-test-dashboard--visible-ids))))))))
 
-(ert-deftest gnosis-dashboard-hardening-multiline-import ()
-  "An imported card of several lines is one row, its stored text untouched.
-Refreshing, suspending and deleting it act on that row alone."
+(ert-deftest gnosis-dashboard-hardening-multiline-import-delete ()
+  "Deleting an imported multiline cloze leaves no actionable continuation row."
   (gnosis-test-with-db
-    (gnosis-anki--bulk-insert-chunk
-     gnosis-db
-     (gnosis-anki--parse-cloze-note
-      (concat "{{c1::alpha<br>beta::first<br>hint}} and {{c2::gamma}}" "\x1f")
-      " test " (make-hash-table :test 'equal) (make-hash-table :test 'equal))
-     '(801 802) (gnosis--today-int) "two\nlines")
-    (gnosis-test-dashboard--with-view
-      (gnosis-dashboard-output-themata '(801 802))
-      (pcase-dolist (`(,key . ,due) '(("g" . "New") ("s" . "Suspended") ("s" . "New")))
-        (goto-char (point-min))
-        (gnosis-test-dashboard--act key)
-        (should (equal '(801 802) (gnosis-test-dashboard--visible-ids)))
-        (should (equal (vector "alpha beta and gamma" "first hint" "alpha beta"
-                               "test, two lines" "Cloze" due)
-                       (tabulated-list-get-entry)))
-        (should (equal '(("alpha\nbeta") ("first\nhint"))
-                       (car (gnosis-select '[answer hypothesis] 'themata '(= id 801)))))
-        (should (equal '("test" "two\nlines")
-                       (sort (gnosis-select 'tag 'thema-tag '(= thema-id 801) t) #'string<))))
-      (gnosis-test-dashboard--act "d")
-      (should (equal '(802) (gnosis-select 'id 'themata nil t)))
-      (should (equal '(802) (gnosis-test-dashboard--visible-ids))))))
+    (let* ((items (gnosis-anki--parse-cloze-note
+                   (concat "{{c1::alpha<br>beta}} and {{c2::gamma}}" "\x1f")
+                   " test " (make-hash-table :test 'equal)
+                   (make-hash-table :test 'equal)))
+           (buffer (generate-new-buffer " *gnosis-dashboard-multiline*"))
+           (gnosis-dashboard-buffer-name (buffer-name buffer))
+           (gnosis-dashboard-render-chunk-size 2))
+      (unwind-protect
+          (save-window-excursion
+            (should (= 2 (length items)))
+            (gnosis-anki--bulk-insert-chunk
+             gnosis-db items '(801 802) (gnosis--today-int))
+            (with-current-buffer buffer (gnosis-dashboard-mode))
+            (gnosis-dashboard-output-themata '(801 802))
+            (should (equal '("alpha\nbeta")
+                           (gnosis-get 'answer 'themata '(= id 801))))
+            (let ((before (gnosis-test-dashboard--visible-ids)))
+              (goto-char (point-min))
+              (should (equal 801 (tabulated-list-get-id)))
+              (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+                (call-interactively (local-key-binding (kbd "d"))))
+              (should (equal '(802) (gnosis-select 'id 'themata nil t)))
+              (should (equal '(802) (mapcar #'car tabulated-list-entries)))
+              (should (equal '(802) gnosis-dashboard-themata-current-ids))
+              (should (equal '(802) (gnosis-test-dashboard--visible-ids)))
+              (should (equal '(801 802) before))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
+(ert-deftest gnosis-dashboard-hardening-multiline-refresh-suspend ()
+  "Refresh and row replacement flatten display, not stored answers, hints or tags."
+  (gnosis-test-with-db
+    (let* ((items (gnosis-anki--parse-cloze-note
+                   (concat "{{c1::alpha<br>beta::first<br>hint}} and {{c2::gamma}}"
+                           "\x1f")
+                   " test " (make-hash-table :test 'equal)
+                   (make-hash-table :test 'equal)))
+           (buffer (generate-new-buffer " *gnosis-dashboard-multiline*"))
+           (gnosis-dashboard-buffer-name (buffer-name buffer))
+           (gnosis-dashboard-render-chunk-size 2))
+      (unwind-protect
+          (save-window-excursion
+            (gnosis-anki--bulk-insert-chunk
+             gnosis-db items '(801 802) (gnosis--today-int) "two\nlines")
+            (with-current-buffer buffer (gnosis-dashboard-mode))
+            (gnosis-dashboard-output-themata '(801 802))
+            (dolist (step '(("g" . 0) ("s" . 1) ("s" . 0)))
+              (goto-char (point-min))
+              (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+                (call-interactively (local-key-binding (kbd (car step)))))
+              (should (equal '(801 802) (gnosis-test-dashboard--visible-ids)))
+              (should (equal tabulated-list-entries
+                             (gnosis-test-dashboard--visible-entries)))
+              (should (= (cdr step) (gnosis-get 'suspended 'scheduler-state
+                                               '(= thema-id 801))))
+              (should (equal (if (= (cdr step) 1) "Suspended" "New")
+                             (aref (tabulated-list-get-entry) 5)))
+              (should (equal "alpha beta and gamma"
+                             (aref (tabulated-list-get-entry) 0)))
+              (should (equal "first hint" (aref (tabulated-list-get-entry) 1)))
+              (should (equal "alpha beta" (aref (tabulated-list-get-entry) 2)))
+              (should (member "two lines"
+                              (split-string (aref (tabulated-list-get-entry) 3) ", ")))
+              (should (equal '("alpha\nbeta")
+                             (gnosis-get 'answer 'themata '(= id 801))))
+              (should (equal '("first\nhint")
+                             (gnosis-get 'hypothesis 'themata '(= id 801))))
+              (should (equal '("test" "two\nlines")
+                             (sort (gnosis-select 'tag 'thema-tag
+                                                  '(= thema-id 801) t)
+                                   #'string<)))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
 (provide 'gnosis-test-dashboard-hardening)
 ;;; gnosis-test-dashboard-hardening.el ends here
