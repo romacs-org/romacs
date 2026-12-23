@@ -159,14 +159,14 @@ impl RenderApp {
     }
 
     /// Whether the window's own escapes (all but the quit) end a capture or
-    /// a press: while captured, those of the capture's window, primary or
-    /// not; else the primary's.
+    /// a press: while captured, those of the capture's window; else any
+    /// live window's, as a capture still queued names none.
     fn escapes_in(&self, window_id: WindowId) -> bool {
         match self.surface_pointers.capture {
             Some(capture) => capture.window_id == window_id,
-            // A retired primary can still send Destroyed after its replacement
+            // A retired window can still send Destroyed after its replacement
             // has requested a grab. During startup the GPU owns the native id.
-            None => self.frame_windows.is_primary_winit(window_id)
+            None => self.frame_windows.get_by_winit(window_id).is_some()
                 || self.gpu_startup.as_ref().is_some_and(|pending| pending.window_id() == window_id),
         }
     }
