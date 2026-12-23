@@ -134,6 +134,64 @@
     (romacs-agent-renew session nil then))
   (romacs-agent-session-tests--wait (lambda () (gethash (romacs-agent-id session) romacs-agent--held-notes))))
 
+(defun romacs-agent-session-tests--defer (session kind then)
+  "Request KIND during SESSION's turn, telling THEN about a switch."
+  (romacs-agent--raise session '(:type input :seq 9 :text "original"))
+  (should (eq 'soon
+              (pcase kind
+                ('switch
+                 (romacs-agent-switch-harness-soon
+                  session (if (eq (romacs-agent-harness session) 'codex) "claude" "codex") nil nil "old handoff" then))
+                ('clear (romacs-agent-clear-soon session))
+                ('renew (romacs-agent-renew-soon session))))))
+
+(ert-deftest romacs-agent-session-stop-drops-deferred-work ()
+  (dolist (kind '(switch clear renew))
+    (romacs-agent-session-tests--stopping
+      (let (outcomes)
+        (romacs-agent-session-tests--defer session kind (lambda (value) (push value outcomes)))
+        (romacs-agent-stop session)
+        (romacs-agent-session-tests--send-once)
+        (romacs-agent--raise session (list :type 'input :text "after-stop" :seq 21
+                                           :request (gethash "romacsRequest" (cdar written))))
+        (romacs-agent--raise session '(:type done :seq 22))
+        (when (romacs-agent-renew--holder session)
+          (romacs-agent-session-tests--wait (lambda () (gethash (romacs-agent-id session) romacs-agent--held-notes))))
+        (should-not (gethash (romacs-agent-id session) romacs-agent--held-notes))
+        (should-not (romacs-agent-renew--holder session))
+        (should-not (gethash session romacs-agent-renew--wanted))
+        (should (equal outcomes (and (eq kind 'switch) '((:error "stopped")))))
+        (should (equal launched (list driver)))))))
+
+(ert-deftest romacs-agent-session-stop-before-deferred-exit ()
+  (dolist (how '(sleep restart exit-first stop))
+    (dolist (kind '(switch clear renew))
+      (romacs-agent-session-tests--stopping
+        (let* (outcomes dropped
+               (reason (if (eq how 'stop) "stopped" "the harness ended"))
+               (expected (unless (eq kind 'renew) (list (format "%s dropped: %s" kind reason))))
+               (romacs-agent-event-functions
+                (cons (lambda (_ event)
+                        (when (and (eq (plist-get event :type) 'status)
+                                   (string-search "dropped" (plist-get event :text)))
+                          (push (plist-get event :text) dropped)))
+                      romacs-agent-event-functions)))
+          (romacs-agent-session-tests--defer session kind (lambda (value) (push value outcomes)))
+          (pcase how
+            ('restart (romacs-agent--relaunch session))
+            ('sleep (romacs-agent-stop session t))
+            ('stop (romacs-agent-stop session)))
+          (should (eq (null (gethash session romacs-agent-renew--wanted)) (eq how 'stop)))
+          (when (eq how 'stop) (should (equal dropped expected)))
+          (romacs-agent--raise session '(:type exit :status 0 :seq 10))
+          (when (eq how 'exit-first) (romacs-agent-stop session))
+          (should (equal outcomes (and (eq how 'stop) (eq kind 'switch) '((:error "stopped")))))
+          (should (equal dropped expected))
+          (should (equal (gethash session romacs-agent-renew--wanted)
+                         (and (memq how '(sleep restart)) (eq kind 'renew) "asked")))
+          (when pending (romacs-agent-session-tests--close session) (funcall pending))
+          (romacs-agent-session-tests--send-once))))))
+
 (ert-deftest romacs-agent-session-stop-during-note ()
   (romacs-agent-session-tests--stopping
     (let ((romacs-agent-renew-summary 'note) outcomes)

@@ -102,8 +102,9 @@ state, would otherwise lose before the renewal is finished.")
   why continuation target then waiter phase)
 
 (defun romacs-agent-renew--stop (session)
-  "Cancel SESSION's read or note turn.  A submitted journal entry must
-still fold, but leaves its new conversation for an intentional resume."
+  "Cancel SESSION's deferred request, read or note turn.
+A submitted journal entry still folds for an intentional resume."
+  (romacs-agent-renew--drop-wanted session 'stop)
   (let ((token (romacs-agent-renew--holder session)))
     (when (romacs-agent-renewal-p token)
       (if (romacs-agent-renewal-phase token)
@@ -645,12 +646,21 @@ is idle, else once its running turn ends.  Return `now' or `soon'."
     (setf (romacs-agent-pending-selection session) nil)
     (romacs-agent--keep-switch session)))
 
-(defun romacs-agent-renew--drop-switch (session)
-  "Drop the harness switch SESSION waits to make, if any: whether one did."
-  (when (eq (car-safe (gethash session romacs-agent-renew--wanted)) :switch)
-    (remhash session romacs-agent-renew--wanted)
-    (romacs-agent--changed session)
-    t))
+(defun romacs-agent-renew--drop-wanted (session reason)
+  "Drop SESSION's deferred request if REASON supersedes it.
+Stop drops all, exit drops switches and clears, selection only switches."
+  (let* ((wanted (gethash session romacs-agent-renew--wanted))
+         (kind (car-safe wanted)))
+    (when (pcase reason ('stop wanted) ('exit (memq kind '(:clear :switch))) ('selection (eq kind :switch)))
+      (remhash session romacs-agent-renew--wanted)
+      (romacs-agent--changed session)
+      (when (and (memq reason '(stop exit)) (memq kind '(:clear :switch)))
+        (let ((what (if (eq kind :clear) "clear" "switch"))
+              (why (if (eq reason 'stop) "stopped" "the harness ended")))
+          (romacs-agent--raise session (list :type 'status :text (format "%s dropped: %s" what why)))))
+      (when-let* (((eq reason 'stop)) ((eq kind :switch)) (then (nth 5 wanted)))
+        (romacs-agent--call-guarded "switch" then '(:error "stopped")))
+      t)))
 
 (defun romacs-agent-run-on-harness (session provider)
   "The harness SESSION runs under PROVIDER (`romacs-agent-run-on'): its own
@@ -674,7 +684,7 @@ Return nil when nothing changes, else `selected', `now' or `soon'."
                                            (if (stringp provider) provider
                                              (plist-get (romacs-agent--wanted session) :provider)))))
         ;; One switch waits at a time: this one replaces another harness's.
-        (and (or (romacs-agent-renew--drop-switch session) selected) 'selected))
+        (and (or (romacs-agent-renew--drop-wanted session 'selection) selected) 'selected))
     (romacs-agent-switch-harness-soon session provider model effort next then)))
 
 (defun romacs-agent-renew-pending-switch (session)
@@ -755,12 +765,7 @@ full (`romacs-agent-renew--full'), once a conversation; else nil."
   "Renew SESSION at EVENT, its turn's end, when it was wanted or its
 context is full.  Its harness ending instead drops a clear or a switch
 asked for: it was for the turn that ran."
-  (when-let* (((eq (plist-get event :type) 'exit))
-              (what (pcase (gethash session romacs-agent-renew--wanted)
-                      ('(:clear) "clear") (`(:switch . ,_) "switch"))))
-    (remhash session romacs-agent-renew--wanted)
-    (romacs-agent--changed session)
-    (romacs-agent--raise session (list :type 'status :text (format "%s dropped: the harness ended" what))))
+  (when (eq (plist-get event :type) 'exit) (romacs-agent-renew--drop-wanted session 'exit))
   (when (and (eq (plist-get event :type) 'done)
              (romacs-agent--live-p session)
              (not (romacs-agent--held-p session)))
