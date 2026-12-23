@@ -74,7 +74,7 @@
                '(defun nthcdr (i xs) nil) '(dotimes (i size) (nthcdr i xs)))))
 
 (ert-deftest romacs-lint-cost-repeated-tail-use ()
-  ;; widget-choose already gets a hint for the same indexed read.
+  ;; The `nth' already gets a hint for the same indexed read.
   (let ((hints (romacs-lint-cost-tests--hints
                 '(dotimes (i size)
                    (when (stringp (nth i x))

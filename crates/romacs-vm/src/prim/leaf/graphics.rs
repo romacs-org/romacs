@@ -304,7 +304,7 @@ impl Leaf<'_> {
 
     /// SPEC's cache key under ENV and SCALE (GNU's `filter_image_spec` and
     /// `search_image_cache`).
-    fn image_key(&self, spec: &Spec, env: &ImageEnv, scale: f64) -> ImageKey {
+    pub(crate) fn image_key(&self, spec: &Spec, env: &ImageEnv, scale: f64) -> ImageKey {
         let plist = spec.values.iter()
             .filter(|(k, _)| ![":animate-buffer", ":animate-tardiness", ":animate-position"].contains(&k.as_str()))
             .map(|(k, v)| (k.clone(), self.key_value(*v, 0))).collect();

@@ -369,6 +369,20 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
                                                  (buffer-string))))))
       (ignore-errors (delete-directory tmp t)))))
 
+(ert-deftest romacs-remote-test-shell-command-runs-where-it-was-asked ()
+  "The output buffer's own directory does not say where the command runs."
+  (let ((tmp (file-name-as-directory (make-temp-file "romacs-remote-proc-" t)))
+        (output (generate-new-buffer " *remote output*")))
+    (unwind-protect
+        (pcase-dolist (`(,prefix ,name) '(("" "here") ("/mock:one:" "one") ("/mock:two:" "two")))
+          (let ((default-directory (concat prefix tmp name "/")))
+            (make-directory default-directory)
+            (write-region "" nil (concat tmp name "/in-" name) nil 'silent)
+            (shell-command "ls" output)
+            (should (equal (with-current-buffer output (buffer-string)) (concat "in-" name "\n")))))
+      (kill-buffer output)
+      (delete-directory tmp t))))
+
 (ert-deftest romacs-remote-test-dashboard-renders ()
   "Interactive `romacs-remote' dashboard renders without error."
   (save-window-excursion
@@ -476,7 +490,7 @@ VC says that it failed and takes the file for unregistered."
     (unwind-protect
         (with-current-buffer buffer
           (add-hook 'after-save-hook (lambda () (setq ran t)) nil t)
-          (let ((inhibit-read-only t)) (insert "text"))
+          (insert "text")
           (cl-letf (((symbol-function 'romacs--remote-open-probe)
                      (lambda (&rest _) (signal 'file-error '("Probing" "Connection lost")))))
             (save-buffer))
@@ -485,6 +499,159 @@ VC says that it failed and takes the file for unregistered."
       (with-current-buffer buffer (set-buffer-modified-p nil))
       (kill-buffer buffer)
       (delete-file tmp))))
+
+(defmacro romacs-remote-test--visiting (spec &rest body)
+  "Run BODY with (DIR REMOTE) of SPEC a new directory and its remote name.
+Kill the buffers BODY leaves visiting files there."
+  (declare (indent 1) (debug ((symbolp symbolp) body)))
+  (pcase-let ((`(,dir ,remote) spec))
+    `(let* ((,dir (file-name-as-directory (make-temp-file "romacs-remote-visit-" t)))
+            (,remote (concat "/mock:local:" ,dir)))
+       (unwind-protect (progn ,@body)
+         (dolist (buffer (buffer-list))
+           (when (string-prefix-p ,remote (or (buffer-file-name buffer) ""))
+             (with-current-buffer buffer (set-buffer-modified-p nil))
+             (kill-buffer buffer)))
+         (delete-directory ,dir t)))))
+
+(defun romacs-remote-test--contents (file)
+  "The text of the local FILE."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun romacs-remote-test--find-file (file)
+  "Visit FILE as a user at the keyboard does, without the pause for its message."
+  (let ((noninteractive nil) (auto-save-default nil))
+    (cl-letf (((symbol-function 'sit-for) #'always))
+      (find-file-noselect file))))
+
+(ert-deftest romacs-remote-test-modes-are-the-hosts ()
+  "`file-modes' tells every permission bit, and nil of a missing file."
+  (romacs-remote-test--visiting (dir remote)
+    (should-not (file-modes (concat remote "f")))
+    (write-region "" nil (concat dir "f") nil 'silent)
+    (dolist (modes '(#o000 #o444 #o644 #o755 #o4755 #o4644 #o2711 #o2640 #o1777 #o1666))
+      (set-file-modes (concat remote "f") modes)
+      (should (equal (list modes (file-modes (concat dir "f")))
+                     (list (file-modes (concat remote "f")) modes))))))
+
+(ert-deftest romacs-remote-test-visit-edit-and-save ()
+  "A writable file is edited and saved, with a backup, and keeps its modes."
+  (romacs-remote-test--visiting (dir remote)
+    (write-region "old\n" nil (concat dir "f") nil 'silent)
+    (set-file-modes (concat dir "f") #o640)
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "f"))
+      (should-not buffer-read-only)
+      (insert "new ")
+      (let ((make-backup-files t)) (save-buffer))
+      (should (equal (romacs-remote-test--contents (concat dir "f")) "new old\n"))
+      (should (equal (romacs-remote-test--contents (concat dir "f~")) "old\n"))
+      (should (= (file-modes (concat dir "f")) #o640))
+      ;; Changed on the host meanwhile, it is saved only if the user says so.
+      (write-region "theirs\n" nil (concat dir "f") nil 'silent)
+      (set-file-times (concat dir "f") 1000000000)
+      (insert "mine ")
+      (cl-letf (((symbol-function 'yes-or-no-p) #'ignore))
+        (should-error (save-buffer) :type 'user-error))
+      (should (equal (romacs-remote-test--contents (concat dir "f")) "theirs\n")))))
+
+(ert-deftest romacs-remote-test-visit-without-permission ()
+  "A file its user may not write opens read-only, one they may not read not at all."
+  (skip-when (zerop (user-uid)))
+  (romacs-remote-test--visiting (dir remote)
+    (write-region "text" nil (concat dir "f") nil 'silent)
+    (set-file-modes (concat dir "f") #o444)
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "f"))
+      (should buffer-read-only)
+      (should (equal (buffer-string) "text")))
+    (write-region "text" nil (concat dir "g") nil 'silent)
+    (set-file-modes (concat dir "g") #o000)
+    (should (string-search "not readable"
+                           (error-message-string
+                            (should-error (romacs-remote-test--find-file (concat remote "g")) :type 'file-error))))
+    (should-not (get-file-buffer (concat remote "g")))))
+
+(ert-deftest romacs-remote-test-visit-a-missing-file ()
+  "Visiting a missing file gives an empty buffer that a save creates."
+  (romacs-remote-test--visiting (dir remote)
+    (let ((file (concat remote "new")))
+      (with-current-buffer (romacs-remote-test--find-file file)
+        (should (equal (list buffer-file-name buffer-read-only (buffer-string)) (list file nil "")))
+        (should (equal default-directory remote))
+        (insert "text\n")
+        (save-buffer)
+        (should (equal (romacs-remote-test--contents (concat dir "new")) "text\n"))
+        (should (verify-visited-file-modtime))
+        (kill-buffer))
+      (with-current-buffer (romacs-remote-test--find-file file)
+        (should (equal (list buffer-read-only (buffer-string)) '(nil "text\n")))))
+    ;; Created on the host meanwhile, it is saved only if the user says so.
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "raced"))
+      (insert "mine")
+      (write-region "theirs" nil (concat dir "raced") nil 'silent)
+      (cl-letf (((symbol-function 'yes-or-no-p) #'ignore))
+        (should-error (save-buffer) :type 'user-error))
+      (should (equal (romacs-remote-test--contents (concat dir "raced")) "theirs")))))
+
+(ert-deftest romacs-remote-test-visit-below-a-missing-directory ()
+  "Saving below a missing directory offers to make it; a file is no directory."
+  (romacs-remote-test--visiting (dir remote)
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "sub/f"))
+      (insert "text")
+      (let (asked)
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) nil)))
+          (should-error (save-buffer)))
+        (should (string-search (format-message "Directory `%ssub/' does not exist" remote) asked)))
+      (should-not (file-exists-p (concat dir "sub")))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)) (save-buffer))
+      (should (file-exists-p (concat dir "sub/f"))))
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "sub/f/below"))
+      (insert "text")
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (should-error (save-buffer) :type 'file-error))
+      (should (equal (romacs-remote-test--contents (concat dir "sub/f")) "text")))))
+
+(ert-deftest romacs-remote-test-visit-a-file-lately-missing ()
+  "A file made on the host since it was found missing does not pass for missing."
+  (skip-when (zerop (user-uid)))
+  (romacs-remote-test--visiting (dir remote)
+    (let ((file (concat remote "sub/f")))
+      (should-not (file-exists-p file))
+      (make-directory (concat dir "sub"))
+      (write-region "theirs" nil (concat dir "sub/f") nil 'silent)
+      (set-file-modes (concat dir "sub/f") #o200)
+      (should-error (romacs-remote-test--find-file file) :type 'file-error)
+      (should-not (get-file-buffer file)))))
+
+(ert-deftest romacs-remote-test-a-failed-revert-keeps-the-edits ()
+  "A file gone as it is read again leaves its buffer modified, visited as before."
+  (romacs-remote-test--visiting (dir remote)
+    (dolist (reread (list (lambda (_file) (revert-buffer t t))
+                          (lambda (file) (insert-file-contents file t nil nil 'if-regular))
+                          (lambda (file) (insert-file-contents file t nil nil t))))
+      (write-region "theirs" nil (concat dir "f") nil 'silent)
+      (with-current-buffer (romacs-remote-test--find-file (concat remote "f"))
+        (insert "mine ")
+        (let ((time (visited-file-modtime))
+              (read (symbol-function 'romacs--remote-read-file-text)))
+          (cl-letf (((symbol-function 'romacs--remote-read-file-text)
+                     (lambda (file &rest args)
+                       (delete-file (concat dir "f"))
+                       (romacs--remote-invalidate file)
+                       (apply read file args))))
+            (should-error (funcall reread buffer-file-name) :type 'file-missing))
+          (should (equal (list (buffer-string) (buffer-modified-p) (visited-file-modtime))
+                         (list "mine theirs" t time))))
+        (set-buffer-modified-p nil)
+        (kill-buffer)))))
+
+(ert-deftest romacs-remote-test-a-lost-host-names-no-buffer ()
+  "A read that fails for want of a host does not pass for a missing file."
+  (with-temp-buffer
+    (cl-letf* ((lost (lambda (&rest _) (signal 'file-error '("Reading" "Connection lost"))))
+               ((symbol-function 'romacs--remote-read-file-text) lost)
+               ((symbol-function 'romacs--remote-stat) lost))
+      (should-error (insert-file-contents "/mock:local:/f" t) :type 'file-error))
+    (should-not buffer-file-name)))
 
 (ert-deftest romacs-remote-test-a-process-that-never-started-leaves-nothing ()
   "Neither a missing program nor a quit leaves a process or its stderr pipe."
@@ -520,12 +687,78 @@ and the regexp registered beforehand is the library's own."
   (write-region (string-join (cons "#!/bin/sh" lines) "\n") nil file nil 'silent)
   (set-file-modes file #o755))
 
+(defun romacs-remote-test--in-child (home form)
+  "Return what FORM prints in a Romacs of its own, whose home is HOME.
+An `ssh' of the test's own runs what it is given here, with the same home."
+  (romacs-remote-test--script (concat home "bin/ssh")
+                              "while [ \"$1\" != -- ]; do shift; done; shift"
+                              "exec sh -c \"$*\"")
+  (let ((process-environment
+         (append (list (concat "HOME=" home) (concat "XDG_RUNTIME_DIR=" home)
+                       (concat "XDG_CACHE_HOME=" home "cache")
+                       (concat "PATH=" home "bin:" (getenv "PATH")))
+                 process-environment))
+        (default-directory "/"))
+    (with-temp-buffer
+      (should (zerop (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                   "-Q" "--batch" "--eval" (prin1-to-string form))))
+      (buffer-string))))
+
+(defun romacs-remote-test--python-agent (file)
+  "Make FILE a `romacs-remote' that is the Python agent."
+  (let ((agent (expand-file-name "../../../crates/romacs-remote/src/fallback_agent.py"
+                                 (file-name-directory (symbol-file 'romacs-remote-test--script)))))
+    (romacs-remote-test--script file (concat "exec python3 -u " (shell-quote-argument agent)))))
+
+(defun romacs-remote-test--on-python-host (form)
+  "Return the value FORM has in a Romacs of its own, read back from its output.
+Its host \"box\" is this machine, served by the Python agent, which tells of
+no change.  In FORM, `dir' is a directory there, and `write' makes a file
+of a local name hold a text unseen by the client."
+  (let ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t))))
+    (unwind-protect
+        (progn
+          (romacs-remote-test--python-agent (concat home "bin/romacs-remote"))
+          (car (read-from-string
+                (romacs-remote-test--in-child
+                 home `(let ((dir ,home))
+                         (require 'romacs-remote)
+                         (defun write (file text) (write-region text nil file nil 'silent))
+                         (defun text (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))
+                         (prin1 ,form))))))
+      (delete-directory home t))))
+
+(ert-deftest romacs-remote-test-two-names-of-one-host ()
+  "A file renamed or copied onto itself, by its host's other name, keeps its text."
+  (should (romacs-remote--same-host-p "/ssh:u@box#22:/a" "/scp:u@box#22:/b"))
+  (dolist (other '("/ssh:v@box#22:/a" "/ssh:u@box#23:/a" "/ssh:u@box:/a" "/ssh:east|ssh:u@box#22:/a" "/a"))
+    (should-not (romacs-remote--same-host-p "/ssh:u@box#22:/a" other)))
+  (should (equal (romacs-remote-test--on-python-host
+                  '(let ((ssh (concat "/ssh:box:" dir "f")) (scp (concat "/scp:box:" dir "f")))
+                     (write (concat dir "f") "text")
+                     (rename-file ssh scp t)
+                     (list (file-equal-p ssh scp)
+                           (condition-case nil (copy-file ssh scp t) (file-error 'refused))
+                           (text (concat dir "f")))))
+                 '(t refused "text"))))
+
+(ert-deftest romacs-remote-test-a-new-file-spares-one-made-meanwhile ()
+  "What must be new is not written over a file made since it was found missing."
+  (should (equal (romacs-remote-test--on-python-host
+                  '(mapcar (lambda (new)
+                             (let* ((local (concat dir (symbol-name new))) (file (concat "/ssh:box:" local)) asked)
+                               (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (setq asked t) nil)))
+                                 (list (file-exists-p file)
+                                       (progn (write local "theirs")
+                                              (condition-case nil (write-region "" nil file nil 0 nil new)
+                                                (file-already-exists 'refused)))
+                                       asked (text local)))))
+                           '(excl ask)))
+                 '((nil refused nil "theirs") (nil refused t "theirs")))))
+
 (ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
-  "The command reads a host and upgrades it, though its agent speaks version 1.
-An `ssh' of the test's own runs what it is given here, with a home of its own."
+  "The command reads a host and upgrades it, though its agent speaks version 1."
   (let* ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t)))
-         (agent (expand-file-name "../../../crates/romacs-remote/src/fallback_agent.py"
-                                  (file-name-directory (symbol-file 'romacs-remote-test--script))))
          (deployed (concat home "deployed"))
          (form `(progn
                   (require 'romacs-remote-ui)
@@ -536,27 +769,17 @@ An `ssh' of the test's own runs what it is given here, with a home of its own."
                   (princ (condition-case err (expand-file-name "/ssh:old:~/")
                            (error (error-message-string err))))
                   (call-interactively #'romacs-remote-deploy)
-                  (princ (concat "\nThen " (expand-file-name "/ssh:old:~/")))))
-         (process-environment
-          (append (list (concat "HOME=" home) (concat "XDG_RUNTIME_DIR=" home)
-                        (concat "XDG_CACHE_HOME=" home "cache")
-                        (concat "PATH=" home "bin:" (getenv "PATH")))
-                  process-environment))
-         (default-directory "/"))
+                  (princ (concat "\nThen " (expand-file-name "/ssh:old:~/"))))))
     (unwind-protect
-        (with-temp-buffer
+        (progn
           (make-directory (concat home ".ssh"))
           (write-region "Host old\n" nil (concat home ".ssh/config") nil 'silent)
-          (romacs-remote-test--script (concat home "bin/ssh")
-                                      "while [ \"$1\" != -- ]; do shift; done; shift"
-                                      "exec sh -c \"$*\"")
           (romacs-remote-test--script (concat home "bin/romacs-remote")
                                       "printf 'RMTR\\001\\000\\000'; exec cat")
-          (romacs-remote-test--script deployed (concat "exec python3 -u " (shell-quote-argument agent)))
-          (should (zerop (call-process (expand-file-name invocation-name invocation-directory) nil t nil
-                                       "-Q" "--batch" "--eval" (prin1-to-string form))))
-          (should (string-search "speaks protocol version 1" (buffer-string)))
-          (should (string-search "Then /ssh:old:/" (buffer-string))))
+          (romacs-remote-test--python-agent deployed)
+          (let ((said (romacs-remote-test--in-child home form)))
+            (should (string-search "speaks protocol version 1" said))
+            (should (string-search "Then /ssh:old:/" said))))
       (delete-directory home t))))
 
 (provide 'romacs-remote-tests)

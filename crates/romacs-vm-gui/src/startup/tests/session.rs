@@ -105,7 +105,7 @@ startup_order_tests! {
 /// A session restored from its world takes GNU's startup steps under its own
 /// HOME and locale: its directory is there, its per-user directory is under
 /// its HOME, and its coding systems are its locale's.  That the world holds
-/// nothing of its builder's is tests/world_build.rs
+/// nothing of its builder's is `tests/world_build.rs`
 /// `a_gui_world_serves_a_session_however_it_was_started`.
 #[test]
 fn a_session_takes_its_startup_steps_under_its_own_home_and_locale() {

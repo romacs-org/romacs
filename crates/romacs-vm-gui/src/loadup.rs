@@ -105,7 +105,7 @@ pub fn load_sites(source: &str) -> Result<(Vec<Span>, Vec<Site>), String> {
 /// The wrapper every rewritten load site calls. Plain functions only, defined
 /// before GNU's byte-run.el replaces `defun`. Each site appends one entry to
 /// `romacs-loadup--log`: (SITE . ok), (SITE . absent) or (SITE error DATA).
-const WRAPPER: &str = r#"
+const WRAPPER: &str = r"
 (setq romacs-loadup--log nil)
 (defun romacs-loadup--load (site file &optional noerror nomessage nosuffix must-suffix)
   (condition-case romacs-loadup--error
@@ -119,7 +119,7 @@ const WRAPPER: &str = r#"
      (if (memq (car romacs-loadup--error) '(file-error file-missing))
          (signal (car romacs-loadup--error) (cdr romacs-loadup--error)))
      nil)))
-"#;
+";
 
 /// Rewrite every load site of `form_text` (which starts at `offset` in
 /// loadup.el) to call the wrapper with its site index.

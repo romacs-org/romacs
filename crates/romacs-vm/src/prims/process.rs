@@ -560,9 +560,11 @@ fn proc_unsent(cx, process: Value) { cx.process_unsent(process) }}
 defsubr! { name = "romacs--proc-send-eof", gnu = "process.c:7441", effect = Global,
 fn proc_send_eof(cx, process: Value) { cx.process_send_eof(process)?; Ok(process) }}
 
+// SIGNAL is a number or a name, for one whose number differs between systems.
 defsubr! { name = "romacs--proc-signal", gnu = "process.c:7096", effect = Global,
-fn proc_signal(cx, process: Value, signo: Integer, current_group: Value) {
-    cx.process_send_signal(process, super::system_process::signal_code(signo)?, current_group)
+fn proc_signal(cx, process: Value, signal: Value, current_group: Value) {
+    let signo = super::system_process::signal_number(cx, signal)?;
+    cx.process_send_signal(process, signo, current_group)
 }}
 
 defsubr! { name = "romacs--proc-kill-for-delete", gnu = "process.c:1129", effect = Global,

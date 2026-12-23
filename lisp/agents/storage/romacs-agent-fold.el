@@ -264,12 +264,15 @@ asked of one at a time, never every row."
          (load (seq-remove (lambda (dir) (romacs-agent--unloaded-p dir listed marked live)) dirs)))
     load))
 
+(defvar romacs-agent--chat-open-function nil
+  "Function of a session saying whether this editor shows it in a chat.")
+
 (defun romacs-agent--holds-p (session)
   "Whether SESSION holds anything only memory has: a connection, a chat,
 work queued or dispatched, an approval asked, a renewal, a start or a
 switch under way, state not yet kept, or an attach or relaunch going."
   (or (process-live-p (romacs-agent-connection session))
-      (buffer-live-p (romacs-agent-buffer session))
+      (and romacs-agent--chat-open-function (funcall romacs-agent--chat-open-function session))
       (memq (romacs-agent-state session) '(starting running))
       (romacs-agent-queue session) (romacs-agent-dispatch session)
       (> (hash-table-count (romacs-agent-approvals session)) 0)

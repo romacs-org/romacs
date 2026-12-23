@@ -758,6 +758,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn this_process_runs_and_an_unused_pid_does_not() {
+        assert!(process_alive(std::process::id(), None));
+        assert!(!process_alive(999_999_999, None));
+    }
+
+    #[test]
     fn a_watched_process_is_told_of_once_it_ends_and_not_before() {
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         let (told, heard) = std::sync::mpsc::channel();

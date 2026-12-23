@@ -32,6 +32,12 @@ impl Leaf<'_> {
             _ => unreachable!(),
         }))
     }
+    /// Every buffer's mode line, or BUFFER's alone when it is not nil, is to
+    /// be updated (`bset_update_mode_line`).
+    pub(crate) fn update_mode_lines(&mut self, buffer: Value) {
+        if buffer == Value::NIL { self.vm.force_mode_line_update(true); } else { self.vm.bump_mode_line_tick(buffer); }
+    }
+
     pub fn set_buffer_modified(&mut self, flag: Value, redisplay: bool) -> std::result::Result<(), Fault> {
         // Intern before borrowing buffer storage; no raw Value is retained.
         let autosaved = self.intern("autosaved");

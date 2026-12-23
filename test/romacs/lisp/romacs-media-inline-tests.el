@@ -89,6 +89,20 @@
             (should-not romacs-media-inline--overlay)))
       (delete-file file))))
 
+(ert-deftest romacs-media-inline-failure-after-its-overlay-went ()
+  "A failure releases playback whose overlay already left the text."
+  (with-temp-buffer
+    (insert "clip")
+    (let (owner fail)
+      (cl-letf (((symbol-function 'romacs-media-client-open)
+                 (lambda (_source _ready _status error) (setq owner (current-buffer) fail error))))
+        (romacs-media-inline--start 1 5 "clip"))
+      (remove-overlays)
+      (with-current-buffer owner (funcall fail "No stream"))
+      (should-not (buffer-live-p owner))
+      (should-not romacs-media-inline--overlay)
+      (should-not (memq #'romacs-media-inline--check before-change-functions)))))
+
 (ert-deftest romacs-media-inline-local-url ()
   (let ((file (make-temp-file "media clip" nil ".mp4")))
     (unwind-protect

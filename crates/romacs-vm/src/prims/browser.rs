@@ -139,9 +139,10 @@ fn romacs_browser_cef_runtime(cx, dirs: Value) { cx.browser_cef_runtime(dirs) }}
 defsubr! { name = "romacs-browser--shutdown", gnu = "romacs:browser", effect = Global,
 fn romacs_browser_shutdown(cx) { cx.browser_do(|host| { host.shutdown(); Ok(()) }) }}
 
-// The browser helper: (:running BOOL :starting BOOL :pages N :cef-dir DIR
-// :cef-version VERSION :note TEXT :headless TEXT :paints N :paints-dropped N
-// :error TEXT).  :starting says a helper is being started, :pages counts
+// The browser helper: (:running BOOL :starting BOOL :generation N :pages N
+// :cef-dir DIR :cef-version VERSION :note TEXT :headless TEXT :paints N
+// :paints-dropped N :error TEXT).  :starting says a helper is being started,
+// :generation is another number for each one started, :pages counts
 // the pages held, live or dead and not yet closed, :note tells of a
 // temporary profile, :headless says why a window's helper paints nothing
 // the window shows, :paints and :paints-dropped count the paints delivered

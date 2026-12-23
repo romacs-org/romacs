@@ -598,7 +598,7 @@ nothing.  TEXT is wiped."
     (when text (clear-string text))))
 
 (defun romacs-pass-edit-save ()
-  "Store the buffer's text as its entry, and kill the buffer.
+  "Store the buffer's whole text as its entry, and kill the buffer.
 The buffer is read-only while pass stores it, so what is stored is
 what it shows."
   (interactive nil romacs-pass-edit-mode)
@@ -606,7 +606,7 @@ what it shows."
     (user-error "%s is still being decrypted" romacs-pass--edited))
   (let ((buffer (current-buffer))
         (entry romacs-pass--edited)
-        (text (buffer-substring-no-properties (point-min) (point-max))))
+        (text (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
     (romacs-pass--wiping
      (list text)
      (lambda ()
