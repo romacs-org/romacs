@@ -162,7 +162,7 @@
         (list '(function-item :tag "WebPositive" :value browse-url-webpositive)))
     (function-item :tag "Text browser in an xterm window"
 		   :value browse-url-text-xterm)
-    (function-item :tag "Text browser in an Emacs window"
+    (function-item :tag "Text browser in a window"
 		   :value browse-url-text-emacs)
     (function-item :tag "KDE" :value browse-url-kde)
     (function-item :tag "Elinks" :value browse-url-elinks)
@@ -226,14 +226,14 @@ This variable uses the same syntax as the
 `browse-url-mailto-function' variable is nil, that variable will
 be used instead."
   :type '(choice
-	  (function-item :tag "Emacs Mail" :value browse-url-mail)
+	  (function-item :tag "Built-in mail" :value browse-url-mail)
 	  (function-item :tag "None" nil))
   :version "24.1")
 
 (defcustom browse-url-man-function 'browse-url-man
   "Function to display man: links."
   :type '(radio
-          (function-item :tag "Emacs Man" :value browse-url-man)
+          (function-item :tag "Built-in man" :value browse-url-man)
           (const :tag "None" nil)
           (function :tag "Other function"))
   :version "26.1")
@@ -241,7 +241,7 @@ be used instead."
 (defcustom browse-url-irc-function 'browse-url-irc
   "Function to open an irc:// link."
   :type '(choice
-          (function-item :tag "Emacs IRC" :value browse-url-irc)
+          (function-item :tag "Built-in IRC" :value browse-url-irc)
           (const :tag "None" nil)
           (function :tag "Other function"))
   :version "29.1")
@@ -281,7 +281,7 @@ be tested in turn, allowing more than one transformation to be made."
   :version "31.1")
 
 (defcustom browse-url-browser-display nil
-  "The X display for running the browser, if not same as Emacs's."
+  "The X display for running the browser, if not same as Romacs's."
   :type '(choice string (const :tag "Default" nil)))
 
 (defcustom browse-url-mozilla-program "mozilla"
@@ -496,7 +496,7 @@ for privacy's sake."
 
 (defcustom browse-url-text-emacs-args (and (not window-system)
 					   '("-show_cursor"))
-  "A list of strings defining options for a text browser in an Emacs buffer.
+  "A list of strings defining options for a text browser in a buffer.
 
 The default is none in a window system, otherwise `-show_cursor' to
 indicate the position of the current link in the absence of
@@ -541,7 +541,7 @@ highlighting, assuming the normal default for showing the cursor."
 (defun browse-url--browser-kind (function url)
   "Return the browser kind of a browser FUNCTION for URL.
 The browser kind is either `internal' (the browser runs inside
-Emacs), `external' (the browser is spawned in an external
+Romacs), `external' (the browser is spawned in an external
 process), or nil (we don't know)."
   (let ((kind (if (symbolp function)
                   (get function 'browse-url-browser-kind))))
@@ -592,9 +592,9 @@ process), or nil (we don't know)."
     ("\\`man:" . browse-url--man)
     ("\\`irc6?s?://" . browse-url--irc)
     (browse-url--non-html-file-url-p . browse-url-emacs))
-  "Like `browse-url-handlers' but populated by Emacs and packages.
+  "Like `browse-url-handlers' but populated by Romacs and packages.
 
-Emacs and external packages capable of browsing certain URLs
+Romacs and external packages capable of browsing certain URLs
 should place their entries in this alist rather than
 `browse-url-handlers' which is reserved for the user.")
 
@@ -628,8 +628,8 @@ function symbol has the symbol-property `browse-url-browser-kind'
 set to KIND.
 
 Currently, it also consults `browse-url-browser-function' first
-if it is set to an alist, although this usage is deprecated since
-Emacs 28.1 and will be removed in a future release."
+if it is set to an alist, although this usage is deprecated and will
+be removed in a future release."
   (catch 'custom-url-handler
     (dolist (rxpred-handler
              (append
@@ -1074,7 +1074,7 @@ The optional NEW-WINDOW argument is not used."
 (defun browse-url-process-environment ()
   "Set DISPLAY in the environment to the X display the browser will use.
 This is either the value of variable `browse-url-browser-display' if
-non-nil, or the same display as Emacs if different from the current
+non-nil, or the same display as Romacs if different from the current
 environment, otherwise just use the current environment."
   (let ((display (or browse-url-browser-display (browse-url-emacs-display))))
     (if display
@@ -1088,10 +1088,10 @@ environment, otherwise just use the current environment."
       process-environment)))
 
 (defun browse-url-emacs-display ()
-  "Return the X display Emacs is running on.
+  "Return the X display Romacs is running on.
 This is nil if the display is the same as the DISPLAY environment variable.
 
-Actually Emacs could be using several displays; this just returns the
+Actually Romacs could be using several displays; this just returns the
 one showing the selected frame."
   (let ((display (cdr-safe (assq 'display (frame-parameters)))))
     (and (not (equal display (getenv "DISPLAY")))
@@ -1472,7 +1472,7 @@ If the selected frame isn't a GTK frame, fall back to
 
 ;;;###autoload
 (defun browse-url-emacs (url &optional same-window)
-  "Ask Emacs to load URL into a buffer and show it in another window.
+  "Ask Romacs to load URL into a buffer and show it in another window.
 Optional argument SAME-WINDOW non-nil means show the URL in the
 currently selected window instead."
   (interactive (browse-url-interactive-arg "URL: "))
@@ -1592,7 +1592,7 @@ with: those `browse-url--mail-headers' names, each header on one line."
 
 ;;;###autoload
 (defun browse-url-mail (url &optional new-window)
-  "Open a new mail message buffer within Emacs for the RFC 2368 URL.
+  "Open a new mail message buffer within Romacs for the RFC 2368 URL.
 Default to using the mailto: URL around or before point as the
 recipient's address.  Supplying a non-nil interactive prefix argument
 will cause the mail to be composed in another window rather than the

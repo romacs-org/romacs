@@ -19,7 +19,7 @@ fn a_romacs_primitive_is_documented_by_the_comment_above_its_defsubr() {
     let mut vm = Vm::new();
     // The comment's lines, each less its `// ', joined by newlines.
     assert_eq!(documentation(&mut vm, "romacs--pointer"),
-        "Where the pointer is over the host frame, in pixels: (X . Y), as GNU's\n\
+        "Where the pointer is over the host frame, in pixels: (X . Y), as\n\
          `mouse_position_hook' finds it; nil with no pointer over the frame, or no display.");
     for (function, start) in [
         ("romacs-syntax-summaries-stats", "Counters of the current buffer's syntax summaries"),

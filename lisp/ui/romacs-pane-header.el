@@ -675,14 +675,14 @@ back what it had once the ruler goes, unless it chose since."
 
 (defconst romacs-pane-header--compat-vars
   '(global-mode-string mode-line-misc-info mode-line-modes mode-line-process minor-mode-alist)
-  "GNU variables segments show, watched so a change shows.")
+  "Mode line variables segments show, watched so a change shows.")
 (defconst romacs-pane-header--icon-vars '(romacs-icons-source romacs-icons-ascii romacs-icons--font)
   "Variables the glyphs follow.")
 (defvar romacs-pane-header--gnu-modes
   (and (boundp 'mode-line-modes) (remq (assq 'compilation-in-progress mode-line-modes) (copy-sequence mode-line-modes)))
-  "GNU's `mode-line-modes', which the `minor-modes' segment shows.")
+  "The value of `mode-line-modes', which the `minor-modes' segment shows.")
 (defvar romacs-pane-header--gnu-misc (and (default-boundp 'mode-line-misc-info) (default-value 'mode-line-misc-info))
-  "GNU's `mode-line-misc-info', which the `global-mode' segment shows.")
+  "The value of `mode-line-misc-info', which the `global-mode' segment shows.")
 (defvar romacs-pane-header-mode-line-format '((:eval (or (romacs--pane-header-text) "")))
   "The mode line `romacs-pane-header-mode' installs: Rust splices in the
 window's header segments, which the `none' style shows there.")

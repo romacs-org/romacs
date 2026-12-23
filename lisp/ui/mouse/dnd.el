@@ -72,7 +72,7 @@ if some action was made, or nil if the URL is ignored."
   "The function to call when opening a file on a remote machine.
 The function will be called with two arguments, URI and ACTION.
 See `dnd-open-file' for details.
-If nil, then dragging remote files into Emacs will result in an error.
+If nil, then dragging remote files into Romacs will result in an error.
 Predefined functions are `dnd-open-local-file' and `dnd-open-remote-url'.
 `dnd-open-local-file' attempts to open a remote file using its UNC name and
 is the default on MS-Windows.  `dnd-open-remote-url' uses `url-handler-mode'
@@ -168,8 +168,7 @@ If no match is found, just call `dnd-insert-text'.  WINDOW is
 where the drop happened, ACTION is the action for the drop, URL
 is what has been dropped.  Returns ACTION.
 
-This function has been obsolete since Emacs 30.1; it has been
-supplanted by `dnd-handle-multiple-urls'."
+This function is obsolete; use `dnd-handle-multiple-urls' instead."
   (let (ret)
     (or
      (catch 'done
@@ -409,7 +408,7 @@ This may also be a list of files, if multiple files were dragged.
 It can't be removed immediately after the drag-and-drop operation
 completes, since there is no way to determine when the drop
 target has finished opening it.  So instead, this file is removed
-when Emacs exits or the user drags another file.")
+when Romacs exits or the user drags another file.")
 
 (defun dnd-remove-last-dragged-remote-file ()
   "Remove the local copy of the last remote file to be dragged.
@@ -429,7 +428,7 @@ in that list instead."
 (defun dnd-begin-text-drag (text &optional frame action allow-same-frame)
   "Begin dragging TEXT from FRAME.
 Initiate a drag-and-drop operation allowing the user to drag text
-from Emacs to another program (the drop target), then block until
+from Romacs to another program (the drop target), then block until
 the drop is completed or is canceled.
 
 If the drop completed, return the action that the drop target
@@ -463,7 +462,7 @@ currently being held down.  It should only be called upon a
 This function is only supported on X Windows, macOS/GNUstep, and Haiku;
 on all other platforms it will signal an error."
   (unless (fboundp 'x-begin-drag)
-    (error "Dragging text from Emacs is not supported by this window system"))
+    (error "Dragging text from Romacs is not supported by this window system"))
   (gui-set-selection 'XdndSelection text)
   (unless action
     (setq action 'copy))
@@ -488,7 +487,7 @@ on all other platforms it will signal an error."
 (defun dnd-begin-file-drag (file &optional frame action allow-same-frame)
   "Begin dragging FILE from FRAME.
 Initiate a drag-and-drop operation allowing the user to drag a file
-from Emacs to another program (the drop target), then block until
+from Romacs to another program (the drop target), then block until
 the drop happens or is canceled.
 
 Return the action that the drop target actually performed, which
@@ -508,7 +507,7 @@ can be one of the following symbols:
 Return nil if the drop was canceled.
 
 FILE is the file name that will be sent to the program where the
-drop happened.  If it is a remote file, Emacs will make a
+drop happened.  If it is a remote file, Romacs will make a
 temporary copy and pass that.  FRAME is the frame where the mouse
 is currently held down, or nil (which means to use the current
 frame).  ACTION is one of the symbols `copy', `move' or `link',
@@ -526,7 +525,7 @@ currently being held down.  It should only be called upon a
 This function is only supported on X Windows, macOS/GNUstep, and Haiku;
 on all other platforms it will signal an error."
   (unless (fboundp 'x-begin-drag)
-    (error "Dragging files from Emacs is not supported by this window system"))
+    (error "Dragging files from Romacs is not supported by this window system"))
   (dnd-remove-last-dragged-remote-file)
   (unless action
     (setq action 'copy))
@@ -596,7 +595,7 @@ FILES will be dragged.
 This function is only supported on X Windows, macOS/GNUstep, and Haiku;
 on all other platforms it will signal an error."
   (unless (fboundp 'x-begin-drag)
-    (error "Dragging files from Emacs is not supported by this window system"))
+    (error "Dragging files from Romacs is not supported by this window system"))
   (dnd-remove-last-dragged-remote-file)
   (let* ((new-files (copy-sequence files))
          (tem new-files))

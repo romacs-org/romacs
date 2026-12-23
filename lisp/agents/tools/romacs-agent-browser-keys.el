@@ -18,11 +18,11 @@
     (backspace "Backspace" 8) (delete "Delete" 46) (deletechar "Delete" 46) (insert "Insert" 45)
     (prior "PageUp" 33) (next "PageDown" 34) (end "End" 35) (home "Home" 36)
     (left "ArrowLeft" 37) (up "ArrowUp" 38) (right "ArrowRight" 39) (down "ArrowDown" 40))
-  "The keys a press names, by Emacs's name: the page's name of each, its
+  "The keys a press names, by their Elisp name: the page's name of each, its
 Windows key code and the text it types, as browser_keys.rs has them.")
 
 (defconst romacs-agent-browser-keys--characters '((9 . tab) (13 . return) (27 . escape) (127 . backspace))
-  "The characters Emacs reads for named keys: TAB, RET, ESC, DEL.")
+  "The characters Elisp reads for named keys: TAB, RET, ESC, DEL.")
 
 (defconst romacs-agent-browser-keys--punctuation
   '((?\; ?: #xBA) (?= ?+ #xBB) (?, ?< #xBC) (?- ?_ #xBD) (?. ?> #xBE) (?/ ?? #xBF) (?` ?~ #xC0)
@@ -31,9 +31,9 @@ Windows key code and the text it types, as browser_keys.rs has them.")
 one, the key code.")
 
 (defun romacs-agent-browser-keys (text)
-  "The events of TEXT, keys as Emacs writes them, or a `user-error'."
+  "The events of TEXT, keys in `kbd' notation, or a `user-error'."
   (let ((keys (condition-case nil (key-parse text) (error nil))))
-    (if (and keys (> (length keys) 0)) (append keys nil) (user-error "Not keys as Emacs writes them: %s" text))))
+    (if (and keys (> (length keys) 0)) (append keys nil) (user-error "Not keys in `kbd' notation: %s" text))))
 
 (defun romacs-agent-browser-keys--character-code (char)
   "The Windows key code of the US-layout key that types CHAR, and whether

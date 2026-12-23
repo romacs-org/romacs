@@ -1,4 +1,4 @@
-;;; time.el --- display time, load and mail indicator in mode line of Emacs  -*- lexical-binding: t -*-
+;;; time.el --- display time, load and mail indicator in the mode line  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-1987, 1993-1994, 1996, 2000-2026 Free Software
 ;; Foundation, Inc.
@@ -32,7 +32,7 @@
 (eval-when-compile (require 'subr-x))
 
 (defgroup display-time nil
-  "Display time and load in mode line of Emacs."
+  "Display time and load in the mode line."
   :group 'mode-line
   :group 'mail)
 
@@ -693,7 +693,7 @@ To turn off the world time display, go to the window and type \\[quit-window]."
 
 ;;;###autoload
 (defun emacs-uptime (&optional format here)
-  "Return a string giving the uptime of this instance of Emacs.
+  "Return a string giving the uptime of Romacs.
 FORMAT is a string to format the result, using `format-seconds'.
 For example, the Unix uptime command format is \"%D, %z%2h:%.2m\".
 If the optional argument HERE is non-nil, insert string at
@@ -710,7 +710,7 @@ point."
 
 ;;;###autoload
 (defun emacs-init-time (&optional format)
-  "Return a string giving the duration of the Emacs initialization.
+  "Return a string giving the duration of the Romacs initialization.
 FORMAT is a string to format the result, using `format'.  If nil,
 the default format \"%f seconds\" is used."
   (interactive)

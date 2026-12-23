@@ -210,7 +210,7 @@ subexpression 10."
    (list (if (integerp last-command-event) (point) last-command-event)))
   (when (null bug-reference-url-format)
     (user-error
-     "You must customize some bug-reference variables; see Emacs info node Bug Reference"))
+     "No URL to open: set `bug-reference-url-format' first"))
   (if (and (not (integerp pos)) (eventp pos))
       ;; POS is a mouse event; switch to the proper window/buffer
       (let ((posn (event-start pos)))
@@ -416,7 +416,7 @@ applicable."
   "An alist for setting up `bug-reference-mode' in mail modes.
 
 This takes action if `bug-reference-mode' is enabled in group and
-message buffers of Emacs mail clients.  Currently, Gnus and Rmail
+message buffers of mail clients.  Currently, Gnus and Rmail
 are supported.
 
 Each element has the form

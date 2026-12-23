@@ -170,7 +170,7 @@ If LIMIT is given, omit longer signatures.  Never read documentation."
          (proper-list-p args) (not (memq nil (mapcar #'symbolp args))) args)))
 
 (defconst romacs-call--thread-hint
-  "Romacs lacks GNU Lisp threads (VM2-THREAD1). For pure work on snapshot data \
+  "Romacs has no Lisp threads (VM2-THREAD1). For pure work on snapshot data \
 (VM2-ISOLATE), bind future to (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
 Pass data separately, never a closure. Keep live buffers and UI on the main VM. \
 Register (isolate-on-done future (lambda (done) (funcall callback (isolate-await done)))) \

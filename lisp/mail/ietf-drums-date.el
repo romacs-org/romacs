@@ -133,8 +133,8 @@ which is permitted by default.
 
 The result is a list of (SEC MIN HOUR DAY MON YEAR DOW DST TZ),
 which can be accessed as a decoded-time defstruct (q.v.),
-e.g. `decoded-time-year' to extract the year, and turned into an
-Emacs timestamp by `encode-time'.
+e.g. `decoded-time-year' to extract the year, and turned into a
+timestamp by `encode-time'.
 
 The strict syntax for RFC5322 is as follows:
 

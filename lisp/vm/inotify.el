@@ -1,4 +1,4 @@
-;;; inotify.el --- GNU inotify.c: file notification on GNU/Linux  -*- lexical-binding: t -*-
+;;; inotify.el --- file notification on Linux  -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
@@ -29,7 +29,7 @@
     (moved-to . #x80) (create . #x100) (delete . #x200)
     (delete-self . #x400) (move-self . #x800) (unmount . #x2000)
     (q-overflow . #x4000) (ignored . #x8000) (isdir . #x40000000))
-  "<sys/inotify.h>'s event bits, by GNU's aspect names.")
+  "<sys/inotify.h>'s event bits, by aspect name.")
 
 (defconst romacs--inotify-request-masks
   '((move . #xc0) (close . #x18) (onlydir . #x1000000)
@@ -43,12 +43,12 @@
 aspects come in its reverse.")
 
 (defvar romacs--inotify-watch-list nil
-  "GNU inotify.c watch_list: ((WD . WATCHES) ...), WATCHES sorted by ID,
+  "The watch list: ((WD . WATCHES) ...), WATCHES sorted by ID,
 each (ID FILE-NAME CALLBACK MASK).  The kernel gives one WD per file, so
 the ID tells apart the watches sharing it.")
 
 (defvar romacs--special-events nil
-  "GNU's keyboard buffer for special events: those `insert-special-event'
+  "The keyboard buffer for special events: those `insert-special-event'
 stored and file notification events read from the instance, not yet
 handled, oldest first.  An event's error leaves the rest here.")
 

@@ -84,7 +84,7 @@ innermost-loop checks, which need recursive minibuffers)."
 (defun romacs--minibuf-bind-keys ()
   "Bind C-g, C-j and RET in the top-level `minibuffer-local-map' where
 nothing binds them, once per VM, on its first minibuffer read, unless
-GNU's minibuffer.el loaded, whose bindings a user may since have
+minibuffer.el loaded, whose bindings a user may since have
 removed.  Calling a keymap primitive at prelude time would install
 Romacs's `global-map' and `esc-map' before subr.el can define them."
   (let ((map (default-toplevel-value 'minibuffer-local-map)))

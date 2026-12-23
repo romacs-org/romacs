@@ -510,6 +510,7 @@ G = 'vanished'
 GONE = [f'tools/{G}-tool', f'lisp/files/{G}-library.el', f'test/packages/gnosis/gnosis-test-{G}.el',
         f'tools/tests/test_{G}.py', f'crates/romacs-vm-gui/tests/{G}-test.el', f'crates/romacs-vm-gui/tests/{G}.rs']
 UNMAPPED = 'tools/check-derived'
+QUICK_HOST = check.quick_host
 
 
 class Quick(unittest.TestCase):
@@ -598,6 +599,18 @@ class Quick(unittest.TestCase):
                 stage.return_value = (status, 'desktop', [])
                 self.assertEqual(self.quick('tools/install-desktop', 'README.md'), code)
                 stage.assert_called_with(ROOT, ['tools/tests/test_install_desktop.py'])
+
+    def test_quick_runs_the_editor_from_cargos_own_target_directory(self):
+        self.addCleanup(patch.stopall)
+        patch.object(check.impact, 'metadata_of', return_value={'target_directory': '/lane/target'}).start()
+        for failed in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, patch('builtins.print'), \
+                 patch.object(check, 'run_builds', return_value=(failed, Path(tmp) / 'editor.log', '1 s')) as builds:
+                (Path(tmp) / 'editor.log').write_text('linker not found')
+                host, findings = QUICK_HOST(ROOT)
+                self.assertEqual(builds.call_args.args[2], 'editor')
+                self.assertEqual(host, None if failed else '/lane/target/stage/romacs-vm-gui')
+                self.assertEqual(findings, [f'fix: read {tmp}/editor.log'] if failed else [])
 
     def test_quick_builds_incrementally_unless_a_changed_file_measures_code(self):
         runs = [('romacs-vm', ['--lib'], 'all()'), ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all)'),

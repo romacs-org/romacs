@@ -78,7 +78,7 @@ function returns. "
   "If non-nil, try making the control frame be floating rather than tiled.
 
 If your X window manager makes the Ediff control frame a tiled one,
-set this to a non-nil value, and Emacs will try to make it floating.
+set this to a non-nil value, and Romacs will try to make it floating.
 This only has effect on X displays."
   :type '(choice (const :tag "Control frame floats" t)
                  (const :tag "Control frame has default WM behavior" nil))

@@ -52,11 +52,11 @@ its row in WINDOW; or (window-bottom WINDOW): at the bottom left of its text."
   "Whether raised layers (the completion panel, message toasts) are glass:
 rounded, padded, on `romacs-layer-glass's background,
 casting a soft shadow and glowing in `romacs-layer-glow'.  nil gives
-them GNU's square child-frame border."
+them a square child-frame border."
   :type 'boolean)
 
 (defun romacs-layer-glass-parameters (glass &optional face padding radius)
-  "Frame parameters that make a layer glass when GLASS is non-nil, else GNU's
+  "Frame parameters that make a layer glass when GLASS is non-nil, else a plain
 square child frame: corners rounded (`romacs-layer-radius', RADIUS pixels,
 default t: the style's `:radius-layer'), lit (`romacs-layer-shadow'), its
 border PADDING pixels (default 10) unpainted, painted in FACE (default
@@ -124,7 +124,7 @@ selected frame's top-level frame), if it has one there."
 (defun romacs-layer-display-table ()
   "The display table Romacs's own text surfaces show: a truncated line
 ends in `›' and a continued row in a blank, where a window without
-fringes, as every layer is, shows GNU's `$' and `\\'.  The window
+fringes, as every layer is, shows `$' and `\\'.  The window
 keeps one column for that glyph, so it must be one cell in the frame's
 font: Iosevka's own `…' is two."
   (or romacs-layer--display-table

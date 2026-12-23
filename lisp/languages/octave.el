@@ -1,4 +1,4 @@
-;;; octave.el --- editing octave source files under emacs  -*- lexical-binding: t; -*-
+;;; octave.el --- editing Octave source files  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1997-2026 Free Software Foundation, Inc.
 
@@ -42,7 +42,7 @@
   :group 'languages)
 
 (define-obsolete-function-alias 'octave-submit-bug-report
-  'report-emacs-bug "24.4")
+  'romacs-report-bug "24.4")
 
 (define-abbrev-table 'octave-abbrev-table nil
   "Abbrev table for Octave's reserved words.
@@ -145,7 +145,7 @@ parenthetical grouping.")
     "---"
     ["Octave Mode Manual"       (info "(octave-mode)Top") t]
     ["Customize Octave"         (customize-group 'octave) t]
-    ["Submit Bug Report"        report-emacs-bug t]))
+    ["Submit Bug Report"        romacs-report-bug t]))
 
 (defvar octave-mode-syntax-table
   (let ((table (make-syntax-table)))
@@ -735,9 +735,6 @@ in the Inferior Octave buffer.")
 (define-derived-mode inferior-octave-mode comint-mode "Inferior Octave"
   "Major mode for interacting with an inferior Octave process.
 
-See Info node `(octave-mode) Running Octave from Within Emacs' for more
-details.
-
 Key bindings:
 \\{inferior-octave-mode-map}"
   :abbrev-table octave-abbrev-table
@@ -970,7 +967,7 @@ output is passed to the filter `inferior-octave-output-digest'."
 
 (defun inferior-octave-directory-tracker (string)
   "Tracks `cd' commands issued to the inferior Octave process.
-Use \\[inferior-octave-resync-dirs] to resync if Emacs gets confused."
+Use \\[inferior-octave-resync-dirs] to resync if Romacs gets confused."
   (when inferior-octave-directory-tracker-resync
     (or (inferior-octave-resync-dirs 'noerror)
         (setq inferior-octave-directory-tracker-resync nil)))

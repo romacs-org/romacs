@@ -97,7 +97,7 @@ files and those lisp/bundled.json `runtime' and `files' name."
 
 (defun romacs-bundled-autoloads-directories (root)
   "The directories under ROOT, the runtime root, whose files the scan reads,
-in the order they follow GNU's `load-path' in."
+in `load-path' order."
   (mapcar #'car (romacs-bundled-autoloads--scan root)))
 
 (defun romacs-bundled-autoloads--files (dir)

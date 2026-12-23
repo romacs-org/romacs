@@ -33,7 +33,7 @@ impl Started {
     pub fn status(&self) -> String {
         let mut text = self.loadup.status();
         if let Some(stop) = self.loadup.gnu_would_stop() {
-            let _ = write!(text, "; GNU's own dump would have stopped at {stop}");
+            let _ = write!(text, "; first failure: {stop}");
         }
         text
     }
@@ -48,7 +48,7 @@ impl Started {
 /// Fails if the tree or search path is unavailable, the bootstrap driver
 /// cannot run, or the VM cannot record the errors encountered during the drive.
 pub fn drive_loadup(vm: &mut Vm, dir: &std::path::Path) -> Result<crate::loadup::Loadup, String> {
-    let dir = &dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
+    let dir = &dir.canonicalize().map_err(|e| format!("Lisp directory {}: {e}", dir.display()))?;
     drive_chain(vm, dir, &bundled_load_path(dir)?)
 }
 
@@ -417,7 +417,7 @@ pub fn finish_loadup(vm: &mut Vm, started: &Started) -> Result<(), String> {
 /// read-only [`STARTUP_SCREEN`] with the launch's status, shown as GNU
 /// shows its screen, beside the visited buffers when CONCISE.  The screen
 /// is `romacs-gui-loadup-startup-buffer`'s, which `romacs-landing-show`
-/// brings back later.  The launch's status line goes to *Messages*.
+/// brings back later.  The launch's status line goes to *Messages* alone.
 fn startup_screen(vm: &mut Vm, started: &Started, concise: bool) -> Result<(), String> {
     let name = lisp_string(STARTUP_SCREEN);
     if vm.eval_source(&format!("(get-buffer {name})"))? != romacs_vm::Fixed::NIL {
@@ -425,7 +425,7 @@ fn startup_screen(vm: &mut Vm, started: &Started, concise: bool) -> Result<(), S
     }
     vm.eval_source(&format!(
         "(progn
-           (message \"%s\" {status})
+           (let ((inhibit-message t)) (message \"%s\" {status}))
            (romacs-gui-loadup-startup-screen (romacs-gui-loadup-startup-buffer {name}) {concise}))",
         status = lisp_string(&started.status()),
         concise = if concise { "t" } else { "nil" },

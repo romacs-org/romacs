@@ -53,7 +53,7 @@
 ;; Should this even be an option?
 (defcustom info-xref-case-fold nil
   "Non-nil means node checks should ignore case.
-When following cross-references, the Emacs Info reader first tries a
+When following cross-references, the Info reader first tries a
 case-sensitive match, then if that fails a case-insensitive one.
 The standalone Info reader does not do this, nor does this work
 for links in the html versions of Texinfo manuals.  Therefore
@@ -68,7 +68,7 @@ you should set this variable to nil."
 ;; vaguely generic
 
 (defun info-xref-lock-file-p (filename)
-  "Return non-nil if FILENAME is an Emacs lock file.
+  "Return non-nil if FILENAME is a lock file.
 A lock file is \".#foo.txt\" etc per `lock-buffer'."
   (string-match "\\(\\`\\|/\\)\\.#" filename))
 
@@ -324,7 +324,7 @@ checked.
 
 The search for \"all\" info files is rather permissive, since
 info files don't necessarily have a \".info\" extension and in
-particular the Emacs manuals normally don't.  If you have a
+particular the bundled manuals normally don't.  If you have a
 source code directory in `Info-directory-list' then a lot of
 extraneous files might be read.  This will be time consuming but
 should be harmless."
@@ -498,7 +498,7 @@ as per `info-xref-check' does.
 Interactively filenames are read as a wildcard pattern like
 \"foo*.el\", with the current file as a default.  Usually this
 will be lisp sources, but anything with such hyperlinks can be
-checked, including the Emacs .c sources (or the etc/DOC file of
+checked, including C sources (or the etc/DOC file of
 all builtins).
 
 Because info node hyperlinks are found by a simple regexp search

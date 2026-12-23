@@ -1,4 +1,4 @@
-;;; romacs-macos.el --- GNU NS's modifier keys and Command bindings on macOS  -*- lexical-binding: t -*-
+;;; romacs-macos.el --- Modifier keys and Command bindings on macOS  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 

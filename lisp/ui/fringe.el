@@ -185,7 +185,7 @@ To modify the appearance of the fringe in a specific frame, use
 the interactive function `set-fringe-style'.
 
 Note that, despite the name, this is not a variable that controls
-a (major or minor) Emacs mode, but controls the appearance of the
+a (major or minor) mode, but controls the appearance of the
 fringes."
   :type `(choice
           ,@ (mapcar (lambda (style)
@@ -251,9 +251,9 @@ to ensure that their sum is a multiple of the character width of
 a frame.  It never rounds up a fringe width of 0.
 
 Note that removing a right or left fringe (by setting the width
-to zero) makes Emacs reserve one column of the window body to
+to zero) makes Romacs reserve one column of the window body to
 display a line continuation marker.  (This happens for both the
-left and right fringe, since Emacs can display both left-to-right
+left and right fringe, since Romacs can display both left-to-right
 and right-to-left text.)  You can use `window-max-chars-per-line'
 to check the effective width.
 
@@ -263,7 +263,7 @@ frames that exist and frames to be created in the future.  If you
 want to set the default appearance of fringes on the selected
 frame only, see the command `set-fringe-style'.
 
-Note that, despite the name, this is not a (major or minor) Emacs
+Note that, despite the name, this is not a (major or minor)
 mode, but a command that controls the appearance of the fringes."
   (interactive (list (fringe-query-style 'all-frames)))
   (set-fringe-mode mode))

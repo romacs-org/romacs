@@ -248,18 +248,18 @@ git-functionality from this file.")
     ((?b) org-attach-buffer
      "Select a buffer and attach its contents to the task.")
     ((?n ?\C-n) org-attach-new
-     "Create a new attachment, as an Emacs buffer.")
+     "Create a new attachment, as a buffer.")
     ((?z ?\C-z) org-attach-sync
      "Synchronize the current node with its attachment\n directory, in case \
 you added attachments yourself.\n")
     ((?o ?\C-o) org-attach-open
      "Open current node's attachments.")
     ((?O) org-attach-open-in-emacs
-     "Like \"o\", but force opening in Emacs.")
+     "Like \"o\", but force opening in Romacs.")
     ((?f ?\C-f) org-attach-reveal
      "Open current node's attachment directory.  Create if missing.")
     ((?F) org-attach-reveal-in-emacs
-     "Like \"f\", but force using Dired in Emacs.\n")
+     "Like \"f\", but force using Dired in Romacs.\n")
     ((?d ?\C-d) org-attach-delete-one
      "Delete one attachment, you will be prompted for a file name.")
     ((?D) org-attach-delete-all
@@ -669,7 +669,7 @@ On some systems, this apparently does copy the file instead."
 
 (defun org-attach-new (file)
   "Create a new attachment FILE for the current outline node.
-The attachment is created as an Emacs buffer."
+The attachment is created as a buffer."
   (interactive "sCreate attachment named: ")
   (let ((attach-dir (org-attach-dir 'get-create)))
     (org-attach-tag)
@@ -758,7 +758,7 @@ Respects `org-attach-preferred-new-method'."
 If there are more than one attachment, you will be prompted for the file name.
 This command will open the file using the settings in `org-file-apps'
 and in the system-specific variants of this variable.
-If IN-EMACS is non-nil, force opening in Emacs."
+If IN-EMACS is non-nil, force opening in Romacs."
   (interactive "P")
   (let ((attach-dir (org-attach-dir)))
     (if attach-dir
@@ -772,7 +772,7 @@ If IN-EMACS is non-nil, force opening in Emacs."
       (error "No attachment directory exist"))))
 
 (defun org-attach-open-in-emacs ()
-  "Open attachment, force opening in Emacs.
+  "Open attachment, force opening in Romacs.
 See `org-attach-open'."
   (interactive)
   (org-attach-open 'in-emacs))

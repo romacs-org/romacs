@@ -789,7 +789,6 @@ for use at QPOS."
 
 (defgroup minibuffer nil
   "Controlling the behavior of the minibuffer."
-  :link '(custom-manual "(emacs)Minibuffer")
   :group 'environment)
 
 (defvar minibuffer-message-properties nil
@@ -811,7 +810,7 @@ for use at QPOS."
 (defun minibuffer-message (message &rest args)
   "Temporarily display MESSAGE at the end of minibuffer text.
 This function is designed to be called from the minibuffer, i.e.,
-when Emacs prompts the user for some input, and the user types
+when Romacs prompts the user for some input, and the user types
 into the minibuffer.  If called when the current buffer is not
 the minibuffer, this function just calls `message', and thus
 displays MESSAGE in the echo-area.
@@ -1074,7 +1073,7 @@ Intended to be called via `clear-message-function'."
 
 (defun minibuffer-completion-contents ()
   "Return the user input in a minibuffer before point as a string.
-In Emacs 22, that was what completion commands operated on.
+Completion commands once operated on that string.
 If the current buffer is not a minibuffer, return everything before point."
   (declare (obsolete nil "24.4"))
   (buffer-substring (minibuffer-prompt-end) (point)))
@@ -4231,7 +4230,7 @@ Like `internal-complete-buffer', but removes BUFFER from the completion list."
 
 (defun completion--merge-suffix (completion point suffix)
   "Merge end of COMPLETION with beginning of SUFFIX.
-Simple generalization of the \"merge trailing /\" done in Emacs-22.
+Simple generalization of the \"merge trailing /\" in completion.
 Return the new suffix."
   (if (and (not (zerop (length suffix)))
            (string-match "\\(.+\\)\n\\1" (concat completion "\n" suffix)
@@ -4307,7 +4306,7 @@ Some arcane rules:
 If `]' is in this string, it must come first.
 If `^' is in this string, it must not come first.
 If `-' is in this string, it must come first or right after `]'.
-In other words, if S is this string, then `[S]' must be a valid Emacs regular
+In other words, if S is this string, then `[S]' must be a valid Lisp regular
 expression (not containing character ranges like `a-z')."
   :set (lambda (symbol value)
          (set-default symbol value)

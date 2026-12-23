@@ -36,7 +36,7 @@
 (defcustom url-history-track nil
   "Controls whether to keep a list of all the URLs being visited.
 If non-nil, the URL package will keep track of all the URLs visited.
-If set to t, then the list is saved to disk at the end of each Emacs
+If set to t, then the list is saved to disk at the end of each
 session."
   :set (lambda (var val)
          (set-default var val)

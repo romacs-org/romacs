@@ -138,7 +138,7 @@ the manpage buffer."
 (defvar Man-cache-completion-results-flag (eq system-type 'darwin)
   "Non-nil means cache completion results for `man'.
 This is non-nil by default on macOS, because getting and filtering
-\"man -k ^\" results is slower there than on GNU/Linux.")
+\"man -k ^\" results is slower there than on Linux.")
 
 (defvar Man-ansi-color-basic-faces-vector
   [nil Man-overstrike nil Man-underline Man-underline nil nil Man-reverse]
@@ -606,7 +606,7 @@ list of directories where the remote system has the C header files."
 
 (defun Man-init-defvars ()
   "Used for initializing variables based on display's color support.
-This is necessary if one wants to dump man.el with Emacs."
+This is necessary if one wants to dump man.el into Romacs."
 
   ;; Avoid possible error in call-process by using a directory that must exist.
   (let ((default-directory "/"))

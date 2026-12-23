@@ -17,8 +17,8 @@
 
 (defun romacs-nnheader--find-etc (find &rest arguments)
   "Around FIND, `nnheader-find-etc-directory', called with ARGUMENTS.
-GNU's Lisp directory stands in `load-path' as a sibling of `data-directory',
-so the shipped data is found at that directory's place in the search."
+The `lisp-directory' entry of `load-path' is searched as a sibling of
+`data-directory', so the shipped data is found at its place in the search."
   (let ((load-path (mapcar (lambda (directory)
                              (if (and directory
                                       (equal (file-name-as-directory directory) lisp-directory))

@@ -70,6 +70,10 @@ normally =~/.local/share/romacs/cef=. Open a page with =C-x w o=.
 Use =--no-cef= to skip the browser runtime. Apple has not notarized the
 binaries and macOS may block the first launch.
 
+macOS ships no Hunspell dictionaries, so spell checking stays off until
+you add one. Put its =.aff= and =.dic= files, such as =en_US.aff= and
+=en_US.dic=, in =~/Library/Spelling=.
+
 * Next
 
 The [[file:../etc/manual.org][Romacs manual]] covers the first steps, agents, mail, settings and bug

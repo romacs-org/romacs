@@ -55,7 +55,7 @@
   "Browse the contents of an sqlite file."
   (interactive "fSQLite file name: ")
   (unless (sqlite-available-p)
-    (error "This Emacs doesn't have SQLite support, so it can't view SQLite files"))
+    (error "Romacs was built without SQLite support, so it can't view SQLite files"))
   (if (file-remote-p file)
       (error "Remote SQLite files are not yet supported"))
   (pop-to-buffer (get-buffer-create

@@ -1,4 +1,4 @@
-;;; loadup.el --- load up always-loaded Lisp files for Emacs  -*- lexical-binding: t; -*-
+;;; loadup.el --- load up always-loaded Lisp files for Romacs  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985-1986, 1992, 1994, 2001-2026 Free Software
 ;; Foundation, Inc.
@@ -340,7 +340,7 @@ lost after dumping")))
 ;; in non-ASCII directories is to manipulate unibyte strings in the
 ;; current locale's encoding.
 (if (and dump-mode (multibyte-string-p default-directory))
-    (error "default-directory must be unibyte when dumping Emacs!"))
+    (error "default-directory must be unibyte when dumping Romacs!"))
 
 ;; Determine which build number to use
 ;; based on the executables that now exist.
@@ -419,7 +419,7 @@ Internal use only.")
 
 (defun load--fixup-all-elns ()
   "Fix all compilation unit filename.
-This to have it working when installed or if Emacs source
+This to have it working when installed or if the Romacs source
 directory got moved.  This is set to be a pair in the form of:
 \(rel-filename-from-install-bin . rel-filename-from-local-bin)."
   (when (and load--bin-dest-dir load--eln-dest-dir)
