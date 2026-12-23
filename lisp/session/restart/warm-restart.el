@@ -390,7 +390,7 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
 (defun warm-restart--start-successor (written server)
   "Start the successor restoring WRITTEN, this session's image, SERVER's
 when it is one.  An error or a C-g before it is started takes everything
-back, and this session goes on.  Once it is, the restart is: its
+back, the image too, and this session goes on.  Once it is, the restart is: its
 supervisor waits for this session's end, and ends it past a deadline, so
 `inhibit-quit', which the caller binds, holds off a C-g from there on."
   (let ((image written))
@@ -405,10 +405,11 @@ supervisor waits for this session's end, and ends it past a deadline, so
           (setq inhibit-quit t))
       ((error quit)
        (let ((inhibit-quit t))
-         (if server (warm-restart--withdraw-pending image server)
-           (unless (equal image written) (rename-file image written t)))
-         (romacs-restart--withdraw image))
-       (user-error "Restart failed, this session goes on: %s (image %s)" (error-message-string err) written)))))
+         (when server (warm-restart--withdraw-pending image server))
+         (romacs-restart--withdraw image)
+         ;; Every text it holds is in a buffer here.
+         (ignore-errors (delete-file image)))
+       (user-error "Restart failed, this session goes on: %s" (error-message-string err))))))
 
 (defun warm-restart--end-session ()
   "End this session, whose successor is started.  Its hooks run each alone,

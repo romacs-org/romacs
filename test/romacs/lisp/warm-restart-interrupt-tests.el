@@ -38,8 +38,8 @@
   (dotimes (i 100000) (ignore i)))
 
 (defun warm-restart-interrupt-tests--files (dir)
-  "The files under DIR but the image itself, which a failed restart names."
-  (seq-remove (lambda (file) (string-match-p "/images/[^/]*\\.image\\'" file)) (directory-files-recursively dir "")))
+  "The files under DIR."
+  (directory-files-recursively dir ""))
 
 (ert-deftest warm-restart-interrupt-a-quit-in-the-start-takes-the-restart-back ()
   ;; The supervisor may be running already: its plan goes with the rest.
