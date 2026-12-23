@@ -144,6 +144,9 @@ pub(crate) struct Matcher {
     fuel: i64,
     /// What `fuel` was last filled to.
     filled: i64,
+    /// Work of the searches before this one since the last look for `C-g`.
+    /// It decides only when the next look is, never what a search does.
+    unlooked: i64,
     work: u64,
     /// The most bytes a visit of a bounded one-character loop has passed.
     longest: usize,
@@ -171,7 +174,7 @@ impl Matcher {
         Self {
             recording: Recording::WHEN_BUSY,
             frames: Vec::new(), undo: Vec::new(), marks: Vec::new(), slots: Vec::new(), groups: 0, best: None, memo: None,
-            fuel: QUANTUM, filled: QUANTUM, work: 0, longest: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
+            fuel: QUANTUM, filled: QUANTUM, unlooked: 0, work: 0, longest: 0, span: 0, bytes: 0, covered: 0, origin: 0, at: 0, dirty: false,
             #[cfg(test)]
             tried: 0,
             #[cfg(test)]
@@ -196,12 +199,26 @@ impl Matcher {
         false
     }
 
-    /// Start another search, with nothing spent. It looks for `C-g` when the
-    /// one before would have, so that many short ones look as often as a long
-    /// one.
+    /// Start another search, with nothing spent: its limits and its record
+    /// come when they would after any other. What is left of the work since
+    /// the last look is kept apart, so that many short ones look as often as
+    /// a long one.
     pub(crate) fn renew(&mut self) {
-        self.filled = self.fuel;
+        self.unlooked += QUANTUM - self.fuel;
+        (self.fuel, self.filled) = (QUANTUM, QUANTUM);
         (self.work, self.longest, self.bytes, self.covered) = (0, 0, 0, 0);
+    }
+
+    /// Look for `C-g` if the searches before this one owe it.
+    #[inline]
+    pub(crate) fn look_if_due(&mut self, subject: &Subject<'_>) -> Result<(), Stop> {
+        if self.unlooked < QUANTUM { Ok(()) } else { self.look(subject) }
+    }
+
+    #[cold]
+    fn look(&mut self, subject: &Subject<'_>) -> Result<(), Stop> {
+        self.unlooked = 0;
+        subject.poll()
     }
 
     /// Go on at START in a window of SPAN bytes. What has failed in another window
@@ -261,7 +278,7 @@ impl Matcher {
     fn check(&mut self, subject: &Subject<'_>, d: usize) -> Result<(), Spent> {
         let program = &subject.pattern.program;
         self.settle(QUANTUM);
-        subject.poll().map_err(Spent::Stop)?;
+        self.look(subject).map_err(Spent::Stop)?;
         if self.work > LEAST_WORK && self.work > work_limit(program, self.bytes, self.longest as u64) {
             return Err(Spent::Stop(Stop::GaveUp(if program.backrefs { BACKREF_SPENT } else { WORK_SPENT })));
         }
@@ -283,7 +300,7 @@ impl Matcher {
     fn breathe(&mut self, subject: &Subject<'_>) -> Result<(), Stop> {
         if self.fuel >= -QUANTUM { return Ok(()); }
         self.settle(0);
-        subject.poll()
+        self.look(subject)
     }
 
     /// Whether STATE has failed at D, as far as the record knows.

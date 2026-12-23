@@ -113,6 +113,7 @@ impl Search {
         if at > window.text.len() { return Ok(None); }
         let (subject, program) = (subject(pattern, window), &pattern.program);
         let matcher = self.matcher();
+        matcher.look_if_due(&subject)?;
         matcher.enter(program, at, subject.stop.saturating_sub(at));
         let found = matcher.candidate(&subject, window.more, at);
         matcher.leave();
@@ -138,6 +139,7 @@ impl Search {
         let lowest = start.min(last);
         let matcher = self.matcher();
         let reach = subject.stop.saturating_sub(lowest);
+        matcher.look_if_due(&subject)?;
         // A filter may pass over window after window and find nothing.
         if matcher.ends_stretch(reach, STARTS) { subject.poll()?; }
         matcher.enter(program, start, reach);

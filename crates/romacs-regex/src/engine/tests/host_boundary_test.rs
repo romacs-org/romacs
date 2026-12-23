@@ -3,7 +3,7 @@
 
 use crate::CaseTable;
 use crate::SyntaxClass;
-use crate::engine::pattern::regex_compile;
+use crate::engine::pattern::{CompiledPattern, regex_compile};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
 use crate::engine::translate::CaseTranslation;
 use crate::engine::run::Stop;
@@ -81,6 +81,36 @@ fn short_searches_together_look_for_a_quit() {
     assert_eq!(looks.get(), 0);
     repeat(100_000);
     assert!((25..=250).contains(&looks.get()), "{}", looks.get());
+}
+
+/// What a search answers and spends does not depend on the searches before
+/// it: neither when it starts its record nor when it gives up.
+#[test]
+fn a_search_does_the_same_after_any_other() {
+    let before = regex_compile("a*", false, false).unwrap();
+    let expensive = [(r"\(?:a*\)*b", 5000), (r"\(\(a*\)*\)*b", 300), (r"\(?:\(?:a\|aa\)\{1,64\}\)\{1,63\}b", 1000)];
+    let mut gave_up = 0;
+    for (source, size) in expensive {
+        let pattern = regex_compile(source, false, false).unwrap();
+        let text = "a".repeat(size);
+        let run = |search: &mut Search, pattern: &CompiledPattern, text: &str| {
+            let window = Window { text: text.as_bytes(), stop: text.len(), more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+            (search.find(pattern, window, 0, text.len()), search.work())
+        };
+        let answers: Vec<_> = [None, Some(0), Some(1), Some(500), Some(1024), Some(3000), Some(4090), Some(4097), Some(9000)].into_iter().flat_map(|size| {
+            [false, true].map(|fresh| {
+                let mut search = Search::default();
+                if let Some(size) = size { assert!(run(&mut search, &before, &"a".repeat(size)).0.is_ok()); }
+                // Another search of the same host, or a host's first.
+                if fresh { drop(search); search = Search::default(); } else { search.renew(); }
+                run(&mut search, &pattern, &text)
+            })
+        }).collect();
+        assert!(answers[0].1 > 4096, "{source}: it spends more than a stretch");
+        assert!(answers.iter().all(|answer| *answer == answers[0]), "{source}: {answers:?}");
+        gave_up += usize::from(matches!(answers[0].0, Err(Stop::GaveUp(_))));
+    }
+    assert_eq!(gave_up, 1, "one of them reaches its limit");
 }
 
 /// So does a loop that only succeeds, whatever instruction ends its body.
