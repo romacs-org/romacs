@@ -134,7 +134,9 @@ mark right beside it: there it leaves the mark out."
   (let ((edge (max 0 (- left (length romacs-ui-card--pad)))))
     `(romacs-block ,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
                    ,@(cond (marked `(:left ,left :inset-right (8) :bleed (8 . 4)))
-                           ((zerop edge) '(:bleed (0 . 4)))
+                           ;; Code moved in has no `:left': its box tells it
+                           ;; from code that stands two columns in itself.
+                           ((zerop left) '(:bleed (0 . 4)))
                            (t `(:left ,edge :bleed (0 . 4)))))))
 
 (defun romacs-ui-box-shown-code (beg end left &optional marked)
@@ -180,16 +182,21 @@ and a box Font Lock's worker hands over in pieces is one."
   (when (< beg end)
     (let ((block (romacs-ui-code-box left face 'code marked))
           (pad (and (zerop left) (not (romacs-ui-card--prefixed-p beg)) romacs-ui-card--code-pad)))
-      (unless pad (romacs-ui-card--unpad beg end))
       (unless (and (romacs-ui-card--same-p beg end 'romacs-block block)
-                   (or (null pad)
-                       (and (romacs-ui-card--same-p beg end 'line-prefix pad)
+                   (or (> left 0)
+                       (and pad (romacs-ui-card--same-p beg end 'line-prefix pad)
                             (romacs-ui-card--same-p beg end 'wrap-prefix pad))))
+        (unless pad (romacs-ui-card--unpad beg end))
         (add-text-properties beg end `(romacs-block ,block ,@(and pad (list 'line-prefix pad 'wrap-prefix pad))))))))
+
+(defun romacs-ui-code-at (pos)
+  "The look of the box `romacs-ui-box-code' put at POS, or nil."
+  (let ((block (get-text-property pos 'romacs-block)))
+    (and (eq (car block) 'romacs-block) (eq (plist-get (cdr block) :id) 'code) (cdr block))))
 
 (defun romacs-ui-join-code (beg end)
   "Stand the lines BEG..END on the box of the code right above them."
-  (let ((look (cdr (get-text-property (1- beg) 'romacs-block))))
+  (let ((look (romacs-ui-code-at (1- beg))))
     (romacs-ui-box-code beg end
                         (if (equal (get-text-property (1- beg) 'line-prefix) romacs-ui-card--code-pad) 0
                           (+ (or (plist-get look :left) 0) (length romacs-ui-card--pad)))

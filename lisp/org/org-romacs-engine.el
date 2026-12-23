@@ -226,7 +226,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
         (bound-and-true-p org-done-keywords)
         (bound-and-true-p org-faces-easy-properties)
         (bound-and-true-p org-priority-faces)
-        (bound-and-true-p org-tag-faces)))
+        (bound-and-true-p org-tag-faces) (bound-and-true-p org-src-block-faces) line-prefix))
 
 (defun org-romacs-engine--fontify-flags ()
   "Pack buffer-local Org fontification booleans into an integer bitmask."

@@ -214,6 +214,52 @@ takes a box off leaves a prefix that is not the box's."
         (should-not (romacs-document-boxes-tests--boxes))
         (romacs-document-boxes-tests--check-pads)))))
 
+(ert-deftest romacs-document-boxes-a-yank-takes-the-prefixes-it-lands-in ()
+  "What is copied off a box, a card's or code's, stands where `org-indent-mode'
+puts the lines it is yanked in; what is in the kill ring keeps its looks."
+  (dolist (copied (list (romacs-ui-bubble "one\ntwo" :look 'warning)
+                        (with-temp-buffer (insert "one\ntwo") (romacs-ui-box-code 1 8 0) (buffer-string))))
+    (let ((kill-ring (list copied)) (interprogram-paste-function nil))
+      (romacs-document-boxes-tests--with #'org-mode "* One\n** Two\nbody\n"
+        (let ((noninteractive nil)) (org-indent-mode 1))
+        (org-indent-indent-buffer)
+        (dolist (place '("bo" "Two\n"))
+          (goto-char (point-min))
+          (search-forward place)
+          (yank))
+        (goto-char (point-min))
+        (forward-line 2)
+        (let ((prefix (get-text-property (1- (point-max)) 'line-prefix)))
+          (should (stringp prefix))
+          (while (not (eobp))
+            (should (equal (get-text-property (point) 'line-prefix) prefix))
+            (forward-line)))
+        (should-not (romacs-document-boxes-tests--boxes))
+        (should (get-text-property 0 'romacs-block copied))))))
+
+(ert-deftest romacs-document-boxes-org-leaves-a-block-its-user-s-face ()
+  "A block with a face in `org-src-block-faces' has no box, one with no
+language by the empty name."
+  (defvar org-src-block-faces)
+  (let ((org-src-block-faces '(("" success))))
+    (dolist (shown '(nil t))
+      (romacs-document-boxes-tests--with
+          (lambda () (org-mode) (setq-local org-presentation shown) (org-display-refresh))
+          "#+begin_src\nx\n#+end_src\n\n#+begin_src sh\ny\n#+end_src\n"
+        (should (= 1 (length (romacs-document-boxes-tests--boxes))))))))
+
+(ert-deftest romacs-document-boxes-a-worker-knows-the-buffer-s-own-looks ()
+  "A worker whose buffer lacks this one's prefix or block faces is refused."
+  (dolist (case '((romacs-markdown-mode line-prefix "| ") (org-mode line-prefix "| ")
+                  (org-mode org-src-block-faces (("sh" success)))))
+    (with-temp-buffer
+      (funcall (car case))
+      (require 'org-src)
+      (let ((print (romacs-fontify-fingerprint)) (values (romacs-fontify--option-values)))
+        (set (make-local-variable (nth 1 case)) (nth 2 case))
+        (should-not (equal print (romacs-fontify-fingerprint)))
+        (should-not (equal values (romacs-fontify--option-values)))))))
+
 (ert-deftest romacs-document-boxes-org-fold-takes-the-box ()
   "A section folded away hides its block's box whole, the line break that
 its heading keeps not in it; a folded block keeps its first line's."

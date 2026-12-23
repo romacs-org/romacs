@@ -130,7 +130,7 @@ that line while it is shown as a blank separator, else after its text."
 A face of the user's own for LANG (`org-src-block-faces') is its look
 instead.  Return the box's (START . END), or nil for none."
   (when (and (member type '("src" "example" "export"))
-             (not (and lang (assoc-string lang (bound-and-true-p org-src-block-faces) t))))
+             (not (assoc-string (or lang "") (bound-and-true-p org-src-block-faces) t)))
     (let ((end (org-presentation-blocks--box-end close)))
       (romacs-ui-box-code beg end (org-presentation-blocks--column beg close) 'org-presentation-blocks-surface)
       (cons beg end))))
@@ -138,9 +138,9 @@ instead.  Return the box's (START . END), or nil for none."
 (defun org-presentation-blocks--follow-prefix (pos)
   "Fit the box of the line at POS, its first or a later one, to the prefix
 the line has just been given."
-  (when-let* (((get-text-property pos 'romacs-block))
+  (when-let* (((romacs-ui-code-at pos))
               (end (next-single-property-change pos 'romacs-block nil (point-max))))
-    (if (and (> pos (point-min)) (get-text-property (1- pos) 'romacs-block))
+    (if (and (> pos (point-min)) (romacs-ui-code-at (1- pos)))
         (romacs-ui-join-code pos (min end (save-excursion (goto-char pos) (pos-bol 2))))
       (romacs-ui-box-code pos end (org-presentation-blocks--column pos end)
                           'org-presentation-blocks-surface))))
@@ -150,7 +150,7 @@ the line has just been given."
 when SHOWN, else out of it."
   (save-excursion
     (goto-char start)
-    (let* ((bol (pos-bol)) (block (and (> bol (point-min)) (get-text-property (1- bol) 'romacs-block))))
+    (let* ((bol (pos-bol)) (block (and (> bol (point-min)) (romacs-ui-code-at (1- bol)))))
       (cond ((null block))
             (shown (romacs-ui-join-code bol (pos-eol)))
             (t (romacs-ui-unbox-code bol (pos-eol)))))))
