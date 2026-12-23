@@ -31,6 +31,17 @@ fn temporary_profiles_are_each_users_own() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A directory gone between its making and its check is not a checked one.
+#[test]
+fn a_vanished_temporary_directory_gets_no_profile() {
+    let (dir, _) = scratch("vanished");
+    checked(&dir, 0o022).expect("there");
+    let gone = dir.join("gone");
+    let refused = checked(&gone, 0o022).expect_err("refused");
+    assert!(refused.to_string().contains(&gone.display().to_string()), "{refused}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// In shared temporary space another user may have made a directory of the
 /// path first: a link or one others may change is refused, and nothing is
 /// made in it.

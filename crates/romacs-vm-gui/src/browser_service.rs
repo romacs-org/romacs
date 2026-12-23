@@ -410,8 +410,9 @@ impl Root {
     }
 
     /// The directory of the temporary profiles, made if missing. In shared
-    /// space each directory is checked before the next is made in it. The
-    /// server's, above the browser's own, may be readable to others, as
+    /// space each directory is checked before the next is made in it: none
+    /// may be another user's or writable by others, and the browser's own
+    /// are closed to them. The server's two above those may be readable, as
     /// older servers left them.
     fn profiles(&self) -> std::io::Result<PathBuf> {
         use std::os::unix::fs::DirBuilderExt;
@@ -419,10 +420,16 @@ impl Root {
         for (part, forbidden) in [("", 0o022), ("romacs", 0o022), ("browser", 0o077), ("profiles", 0o077)] {
             if !part.is_empty() { dir.push(part); }
             std::fs::DirBuilder::new().mode(0o700).recursive(true).create(&dir)?;
-            if self.shared { romacs_keeper::run::private_dir(&dir, forbidden).map_err(std::io::Error::other)?; }
+            if self.shared { checked(&dir, forbidden)?; }
         }
         Ok(dir)
     }
+}
+
+/// Refuse DIR unless it is there and `private_dir` accepts it.
+fn checked(dir: &Path, forbidden: rustix::fs::RawMode) -> std::io::Result<()> {
+    if romacs_keeper::run::private_dir(dir, forbidden).map_err(std::io::Error::other)? { return Ok(()) }
+    Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} went away while it was checked", dir.display())))
 }
 
 /// A fresh, private profile directory under ROOT, removed at shutdown:
