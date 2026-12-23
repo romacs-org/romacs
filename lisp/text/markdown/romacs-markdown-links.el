@@ -143,10 +143,13 @@ rendered while still resolving reference definitions from all of TEXT."
     (with-temp-buffer
       (insert text)
       (let* ((cutoff (if limit (min (point-max) (+ (point-min) limit)) (point-max)))
-             (links (romacs-markdown--links (point-min) (point-max))))
-        (with-silent-modifications
-          (romacs-markdown--fontify-buffer (point-min) cutoff romacs-markdown-faces))
+             (links (romacs-markdown--links (point-min) (point-max)))
+             (codes (with-silent-modifications
+                      (cddr (romacs-markdown--fontify-buffer (point-min) cutoff romacs-markdown-faces)))))
+        (romacs-markdown--colour-codes codes)
         (romacs-markdown-hide-markup (point-min) cutoff)
+        (romacs-markdown--bar-quotes (point-min) cutoff)
+        (romacs-markdown--box-codes codes cutoff t)
         (pcase-dolist (`(,lbeg ,lend . ,dest) links)
           (when (and (< lbeg cutoff) (not (string-empty-p dest)))
             (let ((label (romacs-markdown--link-label-in-buf lbeg (min lend cutoff))))
