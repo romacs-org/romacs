@@ -4,8 +4,6 @@
 //! partition choices are GNU's, so the edit script, and with it which
 //! markers and properties survive a replacement, is GNU's.
 
-use std::time::Instant;
-
 /// diffseq.h `SNAKE_LIMIT`: snakes longer than this are "big".
 const SNAKE_LIMIT: isize = 20;
 
@@ -20,7 +18,7 @@ pub(crate) enum Abandoned {
 }
 
 /// The characters each sequence loses (A) and gains (B).
-pub(crate) fn compare(a: &[u32], b: &[u32], too_expensive: isize, deadline: Option<Instant>, stop: &mut dyn FnMut() -> bool)
+pub(crate) fn compare(a: &[u32], b: &[u32], too_expensive: isize, deadline: Option<std::time::Instant>, stop: &mut dyn FnMut() -> bool)
     -> Result<(Vec<bool>, Vec<bool>), Abandoned> {
     let diags = a.len() + b.len() + 3;
     let mut forward = Vec::new();
@@ -66,7 +64,7 @@ struct Context<'a> {
     forward: Frontier,
     backward: Frontier,
     too_expensive: isize,
-    deadline: Option<Instant>,
+    deadline: Option<std::time::Instant>,
     stop: &'a mut dyn FnMut() -> bool,
     /// `buffer_chars_equal`'s quit counter: a quit and the deadline are
     /// looked for when it wraps.
