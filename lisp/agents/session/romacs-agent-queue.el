@@ -324,6 +324,17 @@ not resumed by a message: `user-error' says to resume it."
                   (processp (romacs-agent--attach session 0))))
          (romacs-agent--message-ended session))))
 
+(defun romacs-agent--keep-settlement (session undo)
+  "Keep SESSION's settlement in its manifest and record."
+  (let ((seen (romacs-agent-done-seq session))
+        (settled (unless undo romacs-agent--inactive-settlement))
+        (copy (romacs-agent--replay-copy-p session)))
+    (apply #'romacs-agent--manifest-put session "seenSeq" seen "settledSeq" (or settled :null)
+           (when settled (list "resumeAt" :null "switch" :null)))
+    (setf (romacs-agent-seen-seq session) seen
+          (romacs-agent-settled-seq session) settled)
+    (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
+
 (defun romacs-agent-settle (session &optional undo)
   "Settle SESSION until explicitly brought back, or bring it back with UNDO.
 Settled, it no longer goes on from a usage limit: that message goes."

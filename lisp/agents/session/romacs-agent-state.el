@@ -630,17 +630,6 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
 caught up with counts as seen, not news."
   (unless (romacs-agent-seen-seq session) (romacs-agent-mark-seen session)))
 
-(defun romacs-agent--keep-settlement (session undo)
-  "Keep SESSION's settlement in its manifest and record."
-  (let ((seen (romacs-agent-done-seq session))
-        (settled (unless undo romacs-agent--inactive-settlement))
-        (copy (romacs-agent--replay-copy-p session)))
-    (apply #'romacs-agent--manifest-put session "seenSeq" seen "settledSeq" (or settled :null)
-           (when settled (list "resumeAt" :null "switch" :null)))
-    (setf (romacs-agent-seen-seq session) seen
-          (romacs-agent-settled-seq session) settled)
-    (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
-
 (defun romacs-agent--note-end (session &optional told)
   "Keep SESSION's turn end for its parent, when it has one.
 Exclude Romacs's maintenance turns, but report work after a handoff or a
