@@ -88,7 +88,7 @@ state root that has said two things, its writes to its harness in
                      ((symbol-function 'isolate-on-done) (lambda (future then) (funcall then future)))
                      ((symbol-function 'isolate-await) #'cadr)
                      ((symbol-function 'romacs-agent--relaunch)
-                      (lambda (_s &optional before) (when before (funcall before)) (cl-incf relaunched))))
+                      (lambda (s) (funcall romacs-agent--resume-target-function s) (cl-incf relaunched))))
              ,@body))
        (when (cdr romacs-agent-store--db) (ignore-errors (sqlite-close (cdr romacs-agent-store--db))))
        (delete-directory root t)

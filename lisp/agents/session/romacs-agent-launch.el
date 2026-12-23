@@ -691,9 +691,14 @@ that turn, or a /compact waits, which goes with no word before it."
            (romacs-agent--with-note brief romacs-agent--cut-note))
           (t brief))))
 
+(defvar romacs-agent--resume-target-function nil
+  "Function of a renewing session to apply its journaled harness before launch.")
+
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
+  (when (and (romacs-agent-renewing session) romacs-agent--resume-target-function)
+    (funcall romacs-agent--resume-target-function session))
   (romacs-agent--check-resume session)
   (remhash session romacs-agent--relaunching)
   (romacs-agent--rehome session)

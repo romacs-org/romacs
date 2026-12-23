@@ -348,6 +348,13 @@ run's note says so to every replay (`romacs-agent--run-note')."
         (romacs-agent-model session) (plist-get target :model))
   (romacs-agent--changed session))
 
+(defun romacs-agent-renew--resume-target (session)
+  "Apply SESSION's journaled switch once, even after a shutdown timeout."
+  (when-let* ((target (romacs-agent-renew--pending-target session)))
+    (romacs-agent-renew--switch-to session target)))
+
+(setq romacs-agent--resume-target-function #'romacs-agent-renew--resume-target)
+
 (defun romacs-agent-switch-harness (session provider &optional model effort next then)
   "Go on with SESSION under instance PROVIDER of another harness (a
 harness's symbol: the account its pool draws on,
@@ -514,10 +521,9 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
                  (dolist (turn (reverse owed))
                    (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn) :kind 'next))))
                (remhash session romacs-agent-renew--owed)
-               (let ((target (romacs-agent-renew--pending-target session))
-                     (token (romacs-agent-renew--holder session)))
+               (let ((token (romacs-agent-renew--holder session)))
                  (unless (and (romacs-agent-renewal-p token) (eq (romacs-agent-renewal-phase token) 'stopped))
-                   (romacs-agent--relaunch session (and target (lambda () (romacs-agent-renew--switch-to session target)))))))
+                   (romacs-agent--relaunch session))))
       (error (remhash session romacs-agent-renew--finishing)
              (signal (car err) (cdr err))))))
 

@@ -226,4 +226,24 @@
         (should (equal results '((:error "lost"))))
         (should-not errors)))))
 
+(ert-deftest romacs-agent-session-switch-after-timeout ()
+  (romacs-agent-session-tests--with 'claude
+    (romacs-agent-test-attach session t)
+    (let (launched outcome)
+      (cl-letf (((symbol-function 'romacs-agent--stop-then) #'ignore)
+                ((symbol-function 'romacs-agent--stop-harness) #'romacs-agent-session-tests--close)
+                ((symbol-function 'romacs-agent--ring-launch-p) #'ignore)
+                ((symbol-function 'romacs-agent--launch)
+                 (lambda (s _argv) (push (romacs-agent-harness s) launched))))
+        (romacs-agent-switch-harness session "codex" "m2" nil nil (lambda (value) (setq outcome value)))
+        (romacs-agent-session-tests--wait (lambda () (gethash (romacs-agent-id session) romacs-agent--held-notes)))
+        (romacs-test-notes-host session)
+        (should (eq (car outcome) :done))
+        (romacs-agent--resume-when-gone session 0)
+        (should-not launched)
+        (romacs-agent-stop session)
+        (romacs-agent-resume session)
+        (should (equal launched '(codex)))
+        (should (equal (romacs-agent-model session) "m2"))))))
+
 ;;; romacs-agent-session-tests.el ends here
