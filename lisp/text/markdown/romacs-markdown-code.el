@@ -163,6 +163,18 @@ of the current buffer is."
                 (t (setq offset (+ offset pad (- pos lstart)) done t))))))
     offset))
 
+(defun romacs-markdown-code--position (code offset)
+  "The position of the current buffer OFFSET characters into CODE's code,
+as `romacs-markdown-code--offset' counts them."
+  (let ((lines (plist-get code :lines)) (found nil) (end (car (plist-get code :body))))
+    (while (and lines (not found))
+      (pcase-let* ((`(,lstart ,lend . ,pad) (pop lines))
+                   (size (+ pad (- lend lstart))))
+        (if (< offset size)
+            (setq found (+ lstart (max 0 (- offset pad))))
+          (setq offset (- offset size) end lend))))
+    (or found end)))
+
 (defun romacs-markdown-code-open (code &optional pos)
   "Show CODE's code, a block of the current buffer, in a new buffer of its
 language's mode, point where POS is in the block, and return the buffer.
@@ -305,21 +317,23 @@ its fences when needed, and return the mapped point position."
 (defun romacs-markdown-code--write-back ()
   "Put this buffer's code, all of it, in place of its block's, as the
 block writes it, lengthening the fences if needed, and return where point
-is there."
+is there.  Code left as it was leaves the block as it was."
   (let* ((source romacs-markdown-code--source)
          (pair (save-restriction
                  (widen)
                  (cons (buffer-substring-no-properties (point-min) (point-max))
                        (buffer-substring-no-properties (point-min) (point)))))
          (text (car pair)))
-    ;; The closing fence starts its own line.
-    (unless (or (string-empty-p text) (string-suffix-p "\n" text)) (setq text (concat text "\n")))
     (with-current-buffer (romacs-markdown-code--source-buffer)
       (barf-if-buffer-read-only)
       (save-restriction
         (widen)
-        (romacs-markdown-code--apply-write
-         (romacs-markdown-code--verify-source source) text (cdr pair))))))
+        (let ((current (romacs-markdown-code--verify-source source)))
+          (if (string= text (romacs-markdown-code-text current))
+              (romacs-markdown-code--position current (length (cdr pair)))
+            ;; The closing fence starts its own line.
+            (unless (or (string-empty-p text) (string-suffix-p "\n" text)) (setq text (concat text "\n")))
+            (romacs-markdown-code--apply-write current text (cdr pair))))))))
 
 (defun romacs-markdown-code--close (&optional pos)
   "Close this edit buffer and show its block's buffer, point at POS."

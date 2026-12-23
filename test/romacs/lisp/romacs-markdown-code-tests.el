@@ -103,20 +103,47 @@ killed after, should BODY not close it."
     ("> ~~~python\n> if True:\n>\tpass|\n> x\n> ~~~\n" . "> ~~~python\n> if True:\n>   pass\n> x\n> ~~~\n")
     ;; No space after the quote's mark at the fence.
     (">~~~python\n>if True:\n>\tpass|\n>x\n>~~~\n" . ">~~~python\n>if True:\n>   pass\n>x\n>~~~\n"))
-  "Blocks a tab indents past their prefix, and the same written back.")
+  "Blocks a tab indents past their prefix, and the same once edited.")
 
 (ert-deftest romacs-markdown-code-tab-past-the-prefix-is-code ()
-  "What a tab has left past the prefix is code, once, however often edited."
+  "What a tab has left past the prefix is code, once, edited or not."
   (pcase-dolist (`(,text . ,written) romacs-markdown-code-tests--tabbed)
     (romacs-markdown-code-tests--with text
-      (dotimes (_ 2)
+      (dolist (edited '(nil t t))
+        (set-buffer-modified-p nil)
         (should (equal (romacs-markdown-code-tests--code) '("python" "if True:\n  pass\nx\n")))
         (romacs-markdown-code-tests--editing
           ;; Point after `pass', there and back.
           (should (= (point) (+ (point-min) (length "if True:\n  pass"))))
+          (when edited
+            (save-excursion (goto-char (point-max)) (insert "y\n")))
           (romacs-markdown-code-finish))
         (should (looking-back "pass" (line-beginning-position)))
-        (should (equal (buffer-string) written))))))
+        (if (not edited)
+            (progn (should (equal (buffer-string) (string-replace "|" "" text)))
+                   (should-not (buffer-modified-p)))
+          (should (string-prefix-p (substring written 0 (string-search "x\n" written)) (buffer-string)))
+          (save-excursion
+            (should (re-search-forward "^.*y\n" nil t))
+            (replace-match "")))))))
+
+(ert-deftest romacs-markdown-code-unchanged-edit-leaves-the-source ()
+  "Finishing an edit that changed nothing changes no byte of the block,
+and takes point to its place in it."
+  (dolist (text '("- ~~~\n\t|pass\n  ~~~\n"
+                  "  ~~~\n  a\n\t|\n  b\n  ~~~\n"
+                  "> ~~~\n> a\n>\t|\n>\tb\n> ~~~\n"
+                  "- ~~~\r\n  a\r\n\t\r\n\tb|c\r\n  ~~~\r\n"
+                  "- ~~~\n\ta\n\tb|"
+                  "> ~~~|\n> ~~~\n"))
+    (romacs-markdown-code-tests--with text
+      (let ((source (buffer-string)) (at (point)))
+        (set-buffer-modified-p nil)
+        (romacs-markdown-code-tests--editing
+          (romacs-markdown-code-finish))
+        (should (equal (buffer-string) source))
+        (should-not (buffer-modified-p))
+        (unless (string-search "~~~|" text) (should (= (point) at)))))))
 
 (ert-deftest romacs-markdown-code-tabbed-lines-edited ()
   "A line a tab indents is dedented, blanked and indented as others are."
