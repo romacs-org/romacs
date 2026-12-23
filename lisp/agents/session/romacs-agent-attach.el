@@ -229,6 +229,7 @@ answer not handled leaves its session starting)."
        (romacs-agent--send-held session process)
        (romacs-agent--notes-written session))
       ('refused
+       (process-put process 'refused t)
        (romacs-agent--raise session (list :type 'error :text "another server is attached")))
       ('unexpected-notes-host
        ;; End the notes host so it releases the lock for the supervisor.
@@ -264,10 +265,8 @@ the lines after it waiting."
               (romacs-agent--apply-attachment-record session process record)
             (error (romacs-agent--record-failed session err))))))))
 
-(defun romacs-agent--connection-closed (session)
-  "Handle the end of SESSION's active supervisor attachment."
-  ;; Ended before it acknowledged, the supervisor launched for it is
-  ;; no longer awaited; what follows may launch the next.
+(defun romacs-agent--connection-closed (session &optional refused)
+  "Handle SESSION's attachment ending, delaying held notes if REFUSED."
   (remhash (romacs-agent-id session) romacs-agent--launched)
   (let ((aborted (not (romacs-agent-caught-up session))))
     (setf (romacs-agent-connection session) nil)
@@ -293,8 +292,7 @@ the lines after it waiting."
     ;; waiting for it takes effect.
     (when (and romacs-agent--settle-function (romacs-agent-pending-selection session))
       (funcall romacs-agent--settle-function session)))
-  ;; Notes it did not write: through whatever comes next, or another host.
-  (romacs-agent--held-host session))
+  (if refused (romacs-agent--notes-again session) (romacs-agent--held-host session)))
 
 (defun romacs-agent--resume-promised (session)
   "Resume SESSION, stopped here with messages waiting for it: stopping it
@@ -324,7 +322,7 @@ under way."
    (t
     (let ((session (process-get process 'romacs-agent)))
       (when (eq (romacs-agent-connection session) process)
-        (romacs-agent--connection-closed session))))))
+        (romacs-agent--connection-closed session (process-get process 'refused)))))))
 
 (defconst romacs-agent--reattach-delays '(1 2 4 8 15 30 60)
   "Seconds before each look for a supervisor that still listens after its
@@ -680,8 +678,7 @@ it did not write go through another (`romacs-agent--notes-again')."
         (romacs-agent--notes-again session)))))
 
 (defun romacs-agent--notes-again (session)
-  "SESSION's notes-only host is gone with notes still held: another is
-started for them a second later, a few times in a row."
+  "Retry SESSION's held notes after a refusal or notes host exit."
   (let ((id (romacs-agent-id session)))
     (if (null (gethash id romacs-agent--held-notes)) (remhash id romacs-agent--notes-tried)
       (when (and (< (gethash id romacs-agent--notes-tried 0) romacs-agent--notes-tries)
