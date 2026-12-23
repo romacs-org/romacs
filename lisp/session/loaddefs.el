@@ -7802,7 +7802,7 @@ this only says where to report: `romacs-project-url'.
 (autoload 'emacs-build-description "emacsbug"
 "Insert a description of the current Emacs build in the current buffer." t)
 (autoload 'submit-emacs-patch "emacsbug"
-"Send an Emacs patch to the Emacs maintainers.
+"Mail a Romacs patch to `report-emacs-bug-address'.
 Interactively, you will be prompted for SUBJECT and a patch FILE
 name (which will be attached to the mail).  You will end up in a
 Message buffer where you can explain more about the patch.
@@ -7810,7 +7810,7 @@ While `report-emacs-bug-address' is empty, as in Romacs, this only
 says where to report: `romacs-project-url'.
 
 (fn SUBJECT FILE)" t)
-(register-definition-prefixes "emacsbug" '("report-emacs-bug-" "submit-emacs-patch-excluded-maintainers"))
+(register-definition-prefixes "emacsbug" '("report-emacs-bug-"))
 
 
 ;;; Generated autoloads from ../international/emoji.el
@@ -17760,14 +17760,7 @@ With `\\[universal-argument] \\[universal-argument]' prefix, restrict available 
 "Cycle through the files in `org-agenda-files'.
 If the current buffer visits an agenda file, find the next one in the list.
 If the current buffer does not, find the first agenda file." t)
-(autoload 'org-submit-bug-report "org"
-"Submit a bug report on Org via mail.
-
-Don't hesitate to report any problems or inaccurate documentation.
-
-If you don't have setup sending mail from (X)Emacs, please copy the
-output buffer into your mail program, as it gives us important
-information about your Org version and configuration." t)
+(defalias 'org-submit-bug-report #'report-emacs-bug)
 (autoload 'org-reload "org"
 "Reload all Org Lisp files.
 With prefix arg UNCOMPILED, load the uncompiled versions.
@@ -18888,7 +18881,7 @@ DESC must be a `package-desc' object.
 (fn DESC &optional SECONDARY)" t)
 (autoload 'package-report-bug "package"
 "Prepare a message to send to the maintainers of a package.
-DESC must be a `package-desc' object.
+DESC must be a `package-desc' object; built-in ones are Romacs's own.
 
 (fn DESC)" t)
 (register-definition-prefixes "package" '("bad-signature" "define-package" "describe-package-1" "package-"))
@@ -20390,7 +20383,7 @@ With prefix argument ARG, restart the Prolog process if running before.
 
 (push '(ps-mode 1 1 9) package--builtin-versions)
 (autoload 'ps-mode "ps-mode"
-"Major mode for editing PostScript with GNU Emacs.
+"Major mode for editing PostScript.
 
 Entry to this mode calls `ps-mode-hook'.
 
@@ -29080,14 +29073,9 @@ Maintenance:
 To submit a bug report, use the corresponding menu entry within Vera Mode.
 Add a description of the problem and include a reproducible test case.
 
-Feel free to send questions and enhancement requests to <reto@gnu.org>.
-
 Official distribution is at
 URL `https://www.iis.ee.ethz.ch/~zimmi/emacs/vera-mode.html'
 
-
-                                                  The Vera Mode Maintainer
-                                               Reto Zimmermann <reto@gnu.org>
 
 Key bindings:
 -------------

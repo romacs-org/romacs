@@ -246,14 +246,9 @@ Maintenance:
 To submit a bug report, use the corresponding menu entry within Vera Mode.
 Add a description of the problem and include a reproducible test case.
 
-Feel free to send questions and enhancement requests to <reto@gnu.org>.
-
 Official distribution is at
 URL `https://www.iis.ee.ethz.ch/~zimmi/emacs/vera-mode.html'
 
-
-                                                  The Vera Mode Maintainer
-                                               Reto Zimmermann <reto@gnu.org>
 
 Key bindings:
 -------------
@@ -1326,33 +1321,7 @@ If `vera-intelligent-tab' is nil, always indent line."
 ;;; Bug reports
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defconst vera-mode-help-address
-  "Reto Zimmermann <reto@gnu.org>, bug-gnu-emacs@gnu.org"
-  "Address for Vera Mode bug reports.")
-
-;; get reporter-submit-bug-report when byte-compiling
-(eval-when-compile
-  (require 'reporter))
-
-(defun vera-submit-bug-report ()
-  "Submit via mail a bug report on Vera Mode."
-  (interactive)
-  ;; load in reporter
-  (and
-   (y-or-n-p "Do you want to submit a report on Vera Mode? ")
-   (require 'reporter)
-   (let ((reporter-prompt-for-summary-p t))
-     (reporter-submit-bug-report
-      vera-mode-help-address
-      (concat "Vera Mode " vera-version)
-      (list
-       ;; report all important variables
-       'vera-basic-offset
-       'vera-underscore-is-part-of-word
-       'vera-intelligent-tab
-       )
-      nil nil
-      "Hi Reto,"))))
+(defalias 'vera-submit-bug-report #'report-emacs-bug)
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

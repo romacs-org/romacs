@@ -4983,13 +4983,17 @@ will be signaled in that case."
 ;;;###autoload
 (defun package-report-bug (desc)
   "Prepare a message to send to the maintainers of a package.
-DESC must be a `package-desc' object."
+DESC must be a `package-desc' object; built-in ones are Romacs's own."
   (interactive (list (package--query-desc)))
+  (if (eq (package-desc-dir desc) 'builtin)
+      (call-interactively #'report-emacs-bug)
+    (package--mail-bug-report desc)))
+
+(defun package--mail-bug-report (desc)
+  "Compose a bug report to the maintainers of the installed package DESC."
   (let* ((maint (package-maintainers desc 'no-error))
          (pkgdir (package-desc-dir desc))
-         (main-maint (if (eq pkgdir 'builtin)
-                         "bug-gnu-emacs@gnu.org"
-                       "UNKNOWN-PACKAGE-MAINTAINER"))
+         (main-maint "UNKNOWN-PACKAGE-MAINTAINER")
          (hook (let* ((addr (and maint (ietf-drums-parse-addresses maint)))
                       (devel (cl-find "emacs-devel@gnu.org" addr
                                       :test #'string-equal-ignore-case
@@ -4998,9 +5002,7 @@ DESC must be a `package-desc' object."
                    (and-let* ((main (or devel (car addr)))
                               (others (prog1 (if (not devel)
                                                  (cdr addr)
-                                               ;; We want to have bug reports for
-                                               ;; Emacs packages sent to the bug
-                                               ;; tracker, and not the emacs-devel.
+                                               ;; GNU takes bugs on this list.
                                                (setcar devel "bug-gnu-emacs@gnu.org")
                                                (delq devel addr))
                                         (setq main-maint (car main)))))
@@ -5013,16 +5015,14 @@ DESC must be a `package-desc' object."
                                    others ", "))))
                    (when devel
                      (save-excursion
-                       ;; Ensure an empty X-Debbugs-CC header if
-                       ;; addressing the Emacs developers.
+                       ;; Its tracker wants the header, even empty.
                        (mail-position-on-field "X-Debbugs-CC"))))))
          (name (symbol-name (package-desc-name desc)))
          vars)
     (when pkgdir
       (dolist-with-progress-reporter (group custom-current-group-alist)
           "Scanning for modified user options..."
-        (when (and (car group) (not (eq pkgdir 'builtin))
-                   (file-in-directory-p (car group) pkgdir))
+        (when (and (car group) (file-in-directory-p (car group) pkgdir))
           (dolist (ent (get (cdr group) 'custom-group))
             (when (and (custom-variable-p (car ent))
                        (boundp (car ent))

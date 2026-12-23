@@ -667,25 +667,39 @@ which do not include a recognizable synopsis."
               (lm-summary))
           (when must-kill (kill-buffer (current-buffer))))))))
 
+(declare-function report-emacs-bug--check-address "emacsbug" ())
+
+(defun lm--bug-maintainer ()
+  "Return the (NAME . ADDRESS) to mail about the visited package, or nil.
+It is nil for a file of Romacs, whose Maintainer header credits upstream."
+  (unless (save-excursion
+            (goto-char (point-min))
+            (re-search-forward "^;+ This file is part of Romacs\\." nil t))
+    (car (lm-maintainers))))
+
 (defun lm-report-bug (topic)
   "Report a bug in the package currently being visited to its maintainer.
-Prompts for bug subject TOPIC.  Leaves you in a mail buffer."
-  (interactive "sBug Subject: ")
-  (require 'emacsbug)
+Prompts for bug subject TOPIC.  Leaves you in a mail buffer.
+A file of Romacs, or one naming no maintainer, goes to `report-emacs-bug'."
+  (interactive
+   (progn
+     (require 'emacsbug)
+     (unless (lm--bug-maintainer) (report-emacs-bug--check-address))
+     (list (read-string "Bug Subject: "))))
   (let ((package (lm-get-package-name))
-	(addr (car (lm-maintainers)))
-	(version (lm-version)))
-    (compose-mail (if addr
-		      (concat (car addr) " <" (cdr addr) ">")
-		    report-emacs-bug-address)
-		  topic)
-    (goto-char (point-max))
-    (insert "\nIn " package)
-    (if version
-	(insert " version " version))
-    (newline 2)
-    (message "%s"
-     (substitute-command-keys "Type \\[mail-send] to send bug report."))))
+        (addr (lm--bug-maintainer))
+        (version (lm-version)))
+    (if (null addr)
+        (report-emacs-bug topic)
+      (compose-mail (concat (car addr) " <" (cdr addr) ">") topic)
+      (goto-char (point-max))
+      (insert "\nIn " package)
+      (if version
+          (insert " version " version))
+      (newline 2)
+      (message "%s"
+               (substitute-command-keys
+                "Type \\[mail-send] to send bug report.")))))
 
 (define-obsolete-function-alias 'lm-section-mark #'lm-section-start "30.1")
 (define-obsolete-function-alias 'lm-code-mark #'lm-code-start "30.1")
