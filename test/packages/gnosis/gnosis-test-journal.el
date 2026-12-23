@@ -908,6 +908,112 @@ Name-only `.org.gpg' fixtures are not encryption proof."
             (should (equal (org-get-heading t t t t) "Target")))
         (gnosis-test-journal--kill-files (list gnosis-journal-file task-file))))))
 
+(ert-deftest gnosis-test-journal-missing-id-does-not-read-unopened-journal ()
+  "A missing non-journal ID does not visit the unopened journal file."
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
+           (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
+           (gnosis-journal-file (expand-file-name "journal.org" gnosis-journal-dir))
+           (gnosis-journal-todo-files nil)
+           (org-id-track-globally nil)
+           (visited nil)
+           (orig-find (symbol-function 'find-file))
+           (orig-insert (symbol-function 'insert-file-contents)))
+      (make-directory gnosis-journal-dir t)
+      (with-temp-file gnosis-journal-file
+        (insert "#+title: Journal\n* 2026-01-01\n:PROPERTIES:\n:ID: d1\n:END:\n"))
+      (unwind-protect
+          (save-window-excursion
+            (cl-letf (((symbol-function 'find-file)
+                       (lambda (file &rest args)
+                         (when (equal (expand-file-name file)
+                                      (expand-file-name gnosis-journal-file))
+                           (push file visited))
+                         (apply orig-find file args)))
+                      ((symbol-function 'insert-file-contents)
+                       (lambda (file &rest args)
+                         (when (equal (expand-file-name file)
+                                      (expand-file-name gnosis-journal-file))
+                           (push file visited))
+                         (apply orig-insert file args))))
+              (with-temp-buffer
+                (org-mode)
+                (insert "[[id:not-a-journal-id][x]]\n")
+                (goto-char (point-min))
+                (let ((org-id-track-globally nil))
+                  (should-error (org-open-at-point)))
+                (should-error (gnosis-nodes-goto-id "not-a-journal-id"))))
+            (should-not visited)
+            (should-not (get-file-buffer gnosis-journal-file)))
+        (gnosis-test-journal--kill-files (list gnosis-journal-file))))))
+
+(ert-deftest gnosis-test-journal-insert-separate-layout-uses-journal-path ()
+  "Nil layout insert does not save or go through gnosis-nodes-insert."
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
+           (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
+           (gnosis-journal-file nil)
+           (gnosis-journal-templates (gnosis-test-journal--empty-templates))
+           (gnosis-journal-todo-files nil)
+           (gnosis-nodes-timestring nil)
+           (org-id-track-globally nil)
+           (create-lockfiles nil)
+           (nodes-insert-called nil)
+           (origin nil))
+      (make-directory gnosis-journal-dir t)
+      (unwind-protect
+          (save-window-excursion
+            (setq origin (get-buffer-create " *gnosis-journal-sep-origin*"))
+            (cl-letf ((gnosis-nodes-completing-read-func
+                       (lambda (&rest _) "SeparateTarget"))
+                      ((symbol-function 'gnosis-nodes-insert)
+                       (lambda (&rest _)
+                         (setq nodes-insert-called t)
+                         (error "nodes-insert should not run"))))
+              (with-current-buffer origin
+                (org-mode)
+                (gnosis-journal-insert nil)
+                (should (string-match-p "id:" (buffer-string)))
+                (goto-char (point-min))
+                (org-open-at-point)
+                (should (equal (cadar (org-collect-keywords '("TITLE")))
+                               "SeparateTarget"))
+                (should (buffer-modified-p))
+                (should-not (file-exists-p (buffer-file-name)))))
+            (should-not nodes-insert-called))
+        (when (buffer-live-p origin) (kill-buffer origin))
+        (gnosis-test-journal--kill-files
+         (directory-files gnosis-journal-dir t "\\.org\\'" t))))))
+
+(ert-deftest gnosis-test-journal-create-task-id-rejects-selection-mutation ()
+  "Mutating the source during task selection does not create an ID."
+  (gnosis-test-journal--setup)
+  (unwind-protect
+      (let* ((file (gnosis-test-journal--create-file
+                    "tasks.org" "#+title: Tasks\n* TODO Alpha\n* TODO Beta\n"))
+             (gnosis-journal-todo-files (list file))
+             (gnosis-journal-todo-keywords '("TODO"))
+             (gnosis-journal-bullet-point-char "+")
+             (org-id-track-globally nil)
+             (buf (find-file-noselect file))
+             (gnosis-nodes-completing-read-func
+              (lambda (_prompt candidates)
+                (with-current-buffer buf
+                  (erase-buffer)
+                  (insert "#+title: Tasks\n* TODO Alpha\n"))
+                (car candidates))))
+        (with-current-buffer buf (org-mode))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (with-temp-buffer
+            (org-mode)
+            (should-error (gnosis-journal-insert-task) :type 'user-error)))
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (re-search-forward "TODO Alpha")
+          (should-not (org-id-get)))
+        (gnosis-test-journal--kill-file-buffer file))
+    (gnosis-test-journal--teardown)))
+
 (ert-deftest gnosis-test-journal-create-task-id-rejects-confirmation-mutation ()
   "Mutating the source during ID-creation confirmation does not create an ID."
   (gnosis-test-journal--setup)
@@ -1001,6 +1107,23 @@ Name-only `.org.gpg' fixtures are not encryption proof."
     (insert "+ [ ] [[id:task-one][One]] [[id:task-two][Two]]\n")
     (goto-char (point-min))
     (should-not (gnosis-journal--task-id-at-point))))
+
+(ert-deftest gnosis-test-journal-todo-files-deduplicate-physical-sources ()
+  "A file listed both directly and via a directory is one source."
+  (gnosis-test-journal--setup)
+  (unwind-protect
+      (let* ((agenda-dir (expand-file-name "agenda" gnosis-test-journal--temp-dir))
+             (file nil)
+             (gnosis-journal-todo-keywords '("TODO")))
+        (make-directory agenda-dir)
+        (setq file (expand-file-name "inside.org" agenda-dir))
+        (with-temp-file file
+          (insert "#+title: Inside\n* TODO One\n:PROPERTIES:\n:ID: only-once\n:END:\n"))
+        (let ((gnosis-journal-todo-files (list agenda-dir file)))
+          (should (= 1 (length (gnosis-journal--todo-files))))
+          (should (file-equal-p (gnosis-journal--locate-task-id "only-once")
+                                file))))
+    (gnosis-test-journal--teardown)))
 
 (ert-deftest gnosis-test-journal-duplicate-id-across-unique-sources-still-fails ()
   "Distinct files that share an ID still error."

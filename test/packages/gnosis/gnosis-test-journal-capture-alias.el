@@ -87,6 +87,27 @@
               (find-file file)
               (should (equal text (buffer-string))))))))))
 
+(ert-deftest gnosis-test-journal-capture-alias-new-date ()
+  "Creating today's date uses an already visited canonical journal."
+  (dolist (kind '(canonical symlink hardlink))
+    (gnosis-test-journal-selection--with-files
+      (let* ((file (gnosis-test-journal-selection--file "journal.org" "2001-02-03" "day"))
+             (alias (gnosis-test-journal-capture-alias--configure kind file))
+             (gnosis-journal-new-entry-template "Prose")
+             (gnosis-journal-templates '(("Prose" . (lambda () "Template prose\n")))))
+        (gnosis-test-journal-capture-alias--prepare file)
+        (let ((owner (current-buffer))
+              (disk (gnosis-test-journal-selection--read file)))
+          (with-temp-buffer (gnosis-journal-capture "New date prose"))
+          (with-current-buffer owner
+            (should (equal buffer-file-name file))
+            (should (string-match-p "New date prose" (buffer-string)))
+            (should (string-match-p "Template prose" (buffer-string)))
+            (should (string-match-p "Unsaved prose" (buffer-string))))
+          (should (equal (nth 2 (gnosis-journal--unique-entry
+                                (format-time-string "%Y-%m-%d"))) alias))
+          (should (equal disk (gnosis-test-journal-selection--read file))))))))
+
 (ert-deftest gnosis-test-journal-capture-alias-prompt-ownership ()
   "Input cannot retarget an alias owner, even to another name of its file."
   (dolist (kind '(symlink hardlink))
