@@ -156,7 +156,12 @@ impl Leaf<'_> {
                 let opened = local_socket(&path, args[1] != Value::NIL, args[2] != Value::NIL);
                 if connects && matches!(&opened, Err(OpenError::Failed(e)) if e.kind() == io::ErrorKind::WouldBlock) {
                     let name = String::from_utf8_lossy(&path).into_owned();
-                    return self.resolve(name, false, &args, move |_, stop| Resolved::Connected(connect_local(path, stop)));
+                    let (serial, client) = self.vm.subprocesses.dial();
+                    self.process_mut(args[0]).serial = serial;
+                    return self.resolve(name, false, &args, move |_, stop| {
+                        // Its process deleted, nobody wants the connection.
+                        Resolved::Connected(connect_local(path, &mut || stop() || client.strong_count() == 0))
+                    });
                 }
                 self.network_open(&args, |_, _| opened)
             }
@@ -238,6 +243,7 @@ impl Leaf<'_> {
         let filter = self.process(proc)?.get(Slot::Filter);
         channel.reading = server || (filter != Value::TRUE && !nowait);
         channel.connecting = connecting;
+        self.deactivate_process(proc);
         self.attach_channel(proc, channel);
         let port = match local { Some(Address::Inet(addr)) => Value::expect_fixnum(addr.port()), _ => Value::NIL };
         let local = self.address_lisp(local);
@@ -529,11 +535,34 @@ mod tests {
         assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
         assert_eq!(text(&mut vm, "(list r (process-list))"), "((quit) nil)");
         let step = parked(&mut vm, &client);
-        // It serves whoever comes: the client that quit may still be leaving.
-        std::thread::spawn(move || while listener.accept().is_ok() {});
+        // It serves whoever comes, the client that quit perhaps still leaving.
+        listener.set_nonblocking(true).unwrap();
+        let (serving, over) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            while over.recv_timeout(Duration::from_millis(1)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = listener.accept();
+            }
+        });
         resumed(&mut vm, step);
+        drop(serving);
+        server.join().unwrap();
         assert_eq!(text(&mut vm, "r"), "open");
         assert!(vm.subprocesses.resolving.is_empty(), "no residual ticket");
+    }
+
+    // Linux's, as above.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deleting_a_client_of_a_full_local_listener_ends_its_job() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s");
+        let _full = saturated_local(&path);
+        let mut vm = vm();
+        let step = parked(&mut vm, &format!("(make-network-process :name \"c\" :family 'local :service {path:?} :noquery t)"));
+        text(&mut vm, "(delete-process \"c\")");
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (process-list))"), r#"((error "Process deleted while connecting") nil)"#);
+        assert!(vm.subprocesses.resolving.is_empty() && vm.subprocesses.is_empty());
     }
 
     /// A local listener with room is reached at once, with no worker's job.
