@@ -327,6 +327,8 @@ fn headless_arg_detection_skips_font_registration_only_for_headless_modes() {
     assert!(!headless(&["romacs", "--loadup", "--", "--batch"]));
     assert!(!headless(&["romacs", "--loadup", "--eval", "--batch"]));
     assert!(!headless(&["romacs", "--world-store", "--batch", "--loadup"]));
+    assert!(!headless(&["romacs", "--world-preload", "--batch", "--loadup"]));
+    assert!(headless(&["romacs", "--world-preload", "ert", "--batch"]));
     assert!(!headless(&["test-bin", "batch", "--exact"]));
 }
 
