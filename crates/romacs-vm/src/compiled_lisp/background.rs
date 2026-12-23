@@ -172,7 +172,6 @@ fn candidates(config: &Config) -> Vec<PathBuf> {
     if config.compiler.is_empty() {
         return vec![];
     }
-    store::maintain_use_log(&config.store);
     let mut files = store::history(&config.store);
     let mut seen: std::collections::HashSet<PathBuf> = files.iter().cloned().collect();
     for root in &config.runtime {
