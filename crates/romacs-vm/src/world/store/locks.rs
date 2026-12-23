@@ -158,7 +158,7 @@ pub(super) fn pause_for_test(place: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::store::{directory::private_store, file_digest, hex};
+    use crate::world::store::{FORMAT, directory::private_store, file_digest, hex};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn world_at(name: &str) -> World {
@@ -178,7 +178,7 @@ mod tests {
         publish_image(world, build);
         let image = File::open(world.file(".rwi")).unwrap();
         let digest = hex(&file_digest(&world.store, &image, false).unwrap());
-        world.publish(".json", json!({"recipe": world.recipe, "image": digest, "build": build}).to_string().as_bytes()).unwrap();
+        world.publish(".json", json!({"format": FORMAT, "absent": {}, "recipe": world.recipe, "image": digest, "build": build}).to_string().as_bytes()).unwrap();
     }
 
     /// What a start holds and what the store has now, for a failure.

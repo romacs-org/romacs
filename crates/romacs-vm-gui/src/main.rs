@@ -33,6 +33,7 @@ mod user_init;
 mod defun_census;
 mod timers;
 mod world;
+mod own_code;
 mod isolate_worker;
 mod documents;
 mod exit;

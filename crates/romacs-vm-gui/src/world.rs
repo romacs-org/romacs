@@ -80,9 +80,10 @@ pub(super) fn boot(store: cli::Store) -> Boot {
 }
 
 /// What a session does with its world once its first frame shows: keep the
-/// image in memory, then prune the store it can write.
+/// program and the image in memory, then prune the store it can write.
 pub(super) fn settle(writable: Option<World>) {
     std::thread::spawn(move || {
+        let _ = crate::own_code::own_code();
         let _ = romacs_vm::world::arena::own_image();
         if let Some(current) = writable
             && let Ok(deleted) = current.prune() && !deleted.is_empty() {

@@ -192,5 +192,112 @@
                 (should-not (buffer-live-p chat))))
           (when (buffer-live-p chat) (kill-buffer chat)))))))
 
+(ert-deftest romacs-agent-settle-waits-for-inflight-control-echo ()
+  (dolist (driver '(claude codex agy))
+    (let ((control (pcase driver
+                     ('claude (romacs-mcp--object "type" "control_request"
+                                                  "request_id" "romacs-title-3"
+                                                  "request" (romacs-mcp--object "subtype" "generate_session_title")))
+                     ('codex (romacs-mcp--object "method" "thread/sample" "id" 3
+                                                 "params" (romacs-mcp--object "expectedTurnId" "turn-1")))
+                     ('agy (romacs-mcp--object "method" "session/set_config_option" "id" 3
+                                               "params" (romacs-mcp--object "configId" "mode" "value" "default"))))))
+      (romacs-agent-settle-tests--with
+        (ignore write request)
+        (let ((romacs-agent-event-functions '(romacs-agent-settle--event)))
+          (setf (romacs-agent-harness child) driver
+                (romacs-agent-requests child) 4 (romacs-agent-inputs child) 2)
+          (romacs-agent--index child)
+          (romacs-agent--raise child '(:type done :seq 2 :text "result"))
+          (romacs-agent-tools--delivered-ends "root" (list (cons child '(2 "result" nil))))
+          (funcall drain)
+          (should-not (romacs-agent-settled-p child))
+          ;; First of two in-flight requests echoes: still waiting.
+          (romacs-agent--record child (romacs-mcp--object "seq" 3 "in" control))
+          (funcall drain)
+          (should-not (romacs-agent-settled-p child))
+          ;; Second echoes: settles cleanly.
+          (romacs-agent--record child (romacs-mcp--object "seq" 4 "in" control))
+          (funcall drain)
+          (should (romacs-agent-settled-p child)))))))
+
+(ert-deftest romacs-agent-settle-cancels-when-inflight-echo-starts-turn ()
+  (dolist (driver '(claude codex agy))
+    (let ((prompt (pcase driver
+                    ('claude (romacs-mcp--object "type" "user" "romacsRequest" 3
+                                                 "message" (romacs-mcp--object "role" "user" "content" "continue")))
+                    ('codex (romacs-mcp--object "method" "turn/start" "id" 3 "romacsRequest" 3
+                                                "params" (romacs-mcp--object "input" (vector (romacs-mcp--object "type" "text" "text" "continue")))))
+                    ('agy (romacs-mcp--object "method" "session/prompt" "id" 3 "romacsRequest" 3
+                                              "params" (romacs-mcp--object "prompt" (vector (romacs-mcp--object "type" "text" "text" "continue"))))))))
+      (romacs-agent-settle-tests--with
+        (ignore write request)
+        (let ((romacs-agent-event-functions '(romacs-agent-settle--event)))
+          (setf (romacs-agent-harness child) driver
+                (romacs-agent-requests child) 3 (romacs-agent-inputs child) 2)
+          (romacs-agent--index child)
+          (romacs-agent--raise child '(:type done :seq 2 :text "result"))
+          (romacs-agent-tools--delivered-ends "root" (list (cons child '(2 "result" nil))))
+          (funcall drain)
+          (should (gethash child romacs-agent-settle--waiting))
+          (romacs-agent--record child (romacs-mcp--object "seq" 3 "in" prompt))
+          (should-not (gethash child romacs-agent-settle--waiting))
+          (funcall drain)
+          (should-not (romacs-agent-settled-p child)))))))
+
+(ert-deftest romacs-agent-settle-root-and-parent-wait-for-control-echo ()
+  (romacs-agent-settle-tests--with
+    (let ((romacs-agent-event-functions '(romacs-agent-settle--event))
+          (title (romacs-mcp--object "type" "control_request" "request_id" "romacs-title-4"
+                                     "request" (romacs-mcp--object "subtype" "generate_session_title"))))
+      (romacs-agent--index child)
+      (romacs-agent--raise child '(:type done :seq 2 :text "result"))
+      (romacs-agent-tools--delivered-ends "root" (list (cons child '(2 "result" nil))))
+      (setf (romacs-agent-requests child) 3 (romacs-agent-inputs child) 2
+            (romacs-agent-requests root) 4 (romacs-agent-inputs root) 3)
+      ;; Requesting /settle succeeds despite un-echoed control requests on root and delivered child.
+      (funcall write "fix it\n/settle" t)
+      (should (gethash "scheduled" (funcall request)))
+      (romacs-agent--raise root '(:type done :seq 4 :text "Fixed"))
+      (funcall drain)
+      (should-not (romacs-agent-settled-p child))
+      (should-not (romacs-agent-settled-p root))
+      ;; Root's control echoes first: root still waits on child's echo.
+      (romacs-agent--record root (romacs-mcp--object "seq" 5 "in" title))
+      (funcall drain)
+      (should-not (romacs-agent-settled-p root))
+      ;; Child's control echoes: both child and root settle.
+      (romacs-agent--record child (romacs-mcp--object "seq" 3 "in" title))
+      (funcall drain)
+      (should (romacs-agent-settled-p child))
+      (should (romacs-agent-settled-p root)))))
+
+(ert-deftest romacs-agent-settle-survives-reconnect-replay-and-stale-timer ()
+  (romacs-agent-settle-tests--with
+    (ignore write request)
+    (let ((romacs-agent-event-functions '(romacs-agent-settle--event))
+          (title (romacs-mcp--object "type" "control_request" "request_id" "romacs-title-3"
+                                     "request" (romacs-mcp--object "subtype" "generate_session_title"))))
+      (setf (romacs-agent-requests child) 3 (romacs-agent-inputs child) 2)
+      (romacs-agent--index child)
+      (romacs-agent--raise child '(:type done :seq 2 :text "result"))
+      (romacs-agent-tools--delivered-ends "root" (list (cons child '(2 "result" nil))))
+      (funcall drain)
+      (should (equal (gethash child romacs-agent-settle--waiting) '(2 . "root")))
+      ;; A stale timer for an older seq must not clobber the newer waiting entry.
+      (romacs-agent-settle--finish child 1 "root")
+      (should (equal (gethash child romacs-agent-settle--waiting) '(2 . "root")))
+      ;; During reconnect replay (caught-up nil), echoed input must not drop waiting.
+      (setf (romacs-agent-caught-up child) nil)
+      (romacs-agent--record child (romacs-mcp--object "seq" 3 "in" title))
+      (should (equal (gethash child romacs-agent-settle--waiting) '(2 . "root")))
+      (funcall drain)
+      (should-not (romacs-agent-settled-p child))
+      ;; Once replay catches up, caught-up hook retries and settles.
+      (setf (romacs-agent-caught-up child) t)
+      (romacs-agent-settle--recheck child)
+      (funcall drain)
+      (should (romacs-agent-settled-p child)))))
+
 (provide 'romacs-agent-settle-tests)
 ;;; romacs-agent-settle-tests.el ends here
