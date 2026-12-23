@@ -355,7 +355,7 @@ attach."
   ;; The host got the line before the restart.  The old input first
   ;; becomes visible during catch-up, after the queue has been restored.
   (dolist (harness '(claude codex agy))
-    (dolist (blocked '(stopped full ring))
+    (dolist (blocked '(stopped full editing ring))
       (romacs-agent-test-with-store
         (let* ((id (romacs-agent--uuid))
                (dir (expand-file-name id (romacs-agent--state-root)))
@@ -364,7 +364,7 @@ attach."
           (make-directory dir t)
           (unless ring (write-region "" nil (expand-file-name "journal.jsonl" dir) nil 'silent))
           (dolist (key '("first" "second"))
-            (romacs-agent--keep-item s (romacs-agent-item key :id key :position 1 :held (and ring 'sending))))
+            (romacs-agent--keep-item s (romacs-agent-item key :id key :user t :position 1 :held (and ring 'sending))))
           (romacs-agent-test-attach s t)
           (setf (romacs-agent-caught-up s) nil)
           (let ((host (romacs-agent-connection s)))
@@ -374,6 +374,8 @@ attach."
                     (romacs-agent--confirm-input s (romacs-mcp--object "romacsQueued" "older")))
                   (romacs-agent--restore-queue s nil)
                   (should (= (romacs-agent-queue-length s) (if ring 0 2)))
+                  (when (eq blocked 'editing)
+                    (should (romacs-agent-queue-hold s (car (romacs-agent-queue s)) t)))
                   (when (eq blocked 'full)
                     (romacs-agent--apply-attachment-record s host (romacs-mcp--object "storage" "failing")))
                   (romacs-agent--record s (romacs-mcp--object "seq" 1 "in"

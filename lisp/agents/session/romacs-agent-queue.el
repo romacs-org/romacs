@@ -189,7 +189,7 @@ take their single row off the queue before launching."
       (let* ((key (romacs-agent-item-id item))
              (waiting (cl-find key (romacs-agent-queue session) :key #'romacs-agent-item-id :test #'equal)))
         (remhash key rows)
-        (when (and waiting (not (romacs-agent-item-held waiting)))
+        (when (and waiting (not (memq (romacs-agent-item-held waiting) '(sending written))))
           (romacs-agent--dequeue session waiting t))))
     (romacs-agent--unkeep-items session confirmed))
   (when-let* ((id (gethash "romacsQueued" input))
