@@ -782,12 +782,6 @@ be used instead.
 
 ;; Font-locking support.
 
-(defun elisp--font-lock-shorthand (_limit)
-  ;; Add faces on shorthands between point and LIMIT.
-  ;; ...
-  ;; Return nil to tell font-lock, that there's nothing left to do.
-  nil)
-
 (defun elisp--font-lock-flush-elisp-buffers (&optional file)
   ;; We're only ever called from after-load-functions, load-in-progress can
   ;; still be t in case of nested loads.

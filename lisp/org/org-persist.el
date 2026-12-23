@@ -945,11 +945,6 @@ Otherwise, return t."
             (file-attribute-modification-time (file-attributes index-file)))
       index-file)))
 
-(defun org-persist--save-index ()
-  "Save `org-persist--index'."
-  (org-persist-write:index
-   `(index ,org-persist--storage-version) nil))
-
 (defun org-persist--merge-index-with-disk ()
   "Merge `org-persist--index' with the current index file on disk."
   (org-persist--load-index)

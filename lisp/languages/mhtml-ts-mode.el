@@ -321,19 +321,6 @@ NODE and PARENT are ignored."
     (css ,@css--treesit-simple-imenu-settings))
   "Settings for `treesit-simple-imenu'.")
 
-;; TODO: treesit-defun-type-regexp should have an aggregated version,
-;; like treesit-aggregated-simple-imenu-settings. Otherwise we can't
-;; reuse the regex defined in the major mode we use.
-(defvar mhtml-ts-mode--treesit-defun-type-regexp
-  (regexp-opt '("class_declaration"
-                "method_definition"
-                "function_declaration"
-                "lexical_declaration"
-                "element"
-                "rule_set"
-		"keyframe_block"))
-  "Settings for `treesit-defun-type-regexp'.")
-
 ;; In order to support `prettify-symbols-mode', just `append' the prettify
 ;; alist of all the languages. In our case only javascript defined this alist.
 (defvar mhtml-ts-mode--prettify-symbols-alist js--prettify-symbols-alist

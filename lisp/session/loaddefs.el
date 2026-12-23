@@ -26262,7 +26262,7 @@ the output buffer or changing the window configuration.
 ;;; Generated autoloads from ../editing/track-changes.el
 
 (push '(track-changes 1 5) package--builtin-versions)
-(register-definition-prefixes "track-changes" '("track-changes-" "with--track-changes"))
+(register-definition-prefixes "track-changes" '("track-changes-"))
 
 
 ;;; Generated autoloads from ../files/remote/tramp.el
