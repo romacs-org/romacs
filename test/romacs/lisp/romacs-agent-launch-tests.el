@@ -227,41 +227,6 @@ whatever TMPDIR is); `delivered' collects wakes."
                            '("--socket" "/route" "--reconnect" "--session" "r")))))
       (delete-directory root t))))
 
-(ert-deftest romacs-agent-launch-a-start-claude-refuses-ends-at-once ()
-  ;; Its `initialize' answered with an error is no start: the launch ends
-  ;; then, saying why, and what waited stays queued.  Answered, it goes.
-  (dolist (refused '(t nil))
-    (let* ((dir (make-temp-file "romacs-launch-" t)) (seq 0) (written nil)
-           (romacs-agent--sessions (make-hash-table :test #'equal))
-           (session (romacs-agent--make :id "c" :harness 'claude :provider "claude" :cwd dir :dir dir :title "t"
-                                        :state 'starting :caught-up t)))
-      (puthash "c" session romacs-agent--sessions)
-      (unwind-protect
-          (cl-letf (((symbol-function 'romacs-agent--line)
-                     (lambda (_session object &optional journal) (push (or journal object) written)))
-                    ((symbol-function 'process-live-p) #'always))
-            (cl-flet ((feed (key object)
-                        (romacs-agent--record session (romacs-mcp--object "seq" (cl-incf seq) key object))))
-              (romacs-agent--enqueue session (romacs-agent-item "waited"))
-              (romacs-agent--step session)
-              (should (equal (gethash "subtype" (gethash "request" (car written))) "initialize"))
-              (feed "in" (car written))
-              (let ((token (romacs-agent--attempt session)))
-                (feed "out" (romacs-mcp--object
-                             "type" "control_response"
-                             "response" (apply #'romacs-mcp--object "request_id" (gethash "request_id" (car written))
-                                               (if refused '("subtype" "error" "error" "bad hooks")
-                                                 (list "subtype" "success" "response" (romacs-mcp--object))))))
-                (should (eq (romacs-agent--attempt-current-p session token) (not refused))))
-              (should (eq (romacs-agent-state session) (if refused 'unstarted 'running)))
-              (should (= (romacs-agent-queue-length session) (if refused 1 0)))
-              (should (= (length written) (if refused 1 2)))
-              (when refused
-                (should (romacs-agent-failed session))
-                (should (equal (romacs-agent-reply session) "Claude Code could not start: bad hooks")))))
-        (romacs-agent--attempt-over session)
-        (delete-directory dir t)))))
-
 (ert-deftest romacs-agent-launch-a-start-launches-at-once ()
   ;; A start launches its supervisor at once; one whose launch fails ends
   ;; the session unstarted and failed, as a supervisor that never came up,

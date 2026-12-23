@@ -175,11 +175,12 @@
                                     :driver-state (list :initialize "r")))
        (romacs-agent--sessions (let ((table (make-hash-table :test #'equal))) (puthash "s" session table) table))
        (romacs-agent-providers `(("claude" :program ,program))))
-    ;; Refused, it keeps nothing, and the run did not start.
+    ;; Refused, it keeps nothing, yet the run goes on: Claude still takes
+    ;; messages, so on purpose none are held.
     (should (equal (romacs-agent-picker--record-output
                     session (romacs-mcp--object "type" "control_response"
                                                 "response" (romacs-mcp--object "subtype" "error" "request_id" "r" "error" "no")))
-                   '((:type unstarted :text "Claude Code could not start: no"))))
+                   '((:type handshake :state (:initialized t)))))
     (should-not (file-exists-p (romacs-agent--models-file "claude")))))
 
 (ert-deftest romacs-agent-picker-rows ()

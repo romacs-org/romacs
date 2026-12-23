@@ -137,7 +137,7 @@ pub(super) fn handshake_out(
     if kind == Some("system") && payload.get("subtype").and_then(Json::as_str) == Some("init") {
         return if saw_init { Handshake::LaterInit } else { Handshake::FirstInit };
     }
-    if !idle || handshake_error(payload).is_some() {
+    if !idle {
         return Handshake::Other;
     }
     let reply = matches!(kind, Some("control_response" | "thread.started"))
@@ -146,19 +146,11 @@ pub(super) fn handshake_out(
     if reply { Handshake::Reply } else { Handshake::Other }
 }
 
-/// The error a harness refused its start with: a JSON-RPC start request's,
-/// or that of Claude's `initialize` (`romacs-init-N`).
-pub(super) fn handshake_error(payload: &Json) -> Option<&Json> {
-    if let Some(answer) = payload.get("response") {
-        let field = |key| answer.get(key).and_then(Json::as_str);
-        let refused = field("subtype") == Some("error") && field("request_id")?.starts_with("romacs-init-");
-        return answer.get("error").filter(|_| refused);
-    }
-    payload.get("error").filter(|_| {
-        ["initialize:", "thread/start:", "thread/resume:", "thread/fork:", "session/new:", "session/resume:"]
+pub(super) fn is_handshake_error(payload: &Json) -> bool {
+    payload.get("error").is_some()
+        && ["initialize:", "thread/start:", "thread/resume:", "thread/fork:", "session/new:", "session/resume:"]
             .iter()
             .any(|p| rpc_id_prefix(payload, p))
-    })
 }
 
 pub(super) fn handshake_model(payload: &Json) -> Option<String> {
