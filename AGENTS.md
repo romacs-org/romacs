@@ -143,27 +143,32 @@ Emacs. See [test commands and evidence](doc/testing.md) for selectors and costs.
 
 When the launch instructions designate Forge for local development, this
 section replaces the final full gates in Checks and the manual dev-check,
-beta update and cleanup steps below. Keep focused checks and independent
-review. The coordinator reads `forge_guide` and owns one integration lane.
-Workers return focused evidence and signed changes from separate worktrees.
+beta update and cleanup steps below. Forge merges, shares the machine and
+sends notices. It runs no tests, so a break you did not test for reaches
+beta. The coordinator owns one integration lane. Workers return focused
+evidence and signed changes from separate worktrees.
 
+- While editing, run the tests of what you change with `forge focus` or
+  `forge check`.
+- Before submitting, run `make quick` on the exact commit you submit. It
+  runs the source rules, unit tests of changed crates, affected test files,
+  lint and ERT. Add the tests of dependents whose behavior changes. For Lisp,
+  use a host built from the branch. A check that was skipped or could not run
+  is no evidence, so report it.
 - Submit each independently usable change when ready. Keep a prerequisite
-  repair, its dependent code and their tests together so a batch split is
-  safe. Send unrelated cleanup separately. Before widening a Lisp change,
-  use `forge submit --dry-run --json` on the committed slice to see its
-  track and the paths responsible.
-- Exercise the affected tests before submitting. For Lisp, run changed ERT
-  suites and lint on a host compatible with the branch. For bootstrap and
-  VM changes, include the Rust readers and boundary checks. If the warm
-  editor cannot load the runtime generation, use the matching lane build.
-  A skipped check supplies no evidence.
+  repair, its dependent code and their tests together. Send unrelated
+  cleanup separately.
 - Only the coordinator submits via `forge_submit` unless asked to hold.
-  Forge checks the merged tree and advances local beta. Register the
-  returned unit and output once with `romacs_task_watch`, then end the
-  turn. On wake check `forge_status`. Follow the current request through
-  provisional feedback and holds. Stop following superseded requests.
-  Inspect bounces with `forge_why` and report unavailable services. Never
-  bypass the queue with a manual ref update.
+  Forge merges a batch, runs one incremental `cargo check` if Rust or
+  Cargo files changed, then advances local beta. Register the returned unit
+  and output once with `romacs_task_watch`, then end the turn. On wake check
+  `forge_status`, and `forge_why` for a bounce. Never bypass the queue with a
+  manual ref update.
+- Start other heavy jobs with `forge run --class heavy --queue`.
+- Run `forge suite --full` only for a promotion or release, on the exact
+  commit, or when asked.
+- Whoever finds beta broken reports the commit that broke it. Its author
+  fixes it or submits a revert first.
 
 Verify ancestry before closing your own lane. Promotion and release rules
 still apply.
