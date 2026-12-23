@@ -568,8 +568,8 @@ def quick_builds(runs, entries, exact, threads):
     incremental = [run for run in runs if run[0] not in exact]
     for package in sorted({run[0] for run in incremental}):
         if left := sum(binary.partition('::')[0] == package for binary, _ in entries):
-            print(f'quick: {package}: {left} instruction and stack tests need the gate build, '
-                  f'not run here ({impact.NONINCREMENTAL_TESTS})', flush=True)
+            print(f'quick: {package}: quick runs none of its {left} instruction, stack and '
+                  f'machine code tests ({impact.NONINCREMENTAL_TESTS})', flush=True)
     normal, _ = split_runs(incremental, entries)
     return [(commands(normal, threads, 'stage'), {'CARGO_INCREMENTAL': '1'}),
             (commands([run for run in runs if run[0] in exact], threads), {'CARGO_INCREMENTAL': '0'})]

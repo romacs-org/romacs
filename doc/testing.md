@@ -18,8 +18,8 @@ suites, runtime Lisp lint and focused ERT suites. It checks affected source
 inventories and VM source rules. Changes to `subr.el` and `files.el` also
 run named Rust readers and bootstrap checks, which may need a build.
 Rust builds incrementally with the `stage` profile. Tests that measure
-instructions, stack or machine code need the gate build, so quick names how
-many it left out. It runs a package in that build when you change one of
+instructions, stack or machine code need the gate build, so quick leaves
+them out and says how many the package has. It runs a package in that build when you change one of
 their integration test files. Run those your change affects as below.
 Other Lisp edits stay on the Lisp and Python path. For changes to other
 pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
