@@ -1,5 +1,14 @@
 ;;; romacs-agent-watch-file.el --- File snapshots and notices -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+
+;; Reads a watched file: its version, the entries under a section, and which
+;; of them are new.  The watch itself, its state and its messages are in
+;; romacs-agent-watch.el and romacs-agent-watch-state.el.
+
+;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)

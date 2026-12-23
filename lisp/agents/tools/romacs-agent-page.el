@@ -1,5 +1,13 @@
 ;;; romacs-agent-page.el --- Size agent replies on the wire -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+
+;; Paged tools answer as much as fits in one MCP reply.  The size is that of
+;; the whole reply as sent, so a page is halved until it fits.
+
+;;; Code:
 
 (require 'romacs-mcp)
 
