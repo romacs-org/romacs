@@ -939,6 +939,8 @@ the history in it; skip without CEF."
           (romacs-browser-helper-program (romacs-test-cef-helper))
           (existing-pages (romacs-mode-buffers 'romacs-browser-mode))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
+          (romacs-browser-adblock-lists nil)
+          (romacs-browser-adblock--synced nil)
           (romacs-browser-history-file (expand-file-name "history" dir))
           (romacs-browser--history nil)
           (romacs-browser--history-cells (make-hash-table :test #'equal))
