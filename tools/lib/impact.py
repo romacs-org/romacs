@@ -48,7 +48,7 @@ that reaches romacs-vm-gui's binary or the runtime tree it reads calls for
 every standard harness (HARNESSES); HARNESS_RULES add others for their paths.
 
 For a landing (--landing), whole-package checks cover the changed
-packages and tree readers only. Forge runs ERT suites separately, so a
+packages and tree readers only. ERT suites run separately, so a
 changed suite reaches only Rust readers naming it or scanning its directory.
 Matching PATH_GATED tests run even outside the selected packages. Harnesses follow HARNESS_RULES
 and changes to the harness scripts or their imports. The post-landing suite
@@ -139,7 +139,7 @@ INSTALL = (r'crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
            r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$')
 # End-to-end artifact tests also exercise load and input tracking, the
 # compile world, zygote identity and the predicates for a loaded closure.
-# Forge excludes gated Lisp from its light track, so only COMPILER names Lisp.
+# Only COMPILER names Lisp here: other Lisp reaches ERT, not these tests.
 COMPILED_LISP = re.compile(
     rf'^(?:{COMPILER}|{INSTALL}'
     r'|crates/romacs-vm/src/(?:world|loader|host/(?:env|isolate|record)|host_input|ir|function_codec|'
@@ -150,7 +150,7 @@ SCALING = re.compile(r'^crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.p
 # What the compiler, or a build script, makes a crate of.
 NATIVE = re.compile(r'\.(?:rs|c|h|m)$|(?:^|/)Cargo\.(?:toml|lock)$|^(?:rust-toolchain\.toml|tools/check-macos)$|^\.cargo/')
 # The serial batch scaling probes take 7–10 minutes. Landings run them for
-# scaling harness, probe or test edits. The full gate and Forge's post-landing
+# scaling harness, probe or test edits. The full gate and the post-landing
 # suite still run them to catch regressions in the operations being measured.
 PATH_GATED = {
     'romacs-vm-gui::scaling': SCALING,

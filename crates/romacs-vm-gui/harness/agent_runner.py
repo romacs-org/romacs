@@ -1,5 +1,5 @@
 """Run agent_live.py's workflows, one at a time or JOBS at once, and write
-what romacs-check and Forge read of a run.
+the files a caller reads the results from.
 
 Each workflow runs in OUT/NAME, its own base, in a process and a session
 of its own: this script, given the workflow's file and function, which
@@ -46,7 +46,7 @@ def passed(result):
 
 
 def report(results):
-    """What romacs-check reads of a live harness, from RESULTS in order."""
+    """What a caller reads of a live harness, from RESULTS in order."""
     failed = [name for name, result in results.items() if not passed(result)]
     return {'status': 'FAIL' if failed else 'PASS', 'failed': failed}
 
