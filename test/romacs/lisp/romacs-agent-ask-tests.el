@@ -114,6 +114,48 @@
         (kill-buffer layer)))))
 
 
+(defun romacs-agent-ask-tests--requests (session)
+  (romacs-agent-log-mode)
+  (setq romacs-agent-log--session session
+        romacs-agent-log--end (point-min-marker)
+        romacs-agent-log--input (point-min-marker))
+  (set-marker-insertion-type romacs-agent-log--end t)
+  (romacs-agent-log--separator t)
+  (dolist (id '("A" "B"))
+    (puthash id (list id) (romacs-agent-approvals session))
+    (let ((romacs-agent-approval-policy 'ask))
+      (romacs-agent-log-draw session (list :type 'approval :request-id id :tool "Bash")))
+    (romacs-agent-log--separator))
+  (goto-char (point-max)))
+
+(ert-deftest romacs-agent-ask-deny-only-original-request ()
+  (dolist (change '(answered withdrawn reused session run unchanged))
+    (romacs-agent-ask-tests--with-chat session
+      (romacs-agent-ask-tests--requests session)
+      (let ((approvals (romacs-agent-approvals session)) sent)
+        (when (eq change 'answered)
+          (goto-char (romacs-agent-log-ask-start (romacs-agent-log--ask-of "A"))))
+        (when (eq change 'run)
+          (puthash "A" '(:type approval :run 1) approvals))
+        (cl-letf (((symbol-function 'read-string)
+                   (lambda (&rest _)
+                     (pcase change
+                       ('answered
+                        (remhash "A" approvals)
+                        (romacs-agent-log-draw session '(:type answered :request-id "A" :behavior "allow")))
+                       ('withdrawn (remhash "A" approvals))
+                       ('reused (puthash "A" (list "A") approvals))
+                       ('session (setq romacs-agent-log--session (copy-sequence session)))
+                       ('run (puthash "A" '(:type approval :run 2) approvals)))
+                     "reason for A"))
+                  ((symbol-function 'romacs-agent-respond)
+                   (lambda (target id allow reason &rest _) (push (list target id allow reason) sent))))
+          (if (eq change 'unchanged)
+              (progn (call-interactively #'romacs-agent-log-deny)
+                     (should (equal sent (list (list session "A" nil "reason for A")))))
+            (should-error (call-interactively #'romacs-agent-log-deny) :type 'user-error)
+            (should-not sent)))))))
+
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
   ;; its lines wrapped there.
