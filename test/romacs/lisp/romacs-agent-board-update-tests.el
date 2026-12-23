@@ -385,5 +385,34 @@
           (romacs-agent-board-open-worker)
           (should (eq child (car opened))))))))
 
+(ert-deftest romacs-agent-board-reopens-an-appended-transcript ()
+  (dolist (harness '(claude codex))
+    (let* ((file (make-temp-file "agent-history" nil ".jsonl"))
+           (item (list :path file :title "Review" :harness harness :id "review" :cwd "/"))
+           (romacs-agent-history-page '(2 1024 4194304))
+           (line (if (eq harness 'claude)
+                     "{\"type\":\"user\",\"message\":{\"content\":\"prompt %d\"}}\n"
+                   "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"prompt %d\"}}\n"))
+           buffer)
+      (unwind-protect
+          (save-window-excursion
+            (dotimes (n 6) (write-region (format line n) nil file t 'silent))
+            (setq buffer (romacs-agent-history-open item))
+            (with-current-buffer buffer
+              (should romacs-agent-log--transcript)
+              (quit-window))
+            (write-region (format line 6) nil file t 'silent)
+            (should (eq buffer (romacs-agent-history-open item)))
+            (with-current-buffer buffer
+              (should (string-search "prompt 6" (buffer-string)))
+              (write-region (format line 7) nil file t 'silent)
+              (call-interactively (key-binding "g"))
+              (dotimes (_ 8) (when romacs-agent-log--from (romacs-agent-log-earlier)))
+              (should-not romacs-agent-log--transcript)
+              (dotimes (n 8)
+                (should (= 1 (how-many (format "prompt %d" n) (point-min) (point-max)))))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (delete-file file)))))
+
 (provide 'romacs-agent-board-update-tests)
 ;;; romacs-agent-board-update-tests.el ends here

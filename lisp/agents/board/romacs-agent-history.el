@@ -47,12 +47,26 @@ for SESSION: its end, from a prompt on."
 
 (defvar-local romacs-agent-history--item nil "The transcript this view shows.")
 
+(defvar-local romacs-agent-history--stamp nil "Size and modification time at the last draw.")
+
+(defun romacs-agent-history-refresh (&optional force)
+  "Read the transcript again if changed, always with FORCE or interactively."
+  (interactive (list t) romacs-agent-history-mode)
+  (let* ((path (plist-get romacs-agent-history--item :path))
+         (attrs (file-attributes path))
+         (stamp (list (file-attribute-size attrs) (file-attribute-modification-time attrs))))
+    (when (or force (not (equal stamp romacs-agent-history--stamp)))
+      (when romacs-agent-history--stamp (romacs-agent-log--clear))
+      (romacs-agent-history-draw romacs-agent-log--session (list :path path))
+      (romacs-agent-log--header-show)
+      (setq romacs-agent-history--stamp stamp))))
+
 (defvar-keymap romacs-agent-history-text-map
   :doc "Keys of a harness transcript's text: a chat's, but read-only."
   :parent romacs-agent-log-transcript-map
   "<remap> <self-insert-command>" #'undefined
   "?" #'describe-mode
-  "g" #'undefined
+  "g" #'romacs-agent-history-refresh
   "u" #'undefined
   "D" #'undefined
   "q" #'quit-window
@@ -81,7 +95,8 @@ as `romacs-agent-display' does with ACTION."
   (let ((buffer (cl-find-if (lambda (buffer) (equal (plist-get (buffer-local-value 'romacs-agent-history--item buffer) :path)
                                                     (plist-get item :path)))
                             (buffer-list))))
-    (unless buffer
+    (if buffer
+        (with-current-buffer buffer (romacs-agent-history-refresh))
       (let ((ready nil))
         (setq buffer (generate-new-buffer (format "*history: %s*" (plist-get item :title))))
         (unwind-protect
@@ -101,8 +116,7 @@ as `romacs-agent-display' does with ACTION."
               ;; Shown first: its rules fit its window.
               (romacs-agent-display buffer action)
               (with-current-buffer buffer
-                (romacs-agent-history-draw romacs-agent-log--session (list :path (plist-get item :path)))
-                (romacs-agent-log--header-show))
+                (romacs-agent-history-refresh))
               (setq ready t))
           (unless ready
             (when (buffer-live-p buffer) (kill-buffer buffer))))))
