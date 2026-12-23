@@ -129,7 +129,7 @@ fn reach_service(service: &Path, start: Option<&dyn Fn() -> Result<String, Strin
                 service.display(), START_WAIT.as_secs(), if said.is_empty() { String::new() } else { format!(" ({said})") }))
 }
 
-/// The bridge polls each writer's start time. Zero means no write is pending.
+/// The bridge polls each writer's last progress. Zero means no write is pending.
 struct Busy {
     peer: &'static str,
     since: AtomicU64,
@@ -164,10 +164,26 @@ impl Busy {
 
     /// Write LINE to TO, marked busy meanwhile.
     fn write(&self, to: &mut impl Write, line: &str) -> std::io::Result<()> {
-        self.since.store(self.now(), Ordering::Relaxed);
-        let wrote = writeln!(to, "{line}").and_then(|()| to.flush());
+        let wrote = self.write_line(to, line);
         self.since.store(0, Ordering::Relaxed);
         wrote
+    }
+
+    fn write_line(&self, to: &mut impl Write, line: &str) -> std::io::Result<()> {
+        // A single blocking write of a large page can hide steady progress.
+        self.since.store(self.now(), Ordering::Relaxed);
+        for mut bytes in [line.as_bytes(), b"\n"] {
+            while !bytes.is_empty() {
+                match to.write(&bytes[..bytes.len().min(4096)]) {
+                    Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+                    Ok(n) => bytes = &bytes[n..],
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+                self.since.store(self.now(), Ordering::Relaxed);
+            }
+        }
+        to.flush()
     }
 
     fn stalled(&self) -> Option<String> {
@@ -228,6 +244,34 @@ mod tests {
     use serde_json::json;
     use std::io::BufRead;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn a_slow_reader_makes_progress_within_a_line() {
+        struct Drain<'a>(&'a Busy, Vec<u8>);
+        impl Write for Drain<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                assert!(self.0.stalled().is_none());
+                assert!(bytes.len() <= 4096);
+                // Simulate a long wait ending in a short successful write.
+                self.0.since.store(1, Ordering::Relaxed);
+                assert!(self.0.stalled().is_some());
+                let n = bytes.len().min(1024);
+                self.1.extend_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                assert_ne!(self.0.since.load(Ordering::Relaxed), 0);
+                assert!(self.0.stalled().is_none());
+                Ok(())
+            }
+        }
+        let busy = Busy { peer: "caller", since: AtomicU64::new(0), start: Instant::now() - DEADLINE - POLL };
+        let mut drain = Drain(&busy, Vec::new());
+        let line = "x".repeat(8192);
+        busy.write(&mut drain, &line).unwrap();
+        assert_eq!(drain.1, format!("{line}\n").as_bytes());
+        assert_eq!(busy.since.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn an_ssh_caller_is_named_by_its_account_and_address() {
