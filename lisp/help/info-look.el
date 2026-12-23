@@ -271,7 +271,7 @@ REFER-MODES is a list of other help modes to use.")
 (defun info-lookup-reset ()
   "Throw away all cached data.
 This command is useful if the user wants to start at the beginning without
-quitting Emacs, for example, after some Info documents were updated on the
+quitting Romacs, for example, after some Info documents were updated on the
 system."
   (interactive)
   (setq info-lookup-cache nil))
@@ -289,7 +289,7 @@ The default symbol is the one found at point.
 
 MODE is the major mode whose Info manuals to search for the documentation
 of SYMBOL.  It defaults to the current buffer's `major-mode'; if that
-mode doesn't have any Info manuals known to Emacs, the command will
+mode doesn't have any Info manuals known to Romacs, the command will
 prompt for MODE to use, with completion.  With prefix arg, the command
 always prompts for MODE.
 
@@ -312,7 +312,7 @@ The default file name is the one found at point.
 
 MODE is the major mode whose Info manuals to search for the documentation
 of FILE.  It defaults to the current buffer's `major-mode'; if that
-mode doesn't have any Info manuals known to Emacs, the command will
+mode doesn't have any Info manuals known to Romacs, the command will
 prompt for MODE to use, with completion.  With prefix arg, the command
 always prompts for MODE."
   (interactive

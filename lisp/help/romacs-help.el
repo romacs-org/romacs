@@ -1,4 +1,4 @@
-;;; romacs-help.el --- GNU's help primitives in Lisp -*- lexical-binding: t; -*-
+;;; romacs-help.el --- help primitives in Lisp -*- lexical-binding: t; -*-
 ;; Copyright (C) 1985-1988, 1993-1995, 1998-2026 Free Software
 ;; Foundation, Inc.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
@@ -40,7 +40,7 @@ that describe key bindings.  That is why the default is nil.")
 ;;;; Keys and characters
 
 (defun text-char-description (character)
-  "Return the description of CHARACTER in standard Emacs notation.
+  "Return the description of CHARACTER in standard key notation.
 CHARACTER must be a valid character code that passes the `characterp' test.
 Control characters turn into \"^char\", and characters with Meta and other
 modifiers signal an error, as they are not valid character codes.
@@ -55,9 +55,10 @@ See Info node `(elisp)Describing Characters' for examples."
         (t (string character))))
 
 (defun romacs-help--insertable (string)
+  ;; One column as GNU counts it, so a section aligns as GNU's; see
+  ;; ledger/divergences VM2-HELP-EXTENDED.
   "STRING with each character above #x10FFFF that is not a raw byte as
-U+FFFD, one column as GNU counts it, so a section aligns as GNU's: a
-Romacs buffer cannot hold one (ledger/divergences VM2-HELP-EXTENDED)."
+U+FFFD, one column each: a Romacs buffer cannot hold one."
   (if (not (seq-some (lambda (c) (< #x10FFFF c #x3FFF80)) string))
       string
     (mapconcat (lambda (c) (string (if (< #x10FFFF c #x3FFF80) #xFFFD c))) string "")))
@@ -363,11 +364,12 @@ a symbol naming one, which is a primitive when Rust defines it."
       (and primitive (romacs--rust-definition primitive nil)))))
 
 (defvar romacs-help--gnu-wording nil
-  "Non-nil while a batch session words a help header as GNU's does.")
+  "Non-nil while a batch session words a help header as the tests pin it.")
 
 (defun romacs-help--batch-header (header &rest args)
+  ;; GNU's tests pin this wording (VM2-HELP-SOURCE).
   "Run HEADER on ARGS, `help-fns-function-description-header', keeping
-GNU's \"C source code\" in batch, as GNU's tests pin it (VM2-HELP-SOURCE)."
+\"C source code\" in batch."
   (let ((romacs-help--gnu-wording noninteractive))
     (apply header args)))
 

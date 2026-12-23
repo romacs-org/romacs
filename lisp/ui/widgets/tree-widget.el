@@ -185,7 +185,7 @@ icon widgets used to draw the tree.  By default these images are used:
 
 (defcustom tree-widget-image-properties-emacs
   '(:ascent center :mask (heuristic t))
-  "Default properties of Emacs images."
+  "Default properties of images."
   :type 'plist)
 
 (defcustom tree-widget-space-width 0.5

@@ -4986,7 +4986,7 @@ will be signaled in that case."
 DESC must be a `package-desc' object; built-in ones are Romacs's own."
   (interactive (list (package--query-desc)))
   (if (eq (package-desc-dir desc) 'builtin)
-      (call-interactively #'report-emacs-bug)
+      (call-interactively #'romacs-report-bug)
     (package--mail-bug-report desc)))
 
 (defun package--mail-bug-report (desc)

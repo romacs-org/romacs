@@ -654,7 +654,7 @@ This option specifies both the field width and the type of offset
 displayed in `mode-line-position', a component of the default
 `mode-line-format'.
 Since mode-line layout is a delicate matter, given the restricted
-space Emacs has there, and given the hard-to-account-for length of
+space Romacs has there, and given the hard-to-account-for length of
 the percentage offsets produced by this element, we do not recommend
 setting this to any value other than those described below (`setopt'
 will show a warning if you try anything else):

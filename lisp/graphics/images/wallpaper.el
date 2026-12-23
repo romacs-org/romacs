@@ -50,7 +50,7 @@
 ;; environment that was not automatically detected, we would love to
 ;; hear about it!  Please send an email to bug-gnu-emacs@gnu.org and
 ;; tell us the command (and all options) that worked for you.  You can
-;; also use `M-x report-emacs-bug'.
+;; also use `M-x romacs-report-bug'.
 
 ;;; Code:
 

@@ -145,7 +145,7 @@ the loop's own wait counts as idle."
   (and (current-idle-time) (zerop (recursion-depth))))
 
 (defun omarchy--idle ()
-  "Follow now if Emacs is at rest; a command's end follows otherwise."
+  "Follow now if Romacs is at rest; a command's end follows otherwise."
   (when (and omarchy--pending (omarchy--at-rest-p)) (omarchy--changed)))
 
 (defun omarchy--wait-for-boundary ()
@@ -170,7 +170,7 @@ the loop's own wait counts as idle."
 
 (defun omarchy--add-watch ()
   "Watch `omarchy-state-directory' for theme changes: the watch, or nil
-where Emacs has no file notification, as `auto-revert-use-notify' asks;
+where there is no file notification, as `auto-revert-use-notify' asks;
 the theme is then followed only as the mode is enabled, said once."
   (require 'filenotify)
   (if file-notify--library

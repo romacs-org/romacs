@@ -517,7 +517,7 @@ Return the number of characters removed."
               (insert "<hr>Sorry, but I do not know how to handle "
                       (or type auth url "")
                       " authentication.  If you'd like to write it,"
-                      " see M-x report-emacs-bug.<hr>")
+                      " see M-x romacs-report-bug.<hr>")
               ;; We used to set a `status' var (declared "special") but I can't
               ;; find the corresponding let-binding, so it's probably an error.
               ;; FIXME: Maybe it was supposed to set `success', i.e. to return t?

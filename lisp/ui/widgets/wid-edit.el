@@ -2154,7 +2154,7 @@ as the argument to `documentation-property'."
 ;;; The `function-link' Widget.
 
 (define-widget 'function-link 'link
-  "A link to an Emacs function."
+  "A link to a Lisp function."
   :action 'widget-function-link-action)
 
 (defun widget-function-link-action (widget &optional _event)
@@ -2164,7 +2164,7 @@ as the argument to `documentation-property'."
 ;;; The `variable-link' Widget.
 
 (define-widget 'variable-link 'link
-  "A link to an Emacs variable."
+  "A link to a Lisp variable."
   :action 'widget-variable-link-action)
 
 (defun widget-variable-link-action (widget &optional _event)
@@ -2174,7 +2174,7 @@ as the argument to `documentation-property'."
 ;;; The `face-link' Widget.
 
 (define-widget 'face-link 'link
-  "A link to an Emacs face."
+  "A link to a face."
   :action 'widget-face-link-action)
 
 (defun widget-face-link-action (widget &optional _event)
@@ -2194,21 +2194,21 @@ as the argument to `documentation-property'."
 ;;; The `emacs-library-link' Widget.
 
 (define-widget 'emacs-library-link 'link
-  "A link to an Emacs Lisp library file."
+  "A link to a Lisp library file."
   :action 'widget-emacs-library-link-action)
 
 (defun widget-emacs-library-link-action (widget &optional _event)
-  "Find the Emacs library file specified by WIDGET."
+  "Find the library file specified by WIDGET."
   (find-file (locate-library (widget-value widget))))
 
 ;;; The `emacs-commentary-link' Widget.
 
 (define-widget 'emacs-commentary-link 'link
-  "A link to Commentary in an Emacs Lisp library file."
+  "A link to Commentary in a Lisp library file."
   :action 'widget-emacs-commentary-link-action)
 
 (defun widget-emacs-commentary-link-action (widget &optional _event)
-  "Find the Commentary section of the Emacs file specified by WIDGET."
+  "Find the Commentary section of the library file specified by WIDGET."
   (finder-commentary (widget-value widget)))
 
 ;;; The `editable-field' Widget.

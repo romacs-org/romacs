@@ -42,7 +42,7 @@
   :group 'languages)
 
 (define-obsolete-function-alias 'octave-submit-bug-report
-  'report-emacs-bug "24.4")
+  'romacs-report-bug "24.4")
 
 (define-abbrev-table 'octave-abbrev-table nil
   "Abbrev table for Octave's reserved words.
@@ -145,7 +145,7 @@ parenthetical grouping.")
     "---"
     ["Octave Mode Manual"       (info "(octave-mode)Top") t]
     ["Customize Octave"         (customize-group 'octave) t]
-    ["Submit Bug Report"        report-emacs-bug t]))
+    ["Submit Bug Report"        romacs-report-bug t]))
 
 (defvar octave-mode-syntax-table
   (let ((table (make-syntax-table)))

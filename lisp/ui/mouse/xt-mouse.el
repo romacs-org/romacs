@@ -40,8 +40,8 @@ This can be used to detect if xterm-mouse-mode was explicitly set.")
 (define-minor-mode xterm-mouse-mode
   "Toggle XTerm mouse mode.
 
-In GNU Emacs this decodes mouse reports on text terminals compatible
-with xterm.  Romacs has no text terminal, so the mode only records
+Mouse reports come from text terminals compatible with xterm.
+Romacs has no text terminal, so the mode only records
 that it is on; the graphical display delivers mouse events itself."
   :global t :group 'mouse
   :version "31.1"

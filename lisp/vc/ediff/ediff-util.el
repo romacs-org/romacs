@@ -946,7 +946,7 @@ On a dumb terminal, switches between ASCII highlighting and no highlighting."
   (or (ediff-buffer-live-p ediff-ancestor-buffer)
       (if ediff-merge-with-ancestor-job
 	  (user-error "Lost connection to ancestor buffer.  This shouldn't happen.  \
-Please report it with M-x report-emacs-bug")
+Please report it with M-x romacs-report-bug")
 	(user-error "Not merging with ancestor"))))
 
 ;; Restore `ediff-show-ancestor' on exit.
@@ -3799,7 +3799,7 @@ Ediff Control Panel to restore highlighting."
 	(setq n (1+ n)))
       (format "%s<%d>%s" prefix n suffix))))
 
-(defalias 'ediff-submit-report #'report-emacs-bug)
+(defalias 'ediff-submit-report #'romacs-report-bug)
 
 
 ;; Find an appropriate syntax table for everyone to use

@@ -176,7 +176,7 @@ is the symbol being selected.
 
 Example value:
 
-   ((\"Lisp\" Info-goto-emacs-command-node obarray)
+   ((\"Lisp\" describe-symbol obarray)
     (\"Common Lisp\" common-lisp-hyperspec common-lisp-hyperspec-obarray)
     (\"SCWM\" scwm-documentation scwm-obarray))"
   :type '(repeat (list (string :tag "Title")

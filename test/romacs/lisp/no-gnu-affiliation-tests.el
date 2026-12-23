@@ -115,8 +115,7 @@
       (should (equal to "B <b@example.org>")))))
 
 (ert-deftest no-gnu-affiliation-help-keys ()
-  "Help keys for GNU's pages and documents are unbound; the help commands
-that say where Romacs lives name its home."
+  "Help keys and commands for GNU's pages and documents are gone."
   (dolist (key '("g" "RET" "C-t" "C-p" "C-d" "n" "C-n" "C-f" "C-e"))
     (should-not (keymap-lookup help-map key)))
   (dolist (command '(view-emacs-news view-emacs-todo view-emacs-problems
