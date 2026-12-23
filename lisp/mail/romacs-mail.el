@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-agent-rpc)
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
@@ -308,6 +309,11 @@ thread's snippets by message id, read after its `tree' reply.")
   (let ((runtime (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
     (expand-file-name "romacs/mail/outbox" runtime)))
 
+(defun romacs-mail-unsaved-dir ()
+  "Return the directory for sent messages that have no Sent copy.
+It is beside the index and, unlike the outbox, outlasts the login."
+  (expand-file-name "romacs/mail/unsaved" (xdg-data-home)))
+
 (defun romacs-mail--program ()
   "Locate the `romacs-mail' executable, or nil when not found."
   (or romacs-mail-program
@@ -380,13 +386,14 @@ thread's snippets by message id, read after its `tree' reply.")
     (when (and close-db (not (romacs-mail--index-in-use-p)))
       (ignore-errors (sqlite-close db))))
   (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn)))
-        (pending (hash-table-values (romacs-mail--conn-pending conn))))
+        (pending (hash-table-values (romacs-mail--conn-pending conn)))
+        (why "Mail daemon disconnected"))
     (clrhash (romacs-mail--conn-pending conn))
     (when-let* ((rpc (romacs-mail--conn-rpc conn)))
       (romacs-agent-rpc-close rpc))
-    (romacs-mail--fail-callbacks
-     (append pending queued)
-     (romacs-mail--error "disconnected" "Mail daemon disconnected"))))
+    ;; What was pending may be done; what was queued never went out.
+    (romacs-mail--fail-callbacks pending (romacs-mail--error "disconnected" why))
+    (romacs-mail--fail-callbacks queued (romacs-mail--error "unavailable" why))))
 
 (defun romacs-mail-disconnect ()
   "Close the daemon connection explicitly without scheduling auto-reconnect."

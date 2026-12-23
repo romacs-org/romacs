@@ -48,7 +48,6 @@
   "Commands the tree header line names as space permits, in order.")
 
 (defvar-local romacs-mail-tree--thread-id nil "Thread id this tree shows.")
-(defvar-local romacs-mail-tree--filter-generation 0 "Generation guarding `filter' replies.")
 (defvar-local romacs-mail-tree--query nil "The search this tree was opened from, or nil.")
 (defvar-local romacs-mail-tree--snippets nil "Snippets by message id, sent after rows and kept across refetches.")
 (defvar-local romacs-mail-tree--truncated nil "Non-nil when the thread was truncated to its first rows.")
@@ -66,7 +65,8 @@
 
 (defun romacs-mail-tree--filter-ready-p ()
   "Return non-nil when `romacs-mail-tree--filter' has current results."
-  (and romacs-mail-tree--filter romacs-mail-tree--rows (hash-table-p romacs-mail-tree--context)
+  (and romacs-mail-tree--filter (not (romacs-mail-tree--filter-failed-p))
+       romacs-mail-tree--rows (hash-table-p romacs-mail-tree--context)
        (or romacs-mail-tree--found
            (not (and (romacs-mail-tree--text-terms romacs-mail-tree--filter)
                      (romacs-mail-find-capable-p "filter"))))))
@@ -76,7 +76,8 @@
   (let ((filter (or romacs-mail-tree--filter (romacs-list-rows-filter-text))))
     (romacs-mail-find-header-badges
      filter romacs-mail-tree--only (and romacs-mail-tree--query-matches romacs-mail-tree--query)
-     (cond ((romacs-mail-tree--filter-ready-p)
+     (cond ((romacs-mail-tree--filter-failed-p) (propertize "failed" 'face 'error))
+           ((romacs-mail-tree--filter-ready-p)
             (- (length romacs-mail-tree--visible) (hash-table-count romacs-mail-tree--context)))
            ((and (not filter) (not romacs-mail-tree--only) romacs-mail-tree--query-matches)
             (hash-table-count romacs-mail-tree--query-matches)))
@@ -352,6 +353,20 @@ Falls back to TREE's row at point when ID is nil."
   (with-current-buffer tree
     (romacs-mail-tree--target (or id (romacs-mail-tree--id-at-point)))))
 
+(defun romacs-mail-tree--all-target (thread)
+  "What `*' tags of the query THREAD, as `romacs-mail-target-function' says."
+  (cond
+   ;; Until it is answered what shows is not what was asked for.
+   ((and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p)))
+    (lambda (_apply) (user-error "The filter has no answer: wait, filter again or clear it to tag all shown")))
+   ((or romacs-mail-tree--filter romacs-mail-tree--only)
+    ;; A filter's matches; its dim context rows are not.
+    (romacs-mail-query-within
+     thread (cl-loop for shown across romacs-mail-tree--visible
+                     when (romacs-mail-tree--matching-p shown)
+                     collect (format "id:%S" (gethash "message_id" shown)))))
+   (t thread)))
+
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."
   (let* ((row (if id
@@ -361,13 +376,7 @@ Falls back to TREE's row at point when ID is nil."
          (shown (romacs-mail-tree--viewer-message (gethash "id" row))))
     (list :query (format "id:%S" (gethash "message_id" row))
           :tags (romacs-mail-message-tags row)
-          :all (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                   ;; A filter's matches; its dim context rows are not.
-                   (romacs-mail-query-within
-                    thread (cl-loop for shown across romacs-mail-tree--visible
-                                    when (romacs-mail-tree--matching-p shown)
-                                    collect (format "id:%S" (gethash "message_id" shown))))
-                 thread)
+          :all (romacs-mail-tree--all-target thread)
           :with-message (let ((tree (current-buffer)) (id (gethash "id" row)))
                           (lambda (fn) (with-current-buffer tree (romacs-mail-tree--with-message fn id))))
           :stash (list :id (gethash "message_id" row) :from (gethash "from" row)
@@ -452,7 +461,8 @@ Falls back to TREE's row at point when ID is nil."
   "Filter the tree by TEXT; nil or blank shows every message.
 Its words go to the daemon, the tree following its answer."
   (let ((text (and text (not (string-blank-p text)) (string-trim text))))
-    (unless (equal text romacs-mail-tree--filter)
+    (unless (and (equal text romacs-mail-tree--filter)
+                 (not (romacs-mail-tree--filter-failed-p)))
       (setq romacs-mail-tree--filter text romacs-mail-tree--found nil)
       (let ((words (romacs-mail-tree--text-terms text)))
         (if (and words (romacs-mail-find-capable-p "filter"))
@@ -473,11 +483,14 @@ Its words go to the daemon, the tree following its answer."
        (when (buffer-live-p tree)
          (with-current-buffer tree
            (when (= gen romacs-mail-tree--filter-generation)
-             (let ((found (make-hash-table :test #'eql)))
-               (unless err
+             (if err
+                 (progn
+                   (setq romacs-mail-tree--filter-failed gen)
+                   (romacs-mail--notify (format "Filter failed: %s" (or (gethash "message" err) "error")) 'error))
+               (let ((found (make-hash-table :test #'eql)))
                  (seq-doseq (m (gethash "matches" result))
-                   (puthash (gethash "id" m) m found)))
-               (setq romacs-mail-tree--found found))
+                   (puthash (gethash "id" m) m found))
+                 (setq romacs-mail-tree--found found)))
              (romacs-mail-tree--refilter)
              (romacs-mail-tree--mark-viewer))))))))
 
@@ -488,7 +501,8 @@ Its words go to the daemon, the tree following its answer."
   "Tell the filter's reader how many messages match, or \"...\" when ASKING."
   (when (buffer-live-p romacs-mail-tree--reader)
     (romacs-mail-find-status
-     (cond ((or asking (and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p)))) "...")
+     (cond ((and (not asking) (romacs-mail-tree--filter-failed-p)) "failed")
+           ((or asking (and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p)))) "...")
            ((not romacs-mail-tree--filter) "")
            (t (romacs-mail-find-count (- (length romacs-mail-tree--visible)
                                          (hash-table-count romacs-mail-tree--context))
