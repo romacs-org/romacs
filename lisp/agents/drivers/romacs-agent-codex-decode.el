@@ -65,7 +65,12 @@
         (id (gethash "id" object))
         (state (plist-get context :state)))
     (pcase method
-      ((or "turn/start" "turn/steer") (romacs-agent--codex-message state object))
+      ((or "turn/start" "turn/steer")
+       (append (romacs-agent--codex-message state object)
+               ;; An override may change the sandbox before settings are reported.
+               (and (plist-get state :sandbox) (not (gethash "romacsCompact" object))
+                    (gethash "sandboxPolicy" (gethash "params" object))
+                    '((:type handshake :state (:sandbox nil))))))
       ("thread/sample"
        (romacs-agent--codex-title-state (list 'pending id (gethash "expectedTurnId" (gethash "params" object)))))
       ("thread/name/set" (romacs-agent--codex-title-state nil))
@@ -268,6 +273,7 @@ Finish any prior turn cut short when INTERRUPTED."
          (effort (gethash "reasoningEffort" result))
          (reported (or mode (romacs-agent--codex-mode result)))
          (patch (append (list :thread id) (romacs-agent--codex-speed-patch result)
+                        (romacs-agent--codex-sandbox-patch (gethash "sandbox" result))
                         (and (stringp effort) (list :reported-effort (cons selected effort))))))
     (append (list (list :type 'handshake :state patch)
                   (append (list :type 'session :harness-session id :model selected)
@@ -287,11 +293,16 @@ nil when it says no policy."
                          (or (romacs-agent--value (gethash "approvalsReviewer" result)) "user"))
                    " "))))
 
+(defun romacs-agent--codex-sandbox-patch (policy)
+  "Remember only the sandbox type reported in POLICY, never its grants."
+  (when policy (list :sandbox (and (hash-table-p policy) (gethash "type" policy)))))
+
 (defun romacs-agent--codex-settings-patch (settings)
   "Track the reported effort by model, including an explicit reset."
   (when (hash-table-p settings)
     (let ((model (gethash "model" settings)) (effort (gethash "effort" settings)))
       (append (romacs-agent--codex-speed-patch settings)
+              (romacs-agent--codex-sandbox-patch (gethash "sandboxPolicy" settings))
               (and effort (list :reported-effort
                                 (and (stringp model) (stringp effort) (cons model effort))))))))
 

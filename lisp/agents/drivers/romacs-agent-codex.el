@@ -159,12 +159,13 @@ harness's (`romacs-agent-mode-kind')."
           ((equal sandbox "workspaceWrite") 'edits)
           ((member approval '("untrusted" "on-request" "granular")) 'ask))))
 
-(defun romacs-agent--codex-apply-mode (mode params)
-  "Apply a 3-word Codex permission MODE string to `turn/start' PARAMS."
+(defun romacs-agent--codex-apply-mode (mode params current)
+  "Apply MODE to PARAMS, keeping CURRENT sandbox details on a type match."
   (pcase (split-string mode " ")
     (`(,approval ,sandbox ,reviewer)
      (puthash "approvalPolicy" approval params)
-     (puthash "sandboxPolicy" (romacs-mcp--object "type" sandbox) params)
+     (unless (equal current sandbox)
+       (puthash "sandboxPolicy" (romacs-mcp--object "type" sandbox) params))
      (puthash "approvalsReviewer" reviewer params))))
 
 (defun romacs-agent--codex-turn (session number items)
@@ -178,7 +179,7 @@ summarized in detail."
     (when model (puthash "model" model params))
     (when effort (puthash "effort" effort params))
     (when-let* ((mode (plist-get options :mode)))
-      (romacs-agent--codex-apply-mode mode params))
+      (romacs-agent--codex-apply-mode mode params (plist-get (romacs-agent-driver-state session) :sandbox)))
     (when romacs-agent-codex-service-tier
       (puthash "serviceTier" romacs-agent-codex-service-tier params))
     (when-let* (((plist-get (romacs-agent-driver-state session) :experimental))

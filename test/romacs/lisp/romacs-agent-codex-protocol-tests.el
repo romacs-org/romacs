@@ -220,5 +220,33 @@
       (should (stringp (plist-get (review (romacs-mcp--object "status" state "rationale" :null)) :text))))
     (should (stringp (plist-get (review :null) :text)))))
 
+(ert-deftest romacs-agent-codex-current-sandbox ()
+  (romacs-agent-codex-tests--with (:options '(:mode "on-request workspaceWrite user"))
+    (let ((start (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
+      (echo)
+      (out "id" (gethash "id" start) "result"
+           (romacs-mcp--object "thread" (romacs-mcp--object "id" "th")
+                               "sandbox" (romacs-mcp--object "type" "workspaceWrite"
+                                                             "writableRoots" ["/repo/.git"] "networkAccess" t))))
+    (cl-flet ((policy () (gethash "sandboxPolicy" (gethash "params" (romacs-agent--codex-turn session 1 []))))
+              (changed (type)
+                (notify "thread/settings/updated" "threadId" "th"
+                        "threadSettings" (romacs-mcp--object "sandboxPolicy" (romacs-mcp--object "type" type)))))
+      (should-not (policy))
+      (setf (romacs-agent-options session) '(:mode "untrusted readOnly user"))
+      (should (equal (gethash "type" (policy)) "readOnly"))
+      (feed "in" (romacs-agent--codex-turn session 1 []))
+      (setf (romacs-agent-options session) '(:mode "on-request workspaceWrite user"))
+      (should (= (hash-table-count (policy)) 1))
+      (setf (romacs-agent-options session) '(:mode "untrusted readOnly user"))
+      (changed "readOnly")
+      (should-not (policy))
+      (setf (romacs-agent-options session) '(:mode "on-request workspaceWrite auto_review"))
+      (should (= (hash-table-count (policy)) 1))
+      (changed "workspaceWrite")
+      (should-not (policy))
+      (changed "readOnly")
+      (should (= (hash-table-count (policy)) 1)))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
