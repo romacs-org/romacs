@@ -137,8 +137,8 @@ const GUI_SUPPORT: &str = "(setq romacs-gui-quit-requested nil)
       leaves)))";
 
 /// A launch from source: the shared chain, the bundled packages' autoloads,
-/// Romacs's definitions, the interactive session
-/// (lisp/session/romacs-gui-loadup.el) and the GUI's extensions. `font` is
+/// Romacs's definitions and the interactive session
+/// (lisp/session/romacs-gui-loadup.el). `font` is
 /// the launch font's native `defface default` source, declared before GNU's
 /// Lisp, so GNU's own `defface` leaves it, and the stock faces, alone.
 ///
@@ -345,7 +345,7 @@ pub fn first_noted_from_world(vm: &mut Vm) -> Result<(), String> {
 /// [`install_session_definitions`]: this process's startup steps on this
 /// display, Romacs's defaults for GNU's minibuffer completion, which the
 /// user's init may override, and the layers that set a delayed variable or
-/// enable a mode (what a world build refuses), up to the workspace.
+/// enable a mode (what a world build refuses).
 ///
 /// # Errors
 /// Returns an error when the VM cannot initialize the display session or
