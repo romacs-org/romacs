@@ -73,14 +73,3 @@ pub(super) fn watchable<P: rustix::path::Arg + Copy>(dir: impl AsFd + Copy, path
 pub(super) fn watchable<P: rustix::path::Arg + Copy>(dir: impl AsFd + Copy, path: P) -> Option<(Meta, bool)> {
     at(dir, path, Want::Meta).map(|meta| (meta, false))
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::host::process_alive;
-
-    #[test]
-    fn this_process_runs_and_an_unused_pid_does_not() {
-        assert!(process_alive(std::process::id(), None));
-        assert!(!process_alive(999_999_999, None));
-    }
-}

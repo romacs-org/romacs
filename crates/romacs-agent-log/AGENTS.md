@@ -1,19 +1,21 @@
-# crates/romacs-vm/src/agent_log
+# crates/romacs-agent-log
 
 Agent harnesses' own logs read as a chat's transcript, a page at a time:
 the end first, the rest as the chat asks. Pure Rust, no evaluator; it only
-reads files, and asks the system whether an agent host's process runs. Claude Code's project transcript is the one harness so far.
+reads files. The VM lends it clocks, a liveness check and a worker (`System`).
 
 ## Boundary
-
 - It selects which lines a page shows, in the file's order, and the seams
   between them. What a line says stays the harness's Lisp adapter's to
   read (`lisp/agents/drivers/romacs-agent-claude-history.el`).
 - It never writes. Every read is counted where it happens (`lines.rs`)
   and held to the fill's cap, but `journal::count_turns`'s pass on a worker.
+- Its one user is `crates/romacs-vm/src/prim/leaf/agent_log.rs`, which owns
+  the Lisp values, the workers and the gate a world build closes. Ask for a
+  time or a thread through `System`, never `Instant::now` or a pool here.
+- Nothing here reaches compiled Lisp or an image: the VM's `build.rs` skips it.
 
 ## Contracts
-
 - `Transcript::open` reads one byte per log, before its end, and gives
   one hole over them all.
 - The hole's token is the caller's, given to `open`, and stays: `fill`
@@ -38,21 +40,19 @@ reads files, and asks the system whether an agent host's process runs. Claude Co
   earlier log; `Page::writing` on every fill of a snapshot ending in it.
 
 ## Tests
-
-- `cargo test -p romacs-vm --lib agent_log` and `--test all -- agent_log_`
-  cover lines, records, pages, read bounds by `rchar`, every cut and random
-  fill orders against hand-specified rows; every log is built by the test.
-- `crates/romacs-vm/examples/agent_log_first_page.rs` times a log's first page.
+- `cargo test -p romacs-agent-log`: `make quick` runs only its unit tests.
+- Before submitting run the adapter's, `cargo test -p romacs-vm --lib
+  leaf::agent_log`, and `forge check ert` with a `--file
+  test/romacs/lisp/romacs-agent-NAME-tests.el` for each of `c1-paged`,
+  `history`, `index` and `index-window`: paging, watching and the index.
 
 ## Traps
-
 - Results name their call's line, in any order; old logs name `progress`.
 - Reading up cannot see the line above a page's top: the hole keeps its
   check. An Up page ends with one held below a row only at the cap; a
   later fill tells it by offset, below rows already given.
 
 ## Decisions
-
 - File order, not Claude Code's resume walk: the chat shows what the user
   saw stream, an abandoned turn stays above a seam, and one paging model
   fits every harness whose log is in its own order.

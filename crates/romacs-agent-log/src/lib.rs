@@ -20,6 +20,8 @@
 //! item by its offset: a seam a later fill decides may sit below rows an
 //! earlier page gave.
 
+#![forbid(unsafe_code)]
+
 mod claude;
 pub mod journal;
 mod lines;
@@ -30,6 +32,9 @@ mod stat;
 pub mod transcripts;
 
 pub use page::{Budget, Direction, Error, Format, Item, Large, Line, Log, Page, Seam, SeamKind, Transcript};
+
+/// A job's stop: true once its asker gave it up.
+pub type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 
 /// Run `f` across bounded data-parallel chunks when `items.len() >= threshold`.
 pub(crate) fn par_map_chunks<T: Sync, R: Send>(

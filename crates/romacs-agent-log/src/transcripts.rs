@@ -277,7 +277,7 @@ pub fn scan_transcripts<S: BuildHasher>(
     places: &[TranscriptPlace],
     limit: usize,
     cache: &HashMap<String, (u64, f64), S>,
-    stop: crate::worker_jobs::Stop<'_>,
+    stop: super::Stop<'_>,
 ) -> Vec<ScannedTranscript> {
     if limit == 0 { return Vec::new(); }
     let (mut slots, mut uncached) = (Vec::new(), Vec::new());

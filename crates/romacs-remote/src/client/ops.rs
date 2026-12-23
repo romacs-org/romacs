@@ -66,7 +66,8 @@ impl RemoteManager {
 
     pub fn hard_link(&self, target: &str, link: &RemotePath, replace: bool, quit: &mut Quit<'_>) -> Result<(), RpcError> {
         let op = Request::HardLink { target: target.to_owned(), link_path: link.localname.clone(), replace };
-        self.change(op, &[link], quit)
+        // What is cached of TARGET holds only while it has a single name.
+        self.change(op, &[link, &link.with_localname(target)], quit)
     }
 
     pub fn set_modes(&self, remote: &RemotePath, mode: u32, quit: &mut Quit<'_>) -> Result<(), RpcError> {

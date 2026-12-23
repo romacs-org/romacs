@@ -160,12 +160,14 @@ Output replaces BUF's text, or goes at point between point and mark
 when BUF is current.  Stderr goes to ERROR-BUFFER when non-nil.
 DISPLAY non-nil shows BUF."
   (let ((err-file (and error-buffer (make-temp-file "romacs-remote-err-")))
-        (here (eq buf (current-buffer))))
+        (here (eq buf (current-buffer)))
+        (dir default-directory))
     (unwind-protect
         (let ((status (with-current-buffer buf
                         (if here (push-mark nil t) (erase-buffer))
-                        (prog1 (romacs-remote--process-file
-                                "/bin/sh" nil (if err-file (list t err-file) t) nil "-c" command)
+                        (prog1 (let ((default-directory dir))
+                                 (romacs-remote--process-file
+                                  "/bin/sh" nil (if err-file (list t err-file) t) nil "-c" command))
                           (when here
                             (goto-char (prog1 (mark t) (set-marker (mark-marker) (point)))))))))
           (when err-file (romacs-remote--show-stderr err-file error-buffer))

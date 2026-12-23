@@ -106,11 +106,16 @@ impl Vm {
     pub(crate) fn prepare_redisplay(&mut self) -> Result<()> {
         if std::mem::take(&mut self.display_state.hooks_ran_as_turn) { return Ok(()); }
         if self.redisplay_inhibited()? { return Ok(()); }
-        if !self.display_state.parses.deferred() {
-            self.run_pre_redisplay()?;
-            self.display_state.hooked = None;
-        }
+        self.run_undeferred_pre_redisplay()?;
         self.run_window_change_functions()
+    }
+    /// `run_pre_redisplay`, telling the hooks what changed so far, unless
+    /// this frame shows an edit before its parse (`defer_parse`).
+    pub(crate) fn run_undeferred_pre_redisplay(&mut self) -> Result<()> {
+        if self.display_state.parses.deferred() { return Ok(()); }
+        self.run_pre_redisplay()?;
+        self.display_state.hooked = None;
+        Ok(())
     }
     /// Top-level frame FRAME's pane chrome, from its `romacs-pane-radius`,
     /// `romacs-pane-dim` and `romacs-pane-chrome` parameters

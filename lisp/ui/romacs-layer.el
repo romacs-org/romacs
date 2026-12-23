@@ -367,7 +367,7 @@ outer position in its parent, and text size in columns and lines."
                          :interaction (or (frame-parameter frame 'romacs-layer-interaction) 'passive)
                          :position (frame-position frame)
                          :size (cons (frame-text-cols frame) (frame-text-lines frame))
-                         :minibuffer (eq frame (romacs--minibuffer-host)))))
+                         :minibuffer (eq frame (romacs--minibuffer-host frame)))))
 
 ;; Messages as toasts: a stack from the top-right corner of the selected
 ;; window's text (or the frame's, `romacs-layer-toast-position'), which
@@ -555,7 +555,7 @@ Return the buffer of the newest taken, its layer still up for reuse, or nil."
     (mapc (lambda (toast) (cancel-timer (nth 2 toast))) gone)
     (mapc (lambda (toast) (romacs-layer-hide (car toast))) (cdr gone))
     (setq romacs-layer--toasts (seq-difference romacs-layer--toasts gone #'eq)
-          romacs-layer--toast-lasting (delq (caar gone) romacs-layer--toast-lasting))
+          romacs-layer--toast-lasting (seq-difference romacs-layer--toast-lasting (mapcar #'car gone) #'eq))
     (caar gone)))
 
 (defun romacs-layer-toast-clear ()

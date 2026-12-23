@@ -127,6 +127,7 @@ and each window's scroll position and point."
     (romacs-agent-log-ahead-over
       (romacs-agent-log--clear)
       (funcall fill))
+    (funcall romacs-agent-log-prompts-drawn-function)
     (romacs-agent-log--separator t)
     (romacs-agent-log--activity-refresh)
     (romacs-agent-log--restore-windows saved)

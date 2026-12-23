@@ -1,9 +1,59 @@
 use super::*;
 use serde_json::{Value as Json, json};
-use std::fs;
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{TryRecvError, channel};
+use std::time::{Duration, Instant, SystemTime};
+use std::{fs, io, path::Path};
 use tempfile::TempDir;
+
+thread_local! { static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) }; }
+
+fn monotonic() -> Instant { Instant::now() + AHEAD.get() }
+
+/// Have TIMES `SAMPLED` gone by: at one a look is due, at three the last
+/// answers no more.
+fn age(times: u32) { AHEAD.set(AHEAD.get() + super::store::SAMPLED * times); }
+
+/// This process's clocks, and a thread for each look.
+const SYSTEM: System = System { monotonic, clock: SystemTime::now, alive: romacs_keeper::process::alive, start };
+
+struct GivenUp(Arc<AtomicBool>);
+
+impl Drop for GivenUp {
+    fn drop(&mut self) { self.0.store(true, Ordering::Release); }
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "the type of `System::start`")]
+fn start(job: Job) -> io::Result<Taking> {
+    let (answer, answers) = channel();
+    let asker = GivenUp(Arc::default());
+    let given_up = Arc::clone(&asker.0);
+    std::thread::spawn(move || {
+        let (root, stop) = (job.root().to_owned(), || given_up.load(Ordering::Acquire));
+        let _ = answer.send(job.run(&|| { hold(&root, &stop); stop() }));
+    });
+    Ok(Box::new(move || {
+        let _held = &asker;
+        match answers.try_recv() {
+            Ok(found) => Some(found),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("the scan failed"))),
+        }
+    }))
+}
+
+/// A slow look or listing: under a root named `held*`, each session waits
+/// until its parent holds `release` or the work is given up.
+fn hold(root: &Path, stop: crate::Stop<'_>) {
+    let Some(release) = root.parent().map(|p| p.join("release")) else { return };
+    let end = Instant::now() + Duration::from_secs(20);
+    while root.file_name().is_some_and(|n| n.to_string_lossy().starts_with("held"))
+        && !release.exists() && !stop() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 /// Rename TEXT into place, as every writer of a session's files does.
 pub(super) fn publish(root: &Path, file: &str, text: &str) {
@@ -41,11 +91,11 @@ fn ready_since(store: &mut Store, root: &Path, since: Option<Instant>) {
 /// Ask until the store is read with all written before now. On Linux its
 /// feed alone must tell of that; elsewhere only a look begun since can.
 fn ready(store: &mut Store, root: &Path) {
-    ready_since(store, root, cfg!(not(target_os = "linux")).then(Instant::now));
+    ready_since(store, root, cfg!(not(target_os = "linux")).then(monotonic));
 }
 
 pub(super) fn opened(root: &Path) -> Store {
-    let mut store = Store::default();
+    let mut store = Store::new(SYSTEM);
     ready(&mut store, root);
     store.reads.clear();
     store
@@ -69,7 +119,7 @@ fn under(store: &Store, parent: &str) -> Vec<String> {
 }
 
 fn requested(store: &mut Store, root: &Path, parent: Option<&str>, request: &str) -> Option<String> {
-    let asked = Instant::now();
+    let asked = monotonic();
     while store.ask(root, Some(asked), false).unwrap() == State::Reading { std::thread::sleep(Duration::from_millis(1)); }
     store.index().unwrap().requested(parent, request, |_| false)
 }
@@ -160,7 +210,7 @@ fn retries_track_new_tied_replaced_removed_and_renamed_manifests() {
         fs::File::open(&new).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(time)).unwrap();
         fs::rename(new, root.join(dir).join("manifest.json")).unwrap();
     };
-    let mut store = Store::default();
+    let mut store = Store::new(SYSTEM);
     let mut found = |request: &str| requested(&mut store, root, Some("lead"), request);
     assert_eq!(found("r"), None);
     ask("a", "r", 100);
@@ -185,10 +235,10 @@ fn a_change_during_the_first_look_is_in_its_answer() {
     let tmp = TempDir::new().unwrap();
     let root = &tmp.path().join("held-store");
     for id in ["a", "b", "c"] { manifest(root, id, "claude", None, None); }
-    let mut given_up = Store::default();
+    let mut given_up = Store::new(SYSTEM);
     assert_eq!(given_up.ask(root, None, false).unwrap(), State::Reading);
     drop(given_up);
-    let mut store = Store::default();
+    let mut store = Store::new(SYSTEM);
     assert_eq!(store.ask(root, None, false).unwrap(), State::Reading);
     std::thread::sleep(Duration::from_millis(50));
     let place = store.place(root, false).unwrap();
@@ -226,10 +276,29 @@ fn a_lost_or_absent_feed_compares_and_reads_only_what_moved() {
     assert_eq!(requested(&mut store, root, Some("s01"), "ask-s06").as_deref(), Some("s06"), "none is said only of a look since");
     store.feed = None;
     manifest(root, "s07", "claude", Some("s01"), None);
-    store.age(3);
+    age(3);
     ready_since(&mut store, root, None);
     assert_eq!(under(&store, "s01"), ["s07", "s06", "s05"], "too old to answer from");
     assert!(store.reads.iter().all(|id| ["s05", "s06", "s07"].contains(&id.as_str())), "{:?}", store.reads);
+}
+
+/// A view that opens has an unwatched store compared, and only what moved
+/// is read for it.
+#[test]
+fn a_view_s_comparison_reads_only_what_moved() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    for n in 0..3 { manifest(root, &format!("s{n}"), "claude", None, None); }
+    let mut store = opened(root);
+    store.feed = None;
+    manifest(root, "s3", "claude", None, None);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    assert!(store.reads.is_empty() && store.behind().is_none(), "a question alone compares nothing");
+    store.compare(root, false).unwrap();
+    let asked = store.behind();
+    assert!(asked.is_some());
+    ready_since(&mut store, root, asked);
+    assert_eq!(store.reads, ["s3"]);
 }
 
 /// Unwatched, a look's answers stand for their time, then once more while
@@ -246,7 +315,7 @@ fn a_sampled_answer_stands_until_the_look_after_it() {
     assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
     assert!(store.reading.is_none() && under(&store, "lead").is_empty(), "no look is due");
 
-    store.age(1);
+    age(1);
     assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
     assert!(store.reading.is_some() && under(&store, "lead").is_empty(), "answered while the next is made");
     let end = Instant::now() + Duration::from_secs(20);
@@ -261,7 +330,7 @@ fn a_sampled_answer_stands_until_the_look_after_it() {
     place = store.index().unwrap().place_now();
     store.feed = None;
     fs::remove_dir_all(root.join("new")).unwrap();
-    store.age(3);
+    age(3);
     assert_eq!(store.ask(root, None, false).unwrap(), State::Reading, "too old to answer from");
     ready_since(&mut store, root, None);
     assert_eq!(store.index().unwrap().since(place), ["new"], "gone");
@@ -394,6 +463,6 @@ fn a_session_added_after_an_empty_sample_is_a_change() {
     let place = store.index().unwrap().place_now();
     store.feed = None;
     manifest(root, "first", "claude", None, None);
-    ready_since(&mut store, root, Some(Instant::now()));
+    ready_since(&mut store, root, Some(monotonic()));
     assert_eq!(store.index().unwrap().since(place), ["first"]);
 }

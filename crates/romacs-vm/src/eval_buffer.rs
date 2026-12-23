@@ -9,7 +9,7 @@ impl Vm {
     /// next redisplay (`BarKey`, `HeaderKey`), from freshly converted
     /// forms. A buffer no window shows has no mode line to update (eldoc's
     /// documentation buffer, from its idle timer).
-    fn force_mode_line_update(&mut self, all: bool) {
+    pub(crate) fn force_mode_line_update(&mut self, all: bool) {
         let current = self.buffer_cell();
         if all {
             self.display_state.mode_line_epoch = self.display_state.mode_line_epoch.wrapping_add(1);

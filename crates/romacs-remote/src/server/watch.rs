@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::Sender;
 use romacs_remote_proto::msg::{Event, Frame, RpcError, WatchEventKind};
@@ -74,7 +75,12 @@ impl Watcher {
     pub fn start(tx: Sender<Frame>) -> Result<Self, RpcError> {
         let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
             .map_err(|e| RpcError::from_io(&std::io::Error::from(e)))?;
-        let watcher = Self { fd: Arc::new(fd), stop: Arc::default(), watches: Arc::default(), tx: tx.clone() };
+        // A client that reconnects still holds the ids of the session before,
+        // so each session counts from the time it starts.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
+        let watches = Watches { last_id: u64::try_from(now).unwrap_or(0), ..Watches::default() };
+        let watches = Arc::new(Mutex::new(watches));
+        let watcher = Self { fd: Arc::new(fd), stop: Arc::default(), watches, tx: tx.clone() };
         let (fd, stop, watches) = (Arc::clone(&watcher.fd), Arc::clone(&watcher.stop), Arc::clone(&watcher.watches));
         thread::Builder::new()
             .name("romacs-remote-watch".into())

@@ -1,7 +1,8 @@
 //! The browser helper's parts that need no libcef, so they build and test
 //! anywhere: its argument contract ([`args`]), the ABI it checks for
 //! ([`abi`]), its control channel ([`control`]), the CDP messages it frames
-//! ([`cdp`]), its input hold ([`hold`]), its viewport arithmetic ([`view`]),
+//! ([`cdp`]), its input hold ([`hold`]), the downloads
+//! under way ([`downloads`]), its viewport arithmetic ([`view`]),
 //! the display a framed helper's Chromium draws for (`display` on Linux), the
 //! socket its paints go out on ([`frames`]) and their rate ([`pace`]), the names of what a page asks
 //! permission for ([`permissions`]), and the Widevine CDM it points
@@ -15,6 +16,7 @@ pub mod cdp;
 pub mod control;
 #[cfg(target_os = "linux")]
 pub mod display;
+pub mod downloads;
 pub mod frames;
 pub mod hold;
 pub mod pace;

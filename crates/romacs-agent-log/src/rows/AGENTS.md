@@ -1,4 +1,4 @@
-# crates/romacs-vm/src/agent_log/rows
+# crates/romacs-agent-log/src/rows
 
 The recorded agent sessions as rows. `rows.rs` beside this directory reads
 one session's files; `index.rs` holds every session of a VM's state root,
@@ -14,17 +14,18 @@ answer from it.
   wait and leaves the look running.
 - A held question (NOW `held`) is answered as of the last look and says so
   when one is due: a board keeps its rows and draws again after it.
-- `crates/romacs-vm/src/agent_log/rows/index/view.rs` ranks and matches as
+- `crates/romacs-agent-log/src/rows/index/view.rs` ranks and matches as
   `romacs-agent-board--sorted` and `romacs-agent-board--matches-p` do. A
   state either of them learns is told to the other.
-- `crates/romacs-vm/src/agent_log/rows/index/feed.rs` is drained on the asking thread, so a write made before
+- `crates/romacs-agent-log/src/rows/index/feed.rs` is drained on the asking thread, so a write made before
   a question, by any process, is in its answer.
 - An index is a process's own: read once on a worker, never in a saved
   image, dropped when its root is replaced.
 
 ## Tests
 
-- `cargo test -p romacs-vm --lib agent_log::rows` and `--lib leaf::agent_log`.
+- `cargo test -p romacs-agent-log --lib rows` and
+  `cargo test -p romacs-vm --lib leaf::agent_log`.
 - `test/romacs/lisp/romacs-agent-index-window-tests.el` compares the board's
   views of random stores with a full read, watched and not.
 - `crates/romacs-vm-gui/harness/scaling/probes/agent-store-unloaded.el`

@@ -113,7 +113,7 @@
         (if (and (null (process-command process)) (romacs--proc-get process 'infd))
             (romacs--proc-set process 'reading nil))
         (romacs--proc-set process 'command t))
-    (romacs--send-signal process 20 current-group))
+    (romacs--send-signal process 'SIGTSTP current-group))
   process)
 
 ;; GNU process.c `Fcontinue_process'.
@@ -127,7 +127,7 @@
                      (eq (romacs--proc-get process 'status) 'listen)))
             (romacs--proc-set process 'reading t))
         (romacs--proc-set process 'command nil))
-    (romacs--send-signal process 18 current-group))
+    (romacs--send-signal process 'SIGCONT current-group))
   process)
 
 ;; GNU process.c `Fsignal_process'.

@@ -516,8 +516,49 @@ impl Compiled {
 }
 
 /// Facts a load found holding already, by the digest of their record's
-/// text (`input_memo`): each is asked of the host once per process.
-static HOLDING: std::sync::Mutex<Option<rustc_hash::FxHashSet<u128>>> = std::sync::Mutex::new(None);
+/// text (`input_memo`), so that few are asked of the host again.
+static HOLDING: std::sync::Mutex<Option<rustc_hash::FxHashMap<u128, Holds>>> = std::sync::Mutex::new(None);
+
+/// How long a fact found to hold does so.
+enum Holds {
+    /// As long as this process runs.
+    Always,
+    /// While the file is in this state: it may be edited between two loads.
+    While(Arc<Seen>),
+}
+
+/// A file whose content was found as a record has it, and its state then.
+struct Seen { path: PathBuf, stamp: Stamp }
+
+/// What tells a file's state from another: device, inode, size, and the
+/// times its content and its inode changed. (A write through a mapping
+/// already open may change none of them, here as in `store::source_digest`.)
+type Stamp = [i64; 7];
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = host::unrecorded(|| host::metadata(path)).ok()?;
+    Some([meta.dev().cast_signed(), meta.ino().cast_signed(), meta.size().cast_signed(),
+          meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec()])
+}
+
+/// How long RECORD holds if it does now, or None to ask it at each load. A
+/// file's state is taken here, before its content is read: a write meanwhile
+/// gives it another. A file that holds other than its size says (/proc's)
+/// changes unseen, and so does where a link leads. (A name that led through
+/// none has a `loaded` record, whose state is another file's once it does.)
+fn holds_for(record: &Json) -> Option<Holds> {
+    match record["kind"].as_str()? {
+        "loaded" | "file-read" => {
+            let path = Path::new(record["path"].as_str()?);
+            let stamp = stamp(path)?;
+            let sized = record["result"]["len"].as_i64().is_none_or(|len| len == stamp[2]);
+            sized.then(|| Holds::While(Arc::new(Seen { path: path.to_owned(), stamp })))
+        }
+        "canon" if record["path"] != record["result"] => None,
+        _ => Some(Holds::Always),
+    }
+}
 
 /// The memo of an input's record TEXT: its digest, seeded for a library
 /// resolution by `PATH_SEED`, the `load-path` it is checked on.
@@ -538,18 +579,24 @@ impl Configured {
         // Records name files of the installation's tree relative to it
         // (`store::rooted`): checked against this process's tree.
         let root = self.config.root.as_deref();
-        let unknown: Vec<(&str, u128)> = {
+        let unknown: Vec<(&str, u128, Option<Arc<Seen>>)> = {
             let mut held = HOLDING.lock().unwrap();
             let held = held.get_or_insert_default();
             artifact.inputs.iter()
                 .map(|range| artifact.text(range))
                 .map(|text| (text, input_memo(text, path_seed)))
-                .filter(|(_, memo)| !held.contains(memo))
+                .filter_map(|(text, memo)| match held.get(&memo) {
+                    Some(Holds::Always) => None,
+                    Some(Holds::While(seen)) => Some((text, memo, Some(seen.clone()))),
+                    None => Some((text, memo, None)),
+                })
                 .collect()
         };
-        unknown.into_iter().all(|(text, memo)| {
+        unknown.into_iter().all(|(text, memo, seen)| {
+            if seen.is_some_and(|seen| stamp(&seen.path) == Some(seen.stamp)) { return true; }
             let Ok(record) = serde_json::from_str::<Json>(text) else { return false };
             let record = &store::unrooted(&record, root);
+            let kept = holds_for(record);
             let holds = match record["kind"].as_str() {
                 // Held by this tree only (`store::root_record').
                 Some("root") => root.is_some_and(|root| record["path"] == json!(root.display().to_string())),
@@ -573,8 +620,8 @@ impl Configured {
                     holds
                 }
             };
-            if holds {
-                HOLDING.lock().unwrap().get_or_insert_default().insert(memo);
+            if holds && let Some(kept) = kept {
+                HOLDING.lock().unwrap().get_or_insert_default().insert(memo, kept);
             }
             holds
         })

@@ -18,12 +18,15 @@
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
 (declare-function romacs--remote-read-dir "remote.rs" (filename &optional with-attrs id-format))
 (declare-function romacs--remote-stat "remote.rs" (filename &optional follow id-format))
+(declare-function romacs--remote-read-link "remote.rs" (filename))
 (declare-function romacs--remote-copy "remote.rs" (from to &optional replace preserve-time))
 (declare-function romacs--remote-rename "remote.rs" (from to &optional replace))
+(declare-function romacs--remote-hard-link "remote.rs" (target linkname &optional replace))
 (declare-function romacs--remote-mkdir "remote.rs" (filename &optional parents mode))
 (declare-function romacs--remote-delete "remote.rs" (filename &optional recursive is-dir))
 (declare-function romacs--remote-file-p "remote.rs" (filename))
 (declare-function romacs--remote-parse "remote.rs" (filename))
+(declare-function romacs--remote-invalidate "remote.rs" (filename))
 (declare-function ls-lisp--insert-directory "ls-lisp" (file switches wildcard full-directory-p))
 
 (defun romacs-remote--decode-bytes (bytes filename)
@@ -35,6 +38,30 @@
         (cons bytes coding)
       (cons (decode-coding-string bytes coding) coding))))
 
+(defun romacs-remote--visited-attributes (file)
+  "Read fresh target attributes for FILE even when its link is cached."
+  (romacs--remote-invalidate file)
+  (romacs--remote-stat file t))
+
+(defun romacs-remote--set-visited (file mtime)
+  "Make the current buffer visit FILE, unmodified since MTIME."
+  (setq buffer-file-name file)
+  (set-visited-file-modtime mtime)
+  (set-buffer-modified-p nil))
+
+(defun romacs-remote--read-text (file offset max-bytes want-utf8 visit)
+  "Read FILE with `romacs--remote-read-file-text' for `insert-file-contents'.
+OFFSET, MAX-BYTES and WANT-UTF8 are for that primitive.  With VISIT, an
+empty buffer that visits nothing yet visits a file its host says is
+missing, before the error.  Any other keeps its state: it may hold edits."
+  (condition-case err
+      (romacs--remote-read-file-text file offset max-bytes want-utf8)
+    (file-error
+     (when (and visit (not buffer-file-name) (zerop (buffer-size))
+                (not (romacs-remote--visited-attributes file)))
+       (romacs-remote--set-visited file -1))
+     (signal (car err) (cdr err)))))
+
 (defun romacs-remote--insert-file-contents (filename &optional visit beg end replace)
   "Stream remote FILENAME directly into the current buffer without temp files."
   (barf-if-buffer-read-only)
@@ -43,7 +70,7 @@
          (max-bytes (and end (- end offset)))
          (want-utf8 (and enable-multibyte-characters
                          (memq coding-system-for-read '(nil utf-8 utf-8-unix undecided))))
-         (res (romacs--remote-read-file-text expanded offset max-bytes want-utf8))
+         (res (romacs-remote--read-text expanded offset max-bytes want-utf8 visit))
          (raw (nth 0 res))
          (mtime (nth 2 res))
          (is-utf8 (nth 3 res))
@@ -62,9 +89,7 @@
         (goto-char start)))
     (setq last-coding-system-used coding)
     (when visit
-      (setq buffer-file-name expanded)
-      (set-visited-file-modtime mtime)
-      (set-buffer-modified-p nil)
+      (romacs-remote--set-visited expanded mtime)
       (setq buffer-file-coding-system coding))
     (list expanded inserted)))
 
@@ -87,10 +112,9 @@
   (let* ((expanded (expand-file-name filename))
          (offset (and (integerp append) append))
          (append-flag (and append (not (integerp append)))))
-    (when (and mustbenew (not (eq mustbenew 'excl)) (file-exists-p expanded))
-      (unless (y-or-n-p (format "File %s exists; overwrite? " expanded))
-        (signal 'file-already-exists (list "File exists" expanded))))
-    (when (and (eq mustbenew 'excl) (file-exists-p expanded))
+    (when (and mustbenew (romacs-remote--visited-attributes expanded)
+               (or (eq mustbenew 'excl)
+                   (not (y-or-n-p (format "File %s exists; overwrite? " expanded)))))
       (signal 'file-already-exists (list "File exists" expanded)))
     (let* ((bytes (romacs-remote--encode-region start end expanded))
            (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))))
@@ -118,10 +142,22 @@ past it as `ls' does; its name is a pattern only with WILDCARD."
        (signal (car err) (cdr err))))))
 
 (defun romacs-remote--same-host-p (a b)
-  "Return non-nil when A and B reside on the same remote connection."
-  (let ((pa (nth 5 (romacs--remote-parse a)))
-        (pb (nth 5 (romacs--remote-parse b))))
-    (and pa pb (equal pa pb))))
+  "Return non-nil when A and B reside on the same remote connection.
+Methods such as `ssh' and `scp' are names of one."
+  (let ((ka (nth 6 (romacs--remote-parse a)))
+        (kb (nth 6 (romacs--remote-parse b))))
+    (and ka kb (equal ka kb))))
+
+(defun romacs-remote--file-equal-p (file1 file2)
+  "Handle `file-equal-p' for FILE1 and FILE2, following links."
+  (let ((e1 (expand-file-name file1))
+        (e2 (expand-file-name file2)))
+    (and (romacs-remote--same-host-p e1 e2)
+         (let ((a1 (romacs--remote-stat e1 t))
+               (a2 (romacs--remote-stat e2 t)))
+           (and a1 a2
+                (equal (file-attribute-inode-number a1) (file-attribute-inode-number a2))
+                (equal (file-attribute-device-number a1) (file-attribute-device-number a2)))))))
 
 (defun romacs-remote--replace-p (to ok)
   "Return non-nil if OK permits replacing TO, or signal on refusal.
@@ -131,6 +167,29 @@ An integer asks only if TO already exists."
         ((and (integerp ok)
               (yes-or-no-p (format "File %s already exists; overwrite anyway? " to))) t)
         (t (signal 'file-already-exists (list "File already exists" to)))))
+
+(defun romacs-remote--put (put from to replace loses-p)
+  "Call PUT to put FROM at TO on their host, with t to replace what is there.
+It is called with nil first, so that a new TO costs one request.  If TO
+exists and REPLACE is non-nil, LOSES-P says of FROM and TO, asked of the
+host afresh, whether to refuse.  Agents, older ones above all, may empty
+or delete a file that is put onto itself."
+  (condition-case err
+      (funcall put nil)
+    (file-already-exists
+     (unless replace (signal (car err) (cdr err)))
+     (mapc #'romacs--remote-invalidate (list from to))
+     (when (funcall loses-p from to)
+       (signal 'file-error (list "Input and output files are the same" from to)))
+     (funcall put t))))
+
+(defun romacs-remote--last-name-p (from to)
+  "Return non-nil if TO is the only name of the file that FROM leads to.
+This asks the host itself: a handler may not know a name the client reads."
+  (let ((attr (romacs--remote-stat to)))
+    (and attr (not (stringp (file-attribute-type attr)))
+         (= (file-attribute-link-number attr) 1)
+         (romacs-remote--file-equal-p from to))))
 
 (defun romacs-remote--copy-bytes (from)
   "Read FROM as bytes for a copy between hosts."
@@ -150,7 +209,8 @@ An integer asks only if TO already exists."
       (setq to (expand-file-name (file-name-nondirectory from) to)))
     (let ((replace (romacs-remote--replace-p to ok-if-already-exists)))
       (if (romacs-remote--same-host-p from to)
-          (romacs--remote-copy from to replace keep-time)
+          (romacs-remote--put (lambda (replace) (romacs--remote-copy from to replace keep-time))
+                              from to replace #'romacs-remote--file-equal-p)
         (let ((bytes (romacs-remote--copy-bytes from))
               (coding-system-for-write 'no-conversion))
           (write-region bytes nil to nil 'silent nil (unless replace 'excl)))))))
@@ -173,13 +233,30 @@ directory name and COPY-CONTENTS is nil, when the copy goes inside it."
           (romacs-remote--copy-file entry target t keep-time))))))
 
 (defun romacs-remote--rename-file (file newname &optional ok-if-already-exists)
-  "Rename FILE to NEWNAME, staying remote-side when both share a host."
+  "Rename FILE to NEWNAME, staying remote-side when both share a host.
+As GNU's, but a link does not replace the last name of the file it leads to."
   (let ((from (expand-file-name file))
         (to (expand-file-name newname)))
     (if (romacs-remote--same-host-p from to)
-        (romacs--remote-rename from to (romacs-remote--replace-p to ok-if-already-exists))
+        (romacs-remote--put (lambda (replace) (romacs--remote-rename from to replace))
+                            from to (romacs-remote--replace-p to ok-if-already-exists)
+                            (lambda (from to)
+                              (and (romacs--remote-read-link from) (romacs-remote--last-name-p from to))))
       (romacs-remote--copy-file from to ok-if-already-exists t)
       (delete-file from))))
+
+(defun romacs-remote--add-name-to-file (file newname &optional ok-if-already-exists)
+  "Give FILE the additional name NEWNAME on its host."
+  (let* ((from (expand-file-name file))
+         (to (expand-file-name newname))
+         (local (or (nth 4 (romacs--remote-parse from)) from)))
+    (romacs-remote--put
+     (lambda (replace) (romacs--remote-hard-link local to replace))
+     from to ok-if-already-exists
+     (lambda (from to)
+       (or (and (romacs-remote--same-host-p from to)
+                (equal local (nth 4 (romacs--remote-parse to))))
+           (romacs-remote--last-name-p from to))))))
 
 (defun romacs-remote--file-local-copy (filename)
   "Stream remote FILENAME to a local temporary file and return its path."

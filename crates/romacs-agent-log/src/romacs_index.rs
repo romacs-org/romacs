@@ -263,7 +263,7 @@ struct ParsedChunk {
 }
 
 /// Per-VM bounded LRU cache of incremental `romacs.jsonl` indices.
-pub(crate) struct RomacsIndexCache {
+pub struct RomacsIndexCache {
     entries: HashMap<PathBuf, CachedIndex>,
     tick: u64,
     total_bytes: usize,
@@ -295,7 +295,7 @@ impl RomacsIndexCache {
     /// # Errors
     /// `path` is there and cannot be read, or POLL's quit, which keeps what
     /// was scanned for the next lookup.
-    pub(crate) fn lookup<E>(
+    pub fn lookup<E>(
         &mut self,
         path: &Path,
         uuids: Option<&[String]>,
@@ -395,7 +395,7 @@ impl RomacsIndexCache {
 
 /// Why a lookup has no answer: the file could not be read, or a quit.
 #[derive(Debug)]
-pub(crate) enum ScanErr<E> {
+pub enum ScanErr<E> {
     Io(io::Error),
     Quit(E),
 }

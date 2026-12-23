@@ -337,6 +337,37 @@ fn a_small_edit_shows_for_one_frame_before_its_parse() {
     assert!(!vm.deferred_parse_done(), "zero shows nothing early");
 }
 
+/// The host runs a frame's hooks as a turn of their own, between
+/// `defer_parse` and the snapshot: the turn runs none a deferred frame
+/// postpones, and those the next frame runs are told each change once.
+#[test]
+fn a_deferred_frames_turn_runs_no_hook() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let setup = format!("(progn {SYSTEM_SETUP} \
+        (defvar romacs-treesit-show-before-parse 8) \
+        (setq seen nil) \
+        (set-window-buffer nil (get-buffer-create \"ts\")) (set-buffer \"ts\") (insert \"int a;\\n\") \
+        (setq treesit-test-parser (treesit-parser-create 'c)) (treesit-parser-root-node treesit-test-parser) \
+        (split-window) \
+        (add-hook 'pre-redisplay-functions (lambda (w) (push (eq w (selected-window)) seen) (treesit-parser-root-node treesit-test-parser))))");
+    vm.eval_source(&setup).unwrap();
+    let mut frame = |before: &str| {
+        vm.eval_source(&format!("(progn (setq seen nil) {before})")).unwrap();
+        vm.defer_parse().unwrap();
+        assert!(vm.run_redisplay_turn(romacs_core::TurnId(1)).unwrap().is_none());
+        vm.frame_snapshot(800, 600).unwrap();
+        (eval_display(&mut vm, "(cons (length seen) (length (delq nil seen)))").unwrap(), vm.deferred_parse_done())
+    };
+    frame("nil");
+    for _ in 0..2 {
+        assert_eq!(frame("(select-window (next-window)) (insert \"x\")"), ("(0 . 0)".into(), true), "a small edit's frame waits for nothing");
+    }
+    assert_eq!(frame("(select-window (next-window))"), ("(2 . 1)".into(), false), "both windows the selection moved between, once each");
+    assert_eq!(frame("nil").0, "(1 . 1)", "and then the selected one alone");
+}
+
 /// An overwrite charges the frame's budget each changed character's old
 /// and new width, not the span it covers: upcasing two letters 10 KB apart
 /// is a small edit, three two-byte letters are not.

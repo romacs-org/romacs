@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
+use std::hash::BuildHasher;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
@@ -11,7 +12,7 @@ use romacs_json::scanner::{EventKind, Scanner};
 use serde::Deserialize;
 
 use super::Transcript;
-use crate::worker_jobs::Stop;
+use super::Stop;
 
 const CHUNK: usize = 1 << 16;
 
@@ -70,7 +71,7 @@ fn seq(line: &[u8]) -> Option<u64> {
 /// # Errors
 ///
 /// Any I/O error opening or reading `path`, or `Interrupted` once STOP holds.
-pub(crate) fn count_turns(path: &Path, upto: u64, stop: Stop<'_>) -> io::Result<u64> {
+pub fn count_turns(path: &Path, upto: u64, stop: Stop<'_>) -> io::Result<u64> {
     let mut reader = open(path)?;
     let mut line = Vec::new();
     let mut turns = 0u64;
@@ -144,16 +145,19 @@ fn input(line: &[u8]) -> Option<Input> {
 
 /// A failure to read or frame a record leaves only the positives certain.
 /// A quit, unlike a failed read, propagates to the caller.
-pub(crate) fn inputs<E>(
-    path: &Path, ids: HashSet<String>, poll: impl FnMut() -> Result<(), E>,
+///
+/// # Errors
+/// What POLL returned, which ended the read.
+pub fn inputs<E, S: BuildHasher>(
+    path: &Path, ids: HashSet<String, S>, poll: impl FnMut() -> Result<(), E>,
 ) -> Result<(bool, Vec<String>), E> {
     if ids.is_empty() { return Ok((true, Vec::new())); }
     let Ok(reader) = open(path) else { return Ok((false, Vec::new())); };
     scan_inputs(reader, ids, poll)
 }
 
-fn scan_inputs<E>(
-    mut reader: impl BufRead, mut pending: HashSet<String>, mut poll: impl FnMut() -> Result<(), E>,
+fn scan_inputs<E, S: BuildHasher>(
+    mut reader: impl BufRead, mut pending: HashSet<String, S>, mut poll: impl FnMut() -> Result<(), E>,
 ) -> Result<(bool, Vec<String>), E> {
     let mut matched = Vec::new();
     let mut complete = true;
