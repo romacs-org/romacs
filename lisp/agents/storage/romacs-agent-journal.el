@@ -369,11 +369,17 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
   (romacs-agent--dir-status (romacs-agent-dir session)))
 
 (defun romacs-agent--status-active-p (status)
-  "Whether host STATUS reports work, including requests only the editor answers."
-  (and (hash-table-p status)
-       (or (member (gethash "state" status) '("starting" "running" "ask"))
-           (not (eql (gethash "attention" status 0) 0))
-           (not (eql (gethash "asksBytes" status 0) 0)))))
+  "Whether STATUS (a loaded session or host report) has work outstanding.
+An automatic reply stays pending until the journal echoes it."
+  (if (romacs-agent-p status)
+      (or (memq (romacs-agent-state status) '(starting running waiting-approval))
+          (> (hash-table-count (romacs-agent-approvals status)) 0)
+          (romacs-agent-startup-pending status)
+          (plist-get (romacs-agent-driver-state status) :owed))
+    (and (hash-table-p status)
+         (or (member (gethash "state" status) '("starting" "running" "ask"))
+             (not (eql (gethash "attention" status 0) 0))
+             (not (eql (gethash "asksBytes" status 0) 0))))))
 
 (defun romacs-agent--status-state (name)
   "Map host status string NAME to a `romacs-agent' state symbol, or nil."

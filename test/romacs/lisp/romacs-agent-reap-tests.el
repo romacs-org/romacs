@@ -92,6 +92,29 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
       (should romacs-agent-tools--reaper)
       (should (reaped-p #'ignore)))))
 
+(ert-deftest romacs-agent-reap-waits-for-the-automatic-reply-echo ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-reap-tests--with
+      (let ((romacs-agent-reap-after 0)
+            (request (if (eq harness 'claude)
+                         (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                             "request" (romacs-mcp--object "subtype" "elicitation"))
+                       (romacs-mcp--object "jsonrpc" "2.0" "id" "e" "method" "fs/read_text_file"
+                                           "params" (romacs-mcp--object)))))
+        (setf (romacs-agent-harness lane) harness
+              (romacs-agent-driver-state lane) (list :ready t :spoken t :session "s" :thread "t"))
+        (romacs-agent--record lane (romacs-mcp--object "seq" 1 "t" (float-time) "out" request))
+        (should (equal "e" (romacs-agent-startup-pending lane)))
+        (should (plist-get (romacs-agent-driver-state lane) :owed))
+        (romacs-agent-tools--reap-sweep)
+        (should-not (memq lane asleep))
+        (let ((reply (funcall (romacs-agent--harness-get lane :next) lane)))
+          (romacs-agent--record lane (romacs-mcp--object "seq" 2 "in" reply)))
+        (should-not (romacs-agent-startup-pending lane))
+        (should-not (plist-get (romacs-agent-driver-state lane) :owed))
+        (romacs-agent-tools--reap-sweep)
+        (should (memq lane asleep))))))
+
 (ert-deftest romacs-agent-reap-unanswered-automatic-requests-need-the-editor ()
   (let* ((dir (make-temp-file "agent-owed-" t))
          (id (file-name-nondirectory dir))
