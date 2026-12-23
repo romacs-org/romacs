@@ -29,11 +29,11 @@ When nil, follow `romacs-browser-dark-mode'.")
 (defvar-local romacs-browser-dark--applied nil
   "Cons (PAGE . DARK-P) this buffer's page last took, or nil.")
 
-;; An event of a page only sets a timer: the calls wait on that page,
-;; and every other page's events wait for the batch.
-(defvar-local romacs-browser-dark--due nil
-  "Non-nil while a timer is to apply dark mode to this buffer's page:
-`force' to send it even if the page took the same state.")
+;; The calls wait on a page, and every other page's events on the batch.
+(defvar romacs-browser-dark--due nil
+  "The buffers whose pages get dark mode once the current batch of events
+is delivered, each (BUFFER . FORCE), FORCE as `romacs-browser-dark--apply-buffer'
+takes it.")
 
 (defun romacs-browser-dark--set-option (symbol value)
   "Set dark-mode option SYMBOL to VALUE and reapply to all live browser buffers."
@@ -100,17 +100,20 @@ state.  When they fail, the page's next state tries again."
 
 (defun romacs-browser-dark--schedule (&optional force)
   "Apply dark mode to this buffer's page once the current events are
-delivered, FORCE being nil or `force' (`romacs-browser-dark--due')."
-  (unless romacs-browser-dark--due
-    (run-at-time 0 nil #'romacs-browser-dark--apply-due (current-buffer)))
-  (setq romacs-browser-dark--due (or force romacs-browser-dark--due t)))
+delivered, with FORCE if any event of theirs forces it."
+  (if-let* ((due (assq (current-buffer) romacs-browser-dark--due)))
+      (when force (setcdr due t))
+    (push (cons (current-buffer) force) romacs-browser-dark--due)))
 
-(defun romacs-browser-dark--apply-due (buffer)
-  "Apply the dark mode due in BUFFER, if it is still there."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (romacs-browser-dark--apply-buffer
-       (eq (prog1 romacs-browser-dark--due (setq romacs-browser-dark--due nil)) 'force)))))
+(defun romacs-browser-dark--apply-due ()
+  "Apply the dark mode due, leaving the rest to the end of a newer batch
+of events that started while a page was waited on."
+  (while (and romacs-browser-dark--due (not romacs-browser--dispatching))
+    (pcase-let ((`(,buffer . ,force) (pop romacs-browser-dark--due)))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (romacs-browser-dark--apply-buffer force))))))
+
+(add-hook 'romacs-browser-dispatched-hook #'romacs-browser-dark--apply-due)
 
 (defun romacs-browser-dark--apply-all (&optional _theme)
   "Reapply dark mode to every live `romacs-browser-mode' buffer."
@@ -138,7 +141,7 @@ delivered, FORCE being nil or `force' (`romacs-browser-dark--due')."
        (romacs-browser-dark--schedule)))
     ('load-finished
      (when (eq page romacs-browser-page)
-       (romacs-browser-dark--schedule 'force)))))
+       (romacs-browser-dark--schedule t)))))
 
 (defun romacs-browser-toggle-dark-mode (&optional global)
   "Toggle dark mode for the current browser buffer.

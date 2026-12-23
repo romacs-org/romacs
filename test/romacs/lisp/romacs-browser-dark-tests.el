@@ -155,7 +155,7 @@ return: a page's next state repeats a failed push, and no other."
         (cl-flet ((state ()
                     (setq sent nil)
                     (romacs-browser-dark--on-event 1 'state nil)
-                    (sleep-for 0.01)
+                    (run-hooks 'romacs-browser-dispatched-hook)
                     (length sent)))
           (should (= (state) 1))
           (setq failing "Emulation.setAutoDarkModeOverride")
@@ -166,31 +166,52 @@ return: a page's next state repeats a failed push, and no other."
           (should (= (state) 0)))))))
 
 (ert-deftest romacs-browser-dark-waits-on-no-page-while-events-are-delivered ()
-  "A batch of events reaches every page before dark mode calls one, and
-its events of one page make one push, forced if any forces it."
+  "A batch of events reaches every page before dark mode calls one, even
+when a hook parks amid them, and its events of one page make one push,
+forced if any forces it."
   (let ((buffer (generate-new-buffer "*web*")) (romacs-browser--buffers (make-hash-table))
-        (romacs-browser-event-handlers nil) (seen nil))
+        (romacs-browser-event-handlers `((prompt . ,(lambda (&rest _) (sleep-for 0.02)))))
+        (events '((1 load-finished) (2 prompt) (1 load-finished) (1 state) (2 prompt)))
+        (romacs-browser-dark--due nil) (seen nil))
     (unwind-protect
         (with-current-buffer buffer
           (puthash 1 buffer romacs-browser--buffers)
           (setq romacs-browser-page 1
                 romacs-browser-dark--applied (cons 1 (romacs-browser-dark--effective-p)))
           (add-hook 'romacs-browser-page-functions #'romacs-browser-dark--on-event nil t)
-          (cl-letf (((symbol-function 'romacs-browser--take-events)
-                     (lambda () (list '(1 load-finished) '(1 state) '(2 prompt))))
+          (cl-letf (((symbol-function 'romacs-browser--take-events) (lambda () events))
                     ((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
                     ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
                     ((symbol-function 'romacs-browser-call)
                      (lambda (&rest _) (push romacs-browser--dispatching seen) nil)))
-            (romacs--browser-dispatch)
-            (should-not seen)
-            (sleep-for 0.01)
+            (should (romacs--browser-dispatch))
+            (sleep-for 0.02)
             (should (equal seen '(nil nil)))
-            (romacs-browser-dark--on-event 1 'state nil)
+            (romacs-browser-dark--on-event 1 'load-finished nil)
             (kill-buffer buffer)
-            (sleep-for 0.01)
-            (should (equal seen '(nil nil)))))
+            (setq events '((2 state)))
+            (romacs--browser-dispatch)
+            (should (equal seen '(nil nil)))
+            (should-not romacs-browser-dark--due)))
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
+(ert-deftest romacs-browser-dark-leaves-the-rest-to-a-newer-batch ()
+  "A batch that starts while one page is waited on has the next page's
+push wait for its own end."
+  (let ((romacs-browser--dispatching nil) (seen nil)
+        (one (generate-new-buffer "*one*")) (two (generate-new-buffer "*two*")))
+    (unwind-protect
+        (let ((romacs-browser-dark--due (list (list one) (list two))))
+          (cl-letf (((symbol-function 'romacs-browser-dark--apply-buffer)
+                     (lambda (_) (push (current-buffer) seen)
+                       (when (eq (current-buffer) one) (setq romacs-browser--dispatching t)))))
+            (romacs-browser-dark--apply-due)
+            (should (equal seen (list one)))
+            (setq romacs-browser--dispatching nil)
+            (romacs-browser-dark--apply-due)
+            (should (equal seen (list two one)))))
+      (kill-buffer one)
+      (kill-buffer two))))
 
 (ert-deftest romacs-browser-dark-media-query-toggle-and-customize-cef ()
   "CDP prefers-color-scheme follows open, toggle, navigation, and defcustom."
@@ -208,7 +229,6 @@ its events of one page make one push, forced if any forces it."
             (with-current-buffer buf
               (romacs-browser-wait-load page 30)
               (romacs--browser-dispatch)
-              (sleep-for 0.01)
               (should (romacs-browser-dark-tests--prefers-dark page))
               ;; Buffer-local toggle off -> light.
               (romacs-browser-toggle-dark-mode)
@@ -217,7 +237,6 @@ its events of one page make one push, forced if any forces it."
               (romacs-browser-navigate page u2)
               (romacs-browser-wait-load page 30)
               (romacs--browser-dispatch)
-              (sleep-for 0.01)
               (should-not (romacs-browser-dark-tests--prefers-dark page))
               ;; Buffer-local toggle back on -> dark.
               (romacs-browser-toggle-dark-mode)
@@ -252,7 +271,6 @@ its events of one page make one push, forced if any forces it."
             (with-current-buffer buf
               (romacs-browser-wait-load page 30)
               (romacs--browser-dispatch)
-              (sleep-for 0.01)
               (let ((light-luma (romacs-browser-dark-tests--capture-luma page dir "light.png")))
                 (should (> light-luma 200.0))
                 (romacs-browser-toggle-dark-mode)
