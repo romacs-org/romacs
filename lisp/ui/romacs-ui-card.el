@@ -17,6 +17,8 @@
 ;; is `line-prefix' and `wrap-prefix'; the room above and below is the box
 ;; growing into the blank lines around it, which its caller leaves.
 ;; Batch shows the text.
+;; A header or mode line draws no box: a badge there is a pill or a chip
+;; of lisp/ui/romacs-ui.el, drawn by its face.
 
 ;;; Code:
 

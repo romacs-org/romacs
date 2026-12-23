@@ -274,10 +274,10 @@ it has changed only from GROWN on and is coloured before that."
              (romacs-markdown--colour-code language beg end)))))
 
 (defun romacs-markdown--colour-codes (codes)
-  "Colour CODES, each (LANGUAGE BEG END GROWN) a code block's text in the
+  "Colour CODES, each (LANGUAGE BEG END GROWN . _) a code block's text in the
 current buffer, as their languages; GROWN, when not nil, is where that
 text has changed from since it was last coloured."
-  (pcase-dolist (`(,name ,beg ,end ,grown) codes)
+  (pcase-dolist (`(,name ,beg ,end ,grown . ,_) codes)
     (when-let* ((language (romacs-markdown--language name)) ((< beg end)))
       (cond ((not grown) (romacs-markdown--colour-code language beg end))
             ((< grown end) (romacs-markdown--colour-grown language beg end grown))))))
@@ -285,13 +285,13 @@ text has changed from since it was last coloured."
 ;;; Fontifying and structure
 
 (defun romacs-markdown--hide-fence-line (end)
-  "Hide the line break before END too, where all else on its line is hidden."
+  "Hide all of the line END ends where nothing on it but blanks shows."
   (save-excursion
     (goto-char (1- end))
     (forward-line 0)
     (when (and (looking-at "[ \t]*[`~]\\{3,\\}[ \t]*\n")
                (eq (get-text-property (progn (skip-chars-forward " \t") (point)) 'invisible) 'romacs-markdown-markup))
-      (put-text-property (1- end) end 'invisible 'romacs-markdown-markup))))
+      (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup))))
 
 ;; One box a block: its fences and code are one stretch of it.
 (defun romacs-markdown--box (beg end left &optional hide)
@@ -333,15 +333,16 @@ With HIDE, its marks being hidden, a fence that says nothing takes no line."
         (remove-text-properties beg next '(romacs-block nil line-prefix nil wrap-prefix nil)))
       (setq beg next))))
 
-(defun romacs-markdown--box-codes (beg end hide)
-  "Draw each code block of BEG..END, whole top-level blocks, on its box.
-HIDE is `romacs-markdown--box''s."
-  (pcase-dolist (`(,kind ,start ,stop . ,_) (romacs-markdown--blocks beg end))
-    (when (eq kind 'code)
-      (save-excursion
-        (goto-char start)
-        (romacs-markdown--box (pos-bol) (progn (goto-char stop) (if (bolp) stop (min end (1+ (pos-eol)))))
-                              (save-excursion (goto-char start) (current-column)) hide)))))
+(defun romacs-markdown--box-codes (codes end hide)
+  "Draw each of CODES, as `romacs-markdown--fontify' answers them, on its
+box, END being where the text faced ends.  HIDE is `romacs-markdown--box''s."
+  (dolist (code codes)
+    (pcase-let ((`(,start . ,stop) (nth 4 code)))
+      (when start
+        (save-excursion
+          (goto-char start)
+          (romacs-markdown--box (pos-bol) (progn (goto-char stop) (if (bolp) stop (min end (1+ (pos-eol)))))
+                                (progn (goto-char start) (current-column)) hide))))))
 
 (defun romacs-markdown-fontify-region (beg end &optional from hide)
   "Face BEG..END of the current buffer as one Markdown document, in place.
@@ -369,7 +370,7 @@ from which the region may be read again as a document of its own."
         (romacs-markdown--unbar start end)
         (romacs-markdown--bar-quotes start end))
       (romacs-markdown--unbox start end)
-      (when codes (romacs-markdown--box-codes start end hide))
+      (romacs-markdown--box-codes codes end hide)
       start)))
 
 (defun romacs-markdown--unended-blanks (end)

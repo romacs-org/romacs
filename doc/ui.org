@@ -632,6 +632,8 @@ the words alone.
   =:footer= a muted last line.  =:outline= draws the edge alone.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
+- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
+  mode lines draw no boxes: a badge there is a pill or a chip.
 
 A box inside another is drawn on it.  Leave a blank line above and below a
 card: it grows a few pixels into each.
