@@ -12,6 +12,9 @@
 ;;
 ;; A command that rids a view of its mail goes to the next one itself.  Only
 ;; what a filter's own answer shows may take the seen mail's place unasked.
+;;
+;; While a menu is open, or as it closes, a command that leaves the mail at
+;; point may have worked the menu alone: it has nothing seen.
 
 ;;; Code:
 
@@ -24,6 +27,10 @@
   "What each window's user saw at its point: (NAME REQUEST NEW), by window.
 The answer to REQUEST may take its place; NEW while the command that asked
 runs.  That of t is for windows with none.")
+
+(defvar-local romacs-mail-point--menu nil
+  "What a menu opened here has under it, until the command that closes it ends:
+\(NAME . OPEN), the mail at point as the current command began.")
 
 (defun romacs-mail-point-name (&optional window)
   "The name of the mail at point, or at WINDOW's."
@@ -61,6 +68,25 @@ was seen in this window: then it is from now on."
   "Signal the error of `romacs-mail-point' if there is mail here not seen."
   (when (romacs-mail-point-name) (romacs-mail-point)))
 
+(defun romacs-mail-point--menu-opens ()
+  "Refuse a menu for mail not seen, and note what this one is opened on."
+  (romacs-mail-point-check)
+  (setq romacs-mail-point--menu (cons (romacs-mail-point-name) t)))
+
+(defun romacs-mail-point--menu-closes ()
+  "Have the command that closes the menu be the last one under it."
+  (when romacs-mail-point--menu (setcdr romacs-mail-point--menu nil)))
+
+(defun romacs-mail-point--begins ()
+  "Under a menu, note the mail at point as a command begins."
+  (when romacs-mail-point--menu (setcar romacs-mail-point--menu (romacs-mail-point-name))))
+
+(defun romacs-mail-point--menu-only-p ()
+  "Whether the command that ends may have worked a menu alone."
+  (when-let* ((menu romacs-mail-point--menu))
+    (unless (cdr menu) (setq romacs-mail-point--menu nil))
+    (equal (car menu) (romacs-mail-point-name))))
+
 (defun romacs-mail-point-await (request)
   "Let the answer to REQUEST take the place of the mail seen here, once."
   (when-let* ((window (romacs-mail-point--window)))
@@ -93,23 +119,27 @@ answer the view shows now.  No other draw changes what was seen."
   "Have the mail at point be seen, and what no window's user saw yet.
 Each command ends with this; Lisp that moves point and then acts calls it."
   (romacs-mail-point-drawn)
-  (when-let* ((window (romacs-mail-point--window))
-              ;; The command an argument is for is still to come.
-              ((null prefix-arg))
-              ;; A macro that starts runs this hook before its first key.
-              ((not (and executing-kbd-macro (eql executing-kbd-macro-index 0)))))
-    (pcase-let ((`(,was ,request ,new) (gethash window romacs-mail-point--seen)))
-      ;; With no row there, the last one that was stays the one seen.
-      (romacs-mail-point--see window (or (romacs-mail-point-name) was) (and new request)))))
+  (let ((menu-only (romacs-mail-point--menu-only-p)))
+    (when-let* ((window (romacs-mail-point--window))
+                ;; The command an argument is for is still to come.
+                ((null prefix-arg))
+                ;; A macro that starts runs this hook before its first key.
+                ((not (and executing-kbd-macro (eql executing-kbd-macro-index 0)))))
+      (pcase-let ((`(,was ,request ,new) (gethash window romacs-mail-point--seen)))
+        ;; With no row there, the last one that was stays the one seen.
+        (romacs-mail-point--see window (or (and (not menu-only) (romacs-mail-point-name)) was) (and new request))))))
 
 (defun romacs-mail-point-guard (function)
   "Have commands here act on the mail seen alone.
 FUNCTION is the view's `romacs-mail-point-function'."
   (setq romacs-mail-point-function function
-        romacs-mail-point--seen (make-hash-table :test #'eq :weakness 'key))
+        romacs-mail-point--seen (make-hash-table :test #'eq :weakness 'key)
+        romacs-mail-point--menu nil)
+  (add-hook 'pre-command-hook #'romacs-mail-point--begins nil t)
   (add-hook 'post-command-hook #'romacs-mail-point-seen nil t)
   ;; A menu is a command too, and its keys act on what it was opened on.
-  (add-hook 'keymap-popup-open-hook #'romacs-mail-point-check nil t))
+  (add-hook 'keymap-popup-open-hook #'romacs-mail-point--menu-opens nil t)
+  (add-hook 'keymap-popup-exit-hook #'romacs-mail-point--menu-closes nil t))
 
 (provide 'romacs-mail-point)
 ;;; romacs-mail-point.el ends here

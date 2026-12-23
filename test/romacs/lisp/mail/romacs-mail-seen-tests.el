@@ -222,5 +222,42 @@ menu too; the way back is the row above."
             (should-not kill-ring))
           (should-not (romacs-mail-identity-tests--tagged "deleted")))))))
 
+(defun romacs-mail-seen-tests--under-menu (keys id)
+  "Open the menu, have a draw put the mail ID at point, and type KEYS.
+Return what a command refused with."
+  (letrec ((draw (lambda ()
+                   (when (equal (this-command-keys) "?")
+                     (remove-hook 'post-command-hook draw)
+                     (romacs-mail-place-tests--put (selected-window) id)))))
+    (add-hook 'post-command-hook draw 90)
+    (unwind-protect (romacs-mail-place-tests--type (concat "? " keys))
+      (remove-hook 'post-command-hook draw)
+      (keymap-popup-dismiss))))
+
+(ert-deftest romacs-mail-seen-what-works-the-menu-sees-nothing ()
+  "Paging or dismissing a menu does not confirm the mail a draw put at point."
+  (dolist (view romacs-mail-place-tests--views)
+    (dolist (keys '("C-v" "C-v M-v" "C-g" "q"))
+      (ert-info ((format "%s in a %s" keys view))
+        (romacs-mail-place-tests--with-view view
+          (delete-other-windows)
+          (switch-to-buffer buffer)
+          (romacs-mail-place-tests--go one)
+          (should (string-search "another mail"
+                                 (or (if (member keys '("C-g" "q"))
+                                         (progn (romacs-mail-seen-tests--under-menu keys two)
+                                                (romacs-mail-place-tests--type "d"))
+                                       (romacs-mail-seen-tests--under-menu (concat keys " d") two))
+                                     "deleted")))
+          (should-not (romacs-mail-identity-tests--tagged "deleted")))))))
+
+(ert-deftest romacs-mail-seen-a-move-from-the-menu-is-seen ()
+  "Also when the menu stays open after it."
+  (dolist (tree '(nil t))
+    (dolist (keymap-popup-persistent '(nil t))
+      (romacs-mail-seen-tests--eight tree
+        (should-not (romacs-mail-seen-tests--under-menu "C-n d" "m103"))
+        (should (equal (list (if tree "m104" "m102")) (romacs-mail-identity-tests--tagged "deleted")))))))
+
 (provide 'romacs-mail-seen-tests)
 ;;; romacs-mail-seen-tests.el ends here
