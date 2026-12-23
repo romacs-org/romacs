@@ -51,7 +51,7 @@
            (romacs-agent--codex-usage-answer context id line))
           ((not method)
            (romacs-agent--codex-answer state (plist-get context :model) (plist-get context :interrupted)
-                                       id line (plist-get context :mode)))
+                                       id line (plist-get context :mode) (plist-get context :live)))
           (id (romacs-agent--codex-asked state id method params))
           ((romacs-agent--codex-other-thread-p (plist-get context :thread) method params)
            (when-let* ((thread (gethash "threadId" params))
@@ -237,10 +237,10 @@ gives none."
 
 ;;; App-server replies and thread names
 
-(defun romacs-agent--codex-answer (state model interrupted id object &optional mode)
+(defun romacs-agent--codex-answer (state model interrupted id object &optional mode live)
   "Decode the answer OBJECT for request ID, with driver STATE.
 MODEL is the configured fallback.  INTERRUPTED says a prior turn was cut.
-MODE, when non-nil, is the session's configured `:mode' override."
+MODE is the configured override.  Only a LIVE reply confirms the sandbox."
   (let ((result (romacs-agent--value (gethash "result" object)))
         (error (romacs-agent-driver-rpc-error object))
         (method (romacs-agent-driver-rpc-method id)))
@@ -248,7 +248,7 @@ MODE, when non-nil, is the session's configured `:mode' override."
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
        (cond (error (list (list :type 'unstarted :text (format "Codex could not start: %s" error))))
              ((equal method "initialize") (list (list :type 'handshake :state (list :initialized t))))
-             (t (romacs-agent--codex-thread-events result model mode interrupted (equal method "thread/resume")))))
+             (t (romacs-agent--codex-thread-events result model mode interrupted (equal method "thread/resume") live))))
       ("turn/start"
        (if error
            (append (when (equal id (plist-get state :compact-turn))
@@ -265,10 +265,10 @@ MODE, when non-nil, is the session's configured `:mode' override."
                          (list (list :type 'reverted))))
       (_ (and error (list (list :type 'error :text error)))))))
 
-(defun romacs-agent--codex-thread-events (result model mode interrupted resume)
+(defun romacs-agent--codex-thread-events (result model mode interrupted resume live)
   "Open the thread in RESULT with fallback MODEL and configured MODE.
 Finish any prior turn cut short when INTERRUPTED.  On RESUME Codex
-can report the last turn's effort as its own."
+can report the last turn's effort as its own.  LIVE excludes replay."
   (let* ((thread (gethash "thread" result))
          (id (gethash "id" thread))
          (title (gethash "name" thread))
@@ -277,7 +277,7 @@ can report the last turn's effort as its own."
          (pair (and (stringp effort) (cons selected effort)))
          (reported (or mode (romacs-agent--codex-mode result)))
          (patch (append (list :thread id) (romacs-agent--codex-speed-patch result)
-                        (romacs-agent--codex-sandbox-patch (gethash "sandbox" result))
+                        (romacs-agent--codex-sandbox-patch (gethash "sandbox" result) live)
                         (and pair (list :reported-effort pair))
                         (and pair (not resume) (list :configured-effort pair)))))
     (append (list (list :type 'handshake :state patch)
@@ -298,16 +298,17 @@ nil when it says no policy."
                          (or (romacs-agent--value (gethash "approvalsReviewer" result)) "user"))
                    " "))))
 
-(defun romacs-agent--codex-sandbox-patch (policy)
-  "Remember only the sandbox type reported in POLICY, never its grants."
-  (when policy (list :sandbox (and (hash-table-p policy) (gethash "type" policy)))))
+(defun romacs-agent--codex-sandbox-patch (policy live)
+  "Remember only the sandbox type of a LIVE report of POLICY.
+Replay can omit later changes, and dispatch can precede the catch-up hooks."
+  (when policy (list :sandbox (and live (hash-table-p policy) (gethash "type" policy)))))
 
-(defun romacs-agent--codex-settings-patch (settings)
-  "Track the reported effort by model, including an explicit reset."
+(defun romacs-agent--codex-settings-patch (settings live)
+  "Track effort by model in SETTINGS and the sandbox when LIVE."
   (when (hash-table-p settings)
     (let ((model (gethash "model" settings)) (effort (gethash "effort" settings)))
       (append (romacs-agent--codex-speed-patch settings)
-              (romacs-agent--codex-sandbox-patch (gethash "sandboxPolicy" settings))
+              (romacs-agent--codex-sandbox-patch (gethash "sandboxPolicy" settings) live)
               (and effort (list :reported-effort
                                 (and (stringp model) (stringp effort) (cons model effort))))))))
 
@@ -419,7 +420,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     ((or "warning" "configWarning" "deprecationNotice" "guardianWarning")
      (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
     ("thread/settings/updated"
-     (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params))))
+     (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params) (plist-get context :live))))
        (list (list :type 'handshake :state patch))))
     ("thread/compacted" (romacs-agent--compaction-events nil))
     ((and "item/commandExecution/terminalInteraction" (guard (equal (gethash "stdin" params) ""))) nil)

@@ -351,6 +351,7 @@ steers): each (TEXT IMAGES), oldest first."
   "Read the values needed for Codex notification METHOD with PARAMS."
   (pcase method
     ((or "turn/started" "thread/tokenUsage/updated" "account/rateLimits/updated") (list :state (romacs-agent-driver-state session)))
+    ("thread/settings/updated" (list :live (romacs-agent--live-p session)))
     ("turn/completed" (list :state (romacs-agent-driver-state session) :reply (romacs-agent-reply session)))
     ("item/reasoning/summaryTextDelta"
      (list :shown (romacs-agent--codex-shown session "reasoning" (gethash "itemId" params))))
@@ -392,7 +393,7 @@ steers): each (TEXT IMAGES), oldest first."
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
-                   :now (and (plist-get state :usage-read) (float-time))
+                   :live (romacs-agent--live-p session) :now (and (plist-get state :usage-read) (float-time))
                    :provider (romacs-agent-provider session) :thread (romacs-agent-harness-session session)
                    :interrupted (romacs-agent-interrupted session))))
           (t (let ((own (romacs-agent-harness-session session)) (params (gethash "params" line)))

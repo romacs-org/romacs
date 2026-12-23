@@ -397,5 +397,21 @@
         (should (equal (gethash "model" settings) "m"))
         (should (equal (gethash "reasoning_effort" settings) (unless thread "high")))))))
 
+(ert-deftest romacs-agent-codex-sandbox-before-attachment-hooks ()
+  (romacs-agent-codex-tests--with (:options '(:mode "on-request workspaceWrite user"))
+    (let ((romacs-agent--held (romacs-agent--hold-make))
+          (policy (romacs-mcp--object "type" "workspaceWrite")))
+      (setf (romacs-agent-caught-up session) nil)
+      (out "id" "thread/start:2" "result"
+           (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "sandbox" policy))
+      (should-not (plist-get (romacs-agent-driver-state session) :sandbox))
+      (notify "thread/settings/updated" "threadId" "th"
+              "threadSettings" (romacs-mcp--object "sandboxPolicy" policy))
+      (setf (romacs-agent-caught-up session) t)
+      (romacs-agent--run-hook 'romacs-agent-caught-up-functions session)
+      ;; Dispatch can precede observer release while a draft is admitted.
+      (let ((params (gethash "params" (romacs-agent--codex-turn session 9 []))))
+        (should (gethash "sandboxPolicy" params))))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
