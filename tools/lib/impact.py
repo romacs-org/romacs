@@ -743,7 +743,8 @@ def quick_runs(paths, root, metadata):
     """Return (focused runs, packages without a focused target).
     Select unit targets of directly changed crates, directly reached test
     files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
-    romacs-vm changed, its SOURCE_RULES. No downstream expansion."""
+    romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
+    downstream expansion."""
     answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
     if answer['everything']:
         return [], []
@@ -754,7 +755,8 @@ def quick_runs(paths, root, metadata):
         files['romacs-vm'] = set()
     for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
         readers.setdefault(package, []).append(test)
-    rules = SOURCE_RULES if 'romacs-vm' in answer['packages'] else ()
+    rule_tests = any(path.startswith('crates/romacs-vm-test-build/tests/') for path in paths)
+    rules = SOURCE_RULES if 'romacs-vm' in answer['packages'] or rule_tests else ()
     for key in [*answer['files'], *rules]:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)

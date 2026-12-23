@@ -110,9 +110,20 @@ class SourceRules(unittest.TestCase):
             self.assertIn(f'binary_id(=romacs-vm-test-build::{name})', rule)
         self.assertNotIn('romacs-vm::all', rule)
 
-    def test_an_edited_rule_runs_alone_too(self):
-        self.assertEqual(quick_runs('crates/romacs-vm-test-build/tests/no_remote_references.rs'), {
-            'romacs-vm-test-build': (['--test', 'no_remote_references'], 'binary_id(=romacs-vm-test-build::no_remote_references)')})
+    def test_any_change_under_rule_tests_runs_all_six_rules(self):
+        named = sorted(name.partition('::')[2] for name in impact.SOURCE_RULES)
+        expected_flags = [flag for name in named for flag in ('--test', name)]
+        for path in (
+            'crates/romacs-vm-test-build/tests/no_remote_references.rs',
+            'crates/romacs-vm-test-build/tests/host_boundary_fixtures/src/live.rs',
+            'crates/romacs-vm-test-build/tests/support/vm_root.rs',
+        ):
+            with self.subTest(path=path):
+                flags, rule = quick_runs(path)['romacs-vm-test-build']
+                for flag_pair in zip(expected_flags[0::2], expected_flags[1::2]):
+                    self.assertIn(list(flag_pair), [flags[i:i + 2] for i in range(len(flags) - 1)])
+                for name in named:
+                    self.assertIn(f'binary_id(=romacs-vm-test-build::{name})', rule)
 
     def test_other_edits_run_no_rule(self):
         self.assertNotIn('host_boundary_lint', str(quick_runs('crates/romacs-vm/tests/quit_async.rs', SUBR)))
