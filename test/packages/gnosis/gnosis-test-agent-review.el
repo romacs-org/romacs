@@ -472,6 +472,13 @@ Only recursive input and feedback choice are controlled; writers are real."
      (aset (plist-get request :source) 0 ?X)
      (aset (plist-get (plist-get request :question) :question) 0 ?X)
      (should (equal data (gnosis-agent-review--data state)))
+     ;; A real request, not a hand-made plist, must survive the tutor prompt.
+     (let ((prompt (gnosis-agent-romacs--review-prompt
+                    (gnosis-agent-review--request state "evaluate" "request" "Greek α 🧠"))))
+       (should (equal "Greek α 🧠"
+                      (plist-get (json-parse-string (car (last (split-string prompt "\n\n")))
+                                                    :object-type 'plist)
+                                 :response))))
      (let* ((plan (list :agent-note (copy-sequence "Teaching note") :context nil
                         :remaining [] :done t))
             (next (gnosis-agent-review--plan data plan)))

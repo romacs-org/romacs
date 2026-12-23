@@ -108,7 +108,7 @@
             (let ((cancel (funcall adapter
                                    (if (eq adapter 'gnosis-agent-eval-romacs)
                                        gnosis-test-agent-romacs--request
-                                     '(:phase "evaluate"))
+                                     (list :phase (if (eq action 'reply) "adapt" "evaluate")))
                                    (lambda (result) (push result outcomes))
                                    (lambda (err) (push err errors)))))
               (setq gnosis-agent-romacs-provider "successor-agent")

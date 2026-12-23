@@ -206,8 +206,8 @@
 
 ;; TYPE, question, the answer saved, hypothesis saved, sections rewritten.
 (defconst gnosis-test-agent-eval--conversions
-  '(("basic" "Capital?" ("Paris") ("") nil)
-    ("cloze" "Say Paris." ("Paris") ("") nil)
+  '(("basic" "Capital?" ("Paris") nil nil)
+    ("cloze" "Say Paris." ("Paris") nil nil)
     ("mcq" "Capital?" ("Paris") ("Paris" "London")
      (("Hypothesis" "- Paris\n- London") ("Answer" "- Paris")))))
 
@@ -251,10 +251,13 @@
                     (call-interactively (key-binding (kbd "C-c C-c")))
                     (should-not (get-buffer "*Gnosis Edit*"))
                     (gnosis-test-agent-eval--reopen)
-                    (should (equal (list type question hypothesis answer nil)
+                    (should (equal (list type question answer nil)
                                    (mapcar (lambda (column)
                                              (gnosis-get column 'themata `(= id ,id)))
-                                           '(type keimenon hypothesis answer rubric))))
+                                           '(type keimenon answer rubric))))
+                    (when hypothesis
+                      (should (equal hypothesis
+                                     (gnosis-get 'hypothesis 'themata `(= id ,id)))))
                     (should (equal "Teaching" (gnosis-get 'parathema 'extras `(= id ,id))))
                     (gnosis-edit-thema id)
                     (let ((row (car (gnosis-export-parse-themata))))

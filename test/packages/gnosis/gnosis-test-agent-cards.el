@@ -467,7 +467,15 @@ Return the reply's decoded payload and whether it is an error."
                                        (gnosis-inbox--ledger-text draft 'rejected)))
         (gnosis-leech-request 101)
         (should (equal "duplicate" (gnosis-test-cards--proposed fresh)))
-        (should (gnosis-leech-requests))))))
+        (should (gnosis-leech-requests))
+        ;; A first add closes it without any retry.
+        (should (equal "added" (gnosis-test-cards--proposed
+                                (gnosis-test-cards--proposal
+                                 (list "question" "Deltoid, again?" "answer" ["axillary nerve"]
+                                       "tags" ["anatomy"] "kind" "rework-replace" "target" 101
+                                       "target-revision" new-rev "agent" "claude/rework"
+                                       "reason" "clarify")))))
+        (should-not (gnosis-leech-requests))))))
 
 (ert-deftest gnosis-test-cards-inbox-write-lock-serializes-rejection-and-closure ()
   "Kernel flock serializes rejection vs closure and recovers immediately after SIGKILL."

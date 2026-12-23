@@ -61,7 +61,7 @@
   (gnosis-test-with-db
     (let ((resource (gnosis-model-import (gnosis-test-model--scene))))
       (dolist (row '((:target "absent") (:type "quiz") (:type "name" :cues ["other"])
-                     (:answer "x") (:cues ["triangle"]) (:view [0 0 99]) (:tags ["two words"])))
+                     (:answer "x") (:unknown 1) (:cues ["triangle"]) (:view [0 0 99]) (:tags ["two words"])))
         (ert-info ((format "%S" row))
           (should-error (gnosis-agent-model-card-preview
                          (let ((spec (list :resource resource :type "find" :target "triangle")))

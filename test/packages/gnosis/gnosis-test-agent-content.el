@@ -228,32 +228,38 @@
            (gnosis-center-content nil)
            (gnosis-monkeytype-enable nil)
            (plan (gnosis-test-content-plan (vector (gnosis-test-content-change "101" :add-tags ["new"])))))
-      (unwind-protect
-          (cl-letf (((symbol-function 'run-with-timer) (lambda (&rest _) nil))
-                    ((symbol-function 'gnosis--read-string-with-input-method)
-                     (lambda (&rest _)
-                       (with-current-buffer gnosis-review-buffer-name
-                         (should-not (string-search "Lecture citation" (buffer-string))))
-                       (let* ((status (gnosis-agent-content-encounter))
-                              (item (aref (plist-get status :items) 0)))
-                         (should (eq t (plist-get status :busy)))
-                         (should (equal "101" (plist-get item :id)))
-                         (should (equal "answering" (plist-get item :phase))))
-                       (should-error (gnosis-agent-content-apply plan) :type 'user-error)
-                       "a"))
-                    ((symbol-function 'gnosis-review--read-action)
-                     (lambda (&rest _)
-                       (with-current-buffer gnosis-review-buffer-name
-                         (should (string-search "Lecture citation" (buffer-string))))
-                       (should (eq t (plist-get (gnosis-agent-content-encounter) :busy)))
-                       (should-error (gnosis-agent-content-apply plan) :type 'user-error)
-                       (signal 'quit nil))))
-            (gnosis-agent-start-practice :thema-ids '(101) :limit 1)
-            (gnosis-agent--launch (car gnosis-agent--launches))
-            (should-not (gnosis-select '* 'practice-events))
-            (should (equal '((101 "test")) (gnosis-select '* 'thema-tag))))
-        (mapc #'gnosis-agent--release (copy-sequence gnosis-agent--launches))
-        (when (get-buffer gnosis-review-buffer-name) (kill-buffer gnosis-review-buffer-name))))))
+      ;; The launch contains errors, so record inside and assert outside.
+      ;; Phase turns "feedback" inside the real action reader, stubbed here.
+      (let (seen)
+        (unwind-protect
+            (let ((observe
+                   (lambda (phase-p)
+                     (let ((status (gnosis-agent-content-encounter)))
+                       (push (list (with-current-buffer gnosis-review-buffer-name
+                                     (and (string-search "Lecture citation" (buffer-string)) t))
+                                   (plist-get status :busy)
+                                   (plist-get (aref (plist-get status :items) 0) :id)
+                                   (and phase-p
+                                        (plist-get (aref (plist-get status :items) 0) :phase))
+                                   (condition-case nil
+                                       (progn (gnosis-agent-content-apply plan) 'applied)
+                                     (user-error 'refused)))
+                             seen)))))
+              (cl-letf (((symbol-function 'run-with-timer) (lambda (&rest _) nil))
+                        ((symbol-function 'gnosis--read-string-with-input-method)
+                         (lambda (&rest _) (funcall observe t) "a"))
+                        ((symbol-function 'gnosis-review--read-action)
+                         (lambda (&rest _) (funcall observe nil) (signal 'quit nil))))
+                (gnosis-agent-start-practice :thema-ids '(101) :limit 1)
+                (gnosis-agent--launch (car gnosis-agent--launches)))
+              (should (equal (nreverse seen)
+                             '((nil t "101" "answering" refused)
+                               (t t "101" nil refused))))
+              (should-not (gnosis-select '* 'practice-events))
+              (should (equal '((101 "test")) (gnosis-select '* 'thema-tag))))
+          (mapc #'gnosis-agent--release (copy-sequence gnosis-agent--launches))
+          (when (get-buffer gnosis-review-buffer-name)
+            (kill-buffer gnosis-review-buffer-name)))))))
 
 (ert-deftest gnosis-content-large-id-apply-and-source-owner-change ()
   (gnosis-test-with-db
@@ -382,6 +388,11 @@
                             [(:id "missing" :label "Missing")]
                             (make-vector 101 '(:id "source" :label "Too many"))))
         (should-error (gnosis-test-content-plan (vector (gnosis-test-content-change "101" :add-sources sources))) :type 'user-error))
+      (should-error (gnosis-test-content-plan
+                     (vector (gnosis-test-content-change
+                              "101" :remove-sources (vconcat (mapcar #'number-to-string
+                                                                     (number-sequence 1 101))))))
+                    :type 'user-error)
       (cl-letf (((symbol-function 'gnosis-update-thema)
                  (lambda (id &rest args)
                    (if (= id 102) (error "Injected content writer failure")
