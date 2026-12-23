@@ -339,6 +339,27 @@
         (should (equal (gethash "content" (gethash "message" (car sent))) "first"))
         (should-not (romacs-agent-queue session))))))
 
+(defun romacs-agent-approval-tests--resume-unrecorded (session)
+  "Resume SESSION after losing its host without an exit record."
+  (let ((romacs-agent--resuming (make-hash-table :test #'equal)))
+    (cl-letf (((symbol-function 'romacs-agent--check-resume) #'ignore)
+              ((symbol-function 'romacs-agent--launch-attempt) #'ignore))
+      (romacs-agent--resume-now session nil))))
+
+(defun romacs-agent-approval-tests--initialize (session feed refused)
+  "FEED SESSION's initialization and its reply, possibly REFUSED."
+  (funcall feed "in" (romacs-agent--claude-request "start" "initialize"))
+  (when refused (romacs-agent-send-later session "next"))
+  (funcall feed "out"
+           (if refused
+               (romacs-mcp--object "type" "result" "subtype" "error_during_execution"
+                                   "is_error" t "errors" ["No conversation found"])
+             (romacs-mcp--object "type" "control_response" "response"
+                                 (romacs-mcp--object "request_id" "start" "subtype" "success"
+                                                     "response" (romacs-mcp--object)))))
+  (when (romacs-agent-caught-up session) (romacs-agent--step session))
+  (when refused (funcall feed "exit" 1)))
+
 (defun romacs-agent-approval-tests--init-order (session order ask)
   "Replay ORDER for SESSION, with a pending request when ASK.
 A resume takes up a cut turn.  A message resumes to send a new prompt."
@@ -361,12 +382,18 @@ A resume takes up a cut turn.  A message resumes to send a new prompt."
            (setf (romacs-agent-state session) 'starting)
            (romacs-agent--raise session (list :type 'run :seq (cl-incf seq) :for-message (eq step 'message))))
           ('init (feed "out" (romacs-agent-approval-tests--wake 'claude)))
-          ('ready
-           (feed "in" (romacs-agent--claude-request "start" "initialize"))
-           (feed "out" (romacs-mcp--object "type" "control_response" "response"
-                                           (romacs-mcp--object "request_id" "start" "subtype" "success"
-                                                               "response" (romacs-mcp--object))))
-           (unless replay (romacs-agent--step session)))))
+          ('switch
+           (feed "exit" 1)
+           (should (romacs-agent-interrupted session))
+           (romacs-agent--raise session (list :type 'renewed :seq (cl-incf seq) :switch t :to "s"))
+           (setf (romacs-agent-state session) 'starting))
+          ('lost
+           (romacs-agent-approval-tests--resume-unrecorded session)
+           (feed "note" (romacs-mcp--object "type" "run")))
+          ('ask (feed "out" (romacs-agent-approval-tests--request 'claude "old")))
+          ('run (feed "note" (romacs-mcp--object "type" "run")))
+          ((or 'ready 'refused)
+           (romacs-agent-approval-tests--initialize session #'feed (eq step 'refused)))))
       (when ask (feed "out" (romacs-agent-approval-tests--request 'claude "own")))
       (when replay (romacs-agent-approval-tests--reattach session seq (if ask "ask" "running")))
       (when ask
@@ -388,12 +415,14 @@ A resume takes up a cut turn.  A message resumes to send a new prompt."
     (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
               ((symbol-function 'romacs-agent--line) (lambda (_ object &optional _journal) (push object sent))))
       (romacs-agent-approval-tests--init-order session order ask)
-      (should (romacs-agent--ready-p session))
+      (unless (eq expected 'ended) (should (romacs-agent--ready-p session)))
       (romacs-agent--attempt-due session token)
       (should (eq (romacs-agent-state session) expected))
-      (romacs-agent-send-later session "next")
-      (if (eq expected 'running)
-          (progn (should-not sent) (should (= (romacs-agent-queue-length session) 1)))
+      (unless (eq expected 'ended) (romacs-agent-send-later session "next"))
+      (if (memq expected '(running ended))
+          (progn
+            (should-not sent)
+            (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("next"))))
         (should (equal (gethash "content" (gethash "message" (car sent))) "next"))
         (should-not (romacs-agent-queue session))))))
 
@@ -416,8 +445,14 @@ A resume takes up a cut turn.  A message resumes to send a new prompt."
                  (running replay ready done attach init)
                  (running replay ready done init)
                  (running replay prompt resume ready init)
-                 (idle replay prompt done resume ready init)))
-    (dolist (ask '(nil t))
+                 (idle replay prompt done resume ready init)
+                 (ended prompt done message refused)
+                 (running ready prompt done init resume ready init)
+                 (running ready prompt done init lost ready init)
+                 (idle ready prompt done init switch run ready init)
+                 (running replay ready done init run ready init)
+                 (idle replay ready done init ask run ready)))
+    (dolist (ask (if (eq (car row) 'ended) '(nil) '(nil t)))
       (ert-info ((format "Claude %S, approval %S" (cdr row) ask))
         (romacs-agent-approval-tests--check-init (cdr row) ask (car row))))))
 
