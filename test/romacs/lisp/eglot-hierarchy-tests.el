@@ -83,4 +83,34 @@
        (eglot-hierarchy-tests--answer request :success-fn (vector (list :to (eglot-hierarchy-tests--node "old" 1)))))
      (should (equal (buffer-substring-no-properties (point-min) (point-max)) "▾ ∘ main\n")))))
 
+(ert-deftest eglot-hierarchy-visits-a-callee-with-no-call-site-where-it-is-defined ()
+  (dolist (sites '((:fromRanges []) nil))
+    (eglot-hierarchy-tests--with-view
+     (eglot-hierarchy-tests--answer (cadr requests) :success-fn nil)
+     (eglot-hierarchy-tests--answer (car requests) :success-fn
+                                    (vector `(:to ,(eglot-hierarchy-tests--node "helper" 7) ,@sites)))
+     (call-interactively (key-binding (kbd "n")))
+     (let (went)
+       (cl-letf (((symbol-function 'find-file-noselect) (lambda (file &rest _) (push file went) (current-buffer)))
+                 ((symbol-function 'eglot--goto)
+                  (lambda (range) (push (plist-get (plist-get range :start) :line) went))))
+         (setq last-nonmenu-event nil)
+         (call-interactively (key-binding (kbd "RET"))))
+       (should (equal (nreverse went) '("/tmp/helper.c" 7)))))))
+
+(ert-deftest eglot-hierarchy-takes-an-answer-while-narrowed ()
+  (eglot-hierarchy-tests--with-view
+   (eglot-hierarchy-tests--answer (cadr requests) :success-fn
+                                  (vector (list :from (eglot-hierarchy-tests--node "start" 2))))
+   (eglot-hierarchy-tests--answer (car requests) :success-fn nil)
+   (setq requests nil)
+   (call-interactively (key-binding (kbd "n")))
+   (call-interactively (key-binding (kbd "TAB")))
+   (narrow-to-region (point-min) (progn (goto-char (point-min)) (pos-eol)))
+   (eglot-hierarchy-tests--answer (cadr requests) :success-fn nil)
+   (eglot-hierarchy-tests--answer (car requests) :success-fn (vector (list :to (eglot-hierarchy-tests--node "late" 3))))
+   (should (equal (buffer-substring-no-properties (point-min) (point-max)) "▾ ∘ main"))
+   (widen)
+   (should (string-match-p "▾ ← start\n    . . late\n" (buffer-substring-no-properties (point-min) (point-max))))))
+
 ;;; eglot-hierarchy-tests.el ends here

@@ -5892,11 +5892,13 @@ element of `eglot--hierarchy-specs', :parent-uri and :sites, its call sites."
   "Go to where SECTION's item is defined, or called from."
   (eglot--dbind ((HierarchyItem) uri ((:range item-range))) (plist-get (romacs-section-data section) :node)
     (let* ((item (romacs-section-data section)) (sites (plist-get item :sites))
+           (site (and (cl-plusp (length sites)) (elt sites 0)))
            ;; An outgoing call's sites are in its caller (bug#78250, bug#78367).
-           (caller (and (eq (car (plist-get item :spec)) :callHierarchy/outgoingCalls)
+           (caller (and site
+                        (eq (car (plist-get item :spec)) :callHierarchy/outgoingCalls)
                         (plist-get item :parent-uri))))
       (pop-to-buffer (find-file-noselect (eglot-uri-to-path (or caller uri))))
-      (eglot--goto (if (cl-plusp (length sites)) (elt sites 0) item-range)))))
+      (eglot--goto (or site item-range)))))
 
 (defun eglot--hierarchy-node ()
   "The server's item at point, or nil."
