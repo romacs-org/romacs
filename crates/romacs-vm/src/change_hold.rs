@@ -95,6 +95,18 @@ impl Vm {
             .collect()
     }
 
+    /// Give each held position the owner TO answers for its own, in this turn
+    /// and the waiting ones: `buffer_swap.rs` moved its text there.
+    pub(crate) fn retarget_holds(&mut self, to: impl Fn(Value) -> Value) {
+        let waiting = self.owner_turns.all_mut().map(|turn| &mut turn.mutator);
+        for mutator in std::iter::once(&mut self.mutator).chain(waiting) {
+            // HOST(dynamic:saved): a hold's owner, no variable's saved value
+            for (_, _, owner, kind) in &mut mutator.dynamic {
+                if *kind == Let::Hold(Hold::Position) { *owner = to(*owner); }
+            }
+        }
+    }
+
     /// The position the hold at AT has moved to (`marker_position`).
     pub(crate) fn held_position(&self, at: usize) -> Result<i64> {
         // HOST(dynamic:saved): a hold's payload is its anchor, not a saved value
