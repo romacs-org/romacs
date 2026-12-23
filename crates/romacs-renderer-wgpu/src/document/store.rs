@@ -271,6 +271,17 @@ impl DocumentStore {
         }
     }
 
+    /// The renderer and its device are gone, and with them every view's
+    /// target and page pictures. The pages being rendered are not: their
+    /// pixels go to the renderer up when they come.
+    pub fn renderer_lost(&mut self) {
+        for doc in self.docs.values_mut() {
+            doc.held.clear();
+            doc.sized = false;
+            doc.dirty = true;
+        }
+    }
+
     pub fn update(&mut self, id: u32, change: DocumentChange) {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         match change {
@@ -413,7 +424,12 @@ impl DocumentStore {
         if doc.asked.remove(&key).is_none() {
             return;
         }
-        match picture.and_then(|p| host.document_page_upload(id, key, p.width, p.height, &p.rgba)) {
+        let scale = self.scale;
+        let uploaded = picture.and_then(|p| {
+            ensure_target(id, doc, scale, host)?;
+            host.document_page_upload(id, key, p.width, p.height, &p.rgba)
+        });
+        match uploaded {
             Ok(()) => {
                 doc.held.retain(|k| *k != key);
                 doc.held.push(key);
@@ -497,16 +513,22 @@ fn wanted_key(doc: &Doc, i: usize, scale: f32) -> PageKey {
     PageKey { page: u32::try_from(i).unwrap_or(u32::MAX - 1) + 1, width, invert: doc.invert }
 }
 
+/// Give DOC's surface a target of its size at SCALE, unless it has one.
+fn ensure_target(id: u32, doc: &mut Doc, scale: f32, host: &mut dyn DocumentGpuHost) -> Result<(), String> {
+    if !doc.sized {
+        host.document_target(id, doc.logical, scale)?;
+        doc.sized = true;
+    }
+    Ok(())
+}
+
 /// Redraw DOC's surface: its target, the pages it shows (or their nearest
 /// pictures meanwhile), and ask for what is missing. Whether it drew.
 fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) -> bool {
     doc.dirty = false;
-    if !doc.sized {
-        if let Err(error) = host.document_target(id, doc.logical, scale) {
-            tracing::warn!("document {id}: {error}");
-            return false;
-        }
-        doc.sized = true;
+    if let Err(error) = ensure_target(id, doc, scale, host) {
+        tracing::warn!("document {id}: {error}");
+        return false;
     }
     let shown = doc.column.visible(doc.top, doc.top + doc.surface().1);
     ask(id, doc, &shown, scale, sender);

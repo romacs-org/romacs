@@ -258,9 +258,10 @@ The local name is FILE's tail and keeps its text properties."
       entries)))
 
 (defun romacs-remote--file-name-all-completions (file directory)
-  "Handle `file-name-all-completions' for FILE in remote DIRECTORY."
+  "Handle `file-name-all-completions' for FILE in remote DIRECTORY.
+A missing DIRECTORY holds none; any other failure to list it signals."
   (let* ((dir (file-name-as-directory (expand-file-name directory)))
-         (entries (condition-case nil (romacs--remote-read-dir dir t) (error nil)))
+         (entries (condition-case nil (romacs--remote-read-dir dir t) (file-missing nil)))
          (result nil))
     (dolist (entry entries)
       (let* ((name (car entry))
@@ -278,9 +279,13 @@ The local name is FILE's tail and keeps its text properties."
                       (lambda (c) (funcall predicate (expand-file-name c directory)))))))
 
 (defun romacs-remote--vc-registered (file)
-  "Handle `vc-registered' in one RTT using `romacs--remote-open-probe'."
+  "Handle `vc-registered' in one RTT using `romacs--remote-open-probe'.
+FILE of a host that cannot say counts as unregistered until VC asks
+again, with a message: saving it asks too, and has more to do after."
   (let* ((expanded (expand-file-name file))
-         (probe (condition-case nil (romacs--remote-open-probe expanded t) (error nil)))
+         (probe (condition-case err (romacs--remote-open-probe expanded t)
+                  (file-missing nil)
+                  (file-error (message "VC skips this file: %s" (error-message-string err)) nil)))
          (kind (plist-get probe :vc-kind)))
     (when (and kind (memq kind vc-handled-backends))
       (vc-file-setprop expanded 'vc-backend kind)
@@ -336,9 +341,31 @@ The local name is FILE's tail and keeps its text properties."
       (romacs-remote--write-region "" nil name nil 'silent))
     name))
 
-(defun romacs-remote--system-process-attrs (pid)
-  "Return `process-attributes' alist for remote PID in `default-directory'."
-  (cdr (assq pid (romacs--remote-system-processes default-directory))))
+(defvar romacs-remote--processes nil
+  "The process table last fetched, as (PREFIX TIME . TABLE), or nil.
+TABLE maps each process id to its attributes.
+A caller lists a host's processes, then asks for the attributes of each;
+the answers to them all come with the list.")
+
+(defconst romacs-remote--processes-max-age 2
+  "Seconds for which `romacs-remote--processes' answers for its host.")
+
+(defun romacs-remote--list-system-processes ()
+  "Handle `list-system-processes' on the host of `default-directory'."
+  (let ((table (romacs--remote-system-processes default-directory))
+        (attributes (make-hash-table)))
+    (pcase-dolist (`(,pid . ,alist) table) (puthash pid alist attributes))
+    (setq romacs-remote--processes
+          `(,(romacs-remote--prefix default-directory) ,(float-time) . ,attributes))
+    (mapcar #'car table)))
+
+(defun romacs-remote--process-attributes (pid)
+  "Handle `process-attributes' for PID on the host of `default-directory'."
+  (pcase-let ((`(,prefix ,time . ,attributes) romacs-remote--processes))
+    (or (and (equal prefix (romacs-remote--prefix default-directory))
+             (< (- (float-time) time) romacs-remote--processes-max-age)
+             (gethash pid attributes))
+        (cdr (assq pid (romacs--remote-system-processes default-directory))))))
 
 (defconst romacs-remote--handler-alist
   `((abbreviate-file-name . romacs-remote--abbreviate-file-name)
@@ -385,14 +412,14 @@ The local name is FILE's tail and keeps its text properties."
     (file-writable-p . ,(lambda (f) (let ((e (expand-file-name f))) (if (romacs--remote-stat e t) (romacs--remote-access e 2) (romacs--remote-access (file-name-directory e) 2)))))
     (insert-directory . romacs-remote--insert-directory)
     (insert-file-contents . romacs-remote--insert-file-contents)
-    (list-system-processes . ,(lambda () (mapcar #'car (romacs--remote-system-processes default-directory))))
+    (list-system-processes . romacs-remote--list-system-processes)
     (load . romacs-remote--load)
     (lock-file . ,(lambda (_f) nil))
     (make-directory . ,(lambda (dir &optional parents) (romacs--remote-mkdir (expand-file-name dir) parents)))
     (make-nearby-temp-file . romacs-remote--make-nearby-temp-file)
     (make-process . romacs-remote--make-process)
     (make-symbolic-link . ,(lambda (target link &optional ok) (romacs--remote-symlink target (expand-file-name link) ok)))
-    (process-attributes . romacs-remote--system-process-attrs)
+    (process-attributes . romacs-remote--process-attributes)
     (process-file . romacs-remote--process-file)
     (rename-file . romacs-remote--rename-file)
     (set-file-modes . ,(lambda (f m &optional _flag) (romacs--remote-set-modes (expand-file-name f) m)))

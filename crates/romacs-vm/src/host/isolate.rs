@@ -161,6 +161,16 @@ fn sendmsg_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_
     }
 }
 
+/// The bytes of the packets SOCKET holds unread, or more: Darwin counts
+/// their address and control records too.
+///
+/// # Errors
+/// Propagates the kernel's error for a SOCKET that is none.
+// HOST(pure): reads a socket's queue length, consuming nothing
+pub fn queued_bytes(socket: BorrowedFd<'_>) -> io::Result<usize> {
+    usize::try_from(rustix::io::ioctl_fionread(socket).map_err(os)?).map_err(io::Error::other)
+}
+
 /// One packet from SOCKET, with up to CAPACITY inline bytes and descriptors passed
 /// beside it (close-on-exec); None once the peer has closed. A packet the
 /// buffer cannot hold whole is an error, never a prefix.
@@ -513,6 +523,24 @@ pub fn spawn_isolate(program: &Path, args: &[OsString], socket: OwnedFd) -> io::
         return Err(io::Error::other("cannot watch isolate worker exit"));
     }
     Ok((pid, watch))
+}
+
+/// The control socket `spawn_isolate` gave this worker as its standard
+/// input, on a close-on-exec descriptor of its own, which nothing but its
+/// owner reads: standard input is null from here on, for this process's
+/// Lisp and its children. What the spawner queued stays on the socket.
+///
+/// # Errors
+/// A world build returns `EPERM`. Otherwise the error duplicating standard
+/// input or opening /dev/null, both before standard input changes, or
+/// redirecting it.
+// HOST(acquisition): moves the inherited socket to a new descriptor, /dev/null in its place
+pub fn take_control_socket() -> io::Result<OwnedFd> {
+    gate(|| "worker control socket".into())?;
+    let socket = std::os::fd::AsFd::as_fd(&io::stdin()).try_clone_to_owned()?;
+    let null = std::fs::File::open("/dev/null")?;
+    rustix::stdio::dup2_stdin(&null).map_err(os)?;
+    Ok(socket)
 }
 
 /// End this process now with CODE: no destructor, atexit handler or

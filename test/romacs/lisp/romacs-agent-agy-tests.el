@@ -609,7 +609,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
     (puthash "agy-lim" session romacs-agent--sessions)
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
-                  ((symbol-function 'romacs-agent--keep-room) #'ignore)
+                  ((symbol-function 'romacs-agent--keep-room) (lambda (then) (funcall then nil)))
                   ((symbol-function 'romacs-agent--manifest-put) #'ignore)
                   ((symbol-function 'romacs-agent-mark) #'ignore)
                   ((symbol-function 'romacs-agent--keep-soon) #'ignore)
@@ -1625,6 +1625,55 @@ assistant message chunk) or :tool (a tool call run and ended)."
                 (update "sessionUpdate" "usage_update" "used" 650 "size" 1048576)
                 (should (equal (plist-get (gethash "sa-new" (romacs-agent-subagents session)) :state) "completed"))
                 (should-not (plist-get (romacs-agent-driver-state session) :subagents))))))
+      (delete-directory agy-home t))))
+
+(ert-deftest romacs-agent-agy-a-half-written-reply-is-read-again ()
+  "A reply finished in place changes no directory's time: a scan that could
+not read it is not taken for one that found none."
+  (require 'romacs-agent-ui)
+  (let ((agy-home (make-temp-file "romacs-agy-half-" t))
+        (root-sid "cccccccc-cccc-4ccc-8ccc-cccccccccccc"))
+    (unwind-protect
+        (romacs-agent-agy-tests--with (:config-dir agy-home)
+          (let ((romacs-agent-ui--children-timer 'coalesced)
+                (start (romacs-agent-agy-tests--handshake session #'last-written #'echo #'out)))
+            (echo)
+            (out "jsonrpc" "2.0" "id" (gethash "id" start)
+                 "result" (romacs-agent-agy-tests--session-result root-sid))
+            (setq romacs-agent-event-functions (list #'romacs-agent-ui-track-workers))
+            (romacs-agent-agy-tests--write-subagent agy-home "antigravity-cli" root-sid "child-h" "Half")
+            (romacs-agent--line session (romacs-agent--agy-input session "delegate" 93))
+            (echo)
+            (update "sessionUpdate" "tool_call_update" "toolCallId" "sa-h" "name" "invoke_subagent"
+                    "status" "completed"
+                    "args" (romacs-mcp--object "Role" "Half" "TypeName" "self" "Prompt" "H")
+                    "rawOutput" (romacs-mcp--object "conversationId" "child-h"))
+            (romacs-agent-agy-tests--write-msg
+             agy-home "antigravity-cli" root-sid "reply-h" "child-h" root-sid "2026-12-01T09:30:00Z")
+            (let* ((file (expand-file-name
+                          (format "antigravity-cli/brain/%s/.system_generated/messages/reply-h.json" root-sid) agy-home))
+                   (whole (with-temp-buffer (insert-file-contents file) (buffer-string)))
+                   (dir (file-name-directory file))
+                   (time (file-attribute-modification-time (file-attributes dir)))
+                   ;; In place, as Antigravity's own writes go on.
+                   (write (lambda (text)
+                            (write-region text nil file nil 'silent)
+                            (set-file-times dir time))))
+              ;; Nor is a failed listing of its subagents one that found none.
+              (let ((list-files (symbol-function 'directory-files)))
+                (cl-letf (((symbol-function 'directory-files)
+                           (lambda (dir &rest args)
+                             (if (string-suffix-p "/subagents" (directory-file-name dir)) (error "Input/output error")
+                               (apply list-files dir args)))))
+                  (update "sessionUpdate" "usage_update" "used" 690 "size" 1048576)))
+              (should-not (plist-get (romacs-agent-driver-state session) :brain-stamp))
+              (funcall write (substring whole 0 20))
+              (update "sessionUpdate" "usage_update" "used" 700 "size" 1048576)
+              (should (plist-get (romacs-agent-driver-state session) :subagents))
+              (funcall write whole)
+              (should (equal time (file-attribute-modification-time (file-attributes dir))))
+              (update "sessionUpdate" "usage_update" "used" 710 "size" 1048576)
+              (should (equal (plist-get (gethash "sa-h" (romacs-agent-subagents session)) :state) "completed")))))
       (delete-directory agy-home t))))
 
 (ert-deftest romacs-agent-agy-newly-bound-conv-id-clears-brain-stamp ()

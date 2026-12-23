@@ -29,6 +29,10 @@
 (defvar romacs-mail--status)
 (defvar romacs-mail--conn)
 (declare-function romacs-mail--program "romacs-mail" ())
+(declare-function romacs-mail--error "romacs-mail" (kind message))
+(declare-function romacs-mail--handle-hello "romacs-mail" (conn msg))
+(defvar romacs-mail--was-connected)
+(declare-function romacs-mail-unsaved-dir "romacs-mail" ())
 (declare-function romacs-mail-connect "romacs-mail" ())
 (declare-function romacs-mail-connected-p "romacs-mail" ())
 (declare-function romacs-mail-disconnect "romacs-mail" ())
@@ -377,6 +381,269 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
                   (should ok8)
                   (should (eql (gethash "total" cnt) 1)))))))
       (delete-directory mail-root t))))
+
+;;; What the agent hears of a send
+
+(defvar romacs-agent-mail-tests--capabilities ["send" "sent_copy_error"]
+  "What the daemon's hello says it serves.")
+
+(defun romacs-agent-mail-tests--conn (&optional capabilities)
+  "Return a connection whose daemon said CAPABILITIES, or none yet."
+  (let ((conn (romacs-mail--conn-make)))
+    (when capabilities
+      (setf (romacs-mail--conn-hello conn) (romacs-mcp--object "capabilities" capabilities)))
+    conn))
+
+(defmacro romacs-agent-mail-tests--sending (result err &rest body)
+  "Send a transient message the daemon answers with RESULT and ERR, then run BODY.
+BODY sees `spool', its `buffer', and `answer', what the agent got."
+  (declare (indent 2) (debug t))
+  `(let* ((dir (make-temp-file "rmail-agent-sent-" t))
+          (process-environment (cons (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
+                                     process-environment))
+          (spool (expand-file-name "msg.eml" dir))
+          (buffer (generate-new-buffer "agent draft"))
+          (romacs-mail--conn (romacs-agent-mail-tests--conn romacs-agent-mail-tests--capabilities))
+          (answer nil) (inhibit-message t))
+     (unwind-protect
+         (progn
+           (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+           (cl-letf (((symbol-function 'romacs-mail-request)
+                      (lambda (_method _params callback &rest _) (funcall callback ,result ,err))))
+             (romacs-agent-mail--send-encoded
+              (list :spool spool :from "me@example.org" :replied-id "<a@example.org>"
+                    :summary (romacs-mcp--object "draft" "agent draft"))
+              nil buffer nil
+              (lambda (value) (push (cons 'sent value) answer))
+              (lambda (why) (push (cons 'failed why) answer))))
+           (should (= (length answer) 1))
+           (setq answer (car answer))
+           ,@body)
+       (when (buffer-live-p buffer) (kill-buffer buffer))
+       (delete-directory dir t))))
+
+(ert-deftest romacs-agent-mail-send-tells-of-a-missing-sent-copy ()
+  (require 'romacs-mail-send)
+  (cl-letf (((symbol-function 'romacs-mail-tag-message) #'ignore))
+    (romacs-agent-mail-tests--sending
+        (romacs-mcp--object "message_id" "<s@example.org>" "sent_copy_error" "No space") nil
+      (should (eq (car answer) 'sent))
+      (should (equal (gethash "status" (cdr answer)) "sent"))
+      (should (equal (gethash "sent_copy_error" (cdr answer)) "No space"))
+      (let ((file (gethash "message_file" (cdr answer))))
+        (should (string-prefix-p (romacs-mail-unsaved-dir) file))
+        (should (file-readable-p file)))
+      (should-not (buffer-live-p buffer)))))
+
+(ert-deftest romacs-agent-mail-sent-stays-sent-when-what-follows-fails ()
+  (require 'romacs-mail-send)
+  (dolist (failure '(error quit))
+    (cl-letf (((symbol-function 'romacs-mail-tag-message)
+               (lambda (&rest _) (signal failure '("no tag")))))
+      (romacs-agent-mail-tests--sending (romacs-mcp--object "message_id" "<s@example.org>") nil
+        (should (eq (car answer) 'sent))
+        (should-not (gethash "sent_copy_error" (cdr answer)))
+        (should (file-exists-p spool))
+        (should-not (buffer-live-p buffer))))))
+
+(ert-deftest romacs-agent-mail-send-tells-unconfirmed-from-failed ()
+  (require 'romacs-mail-send)
+  (pcase-dolist (`(,kind ,unsure) '(("unconfirmed" t) ("disconnected" t) ("unavailable" nil) ("smtp" nil)))
+    (romacs-agent-mail-tests--sending nil (romacs-mail--error kind "why")
+      (should (eq (car answer) 'failed))
+      (should (eq unsure (and (string-match-p "may have been sent" (cdr answer)) t)))
+      (let ((kept (expand-file-name "msg.eml" (romacs-mail-unsaved-dir))))
+        (should (eq unsure (and (string-match-p (regexp-quote kept) (cdr answer)) t)))
+        (should (eq unsure (file-exists-p kept))))
+      (should-not (file-exists-p spool))
+      (should-not (buffer-live-p buffer)))))
+
+;; A daemon from before the upgrade: its error may be of the Sent copy alone.
+(ert-deftest romacs-agent-mail-send-doubts-the-errors-of-an-older-daemon ()
+  (require 'romacs-mail-send)
+  (let ((romacs-agent-mail-tests--capabilities ["send"]))
+    (pcase-dolist (`(,kind ,unsure) '(("io" t) ("smtp" t) ("unavailable" nil) ("withdrawn" nil)))
+      (romacs-agent-mail-tests--sending nil (romacs-mail--error kind "why")
+        (should (eq unsure (and (string-match-p "may have been sent" (cdr answer)) t)))
+        (should (eq unsure (file-exists-p (expand-file-name "msg.eml" (romacs-mail-unsaved-dir)))))
+        (should-not (file-exists-p spool))
+        (should-not (buffer-live-p buffer))))))
+
+;; The daemon removed the file: there is a Sent copy, and no file to name.
+(ert-deftest romacs-agent-mail-send-names-no-file-that-is-gone ()
+  (require 'romacs-mail-send)
+  (romacs-agent-mail-tests--sending
+      nil (progn (delete-file spool) (romacs-mail--error "disconnected" "why"))
+    (should (string-suffix-p "check before sending again: why" (cdr answer)))))
+
+(defmacro romacs-agent-mail-tests--with-clock (late &rest body)
+  "Run BODY with the clock LATE seconds ahead: LATE is a variable BODY sets.
+A timeout then passes when the test says so, however loaded the host is."
+  (declare (indent 1) (debug t))
+  `(let ((clock (symbol-function 'float-time)) (,late 0))
+     (cl-letf (((symbol-function 'float-time)
+                (lambda (&optional time) (+ ,late (funcall clock time)))))
+       ,@body)))
+
+(defun romacs-agent-mail-tests--late-send ()
+  "Send to a daemon that has not answered at the timeout.
+Return (TEXT CALLBACK SPOOL): what the agent got, how to answer now, and
+the message's file."
+  (let ((callback nil) (spool nil))
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (_method params done &optional admit)
+                 (should (funcall admit))
+                 (setq callback done spool (gethash "path" params)))))
+      (romacs-agent-mail-tests--with-clock late
+        (let ((deferred (romacs-agent-mail--send
+                         (romacs-mcp--object "to" "a@example.org" "subject" "late one" "body" "b"))))
+          (setq late 3600)
+          (list (prog1 (cadr (should-error (funcall (nth 1 deferred)) :type 'user-error))
+                  (funcall (nth 3 deferred)))
+                callback spool))))))
+
+(ert-deftest romacs-agent-mail-send-late-may-have-been-sent-and-is-tidied ()
+  (require 'romacs-mail-send)
+  (dolist (end '(sent uncopied unconfirmed refused))
+    (let* ((dir (make-temp-file "rmail-agent-late-" t))
+           (process-environment (append (list (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
+                                              (concat "XDG_RUNTIME_DIR=" dir))
+                                        process-environment))
+           (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+           (romacs-mail--conn (romacs-agent-mail-tests--conn romacs-agent-mail-tests--capabilities))
+           (before (buffer-list)) (inhibit-message t))
+      (unwind-protect
+          (pcase-let* ((`(,text ,callback ,spool) (romacs-agent-mail-tests--late-send))
+                       (kept (expand-file-name (file-name-nondirectory spool) (romacs-mail-unsaved-dir))))
+            (should (string-match-p "may have been sent, check before sending again" text))
+            (should (file-exists-p spool))
+            (pcase end
+              ('sent (delete-file spool) (funcall callback (romacs-mcp--object "message_id" "<s@x>") nil))
+              ('uncopied (funcall callback (romacs-mcp--object "message_id" "<s@x>" "sent_copy_error" "full") nil))
+              ('unconfirmed (funcall callback nil (romacs-mail--error "disconnected" "gone")))
+              ('refused (funcall callback nil (romacs-mail--error "refused" "no"))))
+            (should-not (file-exists-p spool))
+            (should (eq (file-exists-p kept) (and (memq end '(uncopied unconfirmed)) t)))
+            (should-not (cl-some (lambda (buf)
+                                   (with-current-buffer buf (derived-mode-p 'message-mode)))
+                                 (cl-set-difference (buffer-list) before))))
+        (delete-directory dir t)))))
+
+
+;;; A request that retires before its send is written
+
+(defun romacs-agent-mail-tests--settled (before dir)
+  "Fail unless no buffer but BEFORE and no spool file below DIR is left."
+  (romacs-agent-mail-tests--wait (lambda () (null (cl-set-difference (buffer-list) before))) 2)
+  (should-not (cl-set-difference (buffer-list) before))
+  (should-not (directory-files-recursively dir "\\.eml\\'")))
+
+(defmacro romacs-agent-mail-tests--with-written (connected &rest body)
+  "Run BODY with a daemon that is CONNECTED, or has yet to say hello.
+BODY sees `written', the methods of the requests written, newest first,
+`dir', where the spool is, and the buffers `before'."
+  (declare (indent 1) (debug t))
+  `(let* ((dir (make-temp-file "rmail-agent-written-" t))
+          (process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+          (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+          (romacs-mail--conn (romacs-agent-mail-tests--conn (and ,connected ["send" "sent_copy_error"])))
+          (romacs-mail--was-connected nil)
+          (before (buffer-list)) (inhibit-message t) (written nil))
+     (require 'romacs-mail-send)
+     (unwind-protect
+         (cl-letf (((symbol-function 'romacs-mail-connect) (lambda () romacs-mail--conn))
+                   ((symbol-function 'romacs-mail-connected-p)
+                    (lambda () (and (romacs-mail--conn-hello romacs-mail--conn) t)))
+                   ((symbol-function 'romacs-agent-rpc-send)
+                    (lambda (_rpc message) (push (gethash "method" message) written))))
+           ,@body)
+       (dolist (buf (cl-set-difference (buffer-list) before))
+         (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))
+       (delete-directory dir t))))
+
+(defun romacs-agent-mail-tests--retire (deferred how)
+  "Retire the call DEFERRED by HOW, `timeout' or `cancel'; return what it said."
+  (prog1 (when (eq how 'timeout)
+           (cadr (should-error (funcall (nth 1 deferred)) :type 'user-error)))
+    (funcall (nth 3 deferred))))
+
+(defconst romacs-agent-mail-tests--message
+  '("to" "a@example.org" "subject" "s" "body" "b") "What the sends below are given.")
+
+;; The daemon starts, and says hello after the agent gave up.
+(ert-deftest romacs-agent-mail-send-retired-before-the-hello-sends-nothing ()
+  (dolist (how '(nil timeout cancel))
+    (romacs-agent-mail-tests--with-written nil
+      (romacs-agent-mail-tests--with-clock late
+        (let ((deferred (romacs-agent-mail--send
+                         (apply #'romacs-mcp--object romacs-agent-mail-tests--message)))
+              (text nil))
+          (should-not written)
+          (when (eq how 'timeout) (setq late 3600))
+          (when how (setq text (romacs-agent-mail-tests--retire deferred how)))
+          (romacs-mail--handle-hello romacs-mail--conn (romacs-mcp--object "capabilities" ["send"]))
+          (if (null how) (should (equal written '("send" "configure")))
+            (should (equal written '("configure")))
+            (when text
+              (should (string-match-p "was not sent" text))
+              (should-not (string-match-p "may have been" text)))
+            (romacs-agent-mail-tests--settled before dir)))))))
+
+;; A reply first fetches its original, which can come after the agent gave up.
+(ert-deftest romacs-agent-mail-send-retired-in-the-fetch-sends-nothing ()
+  (dolist (how '(nil timeout cancel))
+    (romacs-agent-mail-tests--with-written t
+      (let ((build (symbol-function 'romacs-agent-mail--build-compose)))
+        (romacs-agent-mail-tests--with-clock late
+          (cl-letf (((symbol-function 'romacs-agent-mail--build-compose)
+                     (lambda (_mode arguments _orig) (funcall build "compose" arguments nil))))
+            (let ((deferred (romacs-agent-mail--send
+                             (apply #'romacs-mcp--object "mode" "reply" "message" 5
+                                    romacs-agent-mail-tests--message)))
+                  (text nil))
+              (when (eq how 'timeout) (setq late 3600))
+              (when how (setq text (romacs-agent-mail-tests--retire deferred how)))
+              (funcall (gethash 1 (romacs-mail--conn-pending romacs-mail--conn))
+                       (romacs-mcp--object "messages" (vector (romacs-mcp--object "id" 5))) nil)
+              (if (null how) (should (equal written '("send" "show")))
+                (should (equal written '("show")))
+                (when text (should (string-match-p "was not sent" text)))
+                (romacs-agent-mail-tests--settled before dir)))))))))
+
+;; Signing waits inside the call, before MCP can retire it as deferred.
+(ert-deftest romacs-agent-mail-send-unwanted-while-encoding-sends-nothing ()
+  (dolist (how '(nil cancel close timeout))
+    (let* ((peer (make-pipe-process :name "agent-mail-peer" :noquery t))
+           (romacs-mcp--generation 7) (romacs-mcp--peers (list peer))
+           (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--deferred nil)
+           (romacs-mcp--deferred-index (make-hash-table :test #'equal))
+           (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
+           (romacs-mcp-peer-close-functions nil)
+           (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
+      (process-put peer 'legacy 'ready)
+      (unwind-protect
+          (romacs-agent-mail-tests--with-written t
+            (romacs-agent-mail-tests--with-clock late
+              (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
+                         (lambda (buf)
+                           (prog1 (funcall encode buf)
+                             (pcase how
+                               ('cancel (romacs-mcp--cancel peer 1))
+                               ('close (romacs-mcp--close peer))
+                               ('timeout (setq late 3600)))))))
+                (romacs-mcp--run
+                 (list :peer peer :generation 7 :error nil :cancelled nil :held nil :quit nil
+                       :message (romacs-mcp--object
+                                 "jsonrpc" "2.0" "id" 1 "method" "tools/call"
+                                 "params" (romacs-mcp--object
+                                           "name" "mail_send" "arguments"
+                                           (apply #'romacs-mcp--object romacs-agent-mail-tests--message)))))
+                (if (null how) (should (equal written '("send")))
+                  (should-not written)
+                  (romacs-agent-mail-tests--settled before dir)))))
+        (dolist (timer (list romacs-mcp--deferred-timer romacs-mcp--deferred-alarm))
+          (when (timerp timer) (cancel-timer timer)))
+        (when (process-live-p peer) (delete-process peer))))))
 
 (ert-deftest romacs-agent-mail-e2e-draft-send-dry-run-and-allowlist ()
   (let ((mail-root (make-temp-file "rmail-agent-send-" t)))

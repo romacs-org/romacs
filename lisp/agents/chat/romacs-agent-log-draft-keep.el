@@ -177,12 +177,10 @@ one taken again while it was written."
 
 (defun romacs-agent-log--draft-replaced ()
   "Give up a draft just sent, now and for whatever image has it.  A queued
-message put back was none: the draft that waited for it comes now."
-  (cond (romacs-agent-log-queue--editing
-         (when romacs-agent-log--draft-loose (romacs-agent-log--draft-put-back-in 0)))
-        ((string-empty-p (romacs-agent-log--draft-raw))
-         (setq romacs-agent-log--draft-loose nil)
-         (romacs-agent-log--draft-take ""))))
+message put back was none."
+  (when (and (not romacs-agent-log-queue--editing) (string-empty-p (romacs-agent-log--draft-raw)))
+    (setq romacs-agent-log--draft-loose nil)
+    (romacs-agent-log--draft-take "")))
 
 ;;; Closing
 
@@ -248,7 +246,8 @@ made again, unless the user discarded it."
             (setq romacs-agent-composer--session nil))
           (unless (string-empty-p text)
             (setq romacs-agent-log--draft-loose text)
-            (romacs-agent-log--draft-put-back-in 0)))))))
+            ;; Its composer is made again once this one is gone.
+            (run-with-timer 0 nil #'romacs-agent-log--draft-put-back chat)))))))
 
 (defun romacs-agent-log--draft-keep-composer ()
   "Keep what is typed in this composer as its chat's draft."
@@ -270,17 +269,13 @@ made again, unless the user discarded it."
 
 (defun romacs-agent-log--draft-put-back (chat)
   "Have CHAT's composer take back `romacs-agent-log--draft-loose', unless
-that was given up, once it holds no queued message."
+that was given up.  Behind a queued message under edit it waits: the
+end of that edit calls this again (`romacs-agent-log-queue--let-go')."
   (when (buffer-live-p chat)
     (with-current-buffer chat
-      (cond ((null romacs-agent-log--draft-loose))
-            (romacs-agent-log-queue--editing (romacs-agent-log--draft-put-back-in 2))
-            (t (romacs-agent-log--draft-put
-                (prog1 romacs-agent-log--draft-loose (setq romacs-agent-log--draft-loose nil))))))))
-
-(defun romacs-agent-log--draft-put-back-in (seconds)
-  "Have this chat's composer take back its draft in SECONDS."
-  (run-with-timer seconds nil #'romacs-agent-log--draft-put-back (current-buffer)))
+      (when (and romacs-agent-log--draft-loose (not romacs-agent-log-queue--editing))
+        (romacs-agent-log--draft-put
+         (prog1 romacs-agent-log--draft-loose (setq romacs-agent-log--draft-loose nil)))))))
 
 (defun romacs-agent-log--draft-from-image (text at)
   "Take this chat's draft from a desktop image, TEXT as it was AT, unless
@@ -292,8 +287,7 @@ queued message under edit it is kept at once, and shown after."
           (romacs-agent-log-queue--editing
            (unless (string-empty-p text)
              (setq romacs-agent-log--draft-loose text)
-             (romacs-agent-log--draft-take-unsent)
-             (romacs-agent-log--draft-put-back-in 2)))
+             (romacs-agent-log--draft-take-unsent)))
           ((equal text now))
           (t (when (equal now (or (car held) ""))
                (romacs-agent-log--edit-draft

@@ -4,7 +4,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use romacs_remote_proto::frame::MAX_FRAME_LEN;
 use romacs_remote_proto::msg::{
     DirEntry, ErrorCode, FileAttr, FileKind, FsInfo, GrepMatch, OpenProbeResult, Response,
     RpcError, SysProcInfo,
@@ -180,7 +182,7 @@ fn parse_colon_table(path: &str) -> FxHashMap<u32, String> {
     map
 }
 
-pub fn read_dir(path: &Path, with_attrs: bool, ids: &IdNames) -> Result<Response, RpcError> {
+pub fn read_dir(path: &Path, with_attrs: bool, watched: bool, ids: &IdNames) -> Result<Response, RpcError> {
     let rd = fs::read_dir(path).map_err(|e| RpcError::from_io(&e))?;
     let mut entries = Vec::new();
     let mut seen_u = FxHashMap::default();
@@ -210,7 +212,7 @@ pub fn read_dir(path: &Path, with_attrs: bool, ids: &IdNames) -> Result<Response
         entries,
         uid_names: seen_u.into_iter().collect(),
         gid_names: seen_g.into_iter().collect(),
-        watched: false,
+        watched,
     })
 }
 
@@ -234,6 +236,7 @@ pub fn read_file(
     offset: u64,
     max_bytes: Option<u64>,
     if_hash_differs: Option<&[u8]>,
+    watched: bool,
 ) -> Result<Response, RpcError> {
     let mut file = File::open(path).map_err(|e| RpcError::from_io(&e))?;
     let meta = file.metadata().map_err(|e| RpcError::from_io(&e))?;
@@ -243,29 +246,23 @@ pub fn read_file(
     if offset > 0 {
         file.seek(SeekFrom::Start(offset)).map_err(|e| RpcError::from_io(&e))?;
     }
-    let remaining = total_size.saturating_sub(offset);
-    let hint = max_bytes.map_or(remaining, |limit| remaining.min(limit)).min(16 * 1024 * 1024);
+    // No more is read than a reply can carry, whatever the file holds.
+    let most = MAX_FRAME_LEN as u64;
+    let hint = total_size.saturating_sub(offset).min(max_bytes.unwrap_or(most)).min(most);
     let mut data = Vec::with_capacity(usize::try_from(hint).unwrap_or(0));
-    match max_bytes {
-        Some(limit) => {
-            file.take(limit).read_to_end(&mut data).map_err(|e| RpcError::from_io(&e))?;
-        }
-        None => {
-            file.read_to_end(&mut data).map_err(|e| RpcError::from_io(&e))?;
-        }
+    file.take(max_bytes.unwrap_or(u64::MAX).min(most + 1))
+        .read_to_end(&mut data)
+        .map_err(|e| RpcError::from_io(&e))?;
+    if data.len() > MAX_FRAME_LEN {
+        let error = format!("{} is too large to read whole over the remote link", path.display());
+        return Err(RpcError::new(ErrorCode::Io, error));
     }
     let sha256 = Sha256::digest(&data).to_vec();
-    if if_hash_differs.is_some_and(|h| h == sha256.as_slice()) {
-        return Ok(Response::FileData {
-            data: Vec::new(),
-            total_size,
-            mtime_sec,
-            mtime_nsec,
-            sha256,
-            unchanged: true,
-        });
+    let unchanged = if_hash_differs.is_some_and(|h| h == sha256.as_slice());
+    if unchanged {
+        data = Vec::new();
     }
-    Ok(Response::FileData { data, total_size, mtime_sec, mtime_nsec, sha256, unchanged: false })
+    Ok(Response::FileData { data, total_size, mtime_sec, mtime_nsec, sha256, unchanged, watched })
 }
 
 pub fn write_file(
@@ -468,7 +465,15 @@ pub fn resolve_exec_path(extra: &[String]) -> Vec<String> {
     dirs
 }
 
-pub fn project_files(root: &Path, ignores: &[String], max_entries: u32) -> Result<Response, RpcError> {
+/// An error once the caller of a walk gave up on it.
+fn go_on(cancelled: &AtomicBool) -> Result<(), RpcError> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(RpcError::new(ErrorCode::Cancelled, "Remote search cancelled"));
+    }
+    Ok(())
+}
+
+pub fn project_files(root: &Path, ignores: &[String], max_entries: u32, cancelled: &AtomicBool) -> Result<Response, RpcError> {
     let limit = max_entries.max(1) as usize;
     let mut out = Vec::new();
     let mut queue = VecDeque::new();
@@ -476,6 +481,7 @@ pub fn project_files(root: &Path, ignores: &[String], max_entries: u32) -> Resul
     while let Some(dir) = queue.pop_front() {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
+            go_on(cancelled)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git" || name == "target" || name == "node_modules" || ignores.iter().any(|ig| ig == &name) {
                 continue;
@@ -504,6 +510,7 @@ pub fn grep_dir(
     pattern: &str,
     case_insensitive: bool,
     max_matches: u32,
+    cancelled: &AtomicBool,
 ) -> Result<Response, RpcError> {
     let needle = if case_insensitive { pattern.to_lowercase() } else { pattern.to_owned() };
     let limit = max_matches.max(1) as usize;
@@ -513,6 +520,7 @@ pub fn grep_dir(
     while let Some(dir) = queue.pop_front() {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
+            go_on(cancelled)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git" || name == "target" || name == "node_modules" {
                 continue;
@@ -559,8 +567,8 @@ fn grep_file(
         if let Some(col) = pos {
             out.push(GrepMatch {
                 path: rel.clone(),
-                line: (idx + 1) as u32,
-                column: (col + 1) as u32,
+                line: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                column: u32::try_from(col + 1).unwrap_or(u32::MAX),
                 text: line.chars().take(240).collect(),
             });
             if out.len() >= limit {
@@ -671,5 +679,18 @@ mod tests {
         save(&a, b"new");
         assert_eq!(fs::read(&b).unwrap(), b"new");
         assert_eq!(fs::metadata(&a).unwrap().nlink(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_walk_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f"), "needle").unwrap();
+        let walk = |cancelled| {
+            let flag = AtomicBool::new(cancelled);
+            [project_files(dir.path(), &[], 9, &flag), grep_dir(dir.path(), "needle", false, 9, &flag)]
+                .map(|answer| answer.is_ok())
+        };
+        assert_eq!(walk(false), [true, true]);
+        assert_eq!(walk(true), [false, false]);
     }
 }

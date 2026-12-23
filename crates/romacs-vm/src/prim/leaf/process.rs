@@ -16,7 +16,7 @@ mod network;
 mod select;
 mod spawn;
 
-pub(crate) use network::Target;
+pub(crate) use network::{Resolved, Target};
 pub(crate) use select::Select;
 pub(crate) use spawn::{CallOutput, CallSpec};
 
@@ -373,27 +373,33 @@ impl Leaf<'_> {
         self.vm.quit_fault()
     }
 
+    /// PROC's child on this host while it is not yet reaped, so its pid is
+    /// still its own. None for a bridge, whose pid is the remote host's.
+    pub(crate) fn local_child(&self, proc: Value) -> Option<i32> {
+        let p = self.process_if(proc)?;
+        let pid = i32::try_from(p.pid).ok()?;
+        let bridged = self.channel(proc).is_some_and(|c| c.remote_proc.is_some());
+        (p.alive && !bridged && self.vm.subprocesses.children.contains_key(&pid)).then_some(pid)
+    }
+    /// Readable when PROC's local child exits.
+    pub(super) fn child_exit_fd(&self, proc: Value) -> Option<RawFd> {
+        self.vm.subprocesses.children.get(&self.local_child(proc)?)?.as_ref().map(AsRawFd::as_raw_fd)
+    }
+
     /// `handle_child_signal`, polled: record every live child's status change.
     pub(crate) fn reap_children(&mut self) {
         self.vm.subprocesses.reap_deleted();
         let mut tail = self.process_alist();
         while let Some((_, proc)) = self.next_process(&mut tail) {
-            let Some(p) = self.process_if(proc) else { continue };
-            if !p.alive || p.pid <= 0 { continue; }
-            let Ok(pid) = i32::try_from(p.pid) else { continue };
-            // Bridges expose a remote PID to Lisp. Only the local channel
-            // owns a waitable child, even if its descriptors later close.
-            if p.serial != 0 && self.vm.subprocesses.get(p.serial).is_none_or(|c| c.pid != pid) { continue; }
+            let Some(pid) = self.local_child(proc) else { continue };
             let Some(status) = sp::wait_status(pid, rustix::process::WaitOptions::UNTRACED | rustix::process::WaitOptions::CONTINUED) else { continue };
             self.process_tick(proc);
             let p = self.process_mut(proc);
             p.raw_status = Some(status);
             if libc::WIFSIGNALED(status) || libc::WIFEXITED(status) {
                 p.alive = false;
-                if let Some(c) = self.channel_mut(proc) {
-                    c.reading = false;
-                    c.pidfd = None;
-                }
+                self.vm.subprocesses.children.remove(&pid);
+                self.set_process_reading(proc, false);
             }
         }
     }
@@ -461,7 +467,7 @@ impl Leaf<'_> {
             p.set(Slot::Status, run);
             self.process_tick(proc);
         }
-        if self.remote_try_signal(proc, signo).is_none() && self.process(proc)?.alive {
+        if self.remote_try_signal(proc, signo).is_none() && self.local_child(proc).is_some() {
             let gid = i32::try_from(gid).map_err(|_| Fault::Error("Invalid process group".into()))?;
             let _ = crate::host::kill(-gid, signo);
         }
@@ -476,12 +482,13 @@ impl Leaf<'_> {
     }
     /// delete-process's kill of a real process.
     pub(crate) fn process_kill_for_delete(&mut self, proc: Value) -> Result<bool> {
+        let child = self.local_child(proc);
         let p = self.process_mut(proc);
         p.raw_status = None;
-        let pid = p.pid;
-        if std::mem::take(&mut p.alive) && self.remote_try_signal(proc, libc::SIGKILL).is_none() {
-            let pid = i32::try_from(pid).map_err(|_| Fault::Error("Invalid process ID".into()))?;
+        if std::mem::take(&mut p.alive) { self.remote_try_signal(proc, libc::SIGKILL); }
+        if let Some(pid) = child {
             let _ = crate::host::kill(-pid, libc::SIGKILL);
+            self.vm.subprocesses.children.remove(&pid);
             self.vm.subprocesses.deleted.push((pid, None));
         }
         if !self.process_infd(proc) { return Ok(false); }

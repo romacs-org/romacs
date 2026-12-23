@@ -59,7 +59,11 @@ fn required_argument(
         Op::Aref | Op::Aset if vm.object_if(x).is_none() => ("arrayp", x),
         Op::Aref | Op::Aset if error == "character index required" => ("characterp", y),
         Op::Aref | Op::Aset => ("fixnump", y),
-        Op::OverlaysAt | Op::NextOverlayChange => ("integer-or-marker-p", x),
+        Op::OverlaysAt | Op::NextOverlayChange | Op::CopyMarker => ("integer-or-marker-p", x),
+        Op::MarkerPosition | Op::MarkerBuffer | Op::MarkerInsertionType | Op::SetMarkerInsertionType => ("markerp", x),
+        Op::SetMarker if vm.marker(x).is_err() => ("markerp", x),
+        Op::OverlayStart | Op::OverlayEnd | Op::OverlayGet | Op::OverlayPut | Op::DeleteOverlay => ("overlayp", x),
+        Op::MoveOverlay if vm.overlay(x).is_err() => ("overlayp", x),
         Op::OverlaysIn => ("integer-or-marker-p", if vm.scalar_position(x).is_ok() { y } else { x }),
         Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Abs | Op::Less | Op::Equal | Op::Inc | Op::Dec | Op::Min | Op::Max => {
             let markers = p != Op::Abs;

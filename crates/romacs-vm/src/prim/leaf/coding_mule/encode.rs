@@ -1,14 +1,14 @@
 //! ISO-2022 invocation and designation, Mule leading bytes, Shift-JIS and Big5.
 use super::{
-    CodingToken, DESIGNATE_AT_BOL, DESIGNATION, Designation, FULL_SUPPORT, Fault, INIT_AT_BOL, IsoState,
-    LONG_FORM, LOCKING_SHIFT, Leaf, RESET_AT_CNTL, RESET_AT_EOL, REVISION, SAFE, SEVEN_BITS,
+    CHUNK, CodingToken, DESIGNATE_AT_BOL, DESIGNATION, Designation, FULL_SUPPORT, Fault, INIT_AT_BOL, IsoState,
+    LONG_FORM, LOCKING_SHIFT, Leaf, Pass, RESET_AT_CNTL, RESET_AT_EOL, REVISION, SAFE, SEVEN_BITS,
     SINGLE_SHIFT, USE_OLDJIS, USE_ROMAN, Value,
 };
 
 impl Leaf<'_> {
     /// coding.c `encode_coding_iso_2022` over TOKENS whose line ends
     /// `consume_chars` already converted (MAC: CR ends a line).
-    pub(in crate::prim::leaf) fn coding_encode_iso_2022(&mut self, attrs: Value, tokens: &[CodingToken], mac: bool) -> std::result::Result<Vec<u8>, Fault> {
+    pub(in crate::prim::leaf) fn coding_encode_iso_2022(&mut self, attrs: Value, tokens: &[CodingToken], mac: bool, pass: &mut Pass) -> std::result::Result<Vec<u8>, Fault> {
         let mut iso = self.iso_state(attrs)?;
         let flags = iso.flags;
         let ascii = self.named_charset_id("ascii")?;
@@ -21,9 +21,11 @@ impl Leaf<'_> {
         let default = self.coding_replacement(attrs)?;
         let mut out = Vec::with_capacity(tokens.len());
         let mut bol_designation = flags & DESIGNATE_AT_BOL != 0;
+        let mut next = CHUNK;
         for (at, &token) in tokens.iter().enumerate() {
+            if !pass.goes_on(at, &mut next) { break }
             if bol_designation {
-                self.iso_designate_at_bol(&mut iso, &list, &tokens[at..], &mut out)?;
+                self.iso_designate_at_bol(&mut iso, &list, &tokens[at..], &mut out, pass)?;
                 bol_designation = false;
             }
             let c = match token {
@@ -159,11 +161,12 @@ impl Leaf<'_> {
 
     /// `encode_designation_at_bol`: the designations the line starting at
     /// TOKENS requests, before its first character.
-    fn iso_designate_at_bol(&mut self, iso: &mut IsoState, list: &[usize], tokens: &[CodingToken], out: &mut Vec<u8>) -> std::result::Result<(), Fault> {
+    fn iso_designate_at_bol(&mut self, iso: &mut IsoState, list: &[usize], tokens: &[CodingToken], out: &mut Vec<u8>, pass: &mut Pass) -> std::result::Result<(), Fault> {
         let mut r = [None; 4];
         let mut found = 0;
-        for &token in tokens {
-            if found >= 4 { break }
+        let mut next = CHUNK;
+        for (at, &token) in tokens.iter().enumerate() {
+            if found >= 4 || !pass.goes_on(at, &mut next) { break }
             let c = token.character();
             if c == u32::from(b'\n') { break }
             let Some((id, _)) = self.charset_code_in_list(list, c)? else { continue };
@@ -179,11 +182,13 @@ impl Leaf<'_> {
     }
 
     /// coding.c `encode_coding_emacs_mule` over line-converted TOKENS.
-    pub(in crate::prim::leaf) fn coding_encode_emacs_mule(&mut self, attrs: Value, tokens: &[CodingToken]) -> std::result::Result<Vec<u8>, Fault> {
+    pub(in crate::prim::leaf) fn coding_encode_emacs_mule(&mut self, attrs: Value, tokens: &[CodingToken], pass: &mut Pass) -> std::result::Result<Vec<u8>, Fault> {
         let list = self.vm.charsets.mule_list.clone();
         let default = self.coding_replacement(attrs)?;
         let mut out = Vec::with_capacity(tokens.len());
-        for &token in tokens {
+        let mut next = CHUNK;
+        for (at, &token) in tokens.iter().enumerate() {
+            if !pass.goes_on(at, &mut next) { break }
             let c = match token {
                 CodingToken::Byte(b) => { out.push(b); continue }
                 CodingToken::Character(c) => c,
@@ -220,12 +225,14 @@ impl Leaf<'_> {
     /// coding.c `encode_coding_sjis` (SJIS) or `encode_coding_big5` over
     /// line-converted TOKENS; the charset list is (ROMAN KANA KANJI
     /// [KANJI2]) or (ROMAN BIG5).
-    pub(in crate::prim::leaf) fn coding_encode_double(&mut self, attrs: Value, tokens: &[CodingToken], sjis: bool) -> std::result::Result<Vec<u8>, Fault> {
+    pub(in crate::prim::leaf) fn coding_encode_double(&mut self, attrs: Value, tokens: &[CodingToken], sjis: bool, pass: &mut Pass) -> std::result::Result<Vec<u8>, Fault> {
         let list = self.coding_charset_ids(attrs)?;
         let ascii_compatible = self.vector_get(attrs, Value::expect_fixnum(5))? != Value::NIL;
         let default = self.coding_replacement(attrs)?;
         let mut out = Vec::with_capacity(tokens.len());
-        for &token in tokens {
+        let mut next = CHUNK;
+        for (at, &token) in tokens.iter().enumerate() {
+            if !pass.goes_on(at, &mut next) { break }
             let c = match token {
                 CodingToken::Byte(b) if b < 128 && ascii_compatible => { out.push(b); continue }
                 CodingToken::Byte(b) if b >= 128 => { out.push(b); continue }

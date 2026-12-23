@@ -246,7 +246,8 @@ read when the list is shown again.")
 
 (defun romacs-mail-search--want-hits (buf rows)
   "Ask the daemon why the threads of ROWS (formatted rows) in BUF matched,
-those not asked yet; draw them again when it answers."
+those not asked yet; draw them again when it answers.  After an error
+they are asked again when their page is next read."
   (when (buffer-live-p buf)
     (with-current-buffer buf
       (when (and romacs-mail-search--terms romacs-mail-search--hits
@@ -270,7 +271,8 @@ those not asked yet; draw them again when it answers."
                      (puthash (gethash "thread" hit) hit hits)
                      (push (gethash "thread" hit) found)))
                  (dolist (id want)
-                   (when (eq (gethash id hits) 'wait) (puthash id 'none hits)))
+                   (when (eq (gethash id hits) 'wait)
+                     (if err (remhash id hits) (puthash id 'none hits))))
                  (when (and found (buffer-live-p buf))
                    (with-current-buffer buf
                      (when (and (eq hits romacs-mail-search--hits) romacs-mail-search--source)

@@ -363,7 +363,7 @@ fn an_icon_in_text_paints_and_measures_one_column() {
     assert!(romacs_font::register_font_file(&romacs_icon_font::file_in(&std::env::temp_dir().join("romacs-layout-icons")).unwrap()));
     let text = "a\u{F0CFB}b";
     let mut snapshot = window(text, LineWrap::Window);
-    snapshot.faces = vec![Face { pixel_size: 20.0, ..face([255; 3], [0; 3]) }; 3];
+    snapshot.faces = vec![Face { pixel_size: 20.0, ..face([255; 3], [0; 3]) }; 3].into();
     let painted = lay_out(frame(snapshot.clone(), None));
     let widths: Vec<(char, f32)> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::Text, char, width, .. } => Some((*char, *width)),
@@ -371,7 +371,7 @@ fn an_icon_in_text_paints_and_measures_one_column() {
     }).collect();
     assert_eq!(widths.iter().map(|w| w.0).collect::<String>(), text);
     assert_eq!(Px(widths[1].1), Px(widths[0].1), "an icon is one column: {widths:?}");
-    let input = support::measure_input(snapshot.text, snapshot.faces);
+    let input = support::measure_input(snapshot.text, snapshot.faces.to_vec());
     let measured = romacs_layout::LayoutEngine::new().unwrap().measure(&input, &romacs_layout_input::OneColumn).unwrap();
     let advances: Vec<u32> = measured.glyphs.iter().map(|g| g.0).collect();
     assert_eq!(advances, widths.iter().map(|w| support::whole(w.1.round())).collect::<Vec<_>>());

@@ -104,7 +104,7 @@ fn call_process_deadlines_and_debug_events_wake_their_own_waits() {
     let (mut vm, signal) = busy_vm();
     eval(&mut vm, "(setq debug-on-event nil)");
     with_call_process_child(|pid, _| {
-        call_deadline::arm(signal.clone(), 1, Duration::from_millis(50));
+        call_deadline::arm(signal.clone(), 1, Duration::from_millis(50)).unwrap();
         assert_child_quits(&mut vm, pid);
         call_deadline::disarm(&signal);
     });
@@ -129,7 +129,7 @@ fn call_process_deadlines_and_debug_events_wake_their_own_waits() {
                 output.read_line(&mut interrupted).unwrap();
                 assert_eq!(interrupted, "INT\n");
                 crate::host::kill(this, libc::SIGUSR1).unwrap();
-                call_deadline::arm(signal.clone(), 2, Duration::from_millis(50));
+                call_deadline::arm(signal.clone(), 2, Duration::from_millis(50)).unwrap();
             });
             assert_child_quits(&mut vm, pid);
         });

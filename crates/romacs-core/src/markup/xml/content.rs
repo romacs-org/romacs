@@ -2,9 +2,10 @@
 
 use super::{Reader, Step, Reference, Stop, xml_char, MAX_ENTITY_DEPTH, predefined, Entity, Space, Doc, qname, Node, space};
 
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// The reference whose `&` is at point.
     pub(super) fn reference(&mut self) -> Step<Reference> {
+        self.probe.step()?;
         self.at += 1;
         if self.starts("#") {
             self.at += 1;
@@ -111,6 +112,7 @@ impl Reader<'_> {
         let mut value = String::new();
         let mut ended = false;
         while self.at < end {
+            self.probe.step()?;
             match self.bytes[self.at] {
                 b'<' => return Err(Stop::Declined),
                 b'&' => match self.reference()? {
@@ -150,7 +152,8 @@ impl Reader<'_> {
                 }
             }
         }
-        if self.doc().tokenized.contains(&format!("{element}\0{attribute}")) {
+        let tokenized = &self.doc().tokenized;
+        if !tokenized.is_empty() && tokenized.contains(&format!("{element}\0{attribute}")) {
             value = value.split(' ').filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         }
         Ok(value)
@@ -197,6 +200,7 @@ impl Reader<'_> {
     pub(super) fn content(&mut self, element: Option<(&str, &str)>) -> Step<Vec<Node>> {
         let mut children = Vec::new();
         loop {
+            self.probe.step()?;
             match self.bytes.get(self.at) {
                 None if element.is_none() => return Ok(children),
                 None => return Err(Stop::Declined),

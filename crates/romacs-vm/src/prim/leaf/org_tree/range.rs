@@ -662,24 +662,12 @@ impl Leaf<'_> {
             self.quittable(|cx| {
                 let index = cx.vm.buffer_index().map_err(Fault::Error)?;
                 let stop = cx.native_stop();
-                let stopped = if let crate::data::Object::Buffer(text) = &cx.vm.objects[index] {
-                    let generation = text.syntax_unset_cache().1;
-                    if text.syntax.borrow().watched_prop_gen == generation {
-                        false
-                    } else if super::super::syntax_scan::view::watch_syntax_properties(
+                if let crate::data::Object::Buffer(text) = &cx.vm.objects[index]
+                    && super::super::syntax_scan::view::watch_syntax_properties(
                         text, &cx.vm.store_pool, &mut cx.vm.conses, &stop,
                     )
                     .is_err()
-                    {
-                        true
-                    } else {
-                        text.syntax.borrow_mut().watched_prop_gen = generation;
-                        false
-                    }
-                } else {
-                    false
-                };
-                if stopped {
+                {
                     cx.native_poll()?;
                 }
                 Ok(())

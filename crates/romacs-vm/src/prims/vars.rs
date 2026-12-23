@@ -250,18 +250,11 @@ fn internal_delete_indirect_variable(cx, symbol: Value) {
 }}
 
 // Findirect_variable: the end of OBJECT's variable-alias chain; anything
-// else is itself. defvaralias refuses cycles, so the chain ends.
+// else is itself.
 defsubr! { name = "indirect-variable", gnu = "data.c:1291", effect = Reads,
 fn indirect_variable(cx, object: Value) {
-    if !(object == Value::NIL || object == Value::TRUE || cx.kind(object) == Kind::Symbol) {
-        return Ok(object);
+    match cx.indirect_variable_symbol(object) {
+        Err(Fault::Wrong("symbolp", _)) => Ok(object),
+        base => base,
     }
-    let mut symbol = object;
-    for _ in 0..=cx.list_limit() {
-        match cx.variable_alias(symbol)? {
-            Some(base) => symbol = base,
-            None => return Ok(symbol),
-        }
-    }
-    Err(Fault::Circular(object))
 }}

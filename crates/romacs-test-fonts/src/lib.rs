@@ -105,7 +105,7 @@ pub struct SpleenFixtures {
 }
 
 impl SpleenFixtures {
-    /// The face's files, in the order of the methods below.
+    /// The face's files; the methods below name the ones a test opens.
     const FILES: [&str; 6] = [
         "spleen-8x16.bdf",
         "spleen-8x16.pcf",
@@ -122,10 +122,6 @@ impl SpleenFixtures {
     #[must_use]
     pub fn pcf(&self) -> PathBuf {
         self.root.join(Self::FILES[1])
-    }
-    #[must_use]
-    pub fn pcf_gz(&self) -> PathBuf {
-        self.root.join(Self::FILES[2])
     }
     #[must_use]
     pub fn otb(&self) -> PathBuf {

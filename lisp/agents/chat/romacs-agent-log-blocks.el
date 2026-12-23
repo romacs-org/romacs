@@ -653,7 +653,9 @@ RET on it shows all."
     ;; What streamed as it ran gives way to the whole output.
     (when-let* ((live (romacs-agent-log-call-live block)))
       (romacs-agent-log--writing (delete-region live (romacs-agent-log-call-under block)))
-      (set-marker live nil))
+      (set-marker live nil)
+      ;; What a call that goes on streams next starts under its output.
+      (setf (romacs-agent-log-call-live block) nil))
     ;; Some calls fill their input in only as they end.
     (when-let* ((input (plist-get event :input)))
       (setf (romacs-agent-log-call-input block) input

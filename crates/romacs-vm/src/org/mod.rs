@@ -25,7 +25,8 @@ mod presentation_tests;
 
 pub(crate) use fontify::fontify_runs_in_polled;
 pub(crate) use fontify_runs::{FaceKind, LinkSpan, OrgRun, RunFlags, SrcBlockSpan};
-pub(crate) use index::{HeadingInfo, Index};
+pub(crate) use index::{ChunkReader, HeadingInfo, Index};
+pub(crate) use index_scan::find_line_start;
 pub(crate) use presentation::PresentationSpan;
 #[cfg(test)]
 pub(crate) use elements::{CheckboxState, ElementKind, GreaterBlockKind, IndexedBlockKind, ListKind};

@@ -212,7 +212,7 @@ impl Leaf<'_> {
 
     /// Whether waiting here would hold up the editor: its host parks turns,
     /// and this one cannot. A batch process has no other turn to hold up.
-    fn agent_wait_would_block(&self) -> bool {
+    pub(super) fn agent_wait_would_block(&self) -> bool {
         self.vm.host_parks() && !(self.vm.may_park() && self.vm.turn_blocks_at().is_none())
     }
 

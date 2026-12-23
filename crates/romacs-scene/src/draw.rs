@@ -207,11 +207,6 @@ impl Color {
         let [_, r, g, b] = value.to_be_bytes();
         (digits.len() == 6).then(|| Self::rgb8(r, g, b))
     }
-
-    #[must_use]
-    pub const fn with_alpha(self, a: f32) -> Self {
-        Self::rgba(self.r, self.g, self.b, a)
-    }
 }
 
 #[cfg(test)]

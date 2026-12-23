@@ -10,7 +10,7 @@ use super::index::{Anchor, ChunkReader};
 use super::planning::Planning;
 
 /// Find the byte offset of the line start at or before `pos`, bounded below by `floor`.
-pub(super) fn find_line_start(floor: usize, pos: usize, for_each_chunk: &mut ChunkReader<'_>) -> usize {
+pub(crate) fn find_line_start(floor: usize, pos: usize, for_each_chunk: &mut ChunkReader<'_>) -> usize {
     if pos <= floor {
         return floor;
     }

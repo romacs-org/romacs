@@ -1,4 +1,5 @@
 use super::*;
+use super::unit::{Property, said, settled};
 
 fn example() -> Json {
     json!({"server": "s", "image": "/i/a.image", "keep": "/r/a.image", "record": "/r/a.json",
@@ -52,7 +53,7 @@ fn what_up_waits_for_is_noted_each_time_it_changes() {
     let mut no_init = up.clone();
     no_init["init"] = json!(false);
     let answers: Vec<(Answer, Duration)> = vec![
-        (Err("no answer within 30s".into()), Duration::from_secs(30)),
+        (Err(Silence::Late(Duration::from_secs(30))), Duration::from_secs(30)),
         (Ok((1, "no server listens".into())), quick),
         (Ok((1, "no server listens".into())), quick),
         (answer(json!({"pid": 9, "exe": exe, "window": false})), quick),
@@ -135,13 +136,36 @@ fn a_hung_client_is_killed_at_its_limit() {
     let mut hung = std::process::Command::new("sh");
     hung.args(["-c", "echo started; exec sleep 30"]);
     let begun = Instant::now();
-    assert_eq!(run(hung, Duration::from_millis(300)), Err("no answer within 0s".into()));
+    assert_eq!(run(hung, Duration::from_millis(300)), Err(Silence::Late(Duration::from_millis(300))));
     assert!(begun.elapsed() < Duration::from_secs(3), "took {:?}", begun.elapsed());
     let mut held = std::process::Command::new("sh");
     held.args(["-c", "sleep 10 & echo done"]);
     let begun = Instant::now();
     assert_eq!(run(held, Duration::from_secs(30)), Ok((0, "done\n".into())), "what it wrote, kept");
     assert!(begun.elapsed() < Duration::from_secs(5), "took {:?}", begun.elapsed());
+}
+
+/// A user manager that does not answer in time is no missing one, whose
+/// unit is settled: nothing is known of the unit yet.
+#[test]
+fn a_silent_user_manager_is_not_a_missing_one() {
+    let state = |script: &str| {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", script]);
+        said(run(command, Duration::from_millis(300)))
+    };
+    let begun = Instant::now();
+    let silent = state("exec sleep 30");
+    assert!(begun.elapsed() < Duration::from_secs(5), "took {:?}", begun.elapsed());
+    assert_eq!(silent, Property::Unanswered);
+    assert!(!settled(&silent));
+    let missing = said(run(std::process::Command::new("/nonexistent/systemctl"), Duration::from_secs(5)));
+    assert_eq!((&missing, &state("echo no bus >&2; exit 1")), (&Property::NoManager, &Property::NoManager));
+    assert!(settled(&missing));
+    let said = |state: &str| said(Ok((0, format!("{state}\na warning\n"))));
+    assert_eq!(said("active"), Property::Is("active".into()));
+    assert!(!settled(&said("deactivating")));
+    assert!(settled(&said("inactive")) && settled(&said("")), "ended, or no such unit");
 }
 
 /// macOS sockets need a larger send buffer to hold more than two turns.
@@ -229,7 +253,7 @@ fn endless_output_keeps_no_deadline_or_end_waiting() {
     let mut endless = std::process::Command::new("sh");
     endless.args(["-c", "exec yes"]);
     let begun = Instant::now();
-    assert_eq!(run(endless, Duration::from_millis(150)), Err("no answer within 0s".into()));
+    assert_eq!(run(endless, Duration::from_millis(150)), Err(Silence::Late(Duration::from_millis(150))));
     assert!(begun.elapsed() < Duration::from_millis(500), "took {:?}", begun.elapsed());
     let mut writing = std::process::Command::new("sh");
     writing.args(["-c", "yes >&2 & echo done"]);
@@ -335,6 +359,14 @@ struct Running(std::process::Child);
 
 impl Running {
     fn new() -> Self { Running(std::process::Command::new("sleep").arg("60").spawn().unwrap()) }
+    /// SCRIPT with ARGS, once it has said `ready`: its arguments show in the
+    /// process table only some time after `spawn` returns.
+    fn speaking(script: &str, args: &[&str]) -> Self {
+        let mut child = std::process::Command::new("sh").args(["-c", script]).args(args)
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut [0; 6]).unwrap();
+        Running(child)
+    }
     fn ended() -> u32 {
         let mut child = std::process::Command::new("true").spawn().unwrap();
         child.wait().unwrap();
@@ -458,4 +490,99 @@ fn the_kept_image_stays_when_another_session_serves() {
     let record = staged.record();
     assert_eq!((code, record["verdict"].as_str()), (0, Some("verified")), "{record}");
     assert_eq!(staged.read("r1.keep"), "text", "the text may be nowhere else");
+}
+
+/// What a session that did not end answers is no start's, even as the same
+/// build: neither the old one's for the target, nor the target's for its
+/// rollback. That start failed, and is waited for no longer.
+#[test]
+fn a_session_that_did_not_end_answers_for_no_start() {
+    let mut left = Running::new();
+    let staged = Staged::new("left", "exit 0", Running::ended());
+    staged.answers(left.0.id(), staged.dir.join("client").to_str().unwrap());
+    let mut plan = plan(&staged.plan).unwrap();
+    plan.ready = Duration::from_mins(1);
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    record.left.push(left.0.id());
+    let begun = Instant::now();
+    for (side, image) in [(&plan.target, &plan.image), (&plan.old, &plan.keep)] {
+        let Outcome::Failed(why) = attempt(&plan, side, image, "start", &mut record) else { panic!("not failed") };
+        assert!(why.starts_with("identity") && why.contains(&left.0.id().to_string()), "{why}");
+    }
+    assert!(begun.elapsed() < Duration::from_secs(30), "took {:?}", begun.elapsed());
+    assert!(left.goes_on(), "an attempt ends no process");
+}
+
+/// A target that showed only once it was given up, as its unit's start was
+/// still pending then: its answers are not its rollback's, which restored
+/// the kept image, even as the same build.
+#[test]
+fn a_target_that_came_late_is_not_its_rollback() {
+    let staged = Staged::new("late", "exit 0", Running::ended());
+    let plan = plan(&staged.plan).unwrap();
+    let mut late = Running::speaking("echo ready; read line", &["x", "--serve", &plan.server, "--restore", plan.image.to_str().unwrap()]);
+    staged.answers(late.0.id(), staged.dir.join("client").to_str().unwrap());
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    let outcome = attempt(&plan, &plan.old, &plan.keep, "rollback", &mut record);
+    assert!(matches!(&outcome, Outcome::Failed(why) if why.starts_with("identity")), "{outcome:?}");
+    assert!(record.left.is_empty() && late.goes_on());
+    assert_eq!(attempt(&plan, &plan.target, &plan.image, "target", &mut record), Outcome::Up { own: true }, "its own start takes it");
+}
+
+/// The old session ended, and another's server was given its number: that
+/// one serves, as any other session does.
+#[test]
+fn a_server_given_the_old_sessions_number_is_not_the_old_session() {
+    let other = Running::new();
+    let staged = Staged::new("number", "exit 0", other.0.id());
+    let plan = plan(&staged.plan).unwrap();
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    staged.answers(other.0.id(), staged.dir.join("client").to_str().unwrap());
+    assert_eq!(attempt(&plan, &plan.target, &plan.image, "target", &mut record), Outcome::Up { own: false });
+    staged.answers(other.0.id(), "/newer/romacs-vm-gui");
+    assert!(matches!(attempt(&plan, &plan.target, &plan.image, "target", &mut record), Outcome::Elsewhere(_)));
+}
+
+/// A session is told once it says so: a build without the command answers
+/// nil, and its client ends well.
+#[test]
+fn a_session_without_the_verdict_command_is_not_told() {
+    let staged = Staged::new("told", "exit 0", 0);
+    let plan = plan(&staged.plan).unwrap();
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    std::fs::write(staged.dir.join("health"), "a warning\nt\n").unwrap();
+    tell(&plan.old, &plan.server, &mut record);
+    assert!(record.json.get("untold").is_none(), "{}", record.json);
+    std::fs::write(staged.dir.join("health"), "nil\n").unwrap();
+    tell(&plan.old, &plan.server, &mut record);
+    assert_eq!(staged.record()["untold"], "the client ended with 0: nil");
+}
+
+/// A process that takes no TERM is killed, and gone when that is said.
+#[test]
+fn a_process_that_ignores_its_termination_is_killed() {
+    let mut stubborn = Running::speaking("trap '' TERM; echo ready; read line", &[]);
+    assert!(end(stubborn.0.id(), Duration::from_millis(100)));
+    assert!(!stubborn.goes_on());
+}
+
+/// A record that cannot be written, and a session that cannot be told,
+/// stop no restart, and neither is lost.
+#[test]
+fn an_unwritable_record_stops_no_restart() {
+    let other = Running::new();
+    let staged = Staged::new("unwritable", "exit 0", Running::ended());
+    staged.answers(other.0.id(), staged.dir.join("client").to_str().unwrap());
+    let plan = plan(&staged.plan).unwrap();
+    let mut record = Record::begin(staged.dir.join("absent/r1.json"), json!({}));
+    assert_eq!(restart(&plan, &staged.dir.join("r1.plan.json"), &mut record), 0);
+    assert_eq!(record.json["verdict"], "verified");
+    assert!(record.unwritten.as_ref().unwrap().contains("absent/r1.json"), "{:?}", record.unwritten);
+    // The directory is there again: the whole record is, too.
+    std::fs::create_dir(staged.dir.join("absent")).unwrap();
+    std::fs::remove_file(staged.dir.join("health")).unwrap();
+    tell(&plan.target, &plan.server, &mut record);
+    assert_eq!(record.unwritten, None);
+    let written: Json = serde_json::from_str(&staged.read("absent/r1.json")).unwrap();
+    assert_eq!((&written["verdict"], &written["untold"]), (&json!("verified"), &json!("the client ended with 1: ")));
 }

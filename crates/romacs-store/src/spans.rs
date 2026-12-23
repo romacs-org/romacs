@@ -1,11 +1,13 @@
 //! Many deletions in one pass: what applying an `Op::Delete` for each of a
-//! list of spans leaves, with the text, properties and markers each walked
-//! once over the spans' cover rather than split and merged for every span.
+//! list of spans leaves, with the text, properties, markers and overlays
+//! each walked once over the spans' cover rather than split and merged for
+//! every span.
 //! The log still holds each deletion as its own op, so readers that follow
 //! the text by its ops (`since`, transactions) see the deletions one by one.
 
 use crate::apply::shift_out;
 use crate::buffer::{Buffer, Error, Place};
+use crate::cuts::Cut;
 use crate::ops::Op;
 use crate::overlays::OverlayId;
 use crate::props::{PropSet, Value};
@@ -13,7 +15,8 @@ use crate::runs::Runs;
 use std::ops::Range;
 use std::sync::Arc;
 
-/// What a pass of deletions did to overlays, as `Delta` reports it for one.
+/// What a pass of deletions did to overlays, as `Delta` reports it for one:
+/// each overlay once, by the pass's end.
 #[derive(Debug, Default)]
 pub struct Deleted {
     /// Overlays the deletions emptied that evaporated.
@@ -41,16 +44,15 @@ impl<V: Value> Buffer<V> {
         let original = self.original_spans(spans, place)?;
         self.text.remove_spans(&original);
         self.remove_prop_spans(&original);
+        let cuts = Cut::many(&original);
         if !self.markers.is_empty() {
-            Arc::make_mut(&mut self.markers).delete_spans(&original);
+            Arc::make_mut(&mut self.markers).delete_cuts(&cuts);
         }
         let mut deleted = Deleted::default();
+        if !self.overlays.is_empty() {
+            (deleted.evaporated, deleted.emptied) = Arc::make_mut(&mut self.overlays).delete_cuts(&cuts);
+        }
         for span in spans {
-            if !self.overlays.is_empty() {
-                let (evaporated, emptied) = Arc::make_mut(&mut self.overlays).delete_text_report(span.start, span.end);
-                deleted.evaporated.extend(evaporated);
-                deleted.emptied.extend(emptied);
-            }
             place.begv = shift_out(place.begv, span);
             place.zv = shift_out(place.zv, span);
             place.point = shift_out(place.point, span);
@@ -97,5 +99,31 @@ impl<V: Value> Buffer<V> {
             }
         }
         self.props.splice(cover, Runs::from_runs(kept));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AnchorId, OverlayEdit, Piece};
+    use std::cell::Cell;
+
+    /// N overlays that every one of 200 deletions shortens are each read
+    /// once for the pass, not once for each deletion.
+    #[test]
+    fn overlays_are_walked_once_for_all_spans() {
+        let n = 2_000_u32;
+        let mut b = Buffer::<()>::new(&Piece::plain(&"x".repeat(10_000)), true);
+        let mut place = b.whole();
+        for serial in 0..n {
+            let edit = OverlayEdit::Make { range: 0..10_000, front_advance: false, rear_advance: false, owner: 0 };
+            assert!(b.apply(Op::Overlay { id: AnchorId { origin: 0, serial }, edit }, &mut place).is_ok());
+        }
+        let spans: Vec<_> = (1..=200).map(|i| i * 10..i * 10 + 5).collect();
+        crate::itree::tests::VISITS.with(|v| v.set(0));
+        assert!(b.delete_spans(&spans, &mut place).is_ok());
+        let visits = crate::itree::tests::VISITS.with(Cell::get);
+        assert_eq!(b.overlays().range(AnchorId { origin: 0, serial: 7 }), Some(0..9_000));
+        assert!(visits <= 2 * n as usize + 20 * spans.len(), "{visits} visits");
     }
 }

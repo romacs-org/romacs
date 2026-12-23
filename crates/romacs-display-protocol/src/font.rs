@@ -7,6 +7,7 @@
 //! `docs/plans/2026-07-05-font-realization-render-boundary-design.md`.
 
 use crate::face::FrameFaceMap;
+use crate::shared::Shared;
 use crate::types::{FaceId, Px};
 use rustc_hash::FxHashMap as HashMap;
 
@@ -188,7 +189,7 @@ impl FontUnderline {
 }
 
 /// Resolved font table carried by frame state, keyed by [`ResolvedFontId`].
-pub type ResolvedFontTable = HashMap<ResolvedFontId, ResolvedFont>;
+pub type ResolvedFontTable = Shared<HashMap<ResolvedFontId, ResolvedFont>>;
 
 /// Backend-neutral glyph index in one exact [`ResolvedFont`].
 ///
@@ -270,7 +271,7 @@ pub struct ShapedSpan {
 /// this publishes the exact shaped output — glyph ids in exact fonts — so
 /// the render thread rasterizes those glyphs instead of re-shaping the
 /// cluster text and risking a different font or cluster segmentation.
-pub type ShapedClusterTable = HashMap<FaceId, HashMap<Box<str>, Vec<ResolvedGlyph>>>;
+pub type ShapedClusterTable = Shared<HashMap<FaceId, HashMap<Box<str>, Vec<ResolvedGlyph>>>>;
 
 /// Exact layout answer for one visible scalar under one face.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -287,7 +288,7 @@ pub struct ResolvedCharGlyph {
 /// for characters actually on screen. Both primary and fallback characters
 /// carry the exact glyph index, so rendering performs neither font selection
 /// nor a second charmap lookup.
-pub type CharFontTable = HashMap<FaceId, HashMap<char, ResolvedCharGlyph>>;
+pub type CharFontTable = Shared<HashMap<FaceId, HashMap<char, ResolvedCharGlyph>>>;
 
 /// One coherent, borrowed projection of every font binding needed to draw a
 /// frame.
@@ -297,7 +298,7 @@ pub type CharFontTable = HashMap<FaceId, HashMap<char, ResolvedCharGlyph>>;
 /// install a new face table while retaining an old generation or fallback
 /// table. The wire representation remains the individual fields on
 /// `FrameGlyphBuffer`; this is the typed view used once that snapshot is in
-/// memory.
+/// memory. Each table is shared: whoever keeps one clones its handle.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameFontBindings<'a> {
     pub catalog_generation: FontCatalogGeneration,

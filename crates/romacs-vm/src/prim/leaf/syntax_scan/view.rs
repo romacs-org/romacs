@@ -13,6 +13,8 @@ pub(super) enum Body<'a> {
 thread_local! {
     /// The syntax reads of every `View` on this thread.
     pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The property runs read to watch their syntax values.
+    pub(super) static WATCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The characters every `View` on this thread passed without a read.
     pub(super) static PASSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -67,24 +69,30 @@ pub(super) fn buffer_text(buffer: &data::Object) -> &crate::text::Text {
 }
 
 /// A syntax property may be a cons Lisp can change without editing the text.
-/// Mark its table entry once per property generation. A later store into any
-/// marked cell invalidates summaries that used syntax properties.
+/// Mark its table entry once per generation of the values in the text
+/// (`TextBody::syntax_value_gen`). A later store into any marked cell
+/// invalidates summaries that used syntax properties.
 pub(crate) fn watch_syntax_properties(
     text: &crate::text::TextBody,
     pool: &crate::store_val::StorePool,
     conses: &mut crate::table::Table<(Value, Value)>,
     stop: &crate::quit::NativeStop,
 ) -> Result<(), crate::quit::Stopped> {
+    if text.syntax.borrow().watched_prop_gen == text.syntax_value_gen { return Ok(()); }
     let key = crate::store_val::store_key(crate::properties::Key::SYNTAX_TABLE);
-    if !text.store().has_prop_key(key) { return Ok(()); }
+    // A text without the key has no run to read.
+    let end = if text.store().has_prop_key(key) { text.len_bytes() } else { 0 };
     let mut steps = crate::quit::Steps::default();
-    for (_, props) in text.store().prop_runs(0..text.len_bytes()) {
+    for (_, props) in text.store().prop_runs(0..end) {
+        #[cfg(test)]
+        WATCHED.with(|runs| runs.set(runs.get() + 1));
         if steps.tick() && stop.due() { return Err(crate::quit::Stopped); }
         let Some(prop) = props.get(key) else { continue };
         if let Some(i) = pool.resolve(&prop.value).index_if(3).filter(|&i| i < conses.len()) {
             conses.watch.watch(i, crate::list_index::Kind::Syntax as usize);
         }
     }
+    text.syntax.borrow_mut().watched_prop_gen = text.syntax_value_gen;
     Ok(())
 }
 

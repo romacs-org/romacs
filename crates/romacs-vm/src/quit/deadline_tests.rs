@@ -11,7 +11,7 @@ fn wait_due(signal: &QuitSignal) -> bool {
 #[test]
 fn a_deadline_reaches_only_its_own_call() {
     let signal = std::sync::Arc::new(QuitSignal::new());
-    crate::host::call_deadline::arm(signal.clone(), 1, Duration::from_millis(10));
+    crate::host::call_deadline::arm(signal.clone(), 1, Duration::from_millis(10)).unwrap();
     assert!(wait_due(&signal), "the deadline passed");
     assert!(!signal.pressed(), "a deadline is no key press");
     let due = crate::host::call_deadline::suspend(&signal).unwrap();
@@ -22,15 +22,15 @@ fn a_deadline_reaches_only_its_own_call() {
     assert!(!signal.due(), "taken once");
     crate::host::call_deadline::disarm(&signal);
 
-    crate::host::call_deadline::arm(signal.clone(), 2, Duration::from_millis(30));
+    crate::host::call_deadline::arm(signal.clone(), 2, Duration::from_millis(30)).unwrap();
     crate::host::call_deadline::disarm(&signal);
     assert!(!wait_due(&signal), "an ended call's deadline never fires");
 
-    crate::host::call_deadline::arm(signal.clone(), 3, Duration::from_millis(5));
+    crate::host::call_deadline::arm(signal.clone(), 3, Duration::from_millis(5)).unwrap();
     assert!(wait_due(&signal));
     crate::host::call_deadline::disarm(&signal);
     assert!(!signal.due(), "retired with its call");
-    crate::host::call_deadline::arm(signal.clone(), 4, Duration::from_mins(1));
+    crate::host::call_deadline::arm(signal.clone(), 4, Duration::from_mins(1)).unwrap();
     assert!(!signal.take_deadline(), "a later call takes nothing of an earlier one's");
     crate::host::call_deadline::disarm(&signal);
 }

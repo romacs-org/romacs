@@ -290,3 +290,89 @@ fn a_queue_that_cannot_be_read_ends_the_loop_with_its_error() {
     assert!(watch_loop(state, &OwnedFd::from(null()), &null()).is_err());
     watch.remove(id);
 }
+
+fn rereading(watch: &FileWatch, dir: &Path) -> Rereading {
+    let shared = watch.worker.as_ref().unwrap().state.lock();
+    let wd = shared.table.wd_for_dir(dir.as_os_str().as_bytes()).unwrap();
+    let Directory { device, registered, .. } = shared.backend.dirs[&wd];
+    Rereading { wd, path: dir.to_owned(), device, retried: false, registered }
+}
+
+/// The listing is read with no lock held, so main can change the watches
+/// meanwhile: what it dropped is not told, and what it kept is told once.
+#[test]
+fn a_listing_read_off_the_lock_reaches_only_the_watches_still_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (kept, dropped) = (tmp.path().join("kept"), tmp.path().join("dropped"));
+    let mut watch = FileWatch::default();
+    let ids = [&kept, &dropped].map(|dir| {
+        fs::create_dir(dir).unwrap();
+        subscribe(&mut watch, dir, None)
+    });
+    let changed = [&kept, &dropped].map(|dir| rereading(&watch, dir)).into();
+    watch.remove(ids[1]);
+    for dir in [&kept, &dropped] {
+        fs::write(dir.join("f"), "x").unwrap();
+    }
+    reread(&watch.worker.as_ref().unwrap().state, changed);
+    expect_event(&mut watch, ids[0], Action::Created, &kept.join("f"));
+    assert!(!watch.valid(ids[1]));
+    assert!(watch.take_deliveries().iter().all(|d| d.id == ids[0] && d.action != Action::Created));
+    watch.remove(ids[0]);
+    assert!(watch.is_empty());
+}
+
+/// A listing without the file says nothing of a watch added since.
+#[test]
+fn a_listing_from_before_a_watch_was_added_again_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("f");
+    fs::write(&file, "x").unwrap();
+    let mut watch = FileWatch::default();
+    let whole = subscribe(&mut watch, tmp.path(), None);
+    let old = subscribe(&mut watch, tmp.path(), Some(b"f"));
+    let mut outdated = vec![rereading(&watch, tmp.path())];
+    watch.remove(old);
+    let new = subscribe(&mut watch, tmp.path(), Some(b"f"));
+    let state = Arc::clone(&watch.worker.as_ref().unwrap().state);
+    assert!(!apply(&state, &mut outdated, vec![Ok(Listing::new())]));
+    assert!(watch.valid(new) && watch.valid(whole));
+    assert!(watch.take_deliveries().is_empty());
+    reread(&state, outdated);
+    assert!(watch.valid(new), "the listing made since has the file");
+    fs::write(&file, "later").unwrap();
+    expect_event(&mut watch, new, Action::Changed, &file);
+    watch.remove(new);
+    watch.remove(whole);
+    assert!(watch.is_empty());
+}
+
+/// A file replaced by one nobody may read is still watched, by its metadata,
+/// and so are the others of its directory. No watch of the whole directory
+/// here: it can turn sampling on by itself.
+#[test]
+fn a_named_file_that_cannot_be_opened_is_sampled_and_stops_no_watch() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, new) = (tmp.path().join("dir"), tmp.path().join("new"));
+    let (named, other) = (dir.join("named"), dir.join("other"));
+    fs::create_dir(&dir).unwrap();
+    fs::write(&named, "x").unwrap();
+    fs::write(&other, "x").unwrap();
+    let mut watch = FileWatch::default();
+    let file = subscribe(&mut watch, &dir, Some(b"named"));
+    let second = subscribe(&mut watch, &dir, Some(b"other"));
+    let mut writer = File::create(&new).unwrap();
+    writer.set_permissions(fs::Permissions::from_mode(0o000)).unwrap();
+    fs::rename(&new, &named).unwrap();
+    expect_event(&mut watch, file, Action::Changed, &named);
+    watch.take_deliveries();
+    std::io::Write::write_all(&mut writer, b"later").unwrap();
+    expect_event(&mut watch, file, Action::Changed, &named);
+    fs::write(&other, "later").unwrap();
+    expect_event(&mut watch, second, Action::Changed, &other);
+    assert!(watch.valid(file) && watch.valid(second));
+    watch.remove(file);
+    watch.remove(second);
+    assert!(watch.is_empty());
+}

@@ -49,6 +49,7 @@ use romacs_layout_input::{FaceHandle, FaceRun, TextSlice, WindowSnapshot};
 #[cfg(test)]
 thread_local! {
     static BUSY_COLOR_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FONT_ALTERNATIVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A cons of `FONT_ALTERNATIVES`' spines, with the car and cdr it held, as bits.
@@ -90,6 +91,10 @@ pub(super) struct DisplayState {
     /// churning.
     #[snapshot(fresh)]
     previous: BTreeMap<u64, std::sync::Arc<WindowSnapshot>>,
+    /// Per window id, its last publication over a child frame's own
+    /// background (`DisplayState::over_background`).
+    #[snapshot(fresh)]
+    recoloured: BTreeMap<u64, Recoloured>,
     /// Per window id, what its last full snapshot read (`ShownKey`), for
     /// GNU's redisplay shortcuts (`Vm::reuse_shown`).
     #[snapshot(fresh)]
@@ -108,10 +113,11 @@ pub(super) struct DisplayState {
     conversion: Option<publish::Conversion>,
     #[snapshot(fresh)]
     walks: BTreeMap<u64, shown_rows::Walk>,
-    /// `shown` when a frame last skipped the hooks (`Vm::defer_parse`), until
-    /// the hooks run: they are told what changed since they last ran.
+    /// Each window's key and point in `shown` when a frame last skipped the
+    /// hooks (`Vm::defer_parse`), until the hooks run: they are told what
+    /// changed since they last ran.
     #[snapshot(fresh)]
-    hooked: Option<BTreeMap<u64, Shown>>,
+    hooked: Option<BTreeMap<u64, (ShownKey, i64)>>,
     /// The host ran the hooks in `Vm::run_redisplay_turn`. The next frame
     /// snapshot consumes this flag and skips a second run.
     #[snapshot(fresh)]
@@ -165,9 +171,14 @@ pub(super) struct DisplayState {
     diagnostics: std::cell::RefCell<Vec<String>>,
     /// Every evaluator entry a mode-line expansion made (`Vm::mode_line_evals`).
     pub(super) mode_line_evals: u64,
-    /// The in-place writes to strings' characters and properties: every
-    /// `aset`, fill and clear of one, and every property change.
-    pub(crate) string_writes: u64,
+    /// The strings windows show, for `string_written`.
+    #[snapshot(fresh)]
+    shown_strings: publish::ShownStrings,
+    /// The in-place writes to those strings' characters and properties:
+    /// every `aset`, fill and clear of one, and every property change.
+    string_writes: u64,
+    /// The same to every string (`Vm::band_stamp`).
+    any_string_writes: u64,
     /// The redisplay trigger's lists, kept empty between checks so a
     /// check allocates nothing (`Vm::display_stale`).
     #[snapshot(fresh)]
@@ -177,6 +188,14 @@ pub(super) struct DisplayState {
     /// Per window id, the causes the reuse check has told of it
     /// (`Vm::check_reuse`), a bit each.
     check_told: BTreeMap<u64, u16>,
+}
+
+/// SHOWN is SOURCE with its faces' background CHANGE.0 made CHANGE.1.
+#[derive(romacs_snapshot::Snapshot)]
+struct Recoloured {
+    source: std::sync::Arc<WindowSnapshot>,
+    change: ([u8; 3], [u8; 3]),
+    shown: std::sync::Arc<WindowSnapshot>,
 }
 
 /// `Send`, as a `Vm` moving to another thread needs its display state to be.
@@ -235,6 +254,22 @@ impl DisplayState {
             variables: [Value::NIL; DISPLAY_VARIABLES.len()], tables: TableEdits::default(), header: Value::NIL };
         self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0 }));
     }
+    /// SOURCE with each face showing background CHANGE.0 in CHANGE.1: the
+    /// one made before while SOURCE is the same publication, so a frame
+    /// that changes nothing in it copies nothing.
+    fn over_background(&mut self, source: &std::sync::Arc<WindowSnapshot>, change: ([u8; 3], [u8; 3])) -> std::sync::Arc<WindowSnapshot> {
+        use std::sync::Arc;
+        if let Some(kept) = self.recoloured.get(&source.id) && kept.change == change && Arc::ptr_eq(&kept.source, source) {
+            return Arc::clone(&kept.shown);
+        }
+        let mut shown = WindowSnapshot::clone(source);
+        for face in shown.faces.iter_mut() {
+            if face.background == change.0 { face.background = change.1; }
+        }
+        let shown = Arc::new(shown);
+        self.recoloured.insert(source.id, Recoloured { source: Arc::clone(source), change, shown: Arc::clone(&shown) });
+        shown
+    }
     /// Republish window ID in full next time (force-window-update).
     pub(super) fn repaint_window(&mut self, id: u64) {
         self.previous.remove(&id);
@@ -251,6 +286,7 @@ impl DisplayState {
     /// reused, so without this the map grows for the life of the VM.
     pub(super) fn forget_window(&mut self, id: u64) {
         self.previous.remove(&id);
+        self.recoloured.remove(&id);
         self.shown.remove(&id);
         self.laid.remove(&id);
         self.walks.remove(&id);

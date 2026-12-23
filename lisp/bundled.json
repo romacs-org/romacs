@@ -152,6 +152,7 @@
     "lisp/vc/vc-rebase.el",
     "lisp/vc/vc-reflog.el",
     "lisp/vc/vc-region-history.el",
+    "lisp/vc/vc-review-probe.el",
     "lisp/vc/vc-review-view.el",
     "lisp/vc/vc-review.el",
     "lisp/vc/vc-status-commit.el",

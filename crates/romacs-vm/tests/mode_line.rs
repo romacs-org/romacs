@@ -7,6 +7,18 @@ const SCENE: &str = r##"
 (set-window-buffer nil (current-buffer))
 "##;
 
+/// SNAPSHOT painted, as the host reports it.
+fn paint(vm: &mut Vm, snapshot: &romacs_layout_input::WindowSnapshot) {
+    let end = snapshot.text.utf8.len();
+    vm.display_apply_layout(&[romacs_vm::WindowEnd {
+        id: snapshot.id, end, visible_end: end, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
+    }]).unwrap();
+}
+
+fn vscroll(vm: &mut Vm) -> String {
+    vm.eval_source("(window-vscroll nil t)").unwrap().display().unwrap()
+}
+
 #[test]
 fn band_expands_displayed_buffer_not_current_buffer() {
     let mut vm = Vm::new();
@@ -44,14 +56,13 @@ fn mutation_waits_for_paint_boundary_and_diagnostic_names_construct() {
     let diagnostics = vm.take_display_diagnostics();
     assert_eq!(diagnostics.len(), 1, "one mutation diagnostic");
     assert!(diagnostics[0].contains(":eval") && diagnostics[0].contains("set-window-vscroll"));
-    assert!(vm.display_apply_journal());
+    paint(&mut vm, &n);
     let next = vm.display_snapshot(400, 300).unwrap();
     assert_eq!(next.vscroll_px, 7, "next snapshot sees committed scroll");
-    assert_eq!(next.mode_line.unwrap().utf8, " g1 v=7");
-    assert!(
-        !vm.display_apply_journal(),
-        "idempotent setter does not loop"
-    );
+    assert_eq!(next.mode_line.as_ref().unwrap().utf8, " g1 v=7");
+    paint(&mut vm, &next);
+    let settled = vm.display_snapshot(400, 300).unwrap();
+    assert_eq!(settled.buffer_version, next.buffer_version, "an idempotent setter changes nothing more");
     assert!(vm.take_display_diagnostics().is_empty());
 }
 
@@ -88,19 +99,37 @@ fn journal_last_write_back_to_committed_state_cancels_pending_change() {
     let mut vm = Vm::new();
     vm.eval_source(SCENE).unwrap();
     vm.eval_source(r#"(setq mode-line-format '(:eval (progn (set-window-vscroll nil 7 t) (set-window-vscroll nil 0 t) "ok")))"#).unwrap();
-    assert_eq!(
-        vm.display_snapshot(400, 300)
-            .unwrap()
-            .mode_line
-            .unwrap()
-            .utf8,
-        "ok"
-    );
-    assert!(
-        !vm.display_apply_journal(),
-        "last journal write must win, including zero"
-    );
-    assert_eq!(vm.display_snapshot(400, 300).unwrap().vscroll_px, 0);
+    let n = vm.display_snapshot(400, 300).unwrap();
+    assert_eq!(n.mode_line.as_ref().unwrap().utf8, "ok");
+    paint(&mut vm, &n);
+    assert_eq!(vscroll(&mut vm), "0", "last band write must win, including zero");
+}
+
+/// A band that asks for another scroll each time moves the window one step
+/// a frame, and leaves no frame due by itself.
+#[test]
+fn a_band_scrolling_further_each_time_moves_once_a_frame() {
+    let mut vm = Vm::new();
+    vm.eval_source(SCENE).unwrap();
+    vm.eval_source("(setq step 0 mode-line-format '(:eval (progn (set-window-vscroll nil (setq step (1+ step)) t) \"ok\")))").unwrap();
+    for frame in 1..=3 {
+        let n = vm.display_snapshot(400, 300).unwrap();
+        assert_eq!(n.vscroll_px, frame - 1);
+        paint(&mut vm, &n);
+        assert_eq!(vm.eval_source("step").unwrap().display().unwrap(), frame.to_string(), "painting expands no band");
+        assert_eq!(vscroll(&mut vm), frame.to_string());
+    }
+}
+
+#[test]
+fn a_command_s_scroll_replaces_one_a_band_left_waiting() {
+    let mut vm = Vm::new();
+    vm.eval_source(SCENE).unwrap();
+    vm.eval_source("(setq mode-line-format '(:eval (progn (set-window-vscroll nil 7 t) \"ok\")))").unwrap();
+    let n = vm.display_snapshot(400, 300).unwrap();
+    vm.eval_source("(set-window-vscroll nil 3 t)").unwrap();
+    paint(&mut vm, &n);
+    assert_eq!(vscroll(&mut vm), "3");
 }
 
 #[test]

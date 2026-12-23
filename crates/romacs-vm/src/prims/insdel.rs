@@ -12,6 +12,7 @@ use super::{Fault, Kind, Leaf, Next, Step, Then, Value};
 use crate::coordinates::text_count;
 use crate::known::Known;
 use super::change::{self, Entered, Resume, position};
+use super::compareseq;
 
 /// Whether the Lisp half must be installed before a change runs Lisp.
 pub(crate) fn half_missing(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
@@ -584,10 +585,14 @@ fn replace_runs(cx, beg: Value, end: Value, source: Value, too_expensive: Value,
     };
     let expensive = isize::try_from(position(too_expensive)?)
         .map_err(|_| Fault::Error("comparison limit out of range".into()))?;
-    let Some((deletions, insertions)) = super::compareseq::compare(&a, &b, expensive, deadline) else {
-        return Ok(Value::TRUE);
-    };
-    let runs: Vec<Value> = super::compareseq::runs(&deletions, &insertions).into_iter().map(|(i, i_end, j, j_end)| {
+    let compared = cx.quittable(|cx| cx.unless_stopped(|stop| {
+        match compareseq::compare(&a, &b, expensive, deadline, &mut || stop.due()) {
+            Err(compareseq::Abandoned::Stopped) => None,
+            compared => Some(compared),
+        }
+    }))?;
+    let Ok((deletions, insertions)) = compared else { return Ok(Value::TRUE) };
+    let runs: Vec<Value> = compareseq::runs(&deletions, &insertions).into_iter().map(|(i, i_end, j, j_end)| {
         let run = [min_a + text_count(i), min_a + text_count(i_end), min_b + text_count(j), min_b + text_count(j_end)]
             .map(Value::expect_fixnum);
         cx.list(&run)

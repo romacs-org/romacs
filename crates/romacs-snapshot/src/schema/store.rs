@@ -73,7 +73,7 @@ fn rebuild<V: Value>(source: &Buffer<V>, chunks: Vec<Vec<u8>>, props: Option<Run
     } else {
         Piece::from_raw_chunks(chunks, false)
     };
-    let mut buffer = Buffer::new(&piece, multibyte);
+    let mut buffer = Buffer::unlogged(&piece, multibyte);
     let len = buffer.text().len_bytes();
     if let Some(props) = props {
         buffer.splice_props(0..len, props);

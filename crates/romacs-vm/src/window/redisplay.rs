@@ -426,8 +426,10 @@ impl Vm {
         })
     }
 
-    /// WINDOW's vertical scroll to PX pixels, outside band building.
+    /// WINDOW's vertical scroll to PX pixels, outside band building; one a
+    /// band asked for before is dropped, as the last write wins.
     pub(crate) fn set_window_vscroll_px(&mut self, window: Value, px: u32) -> Result<()> {
+        if self.window(window)?.pending_vscroll.is_some() { self.window_mut(window)?.pending_vscroll = None; }
         if self.window(window)?.vscroll_px != px {
             self.window_mut(window)?.vscroll_px = px;
             self.display_state.version += 1;

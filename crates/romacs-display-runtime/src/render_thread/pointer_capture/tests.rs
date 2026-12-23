@@ -129,6 +129,30 @@ fn the_render_thread_lets_go_on_quit_focus_loss_occlusion_and_destruction() {
     }
 }
 
+/// A window other than the primary that holds the capture lets it go on its
+/// own focus loss or occlusion; the primary's, or an unknown window's, are
+/// not the capture's. The quit is every window's.
+#[test]
+fn a_secondary_windows_capture_ends_with_its_own_window() {
+    const SECONDARY: WindowId = WindowId::from_raw(2);
+    let captured = || {
+        let (mut app, emacs) = app_with_surface();
+        app.surface_pointers.captured(ActiveCapture { window_id: SECONDARY, surface_id: 9, generation: 1 });
+        (app, emacs)
+    };
+    for event in [WindowEvent::Focused(false), WindowEvent::Occluded(true)] {
+        let (mut app, _emacs) = captured();
+        app.pointer_window_event(WINDOW, &event);
+        app.pointer_window_event(WindowId::from_raw(3), &event);
+        assert!(app.surface_pointers.capture.is_some(), "another window's {event:?}");
+        app.pointer_window_event(SECONDARY, &event);
+        assert!(app.surface_pointers.capture.is_none(), "its own {event:?}");
+    }
+    let (mut app, _emacs) = captured();
+    quit(&mut app);
+    assert!(app.surface_pointers.capture.is_none(), "a quit in the primary");
+}
+
 #[test]
 fn g_alone_or_with_meta_is_no_quit() {
     for modifiers in [ModifiersState::empty(), ModifiersState::CONTROL | ModifiersState::ALT] {

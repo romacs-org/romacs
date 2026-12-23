@@ -92,8 +92,8 @@ impl Process {
             readmax,
         }
     }
-    /// The PID Lisp sees may be remote. Only a local spawn populates
-    /// `Channel::pid` and gives the table a child to reap.
+    /// The PID Lisp sees may be remote. Only a local spawn gives the
+    /// table a child (`Table::children`).
     pub(crate) fn started(&mut self, channel: &mut Channel, pid: i64, tty: Option<Value>, pty_in: bool, pty_out: bool) {
         self.pid = pid;
         self.alive = true;
@@ -119,6 +119,11 @@ impl Process {
 #[derive(Default)]
 pub(crate) struct Table {
     channels: BTreeMap<u64, Channel>,
+    /// The processes' local children not yet reaped, whose pids therefore
+    /// name no other process, each with a pidfd readable when it exits
+    /// (GNU's SIGCHLD wakeup) if one could be opened. Out of here, a pid is
+    /// not this VM's to signal or to wait for.
+    pub children: BTreeMap<i32, Option<OwnedFd>>,
     next: u64,
     /// GNU `process_tick`.
     pub tick: u64,
@@ -140,6 +145,9 @@ pub(crate) struct Table {
     /// `call-process` children waited for across parks, by wait id.
     waits: BTreeMap<u64, ChildWait>,
     next_wait: u64,
+    /// The names resolved for the turns that wait on them.
+    // CELL(Plain)
+    pub resolving: crate::worker_jobs::JobTickets<crate::prim::Resolved>,
 }
 
 /// A `call-process` child between its wait's parks: its descriptors and
@@ -155,7 +163,7 @@ pub(crate) struct ChildWait {
 impl Table {
     /// No channel, no child waited for and no child left to reap.
     pub(crate) fn is_empty(&self) -> bool {
-        self.channels.is_empty() && self.waits.is_empty() && self.deleted.is_empty()
+        self.channels.is_empty() && self.children.is_empty() && self.waits.is_empty() && self.deleted.is_empty()
     }
     pub(crate) fn insert_wait(&mut self, child: ChildWait) -> u64 {
         self.next_wait += 1;
@@ -215,10 +223,10 @@ impl Drop for Table {
             // HOST(thread): the VM's end: its table drops with it, and no turn follows
             Orphan { pid, pidfd: crate::host::pidfd_open(pid), file }
         });
-        let live = self.channels.values_mut().filter(|c| c.pidfd.is_some() && c.pid > 0).map(|c| {
+        let live = std::mem::take(&mut self.children).into_iter().map(|(pid, pidfd)| {
             // HOST(thread): the VM's end: its table drops with it, and no turn follows
-            let _ = crate::host::kill(-c.pid, libc::SIGHUP);
-            Orphan { pid: c.pid, pidfd: c.pidfd.take(), file: None }
+            let _ = crate::host::kill(-pid, libc::SIGHUP);
+            Orphan { pid, pidfd, file: None }
         });
         let orphans: Vec<Orphan> = deleted.chain(live).chain(waited).collect();
         REAPER.adopt(orphans, spawn_reaper);
@@ -613,7 +621,7 @@ pub(crate) fn accept(listener: BorrowedFd<'_>) -> io::Result<(OwnedFd, Option<Ad
 }
 
 /// `SO_ERROR` of the socket FD: how its nonblocking connect ended.
-fn socket_error(fd: BorrowedFd<'_>) -> i32 {
+pub(crate) fn socket_error(fd: BorrowedFd<'_>) -> i32 {
     // HOST(take): reads and clears SO_ERROR: a nonblocking connect's outcome, consumed
     match rustix::net::sockopt::socket_error(fd) {
         Ok(Ok(())) => 0,

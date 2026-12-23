@@ -255,7 +255,7 @@ impl Vm {
             Some((r, fit, height)) if *r == revision && *fit == faces => *height,
             _ => {
                 let count = u32::try_from(faces.len()).map_err(|_| "too many pane header faces")?;
-                let height = self.face_row_height(faces.clone(), (0..count).map(FaceHandle).collect())?;
+                let height = self.face_row_height(faces.clone().into(), (0..count).map(FaceHandle).collect())?;
                 self.display_state.header_fit = Some((revision, faces, height));
                 height
             }

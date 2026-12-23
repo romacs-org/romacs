@@ -9,10 +9,13 @@ use super::{Fault, Leaf, Next, Step, Value};
 use super::fileio::find_file_name_handler;
 
 /// `CHECK_STRING` and `CHECK_STRING_NULL_BYTES`.
-fn check_name(cx: &Leaf<'_>, name: Value) -> std::result::Result<Vec<u8>, Fault> {
-    let bytes = cx.string_bytes(name)?;
-    if bytes.contains(&0) { return Err(Fault::Wrong("filenamep", name)); }
-    Ok(bytes)
+fn check_name(cx: &Leaf<'_>, name: Value) -> std::result::Result<(), Fault> {
+    if text(cx, name)?.contains(&0) { return Err(Fault::Wrong("filenamep", name)); }
+    Ok(())
+}
+
+fn text<'a>(cx: &'a Leaf<'_>, name: Value) -> std::result::Result<&'a [u8], Fault> {
+    Ok(cx.string_view_from(name, 0)?.bytes)
 }
 
 /// The expand-file-name handler selected by MATCHED, called with NAME and
@@ -49,14 +52,14 @@ fn expand_file_name(cx, name: Value; optional default_directory: Value) -> Next 
         if let Some(dir) = unread_directory(cx, name)? { return finish(cx, name, dir, true); }
         let dir = cx.variable_or_nil("default-directory")?;
         if cx.is_string(dir) {
-            if cx.string_bytes(dir)?.first() == Some(&b'/') {
+            if text(cx, dir)?.first() == Some(&b'/') {
                 check_name(cx, dir)?;
                 default = dir;
             } else {
                 // A relative or `~' buffer directory expands against an
                 // absolute invocation-directory, else the root.
                 let invocation = cx.variable_or_nil("invocation-directory")?;
-                let absdir = if cx.is_string(invocation) && cx.string_bytes(invocation)?.first() == Some(&b'/') {
+                let absdir = if cx.is_string(invocation) && text(cx, invocation)?.first() == Some(&b'/') {
                     invocation
                 } else { root(cx) };
                 return Ok(recurse(cx, dir, absdir, with_default, vec![name]));
@@ -73,11 +76,10 @@ fn expand_file_name(cx, name: Value; optional default_directory: Value) -> Next 
 /// a world build's tracking (`world`), which sees the read when the
 /// directory could change the result, and so notes only a dependence as not captured.
 fn unread_directory(cx: &mut Leaf<'_>, name: Value) -> std::result::Result<Option<Value>, Fault> {
-    let bytes = cx.string_bytes(name)?;
-    if !super::filename::absolute(&bytes) { return Ok(None); }
+    if !super::filename::absolute(text(cx, name)?) { return Ok(None); }
     let dir = cx.untracked_variable("default-directory")?;
     if !cx.is_string(dir) { return Ok(None); }
-    let bytes = cx.string_bytes(dir)?;
+    let bytes = text(cx, dir)?;
     if bytes.first() != Some(&b'/') || !bytes.is_ascii() || bytes.contains(&0) { return Ok(None); }
     let operation = cx.intern("expand-file-name");
     Ok((find_file_name_handler(cx, dir, operation)? == Value::NIL).then_some(dir))
@@ -89,7 +91,7 @@ fn with_default(cx: &mut Leaf<'_>, default: Value, saved: &[Value]) -> Next {
     if let Some(call) = handled(cx, default, name, default)? { return call; }
     // A relative DEFAULT-DIRECTORY is itself expanded first; the EQ test
     // avoids infinite recursion.
-    if !cx.eq(default, name) && cx.string_bytes(default)?.first() != Some(&b'/') {
+    if !cx.eq(default, name) && text(cx, default)?.first() != Some(&b'/') {
         return Ok(recurse(cx, default, Value::NIL, reexpanded, vec![name]));
     }
     finish(cx, name, default, false)

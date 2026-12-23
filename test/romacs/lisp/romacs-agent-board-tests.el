@@ -453,6 +453,10 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (mk "high" "High ctx" 'idle 30 :context-used 90000 :context-window 100000)
     (let ((by-id (lambda (id) (cl-find id (rows) :key (lambda (r) (plist-get r :id)) :test #'equal))))
       (should-not (romacs-agent-board-context (funcall by-id "low")))
+      ;; Never past full, as in the chat's header and the composer.
+      (should (equal (list (romacs-agent-context-share 120 100) (romacs-agent-context-share 1 3)
+                           (romacs-agent-context-share nil 100) (romacs-agent-context-share 1 0))
+                     '(100 33 nil nil)))
       (should-not (string-search "59%" (substring-no-properties (romacs-agent-board--subtitle-text (funcall by-id "low")))))
       (let ((mid-ctx (romacs-agent-board-context (funcall by-id "mid")))
             (high-ctx (romacs-agent-board-context (funcall by-id "high"))))

@@ -13,18 +13,25 @@ mod range;
 
 pub(crate) use range::{CollectRangeSpec, ShiftRangeSpec};
 
+/// The slots of an element's `:standard-properties` vector, in
+/// `STD_PROP_NAMES` order.
 pub(super) const SLOT_BEGIN: usize = 0;
 pub(super) const SLOT_POST_AFFILIATED: usize = 1;
 pub(super) const SLOT_CONTENTS_BEGIN: usize = 2;
 pub(super) const SLOT_CONTENTS_END: usize = 3;
 pub(super) const SLOT_END: usize = 4;
+pub(super) const SLOT_POST_BLANK: usize = 5;
+pub(super) const SLOT_SECONDARY: usize = 6;
 pub(super) const SLOT_CACHED: usize = 9;
 pub(super) const SLOT_SYNC_KEY: usize = 10;
 pub(super) const SLOT_ROBUST_BEGIN: usize = 11;
 pub(super) const SLOT_ROBUST_END: usize = 12;
+pub(super) const SLOT_TRUE_LEVEL: usize = 13;
+pub(super) const SLOT_BUFFER: usize = 14;
+pub(super) const SLOT_DEFERRED: usize = 15;
 pub(super) const SLOT_STRUCTURE: usize = 16;
 pub(super) const SLOT_PARENT: usize = 17;
-const STD_PROP_LEN: usize = 18;
+pub(super) const STD_PROP_LEN: usize = 18;
 
 const NODE_LEFT: usize = 0;
 const NODE_RIGHT: usize = 1;

@@ -334,17 +334,5 @@ conflicts resolved."
   (interactive)
   (vc-ops--sequence 'abort "Aborting" "aborted"))
 
-(defun vc-ops-popup-hints (enter map commands face)
-  "Hints for COMMANDS of popup MAP, each the key running ENTER, the
-command opening MAP here, then COMMAND's key in MAP, and its popup
-description, in FACE; nil when ENTER has no key here."
-  (when-let* ((prefix (romacs-key-hint-key enter)))
-    (mapconcat (lambda (command)
-                 (when-let* ((key (where-is-internal command (list map) t)))
-                   (concat (propertize (romacs-key-hint-description (vconcat prefix key)) 'face 'help-key-binding)
-                           " " (propertize (downcase (or (keymap-popup-command-description map command) "")) 'face face))))
-               commands
-               (propertize " · " 'face face))))
-
 (provide 'vc-ops-core)
 ;;; vc-ops-core.el ends here

@@ -23,7 +23,7 @@ fn window(id: u64, x: u32) -> PlacedWindowSnapshot {
         id, width: 300, height: 100, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1, text: text("hello"),
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
-        stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(ACTIVE, [220; 3])] };
+        stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(ACTIVE, [220; 3])].into() };
     PlacedWindowSnapshot { buffer_id: None, x, y: 20, snapshot: snapshot.into() }
 }
 
@@ -291,7 +291,7 @@ fn a_floating_pills_width_is_its_band_measure() {
     let painted = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap().0;
     let pill = painted.rounded_fills.iter().find(|fill| fill.bounds.x >= 300.0).unwrap();
     let input = romacs_layout_input::MeasureInput { font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(),
-        fontsets: snapshot.fontsets.clone(), no_font: NoFont::default(), faces: vec![snapshot.pane_headers.as_ref().unwrap().faces[1].clone()], text: text(name) };
+        fontsets: snapshot.fontsets.clone(), no_font: NoFont::default(), faces: vec![snapshot.pane_headers.as_ref().unwrap().faces[1].clone()].into(), text: text(name) };
     let band: f32 = engine.measure_band(&input, &romacs_layout_input::OneColumn).unwrap().iter().sum();
     assert_eq!(Px(pill.bounds.width), Px(band), "the painter's pill, the band's measure");
     let composed: f32 = engine.measure(&input, &romacs_layout_input::OneColumn).unwrap().glyphs.iter().map(|g| px::of(g.0)).sum();

@@ -8,7 +8,7 @@ use super::sample::{
     CHILD_LIMIT, CoverPlan, RefreshRetry, RefreshRetryOutcome, SAMPLE_BATCH_LIMIT, Sample, cover_plan,
     is_fd_pressure, probe_batch, share,
 };
-use super::snapshot::{Changes, Listing};
+use super::snapshot::{Changes, Listing, list};
 use super::table::{IN_ATTRIB, IN_DELETE_SELF, IN_MODIFY, IN_UNMOUNT, Spec, Table, Target};
 use super::worker::{Shared, State, deliver, drain_eventfd};
 use crate::host::{self, vnode};
@@ -61,7 +61,9 @@ pub(super) struct Backend {
 
 struct Directory {
     path: PathBuf,
-    file: Watched,
+    device: u64,
+    /// Its registration, which ends as it closes.
+    _file: Watched,
     listing: Listing,
     children: HashMap<Vec<u8>, (u32, Watched)>,
     names: HashMap<u32, Vec<u8>>,
@@ -70,6 +72,21 @@ struct Directory {
     sample: Option<Sample>,
     refresh_retry: RefreshRetry,
     timer_active: bool,
+    /// How many watches were ever added here.
+    registered: u64,
+}
+
+/// A changed directory the reader lists again before it takes the shared
+/// lock: a dead or slow volume keeps the reader waiting, never main. WD is
+/// never reused, so it says whether the directory is still watched then.
+struct Rereading {
+    wd: i32,
+    path: PathBuf,
+    device: u64,
+    /// A timer asked for it, after one failed for want of descriptors.
+    retried: bool,
+    /// Its directory's `registered` before it is listed.
+    registered: u64,
 }
 
 impl Backend {
@@ -83,6 +100,7 @@ impl Backend {
         let mask = table.needed_kernel_mask(bytes, spec.change, spec.attributes).unwrap_or_default();
         if let Some(wd) = table.wd_for_dir(bytes) {
             self.subscribe_target(wd, &spec.target, table)?;
+            if let Some(dir) = self.dirs.get_mut(&wd) { dir.registered += 1; }
             return Ok((wd, mask));
         }
         let wd = self.next;
@@ -90,10 +108,11 @@ impl Backend {
         let path = PathBuf::from(OsStr::from_bytes(bytes));
         let file = self.watch_with_shed(table, &path, wd, 0)?;
         let device = host::file_metadata(&file.file)?.dev();
-        let listing = self.list_with_shed(table, &path, device)?;
+        let listing = list(|| list_path(&path, device), || self.shed_directory_children(table))?;
         let dir = Directory {
             path,
-            file,
+            device,
+            _file: file,
             listing,
             children: HashMap::new(),
             names: HashMap::new(),
@@ -102,6 +121,7 @@ impl Backend {
             sample: None,
             refresh_retry: RefreshRetry::default(),
             timer_active: false,
+            registered: 1,
         };
         self.next = next;
         self.dirs.insert(wd, dir);
@@ -172,7 +192,13 @@ impl Backend {
             }
             return Ok(());
         }
-        let Some(dir) = self.dirs.get_mut(&wd) else { return Err(err) };
+        if self.dirs.contains_key(&wd) { self.sample_file(wd, name) } else { Err(err) }
+    }
+
+    /// Watch file NAME of WD by its metadata, which takes no descriptor and
+    /// no permission to read it.
+    fn sample_file(&mut self, wd: i32, name: &[u8]) -> io::Result<()> {
+        let Some(dir) = self.dirs.get_mut(&wd) else { return Ok(()) };
         dir.enable_sampling(&self.queue, wd, &mut self.sample_gen)?;
         dir.deferred_files.insert(name.to_vec());
         Ok(())
@@ -186,6 +212,8 @@ impl Backend {
             .sum()
     }
 
+    /// Sample what directory watches keep open instead. One that cannot be
+    /// sampled keeps its descriptors: without either it would go silent.
     fn shed_directory_children(&mut self, table: &Table) -> bool {
         let mut freed = false;
         let mut candidates: Vec<i32> = self
@@ -199,14 +227,12 @@ impl Backend {
         candidates.sort_unstable();
         for wd in candidates {
             if let Some(dir) = self.dirs.get_mut(&wd) {
+                if table.watches_directory(wd) && dir.enable_sampling(&self.queue, wd, &mut self.sample_gen).is_err() {
+                    continue;
+                }
                 let before = dir.children.len();
                 dir.retain(|name| table.watches_file(wd, name));
-                if dir.children.len() < before {
-                    freed = true;
-                }
-                if table.watches_directory(wd) {
-                    let _ = dir.enable_sampling(&self.queue, wd, &mut self.sample_gen);
-                }
+                freed |= dir.children.len() < before;
             }
         }
         freed
@@ -222,38 +248,43 @@ impl Backend {
         }
     }
 
-    fn list_with_shed(&mut self, table: &Table, path: &Path, device: u64) -> io::Result<Listing> {
-        match list_path(path, device) {
-            Ok(listing) => Ok(listing),
-            Err(e) if is_fd_pressure(&e) && self.shed_directory_children(table) => list_path(path, device),
-            Err(e) => Err(e),
+    /// NEXT, read off the lock, is WD's listing now. A file watched by name
+    /// that cannot be opened is sampled, so an error is sampling's: some
+    /// watch of WD would see nothing more.
+    fn apply_listing(&mut self, wd: i32, next: Listing, table: &Table, changes: &mut Changes) -> io::Result<()> {
+        let Some(dir) = self.dirs.get_mut(&wd) else { return Ok(()) };
+        let before = dir.replace_listing(next);
+        dir.clear_refresh_retry(&self.queue, wd);
+        changes.compare(wd, &before, &dir.listing);
+        let explicit: Vec<Vec<u8>> = table
+            .watched_files(wd)
+            .filter(|name| dir.listing.contains_key(*name) && !dir.children.contains_key(*name))
+            .map(<[u8]>::to_vec)
+            .collect();
+        for name in explicit {
+            if self.subscribe_file(wd, &name, table).is_err() {
+                self.sample_file(wd, &name)?;
+            }
         }
+        if table.watches_directory(wd) { self.subscribe_directory(wd, table) } else { Ok(()) }
     }
 
-    fn refresh_dir(&mut self, wd: i32, table: &Table, changes: &mut Changes) -> io::Result<()> {
-        let (path, device) = {
-            let Some(dir) = self.dirs.get(&wd) else { return Ok(()) };
-            (dir.path.clone(), host::file_metadata(&dir.file.file)?.dev())
-        };
-        let next = self.list_with_shed(table, &path, device)?;
-        let explicit: Vec<Vec<u8>> = {
-            let Some(dir) = self.dirs.get_mut(&wd) else { return Ok(()) };
-            let before = dir.replace_listing(next);
-            dir.clear_refresh_retry(&self.queue, wd);
-            changes.compare(wd, &before, &dir.listing);
-            table
-                .watched_files(wd)
-                .filter(|name| dir.listing.contains_key(*name) && !dir.children.contains_key(*name))
-                .map(<[u8]>::to_vec)
-                .collect()
-        };
-        for name in explicit {
-            let _ = self.subscribe_file(wd, &name, table);
-        }
-        if table.watches_directory(wd) {
-            let _ = self.subscribe_directory(wd, table);
-        }
-        Ok(())
+    /// Whether a watch was added to one of OUTDATED since, now noted there:
+    /// a listing from before says nothing about the new watch's file.
+    fn registered_since(&self, outdated: &mut [Rereading]) -> bool {
+        outdated.iter_mut().fold(false, |any, dir| {
+            let now = self.dirs.get(&dir.wd).map_or(dir.registered, |now| now.registered);
+            std::mem::replace(&mut dir.registered, now) != now || any
+        })
+    }
+
+    /// REREADING failed with ERROR: whether its watches end, as they do
+    /// unless a timer can try again once descriptors are free.
+    fn reread_failed(&mut self, rereading: &Rereading, error: &io::Error) -> bool {
+        !is_fd_pressure(error)
+            || self.dirs.get_mut(&rereading.wd).is_none_or(|dir| {
+                dir.note_refresh_pressure(&self.queue, rereading.wd, rereading.retried) == RefreshRetryOutcome::Exhausted
+            })
     }
 }
 
@@ -360,8 +391,9 @@ impl Directory {
                 return Ok(());
             }
         }
+        self.enable_sampling(queue, wd, next_gen)?;
         self.retain(|name| table.watches_file(wd, name));
-        self.enable_sampling(queue, wd, next_gen)
+        Ok(())
     }
 
     fn open_child(&mut self, queue: &Queue, wd: i32, name: &[u8]) -> io::Result<()> {
@@ -430,10 +462,7 @@ fn sample_directory(state: &State, wd: i32) {
         })
     };
     if !records.is_empty() {
-        let mut out = Vec::new();
-        let mut rm = Vec::new();
-        shared.table.route(&records, host::monotonic(), &mut out, &mut rm);
-        deliver(&mut shared, state, out, rm);
+        route(&mut shared, state, &records);
     }
 }
 
@@ -447,8 +476,9 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) -> io::
         if events.iter().any(|e| e.0 == 0) {
             drain_eventfd(control);
         }
-        dispatch(&mut shared, state, &events);
+        let changed = dispatch(&mut shared, state, &events);
         drop(shared);
+        reread(state, changed);
         for &(wd, token, _) in &events {
             if state.stop.load(Ordering::Acquire) {
                 return Ok(());
@@ -461,17 +491,19 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) -> io::
     Ok(())
 }
 
-fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
+/// Route what EVENTS say of themselves; the directories to list again for
+/// the rest.
+fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) -> Vec<Rereading> {
     let mut records = Vec::new();
     let mut dirty = HashSet::new();
-    let mut timer_retries = HashSet::new();
+    let mut retried = HashSet::new();
     for &(wd, token, notes) in events {
         if token == vnode::TIMER {
             if let Some(dir) = shared.backend.dirs.get_mut(&wd)
                 && dir.refresh_retry.on_timer_tick()
             {
                 dirty.insert(wd);
-                timer_retries.insert(wd);
+                retried.insert(wd);
             }
             continue;
         }
@@ -479,33 +511,62 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
             observe(dir, wd, token, notes, &mut records, &mut dirty);
         }
     }
+    let changed = dirty.into_iter().filter_map(|wd| {
+        let dir = shared.backend.dirs.get(&wd)?;
+        Some(Rereading { wd, path: dir.path.clone(), device: dir.device, retried: retried.contains(&wd), registered: dir.registered })
+    }).collect();
+    route(shared, state, &records);
+    changed
+}
+
+/// List the OUTDATED directories with no lock held, again when a watch was
+/// added to one meanwhile, then tell what changed.
+fn reread(state: &State, mut outdated: Vec<Rereading>) {
+    let make_room = || {
+        let Shared { backend, table, .. } = &mut *state.lock();
+        backend.shed_directory_children(table)
+    };
+    while !outdated.is_empty() {
+        let listings = outdated.iter().map(|dir| list(|| list_path(&dir.path, dir.device), make_room)).collect();
+        if state.stop.load(Ordering::Acquire) || apply(state, &mut outdated, listings) {
+            return;
+        }
+    }
+}
+
+/// Route together what LISTINGS changed in the OUTDATED directories still
+/// watched, so a move between two of them pairs. False when a watch was
+/// added to one since, and they have to be listed again.
+fn apply(state: &State, outdated: &mut [Rereading], listings: Vec<io::Result<Listing>>) -> bool {
+    let mut shared = state.lock();
+    if shared.backend.registered_since(outdated) {
+        return false;
+    }
+    let mut records = Vec::new();
     let mut changes = Changes::default();
-    for &wd in &dirty {
-        if let Err(error) = shared.backend.refresh_dir(wd, &shared.table, &mut changes) {
-            let terminal = if is_fd_pressure(&error) {
-                let from_timer = timer_retries.contains(&wd);
-                let Backend { queue, dirs, .. } = &mut shared.backend;
-                dirs.get_mut(&wd).is_none_or(|dir| {
-                    dir.note_refresh_pressure(queue, wd, from_timer) == RefreshRetryOutcome::Exhausted
-                })
-            } else {
-                true
-            };
-            if terminal {
-                let mask = if error.kind() == io::ErrorKind::NotFound { IN_DELETE_SELF } else { IN_UNMOUNT };
-                records.push(Record { wd, mask, cookie: 0, name: Vec::new() });
-            }
+    for (dir, listing) in outdated.iter().zip(listings) {
+        let Shared { backend, table, .. } = &mut *shared;
+        if let Err(error) = listing.and_then(|listing| backend.apply_listing(dir.wd, listing, table, &mut changes))
+            && backend.reread_failed(dir, &error)
+        {
+            let mask = if error.kind() == io::ErrorKind::NotFound { IN_DELETE_SELF } else { IN_UNMOUNT };
+            records.push(Record { wd: dir.wd, mask, cookie: 0, name: Vec::new() });
         }
     }
     changes.emit(&mut records);
-    let mut out = Vec::new();
-    let mut rm = Vec::new();
-    shared.table.route(&records, host::monotonic(), &mut out, &mut rm);
+    route(&mut shared, state, &records);
     // A file stops on its own only when its directory changed, and a refresh
     // may have opened the last file that was sampled.
-    for wd in dirty {
-        shared.release(wd);
+    for dir in outdated {
+        shared.release(dir.wd);
     }
+    true
+}
+
+fn route(shared: &mut Shared, state: &State, records: &[Record]) {
+    let mut out = Vec::new();
+    let mut rm = Vec::new();
+    shared.table.route(records, host::monotonic(), &mut out, &mut rm);
     deliver(shared, state, out, rm);
 }
 

@@ -12,6 +12,11 @@ pub const CAP_TAILSCALE_DIRECT: u32 = 1 << 5;
 /// survive the client's disconnect.
 pub const CAP_PERSISTENT_PTY: u32 = 1 << 6;
 
+/// How much output of one process (`ProcSpawn`) the agent sends ahead of
+/// the client's `ProcAck`: beyond it the process waits on its own full pipe.
+/// The client acknowledges well before this much is owed.
+pub const PROC_WINDOW: usize = 1024 * 1024;
+
 mod wire_bytes {
     use std::fmt;
 
@@ -397,6 +402,7 @@ pub enum Request {
         pty: Option<(u16, u16)>,
         separate_stderr: bool,
     },
+    /// Answered once the process took the input, however long that takes.
     ProcInput {
         proc_id: u64,
         #[serde(with = "wire_bytes")]
@@ -457,6 +463,11 @@ pub enum Request {
     PtyClose {
         proc_id: u64,
     },
+    /// This much more of a session process's output left the client's queue.
+    ProcAck {
+        proc_id: u64,
+        bytes: u64,
+    },
 }
 
 /// Server-to-client RPC response.
@@ -470,8 +481,17 @@ pub enum Response {
     Text(String),
     OptText(Option<String>),
     TextList(Vec<String>),
-    Stat(Option<FileAttr>),
-    OpenProbe(OpenProbeResult),
+    /// Here and below, `watched` promises a `CacheInvalidate` for any change
+    /// to the answer, so that it stays good until one. Renaming a directory
+    /// above the one read is no such change: none of those is watched.
+    Stat {
+        attr: Option<FileAttr>,
+        watched: bool,
+    },
+    OpenProbe {
+        probe: OpenProbeResult,
+        watched: bool,
+    },
     DirListing {
         entries: Vec<DirEntry>,
         uid_names: Vec<(u32, String)>,
@@ -487,6 +507,7 @@ pub enum Response {
         #[serde(with = "wire_bytes")]
         sha256: Vec<u8>,
         unchanged: bool,
+        watched: bool,
     },
     WriteOk {
         written: u64,
@@ -494,8 +515,8 @@ pub enum Response {
     },
     FsInfo(FsInfo),
     Exec(ExecResult),
+    /// The process goes by the id of the `ProcSpawn` that asked for it.
     ProcSpawned {
-        proc_id: u64,
         pid: u32,
         tty_name: Option<String>,
     },
@@ -538,6 +559,11 @@ pub enum Event {
     PtyDetached {
         proc_id: u64,
     },
+    /// The agent no longer watches DIRS: a `watched` answer about one, or
+    /// about anything directly in it, is no longer promised.
+    CacheUnwatched {
+        dirs: Vec<String>,
+    },
 }
 
 #[cfg(test)]
@@ -554,10 +580,12 @@ mod tests {
         assert_eq!(postcard(&Request::SystemProcesses), [29]);
         assert_eq!(postcard(&Request::PtyList), [31]);
         assert_eq!(postcard(&Request::PtyClose { proc_id: 3 }), [34, 3]);
+        assert_eq!(postcard(&Request::ProcAck { proc_id: 3, bytes: 9 }), [35, 3, 9]);
         assert_eq!(postcard(&Response::SysProcs(Vec::new())), [18, 0]);
         assert_eq!(postcard(&Response::PtyList(Vec::new())), [20, 0]);
         assert_eq!(postcard(&Event::CacheInvalidate { paths: Vec::new() }), [3, 0]);
         assert_eq!(postcard(&Event::PtyDetached { proc_id: 2 }), [4, 2]);
+        assert_eq!(postcard(&Event::CacheUnwatched { dirs: Vec::new() }), [5, 0]);
     }
 
     #[test]

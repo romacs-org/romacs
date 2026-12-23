@@ -1733,8 +1733,9 @@ performance guarantee.
 review history with the fsrs-rs optimizer, as Anki does, and reports
 what the history supports: nothing yet, the four initial stabilities, or
 every weight.  Themata migrated with earlier repetitions take no part,
-since their first review in Gnosis is not their first review.  It writes
-nothing; scheduling keeps the default parameters.
+since their first review in Gnosis is not their first review.  =C-g=
+ends a long fit.  It writes nothing; scheduling keeps the default
+parameters.
 
 Agents read the schedule through the =gnosis_study= tool's =schedule=
 action: due and overdue counts, the active retention, exam coverage

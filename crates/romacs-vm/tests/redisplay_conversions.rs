@@ -562,8 +562,10 @@ impl romacs_vm::DisplayHost for Decoder {
     fn open_font(&mut self, entity: &romacs_vm::FontEntity, size: i64) -> Option<romacs_vm::OpenedFont> { self.pgtk.open_font(entity, size) }
     fn char_font(&mut self, face: &romacs_vm::FaceFont, ch: char) -> Option<(romacs_vm::OpenedFont, u32)> { self.pgtk.char_font(face, ch) }
     fn decode_image(&mut self, query: romacs_vm::ImageQuery) -> Result<romacs_vm::ImageFacts, String> {
-        let romacs_vm::ImageSource::File(path) = query.source else { return Err("no file".into()) };
-        let bytes = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        let bytes = match query.source {
+            romacs_vm::ImageSource::File(path) => std::fs::metadata(path).map_err(|e| e.to_string())?.len(),
+            romacs_vm::ImageSource::Data { bytes, .. } => bytes.len() as u64,
+        };
         let width = u32::try_from(bytes).map_err(|e| e.to_string())?;
         self.next += 1;
         Ok(romacs_vm::ImageFacts { id: self.next, width, height: 20, mask: false, metadata: romacs_display_protocol::image::ImageEmbeddedMetadata::EMPTY, pending: false, background: None })
@@ -844,6 +846,115 @@ fn a_string_no_row_shows_written_in_place_converts_no_window() {
     }
     assert_eq!(s.count("windows-rebuilt"), rebuilt);
     assert!(s.count("windows-reused") >= reused + 4);
+}
+/// So it is where the window shows other strings, until one of those is
+/// written.
+#[test]
+fn only_a_shown_string_written_in_place_converts_a_window_showing_strings() {
+    let mut s = session();
+    s.eval("(setq-default mode-line-format \"band\")");
+    tricky(&mut s, false);
+    s.eval(r#"(progn (setq unshown (copy-sequence "elsewhere") shown (copy-sequence "shown"))
+                (overlay-put (make-overlay 3 3) 'before-string shown))"#);
+    for _ in 0..2 { s.eval("(forward-char 1)"); s.paint(); }
+    let mut rebuilds = |form: &str| {
+        let before = s.count("windows-rebuilt");
+        for _ in 0..4 {
+            s.eval(&format!("(progn {form} (forward-char 1))"));
+            s.paint();
+        }
+        s.count("windows-rebuilt") - before
+    };
+    assert_eq!(rebuilds("(aset unshown 0 ?X) (put-text-property 0 3 'face 'bold unshown) (fillarray unshown ?Y)"), 0);
+    assert_eq!(rebuilds("(aset shown 0 ?X)"), 4);
+}
+/// Each of CHANGES to what MAKE shows beside a string, written in place with
+/// point still, shows as in the twin's forced redisplay.
+fn compare_writes(new: fn() -> Session, make: &str, changes: &[&str]) {
+    let (mut reuses, mut full) = (new(), new());
+    for s in [&mut reuses, &mut full] {
+        s.eval("(setq-default mode-line-format \"band\")");
+        tricky(s, false);
+        s.eval("(overlay-put (make-overlay 3 3) 'before-string \"shown\")");
+        s.eval(make);
+        for _ in 0..3 { s.paint(); }
+    }
+    for change in changes {
+        let before = reuses.shown();
+        for s in [&mut reuses, &mut full] { s.eval(change); }
+        full.eval("(force-window-update)");
+        let (shown, forced) = (reuses.shown(), full.shown());
+        assert_ne!(before, shown, "{change} shows");
+        assert_eq!(shown, forced, "{change} shows as a full redisplay shows it");
+    }
+}
+/// The mini-window splices its overlay strings in itself: what their face
+/// lists hold is read as an element's is.
+#[test]
+fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
+    compare_writes(session, r##"(with-current-buffer (window-buffer (minibuffer-window))
+        (insert "M-x fi")
+        (setq colour (copy-sequence "#102030"))
+        (overlay-put (make-overlay (point-min) (point-max)) 'after-string
+                     (propertize "find" 'face (list :foreground colour))))"##, &["(aset colour 1 ?f)", "(aset colour 3 ?f)"]);
+}
+/// Where the acronym ends at its first character past ASCII, its box narrows.
+#[test]
+fn a_glyphless_acronym_written_in_place_shows() {
+    compare_writes(session, r#"(aset glyphless-char-display ?z (setq acronym (copy-sequence "ZEDS")))"#, &["(aset acronym 1 ?\\u00e9)"]);
+}
+/// An image's file, named by a string its spec holds.
+#[test]
+fn an_image_file_name_written_in_place_shows() {
+    let (first, then) = (scratch("named-a"), scratch("named-b"));
+    std::fs::write(&first, [b'x'; 12]).unwrap();
+    std::fs::write(&then, [b'x'; 40]).unwrap();
+    compare_writes(imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
+                   &["(aset file (1- (length file)) ?b)"]);
+    for file in [first, then] { std::fs::remove_file(file).unwrap(); }
+}
+/// So do a row of an XBM's data and a mask's colour, which a vector and a
+/// list in the spec hold. Beside a plain image, unwritten, they leave their
+/// window reused.
+#[test]
+fn a_string_nested_in_an_image_spec_written_in_place_shows() {
+    let file = scratch("nested");
+    std::fs::write(&file, [b'x'; 12]).unwrap();
+    let make = format!(r##"(progn (setq row (copy-sequence "A") colour (copy-sequence "#102030"))
+        (put-text-property 15 18 'display (list 'image :type 'xbm :data-width 8 :data-height 2 :data (vector row "B")))
+        (put-text-property 45 48 'display (list 'image :type 'png :file {file:?} :mask (list 'heuristic colour)))
+        (put-text-property 75 78 'display '(image :type png :file {file:?} :ascent center :margin (2 . 3))))"##);
+    compare_writes(imaged, &make, &["(aset row 0 ?C)", "(aset colour 1 ?f)"]);
+    let mut s = imaged();
+    s.eval("(setq-default mode-line-format \"band\")");
+    tricky(&mut s, false);
+    s.eval(&make);
+    for _ in 0..3 { s.paint(); }
+    assert_eq!(s.painted().0[0].images.len(), 3, "the images show");
+    let rebuilt = s.count("windows-rebuilt");
+    for _ in 0..4 { s.eval("(forward-char 1)"); s.paint(); }
+    assert_eq!(s.count("windows-rebuilt"), rebuilt, "the window is reused");
+    std::fs::remove_file(file).unwrap();
+}
+/// A window measured with the acronym a character no font has shows as, or
+/// with a string that is none until a byte of it is written. Only that
+/// window has text to convert.
+#[test]
+fn a_no_font_acronym_written_in_place_converts_a_window_measured_with_it() {
+    for (acronym, write) in [(r#"(copy-sequence "NONE")"#, "(aset acronym 0 ?X)"), ("(unibyte-string ?N 200 ?E)", "(aset acronym 1 ?O)")] {
+        let mut s = session();
+        s.eval("(setq-default mode-line-format \"band\")");
+        tricky(&mut s, true);
+        s.eval(&format!(r#"(progn (aset glyphless-char-display ?z "ZED")
+                    (set-char-table-extra-slot glyphless-char-display 0 (setq acronym {acronym})))"#));
+        for _ in 0..3 { s.paint(); }
+        let converted = s.count("window-text-bytes");
+        s.paint();
+        assert_eq!(s.count("window-text-bytes"), converted, "{acronym}: the window is reused");
+        s.eval(write);
+        s.paint();
+        assert!(s.count("window-text-bytes") > converted, "{acronym}: the window is measured again");
+    }
 }
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {

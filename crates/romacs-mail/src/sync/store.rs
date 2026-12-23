@@ -4,7 +4,7 @@
 use super::flags::Flags;
 use super::plan::{FolderState, Pair};
 use crate::db::files::{only_in_archive_export_folders, only_in_spam_folders};
-use crate::db::index::{index_files, indexed_message_of};
+use crate::db::index::{index_files, indexed_message_of, parse_files};
 use crate::db::tag::apply_tags_to;
 use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename};
 use crate::model::{MailConfig, MailError};
@@ -150,25 +150,27 @@ fn index_commit_files(
     if all_new.is_empty() {
         return Ok(());
     }
-    let mut files: Vec<(String, PathBuf)> = Vec::with_capacity(all_new.len());
+    let named: Vec<_> = all_new.iter().map(|path| (local_folder.to_owned(), path.clone())).collect();
+    // A file that cannot be read now is left to the next rescan.
+    let (mut files, _) = parse_files(&named);
     let mut known = Vec::new();
     let mut rescued = Vec::new();
-    for path in all_new {
-        let path = match indexed_message_of(conn, path)? {
-            Some(msg) if only_in_archive_export_folders(conn, msg.0)? => path.clone(),
-            Some(msg) => {
-                if is_inbox_folder(local_folder) && only_in_spam_folders(conn, msg.0)? {
-                    rescued.push(msg);
-                } else {
-                    known.push(msg);
-                }
-                match_message_flags(conn, path, msg.0)?
-            }
-            None => path.clone(),
-        };
-        files.push((local_folder.to_owned(), path));
+    for file in &mut files {
+        let Some(msg) = indexed_message_of(conn, file)? else { continue };
+        if only_in_archive_export_folders(conn, msg.0)? {
+            continue;
+        }
+        if is_inbox_folder(local_folder) && only_in_spam_folders(conn, msg.0)? {
+            rescued.push(msg);
+        } else {
+            known.push(msg);
+        }
+        if let Some(path) = match_message_flags(conn, file.path(), msg.0)? {
+            file.renamed(&path);
+        }
     }
-    out.changed_threads = index_files(conn, config, &files, sync_tags)?.changed_threads;
+    let paths: Vec<PathBuf> = files.iter().map(|file| file.path().to_owned()).collect();
+    out.changed_threads = index_files(conn, config, files, sync_tags)?.changed_threads;
     if is_inbox_folder(local_folder) && (!known.is_empty() || !rescued.is_empty()) {
         let inbox = ["inbox".to_owned()];
         if !known.is_empty() {
@@ -183,7 +185,6 @@ fn index_commit_files(
         out.changed_threads.sort_unstable();
         out.changed_threads.dedup();
     }
-    let paths: Vec<PathBuf> = files.into_iter().map(|(_, p)| p).collect();
     (out.inbox_arrivals, out.new_threads) = inbox_arrivals(conn, &paths)?;
     Ok(())
 }
@@ -319,15 +320,15 @@ fn is_inbox_folder(folder: &str) -> bool {
 
 /// A new file of a message the index already has takes the message's flags
 /// (its tags win over the copy's), so later two-way passes agree.  Returns
-/// the file's path after the rename; where another has that name it keeps its own.
-fn match_message_flags(conn: &Connection, path: &Path, message: i64) -> Result<PathBuf, MailError> {
+/// the file's new path; none where it has them or another file has that name.
+fn match_message_flags(conn: &Connection, path: &Path, message: i64) -> Result<Option<PathBuf>, MailError> {
     let mut stmt = conn.prepare_cached("SELECT tag FROM tags WHERE message_id = ?1")?;
     let tags = stmt
         .query_map([message], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     match plan_flag_rename(path, &tags) {
-        Some(to) if !is_taken(apply_flag_rename(path, &to))? => Ok(to),
-        _ => Ok(path.to_path_buf()),
+        Some(to) if !is_taken(apply_flag_rename(path, &to))? => Ok(Some(to)),
+        _ => Ok(None),
     }
 }
 

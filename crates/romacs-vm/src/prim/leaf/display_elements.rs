@@ -437,7 +437,7 @@ impl<'l, 'a> Source<'l, 'a> {
     /// A string's characters with its own invisible and, unless it came
     /// from a display property, display properties.
     fn string(&mut self, string: Value, origin: Origin) -> R<()> {
-        self.leaf.vm.note_string();
+        self.leaf.vm.note_string(string);
         let (chars, unibyte) = self.string_chars(string)?;
         if self.look.unibyte_via_language && unibyte && chars.iter().any(|&(_, c)| c > 0x7f) {
             return Err(unsupported("of a unibyte string with `unibyte-display-via-language-environment'"));
@@ -516,11 +516,16 @@ impl<'l, 'a> Source<'l, 'a> {
         // image.el animates an image by changing its `:index' in place and
         // forcing only the buffer it names (`image-show-frame'): a window
         // showing one is not reused, another view of it included. A still
-        // image's spec is not copied: its property is read by the key.
+        // image's spec is not copied: its property is read by the key, and
+        // what it holds (a file's name, rows of data, a mask's colour) can
+        // be written in place.
         match self.leaf.pair(spec) {
             Some((head, plist)) if head == s.image => {
                 let (animate, index) = (self.leaf.intern(":animate-buffer"), self.leaf.intern(":index"));
                 if self.leaf.plist_value(plist, animate) != Value::NIL || self.leaf.plist_value(plist, index) != Value::NIL { self.leaf.vm.note_unknown(); }
+                for value in self.leaf.vm.list_values(plist).unwrap_or_default() {
+                    if self.leaf.vm.str_view(value).is_some() { self.leaf.vm.note_string(value); } else { self.leaf.vm.note_read(value); }
+                }
             }
             _ => self.leaf.vm.note_read(spec),
         }

@@ -708,6 +708,13 @@ impl Vm {
                 unreachable!()
             };
             w.viewport.record_end(distance);
+            // The next frame shows the scroll this one's bands asked for. It
+            // is not asked for here: a band that picks a new one each time
+            // would paint forever.
+            if let Some(next) = w.pending_vscroll.take() && next != w.vscroll_px {
+                w.vscroll_px = next;
+                self.display_state.version += 1;
+            }
         }
         Ok(())
     }

@@ -153,14 +153,21 @@ if unsafe."
   (let ((res (romacs-agent--agy-walk-path root segments kind)))
     (and (stringp res) res)))
 
+(defvar romacs-agent--agy-unread nil
+  "Non-nil once a file of the brain could not be read: it may be half
+written, and finished with no directory's time changed.  Each scan binds
+it (`romacs-agent--agy-settled-subagents').")
+
 (defun romacs-agent--agy-read-json (file)
-  "Parse JSON object from regular FILE, or nil on error."
-  (ignore-errors
-    (with-temp-buffer
-      (let ((coding-system-for-read 'utf-8))
-        (insert-file-contents file))
-      (let ((obj (json-parse-buffer :object-type 'hash-table :null-object nil :false-object nil)))
-        (and (hash-table-p obj) obj)))))
+  "Parse JSON object from regular FILE, or nil on error, noted in
+`romacs-agent--agy-unread'."
+  (condition-case nil
+      (with-temp-buffer
+        (let ((coding-system-for-read 'utf-8))
+          (insert-file-contents file))
+        (let ((obj (json-parse-buffer :object-type 'hash-table :null-object nil :false-object nil)))
+          (and (hash-table-p obj) obj)))
+    (error (setq romacs-agent--agy-unread t) nil)))
 
 (defun romacs-agent--agy-session-root (session &optional sid)
   "Return `(ROOT . SID)' for SESSION's live profile root, or nil."
@@ -189,10 +196,12 @@ if unsafe."
 ;;; Subagent and inbox readers
 
 (defun romacs-agent--agy-read-subagents (sys-dir)
-  "Read subagent descriptor records under SYS-DIR, or nil."
+  "Read subagent descriptor records under SYS-DIR, or nil, a failed listing
+noted in `romacs-agent--agy-unread'."
   (when-let* ((sub-dir (romacs-agent--agy-safe-path sys-dir '("subagents") 'directory))
               (files (let ((case-fold-search nil))
-                       (ignore-errors (directory-files sub-dir nil "\\.json\\'" t)))))
+                       (condition-case nil (directory-files sub-dir nil "\\.json\\'" t)
+                         (error (setq romacs-agent--agy-unread t) nil)))))
     (cl-loop for name in files
              for stem = (file-name-sans-extension name)
              for path = (and (romacs-agent--agy-native-id-p stem)
@@ -210,7 +219,7 @@ if unsafe."
   (condition-case nil
       (let ((case-fold-search nil))
         (cl-remove "read.json" (directory-files msg-dir nil "\\.json\\'" t) :test #'equal))
-    (error 'error)))
+    (error (setq romacs-agent--agy-unread t) 'error)))
 
 (defun romacs-agent--agy-parent-replies (sys-dir)
   "Hash table of child id to latest reply timestamp in SYS-DIR/messages, or nil."
@@ -325,7 +334,8 @@ directories across CLI and ACP profile variants."
 (defun romacs-agent--agy-settled-subagents (session state)
   "Inspect AGY brain records for active subagents in SESSION under STATE.
 Returns nil when directory and known-child mtimes match `:brain-stamp', or
-a plist `(:settled ALIST :matched-ids ALIST :brain-stamp STAMP)'."
+a plist `(:settled ALIST :matched-ids ALIST :brain-stamp STAMP)', STAMP
+nil when a file could not be read: the next scan reads it again."
   (when-let* ((info (romacs-agent--agy-session-brain session))
               (root (car info))
               (variant (cadr info))
@@ -333,7 +343,8 @@ a plist `(:settled ALIST :matched-ids ALIST :brain-stamp STAMP)'."
               (subagents (plist-get state :subagents))
               (stamp (romacs-agent--agy-brain-stamp root variant sys-dir subagents))
               ((not (equal stamp (plist-get state :brain-stamp)))))
-    (let* ((records (romacs-agent--agy-read-subagents sys-dir))
+    (let* ((romacs-agent--agy-unread nil)
+           (records (romacs-agent--agy-read-subagents sys-dir))
            (matched (and records (romacs-agent--agy-match-subagents
                                   subagents records (plist-get state :seen-subagents))))
            (matched-ids (mapcar (lambda (p) (cons (car p) (plist-get (cdr p) :id))) matched))
@@ -352,7 +363,7 @@ a plist `(:settled ALIST :matched-ids ALIST :brain-stamp STAMP)'."
                                unless (assoc (car entry) settled)
                                collect (let ((cid (or (nth 1 entry) (cdr (assoc (car entry) matched-ids)))))
                                          (list (car entry) cid (nth 2 entry) (nth 3 entry)))))
-           (next-stamp (and remaining (equal remaining subagents) stamp)))
+           (next-stamp (and remaining (equal remaining subagents) (not romacs-agent--agy-unread) stamp)))
       (list :settled settled :matched-ids matched-ids :brain-stamp next-stamp))))
 
 (defun romacs-agent--agy-settle-subagents (state scan)

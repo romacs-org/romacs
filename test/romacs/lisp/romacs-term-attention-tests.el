@@ -307,6 +307,36 @@
           (let ((romacs-term--closing t) (kill-buffer-query-functions nil))
             (kill-buffer b-two)))))))
 
+(ert-deftest romacs-term-attention-hidden-list-waits-to-be-shown ()
+  "A list no window shows is not drawn, and is current once one does."
+  (romacs-term-attention-tests--with-terms
+      ((b-one "*term-hidden-one*" 611))
+    (romacs-term-attention-list)
+    (set-window-buffer (selected-window) b-one)
+    (let* ((list-buf (get-buffer romacs-term-attention-buffer-name))
+           (draws 0)
+           (note (lambda (&rest _) (cl-incf draws)))
+           (b-two nil))
+      (cl-flet ((listed () (with-current-buffer list-buf
+                             (cl-find b-two (romacs-list-shown-rows) :key (lambda (r) (plist-get r :id))))))
+        (unwind-protect
+            (progn
+              (should-not (get-buffer-window list-buf t))
+              (advice-add 'romacs-term-attention--redraw :before note)
+              (setq b-two (romacs-term-attention-tests--make-term "*term-hidden-two*" 612))
+              (with-current-buffer b-two (run-hooks 'romacs-term-mode-hook))
+              (should (= draws 0))
+              (should-not (listed))
+              (set-window-buffer (selected-window) list-buf)
+              (with-current-buffer list-buf
+                (run-hook-with-args 'window-buffer-change-functions (selected-window)))
+              (should (> draws 0))
+              (should (listed)))
+          (advice-remove 'romacs-term-attention--redraw note)
+          (when (buffer-live-p b-two)
+            (let ((romacs-term--closing t) (kill-buffer-query-functions nil))
+              (kill-buffer b-two))))))))
+
 (defmacro romacs-term-attention-tests--with-stub-host (&rest body)
   "Run BODY with the native terminal calls stubbed: a terminal starts exited."
   (declare (indent 0) (debug t))

@@ -69,7 +69,7 @@ to start while it is still warm.")
 (defun romacs-agent-idle--tick ()
   "Compact every thread due now."
   (let ((now (float-time)))
-    (dolist (session (romacs-agent-sessions))
+    (dolist (session (hash-table-values romacs-agent--sessions))
       (when (romacs-agent-idle-due-p session now)
         (condition-case err (romacs-agent-idle--compact session)
           (error (message "Romacs could not compact %s: %s" (romacs-agent-title session) (error-message-string err))))))))

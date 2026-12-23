@@ -23,7 +23,7 @@ impl FrameGlyphBuffer {
         Self { width, height, rows: glyphs.into(), ..Self::unreserved() }
     }
 
-    /// An empty buffer that has allocated nothing.
+    /// An empty buffer, no room reserved in it.
     // SMELL(long-function): one line per field of the buffer, which was
     // `new`'s body; `new` and `with_glyphs` build on it.
     fn unreserved() -> Self {
@@ -53,7 +53,7 @@ impl FrameGlyphBuffer {
             rounded_fills: Vec::new(),
             window_cursors: Vec::new(),
             cursor_blinked_off: false,
-            faces: HashMap::default(),
+            faces: crate::face::FrameFaceMap::default(),
             font_catalog_generation: crate::font::FontCatalogGeneration::default(),
             fonts: crate::font::ResolvedFontTable::default(),
             char_fonts: crate::font::CharFontTable::default(),
