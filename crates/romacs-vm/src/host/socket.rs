@@ -11,12 +11,14 @@ use super::{bytes, os, sys};
 /// HOST:PORT's addresses, from the C library's resolver.
 ///
 /// # Errors
-/// A world build returns `EPERM`. Otherwise propagates address resolution
-/// errors.
+/// Returns the world build refusal or the resolver's own message.
 // HOST(block): asks the resolver, which can wait on a DNS server
-pub fn resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
-    gate(|| format!("resolve {host}:{port}"))?;
+pub fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    // What std writes before the resolver's message.
+    const STD: &str = "failed to lookup address information: ";
+    gate(|| format!("resolve {host}:{port}")).map_err(|e| e.to_string())?;
     blocking("resolve", "block", || (host, port).to_socket_addrs().map(Iterator::collect))
+        .map_err(|e| e.to_string().trim_start_matches(STD).to_owned())
 }
 
 /// NAME's IP addresses as the C library's resolver gives them, one for each

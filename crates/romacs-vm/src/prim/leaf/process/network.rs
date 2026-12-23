@@ -31,7 +31,6 @@ pub(crate) struct Socket {
 pub(crate) enum OpenError {
     Name(String),
     Bind(io::Error),
-    Unresolved,
     Failed(io::Error),
 }
 
@@ -39,11 +38,11 @@ pub(crate) enum OpenError {
 /// asked parks: DNS can take as long as its servers' timeouts, and a peer
 /// as long to answer.
 pub(crate) enum Resolved {
-    /// The addresses for a server or a `:nowait` client, none when it found
-    /// no such name.
+    /// The addresses for a server or a `:nowait` client, never none.
     Peers(Vec<SocketAddr>),
     /// A client's connection, no process's yet: no other turn can see it
-    /// half made, and one nobody wants any more closes.
+    /// half made, and one nobody wants any more closes. Or why any of the
+    /// three got no address.
     Connected(Result<Socket, OpenError>),
     /// `network-lookup-address-info`'s NAME and its addresses, or why not.
     Hosts(String, Result<Vec<IpAddr>, String>),
@@ -70,7 +69,7 @@ impl Parked for Resolved {
 /// Listen on, or start to connect to, the first of ADDRS that takes it.
 fn inet_socket(mut addrs: Vec<SocketAddr>, server: bool) -> Result<Socket, OpenError> {
     addrs.reverse();
-    let mut last = OpenError::Unresolved;
+    let mut last = OpenError::Failed(io::Error::from_raw_os_error(libc::EADDRNOTAVAIL));
     while let Some(addr) = addrs.pop() {
         let opened = if server { host::listen(addr).map(OwnedFd::from) } else { host::connect_nonblocking(addr) };
         match opened {
@@ -87,7 +86,7 @@ const SLICE: Duration = Duration::from_millis(50);
 
 /// Connect to the first of ADDRS that answers, until STOP gives up.
 fn connect(addrs: Vec<SocketAddr>, stop: &mut dyn FnMut() -> bool) -> Result<Socket, OpenError> {
-    let mut last = OpenError::Unresolved;
+    let mut last = OpenError::Failed(io::Error::from_raw_os_error(libc::EADDRNOTAVAIL));
     for addr in addrs {
         if stop() { break; }
         match connect_one(addr, stop) {
@@ -164,9 +163,15 @@ impl Leaf<'_> {
             Target::Inet { host, port, family } => {
                 let quick = !connects && host.parse::<IpAddr>().is_ok();
                 self.resolve(host, quick, &args, move |host, stop| {
-                    let mut peers = host::resolve(host, port).unwrap_or_default();
-                    if let Some(v6) = family { peers.retain(|a| a.is_ipv6() == v6); }
-                    if connects { Resolved::Connected(connect(peers, stop)) } else { Resolved::Peers(peers) }
+                    let found = host::resolve(host, port).and_then(|mut peers| {
+                        if let Some(v6) = family { peers.retain(|a| a.is_ipv6() == v6); }
+                        if peers.is_empty() { Err("Address family for hostname not supported".into()) } else { Ok(peers) }
+                    });
+                    match found {
+                        Ok(peers) if connects => Resolved::Connected(connect(peers, stop)),
+                        Ok(peers) => Resolved::Peers(peers),
+                        Err(reason) => Resolved::Connected(Err(OpenError::Name(format!("{host}/{port} {reason}")))),
+                    }
                 })
             }
         }
@@ -245,13 +250,6 @@ impl Leaf<'_> {
         match error {
             OpenError::Name(message) => Err(Fault::Error(message)),
             OpenError::Bind(e) => Err(self.file_errno("Cannot bind server socket", &e)),
-            OpenError::Unresolved => {
-                let message = self.string(failed);
-                let text = self.string("Name or service not known");
-                let tail = self.cons(text, contact);
-                let data = self.cons(message, tail);
-                Err(Fault::Signal(self.intern("file-error"), data))
-            }
             OpenError::Failed(e) => match self.file_errno_data(failed, &e, contact) {
                 Fault::Signal(condition, data) if nowait => {
                     let failed = self.intern("failed");
@@ -400,7 +398,7 @@ mod tests {
         std::fs::write(&name, "").unwrap();
         resumed(&mut vm, step);
         assert_eq!(text(&mut vm, "(list r (process-list))"),
-                   format!("((file-error \"make client process failed\" \"Name or service not known\" :name \"c\" :host {host:?} :service 9) nil)"));
+                   format!("((error \"{host}/9 {}\") nil)", if cfg!(target_os = "macos") { "nodename nor servname provided, or not known" } else { "Name or service not known" }));
         assert!(vm.subprocesses.resolving.is_empty(), "no residual ticket");
     }
 
