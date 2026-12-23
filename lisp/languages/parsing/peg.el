@@ -1,4 +1,4 @@
-;;; peg.el --- Parsing Expression Grammars in Emacs Lisp  -*- lexical-binding:t -*-
+;;; peg.el --- Parsing Expression Grammars in Lisp  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 2008-2026 Free Software Foundation, Inc.
 ;;
@@ -664,7 +664,7 @@ rulesets defined previously with `define-peg-ruleset'."
 
 ;; This is the main translation function.
 (defun peg-translate-exp (exp)
-  "Return the Emacs Lisp code to match the PE EXP."
+  "Return the Lisp code to match the PE EXP."
   ;; FIXME: This expansion basically duplicates `exp' in the output, which is
   ;; a serious problem because it's done recursively, so it makes the output
   ;; code's size exponentially larger than the input!

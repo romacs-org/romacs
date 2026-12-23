@@ -128,9 +128,9 @@ macOS/GNUstep and MS-Windows, ignore this option."
 
 (defcustom system-taskbar-dbus-desktop-file-name "emacsclient"
   "D-Bus desktop file base name for the system taskbar destination.
-This should be the base name of the desktop file used to launch an Emacs
+This should be the base name of the desktop file used to launch a Romacs
 instance.  For example, if your launcher desktop file is called
-\"emacs.desktop\", this option should be \"emacs\"."
+\"romacs.desktop\", this option should be \"romacs\"."
   :type 'string
   :version "31.1")
 
@@ -181,7 +181,7 @@ to find what works for your system."
            (setq system-taskbar--back-end nil)))))
 
 (defun system-taskbar-badge (&optional count)
-  "Display COUNT as an overlay on the system taskbar Emacs icon.
+  "Display COUNT as an overlay on the system taskbar Romacs icon.
 If COUNT is an integer, display that.
 If COUNT is a string on back ends that support strings, display that.
 The string should be short.
@@ -196,7 +196,7 @@ If COUNT is nil or an empty string, remove the counter."
 URGENCY can be one of the symbols `informational', or `critical'.
 If URGENCY is nil, clear the attention indicator.
 
-The attention indicator is cleared by the earliest of bringing the Emacs
+The attention indicator is cleared by the earliest of bringing the Romacs
 GUI into focus, or after TIMEOUT seconds.  If TIMEOUT is nil, the system
 GUI behavior has priority.
 
@@ -236,7 +236,7 @@ Return t if the back end is initialized, or nil.")
   "Disable the system taskbar back end.")
 
 (cl-defgeneric system-taskbar--badge (&optional count)
-  "Display COUNT as an overlay on the system taskbar Emacs icon.
+  "Display COUNT as an overlay on the system taskbar Romacs icon.
 If COUNT is an integer, display that.
 If COUNT is a string on back ends that support strings, display that.
 The string should be short.
@@ -249,13 +249,13 @@ If COUNT is nil or an empty string, remove the counter.")
 URGENCY can be one of the symbols `informational', or `critical'.
 If URGENCY is nil, clear the attention indicator.
 
-The attention indicator is cleared by the earliest of bringing the Emacs
+The attention indicator is cleared by the earliest of bringing the Romacs
 GUI into focus, or after TIMEOUT seconds.  If TIMEOUT is nil, the system
 GUI behavior has priority.
 
 On some back ends, `critical' has the same effect as `informational'.
 
-On some back ends, attention will be displayed only if Emacs is not the
+On some back ends, attention will be displayed only if Romacs is not the
 currently focused application.")
 
 (cl-defgeneric system-taskbar--progress (&optional progress)
@@ -349,7 +349,7 @@ Return nil if no response within `system-taskbar-dbus-timeout'."
 (cl-defmethod system-taskbar--badge (&context
                                      (system-taskbar--back-end (eql 'dbus))
                                      &optional count)
-  "Display COUNT as an overlay on the system taskbar Emacs icon.
+  "Display COUNT as an overlay on the system taskbar Romacs icon.
 If COUNT is an integer, display that.  If COUNT is a string, convert it
 to an integer, or nil if that fails.  If COUNT is any other type, use
 nil.  If COUNT is nil or an empty string, remove the badge.
@@ -371,7 +371,7 @@ Note: The Unity D-Bus protocol supports only integer badges."
 (cl-defmethod system-taskbar--attention (&context
                                          (system-taskbar--back-end (eql 'dbus))
                                          &optional urgency timeout)
-  "Request URGENCY user attention on the system taskbar Emacs icon.
+  "Request URGENCY user attention on the system taskbar Romacs icon.
 The request will time out within the TIMEOUT seconds interval.
 The Unity D-Bus protocol does not support differentiated urgency levels."
   (setq system-taskbar--dbus-attention urgency)

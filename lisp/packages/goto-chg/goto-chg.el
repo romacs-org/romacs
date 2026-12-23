@@ -111,7 +111,7 @@ glc-default-span tells how far around a visited point not to visit again.")
 ;;todo: Find begin and end of line, then use it somewhere
 
 (defun glc-fixup-edit (e)
-  "Convert an Emacs 27.1-style combined change to a regular edit."
+  "Convert a combined-change undo entry to a regular edit."
   (when (and (consp e)
              (eq (car e) 'apply)
              (not (functionp (cadr e)))

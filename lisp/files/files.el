@@ -97,12 +97,12 @@ appropriate for the filesystem used for FILENAME."
   "Non-nil means make a backup of a file the first time it is saved.
 This can be done by renaming the file or by copying.
 
-Renaming means that Emacs renames the existing file so that it is a
+Renaming means that Romacs renames the existing file so that it is a
 backup file, then writes the buffer into a new file.  Any other names
 that the old file had will now refer to the backup file.  The new file
 is owned by you and its group is defaulted.
 
-Copying means that Emacs copies the existing file into the backup
+Copying means that Romacs copies the existing file into the backup
 file, then writes the buffer on top of the existing file.  Any other
 names that the old file had will now refer to the new (edited) file.
 The file's owner and group are unchanged.
@@ -165,7 +165,7 @@ This variable is relevant only if `backup-by-copying' and
 Called with an absolute file name as argument, it returns t to enable backup.")
 
 (defcustom buffer-offer-save nil
-  "Non-nil in a buffer means always offer to save buffer on exiting Emacs.
+  "Non-nil in a buffer means always offer to save buffer on exiting Romacs.
 Do so even if the buffer is not visiting a file.
 Automatically local in all buffers.
 
@@ -176,7 +176,7 @@ Note that this option has no effect on `kill-buffer';
 if you want to control what happens when a buffer is killed,
 use `kill-buffer-query-functions'."
   :type '(choice (const :tag "Never" nil)
-                 (const :tag "On Emacs exit" t)
+                 (const :tag "On exit" t)
                  (const :tag "Whenever save-some-buffers is called" always))
   :local 'permanent
   :group 'backup)
@@ -268,7 +268,7 @@ Yet, at the same time, saving a precious file
 breaks any hard links between it and other files.
 
 This feature is advisory: for example, if the directory in which the
-file is being saved is not writable, Emacs may ignore a non-nil value
+file is being saved is not writable, Romacs may ignore a non-nil value
 of `file-precious-flag' and write directly into the file.
 
 See also: `break-hardlink-on-save' and `file-preserve-symlinks-on-save'."
@@ -332,7 +332,7 @@ versioned (a.k.a. \"numbered\") backup files."
 
 (defcustom kept-old-versions 2
   "Number of oldest versions to keep when a new numbered backup is made.
-See `version-control' for how Emacs decides when to make numbered backups."
+See `version-control' for how Romacs decides when to make numbered backups."
   :type 'natnum
   :safe #'natnump
   :group 'backup)
@@ -340,7 +340,7 @@ See `version-control' for how Emacs decides when to make numbered backups."
 (defcustom kept-new-versions 2
   "Number of newest versions to keep when a new numbered backup is made.
 Includes the new backup.  Must be greater than 0.
-See `version-control' for how Emacs decides when to make numbered backups."
+See `version-control' for how Romacs decides when to make numbered backups."
   :type 'natnum
   :safe #'natnump
   :group 'backup)
@@ -409,9 +409,9 @@ REGEXP is a regular expression to match against the file name.
 If it matches, `replace-match' is used to replace the
 matching part with REPLACEMENT.
 
-If the optional element UNIQUIFY is nil, Emacs does not check for
+If the optional element UNIQUIFY is nil, Romacs does not check for
 file name clashes, so using that is not recommended.  If UNIQUIFY
-is one of the members of `secure-hash-algorithms', Emacs
+is one of the members of `secure-hash-algorithms', Romacs
 constructs the nondirectory part of the auto-save file name by
 applying that `secure-hash' to the buffer file name.  This avoids
 any risk of excessively long file names.  Finally, if UNIQUIFY is
@@ -446,7 +446,7 @@ ignored."
 
 (defcustom auto-save-visited-interval 5
   "Interval in seconds for `auto-save-visited-mode'.
-If `auto-save-visited-mode' is enabled, Emacs will save all
+If `auto-save-visited-mode' is enabled, Romacs will save all
 buffers visiting a file to the visited file after it has been
 idle for `auto-save-visited-interval' seconds."
   :group 'auto-save
@@ -509,9 +509,7 @@ You can also set the buffer-local value of the variable
 `auto-save-visited-mode' to nil.  A buffer where the buffer-local
 value of this variable is nil is ignored for the purpose of
 `auto-save-visited-mode', even if `auto-save-visited-mode' is
-enabled.
-
-For more details, see Info node `(emacs) Auto Save Files'."
+enabled."
   :group 'auto-save
   :global t
   (when auto-save--timer (cancel-timer auto-save--timer))
@@ -534,7 +532,7 @@ For more details, see Info node `(emacs) Auto Save Files'."
 ;; above, while still catching code that _sets_ the variable to get
 ;; the same effect as the new auto-save-visited-mode.
 (make-obsolete-variable 'auto-save-visited-file-name 'auto-save-visited-mode
-                        "Emacs 26.1" 'set)
+                        "26.1" 'set)
 
 (defcustom save-abbrevs t
   "Non-nil means save word abbrevs too when files are saved.
@@ -547,7 +545,7 @@ If `silently', don't ask the user before saving."
 This has the same syntax as `auto-save-file-name-transforms',
 but applies to lock file names instead of auto-save file names.
 
-By default, Emacs puts each lock file into the same directory as the
+By default, Romacs puts each lock file into the same directory as the
 file it locks, prepending \".#\" to the base file name.
 
 Note that changing this could break lock file functionality, e.g.:
@@ -673,7 +671,7 @@ The value can be t, nil, :safe, :all, or something else.
 
 A value of t means file local variables specifications are obeyed
 if all the specified variable values are safe; if any values are
-not safe, Emacs queries you, once, whether to set them all.
+not safe, Romacs queries you, once, whether to set them all.
 \(When you say yes to certain values, they are remembered as safe.)
 
 :safe means set the safe variables, and ignore the rest.
@@ -717,7 +715,7 @@ This variable might be subject to change without notice.")
 
 (defcustom trusted-content nil
   "List of files and directories whose content we trust.
-Be extra careful here since trusting means that Emacs might execute the
+Be extra careful here since trusting means that Romacs might execute the
 code contained within those files and directories without an explicit
 request by the user.
 One important case when this might happen is when `flymake-mode' is
@@ -726,12 +724,12 @@ enabled (for example, when it is added to a mode hook).
 Each element of the list should be a string naming a file or a directory
 by their abbreviated file names:
 - If it ends in \"/\", it is considered as a directory name and means that
-  Emacs should trust all the files whose name has this directory as a prefix.
+  Romacs should trust all the files whose name has this directory as a prefix.
 - Otherwise, it is considered a file name.
-For example, an entry \"~/mycode/\" means that Emacs will trust all the
+For example, an entry \"~/mycode/\" means that Romacs will trust all the
 files in the directory \"mycode\" under your home directory.
-This variable can also be set to `:all', in which case Emacs will trust
-all files, which opens a gaping security hole.  Emacs Lisp authors
+This variable can also be set to `:all', in which case Romacs will trust
+all files, which opens a gaping security hole.  Lisp authors
 should note that this value must never be set by a major or minor mode."
   :type '(choice (repeat :tag "List" file)
                  (const :tag "Trust everything (DANGEROUS!)" :all))
@@ -921,8 +919,8 @@ Not actually set up until the first time you use it.")
 
 (defun parse-colon-path (search-path)
   "Explode a search path into a list of directory names.
-Directories are separated by `path-separator' (which is colon in
-GNU and Unix systems).  Substitute environment variables into the
+Directories are separated by `path-separator' (which is colon on
+Unix-like systems).  Substitute environment variables into the
 resulting list of directory names.  For an empty path element (i.e.,
 a leading or trailing separator, or two adjacent separators), return
 nil (meaning `default-directory') as the associated list element."
@@ -970,7 +968,7 @@ nil (meaning `default-directory') as the associated list element."
 If your environment includes a `CDPATH' variable, try each one of
 that list of directories (separated by occurrences of
 `path-separator') when resolving a relative directory name.
-The path separator is colon in GNU and GNU-like systems."
+The path separator is colon on Unix-like systems."
   (interactive
    (list
     ;; FIXME: There's a subtle bug in the completion below.  Seems linked
@@ -1228,14 +1226,14 @@ the function needs to examine, starting with FILE."
 (defcustom user-emacs-directory-warning t
   "Non-nil means warn if unable to access or create `user-emacs-directory'.
 Set this to nil at your own risk, as it might lead to data loss
-when Emacs tries to write something to a non-existent or
+when Romacs tries to write something to a non-existent or
 inaccessible location."
   :type 'boolean
   :group 'initialization
   :version "24.4")
 
 (defun locate-user-emacs-file (new-name &optional old-name)
-  "Return an absolute per-user Emacs-specific file name.
+  "Return an absolute per-user Romacs-specific file name.
 If NEW-NAME exists in `user-emacs-directory', return it.
 Else if OLD-NAME is non-nil and ~/OLD-NAME exists, return ~/OLD-NAME.
 Else return NEW-NAME in `user-emacs-directory', creating the
@@ -1325,13 +1323,12 @@ remote, otherwise search locally."
 (declare-function read-library-name "find-func" nil)
 
 (defun load-library (library)
-  "Load the Emacs Lisp library named LIBRARY.
+  "Load the Lisp library named LIBRARY.
 LIBRARY should be a string.
 This is an interface to the function `load'.  LIBRARY is searched
 for in `load-path', both with and without `load-suffixes' (as
 well as `load-file-rep-suffixes').
 
-See Info node `(emacs)Lisp Libraries' for more details.
 See `load-file' for a different interface to `load'."
   (interactive (list (read-library-name)))
   (load library))
@@ -1449,9 +1446,9 @@ When t, never use the cache (safe, but may be slow).
 A number means use cached values for that amount of seconds since caching.
 
 The attributes of remote files are cached for better performance.
-If they are changed outside of Emacs's control, the cached values
+If they are changed outside of Romacs's control, the cached values
 become invalid, and must be reread.  If you are sure that nothing
-other than Emacs changes the files, you can set this variable to nil.
+other than Romacs changes the files, you can set this variable to nil.
 
 If a remote file is checked regularly, it might be a good idea to
 let-bind this variable to a value less than the interval between
@@ -1582,7 +1579,7 @@ containing it, until no links are left at any level.
 (defun file-truename--links-virtualized-p ()
   "Whether a file name handler answers `file-symlink-p' but not `file-truename'.
 Such a handler (its `operations' property names the one, not the other)
-can make a link GNU's walk follows where the disk has none, which the
+can make a link the Lisp walk follows where the disk has none, which the
 native walk cannot see. A handler without the property is asked of
 every operation, so the native walk's `file-truename' checks find it."
   (let ((handlers file-name-handler-alist) found)
@@ -1595,10 +1592,10 @@ every operation, so the native walk's `file-truename' checks find it."
     found))
 
 (defun file-truename--local-name (filename)
-  "FILENAME made absolute for the native walk, or nil to leave it to GNU's.
-`default-directory' is read only for a relative name, as GNU's algorithm
+  "FILENAME made absolute for the native walk, or nil to leave it to Lisp.
+`default-directory' is read only for a relative name, as the Lisp walk
 reads it. Only its `~' or `~USER' prefix is expanded: `.' and `..' are
-the walk's to resolve after any link, as GNU resolves them."
+the walk's to resolve after any link, as the Lisp walk does."
   (cond ((file-name-absolute-p filename) filename)
         ((null default-directory) nil)
         (t
@@ -1620,7 +1617,7 @@ the walk's to resolve after any link, as GNU resolves them."
            (and dir (concat dir (unless (string-suffix-p "/" dir) "/") filename))))))
 
 (defun file-truename--walk (filename counter prev-dirs)
-  "GNU's `file-truename' algorithm: FILENAME's true name, COUNTER and
+  "The Lisp `file-truename' walk: FILENAME's true name, COUNTER and
 PREV-DIRS as `file-truename' takes them."
   (or counter (setq counter (list 100)))
   (let (done)
@@ -2020,9 +2017,9 @@ Interactively, the default if you just type RET is the current directory,
 but the visited file name is available through the minibuffer history:
 type \\[next-history-element] to pull it into the minibuffer.
 
-The first time \\[next-history-element] is used after Emacs prompts for the file name,
-the result is affected by `file-name-at-point-functions', which by
-default try to guess the file name by looking at point in the current
+The first time \\[next-history-element] is used after Romacs prompts for
+the file name, the result is affected by `file-name-at-point-functions',
+which by default try to guess the file name by looking at point in the current
 buffer.  Customize the value of `file-name-at-point-functions' or set
 it to nil, if you want only the visited file name and the current
 directory to be available on first \\[next-history-element] request.
@@ -2059,7 +2056,7 @@ Interactively, the default if you just type RET is the current directory,
 but the visited file name is available through the minibuffer history:
 type \\[next-history-element] to pull it into the minibuffer.
 
-The first time \\[next-history-element] is used after Emacs prompts for
+The first time \\[next-history-element] is used after Romacs prompts for
 the file name, the result is affected by `file-name-at-point-functions',
 which by default try to guess the file name by looking at point in the
 current buffer.  Customize the value of `file-name-at-point-functions'
@@ -2096,7 +2093,7 @@ Interactively, the default if you just type RET is the current directory,
 but the visited file name is available through the minibuffer history:
 type \\[next-history-element] to pull it into the minibuffer.
 
-The first time \\[next-history-element] is used after Emacs prompts for
+The first time \\[next-history-element] is used after Romacs prompts for
 the file name, the result is affected by `file-name-at-point-functions',
 which by default try to guess the file name by looking at point in the
 current buffer.  Customize the value of `file-name-at-point-functions'
@@ -2317,7 +2314,7 @@ FILENAME (sans directory) is used unchanged if that name is free;
 otherwise the buffer is renamed according to
 `uniquify-buffer-name-style' to get an unused name.
 
-Emacs treats buffers whose names begin with a space as internal buffers.
+Romacs treats buffers whose names begin with a space as internal buffers.
 To avoid confusion when visiting a file whose name begins with a space,
 this function prepends a \"|\" to the final result if necessary."
   (let* ((lastname (file-name-nondirectory (directory-file-name filename)))
@@ -2361,7 +2358,7 @@ When this function is first called, it caches the user's home
 directory as a regexp in `abbreviated-home-dir', and reuses it
 afterwards (so long as the home directory does not change;
 if you want to permanently change your home directory after having
-started Emacs, set `abbreviated-home-dir' to nil so it will be recalculated)."
+started Romacs, set `abbreviated-home-dir' to nil so it will be recalculated)."
   ;; Get rid of the prefixes added by the automounter.
   (save-match-data                      ;FIXME: Why?
     (if-let* ((handler (find-file-name-handler filename 'abbreviate-file-name)))
@@ -2461,7 +2458,7 @@ whose names match the pattern."
 
 (defcustom find-file-suppress-same-file-warnings nil
   "Non-nil means suppress warning messages for symlinked files.
-When nil, Emacs prints a warning when visiting a file that is already
+When nil, Romacs prints a warning when visiting a file that is already
 visited, but with a different name.  Setting this option to t
 suppresses this warning."
   :group 'files
@@ -2501,26 +2498,26 @@ the external changes."
 (declare-function x-popup-dialog "menu.c" (position contents &optional header))
 
 (defun files--ask-user-about-large-file-help-text (op-type size)
-  "Format the text that explains the options to open large files in Emacs.
+  "Format the text that explains the options to open large files in Romacs.
 OP-TYPE contains the kind of file operation that will be
 performed.  SIZE is the size of the large file."
   (format
    "The file that you want to %s is large (%s), which exceeds the
- threshold above which Emacs asks for confirmation (%s).
+ threshold above which Romacs asks for confirmation (%s).
 
- Large files may be slow to edit or navigate so Emacs asks you
+ Large files may be slow to edit or navigate so Romacs asks you
  before you try to %s such files.
 
  You can press:
  'y' to %s the file.
  'n' to abort, and not %s the file.
  'l' (the letter ell) to %s the file literally, which means that
- Emacs will %s the file without doing any format or character code
+ Romacs will %s the file without doing any format or character code
  conversion and in Fundamental mode, without loading any potentially
  expensive features.
 
  You can customize the option `large-file-warning-threshold' to be the
- file size, in bytes, from which Emacs will ask for confirmation.  Set
+ file size, in bytes, from which Romacs will ask for confirmation.  Set
  it to nil to never request confirmation."
    op-type
    size
@@ -2757,12 +2754,12 @@ the various files."
 The file %s is already visited normally,
 and you have edited the buffer.  Now you have asked to visit it literally,
 meaning no coding system handling, format conversion, or local variables.
-Emacs can visit a file in only one way at a time."
+Romacs can visit a file in only one way at a time."
 				    "\
 The file %s is already visited literally,
 meaning no coding system handling, format conversion, or local variables.
 You have edited the buffer.  Now you have asked to visit the file normally,
-but Emacs can visit a file in only one way at a time.")
+but Romacs can visit a file in only one way at a time.")
 				  (file-name-nondirectory filename))))
 			    (y-or-n-p
 			     (if rawfile "\
@@ -2786,12 +2783,12 @@ Do you want to discard your changes, and visit the file normally now? "))
 The file %s is already visited normally.
 You have asked to visit it literally,
 meaning no coding system decoding, format conversion, or local variables.
-But Emacs can visit a file in only one way at a time."
+But Romacs can visit a file in only one way at a time."
 				  "\
 The file %s is already visited literally,
 meaning no coding system decoding, format conversion, or local variables.
 You have asked to visit it normally,
-but Emacs can visit a file in only one way at a time.")
+but Romacs can visit a file in only one way at a time.")
 				(file-name-nondirectory filename))))
 			  (y-or-n-p
 			   (if rawfile "\
@@ -2877,7 +2874,7 @@ Do you want to revisit the file normally now? ")))
   "Like `insert-file-contents', but only read in the file literally.
 See `insert-file-contents' for an explanation of the parameters.
 A buffer may be modified in several ways after reading into the buffer,
-due to Emacs features such as format decoding, character code
+due to features such as format decoding, character code
 conversion, `find-file-hook', automatic uncompression, etc.
 
 This function ensures that none of these modifications will take place.
@@ -2941,7 +2938,7 @@ and local variable specifications in the file are ignored.
 Automatic uncompression and adding a newline at the end of the
 file due to `require-final-newline' is also disabled.
 
-If Emacs already has a buffer that is visiting the file,
+If Romacs already has a buffer that is visiting the file,
 this command asks you whether to visit it literally instead.
 
 In non-interactive use, the value is the buffer where the file is
@@ -3908,7 +3905,7 @@ Also see `safe-local-variable-values'."
     (add-hook 'before-save-hook 'time-stamp nil t)
     (add-hook 'before-save-hook 'delete-trailing-whitespace nil t))
   "Expressions that are considered safe in an `eval:' local variable.
-Add expressions to this list if you want Emacs to evaluate them, when
+Add expressions to this list if you want Romacs to evaluate them, when
 they appear in an `eval' local variable specification, without first
 asking you for confirmation."
   :risky t
@@ -4031,7 +4028,7 @@ variable `enable-remote-dir-locals' is non-nil."
   "Execute BODY without querying user about local variable values.
 In some uses, this is a workaround for the problem that a command
 disables displaying new windows for its own reasons but this also breaks
-`hack-local-variables-confirm'.  See Emacs bug#80528 and bug#81233."
+`hack-local-variables-confirm'."
   (declare (indent 0) (debug t))
   `(let ((enable-local-variables
           (if (memq enable-local-variables '(:safe :all nil))
@@ -6066,7 +6063,7 @@ Numeric backups (rather than FOO~) will be made if value of
  numeric versions of the file being backed up, or `version-control' is
  non-nil.
 We don't want excessive versions piling up, so there are variables
- `kept-old-versions', which tells Emacs how many oldest versions to keep,
+ `kept-old-versions', which tells Romacs how many oldest versions to keep,
  and `kept-new-versions', which tells how many newest versions to keep.
  Defaults are 2 old versions and 2 new.
 `dired-kept-versions' controls Dired's clean-directory (.) command.
@@ -6097,7 +6094,7 @@ See the subroutine `basic-save-buffer' for more information."
 
 (defun delete-auto-save-file-if-necessary (&optional force)
   "Delete auto-save file for current buffer if `delete-auto-save-files' is t.
-Normally delete only if the file was written by this Emacs since
+Normally delete only if the file was written by this session since
 the last real save, but optional arg FORCE non-nil means delete anyway."
   (and buffer-auto-save-file-name delete-auto-save-files
        (not (string= buffer-file-name buffer-auto-save-file-name))
@@ -6138,7 +6135,7 @@ symbolic link and copy the contents instead."
 (defcustom file-preserve-symlinks-on-save nil
   "If non-nil, saving a buffer visited via a symlink won't overwrite the symlink.
 This is only relevant if `file-precious-flag' is non-nil -- if
-this is nil, Emacs will preserve the symlinks anyway."
+this is nil, Romacs will preserve the symlinks anyway."
   :type 'boolean
   :version "28.1"
   :group 'files)
@@ -7544,7 +7541,7 @@ auto-save file, if that is more recent than the visited file."
 (declare-function dired-omit-mode "dired-x" (&optional arg))
 
 (defun recover-session ()
-  "Recover auto save files from a previous Emacs session.
+  "Recover auto save files from a previous session.
 This command first displays a Dired buffer showing you the
 previous sessions that you could recover from.
 To choose one, move point to the proper line and then type C-c C-c.
@@ -8024,7 +8021,7 @@ you could use the following RULE element in the list of rules:
 
 MATCH and EXPANSION can also include leading directories.  For instance,
 if you want to treat as siblings same-name files in directory trees
-corresponding to different versions of Emacs, you could use a RULE like
+corresponding to different versions of a program, you could use a RULE like
 this:
 
   (\"src/emacs/[^/]+/\\\\(.*\\\\)\\\\\\='\" \"src/emacs/.*/\\\\1\\\\\\='\")
@@ -8142,7 +8139,7 @@ and `list-directory-verbose-switches'."
   "Quote characters special to the shell in PATTERN, leave wildcards alone.
 
 PATTERN is assumed to represent a file-name wildcard suitable for the
-underlying filesystem.  For Unix and GNU/Linux, each character from the
+underlying filesystem.  For Unix-like systems, each character from the
 set [ \\t\\n;<>&|()\\=`\\='\"#$] is quoted with a backslash; for DOS/Windows, all
 the parts of the pattern that don't include wildcard characters are
 quoted with double quotes.
@@ -8197,7 +8194,7 @@ This is used by `insert-directory' and `dired-insert-directory'
 GNU ls, or another version of ls that supports the \"--dired\"
 flag.  See `dired-use-ls-dired'.
 
-On GNU/Linux and other capable systems, the default is \"ls\".
+On Linux and other capable systems, the default is \"ls\".
 
 On *BSD and macOS systems, the default \"ls\" does not support
 the \"--dired\" flag.  Therefore, the default is to use the
@@ -8229,7 +8226,7 @@ A value of nil disables this feature."
   :type '(choice (string :tag "Program") (const :tag "None" nil))
   :group 'dired)
 (make-obsolete-variable 'directory-free-space-program
-			"ignored, as Emacs uses `file-system-info' instead"
+			"ignored, as Romacs uses `file-system-info' instead"
 			"27.1")
 
 (defcustom directory-free-space-args
@@ -8238,7 +8235,7 @@ A value of nil disables this feature."
   :type 'string
   :group 'dired)
 (make-obsolete-variable 'directory-free-space-args
-			"ignored, as Emacs uses `file-system-info' instead"
+			"ignored, as Romacs uses `file-system-info' instead"
 			"27.1")
 
 (defun get-free-disk-space (dir)
@@ -8615,8 +8612,8 @@ message to that effect instead of signaling an error."
     (insert (format "%s: No such file or directory\n" file))))
 
 (defcustom kill-emacs-query-functions nil
-  "Functions to call with no arguments to query about killing Emacs.
-If any of these functions returns nil, killing Emacs is canceled.
+  "Functions to call with no arguments to query about killing Romacs.
+If any of these functions returns nil, killing Romacs is canceled.
 `save-buffers-kill-emacs' calls these functions, but `kill-emacs',
 the low level primitive, does not.  See also `kill-emacs-hook'."
   :type 'hook
@@ -8624,7 +8621,7 @@ the low level primitive, does not.  See also `kill-emacs-hook'."
   :group 'convenience)
 
 (defcustom confirm-kill-emacs nil
-  "How to ask for confirmation when leaving Emacs.
+  "How to ask for confirmation when leaving Romacs.
 If nil, the default, don't ask at all.  If the value is non-nil, it should
 be a predicate function; for example `yes-or-no-p'."
   :type '(choice (const :tag "Ask with yes-or-no-p" yes-or-no-p)
@@ -8635,10 +8632,10 @@ be a predicate function; for example `yes-or-no-p'."
   :version "21.1")
 
 (defcustom confirm-kill-processes t
-  "Non-nil if Emacs should confirm killing processes on exit.
+  "Non-nil if Romacs should confirm killing processes on exit.
 If this variable is nil, the value of
 `process-query-on-exit-flag' is ignored.  Otherwise, if there are
-processes with a non-nil `process-query-on-exit-flag', Emacs will
+processes with a non-nil `process-query-on-exit-flag', Romacs will
 prompt the user before killing them."
   :type 'boolean
   :group 'convenience
@@ -8647,7 +8644,7 @@ prompt the user before killing them."
 (defvar romacs-checkpoint--exit-confirmed)
 
 (defun save-buffers-kill-emacs (&optional arg restart)
-  "Offer to save each buffer, then kill this Emacs process.
+  "Offer to save each buffer, then kill the Romacs process.
 With prefix ARG, silently save all file-visiting buffers without asking.
 If there are active processes where `process-query-on-exit-flag'
 returns non-nil and `confirm-kill-processes' is non-nil,
@@ -8656,7 +8653,7 @@ asks whether processes should be killed.
 Runs the members of `kill-emacs-query-functions' in turn and stops
 if any returns nil.  If `confirm-kill-emacs' is non-nil, calls it.
 
-If RESTART, restart Emacs after killing the current Emacs process."
+If RESTART, restart Romacs after killing the current process."
   (interactive "P")
   ;; Don't use save-some-buffers-default-predicate, because we want
   ;; to ask about all the buffers before killing Emacs.
@@ -8713,7 +8710,7 @@ If RESTART, restart Emacs after killing the current Emacs process."
      ;; Query the user for other things, perhaps.
      (run-hook-with-args-until-failure 'kill-emacs-query-functions)
      (or (null confirm)
-         (funcall confirm (format "Really %s Emacs? "
+         (funcall confirm (format "Really %s Romacs? "
                                   (if restart "restart" "exit"))))
      ;; Romacs: every question answered, the unsaved text is let go,
      ;; and so is the crash checkpoint holding it (romacs-checkpoint-write.el).
@@ -8722,7 +8719,7 @@ If RESTART, restart Emacs after killing the current Emacs process."
 
 (defun save-buffers-kill-terminal (&optional arg)
   "Offer to save each buffer, then kill the current connection.
-If the current frame has no client, kill Emacs itself using
+If the current frame has no client, kill Romacs itself using
 `save-buffers-kill-emacs'.
 
 With prefix ARG, silently save all file-visiting buffers, then kill.
@@ -8734,14 +8731,12 @@ only these files will be asked to be saved."
       (server-save-buffers-kill-terminal arg)
     (save-buffers-kill-emacs arg)))
 
+(declare-function romacs-restart "warm-restart" (&optional force))
+
 (defun restart-emacs ()
-  "Kill the current Emacs process and start a new one.
-This goes through the same shutdown procedure as
-`save-buffers-kill-emacs', but instead of killing Emacs and
-exiting, it re-executes Emacs (using the same command line
-arguments as the running Emacs)."
+  "Restart Romacs with `romacs-restart', which carries this session over."
   (interactive)
-  (save-buffers-kill-emacs nil t))
+  (romacs-restart))
 
 
 ;; We use /: as a prefix to "quote" a file name
@@ -9118,7 +9113,7 @@ based on existing mode bits, as in \"og+rX-w\"."
 This directory is used only when the function `system-move-file-to-trash'
 is not defined.
 Relative paths are interpreted relative to `default-directory'.
-If the value is nil, Emacs uses a freedesktop.org-style trashcan."
+If the value is nil, Romacs uses a freedesktop.org-style trashcan."
   :type  '(choice (const nil) directory)
   :group 'auto-save
   :version "23.2")
@@ -9138,7 +9133,7 @@ If the function `system-move-file-to-trash' is defined, call it
 Otherwise, if `trash-directory' is non-nil, move FILENAME to that
  directory.
 Otherwise, trash FILENAME using the freedesktop.org conventions,
- like the GNOME, KDE and XFCE desktop environments.  Emacs moves
+ like the GNOME, KDE and XFCE desktop environments.  Romacs moves
  files only to \"home trash\", ignoring per-volume trashcans."
   (interactive "fMove file to trash: ")
   ;; If `system-move-file-to-trash' is defined, use it.

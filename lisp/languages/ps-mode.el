@@ -39,7 +39,7 @@
 
 ;; Define core `PostScript' group.
 (defgroup PostScript nil
-  "PostScript mode for Emacs."
+  "PostScript mode."
   :group 'languages)
 
 (defgroup PostScript-edit nil
@@ -507,7 +507,7 @@ Typing \\<ps-run-mode-map>\\[ps-run-goto-error] when the cursor is at the number
   (interactive)
   (message " *** PostScript Mode (ps-mode) in Romacs %s *** " (romacs-version)))
 
-(defalias 'ps-mode-submit-bug-report #'report-emacs-bug)
+(defalias 'ps-mode-submit-bug-report #'romacs-report-bug)
 
 
 ;; Helper functions for font-lock.

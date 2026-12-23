@@ -1,4 +1,4 @@
-;;; page.el --- page motion commands for Emacs  -*- lexical-binding: t; -*-
+;;; page.el --- page motion commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985, 2001-2026 Free Software Foundation, Inc.
 

@@ -1059,7 +1059,7 @@ Ie, (macroexp-const-p EXPR) must be true."
     expr))
 
 (defun byte-optimize--fixnump (o)
-  "Return whether O is guaranteed to be a fixnum in all Emacsen.
+  "Return whether O is guaranteed to be a fixnum in every build.
 See Info node `(elisp) Integer Basics'."
   (and (integerp o) (<= -536870912 o 536870911)))
 

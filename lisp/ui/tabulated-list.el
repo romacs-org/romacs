@@ -633,7 +633,7 @@ Romacs: a whole print by the default printer is native where it can be."
     (tabulated-list--print-entries-lisp entries sorter update entry-id)))
 
 (defun tabulated-list--print-entries-lisp (entries sorter update entry-id)
-  "GNU's `tabulated-list-print-entries': ENTRIES one by one."
+  "Do `tabulated-list-print-entries' for ENTRIES one by one."
   (let (saved-pt)
     (while entries
       (let* ((elt (car entries))
@@ -780,7 +780,7 @@ of column descriptors."
     (tabulated-list--print-entry-lisp id cols)))
 
 (defun tabulated-list--print-entry-lisp (id cols)
-  "GNU's `tabulated-list-print-entry': the entry ID with COLS, in Lisp."
+  "Do `tabulated-list-print-entry' for ID with COLS, in Lisp."
   (let ((beg   (point))
 	(x     (max tabulated-list-padding 0))
 	(ncols (length tabulated-list-format))
@@ -1050,7 +1050,7 @@ Interactively, N is the prefix numeric argument, and defaults to
     (tabulated-list-init-header)))
 
 (defun tabulated-list--column-at-point ()
-  "The number of the column point's column is in, by GNU's count of the
+  "The number of the column point's column is in, counted by the
 columns' widths and the entry's cells, or nil."
   (let ((start (current-column))
         (entry (tabulated-list-get-entry))

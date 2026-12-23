@@ -1,4 +1,4 @@
-;;; sendmail.el --- mail sending commands for Emacs  -*- lexical-binding:t -*-
+;;; sendmail.el --- mail sending commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-1986, 1992-1996, 1998, 2000-2026 Free Software
 ;; Foundation, Inc.
@@ -34,7 +34,7 @@
 (autoload 'message-narrow-to-headers "message")
 
 (defgroup sendmail nil
-  "Mail sending commands for Emacs."
+  "Mail sending commands."
   :prefix "mail-"
   :group 'mail)
 
@@ -52,7 +52,7 @@
        (t "sendmail")))
   "Program used to send messages.
 If the program returns a non-zero error code, or outputs any
-text, sending is considered \"failed\" by Emacs."
+text, sending is considered \"failed\" by Romacs."
   :version "24.1"		; add executable-find, remove fakemail
   :type 'file)
 
@@ -193,7 +193,7 @@ variable `message-default-mail-headers' instead."
 (defcustom mail-alias-file nil
   "If non-nil, the name of a file to use instead of the sendmail default.
 This file defines aliases to be expanded by the mailer; this is a different
-feature from that of defining aliases in `.mailrc' to be expanded in Emacs.
+feature from that of defining aliases in `.mailrc' to be expanded in Romacs.
 This variable has no effect unless your system uses sendmail as its mailer.
 The default file is defined in sendmail's configuration file, e.g.
 `/etc/aliases'."
@@ -499,10 +499,10 @@ This also saves the value of `send-mail-function' via Customize."
 	 (choice
 	  ;; Query the user.
 	  (with-temp-buffer
-	    (rename-buffer "*Emacs Mail Setup Help*" t)
+	    (rename-buffer "*Mail Setup Help*" t)
 	    (insert (substitute-command-keys "\
- Emacs is about to send an email message, but it has not been
- configured for sending email.  To tell Emacs how to send email:
+ Romacs is about to send an email message, but it has not been
+ configured for sending email.  To tell Romacs how to send email:
 
  - Type `")
 		    (propertize "mail client" 'face 'bold)
@@ -523,9 +523,9 @@ This also saves the value of `send-mail-function' via Customize."
  - Type `")
 		    (propertize "smtp" 'face 'bold)
 		    (substitute-command-keys "' to send mail directly to an \"outgoing mail\" server.
-   (Emacs may prompt you for SMTP settings).
+   (Romacs may prompt you for SMTP settings).
 
- Emacs will record your selection and will use it thereafter.
+ Romacs will record your selection and will use it thereafter.
  To change it later, customize the option `send-mail-function'.\n"))
 	    (goto-char (point-min))
 	    (display-buffer (current-buffer))

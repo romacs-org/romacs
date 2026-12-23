@@ -76,7 +76,7 @@ Colors will be the background color.")
   (if (display-graphic-p)
       '("dimple1" "scales" "dot" "cross_weave" "boxes" "dimple3"))
   "If pixmaps are allowed, display these background pixmaps.
-Useful if new Emacs is used on B&W display.")
+Useful on a black and white display.")
 
 (defcustom chart-face-use-pixmaps nil
   "Non-nil to use fancy pixmaps in the background of chart face colors."
@@ -119,7 +119,7 @@ too much in text characters anyways.")
      faces)))
 
 (define-derived-mode chart-mode special-mode "Chart"
-  "Define a mode in Emacs for displaying a chart."
+  "Major mode for displaying a chart."
   (buffer-disable-undo)
   (setq-local font-lock-global-modes nil)
   (font-lock-mode -1)                   ;Isn't it off already?  --Stef
@@ -127,7 +127,7 @@ too much in text characters anyways.")
 
 (defclass chart ()
   ((title :initarg :title
-	  :initform "Emacs Chart")
+	  :initform "Chart")
    (title-face :initarg :title-face
 	       :initform 'bold-italic)
    (x-axis :initarg :x-axis
@@ -147,7 +147,7 @@ too much in text characters anyways.")
    (sequences :initarg :sequences
 	      :initform nil)
    )
-  "Superclass for all charts to be displayed in an Emacs buffer.")
+  "Superclass for all charts to be displayed in a buffer.")
 
 (defun chart-new-buffer (obj)
   "Create a new buffer NAME in which the chart OBJ is displayed.
@@ -715,11 +715,11 @@ DIR is assumed to be a directory, verified by the caller."
     ))
 
 (defun chart-emacs-storage ()
-  "Chart the current storage requirements of Emacs."
+  "Chart the current storage requirements of Romacs."
   (interactive)
   (let* ((data (garbage-collect)))
     ;; Let's create the chart!
-    (chart-bar-quickie 'vertical "Emacs Runtime Storage Usage"
+    (chart-bar-quickie 'vertical "Romacs Runtime Storage Usage"
 		       (mapcar (lambda (x) (symbol-name (car x))) data)
                        "Storage Items"
 		       (mapcar (lambda (x) (* (nth 1 x) (nth 2 x)))
@@ -739,9 +739,14 @@ DIR is assumed to be a directory, verified by the caller."
 	(setq names (append names '("x-displays"))
 	      nums (append nums (list (length (x-display-list))))))
     ;; Let's create the chart!
-    (chart-bar-quickie 'vertical "Emacs List Size Chart"
+    (chart-bar-quickie 'vertical "Romacs List Size Chart"
 		       names "Various Lists"
 		       nums "Objects")))
+
+(defalias 'chart-romacs-storage #'chart-emacs-storage)
+(defalias 'chart-romacs-lists #'chart-emacs-lists)
+(put 'chart-emacs-storage 'completion-predicate #'ignore)
+(put 'chart-emacs-lists 'completion-predicate #'ignore)
 
 (provide 'chart)
 

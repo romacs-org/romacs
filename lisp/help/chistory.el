@@ -163,7 +163,7 @@ The number of commands listed is controlled by `list-command-history-max'.
 The command history is filtered by `list-command-history-filter' if non-nil.
 Use \\<command-history-mode-map>\\[command-history-repeat] to repeat the command on the current line.
 
-Otherwise much like Emacs-Lisp Mode except that there is no self-insertion
+Otherwise much like `emacs-lisp-mode' except that there is no self-insertion
 and digits provide prefix arguments.  Tab does not indent.
 \\{command-history-mode-map}
 

@@ -71,7 +71,7 @@
 (cl-defstruct (tramp-file-name
                (:constructor make-tramp-file-name
                              (&key method user domain host port localname hop)))
-  "Compatibility struct matching GNU's `tramp-file-name'."
+  "The parts of a remote file name, for packages that use TRAMP."
   method user domain host port localname hop)
 
 ;;;###autoload

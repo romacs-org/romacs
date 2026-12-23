@@ -24,8 +24,8 @@
 
 (defmacro romacs-agent-fork-tests--with (harness fields &rest body)
   "BODY with `source', an idle HARNESS session of FIELDS recorded under the
-state root, its files kept in `before'; `launched' each (SESSION ARGV) a
-start launched, its manifest written."
+state root, `launched' each (SESSION ARGV) a start launched, its
+manifest written."
   (declare (indent 2))
   `(let* ((romacs-agent--sessions (make-hash-table :test #'equal))
           (romacs-agent-providers '(("claude") ("codex")))
@@ -39,17 +39,17 @@ start launched, its manifest written."
                            "{\"seq\":2,\"t\":2,\"in\":{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"after the fork\"}}}\n")
                    nil (expand-file-name "journal.jsonl" (romacs-agent-dir source)) nil 'silent)
      (setf (romacs-agent-seq source) 1)
-     (let ((before (romacs-agent-fork-tests--files (romacs-agent-dir source))))
-       (cl-letf (((symbol-function 'romacs-agent--launch)
-                  (lambda (session argv &rest _)
-                    (push (list session argv) launched)
-                    (romacs-agent--manifest session argv)))
-                 ((symbol-function 'romacs-agent--attach) #'ignore))
-         ,@body))))
+     (cl-letf (((symbol-function 'romacs-agent--launch)
+                (lambda (session argv &rest _)
+                  (push (list session argv) launched)
+                  (romacs-agent--manifest session argv)))
+               ((symbol-function 'romacs-agent--attach) #'ignore))
+       ,@body)))
 
 (ert-deftest romacs-agent-fork-claude ()
   (romacs-agent-fork-tests--with 'claude ()
-    (let* ((fork (romacs-agent-fork source))
+    (let* ((before (romacs-agent-fork-tests--files (romacs-agent-dir source)))
+           (fork (romacs-agent-fork source))
            (argv (cadr (car launched)))
            (manifest (romacs-agent--read-json (expand-file-name "manifest.json" (romacs-agent-dir fork)))))
       (should-not (equal (romacs-agent-id fork) (romacs-agent-id source)))
@@ -75,7 +75,8 @@ start launched, its manifest written."
 
 (ert-deftest romacs-agent-fork-codex ()
   (romacs-agent-fork-tests--with 'codex (:harness-session "01aa-source")
-    (let* ((fork (romacs-agent-fork source))
+    (let* ((before (romacs-agent-fork-tests--files (romacs-agent-dir source)))
+           (fork (romacs-agent-fork source))
            (step (romacs-agent--codex-thread fork 3)))
       (should (equal (gethash "method" step) "thread/fork"))
       (should (equal (gethash "threadId" (gethash "params" step)) "01aa-source"))
@@ -100,6 +101,48 @@ start launched, its manifest written."
     (should (equal (romacs-agent--decode-driver-record
                     session 'in (romacs-mcp--object "id" "thread/fork:3" "method" "thread/fork"))
                    '((:type handshake :state (:sent "thread")))))))
+
+(ert-deftest romacs-agent-fork-waits-for-the-current-conversation ()
+  (dolist (cursor '("u1" nil))
+    (romacs-agent-fork-tests--with 'claude (:driver-state (list :rolled-back t :resume-at cursor))
+      (should-error (romacs-agent-fork source) :type 'user-error)
+      (should-not launched)
+      (romacs-agent--record source (romacs-mcp--object "seq" 3 "t" 3.0
+                                                     "in" (romacs-mcp--object "romacsRequest" 3 "type" "user"
+                                                                              "message" (romacs-mcp--object "role" "user"
+                                                                                                            "content" "new direction"))))
+      (romacs-agent--raise source '(:type done :seq 4))
+      (romacs-agent-fork source)
+      (should (member "--fork-session" (cadar launched)))))
+  (romacs-agent-fork-tests--with 'codex ()
+    (should-error (romacs-agent-fork source) :type 'user-error)
+    (setf (romacs-agent-harness-session source) "thread" (romacs-agent-brief source) "pending")
+    (should-error (romacs-agent-fork source) :type 'user-error)
+    (setf (romacs-agent-brief source) nil)
+    (let ((romacs-agent-hold-functions (list (lambda (_) t))))
+      (should-error (romacs-agent-fork source) :type 'user-error))
+    (should-not launched)
+    (should (romacs-agent-fork source)))
+  (romacs-agent-fork-tests--with 'agy ()
+    (should-error (romacs-agent-fork source) :type 'user-error)
+    (should-not launched)))
+
+(ert-deftest romacs-agent-fork-keeps-plan-and-permissions ()
+  (dolist (driver '(claude codex))
+    (romacs-agent-fork-tests--with driver (:harness-session "source")
+      (let ((ask (if (eq driver 'claude) "default" "untrusted readOnly user")))
+        (setf (romacs-agent-options source) (list :mode ask :plan t :plan-from ask :model "m"))
+        (let ((fork (romacs-agent-fork source)))
+          (should (equal (plist-get (romacs-agent-options fork) :plan-from) ask))
+          (setf (romacs-agent-driver-state fork) '(:initialized t :experimental t))
+          (dolist (mode '("plan" "default"))
+            (when (equal mode "default") (romacs-agent-set-plan fork nil))
+            (if (eq driver 'claude)
+                (should (equal (gethash "mode" (gethash "request" (romacs-agent--claude-next fork))) mode))
+              (let ((params (gethash "params" (romacs-agent--codex-turn fork 1 []))))
+                (should (equal (gethash "mode" (gethash "collaborationMode" params)) mode))
+                (should (equal (gethash "approvalPolicy" params) "untrusted"))
+                (should (equal (gethash "type" (gethash "sandboxPolicy" params)) "readOnly"))))))))))
 
 (ert-deftest romacs-agent-fork-refusals ()
   (dolist (state '(starting running waiting-approval))

@@ -181,10 +181,9 @@ committed options."
                   (let* ((num (romacs-agent-request-id session))
                          (obj (romacs-agent--agy-config-request session num config-id value)))
                     (cons (gethash "id" obj) obj))))
-        (append (when (and model (not (equal model (plist-get now :model))))
-                  (list (req "model" model)))
-                (when (and effort (not (equal effort (plist-get now :effort))))
-                  (list (req "thought_level" effort)))))))))
+        ;; The model reply reports the new family's effective effort.
+        (cond ((and model (not (equal model (plist-get now :model)))) (list (req "model" model)))
+              ((and effort (not (equal effort (plist-get now :effort)))) (list (req "thought_level" effort)))))))))
 
 (defun romacs-agent--agy-plan (session on from)
   "The request putting SESSION in plan mode when ON, else back in FROM."
@@ -354,6 +353,13 @@ Further mentions remain ordinary text."
                   :bypass (romacs-agent--agy-bypass-p session)
                   :reply (romacs-agent-reply session)
                   :interrupted (romacs-agent-interrupted session))
+            (when-let* ((switch (romacs-agent-pending-selection session))
+                        ((member id (plist-get switch :waiting))))
+              (list :switch-effort (plist-get switch :effort)))
+            (when (equal rpc-method "session/prompt")
+              (list :prompt-requests
+                    (cl-loop for handle being the hash-keys of (romacs-agent-approvals session) using (hash-values wire)
+                             when (equal (nth 3 wire) id) collect handle)))
             (when session-resp (list :snapshot-seen t))
             (when (or session-resp (and prompt-resp (plist-get state :subagents)))
               (when-let* ((ids (romacs-agent--agy-existing-subagent-ids session sid)))

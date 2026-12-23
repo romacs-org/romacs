@@ -510,6 +510,7 @@ G = 'vanished'
 GONE = [f'tools/{G}-tool', f'lisp/files/{G}-library.el', f'test/packages/gnosis/gnosis-test-{G}.el',
         f'tools/tests/test_{G}.py', f'crates/romacs-vm-gui/tests/{G}-test.el', f'crates/romacs-vm-gui/tests/{G}.rs']
 UNMAPPED = 'tools/check-derived'
+QUICK_HOST = check.quick_host
 
 
 class Quick(unittest.TestCase):
@@ -519,10 +520,29 @@ class Quick(unittest.TestCase):
 
     def setUp(self):
         # The inventories read the whole tree: each has its own tests.
-        for stage in ('python_stage', 'gaps'):
-            patcher = patch.object(check, stage, return_value=('ok', '', []))
+        for stage, answer in (('python_stage', ('ok', '', [])), ('gaps', ('ok', '', [])), ('quick_host', ('BUILT', []))):
+            patcher = patch.object(check, stage, return_value=answer)
             setattr(self, stage, patcher.start())
             self.addCleanup(patcher.stop)
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('ROMACS_TEST_BINARY', None)
+
+    def test_ert_judges_this_trees_editor_unless_one_is_named(self):
+        path = 'lisp/editing/romacs-editing.el'
+        with patch.object(check, 'lint', return_value=('ok', '', [])) as lint, \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])) as ert:
+            self.assertEqual(self.quick(path), 0)
+            self.assertEqual((lint.call_args.args[3], ert.call_args.args[2]), ('BUILT', 'BUILT'))
+            self.quick_host.return_value = None, ['error']
+            ert.reset_mock()
+            self.assertEqual(self.quick(path), 1)
+            ert.assert_not_called()
+            self.quick_host.reset_mock()
+            os.environ['ROMACS_TEST_BINARY'] = 'NAMED'
+            self.assertEqual(self.quick(path), 0)
+            self.quick_host.assert_not_called()
 
     def test_docs_alone_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
@@ -563,7 +583,7 @@ class Quick(unittest.TestCase):
             for status, code in [('ok', 0), ('SKIP', 2), ('FAIL', 1)]:
                 stage.return_value = (status, 'ert', [])
                 self.assertEqual(self.quick(path), code)
-                stage.assert_called_with(ROOT, {path}, None)
+                stage.assert_called_with(ROOT, {path}, 'BUILT')
 
     def test_source_edit_keeps_lint_and_runs_ert(self):
         path = 'lisp/editing/romacs-editing.el'
@@ -571,7 +591,7 @@ class Quick(unittest.TestCase):
              patch.object(check, 'quick_ert', return_value=('FAIL', '', [])) as ert:
             self.assertEqual(self.quick(path), 1)
             lint.assert_called_once()
-            ert.assert_called_once_with(ROOT, {path}, None)
+            ert.assert_called_once_with(ROOT, {path}, 'BUILT')
 
     def test_desktop_checks_propagate_results_without_rust(self):
         with patch.object(check, 'tests', side_effect=AssertionError), patch.object(check, 'python_stage') as stage:
@@ -579,6 +599,18 @@ class Quick(unittest.TestCase):
                 stage.return_value = (status, 'desktop', [])
                 self.assertEqual(self.quick('tools/install-desktop', 'README.md'), code)
                 stage.assert_called_with(ROOT, ['tools/tests/test_install_desktop.py'])
+
+    def test_quick_runs_the_editor_from_cargos_own_target_directory(self):
+        self.addCleanup(patch.stopall)
+        patch.object(check.impact, 'metadata_of', return_value={'target_directory': '/lane/target'}).start()
+        for failed in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, patch('builtins.print'), \
+                 patch.object(check, 'run_builds', return_value=(failed, Path(tmp) / 'editor.log', '1 s')) as builds:
+                (Path(tmp) / 'editor.log').write_text('linker not found')
+                host, findings = QUICK_HOST(ROOT)
+                self.assertEqual(builds.call_args.args[2], 'editor')
+                self.assertEqual(host, None if failed else '/lane/target/stage/romacs-vm-gui')
+                self.assertEqual(findings, [f'fix: read {tmp}/editor.log'] if failed else [])
 
     def test_quick_builds_incrementally_unless_a_changed_file_measures_code(self):
         runs = [('romacs-vm', ['--lib'], 'all()'), ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all)'),

@@ -248,7 +248,7 @@ following special escapes are valid as well:
 (defcustom org-feed-retrieve-method 'url-retrieve-synchronously
   "The method to be used to retrieve a feed URL.
 This can be `curl' or `wget' to call these external programs, or it can be
-an Emacs Lisp function that will return a buffer containing the content
+a Lisp function that will return a buffer containing the content
 of the file pointed to by the URL."
   :group 'org-feed
   :type '(choice

@@ -38,7 +38,7 @@
 
 (defcustom ediff-patch-program  "patch"
   "Name of the program that applies patches.
-It is recommended to use GNU-compatible versions."
+It is recommended to use GNU patch or a compatible program."
   :type 'string)
 (defcustom ediff-patch-options "-f"
   "Options to pass to ediff-patch-program.

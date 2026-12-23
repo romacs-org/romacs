@@ -29,7 +29,7 @@
 (defconst float-pi (* 4 (atan 1)) "The value of Pi (3.1415926...).")
 (with-suppressed-warnings ((lexical pi))
   (defconst pi float-pi
-    "Obsolete since Emacs-23.3.  Use `float-pi' instead."))
+    "Obsolete.  Use `float-pi' instead."))
 (make-obsolete-variable 'pi 'float-pi "23.3") ; "28.1"
 (internal-make-var-non-special 'pi)
 

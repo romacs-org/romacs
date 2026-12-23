@@ -32,7 +32,7 @@
 
 (defgroup eshell-proc nil
   "When Eshell invokes external commands, it always does so
-asynchronously, so that Emacs isn't tied up waiting for the process to
+asynchronously, so that Romacs isn't tied up waiting for the process to
 finish."
   :tag "Process management"
   :group 'eshell)
@@ -639,13 +639,13 @@ tries the next signal in the list."
 
 (defcustom eshell-kill-processes-on-exit nil
   "If non-nil, kill active processes when exiting an Eshell buffer.
-Emacs will only kill processes owned by that Eshell buffer.
+Romacs will only kill processes owned by that Eshell buffer.
 
 If nil, ownership of background and foreground processes reverts to
-Emacs itself, and will die only if the user exits Emacs, calls
+Romacs itself, and will die only if the user exits Romacs, calls
 `kill-process', or terminates the processes externally.
 
-If `ask', Emacs prompts the user before killing any processes.
+If `ask', Romacs prompts the user before killing any processes.
 
 If `every', it prompts once for every process.
 

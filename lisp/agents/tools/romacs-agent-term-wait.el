@@ -78,7 +78,7 @@
              collect (intern item))))
 
 (defun romacs-agent-term-wait--check-regex (regex)
-  "Validate REGEX as an Emacs regular expression, signaling `user-error' if bad."
+  "Validate REGEX as an Elisp regular expression, signaling `user-error' if bad."
   (when regex
     (unless (stringp regex) (user-error "regex must be a string"))
     (condition-case err

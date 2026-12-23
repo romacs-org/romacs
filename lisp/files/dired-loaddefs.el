@@ -284,14 +284,14 @@ only the marked files, or none if no files are marked.
 
 (fn &optional ARG)" '(dired-mode))
 (autoload 'dired-do-byte-compile "dired-aux"
-"Byte compile marked (or next ARG) Emacs Lisp files.
+"Byte compile marked (or next ARG) Lisp files.
 
 When called from Lisp, if ARG is the symbol `marked', byte-compile
 only the marked files, or none if no files are marked.
 
 (fn &optional ARG)" '(dired-mode))
 (autoload 'dired-do-load "dired-aux"
-"Load the marked (or next ARG) Emacs Lisp files.
+"Load the marked (or next ARG) Lisp files.
 
 When called from Lisp, if ARG is the symbol `marked', load
 only the marked files, or none if no files are marked.
@@ -308,7 +308,6 @@ or delete subdirectories can bypass this machinery.  Hence, you sometimes
 may have to reset some subdirectory switches after a `dired-undo'.
 You can reset all subdirectory switches to the default using
 \\<dired-mode-map>\\[dired-reset-subdir-switches].
-See Info node `(emacs)Subdir switches' for more details.
 
 When called from Lisp, if ARG is the symbol `marked', redisplay
 only the marked files, or none if no files are marked.
@@ -499,7 +498,6 @@ or delete subdirectories can bypass this machinery.  Hence, you sometimes
 may have to reset some subdirectory switches after a `dired-undo'.
 You can reset all subdirectory switches to the default using
 \\<dired-mode-map>\\[dired-reset-subdir-switches].
-See Info node `(emacs)Subdir switches' for more details.
 
 (fn DIRNAME &optional SWITCHES NO-ERROR-IF-NOT-DIR-P)" '(dired-mode))
 (autoload 'dired-insert-subdir "dired-aux"

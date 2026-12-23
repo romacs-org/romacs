@@ -127,7 +127,7 @@ This function is part of the `fzf' completion style."
 
 (defun romacs-fzf--adjust-metadata (metadata)
   "METADATA ranking by the last fzf query, where it filtered.
-Its sort functions apply first and fzf's rank then, as GNU's
+Its sort functions apply first and fzf's rank then, as
 `completion--flex-adjust-metadata' composes flex's; without one the
 completions already come ranked."
   (pcase-let ((`(,query ,case ,table) romacs-fzf--last))

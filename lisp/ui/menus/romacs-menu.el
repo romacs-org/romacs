@@ -90,7 +90,7 @@ with each ITEM (STRING . VALUE) or a nonselectable string.  For a keymap
 menu the value is the list of events leading to the chosen item, which
 is not executed; for a pane menu the chosen ITEM's VALUE.  Getting rid of
 the menu quits, unless a mouse event popped it, when the value is nil.
-Romacs shows the menu as GNU's text menus, `tmm-prompt'."
+Romacs shows the menu as text menus, `tmm-prompt'."
   (when position
     (unless (or (eq position t) (consp position))
       (signal 'wrong-type-argument (list 'consp position)))
@@ -123,8 +123,7 @@ Romacs shows the menu as GNU's text menus, `tmm-prompt'."
 POSITION is a mouse button event, a window or frame, or t.  CONTENTS is
 \(DIALOG ITEM...), each ITEM (STRING . VALUE), a nonselectable string, or
 nil.  The value is the chosen ITEM's VALUE; getting rid of the dialog
-quits.  Romacs's window has no dialog boxes, so the dialog is a menu, as
-GNU's emulate_dialog_with_menu shows it on a frame without them."
+quits.  Romacs's window has no dialog boxes, so the dialog is a menu."
   (let ((window (cond ((or (eq position t) (memq (car-safe position) '(menu-bar tab-bar tool-bar)))
                        (selected-window))
                       ((consp position)

@@ -104,7 +104,7 @@
 ;;; Customization and Buffer Variables
 
 (defgroup shell nil
-  "Running shell from within Emacs buffers."
+  "Running shell from within buffers."
   :group 'processes
   :group 'unix)
 
@@ -116,7 +116,7 @@
 (defcustom shell-dumb-shell-regexp "cmd\\(proxy\\)?\\.exe"
   "Regexp to match shells that don't save their command history, and
 don't handle the backslash as a quote character.  For shells that
-match this regexp, Emacs will write out the command history when the
+match this regexp, Romacs will write out the command history when the
 shell finishes, and won't remove backslashes when it unquotes shell
 arguments."
   :type 'regexp
@@ -645,11 +645,11 @@ If you want to make shell buffers limited in length, add the function
 If you accidentally suspend your process, use \\[comint-continue-subjob]
 to continue it.
 
-`cd', `pushd' and `popd' commands given to the shell are watched by Emacs to
+`cd', `pushd' and `popd' commands given to the shell are watched by Romacs to
 keep this buffer's default directory the same as the shell's working directory.
 While directory tracking is enabled, the shell's working directory is displayed
 by \\[list-buffers] or \\[mouse-buffer-menu] in the `File' field.
-\\[dirs] queries the shell and resyncs Emacs's idea of what the current
+\\[dirs] queries the shell and resyncs Romacs's idea of what the current
     directory stack is.
 \\[shell-dirtrack-mode] turns directory tracking on and off.
 \(The `dirtrack' package provides an alternative implementation of this
@@ -684,7 +684,7 @@ buffer.
 By default, shell mode does nothing special when it receives a
 \"bell\" character (C-g or ^G).  If you
   (add-hook \\='comint-output-filter-functions #\\='shell-filter-ring-bell nil t)
-from `shell-mode-hook', Emacs will call the `ding' function
+from `shell-mode-hook', Romacs will call the `ding' function
 whenever it receives the bell character in output from a
 command."
   :interactive nil
@@ -1061,7 +1061,7 @@ It watches for cd, pushd and popd commands and sets the buffer's
 default directory to track these commands.
 
 You may toggle this tracking on and off with \\[shell-dirtrack-mode].
-If Emacs gets confused, you can resync with the shell with \\[dirs].
+If Romacs gets confused, you can resync with the shell with \\[dirs].
 \(The `dirtrack' package provides an alternative implementation of this
 feature - see the function `dirtrack-mode'.)
 
@@ -1328,14 +1328,14 @@ line output and parses it to form the new directory stack."
     (buffer-substring (match-beginning 0) (1- (match-end 0)))))
 
 (defun shell-copy-environment-variable (variable)
-  "Copy the environment variable VARIABLE from the subshell to Emacs.
+  "Copy the environment variable VARIABLE from the subshell to Romacs.
 This command reads the value of the specified environment variable
-in the shell, and sets the same environment variable in Emacs
-\(what `getenv' in Emacs would return) to that value.
+in the shell, and sets the same environment variable in Romacs
+\(what `getenv' in Romacs would return) to that value.
 That value will affect any new subprocesses that you subsequently start
-from Emacs."
+from Romacs."
   (interactive (list (read-envvar-name "\
-Copy Shell environment variable to Emacs: ")))
+Copy Shell environment variable to Romacs: ")))
   (setenv variable (shell-snarf-envar variable)))
 
 (defun shell-forward-command (&optional arg)
@@ -1493,9 +1493,10 @@ This function is similar to `comint-dynamic-complete-filename', except that it
 searches `process-environment' for completion candidates.  Note that this may
 not be the same as the interpreter's idea of variable names.  The main problem
 with this type of completion is that `process-environment' is the environment
-which Emacs started with.  Emacs does not track changes to the environment made
-by the interpreter.  Perhaps it would be more accurate if this function was
-called `shell-dynamic-complete-process-environment-variable'.
+which Romacs started with.  Romacs does not track changes to the
+environment made by the interpreter.  Perhaps it would be more accurate
+if this function was called
+`shell-dynamic-complete-process-environment-variable'.
 
 Returns non-nil if successful."
   (interactive)

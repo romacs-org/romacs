@@ -781,7 +781,7 @@ ended before it was ready would end so again: the next request starts it."
 
 ;;;###autoload
 (defun romacs-mail--schedule-autostart ()
-  "Schedule an async daemon connect after Emacs has been idle for 2 seconds."
+  "Schedule an async daemon connect after Romacs has been idle for 2 seconds."
   (when (and romacs-mail-autostart romacs-mail-accounts (not noninteractive)
              (not (romacs-mail-connected-p))
              (not romacs-mail--autostart-timer))
