@@ -749,9 +749,10 @@ in insert state."
   :type 'function
   :group 'evil)
 
-(defcustom evil-lookup-func #'woman
+(defcustom evil-lookup-func #'man
   "Lookup function used by \
-\"\\<evil-motion-state-map>\\[evil-lookup]\"."
+\"\\<evil-motion-state-map>\\[evil-lookup]\".
+A command is called interactively, any other function with no arguments."
   :type 'function
   :group 'evil)
 
@@ -973,8 +974,7 @@ expression matching the buffer's name and STATE is one of `normal',
     Info-mode
     Man-mode
     speedbar-mode
-    undo-tree-visualizer-mode
-    woman-mode)
+    undo-tree-visualizer-mode)
   "Modes that should come up in Motion state."
   :type  '(repeat symbol)
   :group 'evil)
