@@ -396,7 +396,7 @@ does not follow symlinks, so they all describe the same node."
 
 (defun romacs-mcp--stale-socket-id (socket)
   "Return a snapshot of SOCKET if it is an owned socket with no listener.
-A symlink or any other node is never stale.  Like GNU `server-running-p',
+A symlink or any other node is never stale.  Like `server-running-p',
 probe by connecting, but stricter: only a refused connection means the
 listener is gone; any other failure (such as permission denied on a live
 socket) leaves the node alone.  The node snapshot is taken before the
@@ -455,9 +455,9 @@ This endpoint is what answers while the evaluator is too busy for MCP
 ;;;###autoload
 (defun romacs-mcp-start (socket)
   "Start an owner-controlled MCP listener at explicit absolute SOCKET.
-Require a private owner directory and do not change GNU server parsing.
+Require a private owner directory and do not change server.el's parsing.
 Refuse any existing node except an owned socket that no listener accepts on,
-which a dead editor left behind; like GNU `server-start', delete that one.
+which a dead editor left behind; like `server-start', delete that one.
 Starting waits on I/O, so other turns may run before it returns; from its
 first step `romacs-mcp--starting' names SOCKET and another start is refused.
 As starting ends, `romacs-mcp-start-functions' run, whether it listens or not.
@@ -578,8 +578,8 @@ The printed value is bounded; effects are not rolled back on failure."
  (romacs-mcp--schema nil nil) (lambda (_) (romacs-mcp-identity))
  (romacs-mcp--object "readOnlyHint" t))
 (romacs-mcp-register-tool
- "romacs_help" "Every tool, by group, with one line each. With query (a topic or question, as \"restart\" \
-or \"mail accounts\"): what the Romacs manual says of it, with the commands' current keys and the options' values."
+ "romacs_help" "Every tool, by group, with one line each. With query (part of a \
+heading, as \"restarting\" or \"mail\"): that section of the Romacs manual, with current keys. No match lists the headings."
  (romacs-mcp--schema '(("query" . "string")) nil) #'romacs-mcp--help
  (romacs-mcp--object "readOnlyHint" t))
 ;; The editor's own, until a layer registers a richer one (romacs-agent-tools's,

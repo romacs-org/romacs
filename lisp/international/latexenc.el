@@ -74,7 +74,7 @@
     ("next" . next) ; The Next encoding
     ("utf8" . utf-8)
     ("utf8x" . utf-8)) ; used by the Unicode LaTeX package
-  "Mapping from LaTeX encodings in \"inputenc.sty\" to Emacs coding systems.
+  "Mapping from LaTeX encodings in \"inputenc.sty\" to coding systems.
 LaTeX encodings are specified with \"\\usepackage[encoding]{inputenc}\".
 Used by the function `latexenc-find-file-coding-system'."
   :group 'files
@@ -113,7 +113,7 @@ Return nil if no matching input encoding can be found."
 ;;;###autoload
 (defun latexenc-find-file-coding-system (arg-list)
   "Determine the coding system of a LaTeX file if it uses \"inputenc.sty\".
-The mapping from LaTeX's \"inputenc.sty\" encoding names to Emacs
+The mapping from LaTeX's \"inputenc.sty\" encoding names to
 coding system names is determined from `latex-inputenc-coding-alist'."
   (if (eq (car arg-list) 'insert-file-contents)
       (save-excursion

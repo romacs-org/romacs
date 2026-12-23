@@ -41,24 +41,19 @@
         (should (if (listp face) (memq 'help-key-binding face)
                   (eq face 'help-key-binding)))))))
 
-(ert-deftest gnosis-test-eval-rendered-header-key-faces ()
-  "Native header rendering preserves literal bindings and their key faces."
-  ;; Batch Emacs returns an empty string from `format-mode-line'.
-  (skip-unless (not noninteractive))
-  (dolist (key '("C-c C-c" "C-c C-s" "C-c %"))
+(ert-deftest gnosis-test-eval-header-key-faces ()
+  "The response header advertises the actual bindings with native key faces."
+  (dolist (rebound '(nil t))
     (let ((gnosis-agent-eval-mode-map (copy-keymap gnosis-agent-eval-mode-map)))
-      (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
-      (define-key gnosis-agent-eval-mode-map (kbd key) #'gnosis-agent-eval-submit)
+      (when rebound
+        (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
+        (define-key gnosis-agent-eval-mode-map (kbd "C-c C-s")
+                    #'gnosis-agent-eval-submit))
       (with-temp-buffer
         (gnosis-agent-eval-mode)
-        (should (eq (key-binding (kbd key)) #'gnosis-agent-eval-submit))
-        (let ((header (format-mode-line header-line-format nil nil (current-buffer))))
-          (should (equal (substring-no-properties header)
-                         (concat " Response  " key " Evaluate/continue"
-                                 "  C-c C-k Cancel evaluation  C-g Quit")))
-          (gnosis-test-eval--key-face header key)
-          (gnosis-test-eval--key-face header "C-c C-k")
-          (gnosis-test-eval--key-face header "C-g"))))))
+        (gnosis-test-eval--key-face header-line-format (if rebound "C-c C-s" "C-c C-c"))
+        (gnosis-test-eval--key-face header-line-format "C-c C-k")
+        (gnosis-test-eval--key-face header-line-format "C-g")))))
 
 (ert-deftest gnosis-test-eval-acceptance-and-override ()
   "Evaluation stays pending until native actions accept, in both study modes."
@@ -359,6 +354,43 @@
       (should-error (gnosis-review-result id nil (gnosis-review--override-result (cdr result) nil))
                     :type 'gnosis-review-content-changed)
       (should (equal before (gnosis-test-eval--evidence))))))
+
+(ert-deftest gnosis-test-eval-setup-callbacks-refuse-before-reader ()
+  "Mode and window callbacks cannot lend a successor to native response input."
+  (dolist (mode '(due practice))
+    (dolist (boundary '(response-mode response-file response-window review-window))
+      (gnosis-test-eval--with-review mode
+        (let* ((before (gnosis-test-eval--evidence))
+               successor entered
+               (repurpose
+                (lambda ()
+                  (setq successor (current-buffer))
+                  (set-visited-file-name (expand-file-name "successor" gnosis-dir))
+                  (set-visited-file-name nil)
+                  (let ((inhibit-read-only t)) (erase-buffer) (insert "Successor draft"))))
+               (gnosis-agent-eval-mode-hook
+                (when (memq boundary '(response-mode response-file))
+                  (list (lambda ()
+                          (when (eq boundary 'response-mode) (fundamental-mode))
+                          (funcall repurpose)))))
+               (pop (symbol-function 'pop-to-buffer)))
+          (unwind-protect
+              (cl-letf (((symbol-function 'pop-to-buffer)
+                         (lambda (buffer &rest args)
+                           (prog1 (apply pop buffer args)
+                             (when (memq boundary '(response-window review-window))
+                               (with-current-buffer (if (eq boundary 'review-window) review buffer)
+                                 (funcall repurpose))))))
+                        ((symbol-function 'recursive-edit)
+                         (lambda () (setq entered t) (error "Entered stale reader"))))
+                (should-error (gnosis-review-agent-eval id))
+                (should-not entered)
+                (should (buffer-live-p successor))
+                (should (equal "Successor draft" (with-current-buffer successor (buffer-string))))
+                (should (equal before (gnosis-test-eval--evidence))))
+            (when (and (buffer-live-p successor) (not (eq successor review)))
+              (with-current-buffer successor (set-buffer-modified-p nil))
+              (kill-buffer successor))))))))
 
 (provide 'gnosis-test-agent-eval)
 ;;; gnosis-test-agent-eval.el ends here

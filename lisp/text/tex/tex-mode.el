@@ -2803,7 +2803,7 @@ Runs the shell command defined by `tex-alt-dvi-print-command'."
 
 (defvar tex-view--warned-once nil)
 (defun tex-view ()
-  "Preview the last `.dvi' file made by running TeX under Emacs.
+  "Preview the last `.dvi' file made by running TeX under Romacs.
 This means, made using \\[tex-region], \\[tex-buffer] or \\[tex-file].
 The variable `tex-dvi-view-command' specifies the shell command for preview.
 You must set that variable yourself before using this command,
@@ -2819,7 +2819,7 @@ because there is no standard value that would generally work."
              tex-dvi-view-command
            (unless tex-view--warned-once
              (warn (concat "Setting `tex-dvi-view-command' to an S-expression"
-                           " is obsolete since Emacs " "31.1"))
+                           " is obsolete"))
              (setq tex-view--warned-once t))
            (eval tex-dvi-view-command t))))
     (tex-print)))
@@ -2929,8 +2929,7 @@ Runs the shell command defined by `tex-show-queue-command'."
   "Non-nil means add extra indent to text within escaped parens.
 When this is non-nil, text within matching pairs of escaped
 parens is indented at the column following the open paren.  The
-default value does not add any extra indent thus providing the
-behavior of Emacs 22 and earlier."
+default value does not add any extra indent."
   :type 'boolean
   :group 'tex
   :version "23.1")

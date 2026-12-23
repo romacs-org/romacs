@@ -48,8 +48,10 @@ Use SALT-BASE64 and ITERATIONS with the hash of HASH-LENGTH bytes."
     (sasl-scram--hi hash-length password salt iterations)))
 
 (defun sasl-scram--client-final-message (hash-fun block-length hash-length client step)
-  "GNU's function of this name, with Hi() as `sasl-scram--hi'.
-HASH-FUN, BLOCK-LENGTH, HASH-LENGTH, CLIENT and STEP are as there."
+  "Return the client final message of a SCRAM exchange for STEP.
+HASH-FUN is the hash function, BLOCK-LENGTH and HASH-LENGTH its sizes,
+and CLIENT the SASL client."
+  ;; GNU's function of this name, with Hi() as `sasl-scram--hi'.
   (unless (string-match
            "^r=\\([^,]+\\),s=\\([^,]+\\),i=\\([0-9]+\\)\\(?:$\\|,\\)"
            (sasl-step-data step))

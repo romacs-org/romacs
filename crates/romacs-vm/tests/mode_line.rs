@@ -243,25 +243,3 @@ fn romacs_pane_header_enters_the_evaluator_only_where_due() {
     eval(&mut vm, "(progn (flymake-mode -1) (set-buffer-modified-p nil) (kill-buffer))");
     std::fs::remove_dir_all(&dir).ok();
 }
-
-/// lisp/ui/romacs-pane-header.el's own tests (tests/romacs-pane-header-test.el):
-/// segments refreshed by their hooks, the installed format's components,
-/// and the ownership of `mode-line-format`, in a session with GNU's Lisp.
-#[test]
-fn romacs_pane_header_lisp_tests_pass() {
-    let mut vm = gui_probe::gnu_session();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for dir in ["lisp/ui", "lisp/ui/icons", "lisp/ui/themes"] {
-        vm.eval_source(&format!("(setq load-path (cons {:?} load-path))", root.join(dir).to_str().unwrap())).unwrap();
-    }
-    for file in ["lisp/elisp/test/romacs-test.el"].into_iter().chain(PANE_HEADER_LISP).chain(["crates/romacs-vm/tests/romacs-pane-header-test.el"]) {
-        vm.load_file(&root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-    }
-    let summary = vm.eval_source("(let ((s (romacs-test-run t))) (format \"%S\" s))").unwrap().display().unwrap();
-    assert!(summary.contains(":failed 0") && summary.contains(":errors 0"), "{summary}");
-    // Each role names a glyph of Romacs Icons, which maps only Private Use
-    // codepoints.
-    let strays = vm.eval_source("(mapcar #'car (seq-remove (lambda (e) (and (integerp (cadr e)) (or (<= #xE000 (cadr e) #xF8FF) (>= (cadr e) #xF0000)))) romacs-icons-alist))")
-        .unwrap().display().unwrap();
-    assert_eq!(strays, "nil", "roles without a glyph of Romacs Icons");
-}

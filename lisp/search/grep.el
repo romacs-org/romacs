@@ -134,7 +134,7 @@ Also see `grep-command-position'."
 
 (defcustom grep-command-position nil
   "Where to put point when prompting for a grep command.
-This controls the placement of point in the minibuffer when Emacs
+This controls the placement of point in the minibuffer when Romacs
 prompts for the grep command.  If nil, put point at the end of
 the suggested command.  If non-nil, this should be the one-based
 position in the minibuffer where to place point."

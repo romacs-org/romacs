@@ -28,8 +28,8 @@
 (defcustom romacs-cursor-view-type nil
   "The cursor in a read-only or special buffer, a `cursor-type' value.
 nil, the default, gives those buffers `romacs-cursor-edit-type' too, so
-every buffer has the same cursor.  `box' brings back GNU's block where
-text does not go in."
+every buffer has the same cursor.  `box' brings back the block
+where text does not go in."
   :type '(choice (const :tag "The same cursor as editable buffers" nil)
                  (sexp :tag "A cursor-type value")))
 

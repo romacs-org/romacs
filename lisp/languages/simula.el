@@ -1,4 +1,4 @@
-;;; simula.el --- SIMULA 87 code editing commands for Emacs  -*- lexical-binding: t; -*-
+;;; simula.el --- SIMULA 87 code editing commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1992-2026 Free Software Foundation, Inc.
 
@@ -1551,7 +1551,7 @@ If not nil and not t, move to limit of search and return nil."
 ;; obsolete
 
 (define-obsolete-function-alias 'simula-submit-bug-report
-  #'report-emacs-bug "24.4")
+  #'romacs-report-bug "24.4")
 
 (defun simula-popup-menu (_e)
   "Pops up the SIMULA menu."

@@ -570,10 +570,10 @@ WHEN should be a string indicating when the function
 was first made obsolete, for example a date or a release number.
 
 If OBSOLETE-NAME is a command, and WHEN is a release number, then it
-also determines whether Emacs offers the command as a completion
-candidate in `execute-extended-command' and similar commands: Emacs
-includes only obsolete commands that were first obsoleted in the running
-version of Emacs."
+also determines whether the command is offered as a completion
+candidate in `execute-extended-command' and similar commands: only
+obsolete commands that were first obsoleted in the running major
+version or later are included."
   (byte-run--constant-obsolete-warning obsolete-name)
   (put obsolete-name 'byte-obsolete-info
        ;; The second entry used to hold the `byte-compile' handler, but
@@ -596,10 +596,10 @@ is equivalent to the following two lines of code:
 WHEN should be a string indicating when the function was first made
 obsolete, for example a date or a release number.
 If OBSOLETE-NAME is a command, and WHEN is a release number, then it
-also determines whether Emacs offers the command as a completion
-candidate in `execute-extended-command' and similar commands: Emacs
-includes only obsolete commands that were first obsoleted in the running
-version of Emacs.
+also determines whether the command is offered as a completion
+candidate in `execute-extended-command' and similar commands: only
+obsolete commands that were first obsoleted in the running major
+version or later are included.
 
 See the docstrings of `defalias' and `make-obsolete' for more details."
   (declare (doc-string 4) (indent defun))
@@ -644,7 +644,7 @@ statement should be evaluated before the defcustom, if user
 customizations are to be respected.  The simplest way to achieve
 this is to place the alias statement before the defcustom (this
 is not necessary for aliases that are autoloaded, or in files
-dumped with Emacs).  This is so that any user customizations are
+preloaded into Romacs).  This is so that any user customizations are
 applied before the defcustom tries to initialize the
 variable (this is due to the way `defvaralias' works).
 

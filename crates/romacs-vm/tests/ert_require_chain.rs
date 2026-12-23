@@ -38,12 +38,12 @@ fn load_dependencies(vm: &mut Vm, root: &Path) {
         ("debug-early", 6),
         ("byte-run", 56),
         ("backquote", 16),
-        ("subr", 530),
+        ("subr", 532),
         ("keymap", 25),
         ("pcase", 52),
         ("gv", 176),
         ("inline", 22),
-        ("custom", 92),
+        ("custom", 91),
         ("easy-mmode", 18),
     ] {
         let file = library(root, &format!("{name}.el"));

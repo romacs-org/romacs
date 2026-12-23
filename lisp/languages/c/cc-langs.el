@@ -188,7 +188,7 @@ the evaluated constant value at compile time."
 VAL is evaluated and assigned at mode initialization.  More
 precisely, VAL is evaluated and bound to VAR when the result from the
 macro `c-init-language-vars' is evaluated.  VAR is typically a standard
-Emacs variable like `comment-start'.
+Romacs variable like `comment-start'.
 
 `c-lang-const' is typically used in VAL to get the right value for the
 language being initialized, and such calls will be macro expanded to
@@ -362,7 +362,7 @@ the comment syntax to handle both line style \"//\" and block style
     (modify-syntax-entry ?/  ". 124b" table)
     (modify-syntax-entry ?*  ". 23"   table))
    ;; incompatible
-   (t (error "CC Mode is incompatible with this version of Emacs")))
+   (t (error "CC Mode is incompatible with this version of Romacs")))
 
   (modify-syntax-entry ?\n "> b"  table)
   ;; Give CR the same syntax as newline, for selective-display
@@ -2067,8 +2067,7 @@ ender."
 (c-lang-setvar comment-start-skip (c-lang-const comment-start-skip))
 
 (c-lang-defconst comment-end-can-be-escaped
-  "When non-nil, escaped EOLs inside comments are valid.
-This works in Emacs >= 25.1."
+  "When non-nil, escaped EOLs inside comments are valid."
   t nil
   (c c++ objc) t)
 (c-lang-setvar comment-end-can-be-escaped
@@ -4587,7 +4586,7 @@ labels that aren't recognized that way."
   "List of faces that might be put at the start of a type when
 `c-font-lock-declarations' runs.  This must be evaluated (with `eval') at
 runtime to get the actual list of faces.  This ensures that face name
-aliases in Emacs are resolved."
+aliases in Romacs are resolved."
   t '(list nil
 	   font-lock-type-face
 	   c-reference-face-name

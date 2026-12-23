@@ -1,4 +1,4 @@
-;;; eshell.el --- the Emacs command shell  -*- lexical-binding:t -*-
+;;; eshell.el --- the Romacs command shell  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1999-2026 Free Software Foundation, Inc.
 
@@ -181,7 +181,7 @@
 (require 'esh-cmd)
 
 (defgroup eshell nil
-  "Command shell implemented entirely in Emacs Lisp.
+  "Command shell implemented entirely in Lisp.
 It invokes no external processes beyond those requested by the
 user, and is intended to be a functional replacement for command
 shells such as bash, zsh, rc, 4dos."
@@ -315,7 +315,7 @@ information on Eshell, see Info node `(eshell)Top'."
 
 (defun eshell-read-command (&optional prompt)
   "Read an Eshell command from the minibuffer, prompting with PROMPT."
-  (let ((prompt (or prompt "Emacs shell command: "))
+  (let ((prompt (or prompt "Eshell command: "))
         (eshell-non-interactive-p t))
     ;; Enable `eshell-mode' only in this minibuffer.
     (minibuffer-with-setup-hook (lambda ()

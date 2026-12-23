@@ -131,20 +131,18 @@ Is buffer local variable.")
   (and (featurep 'xemacs)
        (if (fboundp 'emacs-version>=)
 	   (not (emacs-version>= 21 5))))
-  "Make sure (X)Emacs uses filesets' cache.
+  "Make sure filesets' cache is used.
 
-Well, if you use XEmacs (prior to 21.5?) custom.el is loaded after
-init.el.  This means that settings saved in the cache file (see
-`filesets-menu-cache-file') will be overwritten by custom.el.  In order
-to ensure the use of the cache file, set this variable to t -- which is
-the default for XEmacs prior to 21.5.  If you want to change this value
-put \"(setq filesets-menu-ensure-use-cached VALUE)\" into your startup
+This matters when custom.el is loaded after init.el: settings saved in the
+cache file (see `filesets-menu-cache-file') are then overwritten by
+custom.el.  To ensure the use of the cache file, set this variable to t.
+If you want to change this value put
+\"(setq filesets-menu-ensure-use-cached VALUE)\" into your startup
 file -- before loading filesets.el.
 
 So, when should you think about setting this value to t?  If filesets.el
 is loaded before user customizations.  Thus, if (require \\='filesets)
-precedes the `custom-set-variables' command or, for XEmacs, if init.el
-is loaded before custom.el, set this variable to t.")
+precedes the `custom-set-variables' command, set this variable to t.")
 
 (defun filesets-filter-list (lst cond-fn)
   "Remove all elements not conforming to COND-FN from list LST.
@@ -379,7 +377,7 @@ rebuild the menu and create a new cache file."
 
 (defcustom filesets-cache-save-often-flag nil
   "Non-nil means save buffer on every change of the filesets menu.
-If this variable is set to nil and if Emacs crashes, the cache and
+If this variable is set to nil and if Romacs crashes, the cache and
 filesets-data could get out of sync.  Set this to t if this happens from
 time to time or if the fileset cache causes troubles."
   :set #'filesets-set-default
@@ -451,7 +449,7 @@ Caveat: Changes will take effect after rebuilding the menu."
 This is for calls via `filesets-find-or-display-file'
 or `filesets-find-file'.
 
-Set this to 0, if you don't use XEmacs's buffer tabs."
+Set this to 0 for no delay."
   :set #'filesets-set-default
   :type 'number)
 
@@ -595,7 +593,7 @@ useful in conjunction with :capture-output
 Avoid modifying this variable and achieve minor speed-ups by setting the
 variables my-ps-viewer, my-pdf-viewer, my-dvi-viewer, my-pic-viewer.
 
-In order to view pdf or rtf files in an Emacs buffer, you could use these:
+In order to view pdf or rtf files in a buffer, you could use these:
 
 
       (\"^.+\\\\.pdf\\\\\\='\" \"pdftotext\"
@@ -1271,7 +1269,7 @@ not be opened."
       (find-file file))))
 
 (defun filesets-find-or-display-file (&optional file viewer)
-  "Visit FILE using an external VIEWER or open it in an Emacs buffer."
+  "Visit FILE using an external VIEWER or open it in a buffer."
   (interactive)
   (let* ((file (or file
 		   (read-file-name "Find file: " nil nil viewer)))
@@ -2404,7 +2402,7 @@ previously called `filesets-subdocument-patterns', change its name to
 variable, change the entry `filesets-subdocument--cache' to
 `filesets-ingroup-cache'.
 
-5. Type M-x filesets-update-cleanup and restart Emacs.
+5. Type M-x filesets-update-cleanup and restart Romacs.
 
 We apologize for the inconvenience.")))
     (let* ((cf (or custom-file user-init-file)))

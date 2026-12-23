@@ -1,4 +1,4 @@
-;;; pascal.el --- major mode for editing pascal source in Emacs -*- lexical-binding: t -*-
+;;; pascal.el --- major mode for editing pascal source -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1993-2026 Free Software Foundation, Inc.
 
@@ -59,7 +59,7 @@
 
 
 (defgroup pascal nil
-  "Major mode for editing Pascal source in Emacs."
+  "Major mode for editing Pascal source."
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
   :group 'languages)
 

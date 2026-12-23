@@ -33,9 +33,19 @@ They stay as long again after each key in the board.  0 moves them at once."
 (defvar-local romacs-agent-board--key-at 0 "When a command was last run in this board.")
 (defvar-local romacs-agent-board--drawn-at 0 "When threads at work last had the board drawn.")
 
+(defun romacs-agent-board--priority (key asks)
+  "Count a family once, by its own request or its workers' ASKS before KEY."
+  (cond ((memq key '(approval question settled)) key)
+        ((assq 'approval asks) 'approval)
+        (asks 'question)
+        (t key)))
+
+(defun romacs-agent-board--row-priority (row)
+  (romacs-agent-board--priority (plist-get row :key) (plist-get row :worker-asks)))
+
 (defun romacs-agent-board--group (row)
   "The rank of ROW's group: a thread and its workers at work are one."
-  (romacs-agent-ui--rank (pcase (plist-get row :key)
+  (romacs-agent-ui--rank (pcase (romacs-agent-board--row-priority row)
                            ('question 'approval)
                            ((or 'waiting 'queued 'watching) 'working)
                            ('nil 'settled)

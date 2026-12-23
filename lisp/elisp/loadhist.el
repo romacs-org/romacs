@@ -251,7 +251,7 @@ proceeds.
 `FEATURE-unload-function' has access to the package's list of
 definitions in the variable `unload-function-defs-list' and could
 remove symbols from it in the event that the package has done
-something strange, such as redefining an Emacs function."
+something strange, such as redefining a built-in function."
   (interactive
    (list
     (read-feature "Unload feature: " t)

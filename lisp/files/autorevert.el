@@ -170,7 +170,7 @@ handling each buffer and does not process any further buffers
 \(until the next run of the timer) if user input is available.
 When nil, Auto-Revert Mode checks files and reverts buffers,
 with quitting disabled, without paying attention to user input.
-Thus, with this setting, Emacs might be non-responsive at times."
+Thus, with this setting, Romacs might be non-responsive at times."
   :group 'auto-revert
   :type 'boolean)
 
@@ -230,11 +230,9 @@ a result of changes in subdirectories, or in the contents, size,
 modes, etc., of files.  You may still sometimes want to revert
 them manually.
 
-Use this option with care since it could lead to excessive auto-reverts.
-For more information, see Info node `(emacs)Auto Revert'."
+Use this option with care since it could lead to excessive auto-reverts."
   :group 'auto-revert
-  :type 'boolean
-  :link '(info-link "(emacs)Auto Revert"))
+  :type 'boolean)
 
 (defcustom global-auto-revert-ignore-modes ()
   "List of major modes Global Auto-Revert Mode should not check."
@@ -254,9 +252,9 @@ For more information, see Info node `(emacs)Auto Revert'."
 Auto-Revert Mode updates version control info whenever the buffer
 needs reverting, regardless of the value of this variable.
 However, the version control state can change without changes to
-the work file.  If the change is made from the current Emacs
+the work file.  If the change is made from the current
 session, all info is updated.  But if, for instance, a new
-version is checked in from outside the current Emacs session, the
+version is checked in from outside the current session, the
 version control number in the mode line, as well as other version
 control related information, may not be properly updated.  If you
 are worried about this, set this variable to a non-nil value.

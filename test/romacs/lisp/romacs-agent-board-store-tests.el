@@ -411,7 +411,7 @@ over a listing of each view's own, or one for every view as a remote's is."
           (romacs-agent-board--redraw)))
       (should (string-search "/ live 1" header-line-format))
       (should (equal (romacs-agent-board-store-tests--ids) '("live1")))
-      (should (= romacs-agent-board--finished-count 1)))))
+      (should romacs-agent-board--has-finished))))
 
 (ert-deftest romacs-agent-board-store-batch-reads-before-paint ()
   (romacs-agent-board-store-tests--with

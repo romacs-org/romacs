@@ -7,6 +7,7 @@ use romacs_mail::db::eval::Clock;
 use romacs_mail::db::fast_index::FastIndex;
 use romacs_mail::db::hits::{thread_hits, thread_matches};
 use romacs_mail::db::index::index_maildir;
+use romacs_mail::db::name::message_id;
 use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::search::{execute_count, execute_search};
 use romacs_mail::db::tag::apply_tags;
@@ -109,6 +110,7 @@ fn why_a_thread_matched() {
     let hits = thread_hits(&fi, &conn, &parse_query("seq").unwrap(), NOW, &[thread]).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].message, hits[0].hit.snippet.as_str()), (a1, "Seq is in core, no dash needed... seq-filter does it."));
+    assert_eq!(message_id(&hits[0].mail), Some("a1@example.org"));
     assert_eq!(hits[0].author, "Bob Example <bob@example.org>", "the line's own author");
     assert_eq!(hits[0].hit.spans, [(0, 3), (34, 37)]);
     assert!(thread_hits(&fi, &conn, &parse_query("from:ann").unwrap(), NOW, &[thread]).unwrap().is_empty(), "no text terms, no line");

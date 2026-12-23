@@ -203,6 +203,12 @@ impl MailConfig {
 pub struct SearchReply {
     /// `SQLite` table or view name.
     pub from: String,
+    /// The SQL column of `from` that names the thread: the name of its first message.
+    #[serde(default)]
+    pub mail: String,
+    /// SQL that, given a mail's name, selects the `id` in `from` of its thread.
+    #[serde(default)]
+    pub thread: String,
     /// `SQLite` `WHERE` clause (without leading `WHERE`), or empty string.
     #[serde(rename = "where")]
     pub where_clause: String,
@@ -224,6 +230,8 @@ pub struct SearchReply {
 pub struct ThreadRow {
     /// Thread id.
     pub id: i64,
+    /// Name of the thread's first message, which names the thread.
+    pub mail: String,
     /// Newest message date in Unix seconds.
     pub newest: i64,
     /// Subject of the thread's first message.
@@ -259,6 +267,11 @@ pub struct AttachmentMeta {
 pub struct ShowMessage {
     /// Database message id.
     pub id: i64,
+    /// Id of the thread the message is in now.
+    pub thread: i64,
+    /// Its name, which no other mail has.
+    #[serde(default)]
+    pub mail: String,
     /// Normalized `Message-ID` (without angle brackets).
     pub message_id: String,
     /// Unix timestamp in seconds.
@@ -275,6 +288,9 @@ pub struct ShowMessage {
     pub tags: Vec<String>,
     /// Filesystem path to one Maildir file for this message.
     pub path: String,
+    /// SHA-1 of that file, for `part` and `html` to read the same one.
+    #[serde(default)]
+    pub digest: String,
     /// Inline body text, or `None` when written to `body_file`.
     pub body: Option<String>,
     /// Temp file path holding body when larger than 256 KiB.

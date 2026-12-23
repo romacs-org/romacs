@@ -408,7 +408,7 @@ the user sees what an agent changed.  VERB names it."
 
 (romacs-mcp-register-tool
  "romacs_eval"
- "Evaluate Emacs Lisp in the running editor (its buffers, frames and state) and return the last value printed. \
+ "Evaluate Elisp in the running editor (its buffers, frames and state) and return the last value printed. \
 Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next safepoint. \
 A failure answers its message, then a JSON diagnosis (failingForm, frames, likelyCause, nextStep, devGuideQuery). \
 failingForm can show fn(evaluated-args), a call preview that cannot be replayed as Lisp. \
@@ -419,7 +419,7 @@ answered what it did; never repeat blind after `outcome unknown' or `Romacs inst
 
 (romacs-mcp-register-tool
  "romacs_buffer_edit"
- "Replace ranges of a buffer's text, atomically and as one undo group. Positions are Emacs positions (1 is the \
+ "Replace ranges of a buffer's text, atomically and as one undo group. Positions are buffer positions (1 is the \
 first character); edits must not overlap. With expectedTick the edit is refused if the buffer changed since you \
 read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
  (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("expectedTick" . "integer") ("edits" . "array"))
@@ -667,8 +667,8 @@ record (taskId, status, title, provider, model, next, resultChars) with parent, 
  "romacs_task_answer"
  "Answer a request a task you delegated waits on (a question it asks, a plan it presents, a call it asks to run), \
 as its user would: you are told of each with its requestId. allow (default true) with answers, an object from each \
-question's text to the answer chosen; allow false denies, message saying why. The user may answer it in the task's \
-chat instead; a request answered already is refused."
+question's text to the answer chosen; allow false denies. Romacs records message as the reason. Only Claude receives it. \
+The user may answer in the task's chat instead. A request answered already is refused."
  (romacs-mcp--object
   "type" "object"
   "properties" (romacs-mcp--object
@@ -747,7 +747,7 @@ library is loaded are known: load it first to find the rest. Obsolete options ar
 (romacs-mcp-register-tool
  "romacs_option_describe"
  "One option or face: documentation, groups, its raw :type as Lisp, standard and current values printed as Lisp, \
-state (GNU's: standard, saved, set, themed, changed, rogue), the themes setting it, and whether it is risky. An \
+state (standard, saved, set, themed, changed, rogue), the themes setting it, and whether it is risky. An \
 autoloaded option whose library is not loaded says loaded false and little else."
  (romacs-mcp--schema '(("instance" . "string") ("name" . "string")) '("name"))
  #'romacs-agent-tools--option-describe
@@ -755,7 +755,7 @@ autoloaded option whose library is not loaded says loaded false and little else.
 
 (romacs-mcp-register-tool
  "romacs_option_set"
- "Set a user option for this session, through its :set as GNU does. value is Lisp syntax, read and not evaluated: \
+ "Set a user option for this session, through its :set. value is Lisp syntax, read and not evaluated: \
 72, t, nil, \"text\", (a b). A value that does not fit :type is refused and nothing changes. The answer gives \
 previous, value and state: set previous back to restore the value, though what a :set function did stays done. \
 A value is null when it has no printed form or is past 8 KB. A setter that waits for input quits at budgetMs \

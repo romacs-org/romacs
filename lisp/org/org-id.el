@@ -230,8 +230,8 @@ people to make this necessary."
 (defcustom org-id-track-globally t
   "Non-nil means track IDs through files, so that links work globally.
 This work by maintaining a hash table for IDs and writing this table
-to disk when exiting Emacs.  Because of this, it works best if you use
-a single Emacs process, not many.
+to disk when exiting Romacs.  Because of this, it works best if you use
+a single Romacs process, not many.
 
 When nil, IDs are not tracked.  Links to IDs will still work within
 a buffer, but not if the entry is located in another file.
@@ -275,7 +275,7 @@ systems."
 When Org reparses files to remake the list of files and IDs it is tracking,
 it will normally scan the agenda files, the archives related to agenda files,
 any files that are listed as ID containing in the current register, and
-any Org file currently visited by Emacs.
+any Org file currently visited by Romacs.
 You can list additional files here.
 This variable is only relevant when `org-id-track-globally' is set."
   :group 'org-id

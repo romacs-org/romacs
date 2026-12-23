@@ -408,7 +408,7 @@ def session(args, base):
         result = {'edited': edited, 'evaluated': evaluated, 'approval': approval, 'interrupt_s': round(interrupt_s, 2),
                   'attached_after_reshow': attached,
                   'chat_has': {**{k: k in chat for k in ('❯ say hello', 'hello from the fake harness',
-                                                         '⚠ The agent wants to run Bash', 'touch approved.txt',
+                                                         'The agent asked to run Bash', 'touch approved.txt',
                                                          '✓ allowed by you',
                                                          # An eval's answer, on its row.
                                                          '⇒ 42')},

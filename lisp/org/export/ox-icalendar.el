@@ -1089,7 +1089,7 @@ the other components included."
    (concat (format "BEGIN:VCALENDAR
 VERSION:2.0
 X-WR-CALNAME:%s
-PRODID:-//%s//Emacs with Org mode//EN
+PRODID:-//%s//Romacs with Org mode//EN
 X-WR-TIMEZONE:%s
 X-WR-CALDESC:%s\n"
 		   (org-icalendar-cleanup-string name)

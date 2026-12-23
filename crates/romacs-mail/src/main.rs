@@ -2,7 +2,7 @@
 //! and socket clients (`search`, `count`, `show`, `part`, `tag`, `status`).
 #![forbid(unsafe_code)]
 
-use romacs_mail::client::MailClient;
+use romacs_mail::client::{MailClient, stop_daemon};
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::notmuch::{import_from_notmuch_cmd, import_notmuch_dump};
 use romacs_mail::db::schema::{
@@ -16,7 +16,7 @@ use romacs_mail::spam::train_initial;
 use serde_json::json;
 use std::fs::File;
 use std::io::BufReader;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -48,6 +48,7 @@ fn run(args: &[String]) -> Result<(), MailError> {
         "send" => cmd_send(rest),
         "status" => cmd_status(rest),
         "sync" => cmd_sync(rest),
+        "stop" => stop_daemon(&split_socket_flag(rest)?.0),
         "-h" | "--help" | "help" => {
             println!("{}", usage());
             Ok(())
@@ -60,7 +61,7 @@ fn run(args: &[String]) -> Result<(), MailError> {
 }
 
 fn usage() -> &'static str {
-    "usage: romacs-mail <serve|index|import-notmuch|train|search|count|show|part|tag|send|status|sync> [args]\n       romacs-mail sync [--dry-run] [ACCOUNT]"
+    "usage: romacs-mail <serve|index|import-notmuch|train|search|count|show|part|tag|send|status|sync|stop> [args]\n       romacs-mail sync [--dry-run] [ACCOUNT]\n       romacs-mail stop [--socket PATH]"
 }
 
 fn cmd_serve(args: &[String]) -> Result<(), MailError> {
@@ -204,7 +205,7 @@ fn cmd_search(args: &[String]) -> Result<(), MailError> {
         i += 1;
     }
     let query = terms.join(" ");
-    let mut client = MailClient::connect(&socket_path)?;
+    let mut client = connect(&socket_path)?;
     let res = client.call(
         "search",
         &json!({ "query": query, "utc_offset": cli_utc_offset() }),
@@ -223,7 +224,7 @@ fn cmd_search(args: &[String]) -> Result<(), MailError> {
 fn cmd_count(args: &[String]) -> Result<(), MailError> {
     let (socket_path, rest) = split_socket_flag(args)?;
     let query = rest.join(" ");
-    let mut client = MailClient::connect(&socket_path)?;
+    let mut client = connect(&socket_path)?;
     let res = client.call(
         "count",
         &json!({ "query": query, "utc_offset": cli_utc_offset() }),
@@ -236,14 +237,9 @@ fn cmd_show(args: &[String]) -> Result<(), MailError> {
     let (socket_path, rest) = split_socket_flag(args)?;
     let thread_str = rest
         .first()
-        .ok_or_else(|| MailError::Invalid("show requires THREAD_ID".into()))?;
-    let thread_id: i64 = thread_str
-        .strip_prefix("thread:")
-        .unwrap_or(thread_str)
-        .parse()
-        .map_err(|_| MailError::Invalid(format!("invalid thread id: {thread_str}")))?;
-    let mut client = MailClient::connect(&socket_path)?;
-    let res = client.call("show", &json!({ "thread": thread_id }))?;
+        .ok_or_else(|| MailError::Invalid("show requires NAME or '<MESSAGE-ID>' of a message in the thread".into()))?;
+    let mut client = connect(&socket_path)?;
+    let res = client.call("show", &json!({ "thread": thread_str }))?;
     println!("{res}");
     Ok(())
 }
@@ -251,16 +247,13 @@ fn cmd_show(args: &[String]) -> Result<(), MailError> {
 fn cmd_part(args: &[String]) -> Result<(), MailError> {
     let (socket_path, rest) = split_socket_flag(args)?;
     if rest.len() < 2 {
-        return Err(MailError::Invalid("part requires MESSAGE_ID PART_NO".into()));
+        return Err(MailError::Invalid("part requires NAME or '<MESSAGE-ID>', and PART_NO".into()));
     }
-    let msg_id: i64 = rest[0]
-        .parse()
-        .map_err(|_| MailError::Invalid(format!("invalid message id: {}", rest[0])))?;
     let part_no: i64 = rest[1]
         .parse()
         .map_err(|_| MailError::Invalid(format!("invalid part number: {}", rest[1])))?;
-    let mut client = MailClient::connect(&socket_path)?;
-    let res = client.call("part", &json!({ "message": msg_id, "part": part_no }))?;
+    let mut client = connect(&socket_path)?;
+    let res = client.call("part", &json!({ "message": rest[0], "part": part_no }))?;
     println!("{res}");
     Ok(())
 }
@@ -290,7 +283,7 @@ fn cmd_tag(args: &[String]) -> Result<(), MailError> {
         query_parts.push(tok);
     }
     let query = query_parts.join(" ");
-    let mut client = MailClient::connect(&socket_path)?;
+    let mut client = connect(&socket_path)?;
     let res = client.call(
         "tag",
         &json!({ "query": query, "add": add, "remove": remove, "utc_offset": cli_utc_offset() }),
@@ -316,7 +309,7 @@ fn cmd_send(args: &[String]) -> Result<(), MailError> {
     if path.is_empty() || from.is_empty() {
         return Err(MailError::Invalid("send requires --from ADDR PATH".into()));
     }
-    let mut client = MailClient::connect(&socket_path)?;
+    let mut client = connect(&socket_path)?;
     let res = client.call("send", &json!({ "path": path, "from": from }))?;
     println!("{res}");
     Ok(())
@@ -324,7 +317,7 @@ fn cmd_send(args: &[String]) -> Result<(), MailError> {
 
 fn cmd_status(args: &[String]) -> Result<(), MailError> {
     let (socket_path, _) = split_socket_flag(args)?;
-    let mut client = MailClient::connect(&socket_path)?;
+    let mut client = connect(&socket_path)?;
     let res = client.call("status", &json!({}))?;
     println!("{res}");
     Ok(())
@@ -334,10 +327,17 @@ fn cmd_sync(args: &[String]) -> Result<(), MailError> {
     let (socket_path, rest) = split_socket_flag(args)?;
     let dry_run = rest.contains(&"--dry-run");
     let account = rest.iter().find(|a| !a.starts_with("--"));
-    let mut client = MailClient::connect(&socket_path)?;
+    let mut client = connect(&socket_path)?;
     let res = client.call("sync", &json!({ "account": account, "dry_run": dry_run }))?;
     println!("{res}");
     Ok(())
+}
+
+/// Connect, naming mail by Message-ID only.
+fn connect(socket_path: &Path) -> Result<MailClient, MailError> {
+    let mut client = MailClient::connect(socket_path)?;
+    client.call("client", &json!({}))?;
+    Ok(client)
 }
 
 fn split_socket_flag(args: &[String]) -> Result<(PathBuf, Vec<&str>), MailError> {

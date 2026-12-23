@@ -4,7 +4,7 @@
 
 use crate::db::eval::{Clock, Scoped};
 use crate::db::fast_index::FastIndex;
-use crate::db::files::{head, par_map};
+use crate::db::files::{par_map, paths_of, read_first};
 use crate::mime::hit::{Hit, Mode, Needles, find};
 use crate::mime::parse_body;
 use crate::model::MailError;
@@ -23,6 +23,8 @@ pub struct ThreadHit {
     pub thread: i64,
     /// The message the line is from.
     pub message: i64,
+    /// Its name.
+    pub mail: String,
     /// Its sender, as the index keeps it (`Name <address>`).
     pub author: String,
     /// The line and its words.
@@ -64,31 +66,32 @@ pub fn thread_hits(fi: &RwLock<FastIndex>, conn: &Connection, expr: &Expr, clock
         let fi = fi.read().map_err(|_| MailError::Internal("index lock poisoned".into()))?;
         newest_matching(&fi, conn, expr, clock, threads)?
     };
-    let hits = par_map(&found, |(_, _, _, path)| {
-        let head = head(path, HIT_HEAD_BYTES);
-        if head.is_empty() { None } else { find(&parse_body(&head), &needles) }
+    let hits = par_map(&found, |(_, _, _, _, paths)| {
+        read_first(paths, HIT_HEAD_BYTES).and_then(|(_, head)| find(&parse_body(&head), &needles))
     });
     Ok(found
         .into_iter()
         .zip(hits)
-        .filter_map(|((thread, message, author, _), hit)| hit.map(|hit| ThreadHit { thread, message, author, hit }))
+        .filter_map(|((thread, message, mail, author, _), hit)| hit.map(|hit| ThreadHit { thread, message, mail, author, hit }))
         .collect())
 }
 
-/// Each of `threads`' newest message `expr` matches, as (thread, message, sender, file).
-fn newest_matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, threads: &[i64]) -> Result<Vec<(i64, i64, String, String)>, MailError> {
+/// A matching message: (thread, message, name, sender, files).
+type Found = (i64, i64, String, String, Vec<String>);
+
+/// Each of `threads`' newest message `expr` matches.
+fn newest_matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, threads: &[i64]) -> Result<Vec<Found>, MailError> {
     let scoped = Scoped::new(fi, conn, expr, clock, true);
     let mut stmt = conn.prepare_cached(
-        "SELECT m.id, m.from_addr, COALESCE((SELECT f.path FROM files f WHERE f.message_id = m.id LIMIT 1), '')
-         FROM messages m WHERE m.thread_id = ?1 ORDER BY m.date DESC, m.id DESC",
+        "SELECT id, name, from_addr FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC",
     )?;
     let mut found = Vec::with_capacity(threads.len());
     for &thread in threads {
         let msgs: Vec<(i64, String, String)> =
-            stmt.query_map([thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-        for (id, author, path) in msgs {
+            stmt.query_map([thread], |r| r.try_into())?.collect::<Result<_, _>>()?;
+        for (id, name, author) in msgs {
             if scoped.matches(id)? {
-                found.push((thread, id, author, path));
+                found.push((thread, id, name, author, paths_of(conn, id)?));
                 break;
             }
         }

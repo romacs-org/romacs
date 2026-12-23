@@ -22,7 +22,8 @@
 (defun romacs-agent--claude-decode (direction line context)
   "Decode Claude's LINE in DIRECTION using CONTEXT."
   (if (eq direction 'in)
-      (romacs-agent--claude-decode-input line (plist-get context :owed) (plist-get context :unnamed))
+      (romacs-agent--claude-decode-input line (plist-get context :owed) (plist-get context :unnamed)
+                                         (plist-get context :sent))
     (romacs-agent--claude-decode-output line context)))
 
 ;;; Naming a new session
@@ -45,14 +46,36 @@
          (title (and (hash-table-p answer) (romacs-agent--value (gethash "title" answer)))))
     (and (stringp title) (list (list :type 'title :title title)))))
 
+;;; Claude Code's own queue
+
+(defun romacs-agent--claude-sent (line text sent)
+  "SENT, the messages Claude Code has yet to take, as state with user LINE
+of TEXT: (UUID TEXT HELD) each, HELD once it says it queued it.  nil when
+LINE is another session's or Romacs's own, or has no uuid to follow."
+  (let ((uuid (romacs-agent--value (gethash "uuid" line))))
+    (and (stringp uuid)
+         (not (romacs-agent--value (gethash "romacsOwn" line)))
+         (not (romacs-agent--messages-of (gethash "romacsMessages" line)))
+         ;; A Claude Code that reports no queue takes none off: keep the last few.
+         (list :sent (last (append sent (list (list uuid text nil))) 32)))))
+
+(defun romacs-agent--claude-lifecycle (line sent)
+  "Decode LINE, where a message is in Claude Code's queue, into SENT."
+  (when-let* ((entry (assoc (gethash "command_uuid" line) sent)))
+    (list (list :type 'handshake
+                :state (list :sent (if (equal (gethash "state" line) "queued")
+                                       (cl-substitute (list (car entry) (cadr entry) t) entry sent :test #'eq)
+                                     (remq entry sent)))))))
+
 ;;; Romacs's lines
 
 ;; A record's image files are trusted as what the user attached: the journal
 ;; is this user's private state, whoever can rewrite it can read those files
 ;; anyway, and a recalled image shows in the tray before anything is sent.
-(defun romacs-agent--claude-decode-input (line owed unnamed)
+(defun romacs-agent--claude-decode-input (line owed unnamed sent)
   "Decode outbound LINE with the currently OWED requests.
-UNNAMED: LINE's prompt is the first to name the session."
+UNNAMED: LINE's prompt is the first to name the session.  SENT: the
+messages before it that are not taken yet (`romacs-agent--claude-sent')."
   (pcase (gethash "type" line)
     ("user" (let ((text (romacs-agent--text-of (gethash "content" (gethash "message" line)))))
               (list (list :type 'input :text text :images (append (gethash "images" line) nil))
@@ -60,7 +83,8 @@ UNNAMED: LINE's prompt is the first to name the session."
                     ;; it is.  A refusal reported before it was another turn's.
                     (list :type 'handshake
                           :state (append (list :spoken t :refused nil)
-                                         (and unnamed (romacs-agent--claude-naming text)))))))
+                                         (and unnamed (romacs-agent--claude-naming text))
+                                         (romacs-agent--claude-sent line text sent))))))
     ("control_request"
      (pcase (gethash "subtype" (gethash "request" line))
        ("initialize" (list (list :type 'handshake :state (list :initialize (gethash "request_id" line)))))
@@ -98,10 +122,10 @@ UNNAMED: LINE's prompt is the first to name the session."
               ("user" (romacs-agent--claude-user-events line parent compacting))
               ("result" (let ((api-error (plist-get context :api-error))
                               (refused (plist-get context :refused)))
-                          ;; Its turn's error and refusal end with it.
-                          (append (and api-error (list (list :type 'handshake :state (list :api-error nil))))
-                                  (and refused (list (list :type 'handshake :state (list :refused nil))))
-                                  (romacs-agent--claude-result-events line api-error refused))))
+                          ;; A replay may lack the user line.  A result proves work,
+                          ;; but even a refused launch can send one before it is ready.
+                          (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
+                                (romacs-agent--claude-result-events line api-error refused))))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
                                                    (gethash "request_id" line) (gethash "request" line)))
@@ -116,7 +140,8 @@ UNNAMED: LINE's prompt is the first to name the session."
                                       (romacs-agent--value (gethash "summary" line))))
                            ((stringp title)))
                  (list (list :type 'title :title title))))
-              ((or "prompt_suggestion" "tool_progress" "command_lifecycle") nil)
+              ("command_lifecycle" (romacs-agent--claude-lifecycle line (plist-get context :sent)))
+              ((or "prompt_suggestion" "tool_progress") nil)
               (_ (list (list :type 'unknown :raw line)))))))
 
 ;;; System and task events
@@ -185,7 +210,7 @@ subagent's: no event."
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
-    ("init" (list (list :type 'session :model (gethash "model" line)
+    ("init" (list (list :type 'session :turn-open t :model (gethash "model" line)
                         :harness-session (gethash "session_id" line)
                         :permission-mode (gethash "permissionMode" line)
                         :mcp (gethash "mcp_servers" line))))

@@ -47,10 +47,6 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
           (when (get-buffer gnosis-dashboard-buffer-name)
             (kill-buffer gnosis-dashboard-buffer-name)))))))
 
-(defun gnosis-test--add-activity (date total new)
-  "Insert an activity-log row for DATE with TOTAL and NEW counts."
-  (gnosis--insert-into 'activity-log `([,date ,total ,new])))
-
 (defun gnosis-test--add-link (thema-id node-id)
   "Insert a link from THEMA-ID to NODE-ID string."
   (gnosis--insert-into 'thema-links `([,thema-id ,node-id])))

@@ -152,10 +152,7 @@ SORT-KEY should be `name' or `iso-spec' (default `name')."
       (if (eq elt t)
 	  (progn
 	    (insert "\n-------------- ")
-	    (insert-text-button "Supplementary Character Sets"
-				'type 'help-info
-				'help-args '("(emacs)Charsets"))
-	    (insert " --------------
+	    (insert "Supplementary Character Sets --------------
 Character sets for defining other charsets, or for backward compatibility
 "))
 	(insert-text-button (symbol-name (car elt)) ; NAME
@@ -205,7 +202,7 @@ Character sets for defining other charsets, or for backward compatibility
 ;;;###autoload
 (defun read-charset (prompt &optional default-value initial-input)
   "Read a character set from the minibuffer, prompting with string PROMPT.
-It must be an Emacs character set listed in the variable `charset-list'.
+It must be a character set listed in the variable `charset-list'.
 Return the charset as a symbol.
 
 Optional arguments are DEFAULT-VALUE and INITIAL-INPUT.
@@ -424,7 +421,7 @@ or provided just for backward compatibility." nil)))
 	  (cond ((eq type 'undecided)
 		 (princ " (do automatic conversion)"))
 		((eq type 'utf-8)
-		 (princ " (UTF-8: Emacs internal multibyte form)"))
+		 (princ " (UTF-8: internal multibyte form)"))
 		((eq type 'utf-16)
 		 ;; (princ " (UTF-16)")
 		 )
@@ -447,7 +444,7 @@ or provided just for backward compatibility." nil)))
 		((eq type 'raw-text)
 		 (princ " (text with random binary characters)"))
 		((eq type 'emacs-mule)
-		 (princ " (Emacs 21 internal encoding)"))
+		 (princ " (`emacs-mule' encoding)"))
 		((eq type 'big5))
 		(t (princ ": invalid coding-system.")))
 	  (princ "\nEOL type: ")
@@ -1071,9 +1068,9 @@ see the function `describe-fontset' for the format of the list."
         (insert "
 No input method is available.
 
-This might indicate a problem with your Emacs installation, as
-LEIM (Libraries of Emacs Input Method) should normally always be
-installed together with Emacs.")
+This might indicate a problem with your installation, as
+LEIM input methods should normally always be
+installed together with Romacs.")
       (insert (substitute-command-keys
                "LANGUAGE\n  NAME (`TITLE' in mode line)\n"))
       (insert "    SHORT-DESCRIPTION\n------------------------------\n")
@@ -1114,7 +1111,7 @@ installed together with Emacs.")
 
 This shows various information related to the current multilingual
 environment, including lists of input methods, coding systems,
-character sets, and fontsets (if Emacs is running under a window
+character sets, and fontsets (if Romacs is running under a window
 system which uses fontsets)."
   (interactive)
   (with-output-to-temp-buffer "*Mule-Diagnosis*"
@@ -1132,7 +1129,7 @@ system which uses fontsets)."
       (insert "\n")
 
       (insert-section 1 "General Information")
-      (insert "Version of this emacs:\n  " (emacs-version) "\n\n")
+      (insert "Version of Romacs:\n  " (emacs-version) "\n\n")
       (insert "Configuration options:\n  " system-configuration-options "\n\n")
       (insert "Multibyte characters awareness:\n"
 	      (format "  current-buffer: %S\n\n" enable-multibyte-characters))

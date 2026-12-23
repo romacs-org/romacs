@@ -209,19 +209,19 @@ the clock can be resumed from that point."
   :type 'boolean)
 
 (defcustom org-clock-persist nil
-  "When non-nil, save the running clock when Emacs is closed.
-The clock is resumed when Emacs restarts.
+  "When non-nil, save the running clock when Romacs is closed.
+The clock is resumed when Romacs restarts.
 When this is t, both the running clock, and the entire clock
 history are saved.  When this is the symbol `clock', only the
 running clock is saved.  When this is the symbol `history', only
 the clock history is saved.
 
-When Emacs restarts with saved clock information, the file containing
+When Romacs restarts with saved clock information, the file containing
 the running clock as well as all files mentioned in the clock history
 will be visited.
 
 All this depends on running `org-clock-persistence-insinuate' in your
-Emacs initialization file."
+initialization file."
   :group 'org-clock
   :type '(choice
 	  (const :tag "Just the running clock" clock)
@@ -249,7 +249,7 @@ Emacs initialization file."
 Possible values are:
 
 nil        No sound played
-t          Standard Emacs beep
+t          Standard beep
 file name  Play this sound file, fall back to beep"
   :group 'org-clock
   :type '(choice
@@ -484,7 +484,7 @@ Valid values are: `today', `yesterday', `thisweek', `lastweek',
   :safe #'symbolp)
 
 (defcustom org-clock-auto-clockout-timer nil
-  "Timer for auto clocking out when Emacs is idle.
+  "Timer for auto clocking out when Romacs is idle.
 When set to a number, auto clock out the currently clocked in
 task after this number of seconds of idle time.
 
@@ -493,11 +493,11 @@ is added to the user configuration."
   :group 'org-clock
   :package-version '(Org . "9.4")
   :type '(choice
-	  (integer :tag "Clock out after Emacs is idle for X seconds")
+	  (integer :tag "Clock out after Romacs is idle for X seconds")
 	  (const :tag "Never auto clock out" nil)))
 
 (defcustom org-clock-ask-before-exiting t
-  "If non-nil, ask if the user wants to clock out before exiting Emacs.
+  "If non-nil, ask if the user wants to clock out before exiting Romacs.
 This variable only has effect if set with \\[customize]."
   :set (lambda (symbol value)
          (if value
@@ -526,7 +526,7 @@ check whether the latest CLOCK line has been cleared.")
 (defvar org-clock-goto-hook nil
   "Hook run when selecting the currently clocked-in entry.")
 (defvar org-clock-has-been-used nil
-  "Has the clock been used during the current Emacs session?")
+  "Has the clock been used during the current session?")
 
 (defvar org-clock-stored-history nil
   "Clock history, populated by `org-clock-load'.")
@@ -1280,7 +1280,7 @@ If `only-dangling-p' is non-nil, only ask to resolve dangling
 		       (cdr clock)))))))))))
 
 (defun org-emacs-idle-seconds ()
-  "Return the current Emacs idle time in seconds, or nil if not idle."
+  "Return the current idle time in seconds, or nil if not idle."
   (let ((idle-time (current-idle-time)))
     (if idle-time
 	(float-time idle-time)
@@ -1594,7 +1594,7 @@ This function is to be called by a timer."
                org-clock-auto-clockout-timer nil #'org-clock--auto-clockout-maybe)))))))
 
 (defun org-clock-auto-clockout ()
-  "Clock out the currently clocked in task if Emacs is idle.
+  "Clock out the currently clocked in task if Romacs is idle.
 See `org-clock-auto-clockout-timer' to set the idle time span.
 
 This is only effective when `org-clock-auto-clockout-insinuate'
@@ -3361,7 +3361,7 @@ The details of what will be saved are regulated by the variable
 	(_ nil)))))
 
 (defun org-clock-kill-emacs-query ()
-  "Query user when killing Emacs.
+  "Query user when killing Romacs.
 This function is added to `kill-emacs-query-functions'."
   (let ((buf (org-clocking-buffer)))
     (when (and buf (yes-or-no-p "Clock out before exiting? "))

@@ -146,7 +146,7 @@ definitions.  So we normally turn it off.")
 
 (defcustom sgml-quick-keys nil
   "Use <, >, &, /, SPC and `sgml-specials' keys \"electrically\" when non-nil.
-By setting the option to `indent', Emacs will eagerly reindent the
+By setting the option to `indent', Romacs will eagerly reindent the
 current line when you manually close a tag."
   :set (lambda (sym val)
          (set-default sym val)

@@ -48,43 +48,45 @@ fn t3_prelude_loops_call_lisp_and_survive_collections() {
     }
 }
 
-/// Check this crate with the fixture `tests/fixtures/gc_boundary/probe.rs`
-/// mounted inside `src/prims`, exactly where a declared primitive lives.
-fn check_with_probe(probe: Option<&str>) -> (bool, String) {
+/// The fixture whose bodies must not compile, mounted inside `src/prims`,
+/// exactly where a declared primitive lives.
+const PROBE: &str = "tests/fixtures/gc_boundary/probe.rs";
+
+/// Check this crate with the PROBES of the fixture mounted: whether it
+/// compiled, and what the compiler said.
+fn check_with_probes(probes: &[&str]) -> (bool, String) {
     let manifest = env!("CARGO_MANIFEST_DIR");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gc-boundary-probe");
-    let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-    command
+    let output = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .current_dir(manifest)
         .env("CARGO_TARGET_DIR", &target)
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .args(["rustc", "--offline", "--lib", "--profile", "check", "--message-format", "short", "--"]);
-    if let Some(probe) = probe {
-        command.arg("--cfg").arg(format!("vm2_gc_probe=\"{probe}\""));
-    }
-    let output = command.output().expect("run cargo");
+        .args(["rustc", "--offline", "--lib", "--profile", "check", "--message-format", "short", "--"])
+        .args(probes.iter().flat_map(|probe| ["--cfg".to_owned(), format!("vm2_gc_probe=\"{probe}\"")]))
+        .output().expect("run cargo");
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// The errors in STDERR that name a place, each `FILE:LINE:COLUMN: error...`.
+fn placed_errors(stderr: &str) -> Vec<&str> {
+    stderr.lines().filter(|line| line.contains(": error")).collect()
 }
 
 #[test]
 fn t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe() {
     // Control: the same command builds the crate without a probe mounted.
-    let (ok, stderr) = check_with_probe(None);
+    let (ok, stderr) = check_with_probes(&[]);
     assert!(ok, "unprobed check must succeed:\n{stderr}");
-    let (ok, stderr) = check_with_probe(Some("leaf_field"));
-    assert!(!ok, "a leaf body reached Leaf's private VM field");
-    assert!(
-        stderr.contains("tests/fixtures/gc_boundary/probe.rs")
-            && stderr.contains("error[E0616]: field `vm` of struct `")
-            && stderr.contains("Leaf` is private"),
-        "expected E0616 at the probe:\n{stderr}"
-    );
-    let (ok, stderr) = check_with_probe(Some("unsafe_body"));
-    assert!(!ok, "a leaf body used unsafe code");
-    assert!(
-        stderr.contains("tests/fixtures/gc_boundary/probe.rs")
-            && stderr.contains("usage of an `unsafe` block"),
-        "expected forbid(unsafe_code) at the probe:\n{stderr}"
-    );
+    // Each compile checks the whole crate, so one carries both probes: each
+    // must be refused by its own error, and nothing else may be.
+    let (ok, stderr) = check_with_probes(&["leaf_field", "unsafe_body"]);
+    assert!(!ok, "the leaf bodies compiled");
+    let errors = placed_errors(&stderr);
+    let refused = |parts: &[&str]| errors.iter().filter(|line| line.contains(PROBE) && parts.iter().all(|part| line.contains(part))).count();
+    assert_eq!(refused(&["error[E0616]: field `vm` of struct `", "Leaf` is private"]), 1,
+               "a leaf body reached Leaf's private VM field; expected E0616 at the probe:\n{stderr}");
+    assert_eq!(refused(&["usage of an `unsafe` block"]), 1,
+               "a leaf body used unsafe code; expected forbid(unsafe_code) at the probe:\n{stderr}");
+    assert_eq!(errors.len(), 2, "an error that is neither probe's:\n{stderr}");
 }

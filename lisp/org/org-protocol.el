@@ -220,14 +220,14 @@ Example:
           :working-suffix \".md\"
           :rewrites ((\"\\(https://site.com/[0-9]+/[0-9]+/[0-9]+/\\)\"
                      . \".md\")))
-         (\"GNU emacs OpenGrok\"
+         (\"OpenGrok source browser\"
           :base-url \"https://opengrok.housegordon.com/source/xref/emacs/\"
           :working-directory \"~/dev/gnu-emacs/\")))
 
    The :rewrites line of \"localhost org-notes\" entry tells
    `org-protocol-open-source' to open /home/user/org/index.php,
    if the URL cannot be mapped to an existing file, and ends with
-   either \"org\" or \"org/\".  The \"GNU emacs OpenGrok\" entry
+   either \"org\" or \"org/\".  The \"OpenGrok source browser\" entry
    does not include any suffix properties, allowing local source
    file to be opened as found by OpenGrok.
 

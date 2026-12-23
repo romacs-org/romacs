@@ -85,7 +85,9 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     assert_eq!(text(&mut vm, "(list r1 r2 r3 r4)"),
                "((\"bb000002\" \"aa000001\") (\"bb000002\" \"aa000001\") (\"aa000001\" \"bb000002\" \"cc000003\") nil)");
     assert!(vm.agent_logs.scans.is_empty(), "each wait's ticket is retired");
-    assert_eq!(LOOKS.get(), 1, "one look answered them all");
+    // Unwatched, what a request started is told only by a look begun after it was asked.
+    let looks = if cfg!(target_os = "linux") { 1 } else { 2 };
+    assert_eq!(LOOKS.get(), looks, "one look answered them all, but a request where it is unwatched");
     assert_eq!(asking(&mut vm, 9, "again", &all(&held)), Step::Done, "read, it waits no more");
 }
 

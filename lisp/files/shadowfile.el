@@ -113,8 +113,8 @@ ensure consistency.  Default: ~/.emacs.d/shadows"
   (locate-user-emacs-file "shadow_todo" ".shadow_todo")
   "File to store the list of uncopied shadows in.
 This means that if a remote system is down, or for any reason you cannot or
-decide not to copy your shadow files at the end of one Emacs session, it will
-remember and ask you again in your next Emacs session.
+decide not to copy your shadow files at the end of one session, it will
+remember and ask you again in your next session.
 This file must NOT be shadowed to any other system, it is host-specific.
 Default: ~/.emacs.d/shadow_todo"
   :type 'file
@@ -675,13 +675,13 @@ PAIR must be `eq' to one of the elements of that list."
 
 (defun shadow-read-files ()
   "Visit and load `shadow-info-file' and `shadow-todo-file'.
-Thus restores shadowfile's state from your last Emacs session.
+Thus restores shadowfile's state from your last session.
 Return t unless files were locked; then return nil."
   (interactive)
   (if (or (stringp (file-locked-p shadow-info-file))
           (stringp (file-locked-p shadow-todo-file)))
       (progn
-	(message "Shadowfile is running in another Emacs; can't have two.")
+	(message "Shadowfile is running in another Romacs; can't have two.")
 	(beep)
 	(sit-for 3)
 	nil)
@@ -780,7 +780,7 @@ VARIABLE must be the name of a variable whose value is a list."
 	     (insert ")\n\n")))))
 
 (defun shadow-save-buffers-kill-emacs (&optional arg)
-  "Offer to save each buffer and copy shadows, then kill this Emacs process.
+  "Offer to save each buffer and copy shadows, then kill the Romacs process.
 With prefix arg, silently save all file-visiting buffers, then kill.
 
 Extended by shadowfile to automatically save `shadow-todo-file' and

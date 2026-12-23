@@ -146,7 +146,7 @@ fn rewrite(form_text: &str, offset: usize, sites: &[Site]) -> String {
 /// Returns an error when the root cannot be resolved or an entry has
 /// subdirectories outside the domain reproduced by [`apply_subdirs`].
 pub fn installed_load_path(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let dir = dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
+    let dir = dir.canonicalize().map_err(|e| format!("Lisp directory {}: {e}", dir.display()))?;
     if !crate::lisp_layout::gnu_original(&dir) { return Ok(vec![]); }
     let (path, _, skipped) = apply_subdirs(vec![dir.to_string_lossy().into_owned()], &dir);
     if let Some((entry, why)) = skipped.first() { return Err(format!("subdirs.el of {entry}: {why}")); }

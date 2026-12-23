@@ -95,8 +95,7 @@
   "An alist of (CHARSET . FORM) pairs.
 If an article is encoded in an unknown CHARSET, FORM is
 evaluated.  This allows the loading of additional libraries
-providing charsets on demand.  If supported by your Emacs
-version, you could use `autoload-coding-system' here."
+providing charsets on demand.  You could use `autoload-coding-system' here."
   :version "22.1" ;; Gnus 5.10.9
   :type '(list (repeat :inline t
 		       :tag "Other options"
@@ -316,7 +315,7 @@ variable is set, it overrides the default priority."
 (defvar mm-use-find-coding-systems-region t
   "Use `find-coding-systems-region' to find proper coding systems.
 
-Setting it to nil is useful on Emacsen supporting Unicode if sending
+Setting it to nil is useful if sending
 mail with multiple parts is preferred to sending a Unicode one.")
 
 (defcustom mm-extra-numeric-entities
@@ -523,7 +522,7 @@ charset, and a longer list means no appropriate charset."
      ,@forms))
 
 (defun mm-find-charset-region (b e)
-  "Return a list of Emacs charsets in the region B to E."
+  "Return a list of charsets in the region B to E."
   (cond
    (enable-multibyte-characters
     ;; Remove composition since the base charsets have been included.
@@ -570,7 +569,7 @@ charset, and a longer list means no appropriate charset."
 					 inhibit)
   "Like `insert-file-contents', but only reads in the file.
 A buffer may be modified in several ways after reading into the buffer due
-to advanced Emacs features, such as file-name-handlers, format decoding,
+to advanced features, such as file-name-handlers, format decoding,
 `find-file-hook', etc.
 If INHIBIT is non-nil, inhibit `mm-inhibit-file-name-handlers'.
 This function ensures that none of these modifications will take place."

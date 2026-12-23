@@ -3,7 +3,7 @@
 //! left out: who said a word, not who quoted it).  Read once per thread
 //! and kept, folded, so a keystroke only compares characters.
 
-use crate::db::files::{head, par_map};
+use crate::db::files::{PATHS, par_map, paths, read_first};
 use crate::mime::hit::{Hit, Mode, Needles, find, fold, quoted};
 use crate::mime::parse_body;
 use crate::model::MailError;
@@ -17,6 +17,7 @@ const TEXT_HEAD_BYTES: u64 = 256 * 1024;
 #[derive(Debug, Clone, Default)]
 pub struct MessageText {
     id: i64,
+    mail: String,
     /// The lines its author wrote, one `\n` between.
     own: String,
     /// Author name and address, subject, and `own`, folded.
@@ -28,8 +29,8 @@ pub struct MessageText {
 pub struct ThreadText {
     /// The thread.
     pub thread: i64,
-    /// Its message ids, ascending: what a cached copy is checked against.
-    pub ids: Vec<i64>,
+    /// Its mails as [`mails`] gives them: what a cached copy is checked against.
+    pub mails: Vec<String>,
     messages: Vec<MessageText>,
 }
 
@@ -39,17 +40,19 @@ pub struct ThreadText {
 pub struct FilterMatch {
     /// The message.
     pub id: i64,
+    /// Its name.
+    pub mail: String,
     /// Its line.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub hit: Option<Hit>,
 }
 
-/// The message ids of `thread`, ascending.
+/// The names of `thread`'s mails, in index order.
 ///
 /// # Errors
 /// Returns `MailError::Db`.
-pub fn thread_ids(conn: &Connection, thread: i64) -> Result<Vec<i64>, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT id FROM messages WHERE thread_id = ?1 ORDER BY id")?;
+pub fn mails(conn: &Connection, thread: i64) -> Result<Vec<String>, MailError> {
+    let mut stmt = conn.prepare_cached("SELECT name FROM messages WHERE thread_id = ?1 ORDER BY id")?;
     Ok(stmt.query_map([thread], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -58,22 +61,20 @@ pub fn thread_ids(conn: &Connection, thread: i64) -> Result<Vec<i64>, MailError>
 /// # Errors
 /// Returns `MailError::Db`.
 pub fn load(conn: &Connection, thread: i64) -> Result<ThreadText, MailError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT m.id, m.from_addr, m.subject,
-                COALESCE((SELECT f.path FROM files f WHERE f.message_id = m.id LIMIT 1), '')
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT m.id, m.name, m.from_addr, m.subject, {PATHS}
          FROM messages m WHERE m.thread_id = ?1 ORDER BY m.id",
-    )?;
-    let rows: Vec<(i64, String, String, String)> =
-        stmt.query_map([thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
-    let messages = par_map(&rows, |(id, from, subject, path)| {
-        let head = head(path, TEXT_HEAD_BYTES);
-        let body = if head.is_empty() { String::new() } else { parse_body(&head) };
+    ))?;
+    let rows: Vec<(i64, String, String, String, String)> =
+        stmt.query_map([thread], |r| r.try_into())?.collect::<Result<_, _>>()?;
+    let messages = par_map(&rows, |(id, mail, from, subject, listed)| {
+        let body = read_first(&paths(listed), TEXT_HEAD_BYTES).map(|(_, head)| parse_body(&head)).unwrap_or_default();
         let own: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty() && !quoted(l)).collect();
         let own = own.join("\n");
         let folded = fold(&format!("{from}\n{subject}\n{own}"));
-        MessageText { id: *id, own, folded }
+        MessageText { id: *id, mail: mail.clone(), own, folded }
     });
-    Ok(ThreadText { thread, ids: rows.iter().map(|r| r.0).collect(), messages })
+    Ok(ThreadText { thread, mails: rows.into_iter().map(|r| r.1).collect(), messages })
 }
 
 /// The messages of `text` that hold every one of `words`, each anywhere
@@ -84,7 +85,7 @@ pub fn filter(text: &ThreadText, words: &[String]) -> Vec<FilterMatch> {
     text.messages
         .iter()
         .filter(|m| needles.all_in_folded(&m.folded))
-        .map(|m| FilterMatch { id: m.id, hit: find(&m.own, &needles) })
+        .map(|m| FilterMatch { id: m.id, mail: m.mail.clone(), hit: find(&m.own, &needles) })
         .collect()
 }
 
@@ -98,11 +99,12 @@ mod tests {
             .enumerate()
             .map(|(i, (from, body))| MessageText {
                 id: i64::try_from(i).unwrap(),
+                mail: format!("m{i}@example.org"),
                 own: (*body).to_owned(),
                 folded: fold(&format!("{from}\nSubject\n{body}")),
             })
             .collect();
-        ThreadText { thread: 1, ids: vec![0, 1, 2], messages }
+        ThreadText { thread: 1, mails: Vec::new(), messages }
     }
 
     #[test]

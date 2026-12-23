@@ -124,7 +124,7 @@ only intended to keep the files secure on the server, not on your own machine.
 Also, if you set this variable in an init file (.emacs or .emacs.d/init.el
 or custom.el...) and if that file is stored in a way so that other can read
 it, this also limits the security of this approach.  You can also leave
-this variable empty - Org will then ask for the password once per Emacs
+this variable empty - Org will then ask for the password once per
 session."
   :group 'org-mobile
   :version "24.1"
@@ -217,21 +217,21 @@ they may accumulate.")
 
 (defvar org-mobile-post-push-hook nil
   "Hook run after running `org-mobile-push'.
-If Emacs does not have direct write access to the WebDAV directory used
+If Romacs does not have direct write access to the WebDAV directory used
 by the mobile device, this hook should be used to copy all files from the
 local staging directory `org-mobile-directory' to the WebDAV directory,
 for example using `rsync' or `scp'.")
 
 (defvar org-mobile-pre-pull-hook nil
   "Hook run before executing `org-mobile-pull'.
-If Emacs does not have direct write access to the WebDAV directory used
+If Romacs does not have direct write access to the WebDAV directory used
 by the mobile device, this hook should be used to copy the capture file
 `mobileorg.org' from the WebDAV location to the local staging
 directory `org-mobile-directory'.")
 
 (defvar org-mobile-post-pull-hook nil
   "Hook run after running `org-mobile-pull', only if new items were found.
-If Emacs does not have direct write access to the WebDAV directory used
+If Romacs does not have direct write access to the WebDAV directory used
 by the mobile device, this hook should be used to copy the emptied
 capture file `mobileorg.org' back to the WebDAV directory, for example
 using `rsync' or `scp'.")

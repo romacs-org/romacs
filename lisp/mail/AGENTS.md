@@ -9,11 +9,10 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   Modes with `romacs-mail-keep-index-open` can still page rows after disconnect.
 - `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, tag chips and
   theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar.
-  `romacs-mail-author-palette` separates senders whose addresses hash to the same
-  hue in a thread. The tree binds it even when formatting outside its buffer.
+  `romacs-mail-author-palette` separates senders of one hue in a thread.
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
   pipe, save, `s`, jump, sync), tag-count cache; views set the buffer-local
-  `romacs-mail-target-function`.
+  `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on.
 - `lisp/mail/romacs-mail-home.el`: the `romacs-mail` dashboard (saved searches, async
   `count`, daemon Tags, `romacs-working` per account); a saved search's `:key`
   works under `j` (a popup of the searches), never as a top-level key.
@@ -31,11 +30,13 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 ## Contracts
 
-- Never block on the daemon: async RPCs; startup is detached `make-process` + retry.
-- Pass `search`'s `from`, `where`, `args` unchanged to `romacs-rows-sql`: no SQL in Lisp.
+- Never block on the daemon: async RPCs; startup is detached `make-process` + retry. One from another install retires (`client`).
+- Mail is named as `doc/mail-protocol.org` says, in queries through `romacs-mail-term` alone; the index's numbers only match events and list rows.
+  A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one. Commands at point send `change`, bulk ones `query`.
+- Commands get the mail at point from `romacs-mail-point` alone: it asks when that is not the one its window had as a command last finished there (under a menu, one that moved to another mail). A view calls `romacs-mail-point-drawn` once drawn; a command whose answer moves point calls `romacs-mail-view-await`. One that rids a view of its mail goes on by `romacs-mail-next-function`, in the same command; a thread and an opened message have none, as they still show it. Limits: coming back to a view (register, window configuration, a search given up) counts as seeing where point is; Lisp that moves point and then acts calls `romacs-mail-point-seen` between.
+- Pass `search`'s SQL (`from`, `where`, `args`, `thread`) on unchanged: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
-  `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account`
-  forms in user init.
+  `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account` forms in user init.
 - Keys follow notmuch 0.40's maps and meanings; extras sit on keys notmuch
   leaves free; the keymaps are the reference.  Deviations: show's `TAB` is
   next button, `RET` opens/folds, `H` opens HTML; tree fold `H`/`TAB`, only-author `O`; clear filter `L`;
@@ -43,9 +44,9 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 ## Tests
 
-`tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon:
-bind `romacs-mail-tests--capabilities` for new requests) and `...-e2e-tests.el`
-(`ROMACS_MAIL_PROGRAM`); lint: `tools/romacs-lint`.
+`tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
+`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-identity-tests.el`,
+`...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (`ROMACS_MAIL_PROGRAM`).
 
 ## Traps
 
@@ -56,5 +57,4 @@ bind `romacs-mail-tests--capabilities` for new requests) and `...-e2e-tests.el`
   (`romacs-mail-tree-message-read`), skipping that `changed` (`romacs-mail-tree--own-changes`);
   others refetch `tree`, redrawn in place; the viewer keeps point and window start.
 - A `tree` reply reads the index only; `snippets` events fill rows later and
-  survive refetches: a cold disk never delays rows.  Never hard-code face
-  colours or use the theme's dim/comment shade.
+  survive refetches: a cold disk never delays rows.  No hard-coded face colours, nor the theme's dim/comment shade.

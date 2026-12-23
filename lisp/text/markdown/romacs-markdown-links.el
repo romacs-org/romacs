@@ -132,7 +132,7 @@ native parse only for external reference links."
                 (setq dest (cddr full))))
             (list lbeg lend label dest)))))))
 
-;;; Render-time link identity for plain strings and rendered table grids
+;;; Render-time link identity for plain strings
 
 (defun romacs-markdown-plain-string-with-links (text &optional limit)
   "Like `romacs-markdown-plain-string', tagging links with target metadata.
@@ -143,10 +143,13 @@ rendered while still resolving reference definitions from all of TEXT."
     (with-temp-buffer
       (insert text)
       (let* ((cutoff (if limit (min (point-max) (+ (point-min) limit)) (point-max)))
-             (links (romacs-markdown--links (point-min) (point-max))))
-        (with-silent-modifications
-          (romacs-markdown--fontify-buffer (point-min) cutoff romacs-markdown-faces))
+             (links (romacs-markdown--links (point-min) (point-max)))
+             (codes (with-silent-modifications
+                      (cddr (romacs-markdown--fontify-buffer (point-min) cutoff romacs-markdown-faces)))))
+        (romacs-markdown--colour-codes codes)
         (romacs-markdown-hide-markup (point-min) cutoff)
+        (romacs-markdown--bar-quotes (point-min) cutoff)
+        (romacs-markdown--box-codes codes cutoff t)
         (pcase-dolist (`(,lbeg ,lend . ,dest) links)
           (when (and (< lbeg cutoff) (not (string-empty-p dest)))
             (let ((label (romacs-markdown--link-label-in-buf lbeg (min lend cutoff))))
@@ -163,168 +166,6 @@ rendered while still resolving reference definitions from all of TEXT."
                 (push (buffer-substring at next) parts))
               (setq at next)))
           (apply #'concat (nreverse parts)))))))
-
-(defun romacs-markdown--pipe-line-col (line offset)
-  "Return the 0-based pipe-table column of OFFSET within LINE."
-  (let ((i 0) (len (length line)) (col 0))
-    (while (and (< i len) (memq (aref line i) '(?\s ?\t))) (setq i (1+ i)))
-    (when (and (< i len) (= (aref line i) ?|)) (setq i (1+ i)))
-    (while (< i offset)
-      (cond
-       ((= (aref line i) ?\\) (setq i (+ i 2)))
-       ((= (aref line i) ?|) (setq col (1+ col) i (1+ i)))
-       (t (setq i (1+ i)))))
-    col))
-
-(defun romacs-markdown--source-link-cells (source links)
-  "Group table LINKS ((BEG END LABEL DEST) ...) by (ROW . COL) in SOURCE."
-  (let ((lines (split-string source "\n"))
-        (line-spans nil) (pos 0) (lnum 0)
-        (by-cell (make-hash-table :test #'equal)))
-    (dolist (line lines)
-      (push (list pos (+ pos (length line)) lnum line) line-spans)
-      (setq pos (+ pos (length line) 1) lnum (1+ lnum)))
-    (setq line-spans (nreverse line-spans))
-    (let ((spans line-spans) (prev-lbeg nil))
-      (dolist (link links)
-        (let ((lbeg (nth 0 link)))
-          (when (and prev-lbeg (< lbeg prev-lbeg))
-            (setq spans line-spans))
-          (setq prev-lbeg lbeg)
-          (while (and spans (> lbeg (nth 1 (car spans))))
-            (setq spans (cdr spans)))
-          (when-let* ((span (car spans))
-                      ((<= (nth 0 span) lbeg))
-                      (row (cond ((= (nth 2 span) 0) 0)
-                                 ((>= (nth 2 span) 2) (1- (nth 2 span))))))
-            (let ((key (cons row (romacs-markdown--pipe-line-col (nth 3 span) (- lbeg (nth 0 span))))))
-              (push link (gethash key by-cell)))))))
-    (maphash (lambda (k v) (puthash k (nreverse v) by-cell)) by-cell)
-    by-cell))
-
-(defun romacs-markdown--grid-rule-cols (grid beg end)
-  "Return display column offsets of `+' borders in GRID between BEG and END."
-  (let ((cols nil) (i beg) (w 0))
-    (while (< i end)
-      (let ((ch (aref grid i)))
-        (when (= ch ?+) (push w cols))
-        (setq w (+ w (char-width ch)) i (1+ i))))
-    (nreverse cols)))
-
-(defun romacs-markdown--grid-row-slices (grid line-beg line-end cols)
-  "Return per-column (BEG . END) content slices on one `|' line of GRID."
-  (let ((i line-beg) (w 0) (pos-by-col nil) (rest cols))
-    (while (and rest (<= i line-end))
-      (when (= w (car rest))
-        (push i pos-by-col)
-        (setq rest (cdr rest)))
-      (when (< i line-end)
-        (setq w (+ w (char-width (aref grid i)))))
-      (setq i (1+ i)))
-    (setq pos-by-col (nreverse pos-by-col))
-    (let ((out nil))
-      (while (cdr pos-by-col)
-        (let ((s (min (+ (car pos-by-col) 2) (cadr pos-by-col)))
-              (e (max (+ (car pos-by-col) 2) (1- (cadr pos-by-col)))))
-          (push (cons s e) out))
-        (setq pos-by-col (cdr pos-by-col)))
-      (nreverse out))))
-
-(defun romacs-markdown--grid-cell-slices (grid)
-  "Map (ROW . COL) to a list of (BEG . END) character slices in GRID.
-Handles multi-panel grids separated by blank lines."
-  (let ((len (length grid))
-        (at 0) (seps 0) (col-offset 0) (cols nil)
-        (cells (make-hash-table :test #'equal)))
-    (while (< at len)
-      (let ((nl (or (string-search "\n" grid at) len)))
-        (cond
-         ((= at nl)
-          (when cols
-            (setq col-offset (+ col-offset (max 0 (1- (length cols))))
-                  cols nil seps 0)))
-         ((= (aref grid at) ?+)
-          (unless cols
-            (setq cols (romacs-markdown--grid-rule-cols grid at nl)))
-          (setq seps (1+ seps)))
-         ((and (= (aref grid at) ?|) (> seps 0) cols)
-          (let ((row (1- seps)) (col col-offset))
-            (dolist (slice (romacs-markdown--grid-row-slices grid at nl cols))
-              (push slice (gethash (cons row col) cells))
-              (setq col (1+ col))))))
-        (setq at (1+ nl))))
-    (maphash (lambda (k v) (puthash k (nreverse v) cells)) cells)
-    cells))
-
-(defun romacs-markdown--cell-link-positions (mask slices)
-  "Return vector of parser-owned link positions in MASK across cell SLICES."
-  (let (out)
-    (pcase-dolist (`(,s . ,e) slices)
-      (let ((p s))
-        (while (< p e)
-          (when (eq (get-text-property p 'face mask) 'romacs-markdown--link-sentinel)
-            (push p out))
-          (setq p (1+ p)))))
-    (vconcat (nreverse out))))
-
-(defun romacs-markdown--rendered-link-text (raw label)
-  "Return the text a rendered table cell displays for link RAW with LABEL."
-  (cond
-   ((and (string-prefix-p "<" raw) (string-suffix-p ">" raw)) raw)
-   ((and romacs-markdown-link-descriptive (not (string-empty-p label)))
-    (substring-no-properties (romacs-markdown-plain-string label)))
-   ((string-prefix-p "[" raw)
-    (let ((suffix (substring raw (min (length raw) (1+ (length label))))))
-      (concat "[" (substring-no-properties (romacs-markdown-plain-string label)) suffix)))
-   (t raw)))
-
-(defun romacs-markdown--tag-cell-links (grid mask slices source cell-links)
-  "Stamp `romacs-markdown-link-target' on CELL-LINKS within GRID SLICES."
-  (let* ((positions (romacs-markdown--cell-link-positions mask slices))
-         (n (length positions))
-         (k 0))
-    (pcase-dolist (`(,lbeg ,lend ,label ,dest) cell-links)
-      (let* ((want (romacs-markdown--rendered-link-text (substring source lbeg lend) label))
-             (need (replace-regexp-in-string "[ \t\n\r]+" "" want))
-             (nlen (length need))
-             (ni 0)
-             (first-k nil) (last-k nil))
-        (while (and (< k n) (< ni nlen))
-          (let ((ch (aref grid (aref positions k))))
-            (cond
-             ((= ch (aref need ni))
-              (unless first-k (setq first-k k))
-              (setq last-k k ni (1+ ni) k (1+ k)))
-             ((and first-k (memq ch '(?\s ?\t ?\n ?\r)))
-              (setq k (1+ k)))
-             (first-k
-              (setq k (1+ first-k) first-k nil last-k nil ni 0))
-             (t (setq k (1+ k))))))
-        (when (and (= ni nlen) first-k last-k (not (string-empty-p dest)))
-          (let ((target (cons label dest))
-                (idx first-k))
-            (while (<= idx last-k)
-              (let ((p (aref positions idx)))
-                (put-text-property p (1+ p) 'romacs-markdown-link-target target grid))
-              (setq idx (1+ idx)))))))))
-
-(defun romacs-markdown-annotate-table-links (grid source links width &optional labels)
-  "Annotate rendered table GRID from SOURCE with `romacs-markdown-link-target'.
-LINKS is a list of (BEG END LABEL DEST) offsets into SOURCE.  WIDTH and
-LABELS match the render so link positions come from the parser."
-  (when links
-    (let* ((mask (let ((romacs-markdown-faces '((link . romacs-markdown--link-sentinel))))
-                   (car (romacs-markdown-table-grid source width t labels))))
-           (by-cell (romacs-markdown--source-link-cells source links))
-           (slices (romacs-markdown--grid-cell-slices grid)))
-      (when (and mask (not (string-suffix-p "\n" source)))
-        (setq mask (string-remove-suffix "\n" mask)))
-      (when (and mask (= (length mask) (length grid)))
-        (maphash (lambda (cell cell-links)
-                   (when-let* ((cell-slices (gethash cell slices)))
-                     (romacs-markdown--tag-cell-links grid mask cell-slices source cell-links)))
-                 by-cell))))
-  grid)
 
 ;;; Opening links
 
@@ -496,7 +337,7 @@ With LOCAL-ONLY, return nil before probing a decoded remote path."
   "Open Markdown link destination DEST.
 Runs `romacs-markdown-follow-link-functions' first.  Opens `file://'
 URLs and local paths (resolved against BASE-DIR or `default-directory')
-in Emacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
+in Romacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
 `:LINE[:COL]' anchors; dispatches registered URI schemes through
 `romacs-markdown-link-handlers' (`id:', `gnosis-cite:', `gnosis-lecture:',
 `gnosis-model:'); opens other URI schemes with `browse-url'.  Uses

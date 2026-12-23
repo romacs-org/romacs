@@ -248,9 +248,9 @@ This activates input method defined by PACKAGE-NAME by running
 		  (princ (car libraries))
 		  (princ (substitute-command-keys "\" is not in `load-path'.
 
-This might indicate a problem with your Emacs installation, as
-LEIM (Libraries of Emacs Input Method) should normally always be
-installed together with Emacs.")))
+This might indicate a problem with your installation, as
+LEIM input methods should normally always be
+installed together with Romacs.")))
 		(error "Can't use the Quail package `%s'" package-name))
 	    (setq libraries (cdr libraries))))))
   (quail-select-package package-name)
@@ -3039,9 +3039,9 @@ This is a sub-directory of LEIM directory.")
 ;;;###autoload
 (defun quail-update-leim-list-file (dirname &rest dirnames)
   "Update entries for Quail packages in `LEIM' list file in directory DIRNAME.
-DIRNAME is a directory containing Emacs input methods;
+DIRNAME is a directory containing input methods;
 normally, it should specify the `leim' subdirectory
-of the Emacs source tree.
+of the Romacs source tree.
 
 It searches for Quail packages under `quail' subdirectory of DIRNAME,
 and update the file \"leim-list.el\" in DIRNAME.

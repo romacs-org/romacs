@@ -10,7 +10,7 @@ pub(crate) struct BoolVector {
 impl BoolVector {
     pub(crate) fn new(len: usize, init: bool) -> Result<Self, String> {
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(len.div_ceil(8)).map_err(|_| "Memory exhausted--use M-x save-some-buffers then exit and restart Emacs")?;
+        bytes.try_reserve_exact(len.div_ceil(8)).map_err(|_| "Memory exhausted--use M-x save-some-buffers then exit and restart Romacs")?;
         bytes.resize(len.div_ceil(8), if init { 255 } else { 0 });
         let mut out = Self { len, bytes };
         out.mask_padding();

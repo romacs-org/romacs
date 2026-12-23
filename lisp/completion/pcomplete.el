@@ -224,7 +224,7 @@ the textual representation of the argument."
 
 (defcustom pcomplete-cycle-completions t
   "If non-nil, hitting the TAB key cycles through the completion list.
-Typical Emacs behavior is to complete as much as possible, then pause
+Typical Romacs behavior is to complete as much as possible, then pause
 waiting for further input.  Then if TAB is hit again, show a list of
 possible completions.  When `pcomplete-cycle-completions' is non-nil,
 it acts more like zsh or 4nt, showing the first maximal match first,

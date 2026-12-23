@@ -88,7 +88,7 @@ is gone, a zombie, or another process by now with its pid, is dead."
           (t 'live))))
 
 (defun romacs-checkpoint--valid-modtime-p (time)
-  "Non-nil when TIME is a file's modification time: not GNU's 0, no
+  "Non-nil when TIME is a file's modification time: not 0, no
 time, nor -1, no file."
   (and time (ignore-errors (time-less-p 0 time))))
 

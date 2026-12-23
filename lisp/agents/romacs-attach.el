@@ -333,7 +333,7 @@ they are typed: any other key closes it and runs as usual."
 (declare-function org--dnd-local-file-handler "org" (url action &optional separator))
 
 (defun romacs-attach--mail-insert (item _context)
-  "Insert ITEM in a mail draft at point, as GNU's commands do: a text
+  "Insert ITEM in a mail draft at point, as the mail commands do: a text
 snapshot (region, buffer, pasted text) as an inline text part quoted as
 `mml-insert-buffer' quotes it, any other file through `mml-attach-file'
 (inline for an image), an owned one made the user's file first."
