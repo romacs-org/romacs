@@ -135,11 +135,9 @@ Check it when `gud-running' is t")
 
 ;; Use existing Info buffer, if possible.
 (defun gud-goto-info ()
-  "Go to the relevant Info node."
+  "Read GDB's own manual."
   (interactive)
-  (info-other-window (if (eq gud-minor-mode 'gdbmi)
-                         "(emacs)GDB Graphical Interface"
-                       "(emacs)Debuggers")))
+  (info-other-window "(gdb)"))
 
 (defun gud-tool-bar-item-visible-no-fringe ()
   (not (or (eq (buffer-local-value 'major-mode (window-buffer)) 'speedbar-mode)
@@ -299,7 +297,7 @@ Check it when `gud-running' is t")
      :visible (memq gud-minor-mode
 		    '(gdbmi lldb guiler dbx sdb xdb pdb))
      :button (:toggle . gud-tooltip-mode)]
-    ["Info (debugger)" gud-goto-info]))
+    ["GDB Manual" gud-goto-info :visible (memq gud-minor-mode '(gdb gdbmi))]))
 
 (setf (alist-get 'gud-minor-mode minor-mode-map-alist)
       gud-minor-mode-map)

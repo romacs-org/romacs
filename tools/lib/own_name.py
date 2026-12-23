@@ -40,6 +40,22 @@ READ_IN_ETC = ("etc/DOC", "etc/DISTRIB", "etc/HELLO", "etc/manual.org", "etc/tut
 # (file, text the string holds): right as it is, and why.
 EXCEPTIONS = {
     ("lisp/international/emoji.el", ";; Copyright"),  # Unicode's notice, in a generated file
+    ("lisp/languages/c/c-ts-mode.el", "GNU, K&R"),  # an indentation style
+    ("lisp/languages/c/c-ts-mode.el", "Emacs source"),  # C code of GNU Emacs, which it can edit
+    ("lisp/languages/c/c-ts-mode.el", "Emacs C source"),
+    ("lisp/languages/c/c-ts-mode.el", "Emacs primitives"),
+    ("lisp/languages/c/cc-align.el", "Emacs C source"),
+    ("lisp/languages/c/flymake-cc.el", "GNU"),  # the GNU compilers and their message format
+    ("lisp/languages/c/hideif.el", "GNU variadic argument"),  # the C extension
+    ("lisp/languages/conf-mode.el", "GNU Image Manipulation Program"),
+    ("lisp/languages/elisp-mode.el", "\"Emacs-Lisp\""),  # a menu's key; its label is Lisp
+    ("lisp/languages/perl-mode.el", "GNU"),  # an indentation style
+    ("lisp/languages/prolog.el", "[GNU]"),  # GNU Prolog
+    ("lisp/languages/sh-script.el", "GNU"),  # Bash
+    ("lisp/projects/bug-reference.el", "-devel@gnu.org"),  # matched in mail headers
+    ("lisp/projects/copyright.el", "the Free Software Foundation[,"),  # matched in licences
+    ("lisp/projects/gdb-mi.el", "Emacs s-expression"),  # debugging GNU Emacs
+    ("lisp/projects/gud.el", "debugging Emacs only"),
     ("lisp/network/nsm.el", "FSF (Apr 2015)"),  # a cited paper
     ("lisp/org/babel/ob-octave.el", "Matlab Emacs Link"),  # Matlab's own feature
     ("lisp/org/export/ox-man.el", "GNU source highlight"),  # the program

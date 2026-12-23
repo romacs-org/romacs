@@ -735,9 +735,6 @@ in the Inferior Octave buffer.")
 (define-derived-mode inferior-octave-mode comint-mode "Inferior Octave"
   "Major mode for interacting with an inferior Octave process.
 
-See Info node `(octave-mode) Running Octave from Within Emacs' for more
-details.
-
 Key bindings:
 \\{inferior-octave-mode-map}"
   :abbrev-table octave-abbrev-table
