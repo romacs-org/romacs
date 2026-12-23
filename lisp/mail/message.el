@@ -4489,7 +4489,15 @@ It should typically alter the sending method in some way or other."
 
 (defun message-send-via-mail (arg)
   "Send the current message via mail."
-  (message-send-mail arg))
+  (let ((buffer (current-buffer)) (sent nil))
+    ;; Before encoding, as signing can wait and let another send in.
+    (push 'mail message-sent-message-via)
+    (unwind-protect
+        (setq sent (message-send-mail arg))
+      (when (and (not sent) (buffer-live-p buffer))
+        (with-current-buffer buffer
+          (setq message-sent-message-via
+                (cl-remove 'mail message-sent-message-via :count 1)))))))
 
 (defmacro message-check (type &rest forms)
   "Eval FORMS if TYPE is to be checked."
@@ -4978,7 +4986,7 @@ If you always want Gnus to send messages in one piece, set
       (kill-buffer tembuf))
     (set-buffer mailbuf)
     (setq message-options options)
-    (push 'mail message-sent-message-via)))
+    t))
 
 (defun message--cache-encoded (mailbuf)
   ;; Store the encoded buffer data for possible reuse later

@@ -20,6 +20,7 @@
 (declare-function romacs-mail-forward "romacs-mail-send" (msg))
 (declare-function romacs-mail-send-extract-from "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-spool-buffer "romacs-mail-send" (buf))
+(declare-function romacs-mail-send-forget-failed "romacs-mail-send" (&optional buffer))
 (declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
 (declare-function message-mode "message" ())
 (declare-function message-send "message" (&optional arg))
@@ -35,6 +36,7 @@
 (declare-function mail-header-parse-addresses "mail-parse" (string &optional noerror))
 
 (defvar mail-header-separator)
+(defvar message-sent-message-via)
 (defvar message-confirm-send)
 (defvar message-interactive)
 (defvar message-send-mail-function)
@@ -293,14 +295,16 @@
 (defun romacs-agent-mail--encode-to-spool (buf)
   "Encode compose buffer BUF non-interactively into a fresh spool file.
 Leaves BUF untouched and returns a plist with :spool, :from, :size,
-:replied-id, and :summary."
+:replied-id, :summary, and :tick, when BUF had the text sent."
   (require 'romacs-mail-send)
   (let* ((from (romacs-agent-mail--validate-before-send buf))
          (summary (romacs-agent-mail--compose-summary buf))
          (replied-id (plist-get (romacs-mail-send-context buf) :replied-id))
-         (raw-text (with-current-buffer buf (buffer-substring-no-properties (point-min) (point-max))))
-         (spool nil)
-         (work (generate-new-buffer " *romacs-agent-mail-encode*")))
+         (tick (buffer-chars-modified-tick buf))
+         (raw-text (with-current-buffer buf
+                     (without-restriction (buffer-substring-no-properties (point-min) (point-max)))))
+         (work (generate-new-buffer " *romacs-agent-mail-encode*"))
+         spool)
     (unwind-protect
         (with-current-buffer work
           (insert raw-text)
@@ -326,10 +330,9 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
           (kill-buffer work))))
     (unless (and (stringp spool) (file-readable-p spool))
       (user-error "Failed to encode message to spool file"))
-    (list :spool spool
-          :from from
+    (list :spool spool :from from
           :size (file-attribute-size (file-attributes spool))
-          :replied-id replied-id
+          :replied-id replied-id :tick tick
           :policy (romacs-agent-mail--recipient-policy buf)
           :summary summary)))
 
@@ -343,13 +346,32 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
         (user-error "Buffer %S is not a mail compose buffer" name)))
     buf))
 
+(defun romacs-agent-mail--draft-sent-p (buf)
+  "Non-nil when the draft BUF was sent, or is being sent, by whomever."
+  (memq 'mail (buffer-local-value 'message-sent-message-via buf)))
+
+(defun romacs-agent-mail--claim-draft (buf)
+  "Mark the draft BUF as sent, as Message does, or refuse to send it again."
+  (when (romacs-agent-mail--draft-sent-p buf)
+    (user-error "Draft %S was sent already, or is being sent: not sent again" (buffer-name buf)))
+  (with-current-buffer buf (push 'mail message-sent-message-via))
+  (romacs-mail-send-forget-failed buf))
+
+(defun romacs-agent-mail--release-draft (buf)
+  "Let the draft BUF, if it lives, be sent again: its message did not go."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      ;; This send's own mark: the user may have sent it too, when asked.
+      (setq message-sent-message-via (cl-remove 'mail message-sent-message-via :count 1)))))
+
 (defun romacs-agent-mail--list-drafts ()
-  "Return a vector of summaries for all live `message-mode' draft buffers."
+  "Return a vector of summaries for all live `message-mode' drafts not yet sent."
   (vconcat
    (cl-loop for buf in (buffer-list)
             when (and (buffer-live-p buf)
                       (not (string-prefix-p " " (buffer-name buf)))
-                      (with-current-buffer buf (derived-mode-p 'message-mode)))
+                      (with-current-buffer buf (derived-mode-p 'message-mode))
+                      (not (romacs-agent-mail--draft-sent-p buf)))
             collect (romacs-agent-mail--compose-summary buf))))
 
 (defun romacs-agent-mail--extract-mml-parts ()

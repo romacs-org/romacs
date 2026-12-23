@@ -111,9 +111,8 @@
      (should (eq message-send-mail-function #'romacs-mail-send-it))
      (should (eq message-fcc-handler-function #'ignore))
      (should-not gnus-message-archive-group)
-     (let ((romacs-mail-send--pending-draft nil))
-       (run-hooks 'message-send-hook)
-       (should (equal romacs-mail-send--pending-draft (buffer-string)))))))
+     (run-hooks 'message-send-hook)
+     (should (equal message-romacs-mail-pending-draft (buffer-string))))))
 
 (ert-deftest romacs-mail-restart-transport-without-compose-keys ()
   (romacs-mail-restart-tests--roundtrip
@@ -129,8 +128,7 @@
 
 (defun romacs-mail-restart-tests--intercept-reply ()
   (should (eq message-send-mail-function #'romacs-mail-send-it))
-  (let ((romacs-mail-send--pending-draft nil)
-        (draft (buffer-string))
+  (let ((draft (buffer-string))
         dispatched)
     (cl-letf (((default-value 'message-send-mail-function)
                (lambda () (ert-fail "Send buffer lost the Romacs transport")))

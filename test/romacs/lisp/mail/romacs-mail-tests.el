@@ -20,6 +20,7 @@
 (require 'romacs-mail-html)
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
+(require 'romacs-agent-mail)
 
 (declare-function sqlite-open "sqlite.c")
 (declare-function sqlite-execute "sqlite.c")
@@ -626,6 +627,85 @@ and `fake-toasts'."
                     (kill-buffer (get-file-buffer att-file))))))))
       (delete-directory tmp-dir t))))
 
+;; The sender chooses an attachment's name, the reader where it goes.
+;; The prompt reads a leading ~ and any $ as more than a name.
+(defconst romacs-mail-tests--attachment-names
+  '(("a b.txt" . "a b.txt") ("../victim" . "victim") ("sub/../../victim" . "victim")
+    ("/etc/victim" . "victim") ("/ssh:h:/f" . "f") ("~" . "_") ("~x" . "_x") ("a~" . "a~") ("$HOME" . "_HOME")
+    ("${HOME}" . "_{HOME}") ("a\nb\e[31m\177" . "a_b_[31m_") ("Re: x: y.pdf" . "Re_ x_ y.pdf") ("ssh:h:f" . "ssh_h_f")
+    ;; What reorders or breaks the line can hide the real extension.
+    ("a\u202egnp.exe" . "a_gnp.exe") ("\u202a\u202b\u202c\u202d\u2066\u2067\u2068\u2069" . "________")
+    ("\u200e\u200f\u061c\u2028\u2029" . "_____") ("\u05d0\u200d\u0639.txt" . "\u05d0\u200d\u0639.txt")
+    ("" . "attachment") ("." . "attachment") (".." . "attachment") ("x/.." . "attachment") ("x/" . "attachment"))
+  "Names a sender may give, with the file each is saved as in a directory.")
+
+(ert-deftest romacs-mail-attachment-file-stays-in-its-directory ()
+  (ert-with-temp-directory dir
+    :suffix "-rmail"
+    (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
+      (ert-info (name :prefix "Name: ")
+        (dolist (dest (list dir (directory-file-name dir)))
+          (should (equal (romacs-mail-attachment-file name dest) (concat dir leaf))))
+        ;; A file the reader names is that file.
+        (should (equal (romacs-mail-attachment-file name (concat dir "mine")) (concat dir "mine")))
+        (should (equal (romacs-mail-attachment-file name "/") (concat "/" leaf)))
+        (should-not (file-remote-p (romacs-mail-attachment-file name "/")))))))
+
+(ert-deftest romacs-mail-attachment-file-is-no-directory ()
+  (ert-with-temp-directory root
+    :suffix "-rmail"
+    (let ((dir (concat root "in/")) (elsewhere (concat root "elsewhere")))
+      (make-directory dir)
+      (make-directory elsewhere)
+      (make-symbolic-link elsewhere (concat dir "link"))
+      (make-directory (concat dir "sub"))
+      (dolist (name '("link" "sub"))
+        ;; The directory, or what the prompt offered, unchanged.
+        (dolist (dest (list dir (concat dir name)))
+          (should-error (romacs-mail-attachment-file name dest) :type 'user-error))
+        ;; A slash says the directory is meant.
+        (should (equal (romacs-mail-attachment-file name (concat dir name "/")) (concat dir name "/" name)))))))
+
+(ert-deftest romacs-mail-save-attachment-offers-the-name-it-saves ()
+  (ert-with-temp-directory dir
+    :suffix "-rmail"
+    (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
+      (ert-info (name :prefix "Name: ")
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt _table &optional _pred _match initial &rest _)
+                     (if (consp initial) (car initial) initial)))
+                  (default-directory dir) (use-dialog-box nil))
+          (should (equal (expand-file-name
+                          (read-file-name "Save to: " nil nil nil (romacs-mail-attachment-name name)))
+                         (concat dir leaf))))))))
+
+(ert-deftest romacs-mail-save-attachment-stays-in-the-chosen-directory ()
+  (ert-with-temp-directory root
+    :suffix "-rmail"
+    (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
+           (part (expand-file-name "part" root))
+           (victim (expand-file-name "victim" root))
+           (inhibit-message t) (offered nil))
+      (make-directory dir)
+      (write-region "sent" nil part nil 'silent)
+      (write-region "mine" nil victim nil 'silent)
+      (cl-letf (((symbol-function 'romacs-mail--with-message)
+                 (lambda (fn)
+                   (funcall fn (romacs-agent-rpc-object
+                                "id" 1 "attachments"
+                                (vector (romacs-agent-rpc-object "name" "../victim" "part" 2))))))
+                ((symbol-function 'read-file-name)
+                 (lambda (_prompt &optional _dir _default _match initial &rest _)
+                   (setq offered initial)
+                   dir))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method _params callback &rest _)
+                   (funcall callback (romacs-agent-rpc-object "path" part) nil))))
+        (romacs-mail-save-attachment))
+      (should (equal offered "victim"))
+      (should (equal (with-temp-buffer (insert-file-contents victim) (buffer-string)) "mine"))
+      (should (equal (with-temp-buffer (insert-file-contents (concat dir "victim")) (buffer-string)) "sent")))))
+
 (ert-deftest romacs-mail-send-captures-pre-encode-draft-and-resends ()
   (let ((send-replies nil))
     (romacs-mail-tests--with-daemon
@@ -684,6 +764,7 @@ and `fake-toasts'."
               (should-not (string-match-p "SIMULATED-SIGNED-MARKER" (buffer-string)))))
           ;; 2. Plain `romacs-mail-resend' retries the exact spooled wire file and toasts Sent.
           (romacs-mail-resend)
+          (should-error (romacs-mail-resend) :type 'user-error)
           (should (romacs-mail-tests--wait (lambda () send-replies)))
           (let* ((retry (pop send-replies))
                  (retry-id (car retry))
@@ -694,6 +775,137 @@ and `fake-toasts'."
              (romacs-agent-rpc-result retry-id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>")))
             (should (romacs-mail-tests--wait
                      (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
+
+;; One send can run inside another, as while a signature is awaited.
+(ert-deftest romacs-mail-send-keeps-each-draft-its-own ()
+  (ert-with-temp-directory dir
+    :suffix "-rmail"
+    (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+          (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+          (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+          (inhibit-message t) (drafts nil))
+      (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool)
+                 (lambda (_spool _from draft &rest _) (push draft drafts))))
+        (save-window-excursion
+          (let* ((compose (lambda (body)
+                            (romacs-mail-compose "a@example.org" "s")
+                            (message-goto-body)
+                            (insert body)
+                            (current-buffer)))
+                 (inner (funcall compose "inner text"))
+                 (outer (funcall compose "outer text")))
+            (with-current-buffer outer
+              (add-hook 'message-send-hook
+                        (lambda ()
+                          (with-current-buffer inner (message-send))
+                          (goto-char (point-max))
+                          (insert "ENCODED"))
+                        0 t)
+              (message-send))
+            (should (= (length drafts) 2))
+            (cl-loop for draft in drafts
+                     for body in '("outer text" "inner text")
+                     do (should (string-suffix-p body (string-trim-right draft))))
+            (mapc #'kill-buffer (list inner outer))))))))
+
+;; A failed message can go again from its file or from its reopened draft.
+(ert-deftest romacs-mail-send-retries-a-failed-message-once ()
+  (dolist (retry '(resend draft agent))
+    (dolist (kind '("smtp" "unconfirmed"))
+      (ert-info ((format "%s after %s" retry kind))
+        (ert-with-temp-directory dir
+          :suffix "-rmail"
+          (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+                 (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+                 (romacs-mail--conn (romacs-mail--conn-make))
+                 (romacs-mail-send--last-failed nil)
+                 (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+                 (inhibit-message t) (sent nil) (asked 0) (answer nil))
+            (setf (romacs-mail--conn-hello romacs-mail--conn)
+                  (romacs-agent-rpc-object "capabilities" ["send" "sent_copy_error"]))
+            (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                      ((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) answer))
+                      ((symbol-function 'romacs-mail-request)
+                       (lambda (_method params callback &optional admit)
+                         (when (or (null admit) (funcall admit))
+                           (push (cons (gethash "path" params) callback) sent)))))
+              (save-window-excursion
+                (romacs-mail-compose "a@example.org" "s")
+                (message-send-and-exit)
+                (funcall (cdar sent) nil (romacs-mail--error kind "why"))
+                (let ((draft (plist-get romacs-mail-send--last-failed :buffer))
+                      (unsure (equal kind "unconfirmed")))
+                  (should (buffer-live-p draft))
+                  (pcase retry
+                    ('resend
+                     (when unsure
+                       (should-error (romacs-mail-resend) :type 'user-error)
+                       (should (= (length sent) 1)))
+                     (setq answer t)
+                     (romacs-mail-resend)
+                     (should (equal (caar sent) (caadr sent)))
+                     (should (= asked (if unsure 2 0)))
+                     ;; Its draft is that message, so another send of it asks.
+                     (should (memq 'mail (buffer-local-value 'message-sent-message-via draft))))
+                    ('draft
+                     (setq answer t)
+                     (let ((encode (symbol-function 'message-encode-message-body)))
+                       (cl-letf (((symbol-function 'message-encode-message-body)
+                                  (lambda ()
+                                    ;; Signing waits, and the file can be asked for then.
+                                    (setq answer nil)
+                                    (should-error (romacs-mail-resend) :type 'user-error)
+                                    (funcall encode))))
+                         (with-current-buffer draft (message-send))))
+                     (should (= asked (if unsure 2 1))))
+                    ('agent
+                     (let ((send (lambda ()
+                                   (romacs-agent-mail--send
+                                    (romacs-agent-rpc-object "draft" (buffer-name draft))))))
+                       (if (not unsure) (funcall send)
+                         ;; It cannot be asked, so the user is left to.
+                         (should-error (funcall send) :type 'user-error)
+                         (should (= (length sent) 1))
+                         (setq answer t)
+                         (with-current-buffer draft (message-send))))))
+                  (should (= (length sent) 2))
+                  (should-error (romacs-mail-resend) :type 'user-error)
+                  (should (= (length sent) 2))
+                  (kill-buffer draft))))))))))
+
+;; What is asked can wait, and the message can go again meanwhile.
+(ert-deftest romacs-mail-resend-sends-nothing-gone-while-it-asked ()
+  (let ((sent nil) (inhibit-message t)
+        (romacs-mail-send--last-failed
+         (list :spool (locate-library "romacs-mail") :from "me@example.org" :unconfirmed "why")))
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (setq romacs-mail-send--last-failed nil) t))
+              ((symbol-function 'romacs-mail-send--dispatch-spool) (lambda (&rest args) (push args sent))))
+      (should-error (romacs-mail-resend) :type 'user-error)
+      (should-not sent))))
+
+(ert-deftest romacs-mail-send-ties-each-draft-to-its-own-failure ()
+  (let* ((romacs-mail-send--last-failed nil) (inhibit-message t) (drafts nil)
+         (fail (lambda (spool)
+                 (romacs-mail-send--failed (list :spool spool :from "me@example.org" :draft spool)
+                                           (romacs-mail--error "unavailable" "why")))))
+    (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+              ((symbol-function 'romacs-mail-send--reopen-draft)
+               (lambda (text &rest _)
+                 ;; The second message fails while the first one's draft opens.
+                 (when (equal text "first") (funcall fail "second"))
+                 (let ((buf (generate-new-buffer text)))
+                   (with-current-buffer buf (message-mode))
+                   (push (cons text buf) drafts)
+                   buf))))
+      (funcall fail "first"))
+    (unwind-protect
+        (progn
+          (should (equal (plist-get romacs-mail-send--last-failed :spool) "second"))
+          (should (eq (plist-get romacs-mail-send--last-failed :buffer)
+                      (alist-get "second" drafts nil nil #'equal)))
+          (romacs-mail-send-forget-failed (alist-get "first" drafts nil nil #'equal))
+          (should romacs-mail-send--last-failed))
+      (mapc (lambda (draft) (kill-buffer (cdr draft))) drafts))))
 
 ;; The server took the message: only its Sent copy failed.
 (ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()

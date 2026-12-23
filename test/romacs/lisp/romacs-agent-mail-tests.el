@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'json)
 (require 'romacs-mcp)
@@ -32,6 +33,12 @@
 (declare-function romacs-mail--error "romacs-mail" (kind message))
 (declare-function romacs-mail--handle-hello "romacs-mail" (conn msg))
 (defvar romacs-mail--was-connected)
+(defvar message-confirm-send)
+(defvar message-kill-buffer-on-exit)
+(declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
+(declare-function message-goto-body "message" (&optional interactive))
+(declare-function message-send "message" (&optional arg))
+(declare-function message-send-and-exit "message" (&optional arg))
 (declare-function romacs-mail-unsaved-dir "romacs-mail" ())
 (declare-function romacs-mail-connect "romacs-mail" ())
 (declare-function romacs-mail-connected-p "romacs-mail" ())
@@ -382,6 +389,39 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
                   (should (eql (gethash "total" cnt) 1)))))))
       (delete-directory mail-root t))))
 
+;;; Where an attachment goes
+
+(ert-deftest romacs-agent-mail-attachment-stays-in-the-chosen-directory-and-replaces-nothing ()
+  (ert-with-temp-directory root
+    :suffix "-rmail"
+    (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
+           (part (expand-file-name "part" root))
+           (victim (expand-file-name "victim" root))
+           (save (lambda (name to)
+                   (gethash "path" (romacs-agent-mail--attachment-result
+                                    1 (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
+           (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+      (make-directory dir)
+      (write-region "sent" nil part nil 'silent)
+      (write-region "mine" nil victim nil 'silent)
+      (pcase-dolist (`(,name . ,leaf) '(("../victim" . "victim") ("/etc/hosts" . "hosts") ("~root" . "_root")
+                                        ("/ssh:h:/f" . "f") (".." . "attachment")))
+        (ert-info (name :prefix "Name: ")
+          (should (equal (funcall save name dir) (concat dir leaf)))
+          (should (equal (funcall text (concat dir leaf)) "sent"))))
+      (should (equal (directory-files root nil "\\`[^.]") '("in" "part" "victim")))
+      (should (equal (funcall text victim) "mine"))
+      ;; Neither a file there already nor one named outright is replaced.
+      (write-region "kept" nil (concat dir "victim") nil 'silent)
+      (dolist (to (list dir (concat dir "victim")))
+        (should (string-match-p "exists already"
+                                (cadr (should-error (funcall save "../victim" to) :type 'user-error)))))
+      (should (equal (funcall text (concat dir "victim")) "kept"))
+      ;; A new file named outright may be anywhere.
+      (let ((new (expand-file-name "new/report" root)))
+        (should (equal (funcall save "../victim" new) new))
+        (should (equal (funcall text new) "sent"))))))
+
 ;;; What the agent hears of a send
 
 (defvar romacs-agent-mail-tests--capabilities ["send" "sent_copy_error"]
@@ -628,7 +668,7 @@ BODY sees `written', the methods of the requests written, newest first,
 
 ;; Signing waits inside the call, before MCP can retire it as deferred.
 (ert-deftest romacs-agent-mail-send-unwanted-while-encoding-sends-nothing ()
-  (dolist (how '(nil cancel close timeout))
+  (dolist (how '(nil cancel withdraw close timeout))
     (let* ((peer (make-pipe-process :name "agent-mail-peer" :noquery t))
            (romacs-mcp--generation 7) (romacs-mcp--peers (list peer))
            (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--deferred nil)
@@ -645,6 +685,9 @@ BODY sees `written', the methods of the requests written, newest first,
                            (prog1 (funcall encode buf)
                              (pcase how
                                ('cancel (romacs-mcp--cancel peer 1))
+                               ;; Another call's withdrawal is not this one's.
+                               ('nil (romacs-mcp--withdraw peer 9 2))
+                               ('withdraw (romacs-mcp--withdraw peer 9 1))
                                ('close (romacs-mcp--close peer))
                                ('timeout (setq late 3600)))))))
                 (romacs-mcp--run
@@ -660,6 +703,142 @@ BODY sees `written', the methods of the requests written, newest first,
         (dolist (timer (list romacs-mcp--deferred-timer romacs-mcp--deferred-alarm))
           (when (timerp timer) (cancel-timer timer)))
         (when (process-live-p peer) (delete-process peer))))))
+
+;;; One draft, one message
+
+(defmacro romacs-agent-mail-tests--with-draft (&rest body)
+  "Run BODY with a `draft' of the user's and a daemon that has yet to answer.
+BODY sees `sent', the callbacks of the sends asked for, newest first, and
+`send', which has the agent send the draft, with more arguments if given."
+  (declare (indent 0) (debug t))
+  `(romacs-agent-mail-tests--with-written t
+     (let* ((sent nil) (draft nil)
+            (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+            (send (lambda (&rest more)
+                    (romacs-agent-mail--send
+                     (apply #'romacs-mcp--object "draft" (buffer-name draft) more)))))
+       (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                 ((symbol-function 'romacs-mail-request)
+                  (lambda (method _params callback &optional admit)
+                    (when (and (equal method "send") (or (null admit) (funcall admit)))
+                      (push callback sent)))))
+         (save-window-excursion
+           (romacs-mail-compose "a@example.org" "s")
+           (setq draft (current-buffer))
+           (message-goto-body)
+           (insert "body")
+           ,@body)))))
+
+(defun romacs-agent-mail-tests--drafts ()
+  "The names of the drafts the agent is told of."
+  (mapcar (lambda (draft) (gethash "draft" draft)) (romacs-agent-mail--list-drafts)))
+
+(ert-deftest romacs-agent-mail-send-sends-a-draft-once ()
+  (pcase-dolist (`(,first ,second) '((agent agent) (user agent) (agent user)))
+    (ert-info ((format "%s, then %s" first second))
+      (romacs-agent-mail-tests--with-draft
+        (should (equal (romacs-agent-mail-tests--drafts) (list (buffer-name draft))))
+        ;; A dry run sends nothing, so it neither claims the draft nor minds a claim.
+        (funcall send "dry_run" t)
+        (if (eq first 'agent) (funcall send) (message-send-and-exit))
+        (should (= (length sent) 1))
+        (should-not (romacs-agent-mail-tests--drafts))
+        (funcall send "dry_run" t)
+        (if (eq second 'agent)
+            (should (string-match-p "sent already" (cadr (should-error (funcall send) :type 'user-error))))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (user-error "%s" prompt))))
+            (with-current-buffer draft
+              (should (string-match-p "resend" (cadr (should-error (message-send) :type 'user-error)))))))
+        (should (= (length sent) 1))))))
+
+;; Signing waits inside the user's own send, and the agent's can come then.
+(ert-deftest romacs-agent-mail-send-refuses-a-draft-the-user-is-sending ()
+  (dolist (fails '(nil error quit))
+    (ert-info ((format "Encoding: %s" (or fails "done")))
+      (romacs-agent-mail-tests--with-draft
+        (let ((encode (symbol-function 'message-encode-message-body)) (refused nil))
+          (cl-letf (((symbol-function 'message-encode-message-body)
+                     (lambda ()
+                       (unless refused
+                         (setq refused (condition-case err (progn (funcall send) 'sent)
+                                         (user-error (cadr err)))))
+                       (when fails (signal fails '("no key")))
+                       (funcall encode))))
+            (should (eq fails (condition-case err (progn (message-send) nil) ((error quit) (car err))))))
+          (should (string-match-p "sent already" refused))
+          (should (= (length sent) (if fails 0 1)))
+          ;; One that did not go can go again.
+          (should (eq (and fails t) (and (romacs-agent-mail-tests--drafts) t))))))))
+
+(ert-deftest romacs-agent-mail-send-sends-all-of-a-narrowed-draft ()
+  (romacs-agent-mail-tests--with-draft
+    (goto-char (point-max))
+    (insert "\nand the rest")
+    (message-goto-body)
+    (narrow-to-region (point-min) (line-end-position))
+    (let* ((encoded nil)
+           (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
+      (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
+                 (lambda (buf) (setq encoded (funcall encode buf)))))
+        (funcall send))
+      (should (string-match-p "and the rest" (with-temp-buffer
+                                               (insert-file-contents (plist-get encoded :spool))
+                                               (buffer-string))))
+      (should (buffer-narrowed-p)))))
+
+(ert-deftest romacs-agent-mail-send-frees-a-draft-whatever-the-cleanup ()
+  (romacs-agent-mail-tests--with-draft
+    (funcall send)
+    (cl-letf (((symbol-function 'delete-file) (lambda (&rest _) (signal 'quit nil))))
+      (condition-case nil (funcall (car sent) nil (romacs-mail--error "smtp" "why")) (quit nil)))
+    (should (romacs-agent-mail-tests--drafts))))
+
+(ert-deftest romacs-agent-mail-send-frees-a-draft-that-did-not-go ()
+  (pcase-dolist (`(,kind ,free) '(("smtp" t) ("withdrawn" t) ("unavailable" t) ("unconfirmed" nil) ("disconnected" nil)))
+    (ert-info (kind :prefix "Error: ")
+      (romacs-agent-mail-tests--with-draft
+        (funcall send)
+        (funcall (car sent) nil (romacs-mail--error kind "why"))
+        (should (buffer-live-p draft))
+        (should (eq free (and (romacs-agent-mail-tests--drafts) t)))
+        (if free (funcall send) (should-error (funcall send) :type 'user-error))
+        (should (= (length sent) (if free 2 1))))))
+  ;; The user sent it too, as Message asked: that send may be under way.
+  (romacs-agent-mail-tests--with-draft
+    (funcall send)
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t)))
+      (with-current-buffer draft (message-send)))
+    (funcall (cadr sent) nil (romacs-mail--error "smtp" "why"))
+    (should-error (funcall send) :type 'user-error)
+    (should (= (length sent) 2))))
+
+(ert-deftest romacs-agent-mail-send-frees-a-draft-it-could-not-encode ()
+  (romacs-agent-mail-tests--with-draft
+    (dolist (failure '(error quit))
+      (cl-letf (((symbol-function 'message-send) (lambda (&rest _) (signal failure '("no key")))))
+        (should (eq failure (condition-case err (funcall send) ((error quit) (car err))))))
+      (should (romacs-agent-mail-tests--drafts)))
+    (funcall send)
+    (should (= (length sent) 1))
+    ;; A failed dry run leaves another send's claim alone.
+    (cl-letf (((symbol-function 'message-send) (lambda (&rest _) (error "No key"))))
+      (should-error (funcall send "dry_run" t)))
+    (should-not (romacs-agent-mail-tests--drafts))))
+
+(ert-deftest romacs-agent-mail-sent-keeps-a-draft-edited-meanwhile ()
+  (dolist (edited '(nil t))
+    (romacs-agent-mail-tests--with-draft
+      (funcall send)
+      (with-current-buffer draft
+        ;; Fontifying is no edit.
+        (with-silent-modifications (put-text-property (point-min) (point-max) 'face 'bold))
+        (when edited (goto-char (point-max)) (insert "an afterthought")))
+      (funcall (car sent) (romacs-mcp--object "message_id" "<s@example.org>") nil)
+      (should (eq edited (buffer-live-p draft)))
+      (when edited
+        (should (string-suffix-p "an afterthought" (with-current-buffer draft (buffer-string))))
+        ;; What was sent stays sent.
+        (should-error (funcall send) :type 'user-error)))))
 
 (ert-deftest romacs-agent-mail-e2e-draft-send-dry-run-and-allowlist ()
   (let ((mail-root (make-temp-file "rmail-agent-send-" t)))
