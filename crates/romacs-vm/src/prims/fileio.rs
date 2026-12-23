@@ -521,6 +521,7 @@ pub(super) fn lock_output(cx: &mut Leaf<'_>, r: &[Value]) -> Step {
 fn write_locked(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     use super::write_coding as w;
     let r = &saved[..w::REGISTERS];
+    if let Err(fault) = write_visit::still_owned(cx, r) { return write_complete(cx, r, Err(fault)); }
     let (mut file, prepared) = match prepare_output(cx, r) {
         Ok(pair) => pair,
         Err(fault) => return write_complete(cx, r, Err(fault)),

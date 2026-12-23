@@ -1,6 +1,6 @@
 //! A visiting write may run Lisp while locking and unlocking the file.
 //! A later edit must not look saved just because the unlock finished.
-use super::{Step, TurnId, Vm, Wait, Woke, bootstrap, finish, quoted, text};
+use super::{Step, TurnId, Vm, Wait, Woke, bootstrap, finish, host_wait, quoted, text};
 use std::path::PathBuf;
 #[path = "save_buffer.rs"]
 mod save_buffer;
@@ -132,6 +132,18 @@ fn an_inner_save_owns_its_newer_attributes_after_a_callback() {
     text(&mut vm, CHANGE);
     text(&mut vm, "(with-current-buffer t-saving (write-region nil nil t-file nil t))");
     finish(&mut vm, SAVE, step);
+    assert_eq!(std::fs::read(path).unwrap(), b"abcX");
+    assert_eq!(text(&mut vm, OBSERVE), r#"("abcX" nil t)"#);
+}
+
+/// A save nested in the lock is newer than the one that waits to write.
+#[test]
+fn an_inner_save_before_the_output_opens_is_not_overwritten() {
+    let (mut vm, _dir, path, step) = during_save("lock-file", "nil");
+    text(&mut vm, CHANGE);
+    text(&mut vm, "(with-current-buffer t-saving (write-region nil nil t-file nil t))");
+    let error = vm.resume_turn(SAVE, host_wait(&step)).expect_err("the older save is refused");
+    assert!(error.contains("Buffer changed visits during save of"), "{error}");
     assert_eq!(std::fs::read(path).unwrap(), b"abcX");
     assert_eq!(text(&mut vm, OBSERVE), r#"("abcX" nil t)"#);
 }
