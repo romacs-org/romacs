@@ -230,21 +230,6 @@ return whether ID was one.  A refusal restarts SESSION on the selection."
              (setq to (plist-put to :provider (romacs-agent-provider session))))))
   to)
 
-(defun romacs-agent--apply-selection-options (session options to)
-  "Apply selection TO to SESSION's OPTIONS, even while offline.
-Without a model override Codex resumes with the last turn's effort.
-Remember a clear until Codex accepts a turn on the new selection."
-  (let* ((model (plist-get to :model)) (effort (plist-get to :effort))
-         (clear (and (eq (romacs-agent-harness session) 'codex) (not model) (not effort)
-                     (or (plist-get options :effort) (plist-get options :effort-cleared)))))
-    (when clear
-      (romacs-agent--apply-driver-state
-       session (list :reported-effort (plist-get (romacs-agent-driver-state session) :configured-effort))))
-    (setf (romacs-agent-options session)
-          (append (and model (list :model model)) (and effort (list :effort effort))
-                  (and clear '(:effort-cleared t))
-                  (romacs-agent--without options '(:model :effort :effort-cleared))))))
-
 (defun romacs-agent--commit-switch (session)
   "SESSION's selection is in effect: recorded, noted, and its messages go.
 Asked to another account while at its limit, it goes on there first
@@ -257,8 +242,12 @@ Asked to another account while at its limit, it goes on there first
          (to (romacs-agent--commit-move
               session (list :model (plist-get switch :model) :effort (plist-get switch :effort)
                             :provider (or (plist-get switch :provider) (romacs-agent-provider session))))))
-    (romacs-agent--apply-selection-options session options to)
-    (setf (romacs-agent-pending-selection session)
+    (setf (romacs-agent-options session)
+          (append (cl-loop for key in '(:model :effort)
+                           when (plist-get to key) append (list key (plist-get to key)))
+                  (cl-loop for (key value) on options by #'cddr
+                           unless (memq key '(:model :effort)) append (list key value)))
+          (romacs-agent-pending-selection session)
           (when (eq (plist-get switch :state) 'restarting)
             (list :state 'resuming)))
     (when (and (plist-get switch :provider) (not (equal (plist-get switch :provider) (plist-get from :provider))))

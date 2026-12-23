@@ -271,19 +271,27 @@ it in the next collaboration mode instead, using the configured effort
 when known and the model default otherwise."
   (let ((now (romacs-agent--selection session))
         (state (romacs-agent-driver-state session)))
-    (when (or (and (plist-get now :model) (not model))
-              (and (plist-get now :effort) (not effort)
-                   (or model (not (plist-get state :experimental)) (not (romacs-agent-model session)))))
-      'restart)))
+    (cond ((and (plist-get now :model) (not model)) 'restart)
+          ((and (plist-get now :effort) (not effort))
+           (if (or model (not (plist-get state :experimental)) (not (romacs-agent-model session)))
+               'restart
+             (romacs-agent--apply-driver-state session (list :reported-effort (plist-get state :configured-effort)))
+             nil)))))
 
-(defun romacs-agent--codex-effort-applied (session event)
-  "Retire SESSION's effort reset once EVENT confirms a live, ordinary turn."
-  (when (and (eq (plist-get event :type) 'handshake) (plist-get event :effort-applied)
-             (plist-get (romacs-agent-options session) :effort-cleared)
+(defun romacs-agent--codex-stale-effort-p (options)
+  "Whether OPTIONS say Codex may report an effort the user cleared.
+For turns predating turnEffort, resume may restore the old effort once."
+  (and (plist-get options :turn-effort) (not (plist-get options :effort))))
+
+(defun romacs-agent--codex-save-turn-effort (session event)
+  "Save whether the turn EVENT acknowledges for SESSION used explicit effort."
+  (when (and (eq (plist-get event :type) 'handshake) (plist-member event :turn-effort)
              (romacs-agent--event-live-p session event) (romacs-agent--live-p session))
-    (romacs-agent--set-options session (romacs-agent--without (romacs-agent-options session) '(:effort-cleared)))))
+    (let ((options (romacs-agent-options session)) (sent (plist-get event :turn-effort)))
+      (unless (eq sent (plist-get options :turn-effort))
+        (romacs-agent--set-options session (plist-put (copy-sequence options) :turn-effort sent))))))
 
-(add-hook 'romacs-agent-event-functions #'romacs-agent--codex-effort-applied)
+(add-hook 'romacs-agent-event-functions #'romacs-agent--codex-save-turn-effort)
 
 ;;; Startup and outstanding replies
 
@@ -357,11 +365,10 @@ steers): each (TEXT IMAGES), oldest first."
 (defun romacs-agent--codex-notification-context (session method params)
   "Read the values needed for Codex notification METHOD with PARAMS."
   (pcase method
-    ("turn/started" (list :state (romacs-agent-driver-state session)
-                          :effort-cleared (plist-get (romacs-agent-options session) :effort-cleared)))
+    ("turn/started" (list :state (romacs-agent-driver-state session) :effort (plist-get (romacs-agent-options session) :effort)))
+    ("thread/settings/updated"
+     (list :live (romacs-agent--live-p session) :stale-effort (romacs-agent--codex-stale-effort-p (romacs-agent-options session))))
     ((or "thread/tokenUsage/updated" "account/rateLimits/updated") (list :state (romacs-agent-driver-state session)))
-    ("thread/settings/updated" (list :live (romacs-agent--live-p session)
-                                     :effort-cleared (plist-get (romacs-agent-options session) :effort-cleared)))
     ("turn/completed" (list :state (romacs-agent-driver-state session) :reply (romacs-agent-reply session)))
     ("item/reasoning/summaryTextDelta"
      (list :shown (romacs-agent--codex-shown session "reasoning" (gethash "itemId" params))))
@@ -403,7 +410,7 @@ steers): each (TEXT IMAGES), oldest first."
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
-                   :effort-cleared (plist-get options :effort-cleared)
+                   :effort (plist-get options :effort) :stale-effort (romacs-agent--codex-stale-effort-p options)
                    :live (romacs-agent--live-p session) :now (and (plist-get state :usage-read) (float-time))
                    :provider (romacs-agent-provider session) :thread (romacs-agent-harness-session session)
                    :interrupted (romacs-agent-interrupted session))))

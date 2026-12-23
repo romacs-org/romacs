@@ -375,6 +375,14 @@
     (should (string-match-p "queued" (plist-get (car events) :text)))
     (should (equal (plist-get (plist-get (cadr events) :state) :owed) '((:turn "s" "late" nil))))))
 
+(defun romacs-agent-codex-protocol--low-turn (session last-written echo notify)
+  "Run SESSION's explicit low turn through LAST-WRITTEN, ECHO and NOTIFY."
+  (romacs-agent-send session "first")
+  (should (equal (gethash "effort" (gethash "params" (funcall last-written))) "low"))
+  (funcall echo)
+  (funcall notify "turn/started" "turn" (romacs-mcp--object "id" "first"))
+  (funcall notify "turn/completed" "turn" (romacs-mcp--object "id" "first" "status" "completed")))
+
 (ert-deftest romacs-agent-codex-clear-effort-without-model ()
   (dolist (thread '(nil "th"))
     (romacs-agent-codex-tests--with (:harness-session thread :options '(:effort "low"))
@@ -384,6 +392,7 @@
         (out "id" (gethash "id" start) "result"
              (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m"
                                  "reasoningEffort" (if thread "low" "high"))))
+      (romacs-agent-codex-protocol--low-turn session #'last-written #'echo #'notify)
       (notify "thread/settings/updated" "threadId" "th"
               "threadSettings" (romacs-mcp--object "model" "m" "effort" "low"))
       (cl-letf (((symbol-function 'romacs-agent--note) #'ignore)
@@ -421,24 +430,31 @@
     (setf (romacs-agent-caught-up session) t (romacs-agent-state session) 'ended)
     (puthash "c" session romacs-agent--sessions)))
 
-(defun romacs-agent-codex-protocol--resume-effort (clear-first reload)
-  "Clear before exit if CLEAR-FIRST, else after.  RELOAD restores from disk."
+(defun romacs-agent-codex-protocol--resume (session level last-written echo out)
+  "Resume SESSION at LEVEL using LAST-WRITTEN, ECHO and OUT."
+  (let ((request (romacs-agent-codex-tests--handshake session last-written echo out)))
+    (should (equal (gethash "method" request) "thread/resume"))
+    (should-not (gethash "model" (gethash "params" request)))
+    (funcall echo)
+    (funcall out "id" (gethash "id" request) "result"
+             (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m" "reasoningEffort" level))))
+
+(defun romacs-agent-codex-protocol--resume-effort (clear-first reload &optional model)
+  "Clear before exit if CLEAR-FIRST, else after.  RELOAD restores from disk.
+When given, pick and drop MODEL before resuming."
   (romacs-agent-codex-tests--with (:harness-session "th" :options '(:effort "low"))
     (romacs-agent--manifest session nil)
     (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
-      (cl-flet ((resume (level)
-                  (let ((request (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
-                    (should (equal (gethash "method" request) "thread/resume"))
-                    (should-not (gethash "model" (gethash "params" request)))
-                    (echo)
-                    (out "id" (gethash "id" request) "result"
-                         (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m"
-                                             "reasoningEffort" level)))))
+      (cl-flet ((resume (level) (romacs-agent-codex-protocol--resume session level #'last-written #'echo #'out)))
         (resume "low")
+        (romacs-agent-codex-protocol--low-turn session #'last-written #'echo #'notify)
         (when clear-first (should (romacs-agent-select session nil nil)))
         (feed "exit" 0)
         (should (eq (romacs-agent-state session) 'ended))
         (unless clear-first (should (romacs-agent-select session nil nil)))
+        (when model
+          (should (romacs-agent-select session model nil))
+          (should (romacs-agent-select session nil nil)))
         (when reload (setq session (romacs-agent-codex-protocol--reload dir)))
         (feed "note" (romacs-mcp--object "type" "run"))
         (resume "low")
@@ -469,9 +485,14 @@
 (ert-deftest romacs-agent-codex-restore-cleared-effort ()
   (dolist (first '(nil t)) (romacs-agent-codex-protocol--resume-effort first t)))
 
+(ert-deftest romacs-agent-codex-clear-survives-model-round-trip ()
+  (romacs-agent-codex-protocol--resume-effort nil nil "x"))
+
 (ert-deftest romacs-agent-codex-clear-survives-replay-and-compact ()
   (romacs-agent-codex-tests--with (:harness-session "th" :options '(:effort "low"))
     (romacs-agent--manifest session nil)
+    (romacs-agent-codex-tests--ready session)
+    (romacs-agent-codex-protocol--low-turn session #'last-written #'echo #'notify)
     (setf (romacs-agent-state session) 'ended)
     (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
       (should (romacs-agent-select session nil nil)))
@@ -481,15 +502,13 @@
     (notify "turn/completed" "turn" (romacs-mcp--object "id" "old" "status" "completed"))
     (setf (romacs-agent-caught-up session) t)
     (romacs-agent-send session "/compact")
+    (should (equal (gethash "method" (last-written)) "thread/compact/start"))
     (echo)
     (notify "turn/started" "turn" (romacs-mcp--object "id" "C"))
     (notify "turn/completed" "turn" (romacs-mcp--object "id" "C" "status" "completed"))
     (setq session (romacs-agent-codex-protocol--reload dir))
     (feed "note" (romacs-mcp--object "type" "run"))
-    (let ((request (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
-      (echo)
-      (out "id" (gethash "id" request) "result"
-           (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m" "reasoningEffort" "low")))
+    (romacs-agent-codex-protocol--resume session "low" #'last-written #'echo #'out)
     (should-not (equal (romacs-agent-ui--current-effort session) "low"))))
 
 (ert-deftest romacs-agent-codex-sandbox-same-editor-reattach ()

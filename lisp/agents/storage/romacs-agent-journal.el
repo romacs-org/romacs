@@ -675,7 +675,7 @@ Returns nil if any note names a harness switch or a null conversation id."
 (defconst romacs-agent--option-keys
   '((:model . "model") (:effort . "effort") (:role . "role") (:parent . "parent") (:request . "clientRequestId")
     (:wake . "wake") (:worktree . "worktree") (:branch . "branch") (:plan . "plan") (:plan-from . "planFrom")
-    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked") (:effort-cleared . "effortCleared"))
+    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked") (:turn-effort . "turnEffort"))
   "A session's start options and their manifest names.")
 
 (defun romacs-agent--selection-object (selection)

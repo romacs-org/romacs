@@ -240,7 +240,7 @@ gives none."
 (defun romacs-agent--codex-answer (state model interrupted id object &optional mode context)
   "Decode the answer OBJECT for request ID, with driver STATE.
 MODEL is the configured fallback.  INTERRUPTED says a prior turn was cut.
-MODE overrides the thread mode.  CONTEXT gives liveness and any effort reset."
+MODE overrides the thread mode.  CONTEXT supplies liveness and options."
   (let ((result (romacs-agent--value (gethash "result" object)))
         (error (romacs-agent-driver-rpc-error object))
         (method (romacs-agent-driver-rpc-method id)))
@@ -273,7 +273,7 @@ can report the last turn's effort.  Respect a reset in CONTEXT."
          (id (gethash "id" thread))
          (title (gethash "name" thread))
          (selected (or (romacs-agent--value (gethash "model" result)) model))
-         (effort (unless (and resume (plist-get context :effort-cleared)) (gethash "reasoningEffort" result)))
+         (effort (unless (and resume (plist-get context :stale-effort)) (gethash "reasoningEffort" result)))
          (pair (and (stringp effort) (cons selected effort)))
          (reported (or mode (romacs-agent--codex-mode result)))
          (patch (append (list :thread id) (romacs-agent--codex-speed-patch result)
@@ -310,7 +310,7 @@ Replay can omit later changes, and dispatch can precede the catch-up hooks."
           (effort (gethash "effort" settings)))
       (append (romacs-agent--codex-speed-patch settings)
               (romacs-agent--codex-sandbox-patch (gethash "sandboxPolicy" settings) live)
-              (and effort (not (plist-get context :effort-cleared))
+              (and effort (not (plist-get context :stale-effort))
                    (list :reported-effort (and (stringp model) (stringp effort) (cons model effort))))))))
 
 (defun romacs-agent--codex-speed-patch (settings)
@@ -436,8 +436,8 @@ Only an ordinary turn carries a change of effort."
     (let ((state (plist-get context :state)))
       (unless (member id (plist-get state :ended))
         (list (append (list :type 'handshake :state (list :turn id))
-                      (and (plist-get context :effort-cleared) (not (plist-get state :compact-turn))
-                           '(:effort-applied t))))))))
+                      (unless (plist-get state :compact-turn)
+                        (list :turn-effort (and (plist-get context :effort) t)))))))))
 
 (defun romacs-agent--codex-turn-completed-events (state reply params)
   "Decode completed turn PARAMS with driver STATE and last REPLY."
