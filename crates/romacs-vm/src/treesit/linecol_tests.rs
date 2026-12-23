@@ -1,7 +1,9 @@
 //! Differential and boundary tests for logarithmic `linecol_of_pos`.
-use super::{BOB_LINECOL, EMPTY_LINECOL, Linecol, input, linecol_of_pos};
-use crate::coordinates::text_count;
+use super::{BOB_LINECOL, Core, EMPTY_LINECOL, Linecol, input, linecol_of_pos, visible_bytes};
+use crate::Value;
+use crate::coordinates::{ByteOffset, text_count};
 use crate::text::{Text, TextBody};
+use std::{cell::RefCell, rc::Rc};
 
 fn oracle_count_lines(text: &TextBody, start: i64, limit: i64, forward: bool) -> (i64, i64) {
     if start <= 0 {
@@ -114,4 +116,24 @@ fn handles_multi_chunk_text_both_directions() {
     assert_eq!(linecol_of_pos(body, mid, BOB_LINECOL), Linecol { line: 4_001, col: 5, bytepos: mid });
     assert_eq!(linecol_of_pos(body, mid, at_end), Linecol { line: 4_001, col: mid, bytepos: mid });
     assert_eq!(linecol_of_pos(body, 4, at_end), Linecol { line: 1, col: 3, bytepos: 4 });
+}
+
+/// The narrowing's cached ends follow an edit inside it: each is where the
+/// narrowing now ends, at the line and column counted afresh.
+#[test]
+fn a_tracked_narrowing_keeps_its_ends_through_edits() {
+    let content = b"one\ntwo\nthree\nfour\nfive\n";
+    for (edit, inserted) in [(8..8, "x\ny\nz"), (5..16, ""), (5..16, "q"), (4..19, ""), (19..19, "\n\n")] {
+        let mut text = Text::new(content).expect("valid utf8");
+        text.narrow(ByteOffset(4)..ByteOffset(19)).expect("boundaries");
+        let visible = visible_bytes(&text);
+        let beg = linecol_of_pos(&text, visible.0, BOB_LINECOL);
+        text.ts_linecols = [beg, BOB_LINECOL, linecol_of_pos(&text, visible.1, beg)];
+        let core = Rc::new(RefCell::new(Core::new(visible, Some((beg, text.ts_linecols[2])))));
+        text.treesit.parsers.push((Value::NIL, core));
+        text.replace(ByteOffset(edit.start)..ByteOffset(edit.end), inserted.as_bytes()).expect("an edit");
+        let (begv, zv) = visible_bytes(&text);
+        let fresh = |at| linecol_of_pos(&text, at, BOB_LINECOL);
+        assert_eq!([text.ts_linecols[0], text.ts_linecols[2]], [fresh(begv), fresh(zv)], "{edit:?} {inserted:?}");
+    }
 }

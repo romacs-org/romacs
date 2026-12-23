@@ -45,24 +45,21 @@ buffer more like the file, not less."
   "Call FUNCTION, then return POSITIONS where markers at them moved.
 A nil position stays nil.  These are GNU's preserve and start/end markers
 \(PRESERVE_VALUE, PRESERVE_START_END): not insertion types, unchained
-after the hooks and left to the collector after a non-local exit.
-In a unibyte buffer, leave POSITIONS unchanged."
-  (if (not enable-multibyte-characters)
-      (progn (funcall function) positions)
-    ;; Loops, not `mapcar': this runs around every change that has a hook.
-    (let ((markers nil) (moved nil))
-      (while positions
-        (setq markers (cons (if (car positions) (copy-marker (car positions))) markers)
-              positions (cdr positions)))
-      (funcall function)
-      ;; MARKERS is in reverse, so MOVED comes out in order.
-      (while markers
-        (setq moved (cons (if (car markers)
-                              (prog1 (marker-position (car markers))
-                                (set-marker (car markers) nil)))
-                          moved)
-              markers (cdr markers)))
-      moved)))
+after the hooks and left to the collector after a non-local exit."
+  ;; Loops, not `mapcar': this runs around every change that has a hook.
+  (let ((markers nil) (moved nil))
+    (while positions
+      (setq markers (cons (if (car positions) (copy-marker (car positions))) markers)
+            positions (cdr positions)))
+    (funcall function)
+    ;; MARKERS is in reverse, so MOVED comes out in order.
+    (while markers
+      (setq moved (cons (if (car markers)
+                            (prog1 (marker-position (car markers))
+                              (set-marker (car markers) nil)))
+                        moved)
+            markers (cdr markers)))
+    moved))
 
 (defun romacs--change-lock ()
   "Lock the current buffer's visited file before a change, as
@@ -101,7 +98,9 @@ Only `after-change-functions' receives the old LENGTH."
 
 (defun romacs--before-change-hooks (beg end preserve)
   "Run signal_before_change, relocating BEG, END and PRESERVE between hooks.
-Look up overlays only after the buffer hooks have moved the bounds."
+Look up overlays only after the buffer hooks have moved the bounds.
+Signal an error when a hook killed the buffer whose text held them, so
+that the change cannot reach the buffer that is current instead."
   (let ((inhibit-modification-hooks t))
     (when (and first-change-hook (not (buffer-modified-p)))
       (let ((moved (romacs--relocated
@@ -114,6 +113,7 @@ Look up overlays only after the buffer hooks have moved the bounds."
                     (lambda ()
                       (romacs--run-change-functions 'before-change-functions beg end)))))
         (setq beg (car moved) end (nth 1 moved) preserve (nth 2 moved))))
+    (unless beg (error "Marker does not point anywhere"))
     (let ((overlays (romacs--overlay-change-hooks beg end)))
       (when overlays
         (setq preserve
@@ -146,12 +146,14 @@ moved it, as GNU's preserve_ptr, and the overlays' hooks found, as
     (if inhibit-modification-hooks
         (list preserve)
       (when modification-hooks
-        (setq preserve
-              (car (romacs--relocated
-                    (list preserve)
-                    (lambda ()
-                      (dolist (hooks modification-hooks)
-                        (dolist (fn hooks) (funcall fn beg end))))))))
+        (let ((moved (car (romacs--relocated
+                           (list preserve)
+                           (lambda ()
+                             (dolist (hooks modification-hooks)
+                               (dolist (fn hooks) (funcall fn beg end))))))))
+          ;; The hooks below would be those of whichever buffer is current.
+          (if (and preserve (not moved)) (error "Marker does not point anywhere"))
+          (setq preserve moved)))
       (romacs--change-lock)
       (when (and mark-active (boundp 'saved-region-selection)
                  (not saved-region-selection) region-extract-function
