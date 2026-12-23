@@ -6,8 +6,10 @@
 ;; A worktree's own work is what differs from where it left the trunk,
 ;; committed or not.  The trunk is the nearest of origin's default branch,
 ;; main, master and what the main checkout has checked out, so commits the
-;; worktree only merged are not its own.  Files Git does not track yet are
-;; left out: finding them walks the whole tree.
+;; worktree only merged are not its own.  Those of another unlanded branch
+;; it was made from or merged are, as Git alone cannot say whose they
+;; were.  Files Git does not track yet are left out: finding them walks
+;; the whole tree.
 ;;
 ;; Git runs in the background, one process at a time, with a deadline.
 ;; What it said is kept until the worktree is scanned again.
@@ -43,10 +45,13 @@ main=$(git --git-dir=\"$common\" rev-parse -q --verify HEAD)
 all=\"$trunk $main\"
 if [ \"$own\" != \"$common\" ] || ! git symbolic-ref -q HEAD >/dev/null; then trunk=$all; fi
 base=$(git merge-base HEAD $trunk 2>/dev/null) || base=$(git rev-parse HEAD)
+merged=$(git merge-base \"$(git rev-parse -q --verify MERGE_HEAD)\" $trunk) &&
+  git merge-base --is-ancestor \"$base\" \"$merged\" && base=$merged
 printf '%s\\n' \"$common\" \"$(git symbolic-ref -q --short HEAD)\" \"$(echo $all)\" \"$base\"
 git diff --raw -z --abbrev=40 -M -l1000 --no-ext-diff --ignore-submodules=dirty \"$base\" -- | head -c 1000000"
   "Say a worktree's repository, branch, trunk and base, a line each, then
-its changes.  The main checkout's own branch is no trunk to itself.")
+its changes.  The main checkout's own branch is no trunk to itself.  What
+an unfinished merge brings of the trunk is not the worktree's either.")
 
 (defconst romacs-agent-changes--hunks-script
   "base=$1; shift
@@ -58,7 +63,7 @@ git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-textconv --no
   "Run SCRIPT with ARGUMENTS in ROOT and call THEN with its output.
 THEN gets nil when it fails or passes `romacs-agent-changes--deadline'."
   (let* ((output (generate-new-buffer " *romacs-agent-changes*")) (timer nil)
-         (command (concat "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n"
+         (command (concat "exec 2>/dev/null\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n"
                           "export GIT_OPTIONAL_LOCKS=0\ncd \"$1\" || exit 1\nshift\n" script))
          (finish (lambda (status)
                    (when timer (cancel-timer timer))
@@ -79,7 +84,7 @@ THEN gets nil when it fails or passes `romacs-agent-changes--deadline'."
                                                            (process-exit-status process))))))))
           (setq timer (run-at-time romacs-agent-changes--deadline nil
                                    (lambda () (when (process-live-p process) (delete-process process))))))
-      (file-error (funcall finish nil)))))
+      (error (funcall finish nil)))))
 
 ;;; Reading Git's answers
 

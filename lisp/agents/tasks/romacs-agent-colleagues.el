@@ -25,6 +25,7 @@
 (require 'subr-x)
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
+(require 'romacs-agent-state)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-changes)
 (require 'romacs-agent-places)
@@ -92,13 +93,28 @@ A worktree none used of late is no one's."
     (let ((least (max romacs-agent-colleagues--uses (/ (apply #'max 0 (mapcar #'cdr counts)) 2.0))))
       (cl-loop for (lead . calls) in counts when (>= calls least) collect lead))))
 
+(defun romacs-agent-colleagues--leave-main (leads)
+  "LEADS without those a main checkout is only a place to look around for:
+who has a linked worktree of the repository works there."
+  (let ((linked (make-hash-table :test #'equal)))
+    (cl-flet ((common (root) (when-let* ((changes (romacs-agent-changes-of root))) (romacs-agent-changes-common changes)))
+              (main-p (root common) (equal common (expand-file-name ".git" root))))
+      (dolist (root (hash-table-keys leads))
+        (when-let* ((common (common root)) ((not (main-p root common))))
+          (setf (gethash common linked) (append (gethash root leads) (gethash common linked)))))
+      (dolist (root (hash-table-keys leads) leads)
+        (when-let* ((common (common root)) ((main-p root common)))
+          (if-let* ((left (cl-set-difference (gethash root leads) (gethash common linked) :test #'equal)))
+              (puthash root left leads)
+            (remhash root leads)))))))
+
 (defun romacs-agent-colleagues--assign ()
   "Say again which leads work in each worktree."
   (let ((leads (make-hash-table :test #'equal)))
     (maphash (lambda (root counts)
                (when-let* ((workers (romacs-agent-colleagues--workers counts))) (puthash root workers leads)))
              (romacs-agent-colleagues--count-calls))
-    (setq romacs-agent-colleagues--leads leads)))
+    (setq romacs-agent-colleagues--leads (romacs-agent-colleagues--leave-main leads))))
 
 ;;; Comparing
 
@@ -219,8 +235,10 @@ before their repository's trunk moved."
                        nil #'romacs-agent-colleagues--round))))
 
 (defun romacs-agent-colleagues--on-event (session event)
-  "Note where SESSION's tool call EVENT works, for the next round."
-  (when (and romacs-agent-colleagues (eq (plist-get event :type) 'tool))
+  "Note where SESSION's tool call EVENT works, for the next round.
+One replayed as an editor attaches was made before, and maybe counted."
+  (when (and romacs-agent-colleagues (eq (plist-get event :type) 'tool)
+             (romacs-agent--event-live-p session event))
     (romacs-agent-places-note (romacs-agent-id session) event)
     (romacs-agent-colleagues--soon)))
 
@@ -251,6 +269,7 @@ before their repository's trunk moved."
 (defun romacs-agent-colleagues--compare (&optional read)
   "Say again what sessions share.  Unless READ, first read the changed
 lines that needs."
+  (romacs-agent-colleagues--leave-main romacs-agent-colleagues--leads)
   (let* ((meetings (romacs-agent-colleagues--meetings (romacs-agent-colleagues--by-path)))
          (unread (and (not read) (romacs-agent-colleagues--unread meetings))))
     (if unread
@@ -302,8 +321,9 @@ colleague and each way they meet."
       names)))
 
 (defun romacs-agent-colleagues--strong (items)
-  "How many of ITEMS are likely to matter: all but a file changed apart."
-  (cl-count-if-not (lambda (item) (eq (nth 3 item) 'same-file)) items))
+  "Those of ITEMS likely to matter, all but a file changed apart, each as
+the (HOW . PATH) a session's place keeps once it was told."
+  (cl-loop for (_ _ _ how path) in items unless (eq how 'same-file) collect (cons how path)))
 
 (defun romacs-agent-colleagues--work-json (root)
   "What is changed in worktree ROOT, or nil for nothing."
@@ -333,32 +353,39 @@ with session READER (sharedWithYou), each only when there is any."
       (puthash "work" (vconcat (seq-take work romacs-agent-colleagues--shown)) task))
     (when-let* ((items (and reader (not (equal reader id)) (romacs-agent-colleagues--sharing reader id))))
       (puthash "sharedWithYou" (romacs-agent-colleagues--shared-json items) task)
-      (romacs-agent-colleagues--told reader (romacs-agent-colleagues--lead id)
-                                     (romacs-agent-colleagues--strong items)))))
+      (romacs-agent-colleagues--told reader (romacs-agent-colleagues--lead id) items))))
 
-(defun romacs-agent-colleagues--told (reader lead count)
-  "Session READER now knows of COUNT strong meetings with LEAD."
-  (let ((place (romacs-agent-places-of reader)))
-    (when (> count (alist-get lead (romacs-agent-places-told place) 0 nil #'equal))
-      (setf (alist-get lead (romacs-agent-places-told place) nil nil #'equal) count
-            (romacs-agent-places-unsaved place) t))))
+(defun romacs-agent-colleagues--untold (reader lead items)
+  "What matters of ITEMS, which READER shares with LEAD, as (NEW . KNOWN):
+the meetings it was not told of and those it was."
+  (let ((told (make-hash-table :test #'equal)))
+    (dolist (meeting (cdr (assoc lead (romacs-agent-places-told (romacs-agent-places-of reader)))))
+      (puthash meeting t told))
+    (let ((groups (seq-group-by (lambda (meeting) (gethash meeting told)) (romacs-agent-colleagues--strong items))))
+      (cons (alist-get nil groups) (alist-get t groups)))))
+
+(defun romacs-agent-colleagues--told (reader lead items)
+  "Session READER now knows of ITEMS, what it shares with LEAD."
+  (when-let* ((new (car (romacs-agent-colleagues--untold reader lead items)))
+              (place (romacs-agent-places-of reader)))
+    (setf (alist-get lead (romacs-agent-places-told place) nil nil #'equal)
+          (append new (cdr (assoc lead (romacs-agent-places-told place))))
+          (romacs-agent-places-unsaved place) t)))
 
 (defun romacs-agent-colleagues--news (reader)
-  "What session READER shares and was not told, as ((LEAD . ITEMS)...).
-A colleague is news once, and again when twice as much is at stake."
-  (let ((told (romacs-agent-places-told (romacs-agent-places-of reader))))
-    (cl-loop for (lead . items) in (seq-group-by #'car (romacs-agent-colleagues--sharing reader))
-             for count = (romacs-agent-colleagues--strong items)
-             when (and (> count 0) (>= count (* 2 (alist-get lead told 0 nil #'equal)))
-                       (romacs-agent-colleagues--present-p lead))
-             collect (cons lead items))))
+  "What session READER shares and should be told, as ((LEAD . ITEMS)...):
+where as much is new as was told and still holds."
+  (cl-loop for (lead . items) in (seq-group-by #'car (romacs-agent-colleagues--sharing reader))
+           for (new . known) = (romacs-agent-colleagues--untold reader lead items)
+           when (and new (>= (length new) (length known)) (romacs-agent-colleagues--present-p lead))
+           collect (cons lead items)))
 
 (defun romacs-agent-colleagues--sentence (lead items)
   "Say what the reader of ITEMS shares with colleague LEAD."
   (let* ((summary (romacs-agent-summary lead)) (objective (romacs-agent-summary-objective summary))
          (apart (length (romacs-agent-colleagues--files items 'same-file))))
     (concat
-     (format "\"%s\"%s is working on some of the same files." (romacs-agent-summary-title summary)
+     (format "\"%s\"%s is also at work in this repository." (romacs-agent-summary-title summary)
              (if objective (format " (now: %s)" objective) ""))
      (cl-loop for (how . words) in '((same-checkout . "You both work in the checkout")
                                      (deleted-there . "Deleted or moved there, changed here:")
@@ -377,7 +404,7 @@ It is news once: asking again gives nil until more is shared."
   (when-let* ((romacs-agent-colleagues)
               (news (romacs-agent-colleagues--news reader)))
     (pcase-dolist (`(,lead . ,items) news)
-      (romacs-agent-colleagues--told reader lead (romacs-agent-colleagues--strong items)))
+      (romacs-agent-colleagues--told reader lead items))
     (mapconcat (lambda (entry) (romacs-agent-colleagues--sentence (car entry) (cdr entry))) news "\n")))
 
 (defun romacs-agent-colleagues-add (reader tool answer)

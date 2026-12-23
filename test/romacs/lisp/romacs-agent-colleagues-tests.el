@@ -51,7 +51,7 @@
   "A session ID of HARNESS at work, with TITLE, recorded in CWD."
   (let* ((dir (expand-file-name id (romacs-agent--state-root)))
          (session (romacs-agent--make :id id :harness harness :provider (symbol-name harness) :dir dir :title title
-                                      :harness-session "c" :state 'running :cwd cwd)))
+                                      :harness-session "c" :state 'running :cwd cwd :caught-up t)))
     (make-directory dir t)
     (puthash id session romacs-agent--sessions)
     session))
@@ -161,10 +161,20 @@ the main checkout, one committed and one not: each hears of it once."
         ;; Nor after a restart.
         (romacs-agent-places-save)
         (clrhash romacs-agent-places--known)
-        (should-not (romacs-agent-colleagues-line romacs-agent-colleagues-tests--a))))))
+        (should-not (romacs-agent-colleagues-line romacs-agent-colleagues-tests--a))
+        ;; Once that is settled, the next clash is news, though smaller.
+        (romacs-agent-colleagues-tests--git one "checkout" "-q" ".")
+        (romacs-agent-colleagues-tests--edit one "old.el" 3)
+        (romacs-agent-colleagues-tests--git two "rm" "-q" "old.el")
+        (romacs-agent-colleagues-tests--works sweep one)
+        (romacs-agent-colleagues-tests--works widgets two)
+        (romacs-agent-colleagues-tests--round)
+        (should (string-search "old.el" (or (romacs-agent-colleagues-line romacs-agent-colleagues-tests--a) "")))))))
 
 (ert-deftest romacs-agent-colleagues-say-nothing-of-landed-or-read-work ()
-  "What the trunk brought is no one's work, nor is a worktree its reader's."
+  "What the trunk brought is no one's work, a merge of it still open or
+not.  Nor is a worktree its reader's, or the main checkout, where the user
+edits, of those who work elsewhere."
   (romacs-agent-colleagues-tests--with
     (let ((sweep (romacs-agent-colleagues-tests--session romacs-agent-colleagues-tests--a 'claude "Sweep" main))
           (reader (romacs-agent-colleagues-tests--session romacs-agent-colleagues-tests--b 'claude "Reader" main)))
@@ -175,8 +185,13 @@ the main checkout, one committed and one not: each hears of it once."
       (romacs-agent-colleagues-tests--edit one "widget.el" 3)
       (romacs-agent-colleagues-tests--edit one "old.el" 3)
       (romacs-agent-colleagues-tests--git two "merge" "-q" "--no-edit" "master")
+      (romacs-agent-colleagues-tests--git main "rm" "-q" "both.el")
+      (romacs-agent-colleagues-tests--git main "commit" "-qam" "land more")
+      (romacs-agent-colleagues-tests--git two "merge" "-q" "--no-ff" "--no-commit" "master")
+      (romacs-agent-colleagues-tests--edit main "apart.el" 3)
       (dotimes (_ 3) (romacs-agent-colleagues-tests--works sweep one))
-      (romacs-agent-colleagues-tests--works reader one)
+      (dolist (root (list one main)) (romacs-agent-colleagues-tests--works reader root))
+      (romacs-agent-colleagues-tests--works sweep main)
       (romacs-agent-colleagues-tests--works reader two)
       (romacs-agent-colleagues-tests--round)
       (should (= 2 (hash-table-count (romacs-agent-changes-files (romacs-agent-changes-of one)))))
