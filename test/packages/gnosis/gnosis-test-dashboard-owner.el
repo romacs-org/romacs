@@ -42,6 +42,12 @@
             (gnosis-sqlite-select db (format "SELECT * FROM %s ORDER BY 1, 2" table)))
           '(themata extras thema_tag scheduler_state scheduler_baseline)))
 
+(defun gnosis-test-dashboard-owner--refused (command)
+  "Require COMMAND to refuse because its view changed, not for a later reason."
+  (should (string-search "Dashboard view changed"
+                         (cadr (should-error (call-interactively command)
+                                             :type 'user-error)))))
+
 (ert-deftest gnosis-dashboard-owner-stale-commands-refuse-before-input ()
   "Every thema/tag mutation rejects a foreign connection before prompting."
   (gnosis-test-dashboard-owner--with-databases
@@ -64,8 +70,7 @@
           (dolist (key (if (eq view 'themata) '("d" "s" "RET" "b" "t")
                          '("d" "s" "r" "R" "C")))
             (ert-info ((format "Stale %s command %s" view key))
-              (should-error (call-interactively (local-key-binding (kbd key)))
-                            :type 'user-error))))
+              (gnosis-test-dashboard-owner--refused (local-key-binding (kbd key))))))
         (should-not prompted)
         (should (equal before (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
@@ -101,8 +106,7 @@
                     ((symbol-function 'completing-read-multiple)
                      (lambda (&rest _) (replace-db) '("+new"))))
             (ert-info ((format "Replacement in %S" case))
-              (should-error (call-interactively (local-key-binding (kbd (cadr case))))
-                            :type 'user-error))))
+              (gnosis-test-dashboard-owner--refused (local-key-binding (kbd (cadr case)))))))
         (should replaced)
         (should (equal before (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
@@ -125,8 +129,7 @@
                        ('kill (kill-buffer buffer)))
                      (setq successor-text (buffer-string))
                      t)))
-          (should-error (call-interactively (local-key-binding (kbd "d")))
-                        :type 'user-error))
+          (gnosis-test-dashboard-owner--refused (local-key-binding (kbd "d"))))
         (should (equal successor-text (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))))))
 
@@ -167,8 +170,7 @@
           (funcall show))
         (should tabulated-list-entries)
         (should (eq gnosis-dashboard--database original-db))
-        (should-error (call-interactively (local-key-binding (kbd key)))
-                      :type 'user-error)))))
+        (gnosis-test-dashboard-owner--refused (local-key-binding (kbd key)))))))
 
 (defun gnosis-test-dashboard-owner--view ()
   "Return the current display and selection for preservation assertions."

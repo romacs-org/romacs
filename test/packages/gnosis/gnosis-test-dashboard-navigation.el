@@ -81,7 +81,7 @@
                     ((symbol-function 'completing-read)
                      (lambda (&rest _) (setq prompted t) "tag")))
             (ert-info ((format "%S" case))
-              (should-error (call-interactively (cadr case)) :type 'user-error)))
+              (gnosis-test-dashboard-owner--refused (cadr case))))
           (should-not prompted)
           (should (equal before (gnosis-test-dashboard-owner--view)))
           (should (equal history gnosis-dashboard--history)))))))
@@ -116,7 +116,7 @@
                       ((symbol-function 'completing-read)
                        (lambda (&rest _) (replace-view) "tag")))
               (ert-info ((format "%S %S" change case))
-                (should-error (call-interactively (cadr case)) :type 'user-error))))
+                (gnosis-test-dashboard-owner--refused (cadr case)))))
           (should after)
           (should (equal after (gnosis-test-dashboard-owner--view))))))))
 
