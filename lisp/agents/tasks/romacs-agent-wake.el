@@ -680,7 +680,8 @@ a sibling's message, sent to TARGET."
             "\nAnswer it with romacs_task_answer, or leave it to the user in its chat.")))
 
 (defvar romacs-agent-tools--asked-parents (make-hash-table :test #'equal)
-  "(TASK-ID . REQUEST-ID) its parent was told of this process: once.")
+  "(TASK-ID . REQUEST-ID) to the id of the parent told of it by this
+process: each parent once.")
 
 (defun romacs-agent-tools--forget-ask (session request-id)
   "Forget SESSION's notice to its parent about REQUEST-ID."
@@ -691,7 +692,7 @@ a sibling's message, sent to TARGET."
 (defun romacs-agent-tools--ask-parent (session event)
   "Tell SESSION's parent the request EVENT, live, that waits on SESSION's
 user, once, unless SESSION's rule wakes no one or the parent is settled
-\(the user sees it in SESSION's chat): dropped once it is answered."
+\(the user sees it in SESSION's chat): dropped once answered or adopted away."
   (when (eq (plist-get event :type) 'answered)
     (romacs-agent-tools--forget-ask session (plist-get event :request-id)))
   (when-let* (((eq (plist-get event :type) 'approval))
@@ -699,14 +700,15 @@ user, once, unless SESSION's rule wakes no one or the parent is settled
               ((romacs-agent--live-p session))
               (id (plist-get event :request-id))
               (key (cons (romacs-agent-id session) id))
-              ((not (gethash key romacs-agent-tools--asked-parents)))
+              ((not (equal parent-id (gethash key romacs-agent-tools--asked-parents))))
               ((romacs-agent--user-answers-p session id))
               ((not (equal (romacs-agent-tools--wake-rule session) "none")))
               (parent (romacs-agent-load-session parent-id))
               ((romacs-agent--goes-on-p parent)))
-    (puthash key t romacs-agent-tools--asked-parents)
+    (puthash key parent-id romacs-agent-tools--asked-parents)
     (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
-                                 (lambda () (and (gethash id (romacs-agent-approvals session)) t))
+                                 (lambda () (and (gethash id (romacs-agent-approvals session))
+                                                 (equal parent-id (plist-get (romacs-agent-options session) :parent))))
                                  nil 'next)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--ask-parent)
@@ -772,7 +774,8 @@ worked may go, and ends of its other tasks held for it with it."
 delegated it: CHILD-ID's turn ends wake it by WAKE, a rule of
 `romacs-agent-tools--wake-rules' (by default its rule so far, else
 \"end\"), and it may message, answer or cancel CHILD-ID.  CHILD-ID's own
-tasks stay under it.  Its ends so far wake no one.  Refused when
+tasks stay under it.  Its ends so far wake no one; what it asks now, its
+new parent is told.  Refused when
 NEW-PARENT-ID is CHILD-ID or runs under it, and when another session owns
 CHILD-ID, unless STEAL: then that one's ends of it waiting go, and its
 own end held while CHILD-ID worked may go.  Adopting it again only sets
@@ -789,7 +792,8 @@ WAKE, when given.  Kept in its manifest: a restart keeps it.  The
       (romacs-agent--reparent child new-parent-id (or wake (romacs-agent-tools--wake-rule child)))
       ;; Its parents' rows are made again by it: what frees OLD reads them.
       (romacs-agent--raise child (list :type 'reparented :from old))
-      (when old (romacs-agent-tools--free-parent old)))
+      (when old (romacs-agent-tools--free-parent old))
+      (romacs-agent-tools--ask-parent-pending child))
     child))
 
 (provide 'romacs-agent-wake)

@@ -273,6 +273,29 @@ recorded in a private directory; `delivered' collects what wakes it."
                          (romacs-mcp--object "taskId" (romacs-agent-id a) "requestId" "q1"))
                         :type 'user-error))))))
 
+(ert-deftest romacs-agent-delegate-a-question-follows-its-task-to-a-new-parent ()
+  ;; Taken over while it waits on an answer: the notice still queued for
+  ;; its old parent goes, and its new one is told, once.
+  (romacs-agent-delegate-tests--family ((a nil))
+    (let ((other (romacs-agent-delegate-tests--session "oooooooo-0000-4000-8000-000000000000"))
+          (told nil) (romacs-agent-tools--asked-parents (make-hash-table :test #'equal)))
+      (puthash "q1" t (romacs-agent-approvals a))
+      (romacs-agent--set-asks a '("q1"))
+      (cl-letf (((symbol-function 'romacs-agent--live-p) (lambda (_) t))
+                (romacs-agent-approval-policy 'ask)
+                ((symbol-function 'romacs-agent-tools--deliver)
+                 (lambda (session _text _done &optional valid &rest _) (push (cons session valid) told))))
+        (cl-flet ((valid () (mapcar (lambda (notice) (cons (car notice) (and (funcall (cdr notice)) t))) told)))
+          (romacs-agent-tools--ask-parent-pending a)
+          (should (equal (valid) `((,parent . t))))
+          (romacs-agent-adopt-session (romacs-agent-id a) (romacs-agent-id other) nil t)
+          (romacs-agent-tools--ask-parent-pending a)
+          (should (equal (valid) `((,other . t) (,parent))))
+          ;; Answered, no one is told.
+          (remhash "q1" (romacs-agent-approvals a))
+          (should (equal (valid) `((,other) (,parent))))))
+      (delete-directory (romacs-agent-dir other) t))))
+
 (ert-deftest romacs-agent-delegate-withdrawal-and-exit-forget-asked-parents ()
   (romacs-agent-delegate-tests--family ((a nil) (b nil))
     (let ((romacs-agent-tools--asked-parents (make-hash-table :test #'equal)))
