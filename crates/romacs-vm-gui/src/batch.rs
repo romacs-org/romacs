@@ -433,10 +433,11 @@ fn boot(store: Option<PathBuf>, wait: bool, preload: Option<&str>) -> Result<Vm,
         return restarted(*vm);
     }
     let launched = world(store, &dir, preload).map(|world| (world.launch::<()>(|| builder_args(&world, preload), wait, |_| {}), world));
-    let Some((launched, world)) = launched else { return chain(&dir, preload) };
+    let Some((launched, world)) = launched else { return from_source(&dir, preload) };
     match launched {
         Launch::Restored { vm, manifest, .. } => {
             diagnose(&serde_json::json!({"mode": "restored", "store": world.store, "guard": format!("{:?}", romacs_vm::world::arena::executable_guard())}));
+            preloaded(&manifest)?;
             let _ = RESTORED.set((world.store.clone(), world.key, manifest));
             restarted(*vm)
         }
@@ -458,7 +459,7 @@ fn boot(store: Option<PathBuf>, wait: bool, preload: Option<&str>) -> Result<Vm,
         }
         Launch::Chain { reason } => {
             diagnose(&serde_json::json!({"mode": "source", "reason": reason}));
-            chain(&dir, preload)
+            from_source(&dir, preload)
         }
     }
 }
@@ -504,6 +505,7 @@ pub fn prepare(store: PathBuf, preload: Option<&str>) -> Result<(), String> {
     let world = World::new(store, session_recipe(&dir, preload)).map_err(|e| e.to_string())?;
     match world.prepare(|| builder_args(&world, preload), |_| {}) {
         Ok(manifest) => {
+            preloaded(&manifest)?;
             romacs_vm::host::event_line("romacs-world", &serde_json::json!({"mode": "prepared", "launch": "batch", "key": manifest["key"],
                                                                          "lisp_errors": manifest["events"]["lisp_errors"]}));
             Ok(())
@@ -572,17 +574,36 @@ fn builder_args(world: &World, preload: Option<&str>) -> Vec<OsString> {
 /// frame, 80 columns by 25 lines of 1x1 characters (ledger/divergences
 /// VM2-WIN5), through the GNU-loadup chain over DIR and its startup
 /// steps. What a session without a world boots, and what a batch world
-/// holds up to the dump point. Then the library PRELOAD, whose error is noted
-/// as the chain's own Lisp's is.
-fn chain(dir: &Path, preload: Option<&str>) -> Result<Vm, String> {
+/// holds up to the dump point.
+fn chain(dir: &Path) -> Result<Vm, String> {
     let mut vm = Vm::new();
     vm.world_begin();
     vm.set_frame_geometry(80, 25, 1, 1)?;
     super::startup::drive_loadup(&mut vm, dir)?;
-    if let Some(library) = preload {
-        super::startup::load_lisp(&mut vm, &super::startup::bundled_load_path(dir)?, library)?;
+    Ok(vm)
+}
+
+/// The file of `--world-preload`'s LIBRARY in the Lisp tree DIR.
+fn preload_file(dir: &Path, library: &str) -> Result<PathBuf, String> {
+    romacs_vm_gui::lisp_layout::locate(&super::startup::bundled_load_path(dir)?, library)
+        .ok_or_else(|| format!("--world-preload: no library {library} in {}", dir.display()))
+}
+
+/// A session with no world: the [`chain`], then PRELOAD, whose error ends it.
+fn from_source(dir: &Path, preload: Option<&str>) -> Result<Vm, String> {
+    let file = preload.map(|library| preload_file(dir, library)).transpose()?;
+    let mut vm = chain(dir)?;
+    if let Some(file) = file {
+        vm.load_file(&file).map_err(|error| format!("--world-preload: {error}"))?;
     }
     Ok(vm)
+}
+
+/// Fail as [`from_source`] does when the preloaded library signalled in the
+/// build of MANIFEST's world. That world is kept: its key holds until the Lisp it
+/// read changes, so a repaired library builds at once, with no retry to wait for.
+fn preloaded(manifest: &serde_json::Value) -> Result<(), String> {
+    manifest["events"]["preload_error"].as_str().map_or(Ok(()), |error| Err(format!("--world-preload: {error}")))
 }
 
 /// The builder: the chain in build mode up to GNU's dump point, then the
@@ -591,10 +612,13 @@ fn build(world: &World, dir: &Path, preload: Option<&str>) -> Result<usize, Stri
     world.begin_build().map_err(|e| e.to_string())?;
     romacs_vm::host::end_at_dump_point();
     world.build(|| {
-        let mut vm = chain(dir, preload)?;
+        let file = preload.map(|library| preload_file(dir, library)).transpose()?;
+        let mut vm = chain(dir)?;
+        let preload_error = file.and_then(|file| vm.load_file(&file).err());
         // Romacs's Lisp that failed in the build, for the manifest: each
         // session restored from the world says the same errors itself.
-        let events = serde_json::json!({"lisp_errors": super::startup::noted_lisp_errors(&mut vm)?});
+        let events = serde_json::json!({"lisp_errors": super::startup::noted_lisp_errors(&mut vm)?,
+                                         "preload_error": preload_error});
         Ok((vm, (), events))
     })
 }
