@@ -295,10 +295,11 @@ counts as kept)."
                                     (not (gethash loaded romacs-agent--pending-stops))))
           (romacs-agent--set-stopped (or loaded session) nil)
           (romacs-agent--summary-stale id)
-          (unless loaded
+          (romacs-agent-tools--reap-watch)
+          (if loaded
+              (romacs-agent--settle loaded)
             (when quiet (puthash id quiet romacs-agent--quiet))
-            (puthash id t romacs-agent--settled-live))
-          (romacs-agent-tools--reap-watch))))))
+            (puthash id t romacs-agent--settled-live)))))))
 
 (defun romacs-agent-tools--signal-host (found failed)
   "Ask FOUND to stop.  Only a completed systemctl refusal calls FAILED.
