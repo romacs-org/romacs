@@ -282,10 +282,6 @@ properties further down the directory hierarchy override ones higher up."
   "Get per-repository VC PROPERTY."
   (vc-file-getprop (vc-root-dir backend) property))
 
-(defun vc--repo-clearprops (backend)
-  "Clear all VC whole-repository properties."
-  (vc-file-clearprops (vc-root-dir backend)))
-
 
 ;; We keep properties on each symbol naming a backend as follows:
 ;;  * `vc-functions': an alist mapping vc-FUNCTION to vc-BACKEND-FUNCTION.

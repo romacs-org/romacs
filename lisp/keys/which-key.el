@@ -723,10 +723,6 @@ Used when `which-key-popup-type' is frame.")
 (defvar which-key--ignore-non-evil-keys-regexp
   (regexp-opt '("mouse-" "wheel-" "remap" "drag-" "scroll-bar"
                 "select-window" "switch-frame" "which-key")))
-(defvar which-key--ignore-keys-regexp
-  (regexp-opt '("mouse-" "wheel-" "remap" "drag-" "scroll-bar"
-                "select-window" "switch-frame" "-state"
-                "which-key")))
 
 (defvar which-key--pages-obj nil)
 (cl-defstruct which-key--pages
@@ -1182,14 +1178,6 @@ character width as the frame."
   (> (frame-char-width)
      (/ (float (frame-pixel-width)) (window-total-width (frame-root-window)))))
 
-(defun which-key--char-reduced-p (&optional _frame)
-  (< (frame-char-width)
-     (/ (float (frame-pixel-width)) (window-total-width (frame-root-window)))))
-
-(defun which-key--char-exact-p (&optional _frame)
-  (= (frame-char-width)
-     (/ (float (frame-pixel-width)) (window-total-width (frame-root-window)))))
-
 (defun which-key--width-or-percentage-to-width (width-or-percentage)
   "Return window total width.
 If WIDTH-OR-PERCENTAGE is a whole number, return it unchanged.  Otherwise, it
@@ -1572,9 +1560,6 @@ Within these categories order using `which-key-key-order'."
 (defsubst which-key--string-width (maybe-string)
   "If MAYBE-STRING is a string use `which-key--string-width' o/w return 0."
   (if (stringp maybe-string) (string-width maybe-string) 0))
-
-(defsubst which-key--butlast-string (str)
-  (string-join (butlast (split-string str)) " "))
 
 (defun which-key--match-replacement (key-binding replacement)
   ;; these are mode specific ones to ignore. The mode specific case is

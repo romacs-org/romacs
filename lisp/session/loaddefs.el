@@ -5,9 +5,8 @@
 
 ;;; Commentary:
 
-;; This file will be copied to ldefs-boot.el and checked in
-;; periodically.  Note: When checking in ldefs-boot.el, don't include
-;; changes to any other files in the commit.
+;; tools/lisp-loaddefs makes this file, which stays in the repository
+;; because loadup.el loads it before anything could make it.
 
 ;;; Code:
 
@@ -26262,7 +26261,7 @@ the output buffer or changing the window configuration.
 ;;; Generated autoloads from ../editing/track-changes.el
 
 (push '(track-changes 1 5) package--builtin-versions)
-(register-definition-prefixes "track-changes" '("track-changes-" "with--track-changes"))
+(register-definition-prefixes "track-changes" '("track-changes-"))
 
 
 ;;; Generated autoloads from ../files/remote/tramp.el

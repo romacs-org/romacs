@@ -748,10 +748,6 @@ It makes underscores and dots word constituent chars.")
 (defvar python--treesit-builtins
   python-font-lock-builtins)
 
-(defvar python--treesit-constants
-  '("Ellipsis" "False" "None" "NotImplemented" "True" "__debug__"
-    "copyright" "credits" "exit" "license" "quit"))
-
 (defvar python--treesit-operators
   '("-" "-=" "!=" "*" "**" "**=" "*=" "/" "//" "//=" "/=" "&" "&=" "%" "%="
     "^" "^=" "+" "->" "+=" "<" "<<" "<<=" "<=" "<>" "=" ":=" "==" ">" ">="
