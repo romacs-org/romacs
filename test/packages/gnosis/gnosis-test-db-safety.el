@@ -65,65 +65,57 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
                       (sqlite-select db "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")))
       (sqlite-close db))))
 
-(defun gnosis-test-safety--refuses ()
-  "Assert two opens refuse the closed database, publishing and writing nothing."
-  (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-         (before (gnosis-test-safety-snapshot file)))
-    (dotimes (_ 2)
-      (should-error (gnosis--ensure-db))
-      (should-not gnosis-db)
-      (should (equal before (gnosis-test-safety-snapshot file))))))
-
-(defun gnosis-test-safety--damage (&rest statements)
-  "Close the published database, then run STATEMENTS on its file."
-  (when gnosis-db (sqlite-close gnosis-db))
-  (setq gnosis-db nil)
-  (let ((raw (sqlite-open (expand-file-name "gnosis.db" gnosis-dir))))
-    (unwind-protect
-        (dolist (statement statements) (sqlite-execute raw statement))
-      (sqlite-close raw))))
-
 (ert-deftest gnosis-db-safety-unsupported-and-malformed-retry ()
-  "Reject unknown versions and missing or weakened objects without writes."
-  (dolist (statements
-           `((,(format "PRAGMA user_version = %d" (1+ gnosis-db-version)))
-             ("PRAGMA user_version = 8") ("PRAGMA user_version = 7")
-             ("PRAGMA user_version = 1") ("PRAGMA user_version = 0")
-             ("DROP TABLE study_history")
-             ("ALTER TABLE study_history RENAME COLUMN data TO broken")
-             ("DROP TRIGGER practice_events_no_replace")
-             ("DELETE FROM scheduler_active")
-             ("DROP TABLE study_history"
-              "CREATE TABLE study_history (session_id TEXT NOT NULL, data TEXT NOT NULL)")
-             ("DROP TABLE study_history"
-              "CREATE TABLE study_history (session_id TEXT PRIMARY KEY NOT NULL, data TEXT)")
-             ("DROP TABLE study_history"
-              "CREATE VIEW study_history AS SELECT 'id' AS session_id, 'data' AS data")))
-    (ert-info ((format "%S" statements))
-      (gnosis-test-safety
-        (gnosis--ensure-db)
-        (apply #'gnosis-test-safety--damage statements)
-        (gnosis-test-safety--refuses)))))
+  "Reject unknown versions and missing required objects, twice, without writes."
+  (dolist (sql `(,(format "PRAGMA user_version = %d" (1+ gnosis-db-version))
+                 "PRAGMA user_version = 8" "PRAGMA user_version = 7"
+                 "PRAGMA user_version = 1" "PRAGMA user_version = 0"
+                 "DROP TABLE study_history"
+                 "ALTER TABLE study_history RENAME COLUMN data TO broken"
+                 "DROP TRIGGER practice_events_no_replace"
+                 "DELETE FROM scheduler_active"))
+    (gnosis-test-safety
+      (gnosis--ensure-db)
+      (sqlite-execute gnosis-db sql)
+      (sqlite-close gnosis-db)
+      (setq gnosis-db nil)
+      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
+             (before (gnosis-test-safety-snapshot file)))
+        (dotimes (_ 2)
+          (should-error (gnosis--ensure-db))
+          (should-not gnosis-db)
+          (should (equal before (gnosis-test-safety-snapshot file))))))))
 
 (ert-deftest gnosis-db-safety-rejects-impostor-evidence-guards ()
-  "Refuse same-name guards on the wrong table or event, or disabled."
+  "Refuse same-name damaged guards without publishing or changing any facts."
   (dolist (replacement
-           '("BEFORE UPDATE ON themata
+           '("BEFORE UPDATE ON review_events BEGIN SELECT 1; END"
+             "BEFORE UPDATE ON themata
                 BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END"
              "BEFORE INSERT ON review_events
                 BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END"
              "BEFORE UPDATE ON review_events WHEN 0
                 BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END"))
-    (ert-info (replacement)
-      (gnosis-test-safety
-        (gnosis-test-safety-v8)
-        (gnosis--ensure-db)
-        (gnosis-scheduler-accept-review (make-string 64 ?a) 1 'success
-                                        1000000 20260913)
-        (gnosis-test-safety--damage
-         "DROP TRIGGER review_events_no_update"
-         (concat "CREATE TRIGGER review_events_no_update " replacement))
-        (gnosis-test-safety--refuses)))))
+    (gnosis-test-safety
+      (gnosis-test-safety-v8)
+      (gnosis--ensure-db)
+      (gnosis-scheduler-accept-review (make-string 64 ?a) 1 'success
+                                      1000000 20260913)
+      (sqlite-close gnosis-db)
+      (setq gnosis-db nil)
+      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
+             (raw (sqlite-open file)))
+        (unwind-protect
+            (progn
+              (sqlite-execute raw "DROP TRIGGER review_events_no_update")
+              (sqlite-execute raw (concat "CREATE TRIGGER review_events_no_update "
+                                          replacement)))
+          (sqlite-close raw))
+        (let ((before (gnosis-test-safety-snapshot file)))
+          (dotimes (_ 2)
+            (should-error (gnosis--ensure-db))
+            (should-not gnosis-db)
+            (should (equal before (gnosis-test-safety-snapshot file)))))))))
 
 (ert-deftest gnosis-db-safety-checks-every-required-guard-body ()
   "A no-op body on any required evidence guard must fail nondestructively."
@@ -194,6 +186,23 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
       (should (equal before (gnosis-test-safety-snapshot file)))
       (gnosis-delete-themata '(1))
       (should-not (sqlite-select gnosis-db "SELECT * FROM review_events")))))
+
+(ert-deftest gnosis-db-safety-required-column-constraints ()
+  (dolist (ddl '("CREATE TABLE study_history (session_id TEXT NOT NULL, data TEXT NOT NULL)"
+                 "CREATE TABLE study_history (session_id TEXT PRIMARY KEY NOT NULL, data TEXT)"
+                 "CREATE VIEW study_history AS SELECT 'id' AS session_id, 'data' AS data"))
+    (gnosis-test-safety
+      (gnosis--ensure-db)
+      (sqlite-execute gnosis-db "DROP TABLE study_history")
+      (sqlite-execute gnosis-db ddl)
+      (sqlite-close gnosis-db)
+      (setq gnosis-db nil)
+      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
+             (before (gnosis-test-safety-snapshot file)))
+        (dotimes (_ 2)
+          (should-error (gnosis--ensure-db))
+          (should-not gnosis-db)
+          (should (equal before (gnosis-test-safety-snapshot file))))))))
 
 (ert-deftest gnosis-db-safety-foreign-key-corruption ()
   "A routine open skips the foreign-key scan; verify refuses and marks the file."
@@ -431,11 +440,18 @@ attributed to a historical source commit."
                   ALTER TABLE themata ADD COLUMN archived_at_us INTEGER DEFAULT 1"
                  "DROP TABLE thema_links;
                   CREATE TABLE thema_links (dest TEXT, source TEXT)"))
-    (ert-info (sql)
-      (gnosis-test-safety
-        (gnosis-test-safety-retained-v8)
-        (apply #'gnosis-test-safety--damage (split-string sql ";" t))
-        (gnosis-test-safety--refuses)))))
+    (gnosis-test-safety
+      (gnosis-test-safety-retained-v8)
+      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
+             (db (sqlite-open file)))
+        (unwind-protect
+            (dolist (statement (split-string sql ";" t)) (sqlite-execute db statement))
+          (sqlite-close db))
+        (let ((before (gnosis-test-safety-snapshot file)))
+          (dotimes (_ 2)
+            (should-error (gnosis--ensure-db))
+            (should-not gnosis-db)
+            (should (equal before (gnosis-test-safety-snapshot file)))))))))
 
 (defun gnosis-test-safety-finish-pull (callback &optional status code)
   "Invoke captured pull CALLBACK with terminal STATUS and exit CODE."
@@ -445,33 +461,14 @@ attributed to a historical source commit."
              (if (or (eq status 'signal) (and code (/= code 0)))
                  "exited abnormally\n" "finished\n"))))
 
-(defun gnosis-test-safety--pull ()
-  "Start a pull and return its captured sentinel."
-  (let (callback)
-    (cl-letf (((symbol-function 'gnosis--git-cmd)
-               (lambda (_args sentinel) (setq callback sentinel))))
-      (gnosis-vc-pull))
-    callback))
-
-(defun gnosis-test-safety--corrupt-last-page (file)
-  "Overwrite FILE's last page, as a damaged pull would."
-  (let ((position (max 4096 (- (file-attribute-size (file-attributes file)) 4096)))
-        (coding-system-for-write 'binary))
-    (with-temp-buffer
-      (set-buffer-multibyte nil)
-      (insert-file-contents-literally file)
-      (let ((length (- (point-max) 1 position)))
-        (delete-region (1+ position) (point-max))
-        (goto-char (point-max))
-        (insert (make-string length ?\377)))
-      (write-region (point-min) (point-max) file nil 'silent))))
-
 (ert-deftest gnosis-db-safety-pull-rejects-schema-before-publication ()
   "A rejected post-pull database must stay unwritable through normal helpers."
   (gnosis-test-safety
     (gnosis--ensure-db)
     (let ((old gnosis-db) callback)
-      (setq callback (gnosis-test-safety--pull))
+      (cl-letf (((symbol-function 'gnosis--git-cmd)
+                 (lambda (_args sentinel) (setq callback sentinel))))
+        (gnosis-vc-pull))
       (sqlite-execute old (format "PRAGMA user_version = %d" (1+ gnosis-db-version)))
       (gnosis-test-safety-finish-pull callback)
       (should-not gnosis-db)
@@ -490,7 +487,9 @@ attributed to a historical source commit."
     (gnosis-test-safety
       (gnosis--ensure-db)
       (let ((open (symbol-function 'gnosis-sqlite-open)) candidate callback)
-        (setq callback (gnosis-test-safety--pull))
+        (cl-letf (((symbol-function 'gnosis--git-cmd)
+                   (lambda (_args sentinel) (setq callback sentinel))))
+          (gnosis-vc-pull))
         (cl-letf (((symbol-function 'gnosis-sqlite-open)
                    (lambda (file) (setq candidate (funcall open file))))
                   ((symbol-function 'gnosis-db-init)
@@ -514,7 +513,9 @@ attributed to a historical source commit."
              callback)
         (unwind-protect
             (progn
-              (setq callback (gnosis-test-safety--pull))
+              (cl-letf (((symbol-function 'gnosis--git-cmd)
+                         (lambda (_args sentinel) (setq callback sentinel))))
+                (gnosis-vc-pull))
               (if (eq change 'connection)
                   (setq gnosis-db (gnosis-sqlite-open
                                    (expand-file-name "gnosis.db" directory)))
@@ -551,7 +552,9 @@ attributed to a historical source commit."
           (default-directory (file-name-as-directory gnosis-dir))
           (gnosis-dir "./")
           callback)
-      (setq callback (gnosis-test-safety--pull))
+      (cl-letf (((symbol-function 'gnosis--git-cmd)
+                 (lambda (_args sentinel) (setq callback sentinel))))
+        (gnosis-vc-pull))
       (let ((default-directory temporary-file-directory))
         (gnosis-test-safety-finish-pull callback))
       (should gnosis-db)
@@ -584,7 +587,9 @@ attributed to a historical source commit."
           candidate callback)
       (unwind-protect
           (progn
-            (setq callback (gnosis-test-safety--pull))
+            (cl-letf (((symbol-function 'gnosis--git-cmd)
+                       (lambda (_args sentinel) (setq callback sentinel))))
+              (gnosis-vc-pull))
             (cl-letf (((symbol-function 'gnosis-db--open)
                        (lambda (directory &optional verify)
                          (setq candidate (funcall open directory verify))
@@ -602,7 +607,9 @@ attributed to a historical source commit."
     (gnosis-test-safety
       (gnosis--ensure-db)
       (let ((old gnosis-db) callback)
-        (setq callback (gnosis-test-safety--pull))
+        (cl-letf (((symbol-function 'gnosis--git-cmd)
+                   (lambda (_args sentinel) (setq callback sentinel))))
+          (gnosis-vc-pull))
         (gnosis-test-safety-finish-pull callback status 1)
         (should (eq old gnosis-db))
         (should (equal '((1)) (sqlite-select old "SELECT 1")))))))
@@ -653,6 +660,55 @@ attributed to a historical source commit."
       (should (= 1 schema-checks))
       (should (= 1 integrity-checks)))))
 
+(ert-deftest gnosis-db-safety-pull-reopen-runs-quick-check-and-rejects-corrupt-db ()
+  "Pull reopen verifies B-tree integrity and rejects a corrupted pulled DB."
+  (gnosis-test-safety
+    (gnosis--ensure-db)
+    (let ((file (expand-file-name "gnosis.db" gnosis-dir))
+          (payload (make-string 16384 ?x))
+          callback)
+      (gnosis--insert-into 'themata `([1 "basic" ,payload ("") ("A") nil]))
+      ;; Reopen after pull runs quick_check on a healthy DB.
+      (let ((integrity-checks 0)
+            (orig-integrity (symbol-function 'gnosis-db--check-integrity)))
+        (cl-letf (((symbol-function 'gnosis--git-cmd)
+                   (lambda (_args sentinel) (setq callback sentinel)))
+                  ((symbol-function 'gnosis-db--check-integrity)
+                   (lambda (db)
+                     (cl-incf integrity-checks)
+                     (funcall orig-integrity db))))
+          (gnosis-vc-pull)
+          (gnosis-test-safety-finish-pull callback))
+        (should gnosis-db)
+        (should (>= integrity-checks 1)))
+      ;; Corrupt a non-header B-tree/overflow page as if git pull brought a damaged DB.
+      (let ((opened-handles nil)
+            (orig-open (symbol-function 'gnosis-sqlite-open)))
+        (cl-letf (((symbol-function 'gnosis--git-cmd)
+                   (lambda (_args sentinel) (setq callback sentinel))))
+          (gnosis-vc-pull))
+        ;; Corrupt the last page of gnosis.db on disk.
+        (let* ((size (file-attribute-size (file-attributes file)))
+               (corrupt-pos (max 4096 (- size 4096)))
+               (garbage (make-string (- size corrupt-pos) ?\377)))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (goto-char (1+ corrupt-pos))
+            (delete-region (point) (point-max))
+            (insert garbage)
+            (let ((coding-system-for-write 'binary))
+              (write-region (point-min) (point-max) file nil 'silent))))
+        (cl-letf (((symbol-function 'gnosis-sqlite-open)
+                   (lambda (path)
+                     (let ((db (funcall orig-open path)))
+                       (push db opened-handles)
+                       db))))
+          (gnosis-test-safety-finish-pull callback))
+        (should-not gnosis-db)
+        (should (= 1 (length opened-handles)))
+        (should-error (sqlite-select (car opened-handles) "SELECT 1"))))))
+
 (ert-deftest gnosis-db-safety-failed-integrity-blocks-ordinary-reopen-until-verified ()
   "A DB path that failed integrity stays blocked on ordinary open until verified healthy."
   (gnosis-test-safety
@@ -668,25 +724,23 @@ attributed to a historical source commit."
       (setq gnosis-db nil)
       (copy-file file backup t)
       (gnosis--ensure-db)
-      ;; A healthy pull is integrity-checked before publication.
-      (let ((checks 0)
-            (check (symbol-function 'gnosis-db--check-integrity)))
-        (setq callback (gnosis-test-safety--pull))
-        (cl-letf (((symbol-function 'gnosis-db--check-integrity)
-                   (lambda (db) (cl-incf checks) (funcall check db))))
-          (gnosis-test-safety-finish-pull callback))
-        (should gnosis-db)
-        (should (>= checks 1)))
-      (setq callback (gnosis-test-safety--pull))
-      (gnosis-test-safety--corrupt-last-page file)
+      (cl-letf (((symbol-function 'gnosis--git-cmd)
+                 (lambda (_args sentinel) (setq callback sentinel))))
+        (gnosis-vc-pull))
+      ;; Corrupt the last overflow page on disk.
+      (let* ((size (file-attribute-size (file-attributes file)))
+             (corrupt-pos (max 4096 (- size 4096)))
+             (garbage (make-string (- size corrupt-pos) ?\377)))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert-file-contents-literally file)
+          (goto-char (1+ corrupt-pos))
+          (delete-region (point) (point-max))
+          (insert garbage)
+          (let ((coding-system-for-write 'binary))
+            (write-region (point-min) (point-max) file nil 'silent))))
       ;; Post-pull reopen rejects the damaged file and records its canonical path.
-      (let ((open (symbol-function 'gnosis-sqlite-open))
-            handles)
-        (cl-letf (((symbol-function 'gnosis-sqlite-open)
-                   (lambda (path) (car (push (funcall open path) handles)))))
-          (gnosis-test-safety-finish-pull callback))
-        (should (= 1 (length handles)))
-        (should-error (sqlite-select (car handles) "SELECT 1")))
+      (gnosis-test-safety-finish-pull callback)
       (should-not gnosis-db)
       (should (gethash (gnosis-db--canonical-path file) gnosis-db--failed-integrity))
       ;; Ordinary reopen (without explicit verify) MUST still run quick_check and refuse!
