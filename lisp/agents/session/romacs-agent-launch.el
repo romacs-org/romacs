@@ -144,7 +144,8 @@ The harness reads the delivery envelopes and any renewal brief.  The
 journal keeps the original text, file paths, and metadata for replay.
 SKILLS lists names to invoke only on the wire.
 Both encodings use the same request id and turn uuid."
-  (let* ((romacs-agent--message-uuid (romacs-agent--uuid))
+  (let* ((connection (romacs-agent-connection session))
+         (romacs-agent--message-uuid (romacs-agent--uuid))
          (compact (romacs-agent--compact-input session text images own messages))
          (encode (romacs-agent--harness-get session :input))
          (text (if compact (string-trim text) text))
@@ -173,10 +174,11 @@ Both encodings use the same request id and turn uuid."
     (romacs-agent--after-write
      "romacs-agent--input-sent"
      (lambda ()
-       (when (stringp turn-uuid)
+       (when (and (eq connection (romacs-agent-connection session)) (stringp turn-uuid))
          (puthash session turn-uuid romacs-agent--turn-uuids)
          (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" id "uuid" turn-uuid)))
-       (romacs-agent--input-sent session request answering)))))
+       (when (eq connection (romacs-agent-connection session))
+         (romacs-agent--input-sent session request answering))))))
 
 (defun romacs-agent--turn (session text &optional images messages)
   "Run one turn of SESSION's per-turn harness on prompt TEXT with the

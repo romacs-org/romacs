@@ -232,18 +232,19 @@ A ring may prune an input but never lowers its request counter."
   "After replay, restore only SESSION's provably missing writes."
   (let* ((host (romacs-agent-connection session))
          (all (gethash session romacs-agent--unconfirmed))
-         (groups (cl-remove host all :key #'cadr :test #'eq))
+         ;; A blocked writer still owns its group.  Only an echo may
+         ;; retire it before the dispatcher takes its head off the queue.
+         (waiting (lambda (g) (or (eq host (cadr g)) (memq (caar g) (romacs-agent-queue session)))))
+         (groups (cl-remove-if waiting all))
          ;; Journal reads can wait.  Leave the groups visible until then.
          (missing (mapcar (lambda (g) (romacs-agent--missing-write-p session host g)) groups))
          retry unsure marks)
     (when (and groups (romacs-agent--current-connection-p session host))
       (setf (gethash session romacs-agent--unconfirmed)
-            (cl-remove-if-not (lambda (g) (eq host (cadr g))) all))
+            (cl-set-difference (gethash session romacs-agent--unconfirmed) groups :test #'eq))
       (dolist (group groups)
         (let ((parts (car group)))
-          (if (and (pop missing) (not (romacs-agent-cancelled session))
-                   (not (memq (car parts) (romacs-agent-queue session)))
-                   (not (eq (car (gethash (romacs-agent-item-id (car parts)) romacs-agent--submit-drafts)) 'unconfirmed)))
+          (if (and (pop missing) (not (romacs-agent-cancelled session)))
               (progn
                 (romacs-agent--undo-write session group)
                 (when (process-get (cadr group) 'ring-host) (setq marks (append parts marks)))
@@ -278,9 +279,18 @@ On a persistent connection keep the rows and callbacks until echoed."
                 (let ((romacs-agent--queue-quiet t))
                   (setq pending (assq parts (gethash session romacs-agent--unconfirmed)))
                   (when (and pending (null (nth 2 pending))) (romacs-agent--save-delivery session parts))
+                  ;; A follower's dequeue hook or the store may wait for an
+                  ;; echo.  Check again while the head still owns the group.
+                  (dolist (part (cdr parts)) (romacs-agent--dequeue session part t))
+                  (setq pending (assq parts (gethash session romacs-agent--unconfirmed)))
                   (unwind-protect (unless pending (romacs-agent--unkeep-items session parts))
-                    (dolist (part parts) (romacs-agent--dequeue session part t))
-                    (dolist (item stale) (romacs-agent--dequeue session item)))))))
+                    (romacs-agent--dequeue session next t)
+                    (dolist (item stale) (romacs-agent--dequeue session item))))
+                (when (and pending (not (eq (cadr pending) (romacs-agent-connection session)))
+                           (romacs-agent--control-ready-p session (romacs-agent-connection session)))
+                  (romacs-agent--recover-writes session)
+                  ;; A quit unwinds the dispatch loop, including its retry.
+                  (romacs-agent--dispatch-soon session)))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session)))
           (unless pending (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))
       ((error quit)
