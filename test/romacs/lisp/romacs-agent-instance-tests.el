@@ -395,11 +395,11 @@ conversation is in `one'; `told' collects what a task is told."
         (should-not (romacs-agent-resume-time session))
         (romacs-agent--raise session (list :type 'input :seq (cl-incf seq) :text "new work"))
         (romacs-agent-instance-tests--refuse session (cl-incf seq))
-        (should (romacs-agent-tools--moving-p session))))))
+        (should (eq (and (romacs-agent-tools--moving-p session) t) (> count 1)))))))
 
 (ert-deftest romacs-agent-instance-refusal-chain ()
   (dolist (harness '(claude codex agy))
-    (dolist (count '(2 3)) (romacs-agent-instance-tests--chain harness count))))
+    (dolist (count '(1 2 3)) (romacs-agent-instance-tests--chain harness count))))
 
 (ert-deftest romacs-agent-instance-reset-reopens-only-spent-accounts ()
   (romacs-agent-instance-tests--with
@@ -553,6 +553,28 @@ conversation is in `one'; `told' collects what a task is told."
             (should (equal (romacs-agent-provider session) "claude"))
             (should-not (romacs-agent-queue session))
             (should (= wakes 1))))))))
+
+(ert-deftest romacs-agent-instance-reset-during-continuation ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-instance-tests--with
+      (let* ((name (symbol-name harness)) (other (concat name "2"))
+             (romacs-agent-providers (list (cons name one) (cons other two)))
+             (romacs-agent-tools--resumes (make-hash-table :test #'eq))
+             (romacs-agent-room-check-interval nil) (now (float-time)) (real (symbol-function 'float-time)))
+        (setf (romacs-agent-harness session) harness (romacs-agent-provider session) name)
+        (cl-letf (((symbol-function 'float-time) (lambda (&optional x) (if x (funcall real x) now)))
+                  ((symbol-function 'romacs-agent--enqueue-first) #'ignore))
+          (romacs-agent-note-room name (list :windows (list (romacs-agent-usage-window "five" 1.0 (+ now 100)))))
+          (romacs-agent-instance-tests--refuse session 9)
+          (romacs-agent-tools--hand-over session 9)
+          (should (equal (romacs-agent-provider session) other))
+          (romacs-agent--raise session (list :type 'input :own romacs-agent--limit-continue :seq 10))
+          (cl-incf now 7200)
+          (romacs-agent-note-room other (list :windows (list (romacs-agent-usage-window "five" 1.0 (+ now 10800)))))
+          (romacs-agent-instance-tests--refuse session 11)
+          (should (romacs-agent-tools--moving-p session))
+          (should-not (romacs-agent-resume-time session))
+          (should (equal (romacs-agent-move-on session) name)))))))
 
 (provide 'romacs-agent-instance-tests)
 ;;; romacs-agent-instance-tests.el ends here

@@ -253,14 +253,17 @@ account's is said."
     (expand-file-name "limit.json" dir)))
 
 (defun romacs-agent--refused-accounts (session)
-  "Accounts that already refused SESSION's current chain of continuations.
+  "Map each account refusing this continuation to its reset, or t if unknown.
 A fresh prompt never inherits an earlier turn's refusals."
-  (when-let* (((romacs-agent-limited session))
-              ((equal (romacs-agent-own-turn session) romacs-agent--limit-continue))
-              (file (romacs-agent--limit-file session))
-              (names (romacs-agent--read-json file))
-              ((vectorp names)))
-    (append names nil)))
+  (let ((saved (when-let* (((romacs-agent-limited session))
+                           ((equal (romacs-agent-own-turn session) romacs-agent--limit-continue))
+                           (file (romacs-agent--limit-file session)))
+                 (romacs-agent--read-json file))))
+    (if (hash-table-p saved) saved
+      (let ((table (make-hash-table :test #'equal)))
+        ;; Older continuations recorded just the names.
+        (when (vectorp saved) (mapc (lambda (name) (puthash name t table)) saved))
+        table))))
 
 (defun romacs-agent--limit-model (session)
   "Model whose quota stopped SESSION, if known."
@@ -271,12 +274,16 @@ A fresh prompt never inherits an earlier turn's refusals."
 (defun romacs-agent--next-account (session &optional reset)
   "Take the first account for SESSION that can take this turn.
 While waiting, only consider accounts spent when the wait began.
-Outside a RESET skip the current account and any that refused this turn."
-  (let ((tried (unless reset (cons (romacs-agent-provider session) (romacs-agent--refused-accounts session))))
+Outside a RESET skip the current account and unexpired refusals."
+  (let ((tried (unless reset (romacs-agent--refused-accounts session)))
+        (now (float-time))
         (spent (plist-get (romacs-agent-limited session) :spent)))
     (cl-loop for instance in (romacs-agent-pool (romacs-agent-harness session))
              for name = (plist-get instance :name)
-             when (and (not (member name tried)) (or (not spent) (member name spent))
+             for refused = (and tried (gethash name tried))
+             when (and (or reset (not (equal name (romacs-agent-provider session))))
+                       (or (not refused) (and (numberp refused) (<= refused now)))
+                       (or (not spent) (member name spent))
                        (not (memq (plist-get (romacs-agent--limit-room name (romacs-agent--limit-model session)) :status)
                                   '(unavailable rejected))))
              return name)))
@@ -307,7 +314,10 @@ account; with none, a `user-error' saying when the first resets."
       (when-let* ((limit (romacs-agent-limited session))
                   ((not (plist-get limit :spent)))
                   (file (romacs-agent--limit-file session)))
-        (romacs-agent--write-json file (vconcat (cons from (romacs-agent--refused-accounts session)))))
+        (let ((tried (romacs-agent--refused-accounts session))
+              (quota (romacs-agent--limit-room from (romacs-agent--limit-model session))))
+          (puthash from (or (and (eq (plist-get quota :status) 'rejected) (plist-get quota :resets)) t) tried)
+          (romacs-agent--write-json file tried)))
       (romacs-agent--note session (romacs-mcp--object "type" "handoff" "from" from "to" target "why" (or why "asked")
                                                       "window" (or (plist-get room :window) :null)
                                                       "resets" (or (plist-get room :resets) :null)))
