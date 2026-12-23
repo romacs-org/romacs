@@ -12052,14 +12052,6 @@ Calls each function of the list `describe-widget-functions' in turn, until
 one of them returns non-nil.
 
 (fn &optional POS)" t)
-(autoload 'doc-file-to-man "help-fns"
-"Produce an nroff buffer containing the doc-strings from the DOC file.
-
-(fn FILE)" t)
-(autoload 'doc-file-to-info "help-fns"
-"Produce a texinfo buffer with sorted doc-strings from the DOC file.
-
-(fn FILE)" t)
 (autoload 'help-fns-function-name "help-fns"
 "Return a short buttonized string representing FUNCTION.
 The string is propertized with a button; clicking on that

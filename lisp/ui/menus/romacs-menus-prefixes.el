@@ -90,7 +90,6 @@
   :group "View & Inspect"
   view-echo-area-messages "Recent messages"
   view-lossage "Recent input"
-  view-emacs-news "Emacs news"
   describe-package "Inspect package"
   describe-input-method "Inspect input method"
   describe-coding-system "Inspect coding system")

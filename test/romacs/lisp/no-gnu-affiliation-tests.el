@@ -79,10 +79,27 @@
 (ert-deftest no-gnu-affiliation-help-keys ()
   "Help keys for GNU's pages and documents are unbound; the help commands
 that say where Romacs lives name its home."
-  (dolist (key '("g" "RET" "C-t" "C-p" "C-d"))
+  (dolist (key '("g" "RET" "C-t" "C-p" "C-d" "n" "C-n" "C-f" "C-e"))
     (should-not (keymap-lookup help-map key)))
+  (dolist (command '(view-emacs-news view-emacs-todo view-emacs-problems
+                     view-emacs-debugging view-emacs-FAQ view-order-manuals
+                     view-external-packages doc-file-to-man doc-file-to-info))
+    (should-not (fboundp command)))
   (should (string-search romacs-project-url (describe-gnu-project)))
   (should (string-search romacs-project-url (report-emacs-bug-where))))
+
+(ert-deftest no-gnu-affiliation-help-screen ()
+  "The help screen names only commands that exist, and no GNU FAQ or news."
+  (let (text (start 0))
+    (cl-letf (((symbol-function 'help--help-screen)
+               (lambda (_line help-text &rest _) (setq text help-text))))
+      (help-for-help))
+    (should (string-search "Where to get Romacs" text))
+    (should-not (string-match-p "FAQ\\|News" text))
+    (while (string-match "\\\\\\[\\([^]]+\\)\\]" text start)
+      (setq start (match-end 0))
+      (should (commandp (intern (match-string 1 text)))))
+    (should (> start 0))))
 
 (ert-deftest no-gnu-affiliation-org-html-creator ()
   "Org's HTML creator credit names Romacs and keeps Org mode's."
