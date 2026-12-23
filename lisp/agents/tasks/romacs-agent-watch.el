@@ -93,13 +93,13 @@ schedule it and notify observers of a change.  Return the watches it had."
 ;;; Reading systemd
 
 (defconst romacs-agent-watch--show-properties
-  "Id,LoadState,ActiveState,InvocationID,Result,ExecMainCode,ExecMainStatus,CollectMode"
+  "Id,LoadState,ActiveState,InvocationID,Result,ExecMainCode,ExecMainStatus"
   "The systemctl properties that identify a watched invocation and say
 how it ended.")
 
 (defconst romacs-agent-watch--status-keys
   '(("LoadState" . :load) ("ActiveState" . :state) ("InvocationID" . :invocation) ("Result" . :result)
-    ("ExecMainCode" . :code) ("ExecMainStatus" . :status) ("CollectMode" . :collect))
+    ("ExecMainCode" . :code) ("ExecMainStatus" . :status))
   "Each systemctl property read, and its key in a unit's status.")
 
 (defun romacs-agent-watch--states (text)
@@ -485,7 +485,7 @@ Return non-nil when the task calling romacs_dev_check will be told."
   "Update TASK's WATCH and return the tool reply.
 STOP removes the watch.  STATUS is the unit's (`romacs-agent-watch--states'),
 WANTED as for `romacs-agent-watch--add'.
-A unit watch keeps the invocation it watches and the unit's CollectMode."
+A unit watch keeps the invocation it watches."
   (let* ((id (romacs-agent-id task))
          (unit (plist-get watch :unit))
          (same (lambda (w) (romacs-agent-watch--same-p w watch)))

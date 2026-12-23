@@ -254,7 +254,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
     (romacs-agent-watch-tests--with
       (setq collect mode)
       (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
-      (should (equal (plist-get (car (gethash "child" romacs-agent-watch--watches)) :collect) mode))
+      (should-not (plist-member (car (gethash "child" romacs-agent-watch--watches)) :collect))
       (pcase-setq `(,loaded ,state ,ours ,result ,main-code ,main-status) end)
       (setq invocation (pcase ours ('t invocation) ('other (make-string 32 ?b)) (_ nil)))
       (romacs-agent-watch--tick)
@@ -323,7 +323,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
                    (expand-file-name "check.log" root)))
     (should (equal (plist-get (car (gethash "child" romacs-agent-watch--watches)) :invocation)
                    invocation))
-    (should (equal (plist-get (car (gethash "child" romacs-agent-watch--watches)) :collect) collect))
+    (should-not (string-search "CollectMode" romacs-agent-watch--show-properties))
     (should romacs-agent-watch--timer)))
 
 (ert-deftest romacs-agent-watch-restores-a-watch-without-an-invocation ()
