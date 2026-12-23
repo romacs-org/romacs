@@ -199,6 +199,9 @@ pub struct SearchReply {
     /// The SQL column of `from` that names the thread: the name of its first message.
     #[serde(default)]
     pub mail: String,
+    /// SQL that, given a mail's name, selects the `id` in `from` of its thread.
+    #[serde(default)]
+    pub thread: String,
     /// `SQLite` `WHERE` clause (without leading `WHERE`), or empty string.
     #[serde(rename = "where")]
     pub where_clause: String,

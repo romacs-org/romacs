@@ -279,7 +279,7 @@ message left so."
             (funcall stale (romacs-agent-rpc-object
                             "rows" romacs-mail-desktop-tests--rows
                             "messages" (vconcat romacs-mail-desktop-tests--messages)
-                            "from" "threads" "mail" romacs-mail-tests--name-column "where" "" "args" [] "total" 3)
+                            "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
                      nil)
             (with-current-buffer buffer
               (should-not (or romacs-mail-tree--rows romacs-mail-show--messages romacs-mail-search--source))
@@ -304,7 +304,7 @@ message left so."
               (funcall callback (romacs-agent-rpc-object
                                  "rows" romacs-mail-desktop-tests--rows
                                  "messages" (vconcat romacs-mail-desktop-tests--messages)
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
                        nil)))
           (should (equal (buffer-string) "my own words"))
           (should (derived-mode-p 'text-mode)))))))
@@ -327,7 +327,7 @@ message left so."
                                                  (romacs-agent-rpc-object
                                                   "rows" romacs-mail-desktop-tests--rows
                                                   "messages" (vconcat romacs-mail-desktop-tests--messages)
-                                                  "from" "threads" "mail" romacs-mail-tests--name-column "where" "" "args" [] "total" 3)
+                                                  "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
                                                  nil)
                                         nil)
                                ((error quit) err))))))
@@ -389,7 +389,7 @@ message left so."
 
 (defun romacs-mail-desktop-tests--tagged (requests)
   "The queries of the tag requests among REQUESTS."
-  (mapcar (lambda (r) (gethash "query" (nth 1 r))) (seq-filter (lambda (r) (equal (car r) "tag")) requests)))
+  (mapcar (lambda (r) (or (gethash "change" (nth 1 r)) (gethash "query" (nth 1 r)))) (seq-filter (lambda (r) (equal (car r) "tag")) requests)))
 
 (ert-deftest romacs-mail-desktop-an-open-view-never-takes-the-mail-its-number-has-now ()
   (dolist (open '(romacs-mail-desktop-tests--thread romacs-mail-desktop-tests--viewer romacs-mail-desktop-tests--tree))
@@ -482,7 +482,7 @@ the shown file's, by Message-ID and digest."
                  (lambda (method params id)
                    (if (not (equal method "search")) (funcall answer method params id)
                      (romacs-agent-rpc-result
-                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "where" "? > 0" "args" (vector slot)
+                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
                                                   "total" 3 "search" slot))))))
         (let ((buffer (romacs-mail-desktop-tests--search "*")))
           (romacs-desktop-view-goto (romacs-list-goto 3))

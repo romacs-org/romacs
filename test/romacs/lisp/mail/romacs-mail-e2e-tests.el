@@ -68,17 +68,17 @@
   (funcall pred))
 
 (defun romacs-mail-e2e--wait-indexed (count)
-  "Wait until the daemon has indexed COUNT messages and is done."
-  (romacs-mail-e2e--wait
-   (lambda ()
-     (let ((done nil))
+  "Wait until the daemon has indexed COUNT messages and is done.
+On a busy machine an answer can come after the next question."
+  (let ((done nil))
+    (romacs-mail-e2e--wait
+     (lambda ()
        (romacs-mail-request
         "status" (romacs-agent-rpc-object)
         (lambda (res _err)
-          (when (and (hash-table-p res)
-                     (eql (gethash "messages" (gethash "index" res)) count)
-                     (eq (gethash "indexing" (gethash "index" res)) :null))
-            (setq done t))))
+          (let ((index (and (hash-table-p res) (gethash "index" res))))
+            (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
+              (setq done t)))))
        (romacs-mail-e2e--wait (lambda () done) 0.3)))))
 
 (defun romacs-mail-e2e--daemon-p (prog)
@@ -477,16 +477,7 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
 (defun romacs-mail-e2e--indexed (count)
   "Connect and wait until the daemon has indexed COUNT messages."
   (romacs-mail-connect)
-  (should (romacs-mail-e2e--wait
-           (lambda ()
-             (let ((done nil))
-               (romacs-mail-request
-                "status" (romacs-agent-rpc-object)
-                (lambda (res _err)
-                  (let ((index (and (hash-table-p res) (gethash "index" res))))
-                    (setq done (and index (eql (gethash "messages" index) count)
-                                    (eq (gethash "indexing" index) :null))))))
-               (romacs-mail-e2e--wait (lambda () done) 0.3))))))
+  (should (romacs-mail-e2e--wait-indexed count)))
 
 (defun romacs-mail-e2e--thread (query)
   "The thread holding the message QUERY finds."
@@ -577,7 +568,7 @@ FILE starts with a number, the minute it is from: later ones come later."
   `(let ((queries nil) (ask (symbol-function 'romacs-mail-request)))
      (cl-letf (((symbol-function 'romacs-mail-request)
                 (lambda (method params &rest rest)
-                  (if (equal method "tag") (push (gethash "query" params) queries)
+                  (if (equal method "tag") (push (or (gethash "change" params) (gethash "query" params)) queries)
                     (apply ask method params rest)))))
        ,@body)
      queries))

@@ -33,10 +33,10 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - Never block on the daemon: async RPCs; startup is detached `make-process` + retry. One from another install retires (`client`).
 - Mail is named as `doc/mail-protocol.org` says, in queries through `romacs-mail-term` alone; the index's numbers only match events and list rows.
   A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one.
-- Pass `search`'s `from`, `where`, `args` unchanged to `romacs-rows-sql`: no SQL in Lisp.
+  Each window stays on its own mail by name, never by position or number, or says it is gone. Commands at point send `change`, bulk ones `query`.
+- Pass `search`'s SQL (`from`, `where`, `args`, `thread`) on unchanged: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
-  `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account`
-  forms in user init.
+  `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account` forms in user init.
 - Keys follow notmuch 0.40's maps and meanings; extras sit on keys notmuch
   leaves free; the keymaps are the reference.  Deviations: show's `TAB` is
   next button, `RET` opens/folds, `H` opens HTML; tree fold `H`/`TAB`, only-author `O`; clear filter `L`;
@@ -45,7 +45,8 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
-`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el` and `...-identity-tests.el` (`ROMACS_MAIL_PROGRAM`).
+`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-identity-tests.el`
+and `...-place-tests.el` (`ROMACS_MAIL_PROGRAM`).
 
 ## Traps
 
@@ -56,5 +57,4 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   (`romacs-mail-tree-message-read`), skipping that `changed` (`romacs-mail-tree--own-changes`);
   others refetch `tree`, redrawn in place; the viewer keeps point and window start.
 - A `tree` reply reads the index only; `snippets` events fill rows later and
-  survive refetches: a cold disk never delays rows.  Never hard-code face
-  colours or use the theme's dim/comment shade.
+  survive refetches: a cold disk never delays rows.  No hard-coded face colours, nor the theme's dim/comment shade.

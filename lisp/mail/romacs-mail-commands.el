@@ -22,7 +22,8 @@
 (defvar-local romacs-mail-target-function nil
   "Function of no argument returning what mail commands act on at point.
 A plist:
-:query         the messages a tag change applies to (a row's thread, a message)
+:query         the messages a tag change applies to (a row's thread, a
+               message), by `romacs-mail-term'
 :tags          their tags now
 :all           the messages `*' tags: every one the view shows, as a
                query, or a function calling its argument with that
@@ -117,7 +118,7 @@ Return (ADD . REMOVE)."
 
 (defun romacs-mail--tag-target (add remove &optional target)
   "Apply ADD and REMOVE to TARGET, what was at point as tags were read, else is."
-  (romacs-mail-tag-query (plist-get (or target (romacs-mail--target)) :query) add remove))
+  (romacs-mail-tag-named (plist-get (or target (romacs-mail--target)) :query) add remove t))
 
 (defun romacs-mail--toggle-tag (tag)
   "Add TAG to what is at point, or remove it when there."
@@ -149,9 +150,9 @@ TARGET is what it showed as they were read."
          (all (plist-get target :all))
          (search (plist-get target :search))
          (apply (lambda (query)
-                  (if query
-                      (romacs-mail-tag-query query (car changes) (cdr changes) search)
-                    (message "Nothing shown to tag")))))
+                  (cond ((not query) (message "Nothing shown to tag"))
+                        (search (romacs-mail-tag-query query (car changes) (cdr changes) t))
+                        (t (romacs-mail-tag-named query (car changes) (cdr changes) t))))))
     (if (functionp all) (funcall all apply) (funcall apply all))))
 
 (defun romacs-mail-not-whole (_apply)

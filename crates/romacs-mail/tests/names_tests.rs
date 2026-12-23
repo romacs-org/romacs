@@ -1,9 +1,11 @@
 //! The mails an index has: each its own row, also in an index from before
 //! names, and nothing kept of one that went.
 
+use romacs_mail::db::eval::Clock;
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::name;
 use romacs_mail::db::schema::open_writer;
+use romacs_mail::db::search::execute_search;
 use romacs_mail::db::threads::rebuild_all_threads;
 use romacs_mail::model::MailConfig;
 use romacs_mail::spam::{SpamClass, retrain_messages};
@@ -614,4 +616,27 @@ fn a_start_with_nothing_to_do_waits_for_no_one() {
     drop(open_writer(&mail.dir.path().join("index.sqlite")).expect("open"));
     let plan: String = writer.query_row("EXPLAIN QUERY PLAN SELECT message_id FROM files WHERE sorted = 0", [], |r| r.get(3)).expect("plan");
     assert!(plan.contains("INDEX"), "{plan}");
+}
+
+/// Every kind of answer says how to find the row a mail's thread is now, also
+/// by a mail that is not the thread's first.
+#[test]
+fn a_search_finds_the_thread_of_a_name() {
+    let mut mail = Mail::new();
+    mail.put("A/1", "other@x", "eve", "", "text");
+    mail.put("A/2", "start@x", "ann", "", "text");
+    mail.put("A/3", "reply@x", "bob", "In-Reply-To: <start@x>\r\n", "text");
+    mail.index();
+    mail.conn.execute_batch("INSERT INTO tags SELECT id, 'held' FROM messages").expect("tag");
+    rebuild_all_threads(&mut mail.conn).expect("threads");
+    let thread: i64 = mail.conn.query_row("SELECT thread_id FROM messages WHERE message_id = 'start@x'", [], |r| r.get(0)).expect("thread");
+    for query in ["*", "tag:held", "from:bob"] {
+        let clock = Clock { now: 1_796_300_000, utc_offset: 0 };
+        let found = execute_search(&mut mail.conn, None, query, clock, 1, None).expect("search");
+        for id in ["start@x", "reply@x"] {
+            let name: String = mail.conn.query_row("SELECT name FROM messages WHERE message_id = ?", [id], |r| r.get(0)).expect("name");
+            let sql = format!("SELECT id FROM {} WHERE id = ({})", found.from, found.thread);
+            assert_eq!(mail.conn.query_row(&sql, [name], |r| r.get::<_, i64>(0)), Ok(thread), "{query} {id}");
+        }
+    }
 }

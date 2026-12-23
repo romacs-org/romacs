@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
 (require 'romacs-mail-tree-format)
@@ -334,9 +335,8 @@ its graph drawn at its one of PLACES."
 
 (defvar-local romacs-mail-tree--width nil "Last window column width laid out for this tree.")
 
-(defun romacs-mail-tree--redisplay (&optional keep-id)
-  "Rebuild visible rows, moving point to message KEEP-ID when given.
-When KEEP-ID is `keep', preserve each window's selected row."
+(defun romacs-mail-tree--redisplay (&optional keep)
+  "Rebuild visible rows, from the first; with KEEP, each window on its own."
   (pcase-let* ((match (if (or romacs-mail-tree--filter romacs-mail-tree--only)
                           (romacs-mail-tree--matcher romacs-mail-tree--filter romacs-mail-tree--only
                                                      romacs-mail-tree--found)
@@ -358,9 +358,9 @@ When KEEP-ID is `keep', preserve each window's selected row."
           romacs-list-rows-columns (romacs-mail-tree--columns-for (romacs-mail-tree--narrow-p width))
           romacs-mail-tree--format (romacs-mail-tree--formatter visible width romacs-mail-tree--places))
     (let ((source (romacs-mail-tree--lazy-source visible romacs-mail-tree--format index)))
-      (romacs-list-rows-show source nil (eq keep-id 'keep))
+      (romacs-mail-desktop-keeping-returns #'romacs-mail-tree--id-at-point #'romacs-list-rows-grow-to
+                                           (lambda () (romacs-list-rows-show source nil keep)))
       (setq romacs-mail-tree--source source)))
-  (when (and keep-id (not (eq keep-id 'keep))) (romacs-mail-tree--goto keep-id t))
   (romacs-mail-find-mark-row)
   (romacs-mail-tree--mark-ancestors))
 
@@ -372,7 +372,7 @@ When KEEP-ID is `keep', preserve each window's selected row."
                  (or (not (eql width romacs-mail-tree--width))
                      (not (eq (romacs-mail-tree--narrow-p width)
                               (eq romacs-list-rows-columns romacs-mail-tree--narrow-columns)))))
-        (romacs-mail-tree--redisplay 'keep)))))
+        (romacs-mail-tree--redisplay t)))))
 
 (defun romacs-mail-tree--refresh-in-place (&optional ids)
   "Draw the shown rows again from their rows' current state, each in its place.

@@ -109,10 +109,15 @@ pub(crate) fn first_message_of(from: &str) -> String {
     format!("(SELECT m.name FROM messages m WHERE m.thread_id = {from}.id ORDER BY m.date, m.id LIMIT 1)")
 }
 
+/// SQL that, given a mail's name, selects the thread it is in, the `id` of
+/// every relation `from` can be.
+pub(crate) const THREAD_OF: &str = "SELECT thread_id FROM messages WHERE name = ?";
+
 fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
     match expr {
         Expr::All => Some(SearchReply {
             mail: first_message_of("threads"),
+            thread: THREAD_OF.into(),
             from: "threads".into(),
             where_clause: "visible = 1".into(),
             args: Vec::new(),
@@ -122,6 +127,7 @@ fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
         }),
         Expr::Term(Term::Tag(tag)) if !EXCLUDED_TAGS.contains(&tag.as_str()) => Some(SearchReply {
             mail: first_message_of("thread_tag_rows"),
+            thread: THREAD_OF.into(),
             from: "thread_tag_rows".into(),
             where_clause: "_tag = ? AND _visible = 1".into(),
             args: vec![serde_json::Value::from(tag.as_str())],

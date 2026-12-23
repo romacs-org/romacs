@@ -3,7 +3,7 @@
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
-use crate::query::compiler::{CompiledSearch, SqlParam, compile_search, first_message_of};
+use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::{Connection, types::Value};
@@ -110,6 +110,7 @@ pub fn execute_search(
     };
     Ok(SearchReply {
         mail: first_message_of("search_result_rows"),
+        thread: THREAD_OF.into(),
         from: "search_result_rows".into(),
         where_clause: "_search_id = ?".into(),
         args: vec![serde_json::Value::from(search_id)],

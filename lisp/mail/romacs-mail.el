@@ -268,27 +268,34 @@ Strangers write Message-IDs: only so do names go into a query."
 
 (defun romacs-mail-tag-thread (name add remove)
   "Apply ADD and REMOVE tag lists to the thread the mail NAME is in now."
-  (romacs-mail-tag-query (romacs-mail-term 'thread name) add remove))
+  (romacs-mail-tag-named (romacs-mail-term 'thread name) add remove t))
 
 (defun romacs-mail-tag-message (name add remove)
   "Apply ADD and REMOVE tag lists to the mail NAME."
-  (romacs-mail-tag-query (romacs-mail-term 'id name) add remove))
+  (romacs-mail-tag-named (romacs-mail-term 'id name) add remove))
+
+(defun romacs-mail-tag-named (terms add remove &optional told)
+  "Apply ADD and REMOVE tag lists to the mail of TERMS, a query by names.
+When one names no mail, nothing changes and that is said.  TOLD, for a
+command, says also that all of it was so already."
+  (romacs-mail--tag (list "change" terms) add remove
+                    (and told (lambda (count) (when (eql count 0) (romacs-mail--notify "No tag changed"))))))
 
 (defun romacs-mail-tag-query (query add remove &optional shown)
   "Apply ADD and REMOVE tag lists to the messages QUERY matches.
 SHOWN leaves out what a search does not show: spam, deleted and muted
 mail QUERY does not name."
+  (romacs-mail--tag (list "query" query "shown" (if shown t :false)) add remove))
+
+(defun romacs-mail--tag (which add remove &optional done)
+  "Apply ADD and REMOVE tag lists to the mail WHICH says, `tag' parameters.
+DONE is called with how many messages changed."
   (romacs-mail-request
-   "tag" (romacs-agent-rpc-object
-          "query" query
-          "shown" (if shown t :false) "utc_offset" (or (car (current-time-zone)) 0)
-          "add" (vconcat add)
-          "remove" (vconcat remove))
-   (lambda (_res err)
-     (when err
-       (romacs-mail--notify
-        (format "Tag failed: %s" (or (gethash "message" err) "error"))
-        'error)))))
+   "tag" (apply #'romacs-agent-rpc-object
+                "utc_offset" (or (car (current-time-zone)) 0) "add" (vconcat add) "remove" (vconcat remove) which)
+   (lambda (result err)
+     (cond (err (romacs-mail--notify (format "Tag failed: %s" (or (gethash "message" err) "error")) 'error))
+           (done (funcall done (gethash "messages" result)))))))
 
 ;;; Daemon connection and RPC
 

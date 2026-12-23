@@ -168,8 +168,10 @@ gives it until one retired for it, so that two editors with different
 programs do not take turns.  =retire= true asks in any case.
 
 ** search ={query, replace?, utc_offset?, limit?}=
-→ ={"from":S,"mail":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?}=:
-pass =from=, =where= and =args= to =romacs-rows-sql=.  With =limit=,
+→ ={"from":S,"mail":S,"thread":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?}=:
+pass =from=, =where= and =args= to =romacs-rows-sql=.  =thread= is SQL
+for the =id= of the thread that the mail named by its one =?= is in now: a
+list keeps its place by it.  With =limit=,
 a materialized result holds only the newest =limit= threads and =total=
 says how many match: a search shown as it is typed.  =terms= are the
 query's text terms (free words, phrases, =subject:= values, outside
@@ -341,10 +343,10 @@ data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 ** tag ={query, add:[...], remove:[...]}=
 → ={"messages":N}=, how many messages changed.  The query is the language
 above, without the spam/deleted/muted exclusion; Lisp sends
-=thread:"NAME"= or =id:"NAME"= for one row.  A blank or missing query is an error, and
+=thread:"NAME"= or =id:"NAME"= for one row, as =change=.  A blank or missing query is an error, and
 all mail is =*=.  =change= in place of =query=, here and in =search=, is a
 query with no =*= anywhere and no name that no mail has (=not_found=), else
-an error: the agents' =mail_tag= sends it.
+an error: the agents' =mail_tag= sends it, and a command on what is at point.
 The change stands when the spam filter cannot learn from it: an =error=
 event says so.  =unread=, =flagged=, =replied= and
 =deleted= are kept in the Maildir flags too (S unset, F, R, T), by renaming

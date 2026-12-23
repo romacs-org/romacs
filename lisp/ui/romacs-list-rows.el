@@ -352,9 +352,11 @@ before ANCHOR matches."
   "Show SOURCE's rows in the current list, VIEW of them, from the first;
 with KEEP, each window on the row it is on now, found by its id among
 SOURCE's, as `romacs-list-rows-redraw' keeps them.  KEEP a spot
-(`romacs-list-rows-spot'): on that row, or where it would be."
-  (let ((spots (cond ((consp keep) (mapcar (lambda (w) (cons w keep)) (or (romacs-list-windows (current-buffer)) '(nil))))
-                     ((and keep romacs-list-rows--ends) (romacs-list-rows--window-spots)))))
+\(`romacs-list-rows-spot'): on that row, or where it would be; or each at
+its own of several (`romacs-list-rows-spots')."
+  (let ((spots (cond ((consp (car-safe keep)) keep)
+                     ((consp keep) (mapcar (lambda (w) (cons w keep)) (or (romacs-list-windows (current-buffer)) '(nil))))
+                     ((and keep romacs-list-rows--ends) (romacs-list-rows-spots)))))
     (romacs-list-rows--leave)
     (romacs-list-rows--use source view)
     (if spots (romacs-list-rows--show-spots spots)
@@ -506,9 +508,10 @@ not shown, from the first row."
         :id (and strict id) :first first))
       (_ (romacs-list-rows--show 'first first)))))
 
-(defun romacs-list-rows--window-spots ()
-  "Every window's spot, the selected one's first (or the earliest when all
-windows fit inside `romacs-list-rows-limit'), and the mark's."
+(defun romacs-list-rows-spots ()
+  "Every window's spot, (WINDOW . SPOT), and the mark's.
+The selected window's is first, or the earliest when all windows fit
+inside `romacs-list-rows-limit'."
   (let* ((windows (romacs-list-windows (current-buffer)))
          (windows (if (memq (selected-window) windows) (cons (selected-window) (delq (selected-window) windows)) windows))
          (waiting (seq-filter (lambda (spot) (romacs-list-rows--here-p (car spot))) romacs-list-rows--spots))
@@ -532,7 +535,7 @@ narrowed list only when ASKED: it is widened."
         (if (and romacs-list-rows--due (not (eq (cdr romacs-list-rows--due) #'romacs-list-rows-redraw)))
             ;; Not drawn yet: from the start.
             (funcall (cdr romacs-list-rows--due))
-          (romacs-list-rows--show-spots (romacs-list-rows--window-spots)))
+          (romacs-list-rows--show-spots (romacs-list-rows-spots)))
       (when (memq (car romacs-list-rows--due) '(nil romacs-list-rows--renew))
         (setq romacs-list-rows--due (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw)
               romacs-list-rows--named nil)))))
@@ -640,7 +643,7 @@ region, whose rows these are no more, is not active."
       (call-interactively romacs-list-rows-filter-command)
     (let* ((list (current-buffer))
            (before (or (plist-get romacs-list-rows--view :filter) ""))
-           (spots (romacs-list-rows--window-spots))
+           (spots (romacs-list-rows-spots))
            (shown before))
       (romacs-list-read-filter
        before
@@ -725,8 +728,13 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
           ((not (or (buffer-narrowed-p) (and (cdr windows) (< (plist-get romacs-list-rows--ends :rows) romacs-list-rows-limit))))
            (romacs-list-rows--show-spots
             `((,(car windows) ,id ,key ,(if windows (/ (window-body-height (car windows)) 2) 0) 0)
-              ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots))) t)
+              ,@(assq-delete-all (car windows) (romacs-list-rows-spots))) t)
            (funcall there)))))
+
+(defun romacs-list-rows-grow-to (id)
+  "Move to the row named ID, grown to if need be, also in a list that no
+window shows; return its start, or nil."
+  (romacs-list-rows--grow-until (lambda () (romacs-list-goto id)) nil))
 
 (defun romacs-list-rows-goto (n)
   "Move to row N, counted from 1."

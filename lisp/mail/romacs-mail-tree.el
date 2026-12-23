@@ -203,7 +203,7 @@ tree has not read it, or found it gone."
   "Take ROWS (a vector) as this tree's; FIRST places point on the first unread row."
   (let ((rows (if (vectorp rows) rows []))
         (by-id (make-hash-table :test #'equal))
-        (keep (romacs-mail-tree--id-at-point)))
+        (were (and (not first) (mapcar #'cadr (assq-delete-all 'mark (romacs-list-rows-spots))))))
     (seq-doseq (row rows) (puthash (gethash "id" row) row by-id))
     (romacs-mail-tree--fill-snippets by-id)
     ;; Under a filter, a changed tag can change what matches: what shows
@@ -223,9 +223,11 @@ tree has not read it, or found it gone."
       (setq-local romacs-mail-author-palette (romacs-mail-author-palette rows))
       (if in-place
           (romacs-mail-tree--refresh-in-place)
-        (romacs-mail-tree--redisplay keep)
+        (romacs-mail-tree--redisplay (not first))
         (when (and first (> (length romacs-mail-tree--visible) 0))
-          (romacs-mail-tree--move-to-index (romacs-mail-tree--first-row romacs-mail-tree--visible)))))
+          (romacs-mail-tree--move-to-index (romacs-mail-tree--first-row romacs-mail-tree--visible))))
+      (when (and (> (length rows) 0) (cl-notevery (lambda (id) (gethash id by-id)) were))
+        (romacs-mail-desktop-say-gone "message")))
     (force-mode-line-update)))
 
 (defun romacs-mail-tree--on-changed (params)
@@ -269,7 +271,7 @@ just asked.  The index there is now has numbers of its own."
               (setq romacs-mail-tree--summary-cache nil)
               ;; A filter matches snippets too: what shows is worked out again.
               (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                  (romacs-mail-tree--redisplay (romacs-mail-tree--id-at-point))
+                  (romacs-mail-tree--redisplay t)
                 (romacs-mail-tree--refresh-in-place (hash-table-keys snippets))))))))))
 
 (add-hook 'romacs-mail-snippets-functions #'romacs-mail-tree--on-snippets)
@@ -442,7 +444,7 @@ Falls back to TREE's row at point when ID is nil."
     (if (gethash id romacs-mail-tree--collapsed)
         (remhash id romacs-mail-tree--collapsed)
       (puthash id t romacs-mail-tree--collapsed))
-    (romacs-mail-tree--redisplay id)))
+    (romacs-mail-tree--redisplay t)))
 
 (defun romacs-mail-tree--refilter (&optional keep-id)
   "Show the rows the filter keeps, point on KEEP-ID's row, else the first match."
@@ -724,7 +726,8 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 
 (defun romacs-mail-tree--return (how)
   "Go to the row HOW was left on, and filter as HOW was."
-  (when-let* ((id (plist-get how :row))) (romacs-mail-tree--goto id t))
+  (if-let* ((id (plist-get how :row))) (romacs-mail-tree--goto id t)
+    (when (plist-get how :gone) (romacs-mail-desktop-say-gone "message")))
   (romacs-desktop-view-goto (point))
   (romacs-mail-tree--set-filter (plist-get how :filter)))
 
