@@ -217,6 +217,32 @@
             (should-not (buffer-live-p b)))
         (romacs-agent-ask-close-all session)))))
 
+(ert-deftest romacs-agent-ask-edit-one-custom-answer ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-ask-tests--with-chat session
+      (setf (romacs-agent-harness session) harness)
+      (puthash "q" (list harness) (romacs-agent-approvals session))
+      (let ((layer (romacs-agent-ask-open session "q" '(("Pick?" :options ("fixed") :multi t)))))
+        (unwind-protect
+            (with-current-buffer layer
+              (romacs-agent-ask-pick)
+              (cl-flet ((edit (label value)
+                          (goto-char (point-min))
+                          (search-forward label)
+                          (cl-letf (((symbol-function 'read-string)
+                                     (lambda (_ &optional initial &rest _)
+                                       (unless (equal label "Other") (should (equal initial label)))
+                                       (if value value (user-error "Cancelled")))))
+                            (romacs-agent-ask-pick))))
+                (edit "Other" "tpyo")
+                (edit "Other" "another")
+                (should-error (edit "tpyo" nil) :type 'user-error)
+                (edit "tpyo" "typo")
+                (should (equal (cdr (assq 0 romacs-agent-ask--picks)) '("fixed" "typo" "another")))
+                (edit "typo" "")
+                (should (equal (cdr (assq 0 romacs-agent-ask--picks)) '("fixed" "another")))))
+          (romacs-agent-ask-close-all session))))))
+
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
   ;; its lines wrapped there.

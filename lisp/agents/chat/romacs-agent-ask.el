@@ -86,7 +86,8 @@ while one has none."
   "The layer's text for TITLE's QUESTIONS with PICKS so far: a row per
 question, its options and an Other row under it, then a Send row when
 one pick does not answer it all.  Each choosing row carries
-`romacs-agent-ask' (INDEX . WHAT), WHAT a label, `other' or `send'."
+`romacs-agent-ask' (INDEX . WHAT), WHAT a label, (edit . LABEL),
+`other' or `send'."
   (concat
    (propertize (concat title "\n") 'face 'romacs-popup-title)
    (cl-loop
@@ -115,10 +116,12 @@ one pick does not answer it all.  Each choosing row carries
             (if (plist-get props :no-other)
                 ""
               (let ((own (cl-set-difference chosen (plist-get props :options) :test #'equal)))
-                (propertize (concat "   " (apply #'romacs-agent-glyph-padded 'own (romacs-agent-ask--column multi)) " " (if own (propertize (string-join own ", ") 'face 'romacs-agent-ask-picked)
-                                              (propertize "Other" 'face 'romacs-popup-dim))
-                                    "\n")
-                            'romacs-agent-ask (cons index 'other))))))
+                (cl-loop for label in (if (and own (not multi)) own (append own '(nil)))
+                         concat (propertize
+                                 (concat "   " (apply #'romacs-agent-glyph-padded 'own (romacs-agent-ask--column multi))
+                                         " " (if label (propertize label 'face 'romacs-agent-ask-picked)
+                                               (propertize "Other" 'face 'romacs-popup-dim)) "\n")
+                                 'romacs-agent-ask (cons index (if (and multi label) (cons 'edit label) 'other))))))))
    (if (romacs-agent-ask--at-once-p questions) ""
      (concat "\n" (propertize (concat (propertize (concat "   " (romacs-agent-glyph 'send) " Send") 'face 'romacs-popup-key) "\n")
                               'romacs-agent-ask (cons nil 'send))))))
@@ -399,12 +402,13 @@ events on each update, retaining the handle's run and id."
                 (equal (plist-get request :run) (plist-get current :run))
                 (equal (plist-get request :request-id) (plist-get current :request-id))))))
 
-(defun romacs-agent-ask--other (index)
-  "Read an answer for INDEX and apply it only to the same live question."
+(defun romacs-agent-ask--other (index &optional old)
+  "Read an answer for live question INDEX, editing OLD when given."
   (let* ((layer (current-buffer)) (session romacs-agent-ask--session)
          (id romacs-agent-ask--id) (request romacs-agent-ask--request)
          (question (nth index romacs-agent-ask--questions))
-         (words (string-trim (read-string (format-prompt (car question) nil)))))
+         (prompt (if old (concat (car question) " (empty to remove): ") (format-prompt (car question) nil)))
+         (words (string-trim (read-string prompt old))))
     (unless (buffer-live-p layer) (user-error "That question has expired"))
     (with-current-buffer layer
       (unless (and (eq session romacs-agent-ask--session) (equal id romacs-agent-ask--id)
@@ -413,8 +417,13 @@ events on each update, retaining the handle's run and id."
                    (not (member id (plist-get (romacs-agent-driver-state session) :answered)))
                    (romacs-agent-ask--same-request-p request (gethash id (romacs-agent-approvals session))))
         (user-error "That question has expired"))
-      (when (string-empty-p words) (user-error "No answer given"))
-      (romacs-agent-ask--choose index words))))
+      (cond (old
+             (let* ((pick (assq index romacs-agent-ask--picks)) (labels (cdr pick)))
+               (setcdr pick (if (string-empty-p words) (remove old labels)
+                              (delete-dups (cl-substitute words old labels :test #'equal))))
+               (romacs-agent-ask--draw)))
+            ((string-empty-p words) (user-error "No answer given"))
+            (t (romacs-agent-ask--choose index words))))))
 
 (defun romacs-agent-ask-pick ()
   "Pick the option at point, give words of your own for its question, or
@@ -424,6 +433,7 @@ send the answers."
     (pcase what
       ('send (romacs-agent-ask--send))
       ('other (romacs-agent-ask--other index))
+      (`(edit . ,label) (romacs-agent-ask--other index label))
       (_ (romacs-agent-ask--choose index what)))))
 
 (defun romacs-agent-ask-pick-number ()
