@@ -234,9 +234,8 @@ mod tests {
         let proc = process(cx, "local");
         let argv = [b"/bin/sh".to_vec(), b"-c".to_vec(), b"exit 37".to_vec()];
         assert!(cx.process_spawn(proc, &argv, &[], b"/", Value::NIL).is_ok());
-        let Some(channel) = cx.channel_mut(proc) else { panic!("missing local channel") };
-        channel.pidfd = None; // Local ownership must survive a failed pidfd_open.
-        let pid = channel.pid;
+        let Some(pid) = cx.local_child(proc) else { panic!("missing local child") };
+        cx.vm.subprocesses.children.insert(pid, None); // Ownership must survive a failed pidfd_open.
         let deadline = Instant::now() + Duration::from_secs(10);
         while !sp::child_exited(pid)? {
             assert!(Instant::now() < deadline, "timed out waiting for child exit");
@@ -307,6 +306,31 @@ mod tests {
         cx.reap_children();
         assert_eq!(cx.process_exit_status(local).ok(), Some(Value::expect_fixnum(37)));
         assert_eq!(cx.process_exit_status(remote).ok(), Some(Value::expect_fixnum(256)));
+        Ok(())
+    }
+
+    /// The VM's end hangs up each child it still owns, one with no pidfd or
+    /// no channel left included, and never a pid it already reaped.
+    #[test]
+    fn a_dropped_vm_hangs_up_the_children_it_has_not_reaped() -> std::io::Result<()> {
+        let mut vm = crate::Vm::new();
+        let mut cx = Leaf::new(&mut vm);
+        let (reaped, gone) = waitable_child(&mut cx)?;
+        cx.reap_children();
+        assert_eq!((cx.local_child(reaped), cx.vm.subprocesses.children.contains_key(&gone)), (None, false));
+        let live = process(&mut cx, "live");
+        let argv = [b"/bin/sleep".to_vec(), b"60".to_vec()];
+        assert!(cx.process_spawn(live, &argv, &[], b"/", Value::NIL).is_ok());
+        let Some(pid) = cx.local_child(live) else { panic!("missing local child") };
+        cx.vm.subprocesses.children.insert(pid, None);
+        assert!(cx.process_read_done(live, -1, i64::from(libc::EBADF)).is_ok());
+        assert!(cx.channel(live).is_none() && cx.local_child(live) == Some(pid));
+        drop(vm);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while sp::child_exited(pid).is_ok() {
+            assert!(Instant::now() < deadline, "the child outlived its VM unreaped");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         Ok(())
     }
 }

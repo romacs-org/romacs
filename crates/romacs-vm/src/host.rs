@@ -117,7 +117,7 @@ pub use process::{
 };
 pub(crate) use socket::LOCAL_SOCKET_PATH_MAX;
 pub use socket::{
-    accept, connect, connect_local, connect_local_nonblocking, connect_nonblocking, keeper_attach, keeper_exec, keeper_heal,
+    accept, connect_local, connect_local_nonblocking, connect_nonblocking, keeper_attach, keeper_exec, keeper_heal,
     keeper_reconnect, listen, listen_local, lookup_addresses, resolve,
 };
 

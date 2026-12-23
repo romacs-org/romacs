@@ -6,7 +6,7 @@
 //! Holds no Lisp values and performs no I/O; unit tests feed it raw
 //! [`Record`] slices directly.
 use crate::prim::InotifyRecord as Record;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -341,11 +341,9 @@ impl Table {
     }
 
     fn route_overflow(&self, out: &mut Vec<Delivery>) {
+        let told: HashSet<WatchId> = out.iter().filter(|d| d.action == Action::Overflow).map(|d| d.id).collect();
         for watch in self.watches.values() {
-            if watch.client != Client::Buffer {
-                continue;
-            }
-            if out.iter().any(|d| d.id == watch.id && d.action == Action::Overflow) {
+            if watch.client != Client::Buffer || told.contains(&watch.id) {
                 continue;
             }
             out.push(Delivery {

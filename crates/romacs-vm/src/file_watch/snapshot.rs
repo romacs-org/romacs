@@ -1,12 +1,23 @@
 //! Translate a batch of directory changes into the routing table's records.
 //! Pair by identity across directories. A replacement whose temporary name
 //! was never visible is a change, never a deletion of the watched pathname.
+use super::sample::is_fd_pressure;
 use super::table::{IN_CREATE, IN_DELETE, IN_MODIFY, IN_MOVED_FROM, IN_MOVED_TO};
 use crate::prim::InotifyRecord as Record;
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 
 pub(super) type Identity = (u64, u64);
 pub(super) type Listing = BTreeMap<Vec<u8>, Identity>;
+
+/// What `read` lists, asked again when no descriptor was left and
+/// `make_room` freed one.
+pub(super) fn list(read: impl Fn() -> io::Result<Listing>, make_room: impl FnOnce() -> bool) -> io::Result<Listing> {
+    match read() {
+        Err(error) if is_fd_pressure(&error) && make_room() => read(),
+        listing => listing,
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Changes {
@@ -52,6 +63,16 @@ mod tests {
     use super::*;
     use crate::file_watch::table::{Action, Client, Spec, Table, Target};
     use std::time::Instant;
+
+    #[test]
+    fn a_listing_out_of_descriptors_is_read_again_only_once_one_is_freed() {
+        let free = std::cell::Cell::new(false);
+        let read = || if free.get() { Ok(Listing::new()) } else { Err(io::Error::from_raw_os_error(libc::EMFILE)) };
+        assert!(is_fd_pressure(&list(read, || false).unwrap_err()));
+        assert_eq!(list(read, || { free.set(true); true }).unwrap(), Listing::new());
+        let missing = || Err(io::Error::from_raw_os_error(libc::ENOENT));
+        assert_eq!(list(missing, || panic!("only pressure makes room")).unwrap_err().raw_os_error(), Some(libc::ENOENT));
+    }
 
     #[test]
     fn replacement_keeps_watch_then_rename_stops_it() {
