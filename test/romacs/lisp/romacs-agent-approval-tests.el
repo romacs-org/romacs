@@ -173,12 +173,12 @@
                                  (romacs-mcp--object "sessionUpdate" "agent_message_chunk" "content"
                                                      (romacs-mcp--object "type" "text" "text" "awake"))))))))
 
-(defun romacs-agent-approval-tests--reattach (session seq)
+(defun romacs-agent-approval-tests--reattach (session seq &optional status)
   (cl-letf (((symbol-function 'process-put) #'ignore)
             ((symbol-function 'romacs-agent--kept) #'ignore)
             ((symbol-function 'romacs-agent--send-held) #'ignore))
-    (let ((romacs-agent-caught-up-functions nil) (romacs-agent--advance-function nil))
-      (romacs-agent--supervisor-attached session 'proc (romacs-mcp--object "ring" t "state" "ask" "seq" seq)))))
+    (let ((romacs-agent-caught-up-functions nil) (romacs-agent--advance-function (and status #'romacs-agent--advance)))
+      (romacs-agent--supervisor-attached session 'proc (romacs-mcp--object "ring" t "state" (or status "ask") "seq" seq)))))
 
 (defun romacs-agent-approval-tests--reply (session)
   (let ((romacs-agent--sessions (make-hash-table :test #'equal))
@@ -229,6 +229,46 @@
 
 (ert-deftest romacs-agent-approval-agy-own-turn ()
   (romacs-agent-approval-tests--own-turn 'agy))
+
+(defun romacs-agent-approval-tests--restart (harness ask)
+  (let* ((romacs-agent-approval-policy 'ask)
+         (romacs-agent-event-functions nil)
+         (session (romacs-agent--make :id "s" :state 'detached :harness harness :provider (symbol-name harness)
+                                      :harness-session "s" :connection 'proc
+                                      :driver-state (if (eq harness 'codex) (list :thread "s") (list :initialized t))))
+         (prompt (funcall (romacs-agent--harness-get session :input) session "work" 1))
+         (seq 0))
+    (cl-flet ((feed (key line)
+                (romacs-agent--record session (romacs-mcp--object "seq" (cl-incf seq) key line))))
+      (feed "in" prompt)
+      (feed "out" (romacs-agent-approval-tests--end harness prompt))
+      (feed "out" (romacs-agent-approval-tests--wake harness))
+      (when ask (feed "out" (romacs-agent-approval-tests--request harness "own")))
+      (should-not (romacs-agent--ready-p session))
+      (let ((romacs-agent--sessions (make-hash-table :test #'equal)))
+        (puthash "s" session romacs-agent--sessions)
+        (cl-letf (((symbol-function 'process-live-p) (lambda (_) t)))
+          (romacs-agent-approval-tests--reattach session seq (if ask "ask" "running"))))
+      (should (romacs-agent--ready-p session))
+      (when ask (feed "in" (romacs-agent-approval-tests--reply session)))
+      (should (eq (romacs-agent-state session) 'running))
+      (should-not (romacs-agent-tools--idle-p session))
+      (should-not (romacs-agent--goes-p session (romacs-agent-item "queued" :kind 'next)))
+      ;; Only a new harness run discards the replayed turn.
+      (romacs-agent--apply-event session (list :type 'run :seq (1+ seq)))
+      (should-not (romacs-agent--ready-p session))
+      (romacs-agent--mark-ready session)
+      (should (eq (romacs-agent-state session) 'idle)))))
+
+(ert-deftest romacs-agent-approval-restart-claude ()
+  (romacs-agent-approval-tests--restart 'claude t))
+
+(ert-deftest romacs-agent-approval-restart-codex ()
+  (romacs-agent-approval-tests--restart 'codex t))
+
+(ert-deftest romacs-agent-approval-restart-without-ask ()
+  (dolist (harness '(claude codex))
+    (romacs-agent-approval-tests--restart harness nil)))
 
 (ert-deftest romacs-agent-approval-steer-before-echo ()
   (let ((session (romacs-agent-approval-tests--session))

@@ -267,10 +267,11 @@ first).  One timer for however many records come meanwhile."
 (defun romacs-agent--mark-ready (session)
   "Mark SESSION's driver ready and dispatch what was waiting for startup."
   (unless (plist-get (romacs-agent-driver-state session) :ready)
-    (romacs-agent--apply-driver-state session '(:ready t :turn-open nil))
+    (romacs-agent--apply-driver-state session '(:ready t))
     (let* ((before (romacs-agent-state session))
            (after (romacs-agent--ready-state before (romacs-agent-input-seq session)
-                                             (romacs-agent-completed-seq session)))
+                                             (romacs-agent-completed-seq session)
+                                             (plist-get (romacs-agent-driver-state session) :turn-open)))
            (became-idle (and (eq after 'idle) (not (eq before after)))))
       (when became-idle (setf (romacs-agent-state session) 'idle))
       (unwind-protect (romacs-agent--dispatch session)

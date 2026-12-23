@@ -248,9 +248,9 @@ has startup steps."
   (or (not (romacs-agent--harness-get session :next))
       (plist-get (romacs-agent-driver-state session) :ready)))
 
-(defun romacs-agent--ready-state (state input-seq completed-seq)
-  "Derive the ready state from STATE and the last input and completion."
-  (if (and (memq state '(starting running)) (<= (or input-seq 0) completed-seq))
+(defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
+  "Keep STATE for a replayed TURN-OPEN even when INPUT-SEQ is no later than COMPLETED-SEQ."
+  (if (and (memq state '(starting running)) (not turn-open) (<= (or input-seq 0) completed-seq))
       'idle
     state))
 
