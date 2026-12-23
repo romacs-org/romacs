@@ -61,13 +61,14 @@ pub fn runtime_of(dir: &std::path::Path) -> Option<&std::path::Path> {
 /// package runner.
 pub const LOADUP_BOOTSTRAP: &str = "romacs-loadup-bootstrap";
 
-/// [`LOADUP_BOOTSTRAP`] on `own`, a runtime tree's [`bundled_load_path`].
+/// [`LOADUP_BOOTSTRAP`] in the runtime tree of the Lisp directory `dir`, whose
+/// [`bundled_load_path`] is `own`.
 ///
 /// # Errors
 /// When `own` has no such library.
-pub fn loadup_bootstrap(own: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+pub fn loadup_bootstrap(dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
     lisp_layout::locate(own, LOADUP_BOOTSTRAP)
-        .ok_or_else(|| format!("no {LOADUP_BOOTSTRAP} on the runtime tree's load path"))
+        .ok_or_else(|| format!("{}: no {LOADUP_BOOTSTRAP} on its load path", own_lisp(dir).display()))
 }
 
 /// The runtime tree's load path for the Lisp directory `dir`

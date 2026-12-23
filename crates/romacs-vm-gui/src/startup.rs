@@ -98,7 +98,7 @@ fn drive_chain(vm: &mut Vm, dir: &std::path::Path, own: &[std::path::PathBuf]) -
     // `noninteractive' while they load.  The interactive session begins
     // after the chain (lisp/session/romacs-gui-loadup.el).
     vm.eval_source("(setq noninteractive t)")?;
-    let loadup = crate::loadup::drive_bootstrap(vm, &loadup_bootstrap(own)?, &path)?;
+    let loadup = crate::loadup::drive_bootstrap(vm, &loadup_bootstrap(dir, own)?, &path)?;
     // A file of the chain that signalled, which the chain goes on past
     // where GNU's dump would stop, is noted as one of Romacs's Lisp is.
     for failure in chain_failures(vm, &loadup, &path) {
