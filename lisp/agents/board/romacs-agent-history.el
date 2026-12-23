@@ -55,11 +55,18 @@ for SESSION: its end, from a prompt on."
   (let* ((path (plist-get romacs-agent-history--item :path))
          (attrs (file-attributes path))
          (stamp (list (file-attribute-size attrs) (file-attribute-modification-time attrs))))
-    (when (or force (not (equal stamp romacs-agent-history--stamp)))
-      (when romacs-agent-history--stamp (romacs-agent-log--clear))
-      (romacs-agent-history-draw romacs-agent-log--session (list :path path))
-      (romacs-agent-log--header-show)
-      (setq romacs-agent-history--stamp stamp))))
+    (cond ((and romacs-agent-history--stamp (not (and attrs (file-readable-p path))))
+           (message "Cannot read %s. Keeping the last transcript" path))
+          ((or force (not (equal stamp romacs-agent-history--stamp)))
+           (when romacs-agent-history--stamp
+             (romacs-agent-log--clear)
+             (setf (romacs-agent-model romacs-agent-log--session) nil
+                   (romacs-agent-permission-mode romacs-agent-log--session) nil
+                   (romacs-agent-context-used romacs-agent-log--session) nil
+                   (romacs-agent-context-window romacs-agent-log--session) nil))
+           (romacs-agent-history-draw romacs-agent-log--session (list :path path))
+           (romacs-agent-log--header-show)
+           (setq romacs-agent-history--stamp stamp)))))
 
 (defvar-keymap romacs-agent-history-text-map
   :doc "Keys of a harness transcript's text: a chat's, but read-only."
