@@ -99,7 +99,7 @@ VALUE is OPTION's standard value in FEATURE's `defcustom', of TYPE.")
 (defun romacs-defaults--adopt (option)
   "Once OPTION's library has defined it, make ours its standard value again.
 The library's `defcustom' made its own value standard: that is kept as
-GNU's, which `romacs-defaults-mode' off gives back."
+the library's, which `romacs-defaults-mode' off gives back."
   (when (get option 'romacs-defaults-gnu)
     (put option 'romacs-defaults-gnu (list (get option 'standard-value)))
     (put option 'standard-value (list (cadr (assq option romacs-defaults-settings))))))
@@ -344,8 +344,8 @@ Settings for modes the first frame does not need wait for the first idle
 moment or command.  A file visited under a memory-only directory stays
 off the disk (lisp/session/romacs-ram-files.el); a buffer turning
 `auto-save-mode' on gets the auto-save directory made.  Off, each option
-has its GNU standard value again, unless it was given another value while
-the mode was on.  An interactive session turns this on before the user's
+has its library's standard value again, unless it was given another value
+while the mode was on.  An interactive session turns this on before the user's
 init, unless started with -Q.  `savehist-mode' saves the search rings and
 `command-history' too (`romacs-defaults--histories')."
   :global t
@@ -387,7 +387,7 @@ init, unless started with -Q.  `savehist-mode' saves the search rings and
 (defun romacs-defaults-start (quick)
   "Start this session's defaults; the GUI calls this before the user's init.
 The per-user files of the libraries above follow this session's
-`user-emacs-directory', as GNU computes them when it loads those libraries
+`user-emacs-directory', as those libraries compute them when loaded
 in the session.  Unless QUICK (-Q), `romacs-defaults-mode' is on, as the
 session's standard state."
   (mapc #'custom-reevaluate-setting romacs-defaults--session-options)

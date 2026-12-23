@@ -77,7 +77,7 @@ DOC should be a doc string, and ARGS are keywords as applicable to
                (:constructor nil)
                (:constructor multisession--create)
                (:conc-name multisession--))
-  "A persistent variable that will live across Emacs invocations."
+  "A persistent variable that will live across Romacs invocations."
   key
   (initial-value nil)
   package

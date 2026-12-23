@@ -1,4 +1,4 @@
-;;; romacs-loadup-bootstrap.el --- GNU loadup as source, for package suites  -*- lexical-binding: t -*-
+;;; romacs-loadup-bootstrap.el --- startup loadup as source, for package suites  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -37,7 +37,7 @@
 and the reader use by default.")
 (defun romacs-loadup--lisp-directory (path)
   "Return the first Lisp root on PATH as a directory name, or nil.
-Romacs has bundled.json at the root and GNU has loadup.el.
+Romacs has bundled.json at the root; other Lisp trees have loadup.el.
 Only primitives and subr.el: the chain names it before files.el loads."
   (let ((root (catch 'root
                 (dolist (dir path)
@@ -335,19 +335,20 @@ Custom delayed, gets its record's position as `variable-documentation'."
     "term/common-win" "term/pgtk-win" "term/tty-colors"
     "textmodes/fill" "textmodes/flyspell" "textmodes/ispell" "textmodes/page"
     "textmodes/paragraphs" "textmodes/text-mode" "vc/ediff-hook" "vc/vc-hooks")
-  "The names GNU's `preloaded-file-list' gives the libraries its dump loads from
-a subdirectory of GNU's lisp/, as the pinned GNU's list holds them, plus
-loadup.el's ispell and flyspell sites.  GNU records each preloaded file by the
-name it was loaded by; a library a `require' loaded keeps its bare name.")
+  ;; The pinned GNU's `preloaded-file-list' is the reference for these names.
+  "The names `preloaded-file-list' gives the preloaded libraries that live in
+a subdirectory of lisp/, plus loadup.el's ispell and flyspell sites.  Each
+preloaded file is recorded by the name it was loaded by; a library a
+`require' loaded keeps its bare name.")
 
 (defun romacs-loadup--gnu-name (library)
-  "LIBRARY as GNU's `preloaded-file-list' names it (`romacs-loadup--gnu-names')."
+  "LIBRARY as `preloaded-file-list' names it (`romacs-loadup--gnu-names')."
   (or (seq-find (lambda (name) (equal (file-name-base name) library)) romacs-loadup--gnu-names)
       library))
 
 (defun romacs-loadup--preloaded-names (history root)
   "The libraries of HISTORY, a `load-history', loaded from under ROOT,
-newest first, each as GNU's `preloaded-file-list' names it."
+newest first, each as `preloaded-file-list' names it."
   (delq nil (mapcar (lambda (entry)
                       (let ((file (car entry)))
                         (and (stringp file) (string-prefix-p root file)
@@ -478,7 +479,7 @@ no wrapper forms."
                 (eval (car (or saved (get symbol 'standard-value)))))))
     (funcall (or (get symbol 'custom-set) #'set-default) symbol val)))
 (defun romacs--messages-buffer-start ()
-  "Make the *Messages* buffer every session starts with, as GNU does.
+  "Make the *Messages* buffer every session starts with.
 emacs.c main logs an empty message, which makes the buffer, so
 `kill-buffer' and `other-buffer' may fall back on it and batch has it
 too; normal-top-level (startup.el:736) puts it in `messages-buffer-mode'
@@ -526,7 +527,7 @@ A session that takes its own after the chain's sets it to them
 takes them again.")
 (declare-function romacs-site-lisp-start "romacs-site-lisp" (&optional directories))
 (defun romacs--batch-top-level (quick args)
-  "Run a GNU `--batch' session with QUICK and command-line ARGS.
+  "Run a `--batch' session with QUICK and command-line ARGS.
 Preloaded so batch invocations avoid compiling the top-level wrapper form
 on every process start."
   (catch 'top-level
