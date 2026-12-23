@@ -359,9 +359,10 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
     ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
 
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
-  "Sessions loaded from a partial tail whose full turn count is uncounted,
-each to how many turns were told since (`romacs-agent--turns-counted'),
-which a count made meanwhile must not add again.")
+  "Sessions loaded from a partial tail, or made from a row that says none,
+whose full turn count is uncounted, each to how many turns were told since
+\(`romacs-agent--turns-counted'), which a count made meanwhile must not add
+again.")
 
 (defun romacs-agent--turns-counted (session count)
   "Say SESSION's turns are COUNT, more than it counted: its records' tail
