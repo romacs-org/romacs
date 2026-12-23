@@ -129,7 +129,8 @@ fn a_gui_world_serves_a_session_however_it_was_started() {
     // The login name stays bound, as the batch world's does; the rest of the
     // builder's environment does not.
     let personal = |name: &str| ["HOME", "LANG", "LANGUAGE", "SHELL"].contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_");
-    for record in manifest["records"].as_array().unwrap() {
+    let absent = manifest["absent"].as_object().unwrap().keys().map(|dir| serde_json::json!({"kind": "absent", "path": dir}));
+    for record in manifest["records"].as_array().unwrap().iter().cloned().chain(absent) {
         let text = record.to_string();
         // The store's own pinned directory is under this test's HOME.
         let named = text.replace(store.to_str().unwrap(), "STORE");
@@ -247,7 +248,8 @@ fn assert_batch_manifest(installed: &std::path::Path, builder_home: &std::path::
     assert_eq!(manifests.len(), 1, "{manifests:?}");
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifests[0]).unwrap()).unwrap();
     let personal = |name: &str| ["HOME", "USER", "LANG", "LANGUAGE", "SHELL"].contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_");
-    for record in manifest["records"].as_array().unwrap() {
+    let absent = manifest["absent"].as_object().unwrap().keys().map(|dir| serde_json::json!({"kind": "absent", "path": dir}));
+    for record in manifest["records"].as_array().unwrap().iter().cloned().chain(absent) {
         let text = record.to_string();
         assert!(!text.contains(builder_home.to_str().unwrap()), "a record names the builder's HOME: {text}");
         assert!(record["kind"] != "env" || !record["name"].as_str().is_some_and(personal), "a record binds the builder's environment: {text}");

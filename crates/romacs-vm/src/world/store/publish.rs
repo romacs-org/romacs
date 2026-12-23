@@ -1,5 +1,6 @@
 //! Publish a world or the manifest explaining why a build could not capture it.
 use super::{FORMAT, Json, LOCK_ENV, World, file_digest, hex, host, image, json, now_seconds, read_only};
+use super::facts::facts;
 use crate::Vm;
 use crate::world::safe::{Schema, SnapshotSafe};
 use std::path::PathBuf;
@@ -38,10 +39,10 @@ impl World {
     }
 
     /// The keyed reads of TRACE, what the build could not capture and the events the recipe printed.
-    fn manifest(&self, trace: &Json, uncaptured: &Json, events: Json) -> Json {
-        let records: Vec<&Json> = trace["records"].as_array().map(|r| r.iter().filter(|r| host::keyed(r)).collect()).unwrap_or_default();
+    pub(super) fn manifest(&self, trace: &Json, uncaptured: &Json, events: Json) -> Json {
+        let (records, absent) = facts(trace["records"].as_array().map(Vec::as_slice).unwrap_or_default());
         let mut manifest = json!({"format": FORMAT, "key": hex(&self.key), "recipe": self.recipe,
-                                  "records": records, "uncaptured": uncaptured, "events": null, "built": now_seconds()});
+                                  "records": records, "absent": absent, "uncaptured": uncaptured, "events": null, "built": now_seconds()});
         manifest["events"] = events;
         manifest
     }
