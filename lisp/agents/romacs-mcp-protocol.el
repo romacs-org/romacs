@@ -225,8 +225,9 @@ tools' groups, short, since every session pays for it.")
     (if (functionp description) (funcall description) description)))
 
 (defun romacs-mcp--help (arguments)
-  "What the manual says of ARGUMENTS' query, or without one every tool."
-  (let ((query (or (romacs-mcp-arg arguments "query") "")))
+  "What the manual says of ARGUMENTS' query, or without one every tool.
+ARGUMENTS may be nil."
+  (let ((query (or (and arguments (romacs-mcp-arg arguments "query")) "")))
     (if (string-blank-p query) (romacs-mcp--tool-index) (romacs-manual-answer query))))
 
 (defun romacs-mcp--tool-index ()

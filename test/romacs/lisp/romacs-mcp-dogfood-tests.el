@@ -102,7 +102,7 @@
   (let ((romacs-mcp-tools (copy-alist romacs-mcp-tools)))
     (romacs-mcp-register-tool "romacs_task_status" "A task's status. More words." (romacs-mcp--schema nil nil) #'ignore)
     (romacs-mcp-register-tool "zz_tool" (lambda () "Made now. More.") (romacs-mcp--schema nil nil) #'ignore)
-    (let ((help (romacs-mcp--help (make-hash-table :test 'equal))))
+    (let ((help (romacs-mcp--help nil)))
       (should (string-prefix-p "core:" help))
       (should (string-match-p "^  romacs_eval  " help))
       (should (string-match-p "^agents:\n  romacs_task_status  A task's status$" help))
