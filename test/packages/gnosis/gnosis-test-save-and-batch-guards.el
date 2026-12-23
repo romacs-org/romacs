@@ -12,6 +12,7 @@
 (require 'gnosis-test-helpers)
 (require 'gnosis-agent)
 (require 'gnosis-review)
+(require 'gnosis-inbox)
 
 ;;; Scheduled batches
 
@@ -122,6 +123,72 @@
         (should (equal '("bbb" "ccc") (links reverse))))
       (should-not (gnosis--stale-links))
       (should-not (gnosis--missing-links)))))
+
+;;; Inbox drafts
+
+(defmacro gnosis-test-guards--with-proposal (target &rest body)
+  "Propose replacing a stored card, bind its ID to TARGET and run BODY.
+BODY runs in the inbox view."
+  (declare (indent 1) (debug t))
+  `(gnosis-test-with-db
+     (let ((,target (gnosis-test--add-basic-thema "Old card" "old"))
+           (gnosis-save-hook nil) (gnosis-review-editing-p nil))
+       (gnosis-inbox-propose-rework
+        ,target (list (list :type "basic" :keimenon "New card" :answer '("new")))
+        :agent "test" :reason "rework")
+       (save-window-excursion
+         (unwind-protect (progn (gnosis-inbox) ,@body)
+           (dolist (name '("*Gnosis Inbox Draft*" "*Gnosis Inbox*"))
+             (when (get-buffer name) (kill-buffer name))))))))
+
+(defun gnosis-test-guards--inbox ()
+  "Return stored questions, suspensions and the inbox file."
+  (list (gnosis-select '[id keimenon] 'themata nil)
+        (gnosis-select '[thema-id suspended] 'scheduler-state nil)
+        (gnosis-inbox--read (gnosis-inbox-file))))
+
+(defun gnosis-test-guards--refuses (save message)
+  "Require SAVE to refuse with MESSAGE and change nothing."
+  (let ((before (list (buffer-string) (gnosis-test-guards--inbox))))
+    (should (string-search message (cadr (should-error (funcall save) :type 'user-error))))
+    (should (equal before (list (buffer-string) (gnosis-test-guards--inbox))))))
+
+(ert-deftest gnosis-guards-any-save-approves-an-inbox-draft ()
+  (gnosis-test-guards--with-proposal target
+    (gnosis-inbox-edit)
+    (should (eq #'gnosis-save (key-binding (kbd "C-c C-c"))))
+    (gnosis-test-guards--change "New card" "Edited card")
+    (call-interactively #'gnosis-save)
+    (should-not (get-buffer "*Gnosis Inbox Draft*"))
+    (should (= 1 (gnosis-get 'suspended 'scheduler-state `(= thema-id ,target))))
+    (should (equal '(applied) (mapcar (lambda (entry) (plist-get entry :state))
+                                      (gnosis-inbox-parse
+                                       (gnosis-inbox--read (gnosis-inbox-file))))))))
+
+(ert-deftest gnosis-guards-no-save-ignores-a-changed-target ()
+  (dolist (save '(gnosis-save gnosis-inbox-draft-save))
+    (gnosis-test-guards--with-proposal target
+      (gnosis-inbox-edit)
+      (gnosis-update-thema target "Changed" '("") '("old") "" nil nil)
+      (gnosis-test-guards--refuses save "changed since the proposal"))))
+
+(ert-deftest gnosis-guards-saved-proposal-takes-no-second-edit ()
+  (dolist (save '(gnosis-save gnosis-inbox-draft-save))
+    (gnosis-test-guards--with-proposal _target
+      (gnosis-inbox-edit)
+      (gnosis-test-guards--change "New card" "Second edit")
+      ;; The cards are stored, but the inbox never recorded it.
+      (gnosis-inbox-apply (car (gnosis-inbox-parse
+                                (gnosis-inbox--read (gnosis-inbox-file)))))
+      (gnosis-test-guards--refuses save "Already saved as #")
+      (kill-buffer)
+      (set-buffer "*Gnosis Inbox*")
+      (gnosis-test-guards--refuses #'gnosis-inbox-edit "Already saved as #")
+      (should-not (get-buffer "*Gnosis Inbox Draft*"))
+      ;; Accepting closes the entry without a second card.
+      (gnosis-inbox-accept)
+      (should (equal '("New card" "Old card")
+                     (sort (gnosis-select 'keimenon 'themata nil t) #'string<))))))
 
 (provide 'gnosis-test-save-and-batch-guards)
 ;;; gnosis-test-save-and-batch-guards.el ends here

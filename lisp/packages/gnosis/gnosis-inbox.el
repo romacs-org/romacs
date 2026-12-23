@@ -1260,19 +1260,21 @@ afterwards, or nothing is rejected."
 (defvar-local gnosis-inbox--draft-owner nil
   "Inbox view identity, from `gnosis-inbox--owner', when editing began.")
 
-(defvar-keymap gnosis-inbox-draft-map
-  :doc "Keys of a native draft opened from the inbox."
-  :parent gnosis-edit-mode-map
-  "C-c C-c" #'gnosis-inbox-draft-save)
+(defun gnosis-inbox--check-uncommitted (entry)
+  "Refuse to edit ENTRY if its cards are saved but the inbox missed it."
+  (when-let* ((ids (gnosis-inbox--committed-ids entry)))
+    (user-error "Already saved as #%s; accept this inbox entry to close it, then edit the saved card"
+                (mapconcat #'number-to-string ids ", #"))))
 
 (defun gnosis-inbox-edit ()
   "Open the current draft in the native thema editor.
-\\<gnosis-inbox-draft-map>\\[gnosis-inbox-draft-save] approves the edited text and closes the entry;
+\\<gnosis-edit-mode-map>\\[gnosis-save] approves the edited text and closes the entry;
 \\[gnosis-edit-quit] leaves it pending.  Approval applies the same
 checks as \\<gnosis-inbox-mode-map>\\[gnosis-inbox-accept], and refuses if the entry, the inbox
-view or the database changed while editing."
+view or the database changed while editing, or its cards are already saved."
   (interactive nil gnosis-inbox-mode)
   (let* ((entry (gnosis-inbox--check))
+         (_ (gnosis-inbox--check-uncommitted entry))
          (thema (gnosis-inbox--effective-thema
                  (if (plist-get entry :thema) entry
                    (user-error "Invalid draft: %s; k to reject"
@@ -1285,11 +1287,11 @@ view or the database changed while editing."
     (window-configuration-to-register :gnosis-edit)
     (pop-to-buffer (get-buffer-create name))
     (gnosis-edit-mode)
-    (use-local-map gnosis-inbox-draft-map)
     ;; Long questions and explanations wrap in this editor only.
     (setq-local truncate-lines nil)
     (visual-line-mode 1)
     (setq gnosis--draft-db owner
+          gnosis--draft-save-function #'gnosis-inbox-draft-save
           gnosis-inbox--draft-entry entry
           gnosis-inbox--draft-owner inbox)
     (let* ((draft (gnosis-inbox--thema-draft thema nil))
@@ -1303,7 +1305,7 @@ view or the database changed while editing."
        (plist-get draft :aliases) (plist-get draft :rubric)))
     (setq header-line-format
           (substitute-command-keys
-           " Inbox draft · \\<gnosis-inbox-draft-map>\\[gnosis-inbox-draft-save] approve edited  \\[gnosis-edit-quit] back, keep pending"))
+           " Inbox draft · \\[gnosis-save] approve edited  \\[gnosis-edit-quit] back, keep pending"))
     (goto-char (point-min))
     (search-forward "** Keimenon")
     (forward-line)))
@@ -1358,7 +1360,7 @@ reused buffer keeps its text.  Return non-nil if the entry was closed."
 
 (defun gnosis-inbox-draft-save ()
   "Approve this edited inbox draft and close its inbox entry.
-Validate like `gnosis-save' and approve like `gnosis-inbox-accept': in
+Validate like a native draft and approve like `gnosis-inbox-accept': in
 one transaction, refuse a changed draft owner, inbox entry or rework
 target, save every thema and suspend a rework target.  On refusal the
 draft text, the entry and the database are unchanged."
@@ -1371,10 +1373,11 @@ draft text, the entry and the database are unchanged."
          (themata (save-restriction (widen) (gnosis-export-parse-themata)))
          (validate (lambda ()
                      (gnosis--draft-validate themata)
-                     (gnosis-inbox--draft-entry-check owner entry)))
+                     (gnosis-inbox--draft-entry-check owner entry)
+                     (gnosis-inbox--check-uncommitted entry)))
          (ids nil))
     (funcall validate)
-    ;; Settle a committed occurrence before quit delivery, as `gnosis-save'.
+    ;; Settle a committed occurrence before quit delivery, as `gnosis--draft-save'.
     (let ((inhibit-quit t))
       (setq ids (let ((inhibit-quit nil))
                   (gnosis-inbox--commit (gnosis-inbox--draft-entry-check owner entry)
