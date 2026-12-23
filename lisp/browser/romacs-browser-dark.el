@@ -32,8 +32,8 @@ When nil, follow `romacs-browser-dark-mode'.")
 ;; The calls wait on a page, and every other page's events on the batch.
 (defvar romacs-browser-dark--due nil
   "The buffers whose pages get dark mode once the current batch of events
-is delivered, each (BUFFER . FORCE), FORCE as `romacs-browser-dark--apply-buffer'
-takes it.")
+is delivered, each (BUFFER . FORCE).  Non-nil FORCE sends it even if the
+page took the same state.")
 
 (defun romacs-browser-dark--set-option (symbol value)
   "Set dark-mode option SYMBOL to VALUE and reapply to all live browser buffers."
