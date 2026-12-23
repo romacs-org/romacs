@@ -700,9 +700,8 @@ for use at QPOS."
     ;; Make sure `requote' worked.
     (if (equal (funcall unquote qstring) completion)
 	(cons qstring qpoint)
-      ;; If requote failed (e.g. because sifn-requote did not handle
-      ;; Tramp's "/foo:/bar//baz -> /foo:/baz" truncation), then at least
-      ;; try requote properly.
+      ;; If requote failed (e.g. on Tramp's "/foo:/bar//baz -> /foo:/baz"
+      ;; truncation), then at least try requote properly.
       (let ((qstr (funcall qfun completion)))
 	(cons qstr (length qstr))))))
 

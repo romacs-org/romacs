@@ -10034,8 +10034,6 @@ Return 0 otherwise."
       margin
     0))
 
-(declare-function tool-bar-height "xdisp.c" (&optional frame pixelwise))
-
 (defun fit-mini-frame-to-buffer (&optional frame)
   "Adjust size of minibuffer FRAME to display its contents.
 FRAME should be a minibuffer-only frame and defaults to the
