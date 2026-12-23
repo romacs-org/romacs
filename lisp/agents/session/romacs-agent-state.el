@@ -4,12 +4,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Session state machine and replay engine for `romacs-agent':
-;; - Held-observer release (`romacs-agent--release', `romacs-agent--changed').
-;; - Session lookup (`romacs-agent-get', `romacs-agent-requested'), options,
-;;   seen/settled markers, and activity summary (`romacs-agent-doing').
-;; - Applying public events and journal records (`romacs-agent--raise',
-;;   `romacs-agent--record') plus replay (`romacs-agent-events').
+;; Hold and release observers, look up sessions, and fold journal records
+;; into session state for live events and replay.
 
 ;;; Code:
 (require 'cl-lib)
@@ -239,8 +235,7 @@ connection, is answered on catching up."
   "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
 when its parent has it already."
   (let ((seq (plist-get completed :seq)))
-    (romacs-agent--set-asks session nil)
-    (romacs-agent--set-questions session nil)
+    (romacs-agent--apply-driver-state session '(:asks nil :questions nil :ask-running nil))
     (setf (romacs-agent-state session) 'idle
           (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
@@ -391,8 +386,7 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
     (maphash (lambda (id _) (funcall romacs-agent--forget-ask-function session id))
              (romacs-agent-approvals session)))
   (clrhash (romacs-agent-approvals session))
-  (romacs-agent--set-asks session nil)
-  (romacs-agent--set-questions session nil))
+  (romacs-agent--apply-driver-state session '(:asks nil :questions nil :ask-running nil)))
 
 (defun romacs-agent--apply-run-event (session event)
   "Start SESSION's run from EVENT on the currently defined driver: its
@@ -419,6 +413,9 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
     (if (romacs-agent--auto-answer-p session event)
         (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
           (run-at-time 0 nil romacs-agent--auto-answer-function session id))
+      ;; A written turn may still be waiting for its input echo.
+      (unless (romacs-agent-asks session)
+        (romacs-agent--apply-driver-state session (list :ask-running (eq (romacs-agent-state session) 'running))))
       (romacs-agent--set-asks session (cons id (romacs-agent-asks session)))
       (when (plist-get event :questions)
         (romacs-agent--set-questions session (cons id (romacs-agent-questions session))))
@@ -429,7 +426,10 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
   (let ((remaining (remove id (romacs-agent-asks session))))
     (romacs-agent--set-asks session remaining)
     (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
-    (setf (romacs-agent-state session) (if remaining 'waiting-approval 'running))))
+    (when (eq (romacs-agent-state session) 'waiting-approval)
+      (setf (romacs-agent-state session)
+            (if (and (null remaining) (plist-get (romacs-agent-driver-state session) :ask-running)) 'running
+              (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)))))))
 
 (defun romacs-agent--finish-selection-resume (session)
   "Clear SESSION's wait for the replacement host, leaving later selections alone."
