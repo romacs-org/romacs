@@ -1,4 +1,4 @@
-;;; cconv.el --- Closure conversion for statically scoped Emacs Lisp. -*- lexical-binding: t -*-
+;;; cconv.el --- Closure conversion for statically scoped Lisp. -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2011-2026 Free Software Foundation, Inc.
 

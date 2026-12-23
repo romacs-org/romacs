@@ -276,7 +276,7 @@ Dynamic binding disables the lexical walk but leaves the file checks intact."
                             collect (cons file (mapcar (lambda (line) (car (split-string line "; fix: "))) lines)))
                    '(("lisp/agents/romacs-order.el"
                       "1 error: does not read: the form at line 2: the file ends inside it"
-                      "1 warning: no lexical-binding cookie: this machine loads the file lexically, GNU Emacs dynamically"
+                      "1 warning: no lexical-binding cookie: this machine loads the file lexically"
                       "1 warning: in romacs-lint-tests-order: public definition has no docstring"
                       "1 warning: in romacs-lint-tests-order: `lint-free' is a free variable"
                       "1 warning: in romacs-lint-tests-order: lexical variable `unused' is never used"
