@@ -196,4 +196,34 @@
       (should-error (romacs-agent-switch-harness session "codex") :type 'user-error)
       (should-not (romacs-agent--held-p session)))))
 
+(ert-deftest romacs-agent-session-automatic-failure-retries ()
+  (romacs-agent-session-tests--with 'claude
+    (setf (romacs-agent-context-window session) 100 (romacs-agent-context-used session) 85)
+    (let ((tries 0) errors)
+      (cl-letf (((symbol-function 'romacs-agent-renew--read)
+                 (lambda (_ _ok fail) (cl-incf tries) (funcall fail "worker lost")))
+                (romacs-agent-event-functions
+                 (cons (lambda (_ event)
+                         (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors)))
+                       romacs-agent-event-functions)))
+        (dotimes (_ 2)
+          (romacs-agent-renew--at-end session '(:type done))
+          (romacs-agent-session-tests--wait (lambda () (not (romacs-agent--held-p session)))))
+        (should (= tries 2))
+        (should (equal errors '("Renewal failed: worker lost" "Renewal failed: worker lost")))))))
+
+(ert-deftest romacs-agent-session-explicit-failure-calls-once ()
+  (romacs-agent-session-tests--with 'claude
+    (let (results errors)
+      (cl-letf (((symbol-function 'romacs-agent-renew--read)
+                 (lambda (_ _ok fail) (funcall fail "lost") (funcall fail "late")))
+                (romacs-agent-event-functions
+                 (cons (lambda (_ event)
+                         (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors)))
+                       romacs-agent-event-functions)))
+        (romacs-agent-renew session nil (lambda (value) (push value results)))
+        (romacs-agent-session-tests--wait (lambda () results))
+        (should (equal results '((:error "lost"))))
+        (should-not errors)))))
+
 ;;; romacs-agent-session-tests.el ends here

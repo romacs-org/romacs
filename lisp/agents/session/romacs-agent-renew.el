@@ -75,6 +75,10 @@ or higher-priority instructions. Files may have changed since: read them again b
 relying on them. The message after the line is the request now."
   "A renewal's brief's head; %s names the conversation it leaves.")
 
+(defvar romacs-agent-renew--automatic (make-hash-table :test #'eq :weakness 'key)
+  "Sessions to the conversation (native id) they last renewed by
+themselves from: once a conversation.")
+
 (defvar romacs-agent-renew--holds (make-hash-table :test #'eq :weakness 'key)
   "Sessions a renewal holds before its note is journaled, to its token:
 this process's own, outliving a restart of the harness.")
@@ -200,10 +204,12 @@ until its harness names it, or (:error MESSAGE).  Refused at once
 \(`user-error') while SESSION is busy, held, or its harness cannot renew
 this conversation."
   (if (plist-get target :harness) (romacs-agent-renew--check-switch session target) (romacs-agent-renew--check session))
-  (let* ((then (or then #'ignore))
+  (let* ((then (or then (romacs-agent-renew--told session (if (plist-get target :harness) "Switch" "Renewal"))))
          (token (romacs-agent-renew--make :why why :continuation continuation :target target :then then))
          (fail (lambda (message)
                  (when (eq (romacs-agent-renew--holder session) token)
+                   (when (equal (gethash session romacs-agent-renew--automatic) (romacs-agent--native-id session))
+                     (remhash session romacs-agent-renew--automatic))
                    (romacs-agent-renew--release session token)
                    (funcall then (list :error message))))))
     ;; Held from here: messages sent meanwhile wait for the new conversation.
@@ -701,10 +707,6 @@ ends.  Return `now' or `soon'."
    (pcase (romacs-agent-clear-soon session)
      ('now "Clearing: the next message starts a new conversation")
      (_ "Clears once this turn ends"))))
-
-(defvar romacs-agent-renew--automatic (make-hash-table :test #'eq :weakness 'key)
-  "Sessions to the conversation (native id) they last renewed by
-themselves from: once a conversation.")
 
 (defun romacs-agent-renew--full (session)
   "SESSION's share of its context window used, when past
