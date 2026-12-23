@@ -484,5 +484,39 @@
               (should (= deliveries 1)))
             (should-not (romacs-agent-store-queued id))))))))
 
+(ert-deftest romacs-agent-attach-race-deferred-continuation ()
+  (dolist (replace-at '(nil 1 2))
+    (romacs-agent-attach-race-tests--replay
+      (setf (romacs-agent-harness session) 'codex (romacs-agent-harness-session session) "source"
+            (romacs-agent-caught-up session) t)
+      (romacs-agent--write-json manifest (romacs-mcp--object "harnessSession" "source"))
+      (romacs-agent-checkpoint-start session '(:source "source" :turn "turn" :marker "m"))
+      (romacs-agent--apply-driver-state session '(:thread "source" :checkpoint-ready "m" :renew-continuation "continue"))
+      (romacs-agent-checkpoint-observe session '(:type done))
+      (let ((temporary (symbol-function 'romacs-mcp-private-temporary)) writes
+            (romacs-agent-hold-functions (list (lambda (s) (and paused (eq session s))))))
+        (cl-letf (((symbol-function 'process-send-string) (lambda (_ line) (push line writes)))
+                  ((symbol-function 'romacs-mcp-private-temporary)
+                   (lambda (file)
+                     (when (equal file manifest)
+                       (setq paused (1+ (or paused 0)))
+                       (when (eql paused replace-at)
+                         (romacs-agent-checkpoint-start session '(:source "source" :turn "next" :marker "new"))))
+                     (funcall temporary file))))
+          (romacs-agent--dispatch session)
+          (should paused)
+          (should-not writes)
+          (let ((cold (romacs-agent--make :id id :dir dir :cwd default-directory :harness 'codex :harness-session "source"
+                                          :state 'idle :connection new :caught-up t :driver-state (list :thread "source" :ready t))))
+            (puthash id cold romacs-agent--sessions)
+            (romacs-agent-checkpoint--restore cold (romacs-agent--manifest-of session))
+            (dolist (s (list session cold))
+              (should (equal (gethash "phase" (romacs-agent-checkpoint--record s)) (if replace-at "steering" "ready"))))
+            (dotimes (_ 2) (romacs-agent--dispatch cold))
+            (if replace-at (should-not writes)
+              (should (= (length writes) 1))
+              (should (string-search "continue" (car writes)))
+              (should (equal (gethash "phase" (gethash "checkpoint" (romacs-agent--manifest-of cold))) "sending")))))))))
+
 (provide 'romacs-agent-attach-race-tests)
 ;;; romacs-agent-attach-race-tests.el ends here

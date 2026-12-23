@@ -180,8 +180,10 @@ Both encodings use the same request id and turn uuid."
                             (romacs-agent--skill-spans body (length brief) skills))))
                     (funcall encode session body id)))))
       (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
-      (romacs-agent-checkpoint-before-input session)
-      (romacs-agent--commit-request session id)
+      (let ((fence (romacs-agent-checkpoint-before-input session)))
+        (unwind-protect
+            (progn (romacs-agent--commit-request session id) (setq fence nil))
+          (when fence (romacs-agent-checkpoint-deferred session fence))))
       (romacs-agent--sent (lambda () (romacs-agent--line session wire record))))
     ;; Written: what fails after is said, never a failed write.
     (when (eq connection (romacs-agent-connection session))
