@@ -1,5 +1,5 @@
 //! Romacs's libraries a launch loads around the GNU-loadup chain.
-use super::{Launch, bundled_load_path, load_lisp, mark_phase};
+use super::{bundled_load_path, load_lisp, mark_phase};
 use romacs_vm::Vm;
 
 /// Romacs's Lisp a `--loadup` launch takes from its runtime tree before the
