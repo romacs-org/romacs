@@ -381,9 +381,9 @@ assistant message chunk) or :tool (a tool call run and ended)."
       (out "jsonrpc" "2.0" "id" (gethash "id" start)
            "result" (romacs-agent-agy-tests--session-result "66666666-6666-6666-6666-666666666666"))
       (let ((reqs (romacs-agent--agy-select session "gemini-3.8-flash" "low")))
-        (should (= (length reqs) 2))
+        (should (= (length reqs) 1))
         (should (equal (gethash "configId" (gethash "params" (cdar reqs))) "model"))
-        (should (equal (gethash "configId" (gethash "params" (cdadr reqs))) "thought_level")))
+        (should (equal (gethash "value" (gethash "params" (cdar reqs))) "gemini-3.8-flash")))
       ;; Plan request
       (let ((plan-req (romacs-agent--agy-plan session t "default")))
         (should (equal (gethash "configId" (gethash "params" plan-req)) "mode"))

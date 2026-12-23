@@ -113,5 +113,57 @@
         (romacs-agent-service--answer-request nil params))
       (romacs-agent-agy-request-tests--check-answer (last-written)))))
 
+(defun romacs-agent-agy-request-tests--model-reply (out request effort)
+  (if (eq effort 'refused)
+      (funcall out "id" (gethash "id" request) "error" (romacs-mcp--object "message" "refused"))
+    (funcall out "id" (gethash "id" request) "result"
+             (romacs-agent-agy-tests--session-result "s" "gemini-3.8-flash" effort))))
+
+(defun romacs-agent-agy-request-tests--effort (request)
+  (let ((params (gethash "params" request)))
+    (should (equal "thought_level" (gethash "configId" params)))
+    (should (equal "high" (gethash "value" params)))))
+
+(ert-deftest romacs-agent-agy-startup-checks-new-family-effort ()
+  (dolist (reply '("high" refused "medium"))
+    (romacs-agent-agy-tests--with (:options '(:model "gemini-3.8-flash" :effort "high"))
+      (let ((start (romacs-agent-agy-tests--handshake session #'last-written #'echo #'out)))
+        (echo)
+        (out "id" (gethash "id" start) "result" (romacs-agent-agy-tests--session-result "s"))
+        (let ((model (last-written)))
+          (echo)
+          (romacs-agent-agy-request-tests--model-reply #'out model reply)
+          (if (equal reply "medium")
+              (progn
+                (romacs-agent-agy-request-tests--effort (last-written))
+                (echo)
+                (romacs-agent-agy-request-tests--model-reply #'out (last-written) "high"))
+            (should (eq model (last-written))))
+          (should (romacs-agent--ready-p session)))))))
+
+(ert-deftest romacs-agent-agy-switch-checks-new-family-effort ()
+  (dolist (reply '("high" refused "medium"))
+    (romacs-agent-agy-request-tests--with
+      (setf (romacs-agent-options session) '(:model "gemini-4-neon" :effort "high"))
+      (let* ((requests (romacs-agent--agy-select session "gemini-3.8-flash" "high"))
+             (model (cdar requests))
+             (acks nil)
+             (romacs-agent--selection-ack-function (lambda (_ id ok) (push (cons id ok) acks))))
+        (should (= (length requests) 1))
+        (unwind-protect
+            (progn
+              (romacs-agent--write-switch session '(:model "gemini-3.8-flash" :effort "high") requests)
+              (echo)
+              (romacs-agent-agy-request-tests--model-reply #'out model reply)
+              (if (equal reply "medium")
+                  (progn
+                    (romacs-agent-agy-request-tests--effort (last-written))
+                    (should-not acks)
+                    (echo)
+                    (romacs-agent-agy-request-tests--model-reply #'out (last-written) "high"))
+                (should (eq model (last-written))))
+              (should (equal acks (list (cons (caar requests) (not (eq reply 'refused)))))))
+          (romacs-agent--cancel-select session))))))
+
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here
