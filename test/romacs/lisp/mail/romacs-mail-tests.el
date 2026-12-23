@@ -628,9 +628,11 @@ and `fake-toasts'."
       (delete-directory tmp-dir t))))
 
 ;; The sender chooses an attachment's name, the reader where it goes.
+;; The prompt reads a leading ~ and any $ as more than a name.
 (defconst romacs-mail-tests--attachment-names
   '(("a b.txt" . "a b.txt") ("../victim" . "victim") ("sub/../../victim" . "victim")
-    ("/etc/victim" . "victim") ("/ssh:h:/f" . "f") ("~x" . "~x") ("~root" . "~root") ("$HOME" . "$HOME")
+    ("/etc/victim" . "victim") ("/ssh:h:/f" . "f") ("~" . "_") ("~x" . "_x") ("a~" . "a~") ("$HOME" . "_HOME")
+    ("${HOME}" . "_{HOME}") ("a\nb\e[31m\177" . "a_b_[31m_") ("Re: x: y.pdf" . "Re_ x_ y.pdf") ("ssh:h:f" . "ssh_h_f")
     ("" . "attachment") ("." . "attachment") (".." . "attachment") ("x/.." . "attachment") ("x/" . "attachment"))
   "Names a sender may give, with the file each is saved as in a directory.")
 
@@ -642,7 +644,37 @@ and `fake-toasts'."
         (dolist (dest (list dir (directory-file-name dir)))
           (should (equal (romacs-mail-attachment-file name dest) (concat dir leaf))))
         ;; A file the reader names is that file.
-        (should (equal (romacs-mail-attachment-file name (concat dir "mine")) (concat dir "mine")))))))
+        (should (equal (romacs-mail-attachment-file name (concat dir "mine")) (concat dir "mine")))
+        (should (equal (romacs-mail-attachment-file name "/") (concat "/" leaf)))
+        (should-not (file-remote-p (romacs-mail-attachment-file name "/")))))))
+
+(ert-deftest romacs-mail-attachment-file-is-no-directory ()
+  (ert-with-temp-directory root
+    :suffix "-rmail"
+    (let ((dir (concat root "in/")) (elsewhere (concat root "elsewhere")))
+      (make-directory dir)
+      (make-directory elsewhere)
+      (make-symbolic-link elsewhere (concat dir "link"))
+      (make-directory (concat dir "sub"))
+      (dolist (name '("link" "sub"))
+        ;; The directory, or what the prompt offered, unchanged.
+        (dolist (dest (list dir (concat dir name)))
+          (should-error (romacs-mail-attachment-file name dest) :type 'user-error))
+        ;; A slash says the directory is meant.
+        (should (equal (romacs-mail-attachment-file name (concat dir name "/")) (concat dir name "/" name)))))))
+
+(ert-deftest romacs-mail-save-attachment-offers-the-name-it-saves ()
+  (ert-with-temp-directory dir
+    :suffix "-rmail"
+    (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
+      (ert-info (name :prefix "Name: ")
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt _table &optional _pred _match initial &rest _)
+                     (if (consp initial) (car initial) initial)))
+                  (default-directory dir) (use-dialog-box nil))
+          (should (equal (expand-file-name
+                          (read-file-name "Save to: " nil nil nil (romacs-mail-attachment-name name)))
+                         (concat dir leaf))))))))
 
 (ert-deftest romacs-mail-save-attachment-stays-in-the-chosen-directory ()
   (ert-with-temp-directory root

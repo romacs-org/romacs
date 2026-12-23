@@ -298,18 +298,23 @@ headers a view has are not all of them."
        (shell-command-on-region (point-min) (point-max) command "*romacs-mail-pipe*")))))
 
 (defun romacs-mail-attachment-name (name)
-  "The last part of NAME, which a sender chose, as a name in any directory."
+  "The last part of NAME, which a sender chose, as a name in any directory.
+What a file prompt, a terminal or a remote file name reads as more is a _."
   (let* ((file-name-handler-alist nil)
          (leaf (file-name-nondirectory name)))
-    (if (member leaf '("" "." "..")) "attachment" leaf)))
+    (if (member leaf '("" "." "..")) "attachment"
+      (replace-regexp-in-string "\\`~\\|[$:\0-\x1f\x7f-\u009f]" "_" leaf t t))))
 
 (defun romacs-mail-attachment-file (name dest)
-  "The file to save the attachment NAME as: DEST, or one in it when a directory."
-  (let ((dest (expand-file-name dest)))
-    (if (file-directory-p dest)
-        ;; `expand-file-name' would take a leading ~ for a home directory.
-        (concat (file-name-as-directory dest) (romacs-mail-attachment-name name))
-      dest)))
+  "The file to save the attachment NAME as: DEST, or one in it when a directory.
+Refuse a directory of the attachment's own name, unless DEST ends in a slash."
+  (let* ((name (romacs-mail-attachment-name name))
+         (dest (expand-file-name dest))
+         (file (if (and (file-directory-p dest) (not (equal (file-name-nondirectory dest) name)))
+                   (concat (file-name-as-directory dest) name)
+                 dest)))
+    (when (file-directory-p file) (user-error "%s is a directory: save to another file" file))
+    file))
 
 (defun romacs-mail-save-attachment ()
   "Save one of the message's attachments, chosen by name, to a file."
@@ -323,12 +328,13 @@ headers a view has are not all of them."
                         (t (completing-read "Save attachment: " names nil t))))
             (att (nth (cl-position name names :test #'equal) atts))
             (name (romacs-mail-attachment-name name))
-            (dest (read-file-name "Save to: " nil nil nil name)))
+            (file (romacs-mail-attachment-file
+                   name (read-file-name "Save to: " nil nil nil name))))
        (romacs-mail-request
         "part" (romacs-agent-rpc-object "message" (gethash "id" msg) "part" (gethash "part" att))
         (lambda (result err)
           (if-let* ((path (and (not err) (hash-table-p result) (gethash "path" result))))
-              (progn (copy-file path (romacs-mail-attachment-file name dest) 1)
+              (progn (copy-file path file 1)
                      (message "Saved %s" name))
             (romacs-mail--notify "Could not save the attachment" 'error))))))))
 

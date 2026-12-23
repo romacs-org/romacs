@@ -404,7 +404,7 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
       (make-directory dir)
       (write-region "sent" nil part nil 'silent)
       (write-region "mine" nil victim nil 'silent)
-      (pcase-dolist (`(,name . ,leaf) '(("../victim" . "victim") ("/etc/hosts" . "hosts") ("~root" . "~root")
+      (pcase-dolist (`(,name . ,leaf) '(("../victim" . "victim") ("/etc/hosts" . "hosts") ("~root" . "_root")
                                         ("/ssh:h:/f" . "f") (".." . "attachment")))
         (ert-info (name :prefix "Name: ")
           (should (equal (funcall save name dir) (concat dir leaf)))
