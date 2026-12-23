@@ -212,6 +212,28 @@
                 (should (equal evidence (gnosis-test-agent-eval--study-evidence))))
             (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*"))))))))
 
+(ert-deftest gnosis-test-agent-eval-content-legacy-formats ()
+  (dolist (version '(1 2 3))
+    (gnosis-test-with-db
+      (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
+             (file (expand-file-name "legacy.db" gnosis-dir)))
+        (gnosis-export-db file)
+        (let ((source (gnosis-sqlite-open file)))
+          (unwind-protect
+              (progn
+                (sqlite-execute source "ALTER TABLE themata DROP COLUMN rubric")
+                (when (< version 3)
+                  (sqlite-execute source "ALTER TABLE themata DROP COLUMN accepted_aliases"))
+                (sqlite-execute source
+                  "UPDATE gnosis_meta SET value = ? WHERE key = 'format_version'"
+                  (list (number-to-string version))))
+            (sqlite-close source)))
+        (gnosis-update 'themata '(= keimenon "Changed") `(= id ,id))
+        (let ((diff (gnosis-import--diff file)))
+          (gnosis-import--apply-changes file nil (list id) (nth 2 diff) (nth 3 diff)))
+        (should (equal "Q" (gnosis-get 'keimenon 'themata `(= id ,id))))
+        (should-not (gnosis-get 'rubric 'themata `(= id ,id)))))))
+
 (ert-deftest gnosis-test-agent-eval-content-import-new ()
   (gnosis-test-with-db
     (let* ((id (gnosis-test-agent-eval--add))

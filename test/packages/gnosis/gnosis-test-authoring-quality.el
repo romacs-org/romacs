@@ -167,6 +167,30 @@
         ;; Batched themata+extras and thema_tag queries replace the old 3N+1 queries.
         (should (<= queries 2))))))
 
+(ert-deftest gnosis-test-authoring-quality-commit-quit-settles-receipt ()
+  "Deferred quit at commit cannot leave the same occurrence authorized."
+  (gnosis-test-with-db
+    (gnosis-test-authoring-quality--seed)
+    (gnosis-test-draft--with-editor
+      (gnosis-edit-thema 111)
+      (insert "Edited ")
+      (let ((draft (current-buffer))
+            (receipt (list nil))
+            (execute (symbol-function 'sqlite-execute)))
+        (setq gnosis--draft-save-receipt receipt)
+        (cl-letf (((symbol-function 'sqlite-execute)
+                   (lambda (db sql &rest args)
+                     (prog1 (apply execute db sql args)
+                       (when (equal sql "COMMIT") (setq quit-flag t))))))
+          (should (eq 'quit (car (condition-case condition
+                                    (gnosis-test-authoring-quality--key draft "C-c C-c")
+                                  (quit condition))))))
+        (should (buffer-live-p draft))
+        (should (equal (car receipt)
+                       (list gnosis-db 111 (seq-take (gnosis--draft-content gnosis-db 111) 2))))
+        (should-error (gnosis-test-authoring-quality--key draft "C-c C-c") :type 'user-error)
+        (gnosis-test-authoring-quality--key draft "C-c C-k")))))
+
 (ert-deftest gnosis-test-authoring-quality-collisions-and-reservations ()
   "Native siblings check stored IDs; asynchronous preallocation reserves IDs."
   (gnosis-test-with-db

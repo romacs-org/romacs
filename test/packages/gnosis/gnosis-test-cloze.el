@@ -99,6 +99,17 @@
       (should (equal contents snapshot))
       (should (equal text before)))))
 
+(ert-deftest gnosis-test-cloze-multiline-hint-split ()
+  "Split at the first hint separator and preserve the entire multiline hint."
+  (let* ((contents '(("α\n2*3*4::first\nsecond::third" "gene_alpha_beta::\n")
+                     ("5 mg/kg/day\n/_*")))
+         (before (copy-tree contents t)))
+    (should (equal (gnosis-cloze-extract-answers contents)
+                   '(("α\n2*3*4" "gene_alpha_beta") ("5 mg/kg/day\n/_*"))))
+    (should (equal (gnosis-cloze-extract-hints contents)
+                   '(("first\nsecond::third" "\n") (nil))))
+    (should (equal contents before))))
+
 (provide 'gnosis-test-cloze)
 
 ;;; gnosis-test-cloze.el ends here

@@ -241,6 +241,16 @@ and the batch is not written; repeated tags are kept once."
         (should (equal '("exists" "would-create" "invalid") (gnosis-test-cards--statuses stopped)))
         (should (= 2 (gnosis-test-cards--count)))))))
 
+(ert-deftest gnosis-test-cards-refuse-an-empty-or-oversized-call ()
+  "A call takes one to the limit of cards."
+  (gnosis-test-with-db
+    (should-error (gnosis-agent-content-create []) :type 'user-error)
+    (should-error (gnosis-agent-content-create '((:type "basic"))) :type 'user-error)
+    (should-error (gnosis-agent-content-create
+                   (make-vector (1+ gnosis-agent-content--create-limit)
+                                (list :type "basic" :question "Q" :answer ["A"])))
+                  :type 'user-error)))
+
 (defun gnosis-test-cards--call (json)
   "Call a tool as an agent's JSON-RPC tools/call PARAMS JSON arrives.
 Return the reply's decoded payload and whether it is an error."

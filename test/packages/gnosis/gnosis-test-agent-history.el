@@ -146,5 +146,67 @@
           (should (= 1 (length (plist-get page :items))))))
       (should (equal before (mapcar (lambda (table) (gnosis-select '* table)) tables))))))
 
+(ert-deftest gnosis-history-refuses-caller-transactions-without-settling-them ()
+  (gnosis-test-with-db
+    (gnosis-test-history--collection "older" 'practice)
+    (gnosis-test-history--collection "newer" 'practice)
+    (let ((cursor (plist-get (gnosis-agent-sessions :connection gnosis-db :limit 1)
+                             :next-cursor))
+          (other (sqlite-open gnosis-test--db-file)))
+      (unwind-protect
+          (progn
+            (sqlite-execute gnosis-db "BEGIN")
+            (let ((state (gnosis-review-state-create :session-id "newer" :mode 'practice)))
+              (gnosis-review--save-history state))
+            (let ((uncommitted (sqlite-select gnosis-db "SELECT * FROM study_history")))
+              (should-error (gnosis-agent-sessions :connection gnosis-db) :type 'user-error)
+              (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor)
+                            :type 'user-error)
+              (should (equal uncommitted (sqlite-select gnosis-db "SELECT * FROM study_history")))
+              (should-not (equal uncommitted (sqlite-select other "SELECT * FROM study_history"))))
+            ;; The caller, not discovery, still owns the rollback.
+            (sqlite-execute gnosis-db "ROLLBACK")
+            (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor)
+                          :type 'user-error)
+            (should (equal "unfinished"
+                           (plist-get (aref (plist-get (gnosis-agent-sessions :connection gnosis-db)
+                                                       :items) 0) :status)))
+            ;; A caller's read transaction or outer savepoint is also untouched.
+            (dolist (begin '("BEGIN" "SAVEPOINT caller"))
+              (sqlite-execute gnosis-db begin)
+              (should-error (gnosis-agent-sessions :connection gnosis-db) :type 'user-error)
+              (sqlite-execute gnosis-db "COMMIT"))
+            (should (= 2 (length (plist-get (gnosis-agent-sessions :connection gnosis-db) :items)))))
+        (sqlite-close other)))))
+
+(ert-deftest gnosis-history-read-snapshot-cleanup-and-wal-drift ()
+  (gnosis-test-with-db
+    (gnosis-test-history--collection "valid" 'practice)
+    (sqlite-execute gnosis-db "PRAGMA journal_mode=WAL")
+    (let ((other (sqlite-open gnosis-test--db-file))
+          (decode (symbol-function 'gnosis-agent--history-item)))
+      (unwind-protect
+          (progn
+            ;; Force a real external commit after acquisition of our snapshot.
+            (cl-letf (((symbol-function 'gnosis-agent--history-item)
+                       (lambda (row)
+                         (sqlite-execute other "UPDATE study_history SET data=data || ' '")
+                         (funcall decode row))))
+              (should-error (gnosis-agent-sessions :connection gnosis-db) :type 'user-error))
+            ;; Neither errors nor quits may leave our read transaction open.
+            (dolist (condition '(error quit))
+              (cl-letf (((symbol-function 'gnosis-agent--history-item)
+                         (lambda (_) (signal condition nil))))
+                (should (eq condition
+                            (condition-case err
+                                (gnosis-agent-sessions :connection gnosis-db)
+                              ((error quit) (car err))))))
+              (sqlite-execute gnosis-db "BEGIN")
+              (sqlite-execute gnosis-db "ROLLBACK"))
+            (let ((page (gnosis-agent-sessions :connection gnosis-db)))
+              (should (= 1 (length (plist-get page :items))))
+              (should (equal [] (plist-get page :issues)))))
+        (sqlite-close other)))))
+
 (provide 'gnosis-test-agent-history)
 ;;; gnosis-test-agent-history.el ends here

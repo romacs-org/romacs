@@ -147,6 +147,16 @@
       (unless (nth 2 case)
         (should-not (gnosis-answer-match-p (nth 0 case) (nth 1 case) nil 0))))))
 
+(ert-deftest gnosis-test-answer-numbers-exact-through-aliases ()
+  "An alias is held to the same exact tokens as its canonical answer."
+  (should-not (gnosis-answer-match-p "ten" "15" '("10") 1))
+  (should (gnosis-answer-match-p "ten" "10" '("10") 1))
+  (should (gnosis-answer-match-p "ten" "tem" '("10") 1))
+  (should-not (gnosis-answer-match-p "5 mg" "6 mg" '("five mg") 1))
+  (should-not (gnosis-answer-match-p "5 mg" "5 g" '("five mg") 1))
+  (should-not (gnosis-answer-match-p "type II" "type III" '("type 2") 1))
+  (should (gnosis-answer-match-p "5 mg" "fiv mg" '("five mg") 1)))
+
 (ert-deftest gnosis-answer-spaced-si-units-prose-and-codes ()
   "Spaced compound SI units stay case-sensitive; prose words and codes stay case-insensitive."
   (should-not (gnosis-answer-match-p "10 kJ / mmol" "10 kJ / Mmol" nil 0))
