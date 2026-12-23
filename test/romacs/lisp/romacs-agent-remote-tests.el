@@ -101,4 +101,32 @@
       (romacs-agents-remote "far")
       (should (equal shown (list remote romacs-agent-log-local remote))))))
 
+(ert-deftest romacs-agent-board-chooses-between-remote-workers-without-approval ()
+  (let* ((client (romacs-agent-client--make))
+         (source (romacs-agent-remote--make :client client :name "far"))
+         (romacs-agent-board-source source)
+         (romacs-agent-glyphs nil)
+         opened)
+    (pcase-dolist (`(,id ,driver ,key ,parent)
+                     '(("root" "agy" "working" nil) ("one" "claude" "question" "root")
+                       ("two" "codex" "approval" "root")))
+      (puthash id (romacs-agent-rpc-object "id" id "harness" driver "key" key "title" id
+                                           "cwd" "/work/" "parent" parent "state" "running")
+               (romacs-agent-client-rows client)))
+    (with-temp-buffer
+      (romacs-agent-board-mode)
+      (romacs-agent-board--redraw t)
+      (should (string-search "1 needs approval" (downcase header-line-format)))
+      (should (string-search "Worker needs you" (buffer-string)))
+      (should-error (romacs-agent-board-approve) :type 'user-error)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ choices &rest _)
+                   (should (= (length choices) 2))
+                   (car (rassoc "one" choices))))
+                ((symbol-function 'romacs-agent-show)
+                 (lambda (session _action from) (setq opened (cons (romacs-agent-id session) from)))))
+        (call-interactively (key-binding "w"))
+        (should (equal (car opened) "one"))
+        (should (eq (cdr opened) source))))))
+
 ;;; romacs-agent-remote-tests.el ends here

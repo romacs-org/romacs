@@ -81,6 +81,33 @@ all transcripts."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--open-row (or (romacs-agent-board--selected-row) (user-error "Nothing on this line"))))
 
+(defun romacs-agent-board--worker-waits-p (id root source)
+  "Whether ID still asks under ROOT on SOURCE."
+  (when-let* ((worker (romacs-agent-summary id source))
+              ((memq (romacs-agent-summary-state-key worker) '(approval question))))
+    (let ((parent (romacs-agent-summary-parent worker)) (seen (list id)))
+      (while (and parent (not (equal parent root)) (not (member parent seen)))
+        (push parent seen)
+        (setq parent (when-let* ((summary (romacs-agent-summary parent source)))
+                       (romacs-agent-summary-parent summary))))
+      (equal parent root))))
+
+(defun romacs-agent-board-open-worker ()
+  "Open a worker waiting for you under this thread, without answering it."
+  (interactive nil romacs-agent-board-mode)
+  (let* ((row (romacs-agent-board--selected-row))
+         (source romacs-agent-board-source)
+         (asks (or (plist-get row :worker-asks) (user-error "No worker waiting for you")))
+         (choices (mapcar (pcase-lambda (`(,_ ,id ,title)) (cons (format "%s  %s" (or title "") id) id)) asks))
+         (id (if (cdr choices)
+                 (cdr (assoc (completing-read "Waiting worker: " choices nil t) choices))
+               (cdar choices)))
+         (worker (and id (romacs-agent-board-source-live source id))))
+    (unless (and worker (eq source romacs-agent-board--drawn-source) (eq source romacs-agent-board-source)
+                 (romacs-agent-board--worker-waits-p id (plist-get row :id) source))
+      (user-error "That worker is no longer waiting here"))
+    (romacs-agent-board--show-chat worker)))
+
 (defun romacs-agent-board-mouse-open (event)
   "Select and open the board item clicked by mouse EVENT."
   (interactive "e" romacs-agent-board-mode)
@@ -399,7 +426,8 @@ after it."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            (list (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
+            (list (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "waiting worker"))
+                  (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
                   (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
@@ -424,7 +452,8 @@ after it."
          (width (or romacs-list-drawn-width 55))
          (undo (and romacs-agent-board--settled-undo t))
          (key (list (romacs-key-hint-generation) romacs-agent-board--settled
-                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
+                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key)
+                    (and (plist-get row :worker-asks) t) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
             (cons key (romacs-agent-board--footer-string width row romacs-agent-board--finished-count))))
@@ -436,6 +465,7 @@ after it."
   :doc "Keys of the agent board, besides `special-mode''s."
   :parent romacs-list-mode-map
   "RET" #'romacs-agent-board-open "c" #'romacs-agent-board-new
+  "w" #'romacs-agent-board-open-worker
   "a" #'romacs-agent-board-approve "A" #'romacs-agent-board-adopt
   "i" #'romacs-agent-board-interrupt "k" #'romacs-agent-board-stop
   "r" #'romacs-agent-board-resume "h" #'romacs-agent-board-history
@@ -453,7 +483,8 @@ after it."
   :description "Agents" :exit-key "C-g"
   :group "Sessions" romacs-agent-board-open "Open" romacs-agent-board-new "New session"
   romacs-agent-board-resume "Resume" romacs-agent-board-history "History"
-  :group "Running" romacs-agent-board-approve "Approve" romacs-agent-board-adopt "Adopt"
+  :group "Running" romacs-agent-board-open-worker "Open waiting worker"
+  romacs-agent-board-approve "Approve" romacs-agent-board-adopt "Adopt"
   romacs-agent-board-interrupt "Interrupt" romacs-agent-board-stop "Stop"
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
