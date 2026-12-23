@@ -492,6 +492,27 @@ left point on, unless the user moves off it.  With nil, give up."
         (and id (not (romacs-agent-board--return id)) (romacs-agent-board--more-to-read-p)
              (cons id (plist-get (romacs-list-row) :id)))))
 
+(defvar-local romacs-agent-board--lost nil
+  "Windows whose selection vanished, as (WINDOW REPLACEMENT LOST-ID).")
+
+(defun romacs-agent-board--window-id (window)
+  (save-excursion
+    (goto-char (window-point window))
+    (plist-get (romacs-list-row) :id)))
+
+(defun romacs-agent-board--paint (buffer rows width reuse)
+  "Render ROWS in BUFFER at WIDTH with REUSE, guarding displaced selections."
+  (let ((before (mapcar (lambda (win) (cons win (romacs-agent-board--window-id win)))
+                        (romacs-list-windows buffer))))
+    (romacs-list-render buffer rows width reuse)
+    (setq romacs-agent-board--lost
+          (cl-loop for (win . old) in before
+                   for entry = (assq win romacs-agent-board--lost)
+                   for now = (romacs-agent-board--window-id win)
+                   for lost = (if (and old (not (equal now old))) old
+                                (and (equal old (cadr entry)) (nth 2 entry)))
+                   when lost collect (list win now lost)))))
+
 (defun romacs-agent-board--render (buffer &optional columns refresh)
   "Draw BUFFER's board COLUMNS wide, by default as wide as its windows.
 On REFRESH keep unchanged rows of the same source and layout."
@@ -513,7 +534,7 @@ On REFRESH keep unchanged rows of the same source and layout."
             (if romacs-agent-board--settled 0 (cl-count-if #'romacs-agent-board--finished-p rows))
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
-      (romacs-list-render buffer rows width reuse)
+      (romacs-agent-board--paint buffer rows width reuse)
       (when romacs-agent-board--wanted (romacs-agent-board--await (and (equal at (car romacs-agent-board--wanted)) at)))
       ;; Another turn may have held the board, a filter being typed, and the
       ;; draw have waited for it: these ROWS are then of the view before.

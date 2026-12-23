@@ -38,10 +38,27 @@
                (romacs-agent-log-source-commands-p (or romacs-agent-board--drawn-source romacs-agent-board-source)))
     (user-error "These sessions are another machine's: shown, not acted on from here")))
 
+(defun romacs-agent-board--acknowledge ()
+  "Accept the selected window's current row."
+  (setq romacs-agent-board--lost (assq-delete-all (selected-window) romacs-agent-board--lost)))
+
+(defun romacs-agent-board--select ()
+  "Accept a deliberate move to a new row."
+  (when-let* ((entry (assq (selected-window) romacs-agent-board--lost))
+              ((not (equal (cadr entry) (plist-get (romacs-list-row) :id)))))
+    (setq romacs-agent-board--lost (delq entry romacs-agent-board--lost))))
+
+(defun romacs-agent-board--selected-row ()
+  "Require a deliberate selection if the previous row disappeared."
+  (romacs-agent-board--select)
+  (when (assq (selected-window) romacs-agent-board--lost)
+    (user-error "That thread left the board. Move to a row or refresh to select it"))
+  (romacs-list-row))
+
 (defun romacs-agent-board--session ()
   "The session on this item, to act on."
   (romacs-agent-board--acting)
-  (romacs-agent-board--live (or (plist-get (romacs-list-row) :summary) (user-error "No thread on this line"))))
+  (romacs-agent-board--live (or (plist-get (romacs-agent-board--selected-row) :summary) (user-error "No thread on this line"))))
 
 (defconst romacs-agent-board--here '(display-buffer-same-window)
   "Where what the board opens shows: in its window (or the user's, from a drawer).")
@@ -61,7 +78,7 @@
   "Open the thread on this item, the transcript read-only, or expand
 all transcripts."
   (interactive nil romacs-agent-board-mode)
-  (romacs-agent-board--open-row (or (romacs-list-row) (user-error "Nothing on this line"))))
+  (romacs-agent-board--open-row (or (romacs-agent-board--selected-row) (user-error "Nothing on this line"))))
 
 (defun romacs-agent-board-mouse-open (event)
   "Select and open the board item clicked by mouse EVENT."
@@ -71,6 +88,7 @@ all transcripts."
     (when-let* ((bounds (romacs-list-row-bounds)))
       (goto-char (car bounds))
       (romacs-list-highlight)
+      (romacs-agent-board--acknowledge)
       (romacs-agent-board-open))))
 
 (defun romacs-agent-board-scroll-up ()
@@ -115,7 +133,7 @@ all transcripts."
   "Resume this thread, or go on with this transcript as a thread."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
-  (let ((row (romacs-list-row)))
+  (let ((row (romacs-agent-board--selected-row)))
     (if (eq (plist-get row :kind) 'history)
         (romacs-agent-history-resume (plist-get row :item) romacs-agent-board--here)
       (romacs-agent-resume (romacs-agent-board--session)))))
@@ -131,7 +149,8 @@ all transcripts."
   "Hide this thread in Settled or restore it.  Keep unfinished drafts open."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
-  (let* ((row (romacs-list-row))
+  (let* ((win (selected-window))
+         (row (romacs-agent-board--selected-row))
          (summary (or (plist-get row :summary) (user-error "No thread on this line")))
          (id (romacs-agent-summary-id summary))
          (was-settled (eq (plist-get row :key) 'settled)))
@@ -139,6 +158,9 @@ all transcripts."
     (unless was-settled
       (push (list id) romacs-agent-board--settled-undo))
     (romacs-agent-board--redraw t)
+    (when-let* ((entry (assq win romacs-agent-board--lost))
+                ((equal id (nth 2 entry))))
+      (setq romacs-agent-board--lost (delq entry romacs-agent-board--lost)))
     (unless was-settled
       (if (romacs-agent-board--live-workers-p summary)
           (message "Delegated tasks are still at work. Their results will wait until you bring this thread back.")
@@ -190,7 +212,7 @@ all transcripts."
   "Start a new thread on SOURCE, offering this item's project directory."
   (interactive (list (romacs-agent-board--read-machine)) romacs-agent-board-mode)
   (let* ((source (or source romacs-agent-board-source))
-         (row (romacs-list-row))
+         (row (romacs-agent-board--selected-row))
          (shown (or romacs-agent-board--drawn-source romacs-agent-board-source))
          (cwd (and (eq source shown)
                    (cond ((plist-get row :summary) (romacs-agent-summary-cwd (plist-get row :summary)))
@@ -224,7 +246,8 @@ all transcripts."
 `romacs-agent-board--redraw'."
   (unless (romacs-desktop-view-supersede)
     (setq romacs-agent-board--wanted nil)
-    (romacs-agent-board--redraw listing-changed)))
+    (romacs-agent-board--redraw listing-changed)
+    (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board-filter ()
   "Show only threads whose title, project, provider, or model match every word.
@@ -247,7 +270,7 @@ A parent:ID term matches threads directly delegated by session ID."
 (defun romacs-agent-board-narrow-project ()
   "Show only the threads of this item's project, or all of them again."
   (interactive nil romacs-agent-board-mode)
-  (let ((row (romacs-list-row)))
+  (let ((row (romacs-agent-board--selected-row)))
     (setq romacs-agent-board--project
           (unless romacs-agent-board--project
             (or (plist-get row :cwd) (user-error "No project on this line")))
@@ -289,6 +312,7 @@ after it."
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, as the store is now (`romacs-agent-board--start-over')."
   (unless (romacs-desktop-view-refill)
+    (romacs-agent-board--acknowledge)
     (romacs-agent-board--start-over)
     (romacs-agent-board--redraw t)
     (romacs-agent-board--catch-up)))
@@ -423,6 +447,7 @@ after it."
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
+  (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
