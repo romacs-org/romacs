@@ -243,9 +243,10 @@ A ring may prune an input but never lowers its request counter."
          ((and (not (romacs-agent-cancelled session)) (romacs-agent--missing-write-p session group)
                (not (memq (car parts) (romacs-agent-queue session)))
                (not (eq (car (gethash (romacs-agent-item-id (car parts)) romacs-agent--submit-drafts)) 'unconfirmed)))
-          ;; Undo the optimistic turn opening, without reopening a turn
-          ;; that replay has already closed.
-          (unless (nth 4 group) (romacs-agent--apply-driver-state session '(:turn-open nil)))
+          ;; Undo only this write's tentative opening, never a harness
+          ;; turn that started or ended while the message was missing.
+          (when (and (not (nth 4 group)) (eq (plist-get (romacs-agent-driver-state session) :turn-open) 'sent))
+            (romacs-agent--apply-driver-state session '(:turn-open nil)))
           (when (and (nth 3 group) (not (romacs-agent-brief session)))
             (setf (romacs-agent-brief session) (nth 3 group)))
           (dolist (item parts)
