@@ -144,9 +144,10 @@ sees, asked of its owner (`romacs-agent-tools--ask-owner').  A
 (defun romacs-agent-tools--turns-kept (session upto)
   "The turns SESSION's records on disk saw end up to seq UPTO, or nil when
 they cannot be told now, or ever (no journal, nor its host's count): the
-turn ends in its journal, and an old chat's in SQLite before its journal's (`romacs-agent-events-seam'), or, its
-journal a copy of some of them, whichever are more.  The journal is
-counted last, and the caller's turn waits for it."
+turn ends in its journal, and an old chat's in SQLite before its
+journal's (`romacs-agent-events-seam'), or, its journal a copy of some of
+them, whichever are more.  The journal is counted last, and the caller's
+turn waits for it."
   (let* ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
          (seam (romacs-agent-events-seam session))
          (in-sqlite (if seam (romacs-agent-events-turns session (and (eql (cdr seam) 0) (car seam))) 0))
