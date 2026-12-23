@@ -176,15 +176,18 @@ answer not handled leaves its session starting)."
     (with-demoted-errors "romacs-agent: reporting a record's failure: %S"
       (romacs-agent--raise session (list :type 'error :text text)))))
 
-(defun romacs-agent--answer-gap (session record &optional ack)
-  "Keep SESSION's claims across a replay gap before RECORD, inclusive for an ACK."
-  (when-let* ((seq (and record (gethash "seq" record)))
-              ((and (integerp seq) (> seq (+ (romacs-agent-seq session) (if ack 0 1)))))
-              (claims (plist-get (romacs-agent-driver-state session) :answered)))
-    (romacs-agent--apply-driver-state session (list :answer-gap claims))))
-
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
+  ;; Only Claude's host tracks every automatic request.  A lost cancellation
+  ;; can leave just the pending send.  Mode recovery lines are local work.
+  (when (and (eq (romacs-agent-harness session) 'claude) record
+             (eql (gethash "attention" record) 0) (eql (gethash "asksBytes" record) 0))
+    (dolist (id (hash-table-keys (romacs-agent-approvals session)))
+      (romacs-agent--apply-record-event session (list :type 'approval-withdrawn :request-id id)))
+    (let* ((owed (plist-get (romacs-agent-driver-state session) :owed))
+           (local (cl-loop for item in owed when (eq (car item) :line) collect item)))
+      (romacs-agent--apply-driver-state session (list :owed local)))
+    (setf (romacs-agent-startup-pending session) nil))
   (romacs-agent--answer-gap session record t)
   (let* ((state (romacs-agent-driver-state session))
          (keep (cl-loop for id in (plist-get state :answer-gap)

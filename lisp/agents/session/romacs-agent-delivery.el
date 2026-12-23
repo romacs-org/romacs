@@ -112,6 +112,13 @@ the turn it was sent into.  The driver decides when it can steer."
   "What a refusal of SESSION, its harness ended, says."
   (format "Session %s has ended. Resume it to continue." (romacs-agent-title session)))
 
+(defun romacs-agent--answer-gap (session record &optional ack)
+  "Keep SESSION's claims across a replay gap before RECORD, inclusive for an ACK."
+  (when-let* ((seq (and record (gethash "seq" record)))
+              ((and (integerp seq) (> seq (+ (romacs-agent-seq session) (if ack 0 1)))))
+              (claims (plist-get (romacs-agent-driver-state session) :answered)))
+    (romacs-agent--apply-driver-state session (list :answer-gap claims))))
+
 (defun romacs-agent--control-ready-p (session connection)
   "Whether SESSION still has the caught-up CONNECTION a control line targets."
   (and (eq connection (romacs-agent-connection session))
