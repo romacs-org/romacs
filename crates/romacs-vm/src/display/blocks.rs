@@ -7,7 +7,7 @@ use super::{Result, ShownText, Value, Vm, mini_window, shown_text::display_in};
 use crate::coordinates::ByteOffset;
 use crate::properties::Key;
 use romacs_display_protocol::px;
-use romacs_layout_input::{Block, Extent, FaceHandle, StretchWidth};
+use romacs_layout_input::{Block, Extent, FaceHandle};
 use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
@@ -15,6 +15,9 @@ use std::ops::Range;
 /// How many boxes can nest.
 const NESTED: usize = 4;
 const RADIUS: f32 = 8.0;
+/// What a block's plist can hold.
+const MEMBERS: [&str; 9] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed"];
+type Members = [Option<Value>; MEMBERS.len()];
 
 /// What one level of a property value asks for: its own value, its `:id`
 /// (nil without one), and the box; none for a malformed one.
@@ -48,8 +51,11 @@ impl Vm {
         let key = Key::ROMACS_BLOCK.symbol();
         let range = shown.range.clone();
         if range.is_empty() || self.char_property_absent(buffer, key, range.clone()) { return Ok(()); }
-        let deciding = self.deciding_keys(key)?;
+        let mut deciding = self.deciding_keys(key)?;
         let mask = self.keys_overlay_mask(buffer, &deciding);
+        // Of the text's runs, only those of a key it has end a piece.
+        let runs = self.text(buffer)?.prop_store().props();
+        deciding.retain(|&key| runs.has_prop_key(crate::store_val::store_key(key)));
         let mut reader = Reader { window, buffer, deciding, mask, levels: FxHashMap::default() };
         let mut found: Vec<Open> = vec![];
         // The levels of the piece before, and the block each goes on in.
@@ -127,8 +133,9 @@ impl Vm {
         let mut levels = vec![];
         for spec in specs.into_iter().take(NESTED) {
             let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == head).and_then(|(_, plist)| self.list_values(plist).ok());
-            let id = plist.as_deref().and_then(|plist| self.block_member(plist, ":id")).unwrap_or(Value::NIL);
-            let look = plist.and_then(|plist| self.block_look(reader.window, &plist, shown));
+            let members = self.block_members(plist.as_deref().unwrap_or_default());
+            let look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
+            let id = members[0].unwrap_or(Value::NIL);
             levels.push(Level { value: spec, id, look });
         }
         reader.levels.insert(value.0, levels.clone());
@@ -139,18 +146,19 @@ impl Vm {
         self.symbol_names.get(value.index_if(7)?.checked_sub(1)?).map(String::as_str)
     }
 
-    /// PLIST's value for the keyword NAME, when it has one.
-    fn block_member(&self, plist: &[Value], name: &str) -> Option<Value> {
-        plist.chunks_exact(2).find(|pair| self.block_symbol(pair[0]) == Some(name)).map(|pair| pair[1])
+    /// PLIST's values for `MEMBERS`, each the first given; none for nil.
+    fn block_members(&self, plist: &[Value]) -> Members {
+        let mut given = [None; MEMBERS.len()];
+        for pair in plist.chunks_exact(2) {
+            let Some(name) = self.block_symbol(pair[0]) else { continue };
+            if let Some(at) = MEMBERS.iter().position(|&member| member == name) { given[at].get_or_insert(pair[1]); }
+        }
+        given.map(|value| value.filter(|&value| value != Value::NIL))
     }
 
-    /// The box PLIST describes; none when a value in it is malformed or
-    /// nothing in it paints.
-    fn block_look(&mut self, window: Value, plist: &[Value], shown: &mut ShownText) -> Option<Block> {
-        if plist.len() % 2 == 1 { return None; }
-        let [face, edge, rail, radius, extent, left, inset, bleed] =
-            [":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed"]
-                .map(|name| self.block_member(plist, name).filter(|&v| v != Value::NIL));
+    /// The box MEMBERS describe; none when one is malformed or nothing in
+    /// it paints.
+    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed]: &Members, shown: &mut ShownText) -> Option<Block> {
         let extent = match extent.map(|v| self.block_symbol(v)) {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
@@ -162,8 +170,8 @@ impl Vm {
             None => (0.0, 0.0),
             Some(v) => { let (h, v) = self.cons_pair_if(v)?; (self.block_size(h)?, self.block_size(v)?) }
         };
-        let left = self.block_width(window, left)?;
-        let inset_right = self.block_width(window, inset)?;
+        let left = self.block_width(left)?;
+        let inset_right = self.block_width(inset)?;
         let [face, rail] = [face, rail].map(|face| face.map(|face| self.block_face(face, shown)));
         (face.is_some() || rail.is_some()).then_some(Block {
             bytes: 0..0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, open: [false; 2],
@@ -180,19 +188,16 @@ impl Vm {
         self.number_value(value).filter(|size| size.is_finite() && *size >= 0.0).map(px::narrow)
     }
 
-    /// VALUE as the width a `(space :width VALUE)' of WINDOW's text has:
-    /// a number of columns, or one of pixels in a list.
-    fn block_width(&mut self, window: Value, value: Option<Value>) -> Option<f32> {
+    /// VALUE as the width a `(space :width VALUE)' has: a number of the
+    /// frame's columns, or one of pixels in a list.
+    fn block_width(&self, value: Option<Value>) -> Option<f32> {
         let Some(value) = value else { return Some(0.0) };
-        let number = self.cons_pair_if(value).filter(|(_, rest)| *rest == Value::NIL).map_or(value, |(pixels, _)| pixels);
-        if self.block_size(number)? == 0.0 { return Some(0.0); }
-        let [space, width] = ["space", ":width"].map(|name| crate::prim::Leaf::new(self).intern(name));
-        let spec = self.list_value(&[space, width, value]);
-        let specs = self.list_value(&[spec]);
-        match crate::prim::Leaf::new(self).row_stretches(window, specs, None).ok()?.into_iter().next()?? {
-            StretchWidth::Width { width, .. } => Some(px::signed(width)),
-            StretchWidth::AlignTo(_) => None,
-        }
+        let (number, unit) = match self.cons_pair_if(value) {
+            Some((pixels, rest)) => ((rest == Value::NIL).then_some(pixels)?, 1),
+            None => (value, self.window_state.column),
+        };
+        let width = self.number_value(number)? * f64::from(unit);
+        (width.is_finite() && width >= 0.0).then(|| px::signed(px::truncate64(width)))
     }
 
     /// FOUND, in buffer bytes, as the blocks SHOWN's text shows: the outer

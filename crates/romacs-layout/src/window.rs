@@ -187,7 +187,7 @@ impl Placed {
             bytes: seen.start + row.restart.at..text_end + usize::from(!row.continued && seen.newline), text_end,
             top: area.y + self.y, bottom: area.y + self.y + row.height,
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
-            reordered: row.spans.is_some().then(|| row.ops.clone()).flatten(),
+            row: row.ops.clone(), reordered: row.spans.is_some(),
         }
     }
 }

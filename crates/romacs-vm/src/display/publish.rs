@@ -1,14 +1,14 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
 use super::display_trigger::OwnBand;
-use super::{Bands, Graph, ShownText, WindowFaces, shown_rows};
+use super::{Bands, ShownText, WindowFaces, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
-use romacs_face::BoundedDatum;
+use super::read_copy::ReadCopy;
 use romacs_layout_input::{BandStretches, FaceHandle, Faces, TextSlice, WindowSnapshot};
 use std::sync::Arc;
 
 /// Copies of the lists a conversion read, each with its value as read.
-type ReadCopies = Vec<(Value, BoundedDatum)>;
+type ReadCopies = Vec<(Value, ReadCopy)>;
 
 /// A window conversion owns its mutable dependencies until publication.
 /// VALUES is None after reading a form or variable no copy can compare.
@@ -252,7 +252,7 @@ pub(super) struct Shown {
     pub(super) elements: Option<shown_rows::Elements>,
     /// The lists and vectors its conversion read, as data
     /// (`read_as_published`); none where one could not be copied.
-    pub(super) read: Option<Vec<(Value, BoundedDatum)>>,
+    pub(super) read: Option<ReadCopies>,
     /// The in-place writes to shown strings (`DisplayState::string_writes`)
     /// when it showed one, before, after or in place of text.
     pub(super) strings: Option<u64>,
@@ -578,21 +578,10 @@ impl Vm {
         }
         shown.bits.insert(string.0);
     }
-    /// VALUE, a list or a vector of glyphs, as data: none where it is too
-    /// large or holds what no copy compares.
-    fn read_copy(&self, value: Value) -> Option<BoundedDatum> {
-        match self.object_if(value) {
-            Some(Object::Vector(items)) => {
-                let items = items.iter().map(|item| BoundedDatum::from_graph(&Graph(self), item.0).ok().map(|d| (*d).clone())).collect::<Option<Vec<_>>>()?;
-                BoundedDatum::new(&romacs_face::Datum::List(items)).ok()
-            }
-            _ => BoundedDatum::from_graph(&Graph(self), value.0).ok(),
-        }
-    }
     /// Copies of what the conversion under way read (`note_read`) and of the
     /// lists KEY's variables name, with their values: none where one has no
     /// copy, and the window is not reused.
-    fn read_copies(&mut self, key: &ShownKey) -> Option<Vec<(Value, BoundedDatum)>> {
+    fn read_copies(&mut self, key: &ShownKey) -> Option<ReadCopies> {
         let conversion = self.display_state.conversion.as_mut()?;
         let mut values = conversion.values.take()?;
         if conversion.collections.is_some_and(|noted| noted != key.collections) { return None; }
@@ -615,7 +604,7 @@ impl Vm {
     pub(crate) fn read_as_published(&self, id: u64) -> bool {
         self.display_state.shown.get(&id).is_some_and(|shown| shown.strings.is_none_or(|writes| writes == self.display_state.string_writes)
             && shown.images.is_none_or(|removals| removals == self.images.removals())
-            && shown.read.as_ref().is_some_and(|read| read.iter().all(|(value, copy)| self.read_copy(*value).as_ref() == Some(copy))))
+            && shown.read.as_ref().is_some_and(|read| read.iter().all(|(value, copy)| self.reads_as(*value, copy))))
     }
     /// GNU redisplay's shortcut for the window in ROOT when nothing it shows
     /// changed since its last full snapshot (`ShownKey`) and point is where

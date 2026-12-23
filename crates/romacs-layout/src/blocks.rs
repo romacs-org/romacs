@@ -22,8 +22,17 @@ pub(crate) struct Line {
     pub(crate) left: Option<f32>,
     pub(crate) right: f32,
     pub(crate) rtl: bool,
-    /// Its glyphs, when they are not in the order of their bytes.
-    pub(crate) reordered: Option<Arc<DisplayRow>>,
+    /// Its glyphs, and whether they are not in the order of their bytes.
+    pub(crate) row: Option<Arc<DisplayRow>>,
+    pub(crate) reordered: bool,
+}
+
+impl Line {
+    /// Where the glyph that starts at BYTE is; none when no glyph does.
+    fn glyph_at(&self, byte: usize) -> Option<f32> {
+        let at = u32::try_from(byte.checked_sub(self.bytes.start)?).ok()?;
+        self.row.as_ref()?.glyphs.iter().find(|glyph| glyph.byte == at).map(|glyph| self.origin + glyph.x)
+    }
 }
 
 /// Where a line's byte starts, from the line's number and the byte.
@@ -74,6 +83,11 @@ fn tall(block: &Block, lines: &[Line], covered: Range<usize>) -> (f32, f32) {
 fn fitted(block: &Block, area: Rect, (gutter, covered): (f32, Range<usize>), lines: &[Line], edge: &mut Edge<'_>) -> Result<(f32, f32), String> {
     let mut reach: Option<(f32, f32)> = None;
     for at in covered.clone() {
+        // Where its text starts is no matter to a line read from the left.
+        if let Some(right) = reading_end(&lines[at], at, &block.bytes, edge)? {
+            reach = Some(reach.map_or((right, right), |(l, r)| (l.min(right), r.max(right))));
+            continue;
+        }
         for (left, right) in runs(&lines[at], at, &block.bytes, edge)? {
             reach = Some(reach.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
         }
@@ -85,14 +99,32 @@ fn fitted(block: &Block, area: Rect, (gutter, covered): (f32, Range<usize>), lin
     } else { (line.origin + gutter + block.left, right) })
 }
 
+/// Where the text of BYTES ends on LINE, number AT, which is read from the
+/// left; none for another line, or with none of the text on it.
+fn reading_end(line: &Line, at: usize, bytes: &Range<usize>, edge: &mut Edge<'_>) -> Result<Option<f32>, String> {
+    let (from, to) = (bytes.start.max(line.bytes.start), bytes.end.min(line.text_end));
+    if from >= to || line.reordered || line.rtl { return Ok(None); }
+    ending(line, at, to, edge).map(Some)
+}
+
+/// Where what comes before byte TO of LINE, number AT, ends.
+fn ending(line: &Line, at: usize, to: usize, edge: &mut Edge<'_>) -> Result<f32, String> {
+    if to == line.text_end { Ok(line.right) } else { starting(line, at, to, edge) }
+}
+
+/// Where byte BYTE of LINE, number AT, starts: its glyph says, else EDGE.
+fn starting(line: &Line, at: usize, byte: usize, edge: &mut Edge<'_>) -> Result<f32, String> {
+    line.glyph_at(byte).map_or_else(|| edge(at, byte), Ok)
+}
+
 /// The stretches of LINE, number AT, the text of BYTES takes, left to
 /// right: one, unless the line is reordered.
 fn runs(line: &Line, at: usize, bytes: &Range<usize>, edge: &mut Edge<'_>) -> Result<Vec<(f32, f32)>, String> {
     let (from, to) = (bytes.start.max(line.bytes.start), bytes.end.min(line.text_end));
     if from >= to { return Ok(vec![]); }
-    if let Some(row) = &line.reordered { return Ok(reordered(line, row, &(from..to))); }
-    let left = match line.left.filter(|_| from == line.bytes.start) { Some(left) => left, None => edge(at, from)? };
-    let right = if to == line.text_end { line.right } else { edge(at, to)? };
+    if line.reordered && let Some(row) = &line.row { return Ok(reordered(line, row, &(from..to))); }
+    let left = match line.left.filter(|_| from == line.bytes.start) { Some(left) => left, None => starting(line, at, from, edge)? };
+    let right = ending(line, at, to, edge)?;
     Ok(if left < right { vec![(left, right)] } else { vec![] })
 }
 
