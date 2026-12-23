@@ -289,6 +289,10 @@ The next goes into the turn it began.  The death was seen, or not yet."
             (romacs-agent-dead-host-tests--settle)
             (should (= (romacs-agent-dead-host-tests--told run) 1)))))))))
 
+(ert-deftest romacs-agent-dead-host-renew-after-no-turn-resumed ()
+  (let ((session (romacs-agent--make :id "cut" :title "test" :harness 'claude :state 'idle :interrupted t)))
+    (should (string-match-p "send a message" (cadr (should-error (romacs-agent-renew session) :type 'user-error))))))
+
 (ert-deftest romacs-agent-dead-host-resumed-for-none-goes-on-with-its-turn ()
   "Resumed for no message, a harness takes up the turn it was cut in."
   (romacs-agent-dead-host-tests--with

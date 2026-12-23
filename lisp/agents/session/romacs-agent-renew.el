@@ -166,7 +166,7 @@ its turn is on its way."
     (user-error "%s cannot renew a conversation" (romacs-agent--harness-get session :display)))
   (romacs-agent-renew--check-obstacle session)
   (when (romacs-agent-interrupted session)
-    (user-error "Finish the interrupted turn in %s before renewing" (romacs-agent-title session)))
+    (user-error "The turn in %s was interrupted. If it did not resume, send a message before renewing" (romacs-agent-title session)))
   (when (or (not (romacs-agent--harness-free-p session)) (romacs-agent-pending-selection session) (romacs-agent-renew--unechoed-p session))
     (user-error "Session %s is busy. Wait for the turn or settings change to finish before renewing" (romacs-agent-title session)))
   (when (romacs-agent--held-p session)
