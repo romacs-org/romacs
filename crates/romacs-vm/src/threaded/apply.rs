@@ -144,6 +144,22 @@ fn apply_leaf(mut e: Eng<'_, '_>, pc: Pc<'_>, start: usize, argc: usize, leaf: p
     if e.vm.mutator.deferred_writes.is_empty() { dispatch_hot(e, Hot::After(pc)) } else { drain_after(e, pc) }
 }
 
+/// Raise ERROR, why the ARGC arguments of `apply` at START were not spread:
+/// their count, the list, or a poll's escape, as `primitive_value` raises it.
+#[cold]
+#[inline(never)]
+fn spread_failed(e: &mut Engine<'_>, start: usize, argc: usize, mut error: String) {
+    if argc == 0 { return legacy_failed(e, Primitive::Apply, start, argc, error); }
+    if error != crate::quit::ESCAPED {
+        match e.vm.spread_fault(e.vm.mutator.stack[start + argc - 1]) {
+            Ok(fault) => e.escape = Some({ let (condition, data) = e.vm.fault(fault); super::Escape::Signal(condition, data) }),
+            Err(escaped) => error = escaped,
+        }
+    }
+    if error == crate::quit::ESCAPED { e.take_propagated_escape(); }
+    e.error = Some(error);
+}
+
 /// Spread `apply`'s arguments at AT, the caller's end, where the callee's
 /// window will start; `None` after recording the error. A spread the file
 /// cannot hold grows it first, rebasing every activation (offsets are
@@ -182,14 +198,7 @@ pub(super) fn t2_prepare_apply(
                 r = rebased;
             }
             Err(error) => {
-                // A poll's escape behind the spread's text, raised as
-                // `primitive_value` raises it.
-                if error == crate::quit::ESCAPED {
-                    e.take_propagated_escape();
-                    e.error = Some(error);
-                } else {
-                    legacy_failed(e, Primitive::Apply, start, argc, error);
-                }
+                spread_failed(e, start, argc, error);
                 return (std::ptr::null_mut(), 0);
             }
         }

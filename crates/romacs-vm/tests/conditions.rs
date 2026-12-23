@@ -117,7 +117,8 @@ fn signalled(vm: &mut Vm, call: &str) -> String {
     vm.eval_source(&source).and_then(romacs_vm::Local::display).unwrap_or_else(|error| panic!("{call}: {error}"))
 }
 
-/// GNU `funcall_subr`: the subr and the count.
+/// The subr and the count, as GNU `funcall_subr` signals. In GNU a direct
+/// call, the first here, names the symbol instead (`eval_sub`).
 #[test]
 fn a_miscounted_throw_or_signal_names_its_subr() {
     let mut vm = Vm::new();

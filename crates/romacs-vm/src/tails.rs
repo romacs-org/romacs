@@ -95,6 +95,22 @@ impl Vm {
         if tail == Value::NIL { TailEnd::Proper(count) } else { TailEnd::Dotted(tail) }
     }
 
+    /// What GNU's `list_length` signals for LIST, which `apply` could not
+    /// spread: walked again, polled as the spread was (`walk_list`).
+    pub(crate) fn spread_fault(&mut self, list: Value) -> Result<Fault> {
+        let mut tail = list;
+        let mut walk = TailWalk::new(list);
+        while let Some((_, next)) = self.cons_pair_if(tail) {
+            tail = next;
+            match walk.checked_step(tail) {
+                Ok(steps) if tail_poll_due(steps) => self.kernel_poll::<true>()?,
+                Ok(_) => {}
+                Err(circular) => return Ok(circular),
+            }
+        }
+        Ok(Fault::Wrong("listp", tail))
+    }
+
     fn is_array(&self, v: Value) -> bool {
         self.str_view(v).is_some() || matches!(self.object_if(v), Some(data::Object::Vector(_) | data::Object::BoolVector(_)))
     }
@@ -109,7 +125,7 @@ impl Vm {
         argc: usize,
         error: &str,
     ) -> Option<Fault> {
-        use Primitive::{Append, Apply, Length, Member, Memq, Nreverse};
+        use Primitive::{Append, Length, Member, Memq, Nreverse};
         if error == "wrong primitive arity" && reports_subr_arity(p) {
             return Some(Fault::WrongNumberOfArguments(p.value(), Value::integer(argc).ok()?));
         }
@@ -137,12 +153,6 @@ impl Vm {
                     Fault::Wrong("arrayp", x)
                 })
             }
-            // Fapply measures its last argument with `list_length`.
-            Apply => match self.gnu_tails(arg(argc.checked_sub(1)?)) {
-                TailEnd::Proper(_) => None,
-                TailEnd::Dotted(t) => Some(Fault::Wrong("listp", t)),
-                TailEnd::Circular(t) => Some(Fault::Circular(t)),
-            },
             Memq if error.contains("circular") => self.circular_tail_fault(arg(1)),
             Member if error == "circular list" => self.circular_tail_fault(arg(1)),
             // concat_to_list checks each argument but the last, in order.

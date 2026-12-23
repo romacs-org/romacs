@@ -18,8 +18,8 @@ fn apply_spreads_beyond_the_initial_reserve() {
     }
 }
 
-/// GNU's `list_length` names the tail it stopped at, and a call of `apply`
-/// with nothing names the subr.
+/// GNU's `list_length` names the tail it stopped at, and a `funcall` of
+/// `apply` with nothing names the subr.
 #[test]
 fn a_failed_spread_names_what_ended_it() {
     let mut vm = Vm::new();
