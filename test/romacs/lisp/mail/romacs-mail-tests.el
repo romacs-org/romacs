@@ -808,6 +808,16 @@ and `fake-toasts'."
                      do (should (string-suffix-p body (string-trim-right draft))))
             (mapc #'kill-buffer (list inner outer))))))))
 
+;; A package can send without `message-send', and look at the mark after.
+(ert-deftest romacs-mail-message-marks-each-send-once ()
+  (dolist (send (list #'message-send-mail (lambda () (message-send-via-mail nil))))
+    (with-temp-buffer
+      (insert "From: me@example.org\nTo: a@example.org\nSubject: s\n" mail-header-separator "\nbody\n")
+      (message-mode)
+      (cl-letf (((symbol-function 'message--send-mail-maybe-partially) #'ignore))
+        (funcall send))
+      (should (equal message-sent-message-via '(mail))))))
+
 ;; A failed message can go again from its file or from its reopened draft.
 (ert-deftest romacs-mail-send-retries-a-failed-message-once ()
   (dolist (retry '(resend draft agent))
