@@ -20,8 +20,9 @@
   "Where a session works and what it was told.
 USED is ((ROOT CALLS . TIME)...), how many tool calls went to a worktree
 and when the last did, latest first.  TOLD is ((LEAD . MEETINGS)...),
-which it was told it shares with a colleague (`romacs-agent-colleagues--strong').  UNSAVED when its file
-does not say so yet."
+what it was told it shares with a colleague, each meeting as
+`romacs-agent-colleagues--strong' has it.  UNSAVED when its file does not
+say so yet."
   used told unsaved)
 
 (defvar romacs-agent-places--known (make-hash-table :test #'equal)
