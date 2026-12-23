@@ -25,41 +25,6 @@ fn definition_spans_do_not_interpret_dynamic_loads() {
 }
 
 #[test]
-fn native_declarations_exclude_custom_and_face_load_sites() {
-    on_evaluator(|| {
-        let dir = std::env::temp_dir().join(format!("romacs-native-loadup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("loadup.el"), "(load \"custom\")\n(load \"cus-face\")\n(load \"faces\")\n").unwrap();
-        for name in ["custom", "cus-face", "faces"] {
-            std::fs::write(dir.join(format!("{name}.el")), "(error \"excluded source executed\")").unwrap();
-        }
-        let mut vm = Vm::new();
-        let report = drive(&mut vm, &dir).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(report.native(), 3);
-        assert_eq!(report.complete(), 0);
-        assert_eq!(report.partial(), 0);
-        assert!(report.form_failures.is_empty());
-        assert!(vm.load_report()["steps"].as_array().unwrap().is_empty());
-        assert_eq!(vm.eval_source("(progn (defcustom native-option 7 \"Option\" :type 'integer) native-option)").unwrap().display().unwrap(), "7");
-    });
-}
-
-#[test]
-fn scoped_line_definitions_preserve_source_and_existing_commands() {
-    let mut vm = Vm::new();
-    let source = "(error \"unrelated declaration must not run\")\n(defun move-beginning-of-line-extra () 99)\n(defun move-beginning-of-line (arg) (interactive \"p\") (+ arg 7))\n(defun move-end-of-line (arg) (interactive \"p\") (+ arg 11))\n";
-    assert_eq!(load_line_command_definitions(&mut vm, source).unwrap(),
-               [("move-beginning-of-line".into(), 3), ("move-end-of-line".into(), 4)]);
-    assert_eq!(vm.eval_source("(list (move-beginning-of-line 1) (move-end-of-line 2))").unwrap().display().unwrap(), "(8 13)");
-    assert_eq!(vm.eval_source("(fboundp 'move-beginning-of-line-extra)").unwrap().display().unwrap(), "nil");
-    assert!(load_line_command_definitions(&mut vm, "(defun move-beginning-of-line (arg) 99)").unwrap().is_empty());
-    assert_eq!(vm.eval_source("(move-beginning-of-line 1)").unwrap().display().unwrap(), "8");
-    let mut empty = Vm::new();
-    assert!(load_line_command_definitions(&mut empty, "(defun move-beginning-of-line () 1) (defun move-beginning-of-line () 2)").unwrap_err().contains("ambiguous"));
-}
-
-#[test]
 fn load_sites_character_escapes_preserve_form_boundaries() {
     for literal in [r"?\n", r"?\s", r"?\(", r"?\)", r#"?\""#, r"?\\",
                     r"?\C-m", r"?\C-\(", r"?\M-\^@", r"?\^H", r"?\λ", "?λ"] {
@@ -105,41 +70,9 @@ fn load_sites_skip_strings_comments_and_characters() {
                r#"(condition-case nil (romacs-loadup--load 3 "three") (file-error (romacs-loadup--load 4 "four.el")))"#);
 }
 
-/// The drive ends at loadup.el's `(eval top-level t)`: `normal-top-level`
-/// does not run, and the subdirs step it would have taken is the drive's.
-#[test]
-fn the_drive_stops_before_normal_top_level() {
-    on_evaluator(|| {
-        let dir = std::env::temp_dir().join(format!("romacs-top-level-boundary-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for name in ["a", "b", "obsolete", "term"] {
-            std::fs::create_dir_all(dir.join(name)).unwrap();
-        }
-        let dir = dir.canonicalize().unwrap();
-        let expected: Vec<String> = ["", "b", "a", "obsolete"].iter()
-            .map(|name| if name.is_empty() { dir.clone() } else { dir.join(name) })
-            .map(|path| path.to_string_lossy().into_owned()).collect();
-        // As the reader reads it: with a comment inside, and GNU 27.1's
-        // one-argument spelling.
-        for form in ["(eval top-level t)", "(eval top-level ; the dialect\n t)", "(eval top-level)"] {
-            std::fs::write(dir.join("loadup.el"),
-                format!("(defun normal-top-level () (setq top-level-ran t))\n(setq top-level '(normal-top-level))\n{form}\n")).unwrap();
-            let mut vm = Vm::new();
-            let report = drive(&mut vm, &dir).unwrap();
-            let ran = vm.eval_source("(boundp 'top-level-ran)").unwrap().display().unwrap();
-            assert_eq!(ran, "nil", "normal-top-level ran during the drive: {form}");
-            assert!(report.form_failures.is_empty(), "{form}: {:?}", report.form_failures);
-            assert_eq!(load_path_of(&mut vm), expected, "{form}");
-            assert_eq!(report.subdirs, [dir.to_string_lossy().into_owned()], "{form}");
-            assert_eq!(report.load_path_len, expected.len(), "{form}");
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    });
-}
-
 /// The deviation and the regime, on files whose behaviour is known:
 /// a failing FORM ends its FILE (GNU's readevalloop), a failing load SITE
-/// does not end the drive (romacs's deviation), a false condition never
+/// does not end the drive (Romacs's deviation), a false condition never
 /// calls its site, and loadup's own `file-error` handler still runs.
 #[test]
 fn failed_form_ends_its_file_but_not_the_drive() {
@@ -166,7 +99,7 @@ fn failed_form_ends_its_file_but_not_the_drive() {
     let (report, vars) = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_collection_floor(1);
-        let report = drive(&mut vm, &dir).unwrap();
+        let report = drive_bootstrap(&mut vm, &dir.join("loadup.el"), std::slice::from_ref(&dir)).unwrap();
         let v = vm.eval_source("(list (boundp 'a-2) (boundp 'b-1) (boundp 'b-3) (boundp 'c-1) (boundp 'd-1) (boundp 'e-1) (boundp 'f-1))").unwrap();
         (report, v.display().unwrap())
     });
@@ -195,33 +128,25 @@ fn load_path_of(vm: &mut Vm) -> Vec<String> {
     }).collect()
 }
 
-/// The drive runs a runtime tree's loadup.el on the load path its
-/// layout declares, and leaves it so: GNU's subdirs step is for GNU's
-/// original tree only.  A library is found by name in its directory;
-/// an input method of quail/ only through its parent, as GNU -Q finds
-/// leim/quail/'s.
+/// The chain leaves the load path its runtime tree's layout declares.  A
+/// library is found by name in its directory; an input method of quail/
+/// only through its parent, as GNU -Q finds leim/quail/'s.
 #[test]
 fn loadup_keeps_the_runtime_trees_declared_load_path() {
-    let dir = crate::startup::lisp_dir().canonicalize().unwrap();
-    let in_vm = dir.clone();
-    let (org, calendar, absent, nested, path) = on_evaluator(move || {
-        let mut vm = Vm::new();
-        drive(&mut vm, &in_vm).unwrap();
-        let mut ask = |s: &str| vm.eval_source(s).and_then(romacs_vm::Local::display)
-            .unwrap_or_else(|e| format!("lookup error: {e}"));
-        let found = (ask("(locate-file-internal \"org\" load-path '(\".elc\" \".el\"))"), ask("(locate-file-internal \"calendar\" load-path '(\".elc\" \".el\"))"),
-                     ask("(list (locate-file-internal \"xterm\" load-path '(\".elc\" \".el\")) (locate-file-internal \"latin-pre\" load-path '(\".elc\" \".el\")))"),
-                     ask("(locate-file-internal \"quail/latin-pre\" load-path '(\".elc\" \".el\"))"));
-        (found.0, found.1, found.2, found.3, load_path_of(&mut vm))
+    let dir = crate::startup::lisp_root(&crate::startup::lisp_dir()).unwrap();
+    let (found, path) = on_evaluator(|| {
+        let (mut vm, _) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
+        let found = ["org", "calendar", "xterm", "latin-pre", "quail/latin-pre"].map(|library| {
+            vm.eval_source(&format!("(locate-file-internal {library:?} load-path '(\".elc\" \".el\"))")).unwrap().display().unwrap()
+        });
+        (found, load_path_of(&mut vm))
     });
     let quoted = |rel: &str| format!("{:?}", dir.join(rel).to_string_lossy());
-    assert_eq!(org, quoted("org/org.el"), "Org is not findable after loadup: load-path {path:?}");
-    assert_eq!(calendar, quoted("calendar/calendar.el"), "{path:?}");
-    assert_eq!(absent, "(nil nil)", "{path:?}");
-    assert_eq!(nested, quoted("international/quail/latin-pre.el"), "{path:?}");
-    let declared: Vec<String> = crate::lisp_layout::own_load_path(&dir).unwrap().iter()
+    assert_eq!(found, [quoted("org/org.el"), quoted("calendar/calendar.el"), "nil".into(), "nil".into(),
+                       quoted("international/quail/latin-pre.el")], "{path:?}");
+    let declared: Vec<String> = crate::startup::bundled_load_path(&dir).unwrap().iter()
         .map(|p| p.to_string_lossy().into_owned()).collect();
-    assert_eq!(path, declared, "load-path after loadup is the runtime tree's");
+    assert_eq!(path, declared, "load-path after the chain is the runtime tree's");
 }
 
 /// The text `update-subdirs` writes around its `$subdirs` string.

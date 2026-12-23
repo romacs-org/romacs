@@ -31,7 +31,7 @@ fn bold_rows_measure_and_lay_out_as_gnu() {
         vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "bold-metrics");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         // Match GNU's per-window mode line and zero tab-line height (VM2-PANE-HEADER).
         vm.eval_source("(romacs-classic-chrome 1)").unwrap();
         let engine = std::rc::Rc::new(std::cell::RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));

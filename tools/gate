@@ -621,7 +621,7 @@ def feature_commands(feature, binaries, expr, flags, nextest, threads, repeat):
 # can open a GPU device for DMA-BUF import even with no display in the environment.
 BATCH = (
     "binary_id(/^romacs-gui-oracle::oracle$/) | "
-    "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo|eval_last_sexp"
+    "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo"
     "|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | "
     "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets$"
     "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|oob_defaults|world_build"

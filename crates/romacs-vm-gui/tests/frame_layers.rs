@@ -44,7 +44,7 @@ fn on_loadup(test: impl FnOnce(&mut Vm) + Send + 'static) {
             format!("HOME={}", home.display()), format!("XDG_CONFIG_HOME={}", home.join("config").display()))).unwrap();
         // The session opens the display it finds attached, as the GUI's does.
         vm.set_display_host(Some(Box::new(Pgtk)));
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.set_host_input(Some(Box::new(Display)));
         test(&mut vm);
         let _ = std::fs::remove_dir_all(&home);

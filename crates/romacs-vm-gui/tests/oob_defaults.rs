@@ -57,8 +57,8 @@ fn session(name: &str, quick: bool) -> (Vm, std::path::PathBuf) {
     std::fs::create_dir_all(home.join("config/romacs")).unwrap();
     std::fs::write(home.join("config/romacs/history"), "(setq extended-command-history '(\"oob-history-command\"))\n").unwrap();
     std::fs::write(home.join("config/romacs/recentf.eld"), "(setq recentf-list '(\"/oob/kept.txt\"))\n").unwrap();
-    startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
-    startup::before_init(&mut vm, startup::Launch::Loadup, quick).unwrap();
+    startup::initialize_loadup(&mut vm, None).unwrap();
+    startup::before_init(&mut vm, quick).unwrap();
     (vm, home)
 }
 

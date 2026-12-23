@@ -1550,12 +1550,6 @@ If not nil and not t, move to limit of search and return nil."
 
 ;; obsolete
 
-(defconst simula-mode-help-address "bug-gnu-emacs@gnu.org"
-  "Address accepting submission of `simula-mode' bug reports.")
-
-(make-obsolete-variable 'simula-mode-help-address 'report-emacs-bug-address
-			"24.4")
-
 (define-obsolete-function-alias 'simula-submit-bug-report
   #'report-emacs-bug "24.4")
 

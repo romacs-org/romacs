@@ -58,7 +58,7 @@
       (if (eq mutation 'rename)
           (progn (should entered) (should-not caught)
                  (should (= 2 (length (gnosis-select '* (if (eq mode 'due)
-                                                            'review-events 'practice-events)))))
+                                                          'review-events 'practice-events)))))
                  (with-current-buffer gnosis-review-buffer-name
                    (should (equal "Foreign same-name draft" (buffer-string)))))
         (should caught)
@@ -67,11 +67,13 @@
         (should (equal before (gnosis-test-summary-owner-evidence)))))))
 
 (ert-deftest gnosis-session-owner-resume-native-window-retirement ()
-  "Resume stops when its buffer changes hands, but follows a rename."
-  (pcase-dolist (`(,mode ,mutation) '((due roundtrip) (practice setup) (due detach)
-                                      (practice rename)))
-    (ert-info ((format "%s %s" mode mutation))
+  (dolist (mode '(due practice))
+    (dolist (mutation '(roundtrip setup detach))
       (gnosis-test-session-owner--resume mode mutation))))
+
+(ert-deftest gnosis-session-owner-resume-native-window-rename ()
+  (dolist (mode '(due practice))
+    (gnosis-test-session-owner--resume mode 'rename)))
 
 (defun gnosis-test-session-owner--navigation (mode operation occurrence)
   "Retire MODE's batch after OPERATION at OCCURRENCE, before later input."
@@ -106,14 +108,11 @@
       (should (equal before (gnosis-test-summary-owner-evidence))))))
 
 (ert-deftest gnosis-session-owner-start-next-and-register ()
-  "A batch replaced while a window changes asks for no further answer."
-  (pcase-dolist (`(,mode ,operation ,occurrence)
-                 '((due pop-to-buffer-same-window 1) (practice pop-to-buffer-same-window 2)
-                   (due pop-to-buffer-same-window 3) (practice delete-other-windows 1)
-                   (due delete-other-windows 2) (practice delete-other-windows 3)
-                   (due jump-to-register 1)))
-    (ert-info ((format "%s %s %d" mode operation occurrence))
-      (gnosis-test-session-owner--navigation mode operation occurrence))))
+  (dolist (mode '(due practice))
+    (dolist (operation '(pop-to-buffer-same-window delete-other-windows))
+      (dolist (occurrence '(1 2 3))
+        (gnosis-test-session-owner--navigation mode operation occurrence)))
+    (gnosis-test-session-owner--navigation mode 'jump-to-register 1)))
 
 (defun gnosis-test-session-owner--link (mode boundary mutation)
   "Visit a real source in MODE; apply MUTATION at BOUNDARY."
@@ -164,7 +163,7 @@
       (if (eq mutation 'rename)
           (progn (should-not caught) (should (= inputs 1)) (should (= prompts 2))
                  (should (= 2 (length (gnosis-select '* (if (eq mode 'due)
-                                                            'review-events 'practice-events)))))
+                                                          'review-events 'practice-events)))))
                  (with-current-buffer gnosis-review-buffer-name
                    (should (equal "Foreign same-name draft" (buffer-string)))))
         (should caught)
@@ -173,85 +172,88 @@
         (gnosis-test-session-owner--assert-view owner view)
         (should (equal before (gnosis-test-summary-owner-evidence)))))))
 
-(ert-deftest gnosis-session-owner-linked-source ()
-  "A source visit returns only to the batch that opened it."
-  (pcase-dolist (`(,mode ,boundary ,mutation)
-                 '((due completion detach) (practice completion rename)
-                   (practice navigation roundtrip) (due navigation rename)
-                   (due mode setup) (practice mode rename)
-                   (practice recursive detach) (due recursive roundtrip)
-                   (practice recursive setup) (due recursive rename)))
-    (ert-info ((format "%s %s %s" mode boundary mutation))
-      (gnosis-test-session-owner--link mode boundary mutation))))
+(ert-deftest gnosis-session-owner-linked-source-no-stale-input ()
+  (dolist (mode '(due practice))
+    (dolist (boundary '(completion navigation mode recursive))
+      (dolist (mutation '(detach roundtrip setup))
+        (gnosis-test-session-owner--link mode boundary mutation)))))
+
+(ert-deftest gnosis-session-owner-linked-source-rename-return ()
+  (dolist (mode '(due practice))
+    (dolist (boundary '(completion navigation mode recursive))
+      (gnosis-test-session-owner--link mode boundary 'rename))))
 
 (ert-deftest gnosis-session-owner-skip-refuses-retired-lifetime ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-           (_seed (gnosis-test-study-summary (list id id) 'due))
-           (owner (gnosis-test-study-state (list id) 'due))
-           (_suspend (gnosis-toggle-suspend-themata (list id) 1 t))
-           (before (gnosis-test-summary-owner-evidence))
-           (eligible (symbol-function 'gnosis-study-eligible-p))
-           view)
-      (with-current-buffer owner
-        (cl-letf (((symbol-function 'gnosis-study-eligible-p)
-                   (lambda (thema)
-                     (prog1 (funcall eligible thema)
-                       (setq view (gnosis-test-session-owner--replace owner 'roundtrip))))))
-          (should-error (gnosis-review-session gnosis-review--state) :type 'user-error)))
-      (gnosis-test-session-owner--assert-view owner view)
-      (should (equal before (gnosis-test-summary-owner-evidence))))))
+  (dolist (mode '(due practice))
+    (gnosis-test-study
+      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
+             (_seed (gnosis-test-study-summary (list id id) mode))
+             (owner (gnosis-test-study-state (list id) mode))
+             (_suspend (gnosis-toggle-suspend-themata (list id) 1 t))
+             (before (gnosis-test-summary-owner-evidence))
+             (eligible (symbol-function 'gnosis-study-eligible-p))
+             view)
+        (with-current-buffer owner
+          (cl-letf (((symbol-function 'gnosis-study-eligible-p)
+                     (lambda (thema)
+                       (prog1 (funcall eligible thema)
+                         (setq view (gnosis-test-session-owner--replace owner 'roundtrip))))))
+            (should-error (gnosis-review-session gnosis-review--state) :type 'user-error)))
+        (gnosis-test-session-owner--assert-view owner view)
+        (should (equal before (gnosis-test-summary-owner-evidence)))))))
 
 (ert-deftest gnosis-session-owner-cleanup-keeps-successor-preparation ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-           (summary (gnosis-test-study-summary (list id id) 'practice))
-           (gnosis-review-buffer-name "*Cleanup owner*")
-           (before (gnosis-test-summary-owner-evidence))
-           (cancel (symbol-function 'gnosis-review--lookahead-cancel))
-           fired owner view)
-      (let ((buffer-list-update-hook
-             (list (lambda ()
-                     (when (and (not fired) gnosis-review--running
-                                (equal (buffer-name) gnosis-review-buffer-name))
-                       (setq fired t owner (current-buffer)
-                             view (gnosis-test-session-owner--replace owner 'roundtrip))
-                       (setq-local gnosis-review--lookahead '(:successor t)))))))
-        (cl-letf (((symbol-function 'gnosis-review--lookahead-cancel)
-                   (lambda ()
-                     (should-not (and view (eq (current-buffer) owner)))
-                     (funcall cancel))))
-          (with-current-buffer summary
-            (should-error (gnosis-review-resume) :type 'user-error))))
-      (should fired)
-      (gnosis-test-session-owner--assert-view owner view)
-      (with-current-buffer owner
-        (should (equal gnosis-review--lookahead '(:successor t)))
-        (setq gnosis-review--lookahead nil))
-      (should (equal before (gnosis-test-summary-owner-evidence))))))
+  (dolist (mode '(due practice))
+    (gnosis-test-study
+      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
+             (summary (gnosis-test-study-summary (list id id) mode))
+             (gnosis-review-buffer-name "*Cleanup owner*")
+             (before (gnosis-test-summary-owner-evidence))
+             (cancel (symbol-function 'gnosis-review--lookahead-cancel))
+             fired owner view)
+        (let ((buffer-list-update-hook
+               (list (lambda ()
+                       (when (and (not fired) gnosis-review--running
+                                  (equal (buffer-name) gnosis-review-buffer-name))
+                         (setq fired t owner (current-buffer)
+                               view (gnosis-test-session-owner--replace owner 'roundtrip))
+                         (setq-local gnosis-review--lookahead '(:successor t)))))))
+          (cl-letf (((symbol-function 'gnosis-review--lookahead-cancel)
+                     (lambda ()
+                       (should-not (and view (eq (current-buffer) owner)))
+                       (funcall cancel))))
+            (with-current-buffer summary
+              (should-error (gnosis-review-resume) :type 'user-error))))
+        (should fired)
+        (gnosis-test-session-owner--assert-view owner view)
+        (with-current-buffer owner
+          (should (equal gnosis-review--lookahead '(:successor t)))
+          (setq gnosis-review--lookahead nil))
+        (should (equal before (gnosis-test-summary-owner-evidence)))))))
 
 (ert-deftest gnosis-session-owner-navigation-cannot-adopt-foreign-buffer ()
-  (gnosis-test-study
-    (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-           (summary (gnosis-test-study-summary (list id id) 'due))
-           (foreign (generate-new-buffer "*Foreign destination*"))
-           (before (gnosis-test-summary-owner-evidence))
-           (pop (symbol-function 'pop-to-buffer-same-window))
-           view entered)
-      (with-current-buffer foreign
-        (gnosis-mode)
-        (insert "Foreign draft")
-        (setq view (list (buffer-string) (current-local-map) header-line-format)))
-      (cl-letf (((symbol-function 'pop-to-buffer-same-window)
-                 (lambda (&rest args)
-                   (prog1 (apply pop args) (switch-to-buffer foreign))))
-                ((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) (setq entered t) "A")))
-        (with-current-buffer summary
-          (should-error (gnosis-review-resume) :type 'user-error)))
-      (should-not entered)
-      (gnosis-test-session-owner--assert-view foreign view)
-      (should (equal before (gnosis-test-summary-owner-evidence))))))
+  (dolist (mode '(due practice))
+    (gnosis-test-study
+      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
+             (summary (gnosis-test-study-summary (list id id) mode))
+             (foreign (generate-new-buffer "*Foreign destination*"))
+             (before (gnosis-test-summary-owner-evidence))
+             (pop (symbol-function 'pop-to-buffer-same-window))
+             view entered)
+        (with-current-buffer foreign
+          (gnosis-mode)
+          (insert "Foreign draft")
+          (setq view (list (buffer-string) (current-local-map) header-line-format)))
+        (cl-letf (((symbol-function 'pop-to-buffer-same-window)
+                   (lambda (&rest args)
+                     (prog1 (apply pop args) (switch-to-buffer foreign))))
+                  ((symbol-function 'gnosis--read-string-with-input-method)
+                   (lambda (&rest _) (setq entered t) "A")))
+          (with-current-buffer summary
+            (should-error (gnosis-review-resume) :type 'user-error)))
+        (should-not entered)
+        (gnosis-test-session-owner--assert-view foreign view)
+        (should (equal before (gnosis-test-summary-owner-evidence)))))))
 
 (provide 'gnosis-test-review-session-owner)
 ;;; gnosis-test-review-session-owner.el ends here

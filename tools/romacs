@@ -1,26 +1,21 @@
 #!/usr/bin/env bash
 # romacs -- build if needed, then open the GUI on this Wayland or X11 session.
 #
-#   tools/romacs [--loadup | --gnu-lisp] [--geometry WxH] [--trace-latency]
+#   tools/romacs [--geometry WxH] [--trace-latency]
 #
 #   (default)      connect to the server named $ROMACS_SERVER (default romacs)
-#                  and open a window there. A new server runs --loadup
-#                  unless --gnu-lisp is given. -q and -Q replace implicit
-#                  server launches with a fresh --loadup session.
+#                  and open a window there. -q and -Q replace implicit
+#                  server launches with a fresh session.
 #                  ROMACS_SERVER=off, --batch, --world-build, --world-reset
 #                  and --wayland run standalone.
-#   --loadup       the default: run GNU's loadup.el in its own order, every load site
-#                  the VM can reach; then, for each journey key whose GNU
-#                  command did not load, a romacs stand-in named romacs-...
 #                  With ROMACS_DIAGNOSTICS=1 the log lists every load
 #                  site's outcome (romacs-loadup:) and every paint.
-#                  It boots from its world in $XDG_CACHE_HOME/romacs/worlds-2:
+#                  A launch boots from its world in $XDG_CACHE_HOME/romacs/worlds-2:
 #                  the first launch after a build or an input change builds
 #                  it, about a boot from source, and later launches restore it
 #                  in well under a second. ROMACS_WORLD=off boots from source;
 #                  romacs-vm-gui --world-reset forgets failed builds, and
 #                  --world-reset=all removes the store.
-#   --gnu-lisp     loadup.el alone: no stand-ins, no workspace.
 #
 # Builds romacs-vm-gui in RELEASE (debug is 10-50x slower and makes typing
 # lag) from the checkout this script lives in, into a target directory owned by

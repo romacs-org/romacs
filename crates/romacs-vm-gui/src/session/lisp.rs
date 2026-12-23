@@ -20,36 +20,34 @@ pub(super) fn initialize(
             state: prompt::ServerState::Starting { frame: options.server.frame }, size, title: "romacs".into(),
         });
     }
-    let launch = options.launch;
-    let (started, font) = start(vm, launch, carry)?;
+    let (started, font) = start(vm, carry)?;
     startup::mark_phase("session-lisp");
     if let Err(error) = echo::install(vm) { diagnostic_line(&format!("romacs: echo area: {error}")); }
     // This process's command log, from before the init (lisp/session/romacs-usage-log.el).
-    if launch == startup::Launch::Loadup && let Err(error) = vm.eval_source("(romacs-usage-log-start)") {
+    if let Err(error) = vm.eval_source("(romacs-usage-log-start)") {
         diagnostic_line(&format!("romacs: usage log: {error}"));
     }
     let flags: Vec<_> = options.restart.flags.iter().map(|arg| startup::lisp_string(arg)).collect();
     vm.eval_source(&format!("(setq romacs--restart-flags '({}))", flags.join(" ")))?;
     if options.restart.restoring { vm.eval_source("(setq romacs-checkpoint--inhibit-recovery t)")?; }
-    startup::before_init(vm, launch, options.init == cli::Init::Quick)?;
+    startup::before_init(vm, options.init == cli::Init::Quick)?;
     // The user's settings, packages, init and what runs after it are
     // Lisp that may not end: C-g quits it, as GNU's startup lets it
     // (the evaluator is busy to the input thread until its first wait).
     // Each step goes on past a quit; Romacs's own defaults before them
     // are not quit (a C-g then waits as a key).
     vm.enter_busy();
-    if options.init == cli::Init::User && launch != startup::Launch::GnuOnly {
+    if options.init == cli::Init::User {
         user_init::configure(vm);
     }
-    finish(vm, session.sender, launch, &started, store_problem);
+    finish(vm, session.sender, &started, store_problem);
     report(&started);
     let size = launch_size(vm, &mut session.host.borrow_mut(), &options.server, size);
     geometry(vm, &session.engine, font.as_ref(), size)
 }
 
-fn start(vm: &mut Vm, launch: startup::Launch, carry: Option<world::Carry>)
-    -> Result<(startup::Started, Option<world::LaunchFont>), String> {
-    if launch != startup::Launch::GnuOnly && carry.is_none() {
+fn start(vm: &mut Vm, carry: Option<world::Carry>) -> Result<(startup::Started, Option<world::LaunchFont>), String> {
+    if carry.is_none() {
         vm.eval_source(world::INTERPROGRAM)?;
     }
     // The launch font's face, as source: declared BEFORE GNU's Lisp, so
@@ -61,14 +59,14 @@ fn start(vm: &mut Vm, launch: startup::Launch, carry: Option<world::Carry>)
         // As a fresh process takes the per-process startup steps.
         vm.eval_source("(romacs-world-restart)")?;
         startup::mark_phase("world-restart");
-        startup::resume_loadup(vm, launch, carry.loadup)?
+        startup::resume_loadup(vm, carry.loadup)?
     } else {
-        startup::initialize_loadup(vm, launch, font.as_ref().map(world::LaunchFont::declaration).as_deref())?
+        startup::initialize_loadup(vm, font.as_ref().map(world::LaunchFont::declaration).as_deref())?
     };
     Ok((started, font))
 }
 
-fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &startup::Started, store_problem: Option<&str>) {
+fn finish(vm: &mut Vm, sender: &PaintSender, started: &startup::Started, store_problem: Option<&str>) {
     startup::mark_phase("user-init");
     if let Some(reason) = store_problem && let Err(error) = vm.eval_source(&world::store_warning_form(reason)) {
         diagnostic_line(&format!("romacs: world store warning: {error}"));
@@ -77,10 +75,7 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
     if let Err(error) = startup::report_lisp_errors(vm) {
         diagnostic_line(&format!("romacs: Lisp errors: {error}"));
     }
-    let finished = match launch {
-        startup::Launch::Loadup => startup::finish_loadup(vm, started),
-        startup::Launch::GnuOnly => Ok(()),
-    };
+    let finished = startup::finish_loadup(vm, started);
     // The startup Lisp a C-g could quit has run: one typed late waits
     // for the first read.
     leave_evaluator_busy(vm, sender);
@@ -112,13 +107,6 @@ fn report(started: &startup::Started) {
     diagnostic_line(&format!("romacs: {}", started.status()));
     if diagnostics() {
         for line in started.loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
-    }
-    // Per journey key: whose command it runs. The journey judge reads these
-    // so a reply can never pass a stand-in off as GNU's command.
-    for (key, gnu, romacs) in startup::STAND_INS.into_iter().filter(|_| diagnostics()) {
-        if let Some(b) = started.bindings.iter().find(|b| b.key == key) {
-            diagnostic_line(&format!("romacs-binding: {key}\t{gnu}\t{}", if b.gnu_defined { gnu } else { romacs }));
-        }
     }
 }
 

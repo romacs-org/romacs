@@ -32,7 +32,7 @@
                                                 (memq property '(face help-echo)))
                                      (get-text-property pos property)))
                                  '(tabulated-list-id tabulated-list-entry
-                                                     tabulated-list-column-name face help-echo)))))
+                                   tabulated-list-column-name face help-echo)))))
 
 (defun gnosis-test-dashboard-table--lisp (entry)
   "Draw ENTRY at point the way GNU does, in Lisp alone."
@@ -69,41 +69,41 @@ blanks as the columns they reach."
       (nreverse stops))))
 
 (ert-deftest gnosis-test-dashboard-table-render-path-parity ()
-  "Printed, appended, replaced and Lisp rows have the same text and columns."
-  (pcase-dolist (`(,text ,width ,padding ,right-align ,truncate-string-ellipsis ,shown)
-                 '(("abc" 5 0 nil "..." "abc   TAIL")
-                   ("abc" 5 2 t "…" "    abc TAIL")
-                   ("abcdefghijk" 10 1 nil "…" " abcdefghi… TAIL")
-                   ("abcdefghijk" 4 0 t "..." "a... TAIL")
-                   ("界界界界界界" 5 2 nil "…" nil)
-                   ("界界界界界界" 4 0 t "..." nil)
-                   ("éééééé" 4 1 nil "…" " ééé… TAIL")
-                   ("" 10 0 t "…" "           TAIL")))
-    (ert-info ((format "%S width=%s padding=%s right=%s ellipsis=%S"
-                       text width padding right-align truncate-string-ellipsis))
-      (with-temp-buffer
-        (tabulated-list-mode)
-        (let* ((cols (vector (propertize text 'face 'warning 'help-echo "Full value") "TAIL"))
-               (original (copy-sequence (aref cols 0)))
-               (entry (list 91 cols))
-               (replacement (make-hash-table)))
-          (puthash 91 cols replacement)
-          (setq tabulated-list-format
-                (vector (list "Value" width t :right-align right-align) '("Tail" 4 t))
-                tabulated-list-padding padding
-                tabulated-list-entries (list entry))
-          (gnosis-dashboard-table-print)
-          (when shown (should (equal shown (gnosis-test-dashboard-table--shown (point-min)))))
-          (let ((full (gnosis-test-dashboard-table--snapshot)))
-            (should (= (+ padding width 5) (cadr full)))
-            (gnosis-dashboard-table-replace-many replacement)
-            (should (equal full (gnosis-test-dashboard-table--snapshot)))
-            (dolist (draw (list (lambda () (gnosis-dashboard-table-append (list entry)))
-                                (lambda () (gnosis-test-dashboard-table--lisp entry))))
-              (let ((inhibit-read-only t)) (erase-buffer))
-              (funcall draw)
-              (should (equal full (gnosis-test-dashboard-table--snapshot))))
-            (should (equal-including-properties original (aref cols 0)))))))))
+  "Native, appended, replaced and Lisp rows have identical text and geometry."
+  (dolist (text '("abc" "abcdefghijk" "界界界界界界" "éééééé" ""))
+    (dolist (width '(4 5 10))
+      (dolist (padding '(0 1 2))
+        (dolist (right-align '(nil t))
+          (dolist (truncate-string-ellipsis '("..." "…"))
+            (ert-info ((format "%S width=%s padding=%s right=%s ellipsis=%S"
+                               text width padding right-align truncate-string-ellipsis))
+              (with-temp-buffer
+                (tabulated-list-mode)
+                (setq tabulated-list-format
+                      (vector (list "Value" width t :right-align right-align)
+                              '("Tail" 4 t))
+                      tabulated-list-padding padding)
+                (let* ((cols (vector (propertize text 'face 'warning
+                                                 'help-echo "Full value")
+                                     "TAIL"))
+                       (original (copy-sequence (aref cols 0)))
+                       (entry (list 91 cols)))
+                  (setq tabulated-list-entries (list entry))
+                  (gnosis-dashboard-table-print)
+                  (let ((full (gnosis-test-dashboard-table--snapshot)))
+                    (gnosis-dashboard-table-replace 91 cols)
+                    (should (equal full (gnosis-test-dashboard-table--snapshot)))
+                    (let ((inhibit-read-only t)) (erase-buffer))
+                    (gnosis-dashboard-table-append (list entry))
+                    (should (equal full (gnosis-test-dashboard-table--snapshot)))
+                    (let ((inhibit-read-only t)) (erase-buffer))
+                    (gnosis-test-dashboard-table--lisp entry)
+                    (should (equal full (gnosis-test-dashboard-table--snapshot)))
+                    (should (equal "Tail" (get-text-property
+                                           (- (point-max) 2)
+                                           'tabulated-list-column-name)))
+                    (should (equal-including-properties original
+                                                        (aref cols 0)))))))))))))
 
 (ert-deftest gnosis-test-dashboard-table-control-characters ()
   "Cells with tabs and control characters keep one line per row.
@@ -121,6 +121,117 @@ Views make their cells single-line (`gnosis-dashboard--text-cell')."
         (let ((inhibit-read-only t)) (erase-buffer))
         (gnosis-test-dashboard-table--lisp (car tabulated-list-entries))
         (should (equal full (buffer-substring-no-properties (point-min) (point-max))))))))
+
+(ert-deftest gnosis-test-dashboard-table-visible-column-boundaries ()
+  "Wide truncation shows its ellipsis in the column; right alignment is honored."
+  (let ((truncate-string-ellipsis "..."))
+    (dolist (case '(("界界界界" nil "...  TAIL" 4)
+                    ("2" t "    2 TAIL" 5)))
+      (with-temp-buffer
+        (tabulated-list-mode)
+        (setq tabulated-list-format
+              (vector (list "Value" (nth 3 case) t :right-align (cadr case))
+                      '("Tail" 4 t))
+              tabulated-list-padding 0
+              tabulated-list-entries (list (list 91 (vector (car case) "TAIL"))))
+        (gnosis-dashboard-table-print)
+        (should (equal (nth 2 case) (gnosis-test-dashboard-table--shown (point-min))))
+        (search-forward "TAIL")
+        (should (= (+ (nth 3 case) 5) (current-column)))))))
+
+(ert-deftest gnosis-test-dashboard-table-dashboard-suspend ()
+  "Suspension leaves unchanged visible columns aligned with adjacent rows."
+  (gnosis-test-with-db
+    (let ((gnosis-dashboard-buffer-name "*Gnosis formatting test*")
+          (gnosis-dashboard-render-chunk-size 100)
+          (gnosis-dashboard--history nil)
+          (truncate-string-ellipsis "..."))
+      (unwind-protect
+          (save-window-excursion
+            (dolist (id '(9071 9072))
+              (gnosis-add-thema-fields "basic" (make-string 40 ?界)
+                                       '("HINT") '("ANSWER") "" '("test")
+                                       0 nil nil id))
+            (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 80)))
+              (gnosis-dashboard-output-themata '(9071 9072)))
+            (with-current-buffer gnosis-dashboard-buffer-name
+              (goto-char (point-min))
+              (let ((before (save-excursion (search-forward "HINT")
+                                           (current-column)))
+                    (prefix (save-excursion
+                              (search-forward "basic")
+                              (buffer-substring-no-properties (point-min) (point)))))
+                ;; Exercise the actual collection binding, not a formatter.
+                (should (eq (key-binding (kbd "s")) 'gnosis-dashboard-suspend-thema))
+                (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+                  (call-interactively (key-binding (kbd "s"))))
+                (should (gnosis-suspended-p 9071))
+                (should-not (gnosis-suspended-p 9072))
+                (goto-char (point-min))
+                (search-forward "HINT")
+                (should (= before (current-column)))
+                (search-forward "basic")
+                (should (equal prefix (buffer-substring-no-properties
+                                       (point-min) (point))))
+                (forward-line 1)
+                (search-forward "HINT")
+                (should (= before (current-column))))))
+        (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
+          (kill-buffer buffer))))))
+
+(ert-deftest gnosis-test-dashboard-table-dashboard-edit-and-link ()
+  "Save and bulk-link refreshes keep unchanged cells at their bulk positions."
+  (dolist (operation '(save bulk-link))
+    (gnosis-test-with-db
+      (let ((gnosis-dashboard-buffer-name "*Gnosis formatting update test*")
+            (gnosis-dashboard-render-chunk-size 100)
+            (gnosis-dashboard--history nil)
+            (truncate-string-ellipsis "...")
+            (gnosis-nodes-dir gnosis-dir)
+            (gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
+            (org-id-track-globally nil)
+            (register-alist nil))
+        (unwind-protect
+            (save-window-excursion
+              (gnosis-add-thema-fields "basic" (make-string 40 ?界)
+                                       '("HINT") '("ANSWER") "" '("test")
+                                       0 nil nil 9071)
+              (let ((file (expand-file-name "source.org" gnosis-dir)))
+                (with-temp-file file
+                  (insert "#+title: Source\n* Source\n:PROPERTIES:\n"
+                          ":ID: formatting-source\n:END:\n"))
+                (gnosis-nodes-update-file file))
+              (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 80)))
+                (gnosis-dashboard-output-themata '(9071)))
+              (let ((before (save-excursion (search-forward "HINT")
+                                           (current-column))))
+                (pcase operation
+                  ('save
+                   (gnosis-edit-thema 9071)
+                   (goto-char (point-min))
+                   (search-forward "** Parathema")
+                   (forward-line 1)
+                   (insert "Updated explanation\n")
+                   (call-interactively (key-binding (kbd "C-c C-c")))
+                   (should (equal "Updated explanation"
+                                  (gnosis-get 'parathema 'extras '(= id 9071)))))
+                  ('bulk-link
+                   (cl-letf (((symbol-function 'read-string)
+                              (lambda (&rest _) "界"))
+                             ((symbol-function 'gnosis-completing-read)
+                              (lambda (&rest _) "Source"))
+                             ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+                     (call-interactively (key-binding (kbd "b"))))
+                   (should (string-match-p
+                            (regexp-quote "[[id:formatting-source][界]]")
+                            (gnosis-get 'keimenon 'themata '(= id 9071))))))
+                (should (equal (buffer-name) gnosis-dashboard-buffer-name))
+                (goto-char (point-min))
+                (search-forward "HINT")
+                (should (= before (current-column)))))
+          (dolist (name (list gnosis-dashboard-buffer-name "*Gnosis Edit*"))
+            (when-let* ((buffer (get-buffer name)))
+              (kill-buffer buffer))))))))
 
 (ert-deftest gnosis-test-dashboard-table-native-sorter-characterization ()
   "Keep guarded native comparison, ties and caller-owned lists unchanged."
@@ -169,10 +280,8 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
              (list 4 (vector "Murmur of aortic stenosis radiates to the…? [variant 1]"
                              "" "carotids" "2027-02-13"))))
       (gnosis-dashboard-table-print)
-      (let ((replacement (make-hash-table)))
-        (puthash 1 (vector "Murmur of aortic stenosis radiates to the…?" "" "replaced" "2026-12-09")
-                 replacement)
-        (gnosis-dashboard-table-replace-many replacement))
+      (gnosis-dashboard-table-replace
+       1 (vector "Murmur of aortic stenosis radiates to the…?" "" "replaced" "2026-12-09"))
       (gnosis-dashboard-table-append
        (list (list 5 (vector "Appended with …?" "" "appended" "2026-12-10"))))
       (goto-char (point-min))
@@ -259,6 +368,29 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
         (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
           (kill-buffer buffer))))))
 
+(ert-deftest gnosis-test-dashboard-table-goto-equal-ids ()
+  "Rows are found by `equal' IDs: integers, strings and conses alike."
+  (with-temp-buffer
+    (tabulated-list-mode)
+    (setq tabulated-list-format [("Name" 8 t)]
+          tabulated-list-entries
+          (list (list 7 ["seven"]) (list "tag" ["tag"])
+                (list (cons 'practice "s1") ["session"])))
+    (gnosis-dashboard-table-print)
+    (dolist (case `((7 . "seven") (,(copy-sequence "tag") . "tag")
+                    (,(cons 'practice (copy-sequence "s1")) . "session")))
+      (goto-char (point-max))
+      (should (gnosis-dashboard-table-goto (car case)))
+      (should (equal (cdr case) (aref (tabulated-list-get-entry) 0))))
+    (should-not (gnosis-dashboard-table-goto 8))
+    (should-not (gnosis-dashboard-table-goto "missing"))
+    (gnosis-dashboard-table-replace "tag" ["renamed"])
+    (gnosis-dashboard-table-delete 7)
+    (should (equal '("tag" (practice . "s1"))
+                   (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
+    (gnosis-dashboard-table-goto "tag")
+    (should (equal ["renamed"] (tabulated-list-get-entry)))))
+
 (defmacro gnosis-test-dashboard-table--with-themata (count &rest body)
   "Run BODY in a themata view of COUNT literal rows, all but two pending."
   (declare (indent 1) (debug t))
@@ -282,6 +414,25 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
                             (overlays-at (point)))
              collect (tabulated-list-get-id)
              do (forward-line 1))))
+
+(ert-deftest gnosis-test-dashboard-table-mark-face ()
+  "A mark has a face of its own over its whole line, not the row at point's."
+  (should (eq 'romacs-ui-row-marked (face-attribute 'gnosis-dashboard-mark :inherit)))
+  (should (eq t (face-attribute 'gnosis-dashboard-mark :extend)))
+  (gnosis-test-dashboard-table--with-themata 2
+    (gnosis-dashboard-table-goto 1)
+    (gnosis-dashboard-mark-toggle)
+    (gnosis-dashboard-table-goto 1)
+    (let ((mark (seq-find (lambda (overlay) (and (overlay-get overlay 'gnosis-mark)
+                                                 (overlay-get overlay 'face)))
+                          (overlays-at (point)))))
+      (should (eq 'gnosis-dashboard-mark (overlay-get mark 'face)))
+      (should-not (eq 'gnosis-dashboard-mark (bound-and-true-p hl-line-face)))
+      ;; Its newline too, so the mark reaches the window's edge.
+      (should (= (overlay-end mark) (1+ (pos-eol)))))
+    ;; A native print, as sorting makes, draws the mark again.
+    (tabulated-list-sort 0)
+    (should (equal '(1) (gnosis-test-dashboard-table--marked)))))
 
 (ert-deftest gnosis-test-dashboard-table-filter-settles-streamed-rows ()
   "The filter key draws the rows still streaming in before filtering;
@@ -316,19 +467,42 @@ still streaming in; marks on no drawn row refuse."
 
 ;;; Marks a filter hides, rows it hides
 
+(defun gnosis-test-dashboard-table--mark-overlays ()
+  "The mark overlays on the line at point."
+  (seq-filter (lambda (overlay) (overlay-get overlay 'gnosis-mark))
+              (overlays-in (pos-bol) (1+ (pos-eol)))))
+
 (ert-deftest gnosis-test-dashboard-table-mark-gutter-glyph ()
-  "A marked row shows a glyph in its padding, its text unchanged."
+  "A marked row shows a glyph in its gutter, its text unchanged, and the
+row at point is drawn over its band, the glyph still showing."
   (gnosis-test-dashboard-table--with-themata 2
     (let ((text (buffer-string)))
       (gnosis-dashboard-table-goto 1)
       (gnosis-dashboard-mark-toggle)
       (should (equal text (buffer-string)))
       (gnosis-dashboard-table-goto 1)
-      (let ((glyph (seq-find (lambda (overlay) (overlay-get overlay 'display))
-                             (overlays-at (point)))))
-        (should (equal (list (pos-bol) (1+ (pos-bol)))
-                       (list (overlay-start glyph) (overlay-end glyph))))
-        (should (= 1 (string-width (overlay-get glyph 'display))))))))
+      (let* ((marks (gnosis-test-dashboard-table--mark-overlays))
+             (glyph (seq-find (lambda (overlay) (overlay-get overlay 'display)) marks))
+             (band (seq-find (lambda (overlay) (overlay-get overlay 'face)) marks))
+             (shown (overlay-get glyph 'display)))
+        ;; Replaces only the first padding space (1 cell) so column 0 aligns with unmarked rows.
+        (should (= (overlay-start glyph) (pos-bol)))
+        (should (= (overlay-end glyph) (1+ (pos-bol))))
+        (should (equal "•" (substring-no-properties shown)))
+        (should (= 1 (string-width shown)))
+        (should (eq 'gnosis-dashboard-mark-indicator (get-text-property 0 'face shown)))
+        ;; Point's row is drawn over the band.
+        (hl-line-highlight)
+        (should (> (overlay-get hl-line-overlay 'priority) (overlay-get band 'priority))))
+      (gnosis-dashboard-unmark-all)
+      (should-not (gnosis-test-dashboard-table--marked))
+      ;; Marking all puts the glyph in every row's gutter.
+      (gnosis-dashboard-mark-all)
+      (goto-char (point-min))
+      (dotimes (_ 2)
+        (should (seq-some (lambda (overlay) (overlay-get overlay 'display))
+                          (gnosis-test-dashboard-table--mark-overlays)))
+        (forward-line 1)))))
 
 (ert-deftest gnosis-test-dashboard-table-a-filter-keeps-streamed-rows-out ()
   "Rows streaming in under a filter, as a refresh redraws a filtered

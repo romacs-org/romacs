@@ -35,7 +35,7 @@ fn kill_buffer_replaces_windows_and_keeps_a_sole_scratch_as_gnu() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
         home::private_home(&mut vm, "kill-buffer");
-        let started = startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        let started = startup::initialize_loadup(&mut vm, None).unwrap();
         // GNU's batch shows no startup screen (command-line-1 under
         // `noninteractive'); a shown one is recorded first in `buffer-list'.
         vm.eval_source("(setq inhibit-startup-screen t)").unwrap();

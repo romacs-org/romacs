@@ -51,7 +51,7 @@ fn dired_marks_and_copies_through_gnu_dired_mode_map() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
         home::private_home(&mut vm, "dired");
-        let started = startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        let started = startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
         startup::finish_loadup(&mut vm, &started).unwrap();
         vm.eval_source(&format!("(prin1-to-string {FORM})")).unwrap().display().unwrap()

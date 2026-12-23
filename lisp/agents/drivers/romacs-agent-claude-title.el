@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-agent-core)
+(require 'romacs-agent-attach)
 (require 'romacs-agent-claude-decode)
 (require 'romacs-agent-claude-messages)
 
@@ -18,24 +19,25 @@ This uses one extra, small model request in the first turn.  If it
 fails, the first prompt remains the title."
   :type 'boolean :group 'romacs-agent)
 
-(defun romacs-agent--claude-title-next (session state)
-  "Return the naming request SESSION's STATE wants, if it is still wanted."
-  (when-let* ((romacs-agent-claude-auto-title)
-              ((memq (romacs-agent-title-auto session) '(t prompt)))
-              ((plist-get state :initialized))
-              (prompt (plist-get state :naming)))
-    (romacs-agent--claude-request
-     (format "%s%d" romacs-agent--claude-title-prefix (romacs-agent-request-id session))
-     "generate_session_title" "description" prompt "persist" t)))
+(defun romacs-agent--claude-title-request (session prompt)
+  "The request for a title for SESSION from its first PROMPT."
+  (romacs-agent--claude-request
+   (format "%s%d" romacs-agent--claude-title-prefix (romacs-agent-request-id session))
+   "generate_session_title" "description" prompt "persist" t))
 
-(defun romacs-agent--claude-title-caught-up (session)
-  "Let SESSION go on if its naming request's echo fell outside the host ring.
-Its messages wait for that echo.  A name still wanted is asked for again."
-  (let ((pending (romacs-agent-startup-pending session)))
-    (when (and (stringp pending) (string-prefix-p romacs-agent--claude-title-prefix pending))
-      (setf (romacs-agent-startup-pending session) nil))))
+(defun romacs-agent--claude-title-on-event (session event)
+  "Ask for SESSION's title when EVENT reports the first prompt to name it.
+Written beside its turn, not as a startup step: no message waits for it."
+  (when-let* (((eq (romacs-agent-harness session) 'claude))
+              ((eq (plist-get event :type) 'handshake))
+              (prompt (plist-get (plist-get event :state) :naming)))
+    (romacs-agent--apply-driver-state session '(:naming nil))
+    (when (and romacs-agent-claude-auto-title (romacs-agent--live-p session)
+               (memq (romacs-agent-title-auto session) '(t prompt)))
+      (with-demoted-errors "romacs-agent: asking for a title: %S"
+        (romacs-agent--line session (romacs-agent--claude-title-request session prompt))))))
 
-(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--claude-title-caught-up)
+(add-hook 'romacs-agent-event-functions #'romacs-agent--claude-title-on-event)
 
 (provide 'romacs-agent-claude-title)
 ;;; romacs-agent-claude-title.el ends here

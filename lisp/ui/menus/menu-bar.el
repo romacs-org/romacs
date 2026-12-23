@@ -1936,18 +1936,15 @@ key, a click, or a menu-item"))
   (let ((menu (make-sparse-keymap "Help")))
     (define-key menu [describe-no-warranty]
       '(menu-item "(Non)Warranty" describe-no-warranty
-                  :help "Explain that Emacs has NO WARRANTY"))
+                  :help "Explain that Romacs has NO WARRANTY"))
     (define-key menu [describe-copying]
       '(menu-item "Copying Conditions" describe-copying
-                  :help "Show the Emacs license (GPL)"))
+                  :help "Show the Romacs license (GPL)"))
     (define-key menu [getting-new-versions]
       '(menu-item "Getting New Versions" describe-distribution
                   :help "Where to get the latest version of Romacs"))
     (define-key menu [sep2]
       menu-bar-separator)
-    (define-key menu [external-packages]
-      '(menu-item "Finding Extra Packages" view-external-packages
-                  :help "How to get more Lisp packages for use in Emacs"))
     (define-key menu [find-emacs-packages]
       '(menu-item "Search Built-in Packages" finder-by-keyword
                   :help "Find built-in packages and features by keyword"))
@@ -1963,18 +1960,8 @@ key, a click, or a menu-item"))
     (define-key menu [sep1]
       menu-bar-separator)
     (define-key menu [send-emacs-bug-report]
-      '(menu-item "Send Bug Report..." report-emacs-bug
-                  :help "Report a bug in Romacs"))
-    (define-key menu [emacs-manual-bug]
-      '(menu-item "How to Report a Bug" report-emacs-bug-where
-                  :help "Say where to report a Romacs bug"))
-    (define-key menu [emacs-news]
-      '(menu-item "Emacs News" view-emacs-news
-                  :help "New features of this version"))
-    (define-key menu [emacs-faq]
-      '(menu-item "Emacs FAQ" view-emacs-FAQ
-                  :help "Frequently asked (and answered) questions about Emacs"))
-
+      '(menu-item "Report a Bug" report-emacs-bug
+                  :help "Open the Romacs issue tracker"))
     (define-key menu [emacs-tutorial-language-specific]
       '(menu-item "Emacs Tutorial (choose language)..."
                   help-with-tutorial-spec-language

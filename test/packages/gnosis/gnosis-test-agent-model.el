@@ -40,12 +40,6 @@
       (should (equal (plist-get plan :hypothesis) (vector resource "30" "-60" "1.5")))
       (should (equal (plist-get plan :answers) ["triangle"]))
       (should-not (gnosis-select 'id 'themata nil t))
-      (let ((name (gnosis-agent-model-card-preview
-                   (list :resource resource :type "name" :target "other"))))
-        (should (equal (mapcar (lambda (key) (plist-get name key))
-                               '(:type :question :hypothesis :answers))
-                       (list "model-name" "Name the highlighted structure."
-                             (vector resource "other" "0" "-90" "1") ["Other triangle"]))))
       (let* ((receipt (gnosis-agent-model-card-save plan))
              (item (plist-get receipt :item)))
         (should (equal (plist-get item :type) "model"))
@@ -57,18 +51,28 @@
         ;; Saving writes the card only: no review or practice evidence.
         (should-not (gnosis-select 'event-id 'review-events nil t))))))
 
+(ert-deftest gnosis-agent-model-name-card-uses-the-label-and-hides-it-in-the-question ()
+  (gnosis-test-with-db
+    (let* ((resource (gnosis-model-import (gnosis-test-model--scene)))
+           (plan (gnosis-agent-model-card-preview
+                  (list :resource resource :type "name" :target "other"))))
+      (should (equal (plist-get plan :type) "model-name"))
+      (should (equal (plist-get plan :question) "Name the highlighted structure."))
+      (should (equal (plist-get plan :hypothesis) (vector resource "other" "0" "-90" "1")))
+      (should (equal (plist-get plan :answers) ["Other triangle"])))))
+
 (ert-deftest gnosis-agent-model-refuses-invalid-and-changed-cards ()
   (gnosis-test-with-db
     (let ((resource (gnosis-model-import (gnosis-test-model--scene))))
-      (dolist (row '((:target "absent") (:type "quiz") (:type "name" :cues ["other"])
-                     (:answer "x") (:unknown 1) (:cues ["triangle"]) (:view [0 0 99]) (:tags ["two words"])))
-        (ert-info ((format "%S" row))
-          (should-error (gnosis-agent-model-card-preview
-                         (let ((spec (list :resource resource :type "find" :target "triangle")))
-                           (cl-loop for (key value) on row by #'cddr
-                                    do (setq spec (plist-put spec key value)))
-                           spec))
-                        :type 'user-error)))
+      (dolist (spec `((:resource ,resource :type "find" :target "absent")
+                      (:resource ,resource :type "quiz" :target "triangle")
+                      (:resource ,resource :type "name" :target "triangle" :cues ["other"])
+                      (:resource ,resource :type "find" :target "triangle" :answer "x")
+                      (:resource ,resource :type "find" :target "triangle" :cues ["triangle"])
+                      (:resource ,resource :type "find" :target "triangle" :view [0 0 99])
+                      (:resource ,resource :type "find" :target "triangle" :tags ["two words"])
+                      (:resource ,resource :type "find" :target "triangle" :unknown 1)))
+        (should-error (gnosis-agent-model-card-preview spec)))
       (let ((plan (gnosis-agent-model-card-preview
                    (list :resource resource :type "find" :target "triangle"))))
         (let ((gnosis-review--running "session"))

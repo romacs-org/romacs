@@ -23,10 +23,10 @@ fn non_idle_service_runs_ordinary_timers_and_process_output_without_idling() {
 fn non_idle_service_body() {
     let (mut vm, loadup) = test_world::chain(test_world::Boot {
         echo_area: true,
-        ..test_world::Boot::GNU_ONLY
+        ..test_world::Boot::LOADUP
     });
     test_home::private_home(&mut vm, "non-idle-service");
-    startup::resume_loadup(&mut vm, startup::Launch::GnuOnly, loadup).unwrap();
+    startup::resume_loadup(&mut vm, loadup).unwrap();
     vm.set_host_parking(true);
     let printed = |vm: &mut Vm, source: &str| vm.eval_source(source).unwrap().display().unwrap();
     printed(

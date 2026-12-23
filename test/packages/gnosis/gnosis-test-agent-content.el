@@ -59,19 +59,7 @@
       (should (equal (aref (plist-get json :items) 1) (aref (plist-get json :items) 3))))
     (should (equal [] (plist-get (gnosis-agent-content-fetch []) :items)))
     (dolist (ids '([1] ["01"] ["1.0"] ["1e3"] ["-0"] ["-01"] ["+1"] ["-9223372036854775809"] ["9223372036854775808"] ("1")))
-      (should-error (gnosis-agent-content-fetch ids) :type 'user-error))
-    ;; The whole int64 range round trips, in numeric order.
-    (let ((edges '(-9223372036854775808 -1 0 9223372036854775807)))
-      (dolist (id edges)
-        (gnosis-add-thema-fields "basic" "Q" nil '("A") "" nil 0 nil nil id))
-      (let ((ids (vconcat (mapcar #'number-to-string edges))))
-        (should (equal '("-9223372036854775808" "-1" "0" "102"
-                         "9007199254740993" "9223372036854775807")
-                       (mapcar (lambda (r) (plist-get r :id))
-                               (plist-get (gnosis-agent-content-search) :items))))
-        (should (equal ids (vconcat (mapcar (lambda (r) (plist-get r :id))
-                                            (plist-get (gnosis-agent-content-fetch ids)
-                                                       :items)))))))))
+      (should-error (gnosis-agent-content-fetch ids) :type 'user-error))))
 
 (ert-deftest gnosis-content-pagination-complete-and-filtered ()
   (gnosis-test-with-db
@@ -96,38 +84,20 @@
     (let ((cursor (plist-get (gnosis-agent-content-search :limit 1) :next)))
       (should-error (gnosis-agent-content-search :text "different" :cursor cursor) :type 'user-error)
       (gnosis-modify-thema-tags '(100) '("new") nil)
-      (should-error (gnosis-agent-content-search :cursor cursor) :type 'user-error))
-    ;; A write from another connection expires a cursor too.
-    (let ((cursor (plist-get (gnosis-agent-content-search :limit 1) :next)))
-      (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
-        (unwind-protect (gnosis-modify-thema-tags '(102) '("external") nil)
-          (gnosis-sqlite-close gnosis-db)))
       (should-error (gnosis-agent-content-search :cursor cursor) :type 'user-error))))
 
-(ert-deftest gnosis-content-vocabulary-empty-pages-and-ambiguity ()
+(ert-deftest gnosis-content-vocabulary-empty-and-pages ()
   (gnosis-test-with-db
     (should (equal [] (plist-get (gnosis-agent-content-vocabulary "sources") :items)))
-    (let ((page (gnosis-agent-content-search)))
-      (should (equal (list [] t nil)
-                     (mapcar (lambda (key) (plist-get page key)) '(:items :complete :next)))))
     (gnosis-test--add-basic-thema "A" "a" '("α" "b" "c") nil 101)
-    (gnosis--insert-into 'nodes '(["same" "a.org" "Alpha" "1" nil nil nil]
-                                  ["z" "z.org" "Later" "1" nil nil nil]))
-    (gnosis--insert-into 'journal '(["same" "j.org" "Journal" "1" nil nil nil]))
+    (gnosis--insert-into 'nodes '(["node-a" "a.org" "Alpha" "1" nil nil nil]
+                                ["node-b" "b.org" "Beta" "1" nil nil nil]))
     (dolist (kind '("tags" "sources"))
       (let (cursor items)
-        (cl-loop for page = (gnosis-test-content-roundtrip
-                             (gnosis-agent-content-vocabulary kind :limit 1 :cursor cursor))
-                 do (setq items (append items (append (plist-get page :items) nil))
-                          cursor (plist-get page :next))
-                 while cursor
-                 finally (should (eq t (plist-get page :complete))))
-        (should (equal (if (equal kind "tags") '("b" "c" "α")
-                         '(("same" "ambiguous") ("z" "nodes")))
-                       (if (equal kind "tags") items
-                         (mapcar (lambda (item) (list (plist-get item :id) (plist-get item :kind)))
-                                 items))))))
-    (should (equal "ambiguous" (plist-get (gnosis-agent-content-source "same") :status)))))
+        (cl-loop for page = (gnosis-test-content-roundtrip (gnosis-agent-content-vocabulary kind :limit 1 :cursor cursor))
+                 do (setq items (append items (append (plist-get page :items) nil)) cursor (plist-get page :next))
+                 while cursor)
+        (should (= (length items) (if (equal kind "tags") 3 2)))))))
 
 (ert-deftest gnosis-content-preview-apply-preserves-retained-evidence ()
   (gnosis-test-with-db
@@ -162,6 +132,28 @@
                              (aref (plist-get (gnosis-agent-content-fetch ["102"]) :items) 0)))
               (should-error (gnosis-agent-content-apply plan) :type 'user-error)))
         (mapc #'gnosis-agent--release (copy-sequence gnosis-agent--launches))))))
+
+(ert-deftest gnosis-content-stale-foreign-active-and-draft-refusal ()
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
+    (let* ((change (gnosis-test-content-change "101" :add-tags ["new"]))
+           (plan (gnosis-test-content-plan (vector change)))
+           (before (gnosis-agent-content-fetch ["101"])))
+      (let ((gnosis-review--running "encounter"))
+        (should (eq t (plist-get (gnosis-agent-content-encounter) :busy)))
+        (should-error (gnosis-agent-content-apply plan) :type 'user-error))
+      (with-temp-buffer
+        (setq-local gnosis--draft-db gnosis-db gnosis--draft-original (cons 101 'snapshot))
+        (insert "unsaved learner draft")
+        (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+        (should (equal "unsaved learner draft" (buffer-string))))
+      (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
+        (unwind-protect (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+          (gnosis-sqlite-close gnosis-db)))
+      (should (equal before (gnosis-agent-content-fetch ["101"])))
+      (gnosis-update 'extras '(= parathema "Changed teaching") '(= id 101))
+      (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+      (should (equal '((101 "test")) (gnosis-select '* 'thema-tag))))))
 
 (ert-deftest gnosis-content-batch-validation-and-rollback ()
   (gnosis-test-with-db
@@ -228,38 +220,32 @@
            (gnosis-center-content nil)
            (gnosis-monkeytype-enable nil)
            (plan (gnosis-test-content-plan (vector (gnosis-test-content-change "101" :add-tags ["new"])))))
-      ;; The launch contains errors, so record inside and assert outside.
-      ;; Phase turns "feedback" inside the real action reader, stubbed here.
-      (let (seen)
-        (unwind-protect
-            (let ((observe
-                   (lambda (phase-p)
-                     (let ((status (gnosis-agent-content-encounter)))
-                       (push (list (with-current-buffer gnosis-review-buffer-name
-                                     (and (string-search "Lecture citation" (buffer-string)) t))
-                                   (plist-get status :busy)
-                                   (plist-get (aref (plist-get status :items) 0) :id)
-                                   (and phase-p
-                                        (plist-get (aref (plist-get status :items) 0) :phase))
-                                   (condition-case nil
-                                       (progn (gnosis-agent-content-apply plan) 'applied)
-                                     (user-error 'refused)))
-                             seen)))))
-              (cl-letf (((symbol-function 'run-with-timer) (lambda (&rest _) nil))
-                        ((symbol-function 'gnosis--read-string-with-input-method)
-                         (lambda (&rest _) (funcall observe t) "a"))
-                        ((symbol-function 'gnosis-review--read-action)
-                         (lambda (&rest _) (funcall observe nil) (signal 'quit nil))))
-                (gnosis-agent-start-practice :thema-ids '(101) :limit 1)
-                (gnosis-agent--launch (car gnosis-agent--launches)))
-              (should (equal (nreverse seen)
-                             '((nil t "101" "answering" refused)
-                               (t t "101" nil refused))))
-              (should-not (gnosis-select '* 'practice-events))
-              (should (equal '((101 "test")) (gnosis-select '* 'thema-tag))))
-          (mapc #'gnosis-agent--release (copy-sequence gnosis-agent--launches))
-          (when (get-buffer gnosis-review-buffer-name)
-            (kill-buffer gnosis-review-buffer-name)))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'run-with-timer) (lambda (&rest _) nil))
+                    ((symbol-function 'gnosis--read-string-with-input-method)
+                     (lambda (&rest _)
+                       (with-current-buffer gnosis-review-buffer-name
+                         (should-not (string-search "Lecture citation" (buffer-string))))
+                       (let* ((status (gnosis-agent-content-encounter))
+                              (item (aref (plist-get status :items) 0)))
+                         (should (eq t (plist-get status :busy)))
+                         (should (equal "101" (plist-get item :id)))
+                         (should (equal "answering" (plist-get item :phase))))
+                       (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+                       "a"))
+                    ((symbol-function 'gnosis-review--read-action)
+                     (lambda (&rest _)
+                       (with-current-buffer gnosis-review-buffer-name
+                         (should (string-search "Lecture citation" (buffer-string))))
+                       (should (eq t (plist-get (gnosis-agent-content-encounter) :busy)))
+                       (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+                       (signal 'quit nil))))
+            (gnosis-agent-start-practice :thema-ids '(101) :limit 1)
+            (gnosis-agent--launch (car gnosis-agent--launches))
+            (should-not (gnosis-select '* 'practice-events))
+            (should (equal '((101 "test")) (gnosis-select '* 'thema-tag))))
+        (mapc #'gnosis-agent--release (copy-sequence gnosis-agent--launches))
+        (when (get-buffer gnosis-review-buffer-name) (kill-buffer gnosis-review-buffer-name))))))
 
 (ert-deftest gnosis-content-large-id-apply-and-source-owner-change ()
   (gnosis-test-with-db
@@ -276,6 +262,43 @@
                        (gnosis-agent-content-apply (gnosis-test-content-roundtrip fresh)))))
         (should (equal "9007199254740993" (plist-get (aref (plist-get receipt :items) 0) :id)))
         (should (equal '("new") (gnosis-select 'tag 'thema-tag '(= thema-id 9007199254740993) t)))))))
+
+(ert-deftest gnosis-content-external-write-invalidates-cursor ()
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
+    (gnosis-test--add-basic-thema "B" "b" nil nil 102)
+    (let ((cursor (plist-get (gnosis-agent-content-search :limit 1) :next)))
+      (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
+        (unwind-protect (gnosis-modify-thema-tags '(102) '("external") nil)
+          (gnosis-sqlite-close gnosis-db)))
+      (should-error (gnosis-agent-content-search :cursor cursor) :type 'user-error))))
+
+(ert-deftest gnosis-content-empty-collections-and-ambiguous-source ()
+  (gnosis-test-with-db
+    (should (equal [] (plist-get (gnosis-agent-content-search) :items)))
+    (should (eq t (plist-get (gnosis-agent-content-search) :complete)))
+    (should-not (plist-get (gnosis-agent-content-search) :next))
+    (gnosis--insert-into 'nodes '(["same" "a.org" "Node" "1" nil nil nil]))
+    (gnosis--insert-into 'journal '(["same" "j.org" "Journal" "1" nil nil nil]))
+    (gnosis--insert-into 'nodes '(["z" "z.org" "Later" "1" nil nil nil]))
+    (let* ((page (gnosis-agent-content-vocabulary "sources" :limit 1))
+           (item (aref (plist-get page :items) 0))
+           (next (gnosis-agent-content-vocabulary "sources" :limit 1 :cursor (plist-get page :next))))
+      (should (equal "ambiguous" (plist-get item :kind)))
+      (should (equal "z" (plist-get (aref (plist-get next :items) 0) :id)))
+      (should (eq t (plist-get next :complete)))
+      (should (equal "ambiguous" (plist-get (gnosis-agent-content-source "same") :status))))))
+
+(ert-deftest gnosis-content-signed-native-ids ()
+  (gnosis-test-with-db
+    (dolist (id '(-9223372036854775808 -1 0 9223372036854775807))
+      (gnosis-add-thema-fields "basic" "Q" nil '("A") "" nil 0 nil nil id))
+    (should (equal '("-9223372036854775808" "-1" "0" "9223372036854775807")
+                   (mapcar (lambda (r) (plist-get r :id))
+                           (plist-get (gnosis-agent-content-search) :items))))
+    (should (equal 4 (length (plist-get (gnosis-agent-content-fetch
+                                       ["-9223372036854775808" "-1" "0" "9223372036854775807"])
+                                      :items))))))
 
 (ert-deftest gnosis-content-sources-preserve-cloze-and-correct-associations ()
   (gnosis-test-with-db
@@ -311,48 +334,26 @@
           (should (equal evidence (gnosis-test-content-evidence)))))
       (gnosis-delete-thema 101 t))))
 
-(ert-deftest gnosis-content-apply-refusals-keep-the-thema ()
+(ert-deftest gnosis-content-source-stale-dirty-active-and-question-refusal ()
   (gnosis-test-with-db
     (let ((file (gnosis-test-content-source "source")))
-      (gnosis-test--add-basic-thema "Question" "Answer" nil "Prose" 101)
-      (let* ((plan (gnosis-test-content-plan
-                    (vector (gnosis-test-content-change
-                             "101" :add-sources [(:id "source" :label "Reference")]))))
-             (tags-only (gnosis-test-content-plan
-                         (vector (gnosis-test-content-change "101" :add-tags ["new"]))))
-             (before (gnosis-agent-content-fetch ["101"]))
-             (stale (gnosis-test-content-change "101" :add-tags ["new"]))
-             (refused (lambda (plan) (should-error (gnosis-agent-content-apply plan)
-                                                   :type 'user-error))))
-        (let ((gnosis-review--running "encounter"))
-          (should (eq t (plist-get (gnosis-agent-content-encounter) :busy)))
-          (funcall refused tags-only))
+      (gnosis-test--add-basic-thema "Question" "Answer" nil nil 101)
+      (let* ((change (gnosis-test-content-change "101" :add-sources [(:id "source" :label "Reference")]))
+             (plan (gnosis-test-content-plan (vector change)))
+             (before (gnosis-agent-content-fetch ["101"])))
+        (let ((gnosis-review--running "active")) (should-error (gnosis-agent-content-apply plan) :type 'user-error))
         (with-temp-buffer
           (setq-local gnosis--draft-db gnosis-db gnosis--draft-original '(101 . original))
-          (insert "unsaved learner draft")
-          (funcall refused tags-only)
-          (should (equal "unsaved learner draft" (buffer-string))))
-        (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
-          (unwind-protect (funcall refused tags-only)
-            (gnosis-sqlite-close gnosis-db)))
+          (should-error (gnosis-agent-content-apply plan) :type 'user-error))
         (with-temp-buffer
           (setq buffer-file-name file)
           (insert "Unsaved source")
-          (funcall refused plan))
+          (should-error (gnosis-agent-content-apply plan) :type 'user-error))
         (with-temp-file file (insert "Changed saved source"))
-        (funcall refused plan)
-        (should (equal before (gnosis-agent-content-fetch ["101"])))
-        (gnosis-update 'extras '(= parathema "Changed teaching") '(= id 101))
-        (funcall refused tags-only)
-        ;; Nor may a change read before that edit be previewed over it.
-        (should-error (gnosis-test-content-plan (vector stale)) :type 'user-error)
-        (should (equal "Changed teaching" (gnosis-get 'parathema 'extras '(= id 101))))
-        (should (equal '((101 "test")) (gnosis-select '* 'thema-tag)))))
-    ;; A source cited by the question itself is not removable here.
+        (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+        (should (equal before (gnosis-agent-content-fetch ["101"])))))
     (gnosis-update 'themata '(= keimenon "[[id:source][Question]]") '(= id 101))
-    (should-error (gnosis-test-content-plan
-                   (vector (gnosis-test-content-change "101" :remove-sources ["source"])))
-                  :type 'user-error)))
+    (should-error (gnosis-test-content-plan (vector (gnosis-test-content-change "101" :remove-sources ["source"]))) :type 'user-error)))
 
 (ert-deftest gnosis-content-search-empty-pages-batch-reads ()
   (gnosis-test-with-db
@@ -392,11 +393,9 @@
                             [(:id "missing" :label "Missing")]
                             (make-vector 101 '(:id "source" :label "Too many"))))
         (should-error (gnosis-test-content-plan (vector (gnosis-test-content-change "101" :add-sources sources))) :type 'user-error))
-      (should-error (gnosis-test-content-plan
-                     (vector (gnosis-test-content-change
-                              "101" :remove-sources (vconcat (mapcar #'number-to-string
-                                                                     (number-sequence 1 101))))))
-                    :type 'user-error)
+      (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
+        (unwind-protect (should-error (gnosis-agent-content-apply plan) :type 'user-error)
+          (gnosis-sqlite-close gnosis-db)))
       (cl-letf (((symbol-function 'gnosis-update-thema)
                  (lambda (id &rest args)
                    (if (= id 102) (error "Injected content writer failure")

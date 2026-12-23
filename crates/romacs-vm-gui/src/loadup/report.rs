@@ -1,4 +1,4 @@
-//! The loadup report and its text renderings, shared with the VM probe.
+//! The loadup report and its text renderings.
 use super::{FormFailure, Row, Outcome, Total};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -12,16 +12,8 @@ pub struct Report {
     pub form_failures: Vec<FormFailure>,
     /// Seconds spent in the drive.
     pub seconds: f64,
-    /// The `load-path` directories whose `subdirs.el` [`super::apply_subdirs`]
-    /// applied: none for a bootstrap whose path is already the installed one.
-    pub subdirs: Vec<String>,
-    /// `load-path` entries whose `subdirs.el` [`super::apply_subdirs`] did NOT
-    /// apply, and why (outside the domain it reproduces; see `portable`).
-    pub subdirs_skipped: Vec<(String, String)>,
     /// `(length load-path)` when the drive finished.
     pub load_path_len: usize,
-    /// Exact GNU command definitions loaded independently of unrelated bootstrap failures.
-    pub command_definitions: Vec<(String, usize)>,
 }
 
 impl Report {
@@ -32,8 +24,6 @@ impl Report {
     pub fn complete(&self) -> usize { self.count(|o| matches!(o, Outcome::Complete { .. })) }
     #[must_use]
     pub fn partial(&self) -> usize { self.count(|o| matches!(o, Outcome::Partial { .. })) }
-    #[must_use]
-    pub fn native(&self) -> usize { self.count(|o| matches!(o, Outcome::Native)) }
     #[must_use]
     pub fn absent(&self) -> usize { self.count(|o| matches!(o, Outcome::Absent)) }
     #[must_use]
@@ -61,13 +51,10 @@ impl Report {
     }
     #[must_use]
     pub fn status(&self) -> String {
-        let skipped = if self.subdirs_skipped.is_empty() { String::new() } else {
-            format!(" (NOT APPLIED: {})", self.subdirs_skipped.iter().map(|(d, why)| format!("{d}: {why}")).collect::<Vec<_>>().join("; "))
-        };
         format!(
-            "{} ({} top-level forms): {} load sites; {} complete, {} partial, {} missing, {} absent, {} native, {} never reached; {} top-level loadup forms signalled; subdirs.el applied by romacs for {} director{}, load-path {} entries{skipped}",
-            self.loadup.display(), self.forms, self.rows.len(), self.complete(), self.partial(), self.missing(), self.absent(), self.native(), self.not_reached(), self.form_failures.len(),
-            self.subdirs.len(), if self.subdirs.len() == 1 { "y" } else { "ies" }, self.load_path_len,
+            "{} ({} top-level forms): {} load sites; {} complete, {} partial, {} missing, {} absent, {} never reached; {} top-level loadup forms signalled; load-path {} entries",
+            self.loadup.display(), self.forms, self.rows.len(), self.complete(), self.partial(), self.missing(), self.absent(), self.not_reached(), self.form_failures.len(),
+            self.load_path_len,
         )
     }
     /// One line per site, tab-separated, for the evidence table.
@@ -86,7 +73,6 @@ impl Report {
                     ("PARTIAL", format!("{forms}/{total}"),
                      format!("form {failed} line {line}: {} => {}", one_line(source, 90), one_line(error, 240)))
                 }
-                Outcome::Native => ("NATIVE", "0".into(), "native declarations replace GNU Custom and faces".into()),
                 Outcome::Absent => ("ABSENT", "0".into(), "noerror load found no file".into()),
                 Outcome::Missing { error } => ("MISSING", "0".into(), format!("file not in this tree: {}", one_line(error, 120))),
                 Outcome::NotReached { why } => ("NOT-REACHED", "-".into(), why.clone()),
@@ -104,9 +90,6 @@ impl Report {
         for f in &self.form_failures {
             let _ = writeln!(out, "form{}\t{}\t({})\tFORM-SIGNALLED\t-\t{} => {}",
                 f.form + 1, f.line, self.file_name(), one_line(&f.source, 90), one_line(&f.error, 240));
-        }
-        for (name, line) in &self.command_definitions {
-            let _ = writeln!(out, "command\t{line}\tsimple.el\tDEFINITION\t1\t{name}; scoped source load, not whole-file completion");
         }
         out
     }

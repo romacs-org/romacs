@@ -90,9 +90,11 @@ directory (without cleaning).  This is likely to only be relevant when
 developing Emacs.")
 
 (defconst romacs-project-url "https://git.thanosapollo.org/romacs"
-  "The Romacs project's home: its source, and where to report its bugs.
-Romacs is not a GNU or FSF project; `describe-gnu-project' and
-`report-emacs-bug' point here.")
+  "The Romacs project's home, where its source is.
+Romacs is not a GNU or FSF project; `describe-gnu-project' points here.")
+
+(defconst romacs-bug-url "https://github.com/romacs-org/romacs/issues"
+  "The Romacs issue tracker, where `report-emacs-bug' points.")
 
 (declare-function romacs-version "crates/romacs-vm/src/prims/sysname.rs" ())
 
