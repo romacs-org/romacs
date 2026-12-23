@@ -26,13 +26,13 @@ pub(crate) fn pipe(nonblock: bool) -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((read, write))
 }
 
-/// This process's umask. Where the system does not tell it, it is read
-/// once, by setting another and putting it back. The agent asks before it
-/// starts a thread, which could make a file in between.
+/// This process's umask, read once. Where the system does not tell it, that
+/// sets another and puts it back, so the agent asks before it starts a
+/// thread, which could make a file in between.
 pub fn umask() -> u32 {
     static UMASK: OnceLock<u32> = OnceLock::new();
-    told_umask().unwrap_or_else(|| {
-        *UMASK.get_or_init(|| {
+    *UMASK.get_or_init(|| {
+        told_umask().unwrap_or_else(|| {
             let mask = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
             rustix::process::umask(mask);
             mode_bits(mask)
