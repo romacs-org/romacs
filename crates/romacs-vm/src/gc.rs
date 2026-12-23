@@ -333,7 +333,7 @@ impl Vm {
         let mut in_obarray = vec![false; self.slots.len()];
         for &slot in &own_symbols { in_obarray[slot] = true; }
         lap.lap(&mut self.gc.times, Phase::Setup);
-        let n = gc_mark::threads(self.gc.stress.threads);
+        let n = gc_mark::mark_threads(self.gc.stress.threads);
         let Some(mut marked) = self.mark_heap(roots, &in_obarray, MarkFor::Collection { until_key }, n, &mut lap) else { return false };
         // From here the collection changes the heap: the last point a key
         // press ends it. The pages its sweep writes come in first, while a
