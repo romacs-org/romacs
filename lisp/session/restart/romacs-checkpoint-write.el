@@ -375,7 +375,7 @@ also at the session's end, where quits are inhibited."
   (or (romacs--session-image-settle ticket 1)
       (let ((inhibit-quit nil))
         (setq quit-flag nil)
-        (message "The disk has not taken the session image yet; C-g stops waiting")
+        (message "The disk has not taken the session image yet; %s" (substitute-command-keys "\\[keyboard-quit] stops waiting"))
         (redisplay)
         (romacs--session-image-settle ticket (1- romacs-checkpoint--patience)))))
 

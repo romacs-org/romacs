@@ -500,7 +500,8 @@ no start looks for (`romacs-checkpoint--kept'); why it stays."
                          unless (file-exists-p free) return free)))
       (setf (romacs-checkpoint--image-claim image) kept (romacs-checkpoint--image-claimed image) t)
       (rename-file file kept)))
-  "an older build wrote it, and what a view of it held unsaved cannot be told; M-x romacs-checkpoint-discard deletes it")
+  (concat "an older build wrote it, and what a view of it held unsaved cannot be told; "
+          (substitute-command-keys "\\[romacs-checkpoint-discard] deletes it")))
 
 (defun romacs-checkpoint--let-go (image records)
   "Delete IMAGE, another session's, whose RECORDS came back; nil, or why it
@@ -624,9 +625,10 @@ FILES), and said in the echo area when called interactively."
     (with-current-buffer (get-buffer-create "*Romacs Checkpoint*")
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (format "Checkpoints: %s\nThis session's: %s\nStale: %d\nSet apart (M-x romacs-checkpoint-discard deletes them): %s\n\n"
-                        (if (plist-get status :mode) "on" "off") (or (plist-get status :file) "none")
-                        (plist-get status :stale) (if (plist-get status :kept) (string-join (plist-get status :kept) ", ") "none")))
+        (insert (format "Checkpoints: %s\nThis session's: %s\nStale: %d\nSet apart (%s): %s\n\n"
+                        (if (plist-get status :mode) "on" "off") (or (plist-get status :file) "none") (plist-get status :stale)
+                        (substitute-command-keys "\\[romacs-checkpoint-discard] deletes them")
+                        (if (plist-get status :kept) (string-join (plist-get status :kept) ", ") "none")))
         (insert (if romacs-checkpoint-last-report
                     (mapconcat #'romacs-checkpoint--describe romacs-checkpoint-last-report "")
                   "No recovery in this session.\n")))
