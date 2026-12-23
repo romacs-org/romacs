@@ -123,7 +123,8 @@
                   romacs-agent-ask--questions (romacs-agent--agy-elicitation-questions
                                                (romacs-agent-agy-request-tests--form))
                   romacs-agent-ask--picks '((0 "Lint, format" "Tests" "Also, docs")))
-      (romacs-agent-ask--send))
+      (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
+        (romacs-agent-ask--send)))
     (romacs-agent-agy-request-tests--check-answer (last-written))
     (echo)
     (should (eq (romacs-agent-state session) 'idle))))

@@ -1564,14 +1564,14 @@ whether that is the chat's end."
     (should (eq (car romacs-agent-log--state) 'working))))
 
 (ert-deftest romacs-agent-log-an-answer-is-noted-with-its-actor ()
-  (let ((session (romacs-agent--make :id "N" :harness 'claude :seq 0
+  (let ((session (romacs-agent--make :id "N" :harness 'claude :seq 0 :connection 'proc :caught-up t
                                      :tools (make-hash-table :test #'equal) :streamed (make-hash-table :test #'equal)))
-        (request (make-hash-table :test #'equal))
+        (request (romacs-mcp--object "tool_name" "Bash"))
         notes raised)
-    (puthash "tool_name" "Bash" request)
     (puthash "b" request (romacs-agent-approvals session))
     (puthash "c" request (romacs-agent-approvals session))
-    (cl-letf (((symbol-function 'romacs-agent--line) #'ignore)
+    (cl-letf (((symbol-function 'process-live-p) (lambda (p) (eq p 'proc)))
+              ((symbol-function 'romacs-agent--line) #'ignore)
               ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes))))
       (romacs-agent-respond session "b" t nil 'user)
       ;; A request is answered once: a second answer is refused, noted by no one.

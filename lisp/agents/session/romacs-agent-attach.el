@@ -30,11 +30,12 @@ restarted session, for a message when MESSAGE is non-nil.")
 
 ;;; Writing lines
 
-(defun romacs-agent--line (session object &optional journal)
+(defun romacs-agent--line (session object &optional journal target)
   "Write OBJECT as one line to SESSION's harness; JOURNAL, when given, is
 what the journal keeps of it: a message (`romacs-agent--input'), which
-goes on the attachment the dispatcher checked only.  For a control line,
-a detached session whose supervisor still runs is attached first; one
+goes on the attachment the dispatcher checked only.  An answer supplies
+TARGET, a function returning its checked connection or signalling.
+For other control lines, a detached session is attached first; one
 whose supervisor ended says so: it resumes with `romacs-agent-resume'."
   (let ((connection (romacs-agent-connection session))
         ;; The harness's line is text inside the envelope: serialized once.
@@ -43,7 +44,8 @@ whose supervisor ended says so: it resumes with `romacs-agent-resume'."
                            (romacs-mcp--object "write" (romacs-agent--json object) "journal" (romacs-agent--json journal))
                          (romacs-mcp--object "write" (romacs-agent--json object))))
                       "\n")))
-    (cond ((process-live-p connection) (process-send-string connection line))
+    (cond (target (process-send-string (funcall target) line))
+          ((process-live-p connection) (process-send-string connection line))
           ;; A message never attaches (`romacs-agent--may-write-p').
           (journal (user-error "Session %s is not attached: its message waits" (romacs-agent-title session)))
           ;; A stopped supervisor leaves its socket: only a connection says it listens.
@@ -570,11 +572,20 @@ Interactive sessions and warm restarts never install or run this hook."
 (defun romacs-agent--note (session note)
   "Record NOTE in SESSION's records, through the host that writes them: its
 supervisor, or a notes-only host started for it
-\(`romacs-agent--ensure-host').  The note is held until its record comes
-back (`romacs-agent--held-echoed'), so one a stolen or ended attachment
-never wrote goes again through the next.  This server never numbers or
-writes a session's records itself.  Refused while detached from a
-supervisor that may run (`romacs-agent--check-note')."
+\(`romacs-agent--ensure-host').  Except for answer decisions, a note is held
+until its record comes back (`romacs-agent--held-echoed').  An attachment
+that ends before writing it leaves it for the next.  This server never
+numbers or writes a session's records itself.  Refused while detached from
+a supervisor that may run (`romacs-agent--check-note')."
+  ;; An answer note applies only to this attachment's request.  Never
+  ;; hold it for a replacement host, which may reuse the same id.
+  (if (equal (gethash "type" note) "answer")
+      (process-send-string (romacs-agent-connection session)
+                           (concat (json-serialize (romacs-mcp--object "note" note)) "\n"))
+    (romacs-agent--hold-note session note)))
+
+(defun romacs-agent--hold-note (session note)
+  "Hold NOTE until SESSION's journal echoes it, sending it now if attached."
   (romacs-agent--check-note session)
   (let ((connection (romacs-agent-connection session)) (held (copy-hash-table note)))
     ;; Known by its id when its record comes back: let go then.

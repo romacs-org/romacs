@@ -163,7 +163,7 @@
 (ert-deftest romacs-agent-ask-denial-reason-delivery ()
   (dolist (harness '(codex agy claude))
     (romacs-agent-ask-tests--with-chat session
-      (setf (romacs-agent-harness session) harness)
+      (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t)
       (romacs-agent-ask-tests--requests session)
       (puthash "A" (pcase harness
                      ('claude (romacs-mcp--object "tool_name" "Bash"))
@@ -171,7 +171,8 @@
                      ('agy '("7" "session/request_permission" nil)))
                (romacs-agent-approvals session))
       (let (prompt notes lines)
-        (cl-letf (((symbol-function 'read-string) (lambda (p &rest _) (setq prompt p) "save work"))
+        (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
+                  ((symbol-function 'read-string) (lambda (p &rest _) (setq prompt p) "save work"))
                   ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes)))
                   ((symbol-function 'romacs-agent--line) (lambda (_s obj &rest _) (push (json-serialize obj) lines))))
           (call-interactively #'romacs-agent-log-deny))

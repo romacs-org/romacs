@@ -81,7 +81,7 @@ journals what its harness writes."
      (puthash "c" session romacs-agent--sessions)
      (unwind-protect
          (cl-letf (((symbol-function 'romacs-agent--line)
-                    (lambda (_session object &optional journal) (push (cons object journal) romacs-agent-codex-tests--written)))
+                    (lambda (_session object &optional journal &rest _) (push (cons object journal) romacs-agent-codex-tests--written)))
                    ((symbol-function 'process-live-p) (lambda (_) t)))
            (cl-flet* ((feed (key object)
                         (let ((record (make-hash-table :test #'equal)))

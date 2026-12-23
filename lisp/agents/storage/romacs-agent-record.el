@@ -142,6 +142,7 @@ STEER is non-nil when the journal already records a turn under way."
     (list :type 'attributed :request-id (gethash "request" note) :by by
           :actor (list :kind by :login (romacs-agent--value (gethash "login" note))
                        :client (romacs-agent--value (gethash "client" note)))
+          :intent (eq (gethash "intent" note) t)
           :decision (gethash "decision" note) :scope (gethash "scope" note)
           :reason (romacs-agent--value (gethash "reason" note))
           :answers (and (hash-table-p answers) (> (hash-table-count answers) 0) answers))))
