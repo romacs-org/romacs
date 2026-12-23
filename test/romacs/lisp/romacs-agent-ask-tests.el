@@ -310,7 +310,7 @@
             (should (= (length romacs-agent-log--asks) 1)))
         (romacs-agent-ask-close-all session)))))
 
-(ert-deftest romacs-agent-ask-refits-custom-rows ()
+(defun romacs-agent-ask-tests--refit (heights expected)
   (romacs-agent-ask-tests--with-chat session
     (puthash "q" t (romacs-agent-approvals session))
     (let ((layer (romacs-agent-ask-open session "q" '(("Pick?" :options ("one" "two") :multi t))))
@@ -319,20 +319,35 @@
           (with-current-buffer layer
             (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
                       ((symbol-function 'frame-text-lines) (lambda (&rest _) 50))
+                      ((symbol-function 'frame-char-height) (lambda (&rest _) 25))
+                      ((symbol-function 'window-text-pixel-size)
+                       (lambda (window &rest _)
+                         (should (eq (window-buffer window) layer))
+                         (cons 300 (car heights))))
                       ((symbol-function 'romacs-popup-show)
                        (lambda (kind buffer &rest args)
                          (when (eq buffer layer) (setq lines (plist-get args :lines)))
                          (apply show kind buffer args))))
               (romacs-agent-ask--show layer)
-              (should (= lines 8))
+              (should (= lines (car expected)))
               (dolist (edit '(("Other" "alpha" 9) ("Other" "beta" 10) ("alpha" "" 9)))
+                (setq heights (cdr heights) expected (cdr expected))
                 (goto-char (point-min))
                 (search-forward (car edit))
                 (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (cadr edit))))
                   (romacs-agent-ask-pick))
                 (should (= (count-lines (point-min) (point-max)) (nth 2 edit)))
-                (should (= lines (nth 2 edit))))))
+                (should (= lines (car expected))))))
         (romacs-agent-ask-close-all session)))))
+
+(ert-deftest romacs-agent-ask-refits-custom-rows ()
+  (romacs-agent-ask-tests--refit '(200 225 250 225) '(8 9 10 9)))
+
+(ert-deftest romacs-agent-ask-refits-tall-glyphs ()
+  ;; A fallback font paints the edit pencil on a 33px row in a 25px frame.
+  (romacs-agent-ask-tests--refit '(208 241 274 241) '(9 10 11 10))
+  ;; Even tall text is capped at the frame's 50 lines less six.
+  (romacs-agent-ask-tests--refit '(1200 1233 1266 1233) '(44 44 44 44)))
 
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as

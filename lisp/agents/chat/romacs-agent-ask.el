@@ -273,7 +273,8 @@ clear of PLACE, the question's row in its chat, (WINDOW . POSITION)."
          (size (romacs-agent-ask-size (with-current-buffer buffer (buffer-string))
                                       (min 100 (max 30 (- (frame-width root) 8)))))
          (most (max 6 (- (frame-text-lines root) 6)))
-         (lines (min most (cdr size)))
+         ;; A fallback font can make each pencil row taller than one line.
+         (lines (max (min most (cdr size)) (romacs-popup-measure-lines buffer (car size) most)))
          (line (frame-char-height root))
          ;; No taller than its side has room for: it scrolls instead.
          (fit (romacs-agent-ask-fit lines line
