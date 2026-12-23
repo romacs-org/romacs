@@ -312,6 +312,21 @@
       (should (equal (plist-get (romacs-agent-options session) :mode)
                      (romacs-agent-session-tests--ask (intern target)))))))
 
+(ert-deftest romacs-agent-session-stop-automatic-is-quiet ()
+  (romacs-agent-session-tests--stopping
+    (setf (romacs-agent-context-window session) 100 (romacs-agent-context-used session) 85)
+    (let* (errors
+           (romacs-agent-event-functions
+            (cons (lambda (_ event)
+                    (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors)))
+                  romacs-agent-event-functions)))
+      (romacs-agent-renew--at-end session '(:type done))
+      (should (eq (and (romacs-agent-renew--holder session) t) (eq driver 'claude)))
+      (romacs-agent-stop session)
+      (should-not errors)
+      (should (eq (and (romacs-agent-renew-threshold session) t) (eq driver 'claude)))
+      (romacs-agent-session-tests--send-once))))
+
 (ert-deftest romacs-agent-session-cancelled-relaunch-never-stops-or-starts ()
   (romacs-agent-session-tests--stopping
     (setf (romacs-agent-cancelled session) t)

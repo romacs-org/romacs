@@ -118,7 +118,10 @@ still fold, but leaves its new conversation for an intentional resume."
   (when (eq (romacs-agent-renew--holder session) token)
     (romacs-agent-renew--hold session nil)
     ;; Its debt is its own again, unless the renewal is journaled.
-    (unless (romacs-agent-renewing session) (remhash session romacs-agent-renew--owed))
+    (unless (romacs-agent-renewing session)
+      (remhash session romacs-agent-renew--owed)
+      (when (equal (gethash session romacs-agent-renew--automatic) (romacs-agent--native-id session))
+        (remhash session romacs-agent-renew--automatic)))
     (unless quiet (romacs-agent--dispatch session))))
 
 (defvar romacs-agent-renew--written (make-hash-table :test #'eq :weakness 'key)
@@ -208,8 +211,6 @@ this conversation."
          (token (romacs-agent-renew--make :why why :continuation continuation :target target :then then))
          (fail (lambda (message)
                  (when (eq (romacs-agent-renew--holder session) token)
-                   (when (equal (gethash session romacs-agent-renew--automatic) (romacs-agent--native-id session))
-                     (remhash session romacs-agent-renew--automatic))
                    (romacs-agent-renew--release session token)
                    (funcall then (list :error message))))))
     ;; Held from here: messages sent meanwhile wait for the new conversation.
@@ -710,7 +711,7 @@ ends.  Return `now' or `soon'."
 (defun romacs-agent-renew--told (session what)
   "A renewal's THEN for SESSION: its failure said in its chat as WHAT's."
   (lambda (outcome)
-    (when (eq (car outcome) :error)
+    (when (and (eq (car outcome) :error) (not (equal outcome '(:error "stopped"))))
       (romacs-agent--raise session (list :type 'error :text (format "%s failed: %s" what (cadr outcome)))))))
 
 (romacs-agent-define-slash-command
