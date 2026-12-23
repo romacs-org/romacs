@@ -129,6 +129,34 @@ fn a_miscounted_throw_or_signal_names_its_subr() {
     }
 }
 
+/// eval.c `signal_or_quit`: an error object is signalled again, given as the
+/// condition with no data or as the data of nil, and its car must be a symbol.
+#[test]
+fn an_error_object_is_signalled_again_from_either_argument() {
+    let mut vm = Vm::new();
+    for (call, expected) in [
+        ("(signal nil '(wrong-type-argument listp 1))", "(wrong-type-argument listp 1)"),
+        ("(signal '(wrong-type-argument listp 1))", "(wrong-type-argument listp 1)"),
+        ("(signal '(wrong-type-argument listp 1) nil)", "(wrong-type-argument listp 1)"),
+        ("(condition-case e (signal nil '(wrong-type-argument listp 1)) (wrong-type-argument (cons 'caught e)))", "(caught wrong-type-argument listp 1)"),
+        ("(signal nil '(error . 5))", "(error . 5)"),
+        ("(signal nil 5)", "(error . 5)"),
+        ("(signal nil nil)", "(error)"),
+        ("(signal nil)", "(error)"),
+        ("(signal 'error 5)", "(error . 5)"),
+        ("(signal nil '(5))", "(wrong-type-argument symbolp 5)"),
+        ("(signal nil '(5 6))", "(wrong-type-argument symbolp 5)"),
+        ("(signal '(5 1))", "(wrong-type-argument symbolp 5)"),
+        ("(signal '(error 1) '(2))", "(wrong-type-argument symbolp (error 1))"),
+        ("(signal \"s\" 1)", "(wrong-type-argument symbolp \"s\")"),
+        // A condition nobody defined is signalled as it is, either way.
+        ("(signal 'no-such-condition '(1))", "(no-such-condition 1)"),
+        ("(signal nil '(no-such-condition 1))", "(no-such-condition 1)"),
+    ] {
+        assert_eq!(signalled(&mut vm, call), expected, "{call}");
+    }
+}
+
 /// `aref` and `aset` check the index's type, the array's, then the range.
 #[test]
 fn array_access_blames_the_index_then_the_array_then_the_range() {

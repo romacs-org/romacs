@@ -1,7 +1,7 @@
 //! Calls requiring a load, a lambda-list walk or a nested Lisp run.
 use super::{
     Continue, Eng, Engine, Escape, Gc, Nested, Orch, Pc, Plain, Primitive, RootFrame, Value, Vm,
-    continue_at, fail, lend, orchestrate, raise,
+    continue_at, lend, orchestrate, raise,
 };
 use super::calls::invoke_full;
 use super::cold::bind_special;
@@ -57,30 +57,25 @@ fn slow_target<'x>(e: &mut Engine<'_>, pc: Pc<'x>, function: Value, start: usize
             return Slow::Done;
         }
         if signal {
-            // eval.c Fsignal/signal_or_quit: an error object with DATA
-            // omitted re-signals itself; nil with non-list DATA is `error`.
+            // eval.c Fsignal/signal_or_quit: an error object given with DATA
+            // omitted, or as the DATA of nil, signals itself; nil with other
+            // DATA is `error`.
             let data = if argc == 2 { e.reg(start + 1) } else { Value::NIL };
-            let mut condition = e.reg(start);
-            if condition.tag_is(3) && data == Value::NIL {
-                let Ok((condition, data)) = e.vm.cons_pair(condition) else {
-                    fail(e, "invalid error object");
-                    return Slow::Done;
-                };
-                e.escape = Some(Escape::Signal(condition, data));
-                return Slow::Done;
-            }
-            if condition == Value::NIL && !data.tag_is(3) {
-                condition = e.vm.intern("error");
-            }
-            e.escape = Some(Escape::Signal(condition, data));
+            let condition = e.reg(start);
+            let object = match (condition, data) {
+                (Value::NIL, data) => e.vm.cons_pair_if(data).or_else(|| Some((e.vm.intern("error"), data))),
+                (object, Value::NIL) => e.vm.cons_pair_if(object),
+                _ => None,
+            };
+            let (condition, data) = object.unwrap_or((condition, data));
             if condition != Value::NIL
                 && condition != Value::TRUE
                 && (!condition.tag_is(7) || condition == Value::UNBOUND)
             {
-                e.escape = None;
                 crate::data::type_error(e, "symbolp", condition);
                 return Slow::Done;
             }
+            e.escape = Some(Escape::Signal(condition, data));
             return Slow::Done;
         }
         e.escape = Some(Escape::Throw(e.reg(start), e.reg(start + 1)));
