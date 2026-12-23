@@ -102,6 +102,21 @@
         (should (string-match-p "3 cards · 2 ✓ · 1 fixed" (buffer-string))))
       (should (equal "burst-end" (plist-get (gnosis-feed-snapshot) :burst-state))))))
 
+(ert-deftest gnosis-test-feed-streak-counts-up ()
+  "Each accepted first-try success adds one, shown from the threshold on."
+  (gnosis-test-feed
+    (let* ((gnosis-feed-streak-threshold 2) streaks
+           (look (lambda ()
+                   (with-current-buffer gnosis-review-buffer-name
+                     (let ((header (gnosis-feed--header)))
+                       (push (and (string-match "✓ [0-9]+ in a row" header)
+                                  (match-string-no-properties 0 header))
+                             streaks))))))
+      (gnosis-test-feed--run '("alpha" "beta" "gamma")
+                             (list look "SPC" look "SPC" look "SPC"))
+      (should (equal '(nil nil "✓ 2 in a row") (nreverse streaks)))
+      (should (= 3 (plist-get (gnosis-feed-snapshot) :streak))))))
+
 (ert-deftest gnosis-test-feed-override-current-outcome ()
   "Override repaints the verdict with the current outcome and date in place."
   (gnosis-test-feed

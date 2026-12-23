@@ -202,7 +202,8 @@ before replacement, and may stand beside the target of a symlink."
 (ert-deftest gnosis-exchange-import-journey ()
   "Export, review and apply: new and changed content arrives, study stays.
 Eleven new themata cross a ten-variable limit in every batch.  Edits of
-other themata and reviews made while the preview is open are kept."
+other themata and reviews made while the preview is open are kept, and
+so is every number in the schedule of a changed, suspended, failed thema."
   (gnosis-test-with-db
     (gnosis-test-exchange--with-buffers
       (let* ((file (gnosis-test-exchange--file "source.db"))
@@ -252,8 +253,17 @@ other themata and reviews made while the preview is open are kept."
                                        detail))))
             (gnosis-test-exchange--set 103 "keimenon" "Private edit")
             (gnosis-scheduler-accept-review (make-string 64 ?b) 101 'success 1000000 today)
-            (setq history (gnosis-sqlite-select
-                           gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id"))
+            (sqlite-execute gnosis-db "INSERT INTO scheduler_config
+                                       SELECT 2, algorithm, model, implementation, 0.8, parameters
+                                         FROM scheduler_config WHERE id = 1")
+            (sqlite-execute gnosis-db "UPDATE scheduler_state SET config_id = 2, suspended = 1,
+                                              lapses = 3, reps = 7 WHERE thema_id = 101")
+            (setq history (gnosis-test-exchange--rows 'scheduler_state 'scheduler_baseline
+                                                      'review_events 'scheduler_config))
+            ;; No value here may look like a fresh schedule.
+            (let ((row (assq 101 (car history))))
+              (should-not (or (memq nil row) (memq 0 row)))
+              (should (equal row (seq-uniq row))))
             (cl-letf (((symbol-function 'sqlite-execute)
                        (lambda (db sql &optional params)
                          (when (> (length params) 10) (error "Too many variables: %s" sql))
@@ -270,18 +280,48 @@ other themata and reviews made while the preview is open are kept."
             (should (equal '((101 "n-new") (101 "n-para"))
                            (gnosis-sqlite-select
                             gnosis-db "SELECT source, dest FROM thema_links ORDER BY 2")))
-            (should (equal (append history
-                                   (mapcar (lambda (id) (list id 1 nil nil nil nil today 0 0 0))
-                                           new-ids))
-                           (gnosis-sqlite-select
-                            gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
-            (should (equal (mapcar (lambda (id) (list id today 0 0))
-                                   (append '(101 102 103) new-ids))
-                           (gnosis-sqlite-select
-                            gnosis-db "SELECT * FROM scheduler_baseline ORDER BY thema_id")))
-            (should (equal '((1)) (sqlite-select gnosis-db "SELECT COUNT(*) FROM review_events")))
+            (pcase-let ((`(,state ,baseline . ,rest) history))
+              (should (equal
+                       `(,(append state (mapcar (lambda (id) (list id 1 nil nil nil nil today 0 0 0))
+                                                new-ids))
+                         ,(append baseline (mapcar (lambda (id) (list id today 0 0)) new-ids))
+                         ,@rest)
+                       (gnosis-test-exchange--rows 'scheduler_state 'scheduler_baseline
+                                                   'review_events 'scheduler_config))))
             ;; Everything arrived, so there is nothing left to review.
             (should (equal '(nil nil) (seq-take (gnosis-import--diff file) 2)))))))))
+
+(ert-deftest gnosis-exchange-import-notices-each-field-alone ()
+  "A change of any single field is shown under its name and applied."
+  (gnosis-test-with-db
+    (gnosis-test-exchange--with-buffers
+      (let ((file (gnosis-test-exchange--file "source.db"))
+            (tables '(themata extras thema_tag))
+            (fields '((1 "type" "cloze") (2 "keimenon" "Local") (3 "hypothesis" ("Local"))
+                      (4 "answer" ("Local")) (5 "parathema" "Local") (6 "review_image" "local.png")
+                      (7 "tags" "local") (8 "accepted_aliases" ("Local")) (9 "rubric" "Local")))
+            source)
+        (dolist (field fields)
+          (gnosis-test--add-basic-thema "Question" "Answer" '("tag") "Note" (car field))
+          (gnosis-test-exchange--set (car field) "review_image" "source.png"))
+        (gnosis-test-exchange--set 9 "type" "agent-eval")
+        (gnosis-test-exchange--set 9 "rubric" "Require it.")
+        (gnosis-export-db file)
+        (setq source (apply #'gnosis-test-exchange--rows tables))
+        (pcase-dolist (`(,id ,field ,value) fields)
+          (if (equal field "tags")
+              (gnosis-sqlite-execute gnosis-db "UPDATE thema_tag SET tag = ? WHERE thema_id = 7"
+                                     (list value))
+            (gnosis-test-exchange--set id field value)))
+        (let ((preview (gnosis-test-exchange--preview file)))
+          (should (equal (mapcar (lambda (field) (seq-take field 2)) fields)
+                         (sort (mapcar (lambda (entry) (list (car entry) (aref (cadr entry) 4)))
+                                       (buffer-local-value 'tabulated-list-entries preview))
+                               (lambda (a b) (< (car a) (car b))))))
+          (gnosis-test-exchange--apply preview))
+        (should (equal (mapcar (lambda (rows) (sort rows #'value<)) source)
+                       (mapcar (lambda (rows) (sort rows #'value<))
+                               (apply #'gnosis-test-exchange--rows tables))))))))
 
 (ert-deftest gnosis-exchange-import-stale-local-edit-is-atomic ()
   "Reject stale reviewed content before inserting any of the new themata."

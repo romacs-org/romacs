@@ -58,18 +58,23 @@
 
 (ert-deftest gnosis-test-linked-native-answers-need-no-provider ()
   "Each native type grades itself and shows readable feedback before Next.
-The accepted encounter keeps the exact captured response and question."
+The accepted encounter keeps the exact captured response and question.
+A cloze response records each blank asked, matched or not, as JSON."
   (dolist (case '(("basic" ("opens") "success")
                   ("basic" ("[[id:literal][my typed answer]]") "failure")
-                  ("cloze" ("increases" "opens") "success")
-                  ("cloze" ("?") "failure")
-                  ("cloze" ("increases" "[[id:literal][typed α]]") "failure")
+                  ("cloze" ("increases" "opens") "success"
+                   "[{\"text\":\"increases\",\"matched-blank-index\":1,\"remaining-blank-indices\":[0,1]},{\"text\":\"opens\",\"matched-blank-index\":0,\"remaining-blank-indices\":[0]}]")
+                  ("cloze" ("?") "failure"
+                   "[{\"text\":\"?\",\"matched-blank-index\":null,\"remaining-blank-indices\":[0,1]}]")
+                  ("cloze" ("increases" "[[id:literal][typed α]]") "failure"
+                   "[{\"text\":\"increases\",\"matched-blank-index\":1,\"remaining-blank-indices\":[0,1]},{\"text\":\"[[id:literal][typed α]]\",\"matched-blank-index\":null,\"remaining-blank-indices\":[0]}]")
                   ("mcq" ("opens") "success") ("mcq" ("closes") "failure")
                   ("mc-cloze" ("opens") "success") ("mc-cloze" ("closes") "failure")))
     (ert-info ((format "%S" case))
-      (pcase-let* ((`(,type ,answers ,outcome) case)
+      (pcase-let* ((`(,type ,answers ,outcome ,response) case)
                    (question (gnosis-test-linked--question "q1" type))
-                   (inputs (copy-sequence answers)) (captured nil))
+                   (inputs (copy-sequence answers)) (captured nil)
+                   (expected (or response (car answers))))
         (setf (plist-get question :parathema)
               "The valve opens.\n\n[[id:synthetic-source][Valve physiology α]]")
         (gnosis-test-linked--with (vector question)
@@ -107,7 +112,8 @@ The accepted encounter keeps the exact captured response and question."
               (gnosis-agent-review--run state)))
           (let ((encounter (aref (plist-get (gnosis-agent-review--data state) :encounters) 0)))
             (should (equal (plist-get encounter :outcome) outcome))
-            (should (equal (plist-get encounter :response) captured))
+            (should (equal captured expected))
+            (should (equal (plist-get encounter :response) expected))
             (should (equal (plist-get encounter :question)
                            (gnosis-agent-review--find (gnosis-agent-review--data state) "q1")))
             (should (equal (plist-get (plist-get encounter :question) :type) type)))

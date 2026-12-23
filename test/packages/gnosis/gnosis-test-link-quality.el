@@ -96,7 +96,19 @@
           (should (equal (gnosis-collect-tag-thema-ids (car case) ids) (nth 2 case)))
           (should (equal ids (nth 1 case))))))
     (should (equal (gnosis-filter-by-tags '("a" "b") '("α")) '(2 3)))
-    (should (equal (gnosis-filter-by-tags nil '("a")) '(3)))))
+    (should (equal (gnosis-filter-by-tags nil '("a")) '(3)))
+    ;; A failed query is no empty answer: it would let excluded themata through.
+    (let ((query (symbol-function 'gnosis-get-tag-themata)))
+      (cl-letf (((symbol-function 'gnosis-get-tag-themata)
+                 (lambda (tag)
+                   (if (equal tag "broken") (error "Injected query failure")
+                     (funcall query tag)))))
+        (dolist (call '((gnosis-collect-tag-thema-ids ("a" "broken" "b"))
+                        (gnosis-filter-by-tags ("a" "broken" "b") nil)
+                        (gnosis-filter-by-tags ("a") ("α" "broken" "b"))))
+          (ert-info ((format "%S" call))
+            (should (equal '(error "Injected query failure")
+                           (should-error (apply call))))))))))
 
 (provide 'gnosis-test-link-quality)
 ;;; gnosis-test-link-quality.el ends here
