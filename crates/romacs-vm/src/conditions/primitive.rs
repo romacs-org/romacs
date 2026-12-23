@@ -108,7 +108,8 @@ fn editor_argument(vm: &Vm, p: Primitive, args: &[Value]) -> Option<(&'static st
     let is_buffer = |v: Value| v == Value::NIL || matches!(vm.object_if(v), Some(Object::Buffer(_) | Object::ByteBuffer(_)));
     let buffer = |i| bad(i, "bufferp", &is_buffer);
     let text = |i| bad(i, "buffer-or-string-p", &|v| is_buffer(v) || vm.str_view(v).is_some());
-    let window = |predicate| bad(0, predicate, &|v| v == Value::NIL || vm.window(v).is_ok());
+    let window = |predicate| bad(0, predicate, &|v| v == Value::NIL
+        || vm.window(v).is_ok_and(|w| if predicate == "window-live-p" { w.live() } else { !w.dead() }));
     match p {
         Op::Substring | Op::BufferSubstring | Op::OverlaysIn => position(0).or_else(|| position(1)),
         Op::ByteString => (0..args.len()).find_map(|i| integer(i, "integerp")),
