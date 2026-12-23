@@ -335,7 +335,9 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
   (romacs-agent--changed session)
   (when (plist-get (romacs-agent-limited session) :moving)
     (let ((from (romacs-agent-provider session)))
-      (romacs-agent--moved session from from (romacs-agent-limited session)))))
+      (romacs-agent--moved session from from (romacs-agent-limited session))))
+  ;; The attachment may have closed while this selection still held the queue.
+  (romacs-agent--resume-promised session))
 
 (defun romacs-agent--restarted (session)
   "Resume SESSION on its selection, once its harness and its unit are gone

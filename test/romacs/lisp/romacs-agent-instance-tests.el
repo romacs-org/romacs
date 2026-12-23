@@ -13,7 +13,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-tools)
   (require 'romacs-agent-claude)
-  (require 'romacs-agent-codex))
+  (require 'romacs-agent-codex)
+  (require 'romacs-agent-test-attached))
 
 (defconst romacs-agent-instance-tests--id "5e55105e-0000-4000-8000-000000000000")
 
@@ -626,6 +627,53 @@ conversation is in `one'; `told' collects what a task is told."
     (setf (romacs-agent-limited session) (list :provider name :spent (list name)))
     (romacs-agent--raise session '(:type input :seq 11 :text "new work"))
     (should (equal (romacs-agent--next-account session) (concat name "2")))))
+
+(defun romacs-agent-instance-tests--stop-switch (session auto close-first message)
+  "Stop SESSION mid-switch, varying AUTO, CLOSE-FIRST and MESSAGE timing."
+  (let* ((romacs-agent-switch-on-limit (and auto 'lossless))
+         (romacs-agent--held-notes (make-hash-table :test #'equal))
+         (romacs-agent-tools--scheduled (make-hash-table :test #'equal))
+         (starts 0) late sent
+         (romacs-agent--resume-function
+          (lambda (s &rest _)
+            (cl-incf starts)
+            (romacs-agent--set-stopped s nil)
+            (setf (romacs-agent-state s) 'idle)
+            (romacs-agent--settle (romacs-agent-test-attach s t)))))
+    (setf (romacs-agent-state session) 'idle
+          (romacs-agent-host-socket session) (expand-file-name "no.sock" (romacs-agent-dir session)))
+    (romacs-agent-test-attach session t)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent--stop-then) (lambda (_ then) (setq late then)))
+                  ((symbol-function 'romacs-agent--stop-harness) #'ignore)
+                  ((symbol-function 'romacs-agent--ensure-host) #'ignore)
+                  ((symbol-function 'romacs-agent--write) (lambda (_ item &rest _args)
+                                                           (push (romacs-agent-item-text item) sent))))
+          (romacs-agent-instance-tests--refuse session 9)
+          (if auto (romacs-agent-tools--hand-over session 9)
+            (romacs-agent-select session "opus" nil (concat (romacs-agent-provider session) "2")))
+          (should late)
+          (when (eq message 'before) (romacs-agent-send session "words" nil nil nil nil t))
+          (romacs-agent-stop session)
+          (when (eq message 'after) (romacs-agent-send session "words" nil nil nil nil t))
+          (unless close-first (funcall late))
+          (should-not sent)
+          (delete-process (romacs-agent-connection session))
+          (romacs-agent--connection-closed session)
+          (when close-first (funcall late))
+          (romacs-agent-tools--hand-over session 9)
+          (should (equal sent (and message '("words"))))
+          (should (= starts (if message 1 0)))
+          (should-not (romacs-agent-queue session))
+          (unless message (should (romacs-agent-stopped session))))
+      (when (process-live-p (romacs-agent-connection session)) (delete-process (romacs-agent-connection session))))))
+
+(ert-deftest romacs-agent-instance-stop-resumes-only-queued-message ()
+  (dolist (auto '(t nil))
+    (dolist (close-first '(t nil))
+      (dolist (message '(before after nil))
+        (romacs-agent-instance-tests--each-harness
+          (romacs-agent-instance-tests--stop-switch session auto close-first message))))))
 
 (provide 'romacs-agent-instance-tests)
 ;;; romacs-agent-instance-tests.el ends here
