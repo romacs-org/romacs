@@ -386,13 +386,15 @@ Only a live draft write grants permission.  Replaying events never does.")
 of the session it started so, when no loaded session is indexed by them:
 one a start left a row (`romacs-agent-store-requested').")
 
+(defun romacs-agent-context-share (used window)
+  "The rounded percentage, 0 to 100, of WINDOW tokens USED, or nil if unknown."
+  (and (numberp used) (numberp window) (> window 0)
+       (min 100 (max 0 (round (* 100.0 (/ (float used) window)))))))
+
 (defun romacs-agent-context-percent (session)
   "Integer context usage percentage for SESSION, or nil when unknown."
-  (when-let* ((session)
-              (used (romacs-agent-context-used session))
-              (window (or (plist-get (romacs-agent-driver-state session) :window) (romacs-agent-context-window session)))
-              ((and (numberp used) (numberp window) (> window 0))))
-    (min 100 (max 0 (round (* 100.0 (/ (float used) window)))))))
+  (when-let* ((session) (window (or (plist-get (romacs-agent-driver-state session) :window) (romacs-agent-context-window session))))
+    (romacs-agent-context-share (romacs-agent-context-used session) window)))
 
 (defun romacs-agent-sessions ()
   "Every known session, newest first."

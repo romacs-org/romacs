@@ -56,6 +56,16 @@ is sent."
     (romacs-agent--raise session '(:type done :seq 11))
     (should (romacs-agent-idle-due-p session (+ 1100 3600 -60)))))
 
+(ert-deftest romacs-agent-idle-tick-sorts-no-session ()
+  (romacs-agent-idle-tests--with ()
+    (dotimes (i 3)
+      (puthash (format "ended%d" i) (romacs-agent--make :id (format "ended%d" i) :harness 'claude :state 'ended)
+               romacs-agent--sessions))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0))
+              ((symbol-function 'romacs-agent-sessions) (lambda () (ert-fail "No order is needed"))))
+      (romacs-agent-idle--tick)
+      (should (equal sent '("/compact"))))))
+
 (ert-deftest romacs-agent-idle-uses-the-drivers-compaction-prompt ()
   (let ((romacs-agent--drivers romacs-agent--drivers)
         (romacs-agent--driver-table (copy-hash-table romacs-agent--driver-table))

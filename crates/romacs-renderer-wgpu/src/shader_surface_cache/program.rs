@@ -18,6 +18,9 @@ pub(super) struct Program {
     uniform_buffer: wgpu::Buffer,
     /// Resolve the channel at draw time so a source created later is picked up.
     channel0: Option<u32>,
+    /// What every pass binds when there is no channel. A channel's view may
+    /// be replaced or freed at any time, so its group is made at each pass.
+    unchanneled: Option<wgpu::BindGroup>,
     uniform_slots: HashMap<String, usize>,
     custom: [[f32; 4]; SURFACE_USER_UNIFORM_SLOTS],
     clock: Clock,
@@ -120,6 +123,7 @@ impl Program {
             pipeline,
             uniform_buffer,
             channel0,
+            unchanneled: None,
             uniform_slots,
             custom,
             clock: Clock {
@@ -247,6 +251,13 @@ impl ShaderSurfaceCache {
         pending.len()
     }
 
+    /// Make PROGRAM's one bind group now, if no channel can change it.
+    pub(super) fn bind_unchanneled(&self, device: &wgpu::Device, program: &mut Program) {
+        if program.channel0.is_none() {
+            program.unchanneled = Some(self.bind_uniforms(device, program));
+        }
+    }
+
     fn bind_uniforms(&self, device: &wgpu::Device, program: &Program) -> wgpu::BindGroup {
         let channel_view = program
             .channel0
@@ -277,7 +288,11 @@ impl ShaderSurfaceCache {
             return;
         };
         let Some(program) = &surface.program else { return };
-        let bind_group = self.bind_uniforms(device, program);
+        let channeled;
+        let bind_group = if let Some(group) = &program.unchanneled { group } else {
+            channeled = self.bind_uniforms(device, program);
+            &channeled
+        };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Shader Surface Pass"),
@@ -296,7 +311,7 @@ impl ShaderSurfaceCache {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&program.pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
         tracing::trace!("shader surface {id} rendered (t={:.3})", program.clock.elapsed);
@@ -382,5 +397,41 @@ mod tests {
         assert_eq!(clock.advance(at(1100), expiry), Some(0.0));
         assert!(clock.elapsed.eq(&paused));
         assert_eq!(clock.frame_index, 5);
+    }
+
+    /// A shader without a channel binds one group for life; a channel's
+    /// view can change under its program, so each pass binds the one there.
+    #[test]
+    fn only_a_shader_without_a_channel_keeps_its_bind_group() {
+        let Some((device, queue)) = crate::gpu_policy::test_gpu::device(&wgpu::DeviceDescriptor::default()) else {
+            eprintln!("skipping: no headless wgpu adapter");
+            return;
+        };
+        let image = crate::image_cache::ImageCache::new(&device);
+        let (layout, sampler) = (image.bind_group_layout(), image.sampler());
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut cache = ShaderSurfaceCache::new(&device);
+        let source = "fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }";
+        for (id, channel) in [(1, None), (2, Some(1))] {
+            cache
+                .create_shader(&device, layout, sampler, format, id, crate::shader_surface::SurfaceShaderLanguage::Wgsl,
+                               source, &[], 8, 8, 1.0, false, None, channel)
+                .expect("a surface");
+        }
+        let kept = |cache: &ShaderSurfaceCache, id: u32| {
+            cache.surfaces.get(&id).and_then(|s| s.program.as_ref()).and_then(|p| p.unchanneled.clone())
+        };
+        let group = kept(&cache, 1).expect("made with the surface");
+        let frame = || FrameSample::new(observe_platform_now(), Duration::ZERO);
+        assert_eq!(cache.render_pending(&device, &queue, frame()), 2);
+        for width in [16, 32] {
+            cache.resize(&device, layout, sampler, format, 1, width, 8).expect("resized");
+            cache.resize(&device, layout, sampler, format, 2, width, 8).expect("resized");
+            assert_eq!(cache.render_pending(&device, &queue, frame()), 2);
+        }
+        assert!(kept(&cache, 1) == Some(group) && kept(&cache, 2).is_none());
+        cache.free(1);
+        cache.resize(&device, layout, sampler, format, 2, 8, 8).expect("resized");
+        assert_eq!(cache.render_pending(&device, &queue, frame()), 1, "the channel's source gone");
     }
 }

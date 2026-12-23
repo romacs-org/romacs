@@ -68,6 +68,7 @@ impl RenderApp {
     /// The renderer and its device are gone (a loss, or the loop's end).
     pub(super) fn note_renderer_lost(&mut self) {
         self.note_models_renderer_lost();
+        self.documents.renderer_lost();
         self.note_external_frames_device_lost();
     }
 

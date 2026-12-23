@@ -13,7 +13,7 @@ fn crossed(payload: &Payload) -> Payload {
     let (receiver, sender) = crate::host::socketpair().unwrap();
     let mut peer = Peer::new(receiver);
     Peer::new(sender).send(Kind::Result, 4, payload, Delivery::Now).unwrap();
-    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame(_)));
     peer.inbox.pop_front().unwrap().payload
 }
 
@@ -29,7 +29,7 @@ fn received(len: u64, fd: BorrowedFd<'_>) -> Payload {
     let (receiver, sender) = crate::host::socketpair().unwrap();
     let mut peer = Peer::new(receiver);
     crate::host::send_packet(sender.as_fd(), &packet(Kind::Result, 5, FLAG_REGION, &len.to_le_bytes()), Some(fd), || Ok(false)).unwrap();
-    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame(_)));
     peer.inbox.pop_front().unwrap().payload
 }
 

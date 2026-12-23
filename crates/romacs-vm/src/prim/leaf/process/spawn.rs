@@ -36,8 +36,7 @@ impl Leaf<'_> {
         let run = self.intern("run");
         self.process_mut(proc).set(Slot::Status, run);
         let pid = sp::spawn(argv, env, dir, child, input.is_some()).map_err(|e| self.file_errno("Doing vfork", &e))?;
-        channel.pidfd = host::pidfd_open(pid);
-        channel.pid = pid;
+        self.vm.subprocesses.children.insert(pid, host::pidfd_open(pid));
         let name = pty.map(|pty| self.make_string(pty.name, false));
         self.process_mut(proc).started(&mut channel, i64::from(pid), name, pty_in && name.is_some(), pty_out && name.is_some());
         self.attach_channel(proc, channel);

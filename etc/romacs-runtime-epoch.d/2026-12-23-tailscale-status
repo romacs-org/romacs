@@ -1,0 +1,1 @@
+Lisp runs `tailscale status' and `romacs--remote-tailscale-peers' takes what it printed.

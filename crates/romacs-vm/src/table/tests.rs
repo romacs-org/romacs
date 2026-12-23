@@ -35,6 +35,16 @@ fn table(n: u64) -> Table<u64> {
     table.extend(0..n);
     table
 }
+/// A copy's entries have no colours until its writer makes them, and a store
+/// checks neither: until then none is in reach.
+#[test]
+fn a_copys_entries_are_out_of_reach_until_coloured() {
+    let mut copy = romacs_snapshot::Schema::copy(&table(100), &mut romacs_snapshot::Copier::new());
+    assert!(copy.is_empty() && copy.get(0).is_none());
+    copy.color_copied();
+    *copy.collector_entry_mut(99) = 7;
+    assert_eq!((copy.len(), copy[98], copy[99], copy.live()), (100, 98, 7, 100));
+}
 fn sweep(table: &mut Table<u64>, live: &[usize]) -> usize {
     for &i in live {
         assert!(table.mark(i), "{i} was in use");

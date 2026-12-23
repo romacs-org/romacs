@@ -352,7 +352,7 @@ restored, unseen."
     (vc-desktop-tests--with-repo
       (let ((view (vc-desktop-tests--restart (apply #'vc-desktop-tests--on-worktree root others))))
         (vc-status-tests--git root "worktree" "remove" (expand-file-name "../other" root))
-        (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+        (vc-desktop-tests--after-status 'vc-status-worktrees--list
           (vc-desktop-tests--show view)
           (while (vc-change-busy-p) (accept-process-output nil 0.02))
           (should held)
@@ -365,7 +365,7 @@ restored, unseen."
 (ert-deftest vc-desktop-status-is-read-again-after-a-write-before-its-worktrees-came ()
   (vc-desktop-tests--with-repo
     (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))
-      (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+      (vc-desktop-tests--after-status 'vc-status-worktrees--list
         (vc-desktop-tests--show view)
         (while (vc-change-busy-p) (accept-process-output nil 0.02))
         (should-not (vc-status--files 'staged))
@@ -381,7 +381,7 @@ restored, unseen."
   "The worktrees came while a write ran that nothing is heard of again."
   (vc-desktop-tests--with-repo
     (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))
-      (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+      (vc-desktop-tests--after-status 'vc-status-worktrees--list
         (vc-desktop-tests--show view)
         (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
         (setq vc-change--writing t)
@@ -398,7 +398,7 @@ restored, unseen."
 (ert-deftest vc-desktop-status-lets-go-when-its-worktrees-cannot-be-read ()
   (vc-desktop-tests--with-repo
     (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))
-      (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+      (vc-desktop-tests--after-status 'vc-status-worktrees--list
         (vc-desktop-tests--show view)
         (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
         (cl-letf (((symbol-function 'vc-git-review-work) (lambda (&rest _) (error "No git"))))
@@ -410,10 +410,10 @@ restored, unseen."
   "The worktrees come before the status, and their probes after it."
   (vc-desktop-tests--with-repo
     (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root)))
-          (probes nil) (start (symbol-function 'vc-status-worktrees--start-probe))
+          (probes nil) (start (symbol-function 'vc-review-probe--start))
           (call (symbol-function 'vc-call-backend)))
       ;; Each probe counts as started, its question held.
-      (cl-letf (((symbol-function 'vc-status-worktrees--start-probe)
+      (cl-letf (((symbol-function 'vc-review-probe--start)
                  (lambda (&rest probe)
                    (cl-letf (((symbol-function 'vc-call-backend)
                               (lambda (&rest question) (push (lambda () (apply call question)) probes) nil)))

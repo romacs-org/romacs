@@ -2,7 +2,7 @@
 use super::super::category::{
     CATEGORY_ISO_7, CATEGORY_ISO_7_ELSE, CATEGORY_ISO_7_TIGHT, CATEGORY_ISO_8_1, CATEGORY_ISO_8_2, CATEGORY_ISO_8_ELSE,
 };
-use super::{DetectInfo, IsoContext, MASK_ISO, MASK_ISO_7_ELSE, MASK_ISO_7BIT, MASK_ISO_8_ELSE, MASK_ISO_8BIT};
+use super::{CHUNK, DetectInfo, IsoContext, MASK_ISO, MASK_ISO_7_ELSE, MASK_ISO_7BIT, MASK_ISO_8_ELSE, MASK_ISO_8BIT, Pass};
 use crate::prim::leaf::coding_mule::SINGLE_SHIFT;
 use std::slice::Iter;
 
@@ -24,11 +24,13 @@ impl IsoContext {
 }
 
 /// coding.c `detect_coding_iso_2022` over BYTES from `HEAD_ASCII`.
-pub(super) fn detect_iso_2022(bytes: &[u8], head_ascii: usize, cx: &IsoContext, info: &mut DetectInfo) -> bool {
+pub(super) fn detect_iso_2022(bytes: &[u8], head_ascii: usize, cx: &IsoContext, info: &mut DetectInfo, pass: &mut Pass) -> bool {
     info.checked |= MASK_ISO;
     let mut scan = IsoScan { single_shifting: false, composition_count: -1, rejected: 0, found: 0 };
     let mut input = bytes[head_ascii..].iter();
+    let mut next = head_ascii + CHUNK;
     while scan.rejected != MASK_ISO {
+        if !pass.goes_on(bytes.len() - input.len(), &mut next) { return false }
         let Some(&c) = input.next() else { break };
         match c {
             0x1B | 0x0E | 0x0F | 0x8E | 0x8F if cx.inhibit_ied => (),
@@ -42,7 +44,7 @@ pub(super) fn detect_iso_2022(bytes: &[u8], head_ascii: usize, cx: &IsoContext, 
                 scan.single_shifting = false;
             }
             0x80..=0x9F => scan.control(c, cx),
-            0xA0..=0xFF => scan.high_run(&mut input),
+            0xA0..=0xFF => scan.high_run(&mut input, pass),
         }
     }
     info.rejected |= scan.rejected;
@@ -151,14 +153,15 @@ impl IsoScan {
 
     // An even run of 0xA0..0xFF codes may be ISO-8-2. An odd tail at EOF
     // may still be followed by the other byte in the next block.
-    fn high_run(&mut self, input: &mut Iter<'_, u8>) {
+    fn high_run(&mut self, input: &mut Iter<'_, u8>, pass: &mut Pass) {
         self.rejected |= MASK_ISO_7BIT | MASK_ISO_7_ELSE;
         self.found |= 1 << CATEGORY_ISO_8_1;
         if self.single_shifting || self.rejected & (1 << CATEGORY_ISO_8_2) != 0 {
             return;
         }
         let mut len = 1;
-        while input.as_slice().first().is_some_and(|&c| c >= 0xA0) {
+        let (left, mut next) = (input.len(), CHUNK);
+        while pass.goes_on(left - input.len(), &mut next) && input.as_slice().first().is_some_and(|&c| c >= 0xA0) {
             input.next();
             len += 1;
         }

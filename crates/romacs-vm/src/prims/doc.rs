@@ -164,14 +164,7 @@ defsubr! { name = "documentation-property", gnu = "doc.c:402", effect = Global,
 fn documentation_property(cx, symbol: Value, prop: Value; optional raw: Value) -> Next {
     let mut doc = cx.face_property(symbol, prop)?;
     if doc == Value::NIL && prop == cx.intern("variable-documentation") {
-        // Findirect_variable: the end of SYMBOL's alias chain.
-        let mut indirect = symbol;
-        let mut seen = Vec::new();
-        while let Some(next) = cx.variable_alias(indirect)? {
-            if seen.contains(&next) { break; }
-            seen.push(next);
-            indirect = next;
-        }
+        let indirect = cx.indirect_variable_symbol(symbol)?;
         if indirect != symbol { doc = cx.face_property(indirect, prop)?; }
     }
     let lookup = doc.integer_value().is_some() || cx.pair(doc).is_some_and(|(_, pos)| pos.integer_value().is_some());

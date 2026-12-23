@@ -16,25 +16,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 impl WgpuGlyphAtlas {
-    /// Reset the per-character table at the start of a render pass.
-    ///
-    /// `frame_char_fonts` is keyed by frame face id, and face ids can be
-    /// reused for DIFFERENT realized faces across frames, so entries must
-    /// not outlive the render pass that installed them. `frame_fonts` is
-    /// keyed by identity-stable ids and persists.
-    pub(crate) fn begin_frame_fonts(&mut self) {
-        self.frame_char_fonts.clear();
-        self.frame_shaped_clusters.clear();
-        self.font_identities.clear();
-    }
-
     /// Install a frame's layout-resolved font tables before its text draws.
     ///
     /// Font ids are interned by the layout-side resolver and stable across
-    /// frames, so entries are upserted (a re-sent id always carries the same
-    /// identity; overwriting also heals a hypothetical resolver restart).
-    /// Call [`Self::set_current_frame_fonts`] at frame draw boundaries; the
-    /// face-id-keyed tables are only valid for the current frame.
+    /// frames, so FONTS are upserted. `CHAR_FONTS` and `SHAPED_CLUSTERS` are
+    /// keyed by frame face id, which another frame reuses for a different
+    /// face, so they replace the last frame's: the frame's own tables,
+    /// shared rather than copied.
     pub(crate) fn install_frame_fonts(
         &mut self,
         faces: &FrameFaceMap,
@@ -48,18 +36,9 @@ impl WgpuGlyphAtlas {
         {
             self.default_face = Some(std::sync::Arc::new(face.clone()));
         }
-        for (face_id, by_char) in char_fonts {
-            let entry = self.frame_char_fonts.entry(*face_id).or_default();
-            for (ch, glyph) in by_char {
-                entry.entry(*ch).or_insert(*glyph);
-            }
-        }
-        for (face_id, by_text) in shaped_clusters {
-            let entry = self.frame_shaped_clusters.entry(*face_id).or_default();
-            for (text, glyphs) in by_text {
-                entry.entry(text.clone()).or_insert_with(|| glyphs.clone());
-            }
-        }
+        self.frame_char_fonts = char_fonts.clone();
+        self.frame_shaped_clusters = shaped_clusters.clone();
+        self.font_identities.clear();
     }
 
     /// Upsert one frame's resolved fonts, and classify which of them carry a
@@ -104,7 +83,6 @@ impl WgpuGlyphAtlas {
     /// face id.
     pub fn set_current_frame_fonts(&mut self, bindings: FrameFontBindings<'_>) {
         self.synchronize_font_catalog_generation(bindings.catalog_generation);
-        self.begin_frame_fonts();
         self.install_frame_fonts(
             bindings.faces,
             bindings.fonts,
@@ -138,8 +116,8 @@ impl WgpuGlyphAtlas {
         self.fallback = FallbackFonts::default();
         self.exact_faces = ExactFaceCache::new();
         self.frame_fonts.clear();
-        self.frame_char_fonts.clear();
-        self.frame_shaped_clusters.clear();
+        self.frame_char_fonts = CharFontTable::default();
+        self.frame_shaped_clusters = ShapedClusterTable::default();
         self.unresolved_face_warned.clear();
         self.subpixel_order = default_subpixel_order();
     }

@@ -31,6 +31,9 @@ face runs, block structure and table grids, and keeps a buffer's block index.
 - `Index::sync` leaves the block starts a fresh read of the text finds
   (`index_follows_edits`); blocks that may have changed outside the asked region
   lose `fontified`, so redisplay asks for them.
+- A change is parsed once: `Index::sync` hands on its parse, and the fontifier
+  reuses it when it holds the asked blocks and no label came or went.
+- A sync a C-g stops keeps the change dirty, a lost label the whole document.
 
 ## Tests
 - `python3 tools/dev-loop romacs-vm --profile gate -E 'test(markdown)'`.

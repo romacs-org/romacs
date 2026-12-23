@@ -40,7 +40,9 @@ impl Leaf<'_> {
     }
 
     /// `Findirect_variable`: the end of SYMBOL's variable alias chain.
+    /// nil and t are never aliases.
     pub(crate) fn indirect_variable_symbol(&self, symbol: Value) -> std::result::Result<Value, Fault> {
+        if symbol == Value::NIL || symbol == Value::TRUE { return Ok(symbol); }
         let slot = self.symbol_slot(symbol)?;
         Ok(Value::reference(self.vm.indirect_variable(slot) + 1, 7))
     }

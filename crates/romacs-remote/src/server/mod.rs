@@ -19,7 +19,7 @@ use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use romacs_remote_proto::frame::{
-    Codec, PROTOCOL_VERSION, read_frame_with_hint, read_handshake, write_frame_opts,
+    Codec, FrameError, PROTOCOL_VERSION, read_frame_with_hint, read_handshake, write_frame_opts,
     write_handshake,
 };
 use romacs_remote_proto::msg::{
@@ -31,6 +31,7 @@ use self::fs::IdNames;
 use self::proc::ProcManager;
 use self::pty::{OpenSpec, PtyRegistry, is_persistent_id};
 use self::watch::Watcher;
+use crate::lock;
 
 struct SessionCtx {
     ids: IdNames,
@@ -42,6 +43,14 @@ struct SessionCtx {
     tx: Sender<Frame>,
     in_flight: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     daemon_epoch: u64,
+}
+
+impl SessionCtx {
+    /// Send the client RES for call ID, which is then over.
+    fn answer(&self, id: u64, res: Response) {
+        lock(&self.in_flight).remove(&id);
+        let _ = self.tx.send(Frame::Response { id, res });
+    }
 }
 
 /// Serve one remote client over `reader` and `writer` until EOF or error.
@@ -96,6 +105,11 @@ where
         }
     }
 
+    // Nobody is left to answer. A thread that is opening a FIFO cannot be
+    // told: it keeps the session until the open returns.
+    for cancelled in lock(&ctx.in_flight).values() {
+        cancelled.store(true, Ordering::Relaxed);
+    }
     ctx.procs.kill_all();
     if let Some(ptys) = &ctx.ptys {
         ptys.detach_session(ctx.session);
@@ -115,13 +129,13 @@ fn spawn_writer<W: Write + Send + 'static>(
     thread::Builder::new()
         .name("romacs-remote-tx".into())
         .spawn(move || {
-            while let Ok(frame) = rx.recv() {
+            while let Ok(mut frame) = rx.recv() {
                 let large_file = matches!(
                     &frame,
                     Frame::Response { res: Response::FileData { data, .. }, .. } if data.len() >= 32_768
                 );
                 let compress = want_compress.load(Ordering::Relaxed) || large_file;
-                if write_frame_opts(&mut writer, &frame, codec, compress).is_err() {
+                if write_or_refuse(&mut writer, &mut frame, codec, compress).is_err() {
                     break;
                 }
                 if rx.is_empty() && writer.flush().is_err() {
@@ -132,13 +146,26 @@ fn spawn_writer<W: Write + Send + 'static>(
         .unwrap_or_else(|_| thread::spawn(|| {}))
 }
 
+/// Write FRAME. A reply that cannot be framed becomes the error it met, as
+/// nothing of it was written and its caller waits; an event is dropped.
+/// Only a failed link is an error.
+fn write_or_refuse(writer: &mut impl Write, frame: &mut Frame, codec: Codec, compress: bool) -> Result<(), FrameError> {
+    match write_frame_opts(writer, frame, codec, compress) {
+        Err(FrameError::Io(error)) => Err(error.into()),
+        Err(unsent) => {
+            let Frame::Response { res, .. } = frame else { return Ok(()) };
+            *res = Response::Error(RpcError::new(ErrorCode::Io, unsent.to_string()));
+            write_frame_opts(writer, frame, codec, compress)
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
+/// The client gave up on call ID: it takes no answer, and will never know
+/// the process a spawn started.
 fn cancel_request(ctx: &SessionCtx, id: u64) {
-    if let Some(flag) = ctx
-        .in_flight
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&id)
-    {
+    ctx.procs.abandon(id);
+    if let Some(flag) = lock(&ctx.in_flight).get(&id) {
         flag.store(true, Ordering::Relaxed);
     }
 }
@@ -156,27 +183,30 @@ fn is_blocking_request(op: &Request) -> bool {
 }
 
 fn dispatch_request(ctx: Arc<SessionCtx>, id: u64, op: Request) {
+    let op = match op {
+        Request::ProcInput { proc_id, data, eof } if !is_persistent_id(proc_id) => {
+            return ctx.procs.send_input(id, proc_id, data, eof);
+        }
+        other => other,
+    };
     let cancelled = Arc::new(AtomicBool::new(false));
     if is_blocking_request(&op) {
-        ctx.in_flight
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, Arc::clone(&cancelled));
-        let _ = thread::Builder::new().name(format!("romacs-rpc-{id}")).spawn(move || {
-            let res = handle_request(&ctx, op, &cancelled);
-            ctx.in_flight
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&id);
-            let _ = ctx.tx.send(Frame::Response { id, res });
+        lock(&ctx.in_flight).insert(id, Arc::clone(&cancelled));
+        let session = Arc::clone(&ctx);
+        let started = thread::Builder::new().name(format!("romacs-rpc-{id}")).spawn(move || {
+            let res = handle_request(&ctx, id, op, &cancelled);
+            ctx.answer(id, res);
         });
+        if let Err(error) = started {
+            session.answer(id, Response::Error(RpcError::from_io(&error)));
+        }
     } else {
-        let res = handle_request(&ctx, op, &cancelled);
-        let _ = ctx.tx.send(Frame::Response { id, res });
+        let res = handle_request(&ctx, id, op, &cancelled);
+        ctx.answer(id, res);
     }
 }
 
-fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Response {
+fn handle_request(ctx: &SessionCtx, id: u64, op: Request, cancelled: &AtomicBool) -> Response {
     let result = match op {
         Request::Hello { .. } => Ok(hello_response(ctx)),
         Request::Ping => Ok(Response::Pong),
@@ -184,26 +214,33 @@ fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Resp
             proc::exec_sync(&program, &args, &cwd, &env, stdin.as_deref(), capture_stdout, capture_stderr, cancelled)
         }
         Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr } => {
-            ctx.procs.spawn_async(&program, &args, &cwd, &env, pty, separate_stderr)
+            ctx.procs.spawn_async(id, &program, &args, &cwd, &env, pty, separate_stderr)
         }
-        Request::ProcInput { proc_id, .. }
-        | Request::ProcResize { proc_id, .. }
-        | Request::ProcSignal { proc_id, .. }
-            if is_persistent_id(proc_id) =>
-        {
+        Request::ProcResize { proc_id, .. } | Request::ProcSignal { proc_id, .. } if is_persistent_id(proc_id) => {
             handle_pty_request(ctx, op)
         }
-        Request::ProcInput { proc_id, data, eof } => ctx.procs.send_input(proc_id, &data, eof),
         Request::ProcResize { proc_id, cols, rows } => ctx.procs.resize(proc_id, cols, rows),
-        Request::ProcSignal { proc_id, signal } => ctx.procs.signal(proc_id, signal),
-        Request::PtyOpen { .. }
+        Request::ProcSignal { proc_id, signal } => Ok(ctx.procs.signal(proc_id, signal)),
+        Request::ProcAck { proc_id, bytes } => {
+            ctx.procs.acknowledge(proc_id, bytes);
+            Ok(Response::Ok)
+        }
+        // Dispatch sends every other process its own input.
+        Request::ProcInput { .. }
+        | Request::PtyOpen { .. }
         | Request::PtyList
         | Request::PtyAttach { .. }
         | Request::PtyDetach { .. }
         | Request::PtyClose { .. } => handle_pty_request(ctx, op),
         Request::WatchAdd { path, watch_attributes } => handle_watch_add(ctx, &path, watch_attributes),
-        Request::WatchRemove { watch_id } => handle_watch_remove(ctx, watch_id),
+        Request::WatchRemove { watch_id } => Ok(handle_watch_remove(ctx, watch_id)),
         Request::SystemProcesses => Ok(Response::SysProcs(fs::system_processes(&ctx.ids))),
+        Request::ProjectFiles { root, ignores, max_entries } => {
+            fs::project_files(Path::new(&root), &ignores, max_entries, cancelled)
+        }
+        Request::Grep { root, pattern, case_insensitive, max_matches } => {
+            fs::grep_dir(Path::new(&root), &pattern, case_insensitive, max_matches, cancelled)
+        }
         other => handle_fs_request(ctx, other),
     };
     match result {
@@ -231,20 +268,25 @@ fn handle_pty_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcErro
     }
 }
 
-fn watch_parent_for_cache(ctx: &SessionCtx, path: &Path) {
-    let Some(ref w) = ctx.watcher else { return };
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        w.watch_dir_for_cache(parent);
-    }
+/// Watch the directory naming PATH, before reading it, and say whether a
+/// push follows any change to what is read. With FOLLOW, none does to what a
+/// link leads to. What a directory holds changes it unseen from above.
+fn watch_for_cache(ctx: &SessionCtx, path: &Path, follow: bool) -> bool {
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let Some((watcher, parent)) = ctx.watcher.as_ref().zip(parent) else { return false };
+    watcher.watch_dir_for_cache(parent)
+        && match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => !follow,
+            Ok(meta) if meta.is_dir() => watcher.watches_dir(path),
+            _ => true,
+        }
 }
 
 fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError> {
     match op {
         Request::Stat { path, follow_links } => {
-            watch_parent_for_cache(ctx, Path::new(&path));
-            fs::stat_path(Path::new(&path), follow_links).map(Response::Stat)
+            let watched = watch_for_cache(ctx, Path::new(&path), follow_links);
+            fs::stat_path(Path::new(&path), follow_links).map(|attr| Response::Stat { attr, watched })
         }
         Request::Access { path, mode } => Ok(Response::Bool(fs::access_path(Path::new(&path), mode))),
         Request::Truename { path } => Ok(Response::Text(fs::truename(Path::new(&path)))),
@@ -252,22 +294,16 @@ fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError
             std::fs::read_link(&path).ok().map(|p| p.to_string_lossy().into_owned()),
         )),
         Request::OpenProbe { path, find_vc } => {
-            watch_parent_for_cache(ctx, Path::new(&path));
-            fs::open_probe(Path::new(&path), find_vc).map(Response::OpenProbe)
+            let watched = watch_for_cache(ctx, Path::new(&path), false);
+            fs::open_probe(Path::new(&path), find_vc).map(|probe| Response::OpenProbe { probe, watched })
         }
         Request::ReadDir { path, with_attrs, watch } => handle_read_dir(ctx, &path, with_attrs, watch),
         Request::ReadFile { path, offset, max_bytes, if_hash_differs } => {
-            watch_parent_for_cache(ctx, Path::new(&path));
-            fs::read_file(Path::new(&path), offset, max_bytes, if_hash_differs.as_deref())
+            let watched = watch_for_cache(ctx, Path::new(&path), true);
+            fs::read_file(Path::new(&path), offset, max_bytes, if_hash_differs.as_deref(), watched)
         }
         Request::StatVfs { path } => fs::statvfs(Path::new(&path)),
         Request::ResolveExecPath { extra_paths } => Ok(Response::TextList(fs::resolve_exec_path(&extra_paths))),
-        Request::ProjectFiles { root, ignores, max_entries } => {
-            fs::project_files(Path::new(&root), &ignores, max_entries)
-        }
-        Request::Grep { root, pattern, case_insensitive, max_matches } => {
-            fs::grep_dir(Path::new(&root), &pattern, case_insensitive, max_matches)
-        }
         other => handle_fs_mutation(other),
     }
 }
@@ -298,16 +334,10 @@ fn handle_fs_mutation(op: Request) -> Result<Response, RpcError> {
 }
 
 fn handle_read_dir(ctx: &SessionCtx, path: &str, with_attrs: bool, watch: bool) -> Result<Response, RpcError> {
-    let mut resp = fs::read_dir(Path::new(path), with_attrs, &ctx.ids)?;
-    if watch
-        && let Some(ref w) = ctx.watcher
-    {
-        let watched = w.watch_dir_for_cache(Path::new(path));
-        if let Response::DirListing { watched: ref mut flag, .. } = resp {
-            *flag = watched;
-        }
-    }
-    Ok(resp)
+    let path = Path::new(path);
+    // Before the listing, so that no change falls between the two.
+    let watched = watch && ctx.watcher.as_ref().is_some_and(|watcher| watcher.watch_dir_for_cache(path));
+    fs::read_dir(path, with_attrs, watched, &ctx.ids)
 }
 
 fn handle_watch_add(ctx: &SessionCtx, path: &str, watch_attributes: bool) -> Result<Response, RpcError> {
@@ -317,11 +347,11 @@ fn handle_watch_add(ctx: &SessionCtx, path: &str, watch_attributes: bool) -> Res
     watcher.add_watch(Path::new(path), watch_attributes).map(Response::WatchId)
 }
 
-fn handle_watch_remove(ctx: &SessionCtx, watch_id: u64) -> Result<Response, RpcError> {
+fn handle_watch_remove(ctx: &SessionCtx, watch_id: u64) -> Response {
     if let Some(ref watcher) = ctx.watcher {
-        watcher.remove_watch(watch_id)?;
+        watcher.remove_watch(watch_id);
     }
-    Ok(Response::Ok)
+    Response::Ok
 }
 
 fn hello_response(ctx: &SessionCtx) -> Response {

@@ -2,36 +2,29 @@
 //! get-variable-watchers. Watchers are a list on the base variable's
 //! `watchers` property; the VM traps writes while it is non-empty and calls
 //! them through `notify_variable_watchers` (watchers.rs).
-use super::{Fault, Leaf, Out, Value, leaf};
-
-fn base_variable(cx: &mut Leaf<'_>, symbol: Value) -> Out {
-    if cx.kind(symbol) != leaf::Kind::Symbol { return Err(Fault::Wrong("symbolp", symbol)); }
-    let mut base = symbol;
-    let mut seen = Vec::new();
-    while let Some(next) = cx.variable_alias(base)? {
-        if seen.contains(&next) { break; }
-        seen.push(next);
-        base = next;
-    }
-    Ok(base)
-}
+use super::{Fault, Leaf, Out, Value};
+use super::fns_equal::{delete_equal, equal};
 
 fn watchers(cx: &mut Leaf<'_>, symbol: Value) -> Out {
     let property = cx.intern("watchers");
     cx.face_property(symbol, property)
 }
 
-fn member(cx: &mut Leaf<'_>, watch_function: Value, mut tail: Value) -> std::result::Result<bool, Fault> {
+/// GNU `Fmember`: a match ends the walk before the rest of LIST is checked.
+fn member(cx: &Leaf<'_>, watch_function: Value, list: Value) -> std::result::Result<bool, Fault> {
+    let mut walk = crate::tails::TailWalk::new(list);
+    let mut tail = list;
     while let Some((w, rest)) = cx.pair(tail) {
-        if cx.equal(w, watch_function).map_err(|_| Fault::Circular(w))? { return Ok(true); }
+        if equal(cx, w, watch_function)? { return Ok(true); }
         tail = rest;
+        walk.checked_step(tail)?;
     }
-    Ok(false)
+    if tail == Value::NIL { Ok(false) } else { Err(Fault::Wrong("listp", list)) }
 }
 
 /// data.c `set_symbol_trapped_write` refuses a constant.
 fn trappable(cx: &mut Leaf<'_>, symbol: Value) -> std::result::Result<Value, Fault> {
-    let symbol = base_variable(cx, symbol)?;
+    let symbol = cx.indirect_variable_symbol(symbol)?;
     if cx.variable_constant(symbol)? {
         let data = cx.cons(symbol, Value::NIL);
         return Err(Fault::Signal(cx.intern("trapping-constant"), data));
@@ -48,9 +41,13 @@ fn store(cx: &mut Leaf<'_>, symbol: Value, list: Value) -> std::result::Result<(
 defsubr! { name = "add-variable-watcher", gnu = "data.c:1857", effect = Global,
 fn add_variable_watcher(cx, symbol: Value, watch_function: Value) {
     let symbol = trappable(cx, symbol)?;
+    // GNU traps it before looking at the list, which may signal.
+    cx.trap_variable(symbol, true)?;
     let list = watchers(cx, symbol)?;
-    let list = if member(cx, watch_function, list)? { list } else { cx.cons(watch_function, list) };
-    store(cx, symbol, list)?;
+    if !member(cx, watch_function, list)? {
+        let list = cx.cons(watch_function, list);
+        store(cx, symbol, list)?;
+    }
     Ok(Value::NIL)
 }}
 
@@ -59,21 +56,15 @@ fn add_variable_watcher(cx, symbol: Value, watch_function: Value) {
 defsubr! { name = "remove-variable-watcher", gnu = "data.c:1885", effect = Global,
 fn remove_variable_watcher(cx, symbol: Value, watch_function: Value) {
     let symbol = trappable(cx, symbol)?;
-    let mut list = watchers(cx, symbol)?;
-    let (mut previous, mut tail) = (Value::NIL, list);
-    while let Some((w, rest)) = cx.pair(tail) {
-        if !cx.equal(w, watch_function).map_err(|_| Fault::Circular(w))? { previous = tail; }
-        else if previous == Value::NIL { list = rest; }
-        else { cx.setcdr(previous, rest)?; }
-        tail = rest;
-    }
+    let list = watchers(cx, symbol)?;
+    let list = delete_equal(cx, watch_function, list)?;
     store(cx, symbol, list)?;
     Ok(Value::NIL)
 }}
 
 defsubr! { name = "get-variable-watchers", gnu = "data.c:1904", effect = Reads,
 fn get_variable_watchers(cx, symbol: Value) {
-    let symbol = base_variable(cx, symbol)?;
+    let symbol = cx.indirect_variable_symbol(symbol)?;
     if cx.variable_constant(symbol)? || !cx.trapped_variable(symbol)? { return Ok(Value::NIL); }
     let property = cx.intern("watchers");
     cx.face_property(symbol, property)

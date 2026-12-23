@@ -240,7 +240,7 @@ fn clipping_agrees_with_the_independent_grid_model() {
 
 #[test]
 fn every_partial_row_of_a_fractional_grid_matches_the_walker() {
-    let engine = || LayoutEngine { store: crate::Store::cells(11.25, 7.3), last: None };
+    let engine = || LayoutEngine { store: crate::Store::cells(11.25, 7.3), last: None, children: vec![] };
     let (mut indexed, mut full) = (engine(), engine());
     let hold = CtxHold::new();
     let ctx = hold.ctx(230, 57.0, LineWrap::Window, Hscroll::default());

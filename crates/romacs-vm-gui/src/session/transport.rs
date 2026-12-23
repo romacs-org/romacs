@@ -31,13 +31,7 @@ impl CommandLoop<'_> {
         };
         let result = serde_json::from_str::<Json>(&request)
             .map_err(|e| e.to_string())
-            .and_then(|request| {
-                if request.get("apply_journal").and_then(Json::as_bool) == Some(true) {
-                    Ok(json!({"journal_applied":vm.display_apply_journal()}))
-                } else {
-                    vm.submit(&request)
-                }
-            });
+            .and_then(|request| vm.submit(&request));
         // An evaluation may mutate before signalling; its error must not hide that paint.
         vm.land_images()?;
         let next = self.snapshot(vm)?;

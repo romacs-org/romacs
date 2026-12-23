@@ -359,7 +359,9 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
     ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
 
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
-  "Sessions loaded from a partial tail whose full turn count is uncounted.")
+  "Sessions loaded from a partial tail whose full turn count is uncounted,
+each to how many turns were told since (`romacs-agent--turns-counted'),
+which a count made meanwhile must not add again.")
 
 (defun romacs-agent--turns-counted (session count)
   "Say SESSION's turns are COUNT, more than it counted: its records' tail
@@ -367,7 +369,8 @@ alone was read (a long journal's, a cold summary's, a ring's), and the
 turns before it are counted now (a full count, a host's status).  Each
 message it received meanwhile, stamped by the tail's count
 \(`romacs-agent--received'), is stamped by COUNT's instead."
-  (let ((by (- count (romacs-agent-turns session))))
+  (let ((by (- count (romacs-agent-turns session))) (told (gethash session romacs-agent--turns-partial)))
+    (when told (puthash session (+ told by) romacs-agent--turns-partial))
     (setf (romacs-agent-turns session) count
           (romacs-agent-received session)
           (mapcar (lambda (m) (if (plist-get m :turn) (plist-put (copy-sequence m) :turn (+ by (plist-get m :turn))) m))

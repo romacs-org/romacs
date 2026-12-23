@@ -81,7 +81,7 @@ impl Vm {
         let mut spec = value;
         if let Some(text) = self.object_if(value).and_then(PropertyText::of) {
             let end = text.accessible().end;
-            self.note_string();
+            self.note_string(value);
             if end.0 > 0 && self.next_property_boundary(value, ByteOffset(0), end)? == end {
                 let display = self.property_textget(value, 0, Key::DISPLAY.symbol()).map_err(crate::forwarded::fault_text)?;
                 if display != Value::NIL { spec = display; }
@@ -100,7 +100,7 @@ impl Vm {
     fn prefix_string(&mut self, value: Value, width: usize, shown: &mut ShownText) -> Result<Option<Prefix>> {
         let Some(string) = self.str_view(value) else { return Ok(None) };
         let count = string.len();
-        self.note_string();
+        self.note_string(value);
         let mut glyphs = Vec::with_capacity(width.min(count).min(1024));
         let mut index = 0;
         while index < count && glyphs.len() < width {

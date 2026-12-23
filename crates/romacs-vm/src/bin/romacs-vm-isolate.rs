@@ -1,5 +1,5 @@
 //! A bare worker isolate (`Vm::bare_worker`), serving the spawner on the
-//! descriptor `--isolate` names, its standard input (`romacs_vm::isolate`).
+//! control socket `--isolate 0` says is its standard input (`romacs_vm::isolate`).
 //! The GUI binary is the worker for its own launches; this one is for tests
 //! and embedders whose VM is bare.
 use romacs_vm::Vm;
@@ -15,16 +15,20 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let (mut fd, mut parent) = (None, None);
+    let (mut isolate, mut parent) = (false, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--isolate" => fd = Some(args.next().ok_or("missing descriptor")?.parse::<i32>().map_err(|e| e.to_string())?),
+            "--isolate" => {
+                if args.next().as_deref() != Some("0") { return Err("--isolate takes 0, its standard input".into()); }
+                isolate = true;
+            }
             "--parent" => parent = Some(args.next().ok_or("missing parent pid")?.parse::<i32>().map_err(|e| e.to_string())?),
             "--bare" => {}
             other => return Err(format!("unsupported worker argument {other}")),
         }
     }
-    let socket = romacs_vm::isolate_worker_socket(fd.ok_or("--isolate FD required")?, parent)?;
+    if !isolate { return Err("--isolate 0 required".into()); }
+    let socket = romacs_vm::isolate_worker_socket(parent)?;
     let mut vm = Vm::bare_worker()?;
     vm.serve_isolate(socket, "bare")?;
     vm.shutdown_background_processes()

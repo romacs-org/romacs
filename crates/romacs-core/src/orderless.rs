@@ -16,6 +16,8 @@
 //!   every later group at the last place the rest still fits, all on the
 //!   first group's line.
 
+use std::ops::Range;
+
 const NEWLINE: u32 = '\n' as u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,21 +98,30 @@ fn word_boundary(text: &[u32], p: usize, word: &dyn Fn(usize) -> bool) -> bool {
 }
 
 fn gapped(pieces: &[Vec<u32>], text: &[u32], boundary: &dyn Fn(usize) -> bool) -> Option<Vec<(usize, usize)>> {
-    let fits = |p: usize, piece: &[u32]| text[p..].starts_with(piece) && boundary(p);
-    (0..=text.len()).filter(|&s| fits(s, &pieces[0])).find_map(|s| {
-        let line_end = text[s..].iter().position(|&c| c == NEWLINE).map_or(text.len(), |i| s + i);
-        let first = (s, s + pieces[0].len());
-        let mut spans = vec![first];
-        let mut limit = line_end;
-        for piece in pieces[1..].iter().rev() {
-            let last = limit.checked_sub(piece.len())?;
-            let at = (first.1..=last).rev().find(|&p| fits(p, piece))?;
-            spans.push((at, at + piece.len()));
-            limit = at;
-        }
-        spans[1..].reverse();
-        Some(spans)
+    let mut start = 0;
+    text.split(|&c| c == NEWLINE).find_map(|line| {
+        let line = start..start + line.len();
+        start = line.end + 1;
+        gapped_in(pieces, text, line, boundary)
     })
+}
+
+/// The groups on LINE of TEXT. The later groups go as far right as they can
+/// whatever the first one's place, so when they do not fit after its
+/// leftmost place they fit after none.
+fn gapped_in(pieces: &[Vec<u32>], text: &[u32], line: Range<usize>, boundary: &dyn Fn(usize) -> bool) -> Option<Vec<(usize, usize)>> {
+    let (first, later) = pieces.split_first()?;
+    let fits = |p: usize, piece: &[u32]| text[p..].starts_with(piece) && boundary(p);
+    let at = (line.start..=line.end).find(|&p| fits(p, first))?;
+    let mut spans = vec![(at, at + first.len())];
+    let mut limit = line.end;
+    for piece in later.iter().rev() {
+        let last = limit.checked_sub(piece.len())?;
+        limit = (spans[0].1..=last).rev().find(|&p| fits(p, piece))?;
+        spans.push((limit, limit + piece.len()));
+    }
+    spans[1..].reverse();
+    Some(spans)
 }
 
 #[cfg(test)]
@@ -162,6 +173,28 @@ mod tests {
         // \(\bfo\).*\(\b-ba\).*\(\b\): the empty last group at the text's end.
         assert_eq!(find(Style::Prefixes, pieces, "foo-bar"), Some(vec![(0, 2), (3, 6), (7, 7)]));
         assert_eq!(find(Style::Prefixes, vec![codes("ar")], "foo-bar"), None);
+    }
+
+    /// Each word offers the first group a place, and no `b` starts a word:
+    /// the line is read once for each group, not once for each place.
+    #[test]
+    fn a_line_without_a_match_is_read_once() {
+        let text = codes(&"ab ".repeat(3_000));
+        for style in [Style::Initialism, Style::Prefixes] {
+            let reads = std::cell::Cell::new(0);
+            let word = |i: usize| { reads.set(reads.get() + 1); text[i] != u32::from(b' ') };
+            let component = Component::new(style, chars("ab")).unwrap();
+            assert_eq!(component.find(&text, &word), None);
+            assert!(reads.get() <= 4 * text.len(), "{style:?}: {} reads", reads.get());
+        }
+    }
+
+    #[test]
+    fn a_later_line_matches_after_one_that_does_not() {
+        assert_eq!(find(Style::Initialism, chars("ab"), "a a\n\na b a"), Some(vec![(5, 6), (7, 8)]));
+        // An empty first piece stands at any boundary, the text's end too.
+        assert_eq!(find(Style::Prefixes, vec![vec![], codes("b")], "-\nb"), Some(vec![(2, 2), (2, 3)]));
+        assert_eq!(find(Style::Prefixes, vec![vec![]], ""), Some(vec![(0, 0)]));
     }
 
     #[test]

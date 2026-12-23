@@ -325,6 +325,28 @@ from which the region may be read again as a document of its own."
           (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end)))
       start)))
 
+(defun romacs-markdown--unended-blanks (end)
+  "Where the one to three spaces that alone make END's line start, else END.
+Such a line, its document ending in it, closes an open fence."
+  (save-excursion
+    (goto-char end)
+    (skip-chars-backward " " (- end 3))
+    (if (bolp) (point) end)))
+
+(defun romacs-markdown-fontify-open-fence (language beg end from)
+  "Face the text from FROM's line to END in an open fence of LANGUAGE.
+BEG is where the fence's code starts.  It lies in no list or quote, is
+faced already before FROM and ends with its document, at END: no line
+from FROM's on has a fence's marks.  The faces come out as
+`romacs-markdown-fontify-region' leaves them, the document not read."
+  (with-silent-modifications
+    (let ((grown (max beg (save-excursion (goto-char from) (pos-bol))))
+          (code-end (max beg (romacs-markdown--unended-blanks end))))
+      (put-text-property grown end 'face (alist-get 'code-block romacs-markdown-faces))
+      (when (< code-end end)
+        (add-face-text-property code-end end (alist-get 'markup romacs-markdown-faces)))
+      (romacs-markdown--colour-codes (list (list language beg code-end (and (< beg grown) grown)))))))
+
 (defun romacs-markdown--hidden-faces ()
   "The faces of the elements whose marks `romacs-markdown-hide-markup'
 hides: inline ones and headings."

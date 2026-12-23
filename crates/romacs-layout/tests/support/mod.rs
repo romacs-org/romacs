@@ -49,7 +49,7 @@ pub fn window(width: u32, height: u32, text: TextSlice, faces: Vec<Face>) -> Win
         width,
         height,
         text,
-        faces,
+        faces: faces.into(),
         start_byte: 0,
         point_byte: 0,
         bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
@@ -107,7 +107,7 @@ pub fn frame(width: u32, height: u32, windows: Vec<PlacedWindowSnapshot>) -> Fra
 pub fn measure_input(text: TextSlice, faces: Vec<Face>) -> MeasureInput {
     MeasureInput {
         text,
-        faces,
+        faces: faces.into(),
         font_selection: FontSelectionState::default(),
         font_alternatives: FontAlternativeState::default(),
         fontsets: Arc::default(),

@@ -339,7 +339,7 @@ pub(crate) struct SyntaxIndex {
     joining: Option<forward::Joining>,
     /// Whether any leaf has recorded a backward summary needing top-level parse state.
     has_bwd_top_level: bool,
-    /// `TextBody::syntax_prop_gen` last watched for mutable `syntax-table` cons properties.
+    /// `TextBody::syntax_value_gen` last watched for mutable `syntax-table` cons properties.
     #[snapshot(fresh)]
     pub(crate) watched_prop_gen: u64,
     pub(crate) stats: Stats,

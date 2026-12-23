@@ -6,7 +6,7 @@ use romacs_face::{
     Slot as FaceSlot, Value as FaceValue,
 };
 use romacs_display_protocol::px;
-use romacs_layout_input::{Face, FaceHandle};
+use romacs_layout_input::{Face, FaceHandle, Faces};
 
 mod attributes;
 mod overlays;
@@ -65,6 +65,10 @@ pub(crate) struct FaceTable {
     /// twice that (`DisplayState::table_serves`), which falls as their text leaves view.
     // CELL(Plain)
     shown: std::cell::RefCell<(std::collections::HashMap<u64, usize>, usize)>,
+    /// The list last published from FACES (`WindowFaces::published`).
+    // CELL(Plain)
+    #[snapshot(fresh)]
+    published: std::cell::RefCell<Option<Faces>>,
 }
 
 impl FaceTable {
@@ -112,11 +116,15 @@ impl WindowFaces {
     pub(super) fn get(&self, table: &FaceTable, handle: FaceHandle) -> Face {
         if handle.0 == 0 { self.default.clone() } else { table.face(handle) }
     }
-    /// The list a snapshot carries.
-    pub(super) fn published(&self, table: &FaceTable) -> Vec<Face> {
-        let mut faces = table.faces.borrow().clone();
-        faces[0] = self.default.clone();
-        faces
+    /// The list a snapshot carries: the one TABLE last published while it
+    /// has gained no face since and the window's default is the same. A
+    /// table's faces only grow, so its length tells which it holds.
+    pub(super) fn published(&self, table: &FaceTable) -> Faces {
+        let (faces, mut published) = (table.faces.borrow(), table.published.borrow_mut());
+        if let Some(kept) = &*published && kept.len() == faces.len() && kept[0] == self.default { return kept.clone(); }
+        let mut list = faces.clone();
+        list[0] = self.default.clone();
+        published.insert(list.into()).clone()
     }
 }
 
@@ -357,6 +365,7 @@ impl Vm {
             frame,
             floor: std::cell::Cell::default(),
             shown: std::cell::RefCell::default(),
+            published: std::cell::RefCell::default(),
         })
     }
     /// The handle of the face NAME in TABLE, realised the first time

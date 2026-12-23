@@ -2,7 +2,7 @@
 
 use super::{Reader, Step, Stop, Entity, Reference, MAX_MODEL_DEPTH, xml_name_char};
 
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// A quoted literal, its text.
     fn literal(&mut self) -> Step<String> {
         let quote = self.peek()?;
@@ -67,6 +67,7 @@ impl Reader<'_> {
     /// parameter entity's text.
     fn subset(&mut self, internal: bool) -> Step<()> {
         loop {
+            self.probe.step()?;
             self.skip_space();
             if self.at_end() {
                 return if internal { Err(Stop::Declined) } else { Ok(()) };
@@ -142,7 +143,7 @@ impl Reader<'_> {
             }
         } else {
             let value = self.literal()?;
-            Entity::Internal(self.nested(&value, Reader::entity_value)?)
+            self.nested(&value, |sub| sub.entity_value().map(Entity::Internal))?
         };
         self.skip_space();
         self.expect(">")?;
@@ -278,6 +279,7 @@ impl Reader<'_> {
     fn enumeration(&mut self, names: bool) -> Step<()> {
         self.expect("(")?;
         loop {
+            self.probe.step()?;
             self.skip_space();
             if names {
                 self.name()?;

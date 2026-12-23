@@ -112,6 +112,7 @@ pub struct ScenePass {
     pipelines: pipelines::Pipelines,
     paths: paths::PathCache,
     targets: targets::TargetPool,
+    arenas: encode::Arenas,
     timer: Option<timing::SceneTimer>,
     max_dimension: u32,
 }
@@ -129,6 +130,7 @@ impl ScenePass {
             pipelines: pipelines::Pipelines::new(device, texture_layout),
             paths: paths::PathCache::default(),
             targets: targets::TargetPool::default(),
+            arenas: encode::Arenas::default(),
             timer: timing::SceneTimer::new(device, queue),
             max_dimension: device.limits().max_texture_dimension_2d,
         }
@@ -163,7 +165,7 @@ impl ScenePass {
                 .saturating_add(draw_count(&batch.rects))
                 .saturating_add(draw_count(&batch.fills));
             // All sampled targets precede this one, as validated above.
-            let uploaded = encode::upload(device, &self.pipelines, &self.targets, sources, batch);
+            let uploaded = encode::upload(device, queue, &mut self.arenas, &self.pipelines, &self.targets, sources, batch);
             let texture = self.targets.ensure(device, &self.pipelines.uniform_layout, target.id, size);
             uploaded.encode(
                 queue, encoder, &self.pipelines, texture, target.clear,
@@ -180,8 +182,10 @@ impl ScenePass {
         Ok(stats)
     }
 
-    /// Call once the encoder given to [`Self::render`] has been submitted.
-    pub fn submitted(&self) {
+    /// Call once the encoder given to [`Self::render`] has been submitted:
+    /// until then its geometry stays where it was put.
+    pub fn submitted(&mut self) {
+        self.arenas.submitted();
         if let Some(timer) = &self.timer {
             timer.submitted();
         }
@@ -284,3 +288,6 @@ fn scissor(item: &Item, size: [u32; 2], scale: f64) -> Option<Scissor> {
     let (x1, y1) = (clip.x1.ceil().min(full.x1), clip.y1.ceil().min(full.y1));
     (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0].map(px::extent64))
 }
+
+#[cfg(test)]
+mod tests;

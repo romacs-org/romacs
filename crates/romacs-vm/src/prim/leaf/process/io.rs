@@ -218,18 +218,7 @@ impl Leaf<'_> {
         }
         let network = self.process_type_is(proc, "network");
         let null = self.open_null()?;
-        // The peer sees the end of input: a shutdown for a network peer,
-        // the old output end closed for any other.
-        if let Some(channel) = self.channel_mut(proc) {
-            if let Some(fd) = &channel.outfd
-                && network
-            {
-                // HOST(escape): the peer sees the end of input (`process-send-eof`)
-                let _ = rustix::net::shutdown(fd, rustix::net::Shutdown::Write);
-            }
-            channel.pending.clear();
-            channel.outfd = Some(null);
-        }
+        if let Some(channel) = self.channel_mut(proc) { channel.end_input(null, network); }
         Ok(())
     }
 

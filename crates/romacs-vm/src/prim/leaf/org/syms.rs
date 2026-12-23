@@ -1,5 +1,4 @@
-//! Interned Org AST symbol table, `:standard-properties` parray slot indices,
-//! and `SliceView`.
+//! Interned Org AST symbol table and `SliceView`.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
@@ -8,20 +7,11 @@ use crate::org::elements::{is_blank_line, line_bounds};
 use crate::prim::Leaf;
 use crate::{Known, Value};
 
-pub(super) const STD_LEN: usize = 18;
-pub(super) const SLOT_BEGIN: usize = 0;
-pub(super) const SLOT_POST_AFFILIATED: usize = 1;
-pub(super) const SLOT_CONTENTS_BEGIN: usize = 2;
-pub(super) const SLOT_CONTENTS_END: usize = 3;
-pub(super) const SLOT_END: usize = 4;
-pub(super) const SLOT_POST_BLANK: usize = 5;
-pub(super) const SLOT_SECONDARY: usize = 6;
-pub(super) const SLOT_ROBUST_BEGIN: usize = 11;
-pub(super) const SLOT_ROBUST_END: usize = 12;
-pub(super) const SLOT_TRUE_LEVEL: usize = 13;
-pub(super) const SLOT_BUFFER: usize = 14;
-pub(super) const SLOT_DEFERRED: usize = 15;
-pub(super) const SLOT_PARENT: usize = 17;
+pub(super) use super::super::org_tree::{
+    SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED, SLOT_END, SLOT_PARENT,
+    SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN, SLOT_ROBUST_END, SLOT_SECONDARY, SLOT_TRUE_LEVEL,
+    STD_PROP_LEN as STD_LEN,
+};
 
 /// Borrowed byte slice anchored at buffer byte offset `base`.
 #[derive(Clone, Copy)]

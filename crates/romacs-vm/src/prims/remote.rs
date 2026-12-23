@@ -198,9 +198,9 @@ fn remote_ping(cx, filename: Value) { cx.remote_ping(filename) }}
 defsubr! { name = "romacs--remote-invalidate", gnu = "romacs:remote", effect = Global,
 fn remote_invalidate(cx, filename: Value) { cx.remote_invalidate(filename) }}
 
-// Discover Tailscale peers as a list of plists (:name :dns :ip :os :online :relay).
-defsubr! { name = "romacs--remote-tailscale-peers", gnu = "romacs:remote", effect = Global,
-fn remote_tailscale_peers(cx) { cx.remote_tailscale_peers() }}
+// Return the peers in STATUS, what `tailscale status --json' printed, as plists (:name :dns :ip :os :online :relay).
+defsubr! { name = "romacs--remote-tailscale-peers", gnu = "romacs:remote", effect = Pure,
+fn remote_tailscale_peers(cx, status: Value) { cx.remote_tailscale_peers(status) }}
 
 // Discover concrete Host aliases from ~/.ssh/config.
 defsubr! { name = "romacs--remote-ssh-hosts", gnu = "romacs:remote", effect = Global,

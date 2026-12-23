@@ -49,6 +49,17 @@ pub(crate) fn par_map_chunks<T: Sync, R: Send>(
             // HOST(pure): spawn pure data-parallel read-only worker over independent chunks
             .map(|chunk| scope.spawn(|| f(chunk)))
             .collect();
-        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        // A chunk lost is no result: its panic is the caller's.
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[should_panic(expected = "one chunk failed")]
+    fn a_chunk_s_panic_is_not_a_shorter_answer() {
+        let items: Vec<usize> = (0..64).collect();
+        super::par_map_chunks(&items, 1, |chunk| assert!(!chunk.contains(&0), "one chunk failed"));
+    }
 }

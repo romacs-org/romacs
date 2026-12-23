@@ -50,9 +50,12 @@
   ;; The messages other sessions sent it, with what became of each
   ;; (`romacs-agent-sent-of').  The units and files it watches
   ;; (`romacs-agent-watch-waits').  What waits in its queue
-  ;; (`romacs-agent-sent-queued'), last: a peer's older layout lacks it.
+  ;; (`romacs-agent-sent-queued').  Whether its turns are its records'
+  ;; tail's alone (`romacs-agent--turns-partial').  These two last: a
+  ;; peer's older layout lacks them.
   plan-offer-waits turns reply cancelled role worktree branch conversation
-  requested-model wake-rule limited undelivered messages watches queued)
+  requested-model wake-rule limited undelivered messages watches queued
+  turns-uncounted)
 
 ;; Expanded where it is called, as `romacs-agent-summary--make' would look
 ;; for each of its keywords at every call.

@@ -23,6 +23,20 @@
     (should (member "2200" cmd))
     (should (string-match-p "cd /srv/" (car (last cmd))))))
 
+(ert-deftest romacs-remote-term-test-control-path-is-private ()
+  "SSH connections are shared in a directory of this user's own alone."
+  (let* ((runtime (file-truename (make-temp-file "romacs-remote-runtime-" t)))
+         (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+         (dir (expand-file-name "romacs" runtime)))
+    (unwind-protect
+        (progn
+          (should (equal (romacs-remote--ssh-control-path) (format "ControlPath=%s/ssh-%%C" dir)))
+          (should (= (file-modes dir) #o700))
+          (delete-directory dir)
+          (make-symbolic-link temporary-file-directory dir)
+          (should-error (romacs-remote--ssh-control-path)))
+      (delete-directory runtime t))))
+
 (ert-deftest romacs-remote-term-test-bridge-falls-back-to-plain-session ()
   "With a bridge the command runs `pty-bridge', the plain session after --."
   (let* ((dir "/ssh:box:/srv/")

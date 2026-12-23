@@ -261,10 +261,10 @@ GNU process.c Fmake_process."
           (romacs--update-process-mark proc)
           (romacs--set-child-coding proc (plist-get contact :coding) name buffer command program)
           (romacs--start-child proc program command current-dir stderr))
-      (romacs--remove-unstarted-child proc (unless (processp given) stderr)))
+      (romacs-remove-unstarted-child proc (unless (processp given) stderr)))
     proc))
 
-(defun romacs--remove-unstarted-child (proc made-stderr)
+(defun romacs-remove-unstarted-child (proc made-stderr)
   "start_process_unwind: remove PROC unless it started, with MADE-STDERR.
 MADE-STDERR is the pipe `make-process' made for a :stderr buffer, or nil;
 GNU keeps that pipe (VM2-PROC-STDERR1).  Removal runs no sentinel."

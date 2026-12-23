@@ -753,3 +753,23 @@ fn single_property_scans_cost_the_deciding_runs() {
         assert!(count <= 40, "{source}: {count} symbol reads for at most seven runs of `mark'");
     }
 }
+
+/// GNU checks an annotation's type before anything else it is given.
+#[test]
+fn annotation_primitives_name_the_type_they_want() {
+    let mut vm = Vm::new();
+    for (predicate, calls) in [
+        ("markerp", &["marker-position x", "marker-buffer x", "marker-insertion-type x", "set-marker x 1", "set-marker-insertion-type x t"][..]),
+        ("integer-or-marker-p", &["copy-marker x"]),
+        ("overlayp", &["overlay-start x", "overlay-end x", "overlay-buffer x", "overlay-get x 'face", "overlay-put x 'face nil", "delete-overlay x", "move-overlay x 1 1"]),
+    ] {
+        for (call, x) in calls.iter().flat_map(|call| ["[]", "'a", "\"s\"", "1.5", "(get-buffer-create \"b\")"].map(|x| (call, x))) {
+            let form = format!("(let ((x {x})) (condition-case e ({call}) (error (list (car e) (car (cdr e)) (eq (car (cdr (cdr e))) x)))))");
+            let shown = vm.eval_source(&form).and_then(crate::Local::display);
+            assert_eq!(shown, Ok(format!("(wrong-type-argument {predicate} t)")), "({call}) of {x}");
+        }
+    }
+    let detached = "(let ((m (make-marker)) (o (make-overlay 1 1))) (delete-overlay o) \
+        (list (marker-position m) (marker-buffer m) (marker-insertion-type m) (overlay-start o) (overlay-end o) (overlay-get o 'face)))";
+    assert_eq!(vm.eval_source(detached).and_then(crate::Local::display), Ok("(nil nil nil nil nil nil)".into()));
+}

@@ -5,6 +5,7 @@ use super::{Fault, Kind, Leaf, Value, coding_safe};
 use crate::lstring::StrView;
 use crate::prim::Out;
 use crate::HashMap;
+use romacs_core::file_encoding::{EolMode, encode_internal_slice};
 
 mod category;
 mod charset;
@@ -109,6 +110,14 @@ impl Pass {
     pub(super) fn check(&mut self) -> bool {
         if !self.stopped { self.stopped = self.stop.due(); }
         !self.stopped
+    }
+
+    /// Whether a scan at index AT goes on: asked once AT reaches NEXT,
+    /// [`CHUNK`] past the last ask.
+    pub(super) fn goes_on(&mut self, at: usize, next: &mut usize) -> bool {
+        if at < *next { return !self.stopped; }
+        *next = at + CHUNK;
+        self.check()
     }
 }
 
@@ -292,7 +301,8 @@ impl Leaf<'_> {
             self.coding_plain_required(system.attrs)?;
             let mut bytes = Vec::with_capacity(source.bytes.len() + 3);
             if utf8 && self.vector_get(system.attrs, Value::expect_fixnum(24))? != Value::NIL { bytes.extend_from_slice(&[239, 187, 191]); }
-            encode_internal_plain(source.bytes, self.coding_eol_mode(system), &mut bytes, pass);
+            let mode = [EolMode::Unix, EolMode::Dos, EolMode::Mac][self.coding_eol_mode(system)];
+            encode_internal_plain(source.bytes, mode, &mut bytes, pass);
             return Ok(if pass.stopped { Conversion::Stopped } else { Conversion::plain(system.name, bytes, false) });
         }
         let bom = self.vector_get(system.attrs, Value::expect_fixnum(24))?;
@@ -432,9 +442,9 @@ impl Leaf<'_> {
         match codec {
             Codec::Utf16 => self.coding_encode_utf16(attrs, bom, &tokens, mode, &mut bytes, pass)?,
             Codec::Charset => self.coding_encode_charset(attrs, &tokens, &mut bytes, pass)?,
-            Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, mode == 2)?,
-            Codec::Mule => bytes = self.coding_encode_emacs_mule(attrs, &tokens)?,
-            Codec::ShiftJis | Codec::Big5 => bytes = self.coding_encode_double(attrs, &tokens, codec == Codec::ShiftJis)?,
+            Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, mode == 2, pass)?,
+            Codec::Mule => bytes = self.coding_encode_emacs_mule(attrs, &tokens, pass)?,
+            Codec::ShiftJis | Codec::Big5 => bytes = self.coding_encode_double(attrs, &tokens, codec == Codec::ShiftJis, pass)?,
             Codec::Utf8 | Codec::Raw => {
                 if codec == Codec::Utf8 && bom != Value::NIL { bytes.extend_from_slice(&[239, 187, 191]); }
                 for chunk in tokens.chunks(CHUNK) {
@@ -465,8 +475,8 @@ impl Leaf<'_> {
         if pass.stopped { return Ok(Conversion::Stopped); }
         let (tokens, runs) = match codec {
             Codec::Charset => self.coding_decode_charset(attrs, &tokens, pass)?,
-            Codec::Iso2022 => self.coding_decode_iso_2022(attrs, &tokens)?,
-            Codec::Mule => self.coding_decode_emacs_mule(&tokens)?,
+            Codec::Iso2022 => self.coding_decode_iso_2022(attrs, &tokens, pass)?,
+            Codec::Mule => self.coding_decode_emacs_mule(&tokens, pass)?,
             Codec::ShiftJis | Codec::Big5 => self.coding_decode_double(attrs, &tokens, codec == Codec::ShiftJis, pass)?,
             _ => (tokens, Vec::new()),
         };
@@ -594,34 +604,17 @@ impl Leaf<'_> {
 /// `encode_coding_utf_8` and `encode_coding_raw_text` over INTERNAL, text in
 /// GNU's internal form, appended to OUT: a raw-byte character (its lead C0
 /// or C1) is its byte, any other character its own bytes, and a line end
-/// is LF, CRLF (MODE 1) or CR (MODE 2), as `consume_chars` converts it.
+/// is what MODE makes it, as `consume_chars` converts it.
 /// PASS is asked between windows of about [`CHUNK`] bytes, each ending
 /// past a raw byte's lead (C0 or C1, never a UTF-8 lead) and its follower.
-fn encode_internal_plain(internal: &[u8], mode: usize, out: &mut Vec<u8>, pass: &mut Pass) {
+fn encode_internal_plain(internal: &[u8], mode: EolMode, out: &mut Vec<u8>, pass: &mut Pass) {
     let mut rest = internal;
     while !rest.is_empty() {
         let mut end = rest.len().min(CHUNK);
         if end < rest.len() && matches!(rest[end - 1], 0xc0 | 0xc1) { end += 1; }
-        encode_internal_window(&rest[..end], mode, out);
+        encode_internal_slice(&rest[..end], mode, out);
         rest = &rest[end..];
         if !rest.is_empty() && !pass.check() { return; }
-    }
-}
-
-/// One window of `encode_internal_plain`, which never splits a raw byte.
-fn encode_internal_window(internal: &[u8], mode: usize, out: &mut Vec<u8>) {
-    let mut rest = internal;
-    loop {
-        let next = if mode == 0 { memchr::memchr2(0xc0, 0xc1, rest) } else { memchr::memchr3(b'\n', 0xc0, 0xc1, rest) };
-        let Some(at) = next else { return out.extend_from_slice(rest) };
-        out.extend_from_slice(&rest[..at]);
-        if rest[at] == b'\n' {
-            out.extend_from_slice(if mode == 1 { b"\r\n" } else { b"\r" });
-            rest = &rest[at + 1..];
-        } else {
-            out.push(0x80 | (rest[at] & 1) << 6 | (rest[at + 1] & 0x3f));
-            rest = &rest[at + 2..];
-        }
     }
 }
 

@@ -270,10 +270,9 @@ impl romacs_vm::DisplayHost for Display {
         entity::families()
     }
     fn open_font(&mut self, entity: &FontEntity, pixel_size: i64) -> Option<OpenedFont> {
-        self.opened.entry((entity.file.clone(), entity.index, pixel_size))
-            .or_insert_with(|| Self::open_uncached(entity, pixel_size))
-            .clone()
-            .map(|opened| OpenedFont { entity: entity.clone(), ..opened })
+        let opened = self.opened.entry((entity.file.clone(), entity.index, pixel_size))
+            .or_insert_with(|| Self::open_uncached(entity, pixel_size)).as_ref()?;
+        Some(OpenedFont { entity: entity.clone(), otf: opened.otf.clone(), ..*opened })
     }
     fn char_font(&mut self, face: &romacs_vm::FaceFont, ch: char) -> Option<(OpenedFont, u32)> {
         let key = (face.key(), ch);

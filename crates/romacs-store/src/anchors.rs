@@ -1,7 +1,8 @@
 //! Stable marker IDs, insertion types and GNU marker chain order.
 //! The shared position index applies edits to markers and overlay ends.
 
-use crate::positions::{Entry, KEEP, NIL, Payload, Positions, Tag};
+use crate::cuts::Cut;
+use crate::positions::{KEEP, NIL, Payload, Positions, Tag};
 mod cursor;
 pub use cursor::BetweenCursor;
 
@@ -38,29 +39,6 @@ fn bias_of(right: bool) -> Bias {
     if right { Bias::Right } else { Bias::Left }
 }
 
-/// Where positions go when spans are deleted, read in ascending order.
-struct SpanMap<'a> {
-    spans: &'a [std::ops::Range<usize>],
-    /// The first span not wholly before the last position read.
-    next: usize,
-    /// The bytes of the spans before it.
-    gone: u32,
-}
-
-impl SpanMap<'_> {
-    /// Where POS goes, POS not below the last position read.
-    fn at(&mut self, pos: u32) -> u32 {
-        while let Some(span) = self.spans.get(self.next).filter(|span| narrow(span.end) < pos) {
-            self.gone += narrow(span.len());
-            self.next += 1;
-        }
-        match self.spans.get(self.next) {
-            Some(span) if narrow(span.start) <= pos => narrow(span.start) - self.gone,
-            _ => pos - self.gone,
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Marker {
     birth: u64,
@@ -73,19 +51,6 @@ impl Payload for Marker {}
 pub struct Anchors {
     index: Positions<Marker>,
     born: u64,
-}
-
-impl Positions<Marker> {
-    /// Each anchor of the subtree T, in order, moved by MAP.
-    fn remap_spans(&mut self, t: u32, map: &mut SpanMap<'_>) {
-        if t == NIL {
-            return;
-        }
-        let Entry { l, r, pos, .. } = self.push_entry(t);
-        self.remap_spans(l, map);
-        self.entry_mut(t).pos = map.at(pos);
-        self.remap_spans(r, map);
-    }
 }
 
 impl Anchors {
@@ -187,22 +152,10 @@ impl Anchors {
         self.index.delete(a, b);
     }
 
-    /// SPANS deleted: ascending, disjoint and non-empty ranges of the
-    /// positions as they are. Each anchor goes where deleting the spans one
-    /// by one leaves it: inside or at the end of one, to its start. One
-    /// walk over the anchors between the first span's start and the last
-    /// one's end, and a shift of those after them.
-    pub fn delete_spans(&mut self, spans: &[std::ops::Range<usize>]) {
-        let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return };
-        if self.is_empty() {
-            return;
-        }
-        let (a, b) = (narrow(first.start), narrow(last.end));
-        let gone = narrow(spans.iter().map(std::ops::Range::len).sum());
-        self.index.delete_region(a, b, gone, |index, mid| {
-            let mut map = SpanMap { spans, next: 0, gone: 0 };
-            index.remap_spans(mid, &mut map);
-        });
+    /// CUTS deleted together. Each anchor goes where deleting them one by
+    /// one leaves it: inside or at the end of one, to its start.
+    pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) {
+        self.index.delete_cuts(cuts);
     }
 
     /// Whether an anchor with this insertion type lies exactly at POS.

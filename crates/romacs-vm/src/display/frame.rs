@@ -1,7 +1,7 @@
 //! Frame and child-frame snapshots, pane chrome, cursor/style
 //! extraction, font selection/alternative/fontset state, and diagnostics.
 #[cfg(test)]
-use super::BUSY_COLOR_RESOLUTIONS;
+use super::{BUSY_COLOR_RESOLUTIONS, FONT_ALTERNATIVE_READS};
 use crate::{Result, Value, Vm, data::Object, prim};
 use romacs_display_protocol::px;
 use romacs_layout_input::{Face, FaceHandle, Style};
@@ -300,8 +300,8 @@ impl Vm {
         // (frame.c gui_set_background_color): text whose faces leave the
         // background unspecified shows it.
         if background != default.background {
-            for face in windows.iter_mut().flat_map(|w| std::sync::Arc::make_mut(&mut w.snapshot).faces.iter_mut()) {
-                if face.background == default.background { face.background = background; }
+            for window in &mut windows {
+                window.snapshot = self.display_state.over_background(&window.snapshot, (default.background, background));
             }
         }
         Ok(Some(romacs_layout_input::ChildFrameSnapshot {
@@ -351,6 +351,8 @@ impl Vm {
         state
     }
     /// The current alternative font families, including in-place Lisp edits.
+    /// Their names are read again only once the list differs from what was
+    /// published (`font_alternatives_moved`).
     ///
     /// # Errors
     /// Rejects circular or improper lists and non-symbol family names.
@@ -370,6 +372,9 @@ impl Vm {
             }
             Ok(values)
         }
+        if !self.font_alternatives_moved() { return Ok(self.display_state.font_alternatives.clone()); }
+        #[cfg(test)]
+        FONT_ALTERNATIVE_READS.with(|count| count.set(count.get() + 1));
         let mut rows = Vec::new();
         for row in spine(self, self.font_alternative_family_value())? {
             let mut names = Vec::new();
@@ -379,18 +384,16 @@ impl Vm {
             }
             rows.push(names);
         }
-        if rows != self.display_state.font_alternatives.family_alist() {
-            // Direct setcar/setcdr bypasses the setter. Invalidate when its
-            // changed effective state is first observed, before publication.
-            self.display_state.set_font_alternative_families(rows);
-        }
+        // Direct setcar/setcdr bypasses the setter. Invalidate when its
+        // changed effective state is first observed, before publication.
+        self.display_state.set_font_alternative_families(rows);
         Ok(self.display_state.font_alternatives.clone())
     }
     /// A snapshot remembers the conses whose names it already checked.
     /// A collection can move those cells without changing any family.
     /// Recheck names only when the saved bits differ. Never dereference
     /// the saved bits, only the live list rooted in the variable.
-    pub(crate) fn font_alternatives_moved(&mut self) -> bool {
+    fn font_alternatives_moved(&mut self) -> bool {
         let root = self.font_alternative_family_value();
         if let Some((seen, cells)) = &self.display_state.alternative_cells && *seen == root.0 {
             let mut kept = cells.iter();
@@ -477,25 +480,6 @@ impl Vm {
         self.display_state.busy_badge_colors.push((frame, colors));
         Ok(colors)
     }
-    /// Commit scalar display mutations only after the frozen frame has painted.
-    pub fn display_apply_journal(&mut self) -> bool {
-        let mut changed = false;
-        self.referrers();
-        let (windows, objects) = (self.referrers.as_ref().map_or(&[][..], |r| &r.windows), &mut self.objects);
-        for &i in windows {
-            if let Object::Window(w) = objects.entry_mut(i)
-                && let Some(next) = w.pending_vscroll.take()
-                && next != w.vscroll_px
-            {
-                w.vscroll_px = next;
-                changed = true;
-            }
-        }
-        if changed {
-            self.display_state.version += 1;
-        }
-        changed
-    }
     /// Record a display diagnostic the host reports after the paint.
     pub(crate) fn display_diagnostic(&mut self, text: String) {
         self.display_state.diagnostics.get_mut().push(text);
@@ -515,8 +499,10 @@ impl Vm {
         let method = self.cons_pair_if(method).map_or(method, |(graphical, _)| graphical);
         if method == self.known_symbol(crate::known::Known::HexCode) { NoFont::HexCode }
         else if method == self.known_symbol(crate::known::Known::ThinSpace) { NoFont::ThinSpace }
-        else if let Some(text) = self.str_view(method).and_then(|view| view.as_str().map(str::to_owned)) { NoFont::Acronym(text) }
-        else { NoFont::EmptyBox }
+        else if self.str_view(method).is_some() {
+            self.note_string(method);
+            self.str_view(method).and_then(|view| view.as_str()).map_or(NoFont::EmptyBox, |text| NoFont::Acronym(text.to_owned()))
+        } else { NoFont::EmptyBox }
     }
 }
 
@@ -539,5 +525,22 @@ mod tests {
         vm.eval_source("(progn (setcdr families families) nil)").unwrap();
         assert!(vm.font_alternatives_moved());
         assert!(vm.font_alternative_state().is_err());
+    }
+
+    /// Reading an unchanged list again makes no list of its names.
+    #[test]
+    fn unchanged_alternative_families_are_read_once() {
+        let mut vm = Vm::new();
+        vm.eval_source(r#"(setq families (internal-set-alternative-font-family-alist '(("A" "B") nil)))"#).unwrap();
+        let reads = |vm: &mut Vm| {
+            let before = super::FONT_ALTERNATIVE_READS.get();
+            for _ in 0..3 { vm.font_alternative_state().unwrap(); }
+            super::FONT_ALTERNATIVE_READS.get() - before
+        };
+        assert_eq!(reads(&mut vm), 0, "the setter published its own names");
+        vm.collect_garbage();
+        assert_eq!(reads(&mut vm), 0, "a collection moves no name");
+        vm.eval_source("(setcar (car families) 'Changed)").unwrap();
+        assert_eq!(reads(&mut vm), 1);
     }
 }

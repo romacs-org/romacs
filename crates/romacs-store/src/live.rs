@@ -53,9 +53,9 @@ impl<'a, V: Value> LiveWalk<'a, V> {
         buffer
             .props
             .walk_new(nodes, &mut |set| props(sets, &mut **f, set));
-        buffer
-            .log
-            .walk_new(nodes, &mut |(_, op)| op_values(sets, &mut **f, op));
+        if let Some(log) = &buffer.log {
+            log.walk_new(nodes, &mut |(_, op)| op_values(sets, &mut **f, op));
+        }
         self.held.push(buffer.clone());
     }
 
@@ -101,6 +101,7 @@ fn props<V: Value>(sets: &mut Seen, f: &mut dyn FnMut(&V), set: &PropSet<V>) {
 mod tests {
     use super::*;
     use crate::buffer::Place;
+    use crate::oplog::OpLog;
     use crate::ops::{Insert, Op};
     use crate::props::{Key, Typed};
     use crate::recode::Recode;
@@ -439,13 +440,13 @@ mod tests {
     /// finds.
     fn check_lifecycle(stores: &[Store<H>; 2], held: &Held, step: usize) {
         let all = buffers(stores, held);
-        let mut tokens: Vec<_> = all.iter().filter_map(|b| b.log.token()).collect();
+        let mut tokens: Vec<_> = all.iter().filter_map(|b| b.log.as_ref()?.token()).collect();
         tokens.sort_unstable();
         let n = tokens.len();
         tokens.dedup();
         assert_eq!(tokens.len(), n, "step {step}: two logs append to one chunk");
         let mut read = rustc_hash::FxHashMap::default();
-        for (chunk, len) in all.iter().flat_map(|b| b.log.chunks()) {
+        for (chunk, len) in all.iter().filter_map(|b| b.log.as_ref()).flat_map(OpLog::chunks) {
             let at = read.entry(std::ptr::from_ref(chunk)).or_insert((chunk, 0));
             at.1 = at.1.max(len);
         }
@@ -486,7 +487,7 @@ mod tests {
         };
         // A log without the token writes from SPECULATIVE on.
         let off = |b: &Buffer<H>| {
-            if b.log.token().is_some() {
+            if b.log.as_ref().is_some_and(|log| log.token().is_some()) {
                 0
             } else {
                 SPECULATIVE

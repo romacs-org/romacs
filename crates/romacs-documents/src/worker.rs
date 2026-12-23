@@ -24,6 +24,9 @@ pub(crate) struct Job {
 pub(crate) struct State {
     pub(crate) queue: Queue<Job>,
     pub(crate) stopping: bool,
+    /// How many documents were closed: a worker that saw them all has no
+    /// handle to drop.
+    closed: u64,
 }
 
 /// What the engine and its workers share.
@@ -42,7 +45,11 @@ impl Shared {
 
     /// Drops `doc`'s pending jobs, and wakes idle workers to drop its handles.
     pub(crate) fn drop_doc(&self, doc: DocId) {
-        let dropped = lock(&self.state).queue.remove_doc(doc);
+        let dropped = {
+            let mut state = lock(&self.state);
+            state.closed += 1;
+            state.queue.remove_doc(doc)
+        };
         drop(dropped);
         self.wake.notify_all();
     }
@@ -57,6 +64,8 @@ impl Shared {
 pub(crate) struct Handles {
     registry: Arc<Registry>,
     docs: HashMap<DocId, Document>,
+    /// `State::closed` when closed documents were last dropped.
+    seen_closed: u64,
 }
 
 impl Handles {
@@ -82,7 +91,12 @@ impl Handles {
         })
     }
 
-    fn prune(&mut self) {
+    /// Drops the documents closed since the last time, if any of `closed` were.
+    fn prune(&mut self, closed: u64) {
+        if self.seen_closed == closed {
+            return;
+        }
+        self.seen_closed = closed;
         let registry = &self.registry;
         self.docs.retain(|id, _| registry.is_open(*id));
     }
@@ -101,6 +115,7 @@ pub(crate) fn run(shared: &Shared) {
     let mut handles = Handles {
         registry: Arc::clone(&shared.registry),
         docs: HashMap::new(),
+        seen_closed: 0,
     };
     while let Some(job) = next_job(shared, &mut handles) {
         if !job.cancelled.load(Ordering::Acquire) {
@@ -120,10 +135,46 @@ fn next_job(shared: &Shared, handles: &mut Handles) -> Option<Job> {
         if let Some(job) = state.queue.pop() {
             return Some(job);
         }
-        handles.prune();
+        handles.prune(state.closed);
         state = shared
             .wake
             .wait(state)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::{Hold, Source};
+
+    const PAGE: &str = "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+        2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
+        3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>> endobj\n\
+        trailer <</Root 1 0 R>>\n";
+
+    #[test]
+    fn an_idle_worker_looks_at_its_documents_only_after_a_close() {
+        let path = std::env::temp_dir().join(format!("romacs-documents-{}-worker.pdf", std::process::id()));
+        std::fs::write(&path, PAGE).expect("write");
+        let source = Source { path: path.clone(), revision: None, password: None };
+        let shared = Shared::default();
+        let summary = mupdf_doc::summary(&mupdf_doc::open(&source).expect("open")).expect("summary");
+        let id = shared.registry.register(source, summary, Hold::Pin).0.id;
+        let mut handles = Handles {
+            registry: Arc::clone(&shared.registry),
+            docs: HashMap::new(),
+            seen_closed: 0,
+        };
+        handles.document(id).expect("handle");
+        std::fs::remove_file(&path).expect("remove");
+
+        // Forgotten, but no close said so yet: a look would find it gone.
+        shared.registry.forget(id);
+        handles.prune(lock(&shared.state).closed);
+        assert_eq!(handles.docs.len(), 1);
+        shared.drop_doc(id);
+        handles.prune(lock(&shared.state).closed);
+        assert!(handles.docs.is_empty());
     }
 }

@@ -576,16 +576,11 @@ nor the group after a `:group', which files a definition for Customize."
   (or (car (romacs-lint-modules--defined form))
       (and (memq (car-safe form) '(cl-defmethod defvar)) (symbolp (cadr form)) (cadr form))))
 
-(defun romacs-lint-modules--where (form)
-  "How a finding in top-level FORM begins: \"in NAME: \", NAME what it
-defines, or nothing."
+(defun romacs-lint-modules--naming (control form)
+  "CONTROL formatted with the name of what top-level FORM defines, or
+nothing."
   (let ((name (romacs-lint-modules--form-name form)))
-    (if name (format "in %s: " name) "")))
-
-(defun romacs-lint-modules--in (form)
-  "\" (in NAME)\", NAME what top-level FORM defines, or nothing."
-  (let ((name (romacs-lint-modules--form-name form)))
-    (if name (format " (in %s)" name) "")))
+    (if name (format control name) "")))
 
 ;;;; The index of the tree
 
@@ -754,7 +749,7 @@ of a file, by INDEX."
                             (gethash owner (romacs-lint-modules--index-nodes index)))
            collect (list line 'warning
                          (format "%sreaches `%s', internal to %s of subsystem %s; fix: give %s a public entry point (a name without `--') and call that, or move the helper down to a shared lower layer"
-                                 (romacs-lint-modules--where form) name owner subsystem subsystem))))
+                                 (romacs-lint-modules--naming "in %s: " form) name owner subsystem subsystem))))
 
 (defun romacs-lint-modules--upward (index path internals)
   "Warnings (LINE warning TEXT) for each name the forms of PATH read from
@@ -765,7 +760,7 @@ apart."
                               internals)
            collect (list line 'warning
                          (format "%snames `%s' of %s, a higher layer that requires this file; fix: move `%s' down into this file or a lower one both require, or have the higher layer pass it in (a hook, an argument, a variable it sets)"
-                                 (romacs-lint-modules--where form) name (string-join owners ", ") name))))
+                                 (romacs-lint-modules--naming "in %s: " form) name (string-join owners ", ") name))))
 
 (defun romacs-lint-modules--read-from-below (index path)
   "Warnings (LINE warning TEXT) for each name PATH owns that a file it
@@ -779,7 +774,7 @@ way to that file starts with."
                               when (member path owners)
                               collect (list (car (rassoc first edges)) 'warning
                                             (format "%s, which this file requires, names its `%s'%s; fix: move `%s' down into %s or a lower file both require, or pass it in from here (a hook, an argument, a variable set here)"
-                                                    lower name (romacs-lint-modules--in form) name lower)))))))
+                                                    lower name (romacs-lint-modules--naming " (in %s)" form) name lower)))))))
 
 (defun romacs-lint-modules-findings (file forms root)
   "The module-boundary findings for FILE of the tree at ROOT, whose

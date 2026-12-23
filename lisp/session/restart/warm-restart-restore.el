@@ -19,7 +19,6 @@
 (require 'warm-restart-windows)
 (require 'romacs-checkpoint)
 
-(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))
 
 (declare-function romacs-usage-log-event "romacs-usage-log" (event))
@@ -177,12 +176,6 @@ is one, which keeps the image, and the other buffers still come back."
 
 ;;;; Claiming the image
 
-(defun warm-restart--own-image-p (file)
-  "Non-nil when FILE is in one of Romacs's two image directories.  One kept
-anywhere else, as a supervisor's rollback copy, is never renamed or deleted."
-  (member (file-name-directory (expand-file-name file))
-          (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
-
 (defun warm-restart--claim (image)
   "Claim IMAGE for this process, then remove the pending record naming it;
 the file to restore.  In that order: until the claim is made the record
@@ -194,48 +187,11 @@ elsewhere, or that cannot be claimed, stays where it is, its record too."
       (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending source)))
     (or (romacs-checkpoint--image-file image) source)))
 
-(defun warm-restart--copies (file)
-  "The image and claims that are copies of image FILE, by name and digest:
-what an attempt at the same restart that ended left."
-  (let* ((name (romacs-checkpoint--original-name (file-name-nondirectory file)))
-         (directory (romacs-checkpoint--directory))
-         (digest (lambda (image) (ignore-errors (nth 3 (romacs-checkpoint--read-header image)))))
-         (own (funcall digest file)))
-    (seq-filter (lambda (copy) (and own (equal own (funcall digest copy))))
-                (cons (expand-file-name name (warm-restart--base-directory))
-                      (seq-filter (lambda (claim) (memq (romacs-checkpoint--file-status claim) '(self dead)))
-                                  (and (file-directory-p directory)
-                                       (directory-files directory t (format "\\`claiming-.*-%s\\'" (regexp-quote name)))))))))
-
-(defun warm-restart--discard-image (file)
-  "Delete image FILE, unless it is kept elsewhere (`warm-restart--own-image-p'),
-its copies (`warm-restart--copies'), and a record left naming none."
-  (let ((image (expand-file-name (romacs-checkpoint--original-name (file-name-nondirectory file))
-                                 (warm-restart--base-directory))))
-    (dolist (copy (append (warm-restart--copies file) (and (warm-restart--own-image-p file) (list file))))
-      (ignore-error file-missing (delete-file copy)))
-    (unless (file-exists-p image) (warm-restart--claim-pending image))))
-
 (defun warm-restart--settle (image state)
-  "Delete IMAGE, which STATE restored whole, once this session's own
-checkpoint holds its unsaved text (`romacs-checkpoint--hold'); a problem
-saying why it stays, else nil.  A view's own data (a chat's draft) is its
-package's again: no checkpoint carries it."
-  (condition-case err
-      (let ((unsaved (cl-loop for record in (plist-get state :records)
-                              for buffer = (gethash (plist-get record :id) (plist-get state :buffers))
-                              when (and (not (eq (plist-get record :strategy) 'handler))
-                                        (romacs-checkpoint--unsaved-record-p record)
-                                        (buffer-live-p buffer)
-                                        (with-current-buffer buffer (warm-restart-unsaved-p)))
-                              collect buffer)))
-        (unless (romacs-checkpoint--hold unsaved)
-          (error "This session's checkpoint does not hold its unsaved text"))
-        (warm-restart--discard-image (romacs-checkpoint--image-file image))
-        nil)
-    ;; Cut short once the image was gone, it had settled.
-    ((error quit) (when-let* ((file (romacs-checkpoint--image-file image)))
-                    (list :image file :text t :reason (error-message-string err))))))
+  "Let go of IMAGE, which STATE restored whole (`romacs-checkpoint--let-go');
+a problem saying why it stays, else nil."
+  (when-let* ((why (romacs-checkpoint--let-go image (plist-get state :records))))
+    (list :image (romacs-checkpoint--image-file image) :text t :reason why)))
 
 ;;;; Startup restore
 
@@ -443,12 +399,16 @@ nothing: the restart's own messages come first.  The host calls this
       (setq warm-restart--steps nil warm-restart--step-end nil)
       (unless (warm-restart--keep-p report)
         (when-let* ((problem (warm-restart--settle image state)))
-          (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
+          (setq report (thread-first report
+                                     (plist-put :file (plist-get problem :image))
+                                     (plist-put :problems (cons problem (plist-get report :problems)))))))
       (setq warm-restart-last-report report)
       ;; No buffer is being restored now: a size that came meanwhile counts,
       ;; before a warning takes a window.
       (with-demoted-errors "warm-restart: %S" (warm-restart--put-again))
       (warm-restart--announce report)
+      (when-let* ((pid (romacs-checkpoint--image-pid (romacs-checkpoint--image-source image))) ((not (eql pid (emacs-pid)))))
+        (run-at-time 0 nil #'romacs-checkpoint--after-restart pid))
       report)))
 
 (provide 'warm-restart-restore)

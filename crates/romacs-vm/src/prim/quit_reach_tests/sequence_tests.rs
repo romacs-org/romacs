@@ -527,3 +527,36 @@ fn skip_quits_while_parsing_the_set_before_any_motion() {
     reaches("skip-chars-forward", r#"(setq chars (apply #'concat (make-list 20000 "[:")))"#,
             "(list chars)", "(= (point) (point-max))");
 }
+
+#[test]
+fn markup_quits_between_nodes() {
+    let markup = r#"(insert "<r>" (apply #'concat (make-list 3000 "<p>a</p>")) "</r>")"#;
+    for name in ["libxml-parse-html-region", "libxml-parse-xml-region"] {
+        reaches(name, markup, "(list 1 (point-max))", "(= (point) (point-max))");
+    }
+    reaches("romacs--xml-read-element", markup, "(list 1 (point-max))", "(= (point) (point-max))");
+}
+
+#[test]
+fn completion_filters_and_sorts_quit_between_candidates() {
+    let names = r#"(setq names (make-list 20000 "a"))"#;
+    let whole = "(= (length names) 20000)";
+    reaches("romacs--sort-by-length-alpha", names, "(list names)", whole);
+    reaches("romacs--sort-by-history", names, "(list names names)", whole);
+    reaches("romacs--sort-by-history", names, "(list nil names)", whole);
+    reaches("romacs--orderless-filter", names, r#"(list names '((literal "a" . "a")) nil)"#, whole);
+    // A regexp's search holds the press in `quit-flag' under `inhibit-quit'.
+    let (mut vm, signal) = busy_vm();
+    eval(&mut vm, &format!("(progn {names} (setq inhibit-quit t))"));
+    let call = prepare(&mut vm, "romacs--orderless-filter", r#"(list names '("a") nil)"#);
+    assert!(signal.interrupt());
+    assert!(invoke(&mut vm, call).is_ok());
+    assert_eq!(eval(&mut vm, "quit-flag"), Value::TRUE);
+}
+
+#[test]
+fn a_comparison_for_replacement_quits_before_any_change() {
+    let texts = r#"(progn (insert (apply #'concat (make-list 3000 "abcdefg")))
+                          (setq other (apply #'concat (make-list 2000 "abcdefghijk"))))"#;
+    reaches("romacs--replace-runs", texts, "(list 1 (point-max) other 1000000 nil)", "(= (buffer-size) 21000)");
+}

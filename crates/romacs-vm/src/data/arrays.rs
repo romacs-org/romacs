@@ -87,7 +87,7 @@ impl Vm {
             Object::CharTable(_) => self.aset_char_table(i, at, value).is_ok(),
             _ => {
                 if !slot.try_store_character(at, value) { return false; }
-                self.display_state.string_writes += 1;
+                self.display_state.string_written(array);
                 true
             }
         }
@@ -142,7 +142,7 @@ impl Vm {
             }
             slot => {
                 slot.store_character(index, value)?;
-                self.display_state.string_writes += 1;
+                self.display_state.string_written(array);
             }
         }
         Ok(value)

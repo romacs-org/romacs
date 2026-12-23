@@ -338,18 +338,6 @@ Signals `user-error' if BUFFER is not running."
 
 ;;;; MCP tool registration
 
-(defun romacs-agent-term--schema (properties &optional required)
-  "Build a closed JSON object schema from PROPERTIES and REQUIRED names."
-  (romacs-mcp--object
-   "type" "object"
-   "properties" (apply #'romacs-mcp--object
-                       (cl-loop for (name . type) in (append '(("instance" . "string")) properties)
-                                append (list name (if (hash-table-p type)
-                                                      type
-                                                    (romacs-mcp--object "type" type)))))
-   "required" (vconcat required)
-   "additionalProperties" :false))
-
 (defconst romacs-agent-term--string-array
   (romacs-mcp--object "type" "array" "items" (romacs-mcp--object "type" "string"))
   "JSON schema for an array of strings.")
@@ -358,48 +346,39 @@ Signals `user-error' if BUFFER is not running."
   '(("buffer" . "string") ("session" . "integer"))
   "Common target selection properties for `term_*' tools.")
 
-(defmacro romacs-agent-term--tool (name description properties required fn &rest annotations)
-  "Register terminal MCP tool NAME with DESCRIPTION, schema and handler FN."
-  (declare (indent 1))
-  `(romacs-mcp-register-tool
-    ,name ,description
-    (romacs-agent-term--schema ,properties ,required)
-    (lambda (arguments) (romacs-mcp-check-instance arguments) (,fn arguments))
-    ,@annotations))
-
-(romacs-agent-term--tool "term_list"
+(romacs-mcp-register-instance-tool "term_list"
   "List live Romacs terminal buffers with session id, cwd, title, running/shell/alternate flags, size, attention state, OSC 7501 status, progress, last exit code and focus."
-  nil nil romacs-agent-term--list (romacs-mcp--object "readOnlyHint" t))
+  nil nil #'romacs-agent-term--list (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-term--tool "term_open"
+(romacs-mcp-register-instance-tool "term_open"
   "Open a new Romacs terminal buffer without stealing user focus unless focus is true. Supports name, cwd, shell, initial command, cols and rows."
   '(("name" . "string") ("cwd" . "string") ("shell" . "string") ("command" . "string")
     ("focus" . "boolean") ("cols" . "integer") ("rows" . "integer"))
-  nil romacs-agent-term--open)
+  nil #'romacs-agent-term--open)
 
-(romacs-agent-term--tool "term_read"
+(romacs-mcp-register-instance-tool "term_read"
   "Read output from a terminal buffer or session. source is visible, recent (default), recent-unwrapped (soft wraps joined), or last-output (OSC 133 command bounds); lines bounds recent sources (default 80)."
   (append romacs-agent-term--target-props '(("source" . "string") ("lines" . "integer")))
-  nil romacs-agent-term--read (romacs-mcp--object "readOnlyHint" t))
+  nil #'romacs-agent-term--read (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-term--tool "term_send"
+(romacs-mcp-register-instance-tool "term_send"
   "Send text (honoring bracketed paste when paste is true or text has newlines) and/or logical key names (validated before writing a single byte) to a running terminal."
   (append romacs-agent-term--target-props
           `(("text" . "string") ("keys" . ,romacs-agent-term--string-array) ("paste" . "boolean")))
-  nil romacs-agent-term--send)
+  nil #'romacs-agent-term--send)
 
-(romacs-agent-term--tool "term_run"
+(romacs-mcp-register-instance-tool "term_run"
   "Send a shell command plus Enter atomically to a running terminal. Refuses terminals not at a shell prompt unless require_prompt is false."
   (append romacs-agent-term--target-props '(("command" . "string") ("require_prompt" . "boolean")))
-  '("command") romacs-agent-term--run)
+  '("command") #'romacs-agent-term--run)
 
-(romacs-agent-term--tool "term_wait"
+(romacs-mcp-register-instance-tool "term_wait"
   "Wait non-blockingly for terminal output (match substring or regex), OSC 7501/attention state (until_status), OSC 133 command completion (until_command_done), or process exit (until_exit) within timeout_ms (default 30000, max 300000)."
   (append romacs-agent-term--target-props
           `(("match" . "string") ("regex" . "string") ("source" . "string") ("lines" . "integer")
             ("until_status" . ,romacs-agent-term--string-array)
             ("until_command_done" . "boolean") ("until_exit" . "boolean") ("timeout_ms" . "integer")))
-  nil romacs-agent-term--wait (romacs-mcp--object "readOnlyHint" t))
+  nil #'romacs-agent-term--wait (romacs-mcp--object "readOnlyHint" t))
 
 (provide 'romacs-agent-term)
 ;;; romacs-agent-term.el ends here

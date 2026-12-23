@@ -16,7 +16,6 @@ const TABLE: [(u8, char, &str); 6] = [
 
 impl Flags {
     pub const EMPTY: Self = Self(0);
-    pub const DRAFT: Self = Self(1);
     pub const FLAGGED: Self = Self(2);
     pub const ANSWERED: Self = Self(8);
     pub const SEEN: Self = Self(16);

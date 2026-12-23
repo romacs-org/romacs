@@ -96,16 +96,17 @@ shape of now: one an older Romacs left in this editor's table, its Lisp
 loaded again since, too (`romacs-agent-usage-upgrade')."
   (romacs-agent-usage-upgrade (gethash provider (romacs-agent--room-table))))
 
-(defun romacs-agent--with-lock (file function)
+(defun romacs-agent--with-lock (file function &optional then)
   "Call FUNCTION holding FILE's lock, a directory FILE.lock made atomically,
 so one process at a time reads, merges and replaces FILE.  Held by
 another, FUNCTION is tried again shortly, never run without the lock and
 never waited for on the command loop; a lock older than 10 s is a crashed
-writer's, taken over."
+writer's, taken over.  THEN is called with its value, the lock released."
   (let ((lock (concat file ".lock")))
     (if (romacs-agent--take-lock lock)
-        (unwind-protect (funcall function) (ignore-errors (delete-directory lock)))
-      (run-at-time 0.2 nil #'romacs-agent--with-lock file function))))
+        (let ((value (unwind-protect (funcall function) (ignore-errors (delete-directory lock)))))
+          (when then (funcall then value)))
+      (run-at-time 0.2 nil #'romacs-agent--with-lock file function then))))
 
 (defun romacs-agent--take-lock (lock)
   "Take LOCK, a directory made atomically, its parent made first; one
@@ -120,20 +121,27 @@ older than 10 s is a crashed writer's, taken over.  Whether it was got."
 from disk) as one: the newer checked, mine when as new."
   (if (and theirs (or (null mine) (> (plist-get theirs :time) (plist-get mine :time)))) theirs mine))
 
-(defun romacs-agent--keep-room ()
+(defun romacs-agent--keep-room (then)
   "Write `romacs-agent--room' to its file, merged with what another server
-wrote there meanwhile, under its lock: each account's newer limits win."
-  (romacs-agent--with-lock (romacs-agent--room-file) #'romacs-agent--merge-room))
+wrote there meanwhile, under its lock: each account's newer limits win.
+Then call THEN with those another's changed (`romacs-agent--merge-room')."
+  (romacs-agent--with-lock (romacs-agent--room-file) #'romacs-agent--merge-room then))
 
 (defun romacs-agent--merge-room ()
-  (let ((file (romacs-agent--room-file)) (kept (romacs-agent--room-kept t)) rows)
+  "Merge the kept limits into this server's and write them.
+Return each account whose limits here another server's newer ones
+replaced, as (NAME . SPENT), SPENT whether it had no room before."
+  (let ((file (romacs-agent--room-file)) (kept (romacs-agent--room-kept t)) rows changed)
     (unless (eq kept :unreadable)
       (pcase-dolist (`(,name . ,room) kept)
-        (puthash name (romacs-agent--room-merged (romacs-agent-usage-upgrade (gethash name romacs-agent--room)) room)
-                 romacs-agent--room))
+        (let ((mine (romacs-agent-usage-upgrade (gethash name romacs-agent--room))))
+          (when (eq (romacs-agent--room-merged mine room) room)
+            (push (cons name (not (romacs-agent-room name))) changed)
+            (puthash name room romacs-agent--room))))
       (maphash (lambda (name room) (push (cons name room) rows)) romacs-agent--room)
       (make-directory (file-name-directory file) t)
-      (romacs-mcp-write-private file (lambda () (prin1 rows (current-buffer)))))))
+      (romacs-mcp-write-private file (lambda () (prin1 rows (current-buffer)))))
+    changed))
 
 (defvar romacs-agent-room-functions nil
   "Functions called with an instance's name once a report gives it room
@@ -163,24 +171,33 @@ which refuse only the models they limit."
 (defun romacs-agent-note-room (provider event)
   "Fold EVENT, a `rate-limit' report of instance PROVIDER's usage, into
 what is known of its limits (`romacs-agent-usage-apply'), unless it is
-older: a replay reports the past too.  An instance it gives room again
-runs `romacs-agent-room-functions'; any change runs
-`romacs-agent-limits-functions'."
+older: a replay reports the past too.  Keeping it can bring newer limits
+of any instance from disk: each one changed is told, once they are merged
+\(`romacs-agent--room-changed')."
   (let* ((table (romacs-agent--room-table))
          (known (romacs-agent--room-get provider))
          (spent (not (romacs-agent-room provider)))
          (time (or (plist-get event :time) (float-time))))
     (when-let* ((room (romacs-agent-usage-apply known event time)))
       (puthash provider room table)
-      (when (or (plist-get event :snapshot)
-                (not (equal (romacs-agent-usage-gist known (float-time)) (romacs-agent-usage-gist room (float-time)))))
-        (romacs-agent--keep-room))
-      ;; Keeping can merge newer limits from disk before waiters wake.
-      (unless (eq spent (not (romacs-agent-room provider)))
-        (when romacs-agent--room-watch-function
-          (funcall romacs-agent--room-watch-function))
-        (when spent (romacs-agent--run-hook 'romacs-agent-room-functions provider)))
-      (romacs-agent--run-hook 'romacs-agent-limits-functions provider))))
+      (if (or (plist-get event :snapshot)
+              (not (equal (romacs-agent-usage-gist known (float-time)) (romacs-agent-usage-gist room (float-time)))))
+          (romacs-agent--keep-room
+           (lambda (changed)
+             (romacs-agent--room-changed provider spent)
+             (pcase-dolist (`(,name . ,spent) changed)
+               (unless (equal name provider) (romacs-agent--room-changed name spent)))))
+        (romacs-agent--room-changed provider spent)))))
+
+(defun romacs-agent--room-changed (provider spent)
+  "Tell that instance PROVIDER's limits changed, SPENT whether it had no
+room before.  One given room again runs `romacs-agent-room-functions';
+any change runs `romacs-agent-limits-functions'."
+  (unless (eq spent (not (romacs-agent-room provider)))
+    (when romacs-agent--room-watch-function
+      (funcall romacs-agent--room-watch-function))
+    (when spent (romacs-agent--run-hook 'romacs-agent-room-functions provider)))
+  (romacs-agent--run-hook 'romacs-agent-limits-functions provider))
 
 ;;; Instances whose sign-in is refused
 

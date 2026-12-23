@@ -658,7 +658,7 @@ mod tests {
             };
             assert!(b.apply(op, &mut place).is_ok());
             history.extend(b.changes_since(b.version() - 1).expect("kept"));
-            let (held, keep) = (b.log.len(), crate::buffer::LOG_KEEP);
+            let (held, keep) = (b.log.as_ref().expect("logged").len(), crate::buffer::LOG_KEEP);
             let all = usize::try_from(b.version()).unwrap_or(usize::MAX);
             assert!(held >= keep.min(all) && held <= keep + 64, "{held} held");
         }

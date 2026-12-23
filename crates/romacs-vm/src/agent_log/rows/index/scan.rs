@@ -119,7 +119,6 @@ fn scan_with(root: &Path, mut feed: Option<Feed>, known: &Known, stop: Stop<'_>)
     };
     let mut found = Vec::with_capacity(names.len());
     for chunk in super::super::super::par_map_chunks(&names, 256, look) { found.extend(chunk?); }
-    if found.len() != names.len() { return Err(io::Error::other("a part of the scan failed")); }
     let mut scan = Scan { feed: None, names: Vec::with_capacity(found.len()), read: Vec::new() };
     for (id, found) in found {
         let Some((watch, read)) = found else { continue };

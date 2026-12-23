@@ -113,7 +113,7 @@ impl Vm {
         let row = match &self.display_state.float_fit {
             Some((r, fit, row)) if *r == revision && *fit == face => *row,
             _ => {
-                let row = self.face_row_height(vec![face.clone()], vec![FaceHandle(0)])?;
+                let row = self.face_row_height(vec![face.clone()].into(), vec![FaceHandle(0)])?;
                 self.display_state.float_fit = Some((revision, face, row));
                 row
             }

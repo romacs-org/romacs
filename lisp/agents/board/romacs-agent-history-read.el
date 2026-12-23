@@ -410,9 +410,14 @@ decoded `attributed' events."
 
 (defun romacs-agent-history-enrich-session-page (session events &optional selections)
   "Enrich harness-log page EVENTS for SESSION from `romacs.jsonl'.
-Look up only UUIDs on this page and consume their SELECTIONS, if any."
+Look up only UUIDs on this page and consume their SELECTIONS, if any.  A
+file that cannot be read is said, and the page is shown without it: its
+events are read already."
   (let* ((uuids (romacs-agent-history-page-uuids events))
-         (index (and uuids (romacs-agent-history-romacs-index session uuids))))
+         (index (and uuids
+                     (condition-case err (romacs-agent-history-romacs-index session uuids)
+                       (error (message "Shown without its approval notes: %s" (error-message-string err))
+                              nil)))))
     (romacs-agent-history-enrich-page events index selections)))
 
 (defun romacs-agent-history--flush-answers (pending omitted result)

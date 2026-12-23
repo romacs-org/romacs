@@ -314,6 +314,33 @@ impl Vm {
         Ok(true)
     }
 
+    /// WRITER may write BUFFER's faces silently: its modification hooks are
+    /// inhibited and its undo is off, else an error.
+    pub(crate) fn require_silent(&mut self, buffer: Value, writer: &str) -> Result<(), Fault> {
+        let inhibit_hooks = self.known_slot(Known::InhibitModificationHooks);
+        if self.change_value(inhibit_hooks)? == Value::NIL || self.keeps_undo(buffer)? {
+            return Err(Fault::Error(format!("{writer} requires `with-silent-modifications'")));
+        }
+        Ok(())
+    }
+
+    /// Drop JIT Lock's `fontified` mark over BYTES of multibyte BUFFER,
+    /// narrowed or not. This is cache invalidation: it runs no edit hooks
+    /// and records no undo.
+    pub(crate) fn drop_fontified(&mut self, buffer: Value, bytes: Range<usize>) -> Result<(), Fault> {
+        let Some(key) = self.property_key("fontified") else { return Ok(()) };
+        let index = buffer.object_index().map_err(|_| Fault::Wrong("bufferp", buffer))?;
+        let Object::Buffer(body) = self.objects.entry_mut(index) else { return Ok(()) };
+        let len = body.len_bytes();
+        if body.prop_remove(bytes.start.min(len)..bytes.end.min(len), &[store_key(key)]) {
+            // All windows sharing this text must reconsider its cached rows.
+            body.state.record_change(false);
+            body.state.modification.keep_unmodified();
+            self.display_state.version += 1;
+        }
+        Ok(())
+    }
+
     fn verify_silent_bulk_target(&mut self, buffer: Value, region: Range<usize>) -> Result<usize, Fault> {
         let index = buffer.object_index().map_err(|_| Fault::Wrong("bufferp", buffer))?;
         let (acc, len, boundary_ok) = match self.objects.get(index) {
@@ -329,10 +356,7 @@ impl Vm {
             Some(Object::ByteBuffer(_)) => return Err(Fault::Error("write_silent_prop_runs requires a multibyte buffer".into())),
             _ => return Err(Fault::Wrong("bufferp", buffer)),
         };
-        let inhibit_hooks = self.known_slot(Known::InhibitModificationHooks);
-        if self.change_value(inhibit_hooks)? == Value::NIL || self.keeps_undo(buffer)? {
-            return Err(Fault::Error("write_silent_prop_runs requires `with-silent-modifications'".into()));
-        }
+        self.require_silent(buffer, "write_silent_prop_runs")?;
         self.claim_write(index, "text")?;
         if !boundary_ok || region.start < acc.start.0 || region.end > acc.end.0 || region.end > len {
             return Err(Fault::Error("write_silent_prop_runs: region outside accessible range or off character boundary".into()));

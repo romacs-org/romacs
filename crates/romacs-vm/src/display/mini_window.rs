@@ -298,6 +298,7 @@ impl Vm {
             copied = at;
             for string in strings {
                 let start = out.text.len();
+                self.note_string(string);
                 self.splice_string(string, at, face, cursor, &mut out)?;
                 out.segments.push(Segment { display: start, buffer: at, len: out.text.len() - start, string: true });
             }

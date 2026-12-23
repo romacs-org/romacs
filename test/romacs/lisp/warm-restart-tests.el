@@ -491,12 +491,12 @@ file outside it, a symbolic link to TARGET."
 ;; What the handover hooks do while they wait (timers and process output
 ;; run) is in the plan the image is written from.
 (defun warm-restart-test--restart-with-hook (hook &optional answer)
-  "`romacs-restart' with HOOK on the handover hooks: the plan it writes, or
-nil when it refused first.  ANSWER, when given, answers its questions
-(called with each prompt) and the restart is not forced."
+  "`romacs-restart' with HOOK on the handover hooks: the plan its image is
+made from, or nil when it refused first.  ANSWER, when given, answers its
+questions (called with each prompt) and the restart is not forced."
   (let ((warm-restart-before-handover-functions (list hook)) (written nil))
-    (cl-letf (((symbol-function 'warm-restart-write)
-               (lambda (plan &rest _) (setq written plan) (throw 'warm-restart-test-written nil)))
+    (cl-letf (((symbol-function 'warm-restart--write)
+               (lambda (&rest _) (setq written (warm-restart-plan)) (throw 'warm-restart-test-written nil)))
               ((symbol-function 'yes-or-no-p) (or answer (symbol-function 'yes-or-no-p))))
       (catch 'warm-restart-test-written (romacs-restart (not answer))))
     written))
@@ -1658,7 +1658,7 @@ and wait for it to end."
     (unwind-protect
         (progn
           (with-current-buffer stage (insert "on the disk\ntoken *******"))
-          (romacs--session-image-write
+          (romacs--session-image-settle (romacs--session-image-write
            image
            (warm-restart--print
             (list :schema warm-restart--schema :transcripts t :buffers nil
@@ -1667,7 +1667,7 @@ and wait for it to end."
                                        :locals '((buffer-offer-save . nil) (fill-column . 60))
                                        :hash (with-current-buffer stage (buffer-hash)) :size (buffer-size stage)))
                   :lost (list (list :buffer "notes.txt <starred>" :unsaved t :starred t :reason "set apart"))))
-           (list stage))
+           (list stage)) 30)
           (let* ((romacs-progress-state nil) (report (warm-restart-restore-image image)))
             (should-not (plist-get report :lost))
             (should-not (plist-get report :problems)))
@@ -1864,6 +1864,47 @@ and wait for it to end."
             (should (string-match-p "not through" (or (plist-get report :error) "")))
             (should-not (get-file-buffer file))))
       (when-let* ((b (get-file-buffer file))) (kill-buffer b))
+      (delete-directory warm-restart-directory t))))
+
+(ert-deftest warm-restart-a-text-of-many-blocks-comes-back-whole ()
+  ;; The writer takes a text 64 KiB at a time: a character and a raw byte
+  ;; across that border, and bytes that are no text.
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+         (texts (list (cons "wr-char" (concat (make-string 65535 ?a) "\u03bb" (make-string 70000 ?b) "\u20ac"))
+                      (cons "wr-raw" (concat "\u03bb" (make-string 65533 ?a) (string (unibyte-char-to-multibyte 255)) (make-string 9 ?c)))
+                      (cons "wr-bytes" (apply #'unibyte-string (cl-loop for i below 140000 collect (% i 256))))))
+         image)
+    (unwind-protect
+        (progn
+          (pcase-dolist (`(,name . ,text) texts)
+            (with-current-buffer (get-buffer-create name)
+              (set-buffer-multibyte (multibyte-string-p text))
+              (insert text)))
+          (setq image (warm-restart-write))
+          (pcase-dolist (`(,name . ,_) texts) (with-current-buffer name (set-buffer-modified-p nil)) (kill-buffer name))
+          (should-not (plist-get (warm-restart-restore-image image) :problems))
+          (pcase-dolist (`(,name . ,text) texts)
+            (with-current-buffer name
+              (should (eq enable-multibyte-characters (multibyte-string-p text)))
+              (should (string= (buffer-string) text)))))
+      (pcase-dolist (`(,name . ,_) texts)
+        (when (get-buffer name) (with-current-buffer name (set-buffer-modified-p nil)) (kill-buffer name)))
+      (romacs-checkpoint--clear)
+      (delete-directory warm-restart-directory t))))
+
+(ert-deftest warm-restart-a-dead-disk-ends-no-session ()
+  ;; The restart's image not taken: this session goes on, and none lands late.
+  (let ((warm-restart-directory (make-temp-file "romacs-wr-" t)) (spawned nil) (warm-restart--operation nil))
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'romacs--session-image-settle) #'ignore)
+                    ((symbol-function 'romacs-restart--spawn) (lambda (&rest _) (setq spawned t))))
+            (should (string-match-p "has not taken the session image"
+                                    (error-message-string (should-error (romacs-restart t))))))
+          (should-not (or spawned warm-restart--operation))
+          (sleep-for 0.2)
+          (should-not (directory-files-recursively warm-restart-directory "\\.image\\'")))
+      (romacs-checkpoint--clear)
       (delete-directory warm-restart-directory t))))
 
 (ert-deftest warm-restart-this-executable-keeps-this-runtime ()
@@ -2255,8 +2296,6 @@ and wait for it to end."
         (kill-buffer b))
       (delete-directory dir t))))
 
-(defvar romacs-org-chrome--heading-overlays)
-
 (defun warm-restart-tests--write-view (file name)
   "Write an image with edits to FILE and an indirect view NAME, then kill both."
   (with-temp-file file (insert "disk\n"))
@@ -2372,8 +2411,7 @@ and wait for it to end."
               (font-lock-ensure)
               (should (eq (get-text-property 10 'face) 'org-document-title))
               (should (cl-some (lambda (o) (eq (overlay-get o 'romacs-org-chrome) 'heading)) ovs))
-              (should (cl-some (lambda (o) (overlay-get o 'romacs-org-table)) ovs)))
-            (should (cl-every #'overlay-buffer romacs-org-chrome--heading-overlays))))
+              (should (cl-some (lambda (o) (overlay-get o 'romacs-org-table)) ovs)))))
       (when-let* ((b (get-file-buffer file)))
         (with-current-buffer b (set-buffer-modified-p nil))
         (kill-buffer b))

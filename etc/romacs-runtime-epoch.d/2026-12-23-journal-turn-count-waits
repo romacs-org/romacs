@@ -1,0 +1,1 @@
+romacs--journal-turn-count parks its turn while a worker counts, and returns nil where the turn cannot park.

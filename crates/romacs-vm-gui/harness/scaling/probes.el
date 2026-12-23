@@ -391,6 +391,12 @@ comment and string syntax, its summaries made by one parse to the end."
   (dolist (name (scaling--names "scaling-session" n))
     (with-current-buffer (get-buffer-create name) (text-mode) (insert name "\nsecond line\n"))))
 
+(defun scaling--idle-rounds (buffer)
+  "A checkpoint round after an edit to unsaved BUFFER, and one after none."
+  (cl-flet ((round () (prog1 (plist-get (romacs-checkpoint-now t) :status) (romacs-checkpoint--collect t))))
+    (with-current-buffer buffer (insert "typed"))
+    (unless (equal (list (round) (round)) '(writing skipped)) (error "Expected one image, then none"))))
+
 ;; Motion and measurement in one long wrapped line of N words, around its
 ;; middle: a step's rows are laid out from the line's start, so the work
 ;; is linear in the line; a rescan per row would make it quadratic.

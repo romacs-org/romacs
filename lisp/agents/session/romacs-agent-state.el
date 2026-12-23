@@ -727,6 +727,10 @@ The original session acknowledges held notes during catch-up."
     (when (and (integerp seq) (gethash session romacs-agent--unplaced))
       (romacs-agent--place session (romacs-agent--harness-at session seq)))
     (when (and (integerp seq) (> seq (romacs-agent-seq session)))
+      ;; Turns counted with no record folded may be among those to come: count again when asked.
+      (when (and (zerop (romacs-agent-seq session)) (> (romacs-agent-turns session) 0))
+        (romacs-agent--turns-counted session 0)
+        (puthash session 0 romacs-agent--turns-partial))
       (setf (romacs-agent-seq session) seq)
       (let ((cursor (romacs-agent--record-cursor record))
             (input (gethash "in" record :absent)))

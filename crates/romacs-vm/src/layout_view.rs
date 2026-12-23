@@ -465,7 +465,7 @@ impl Vm {
         let [left_fringe, right_fringe] = self.window_fringe_widths(window)?;
         let line_glyphs = if shown.is_some() && (left_fringe == 0 || right_fringe == 0) { self.line_glyphs(buffer)? } else { [None; 2] };
         let (tab_width, wrap, hscroll) = (self.buffer_tab_width(buffer)?, self.window_line_wrap(window, buffer)?, self.window_hscroll_px(window, buffer)?);
-        if self.font_alternatives_moved() { self.font_alternative_state()?; }
+        self.font_alternative_state()?;
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
         let result = self.with_layout_bidi(window, buffer, |vm, policy, base| {
             let borrowed_faces = direct.map(|(t, _)| vm.face_table(t).faces_borrow());
@@ -563,7 +563,7 @@ impl Vm {
     pub(crate) fn query_snapshot(&mut self, snapshot: &WindowSnapshot, buffer: Value, q: Query) -> Result<Option<Reply>> {
         if !self.ui.has_layout() { return Ok(None); }
         let columns = self.buffer_width_rule(buffer)?;
-        if self.font_alternatives_moved() { self.font_alternative_state()?; }
+        self.font_alternative_state()?;
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
         let view = SliceView { prefixes: &snapshot.prefixes, ..SliceView::with_elements(&snapshot.text, &snapshot.stretches, &snapshot.images, &snapshot.wrap_flips) };
         let ctx = WindowCtx {

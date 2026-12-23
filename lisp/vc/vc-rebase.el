@@ -49,9 +49,6 @@ their subjects name."
 (defface vc-rebase-id '((t :inherit shadow))
   "A commit's short id.")
 
-(defconst vc-rebase-actions '(pick reword edit squash fixup drop)
-  "What a commit of the plan may become.")
-
 ;;;; The plan: pure
 
 (defun vc-rebase--fold-of (subject)
