@@ -367,7 +367,8 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
   "The next page up of HANDLE that has items.
 A record longer than a fill scans gives a page with a hole and no items;
 only HANDLE knows how far into it that read, so it is filled again.
-A record past `romacs-agent-service--transcript-fills' fills ends the history."
+A record past `romacs-agent-service--transcript-fills' fills ends the
+history of that run."
   (let ((page nil) (fills 0))
     (while (progn (setq page (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
                         fills (1+ fills))
