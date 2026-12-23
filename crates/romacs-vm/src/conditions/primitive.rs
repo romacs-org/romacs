@@ -139,7 +139,13 @@ fn required_argument(
         Op::Nth if vm.bigint_value(x).is_none() => ("integerp", x),
         Op::Nth => ("listp", nth_list_error_argument(vm, x, y)),
         Op::MakeInterpretedClosure if !y.tag_is(3) => ("consp", y),
-        Op::MakeInterpretedClosure => ("listp", x),
+        // Then its arguments, its interactive form and that form's cdr. The
+        // rest of what Romacs refuses GNU accepts, and none is blamed.
+        Op::MakeInterpretedClosure => {
+            let form = if argc > 4 { vm.mutator.stack[start + 4] } else { Value::NIL };
+            let rest = vm.cons_pair_if(form).map_or(Value::NIL, |(_, rest)| rest);
+            ("listp", [x, form, rest].into_iter().find(|&v| v != Value::NIL && !v.tag_is(3))?)
+        }
         Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Abs | Op::Less | Op::Equal | Op::Inc | Op::Dec | Op::Min | Op::Max => {
             let markers = p != Op::Abs;
             let value = vm.mutator.stack[start..start + argc]

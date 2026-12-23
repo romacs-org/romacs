@@ -217,6 +217,17 @@ fn a_wrong_type_names_the_predicate_and_argument_gnu_does() {
             assert_eq!(signalled(&mut vm, &form), format!("(wrong-type-argument {predicate} t)"), "{call}");
         }
     }
+    // `make-interpreted-closure' checks its body, its arguments, then the
+    // interactive form and its cdr. What GNU accepts is given no blame.
+    for (call, expected) in [
+        ("(make-interpreted-closure '(a) '(a) nil nil 'bad)", "(wrong-type-argument listp bad)"),
+        ("(make-interpreted-closure '(a) '(a) nil nil '(interactive . bad))", "(wrong-type-argument listp bad)"),
+        ("(make-interpreted-closure 'args '(a) nil nil 'bad)", "(wrong-type-argument listp args)"),
+        ("(make-interpreted-closure '(a) 'body nil nil 'bad)", "(wrong-type-argument consp body)"),
+        ("(make-interpreted-closure '(a) '(a . 5) nil)", "(wrong-type-argument)"),
+    ] {
+        assert_eq!(signalled(&mut vm, call), expected, "{call}");
+    }
     for constant in ["nil", "t"] {
         assert_eq!(signalled(&mut vm, &format!("(make-variable-buffer-local {constant})")), format!("(setting-constant {constant})"));
     }
