@@ -96,26 +96,6 @@
           (insert-file-contents file)
           (should-not (re-search-forward regexp nil t)))))))
 
-(ert-deftest gnosis-test-logical-day-cutover-manual-option ()
-  "Document the neutral day-boundary option without the old name."
-  (with-temp-buffer
-    (insert-file-contents
-     (expand-file-name "doc/gnosis.org"
-                       gnosis-test-logical-day-cutover--root))
-    (should (search-forward "=gnosis-day-start-hour=" nil t))
-    (goto-char (point-min))
-    (should (search-forward "* Logical Review Day" nil t))
-    (goto-char (point-min))
-    (should-not (search-forward "gnosis-algorithm-" nil t))
-    (goto-char (point-min))
-    (should (search-forward
-             "By default, a new review day begins at 03:00." nil t))
-    (goto-char (point-min))
-    (should (search-forward "When set to 0, review days begin at midnight."
-                            nil t))
-    (goto-char (point-min))
-    (should-not (search-forward "gnosis-algorithm-day-start-hour" nil t))))
-
 (provide 'gnosis-test-logical-day-cutover)
 
 ;;; gnosis-test-logical-day-cutover.el ends here

@@ -44,7 +44,8 @@ Emacs keys while inserting, or =E= for Emacs keys, the default. Romacs
 remembers your choice. You can also change it with
 ~romacs-save-editing-style~. The two Vim styles are experimental.
 
-With either Vim style, press Space in Normal state to open the leader menu.
+In Normal state, both Vim styles select, cut, copy, paste and undo with Vim's
+own keys. Press Space there to open the leader menu.
 
 * Files and projects
 
@@ -62,7 +63,12 @@ Backups go in =backups/= beside your init file. Romacs doesn't create
 * Agents
 
 Codex, Claude Code and Antigravity run as chats in Romacs. Install and sign
-in to one of them first.
+in to one of them first. Romacs offers Claude Code by default. List the ones
+you use in your init file, first choice first.
+
+#+begin_src emacs-lisp
+(setq romacs-agent-providers '(("claude") ("codex") ("agy")))
+#+end_src
 
 Start a chat with ~romacs-agent-start~. ~romacs-agents~ opens the board,
 which lists every session and starts new ones with =c=. A session keeps
@@ -82,8 +88,9 @@ message by naming the other chat with ~romacs-agent-chat-contact~.
 
 ** Accounts and limits
 
-If you have several accounts for one agent, new work goes to the first one
-with room. Set their order with ~romacs-agent-pools~. When an account runs
+Add a second account to ~romacs-agent-providers~ with its own directory, such
+as =("claude2" . "~/.claude2")=, and sign in there. New work goes to the first
+account with room. ~romacs-agent-pools~ changes their order. When an account runs
 out in the middle of a session, Romacs moves the session to the next account
 between turns. Set ~romacs-agent-switch-on-limit~ to nil to turn that off.
 When every account is full, the session waits for the first one to reset.
@@ -132,12 +139,16 @@ Org files hold notes, tasks and dates. ~org-capture~ saves a quick note and
 ~org-agenda~ shows what's due.
 
 ~gnosis~ opens your notes and flashcards. Any Org heading with an ID can be
-a note, and cards can link to notes. ~gnosis-review~ starts today's reviews.
+a note, and cards can link to notes. ~gnosis-review~ opens the review menu, where =d=
+reviews the cards that are due.
+
+Run ~gnosis-backup-data~ before you upgrade Romacs. An upgraded database can't
+be converted back for an older version.
 
 * Settings
 
-Your settings go in =init.el=, in =~/.config/romacs/=. Romacs never writes
-to that file. This one sets the line width for wrapping text.
+Configure Romacs in =~/.config/romacs/init.el=. Romacs never writes to that
+file. This one sets the line width for wrapping text.
 
 #+begin_src emacs-lisp
 (setq-default fill-column 80)
@@ -202,8 +213,8 @@ them with =romacs_live_test=.
 - ~apropos-command~ finds commands by a word in their name.
 - ~romacs-manual~ opens this manual.
 
-~info~ reads the Info manuals installed on your system. The Emacs Lisp
-manual is one of them.
+~info~ reads the Info manuals installed on your system. If Emacs is installed,
+that usually includes the Emacs Lisp manual.
 
 * Reporting a bug
 

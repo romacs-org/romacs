@@ -21,8 +21,10 @@
 (declare-function keymap-popup-command-description "keymap-popup" (keymap command))
 
 (defconst romacs-key-hint--untyped-events
-  '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup)
-  "Events no keyboard types, which a hint never shows.")
+  '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup
+    again copy cut execute find insertchar open paste redo undo)
+  "Events a hint never shows: those no keyboard types, and the keys of old
+workstations, which GNU binds beside the usual ones.")
 
 (defvar-local romacs-key-hint--kept nil
   "(GENERATION MAPS . TABLE): this buffer's hints since its keymaps changed.")
@@ -64,7 +66,7 @@ It changes when a key is rebound or a different set of maps is active."
       (let ((event (aref key i)))
         (setq ok (or (integerp event)
                      (and (symbolp event)
-                          (not (memq event romacs-key-hint--untyped-events))
+                          (not (memq (event-basic-type event) romacs-key-hint--untyped-events))
                           (not (string-match-p "mouse\\|wheel\\|drag" (symbol-name event)))))
               i (1+ i))))
     ok))

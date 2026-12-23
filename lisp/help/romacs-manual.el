@@ -16,13 +16,15 @@
 (require 'romacs-key-hint)
 
 (defvar org-hide-emphasis-markers)
+(declare-function evil-local-mode "evil-core" (&optional arg))
 (declare-function org-fold-show-all "org-fold" (&optional types))
 
 (defconst romacs-manual--symbol "~\\([^~ \t\n]+\\)~"
   "A command or option as the manual names it.")
 
 (defconst romacs-manual--common-words
-  '("about" "and" "are" "can" "does" "for" "from" "how" "romacs" "the" "use"
+  '("about" "an" "and" "are" "at" "be" "can" "do" "does" "for" "from" "how"
+    "if" "in" "is" "it" "my" "of" "on" "or" "romacs" "the" "to" "use" "we"
     "what" "when" "where" "with" "work" "you")
   "Words of a question that say nothing of its topic.")
 
@@ -36,17 +38,23 @@ A section ends where the next heading starts, at any level."
            collect (cons (substring part 0 end) (string-trim (substring part end)))))
 
 (defun romacs-manual--words (query)
-  "The words of QUERY that name a topic."
-  (seq-remove (lambda (word) (or (< (length word) 3) (member word romacs-manual--common-words)))
-              (split-string (downcase query) "[^[:alnum:]-]+" t)))
+  "The words of QUERY that name a topic, each a regexp for a word like it.
+A word is known by its first six letters, without a plural s, so
+\"configuration\" finds \"configure\"."
+  (cl-loop for word in (split-string (downcase query) "[^[:alnum:]-]+" t)
+           unless (or (< (length word) 2) (member word romacs-manual--common-words))
+           collect (concat "\\(?:\\`\\|[^[:alnum:]]\\)"
+                           (regexp-quote (truncate-string-to-width
+                                          (if (> (length word) 3) (string-remove-suffix "s" word) word)
+                                          6)))))
 
 (defun romacs-manual--score (words section)
-  "How well SECTION covers WORDS: 3 for each in its title, 1 in its body."
+  "How well SECTION covers WORDS: 3 for each in its title, else 1 or 2 for
+each its body has once or more often."
   (let ((title (downcase (car section))) (body (downcase (cdr section))))
     (cl-loop for word in words
-             sum (cond ((string-search word title) 3)
-                       ((string-search word body) 1)
-                       (t 0)))))
+             sum (cond ((string-match-p word title) 3)
+                       (t (min 2 (1- (length (split-string body word)))))))))
 
 (defun romacs-manual--matches (query sections)
   "The SECTIONS that best answer QUERY, best first, three at most."
@@ -75,8 +83,10 @@ A section ends where the next heading starts, at any level."
 
 (defun romacs-manual--with-keys (text)
   "TEXT with each command it names shown with the key that runs it.
-The keys are those of a plain buffer, whichever buffer is current."
+The keys are those of a plain buffer in the reader's editing style,
+whichever buffer is current."
   (with-temp-buffer
+    (when (bound-and-true-p evil-mode) (evil-local-mode 1))
     (replace-regexp-in-string
      romacs-manual--symbol
      (lambda (match)
@@ -85,7 +95,7 @@ The keys are those of a plain buffer, whichever buffer is current."
      text t t)))
 
 (defun romacs-manual--fact (name)
-  "One line on the command or option NAME, or nil for anything else.
+  "One line on the command or option NAME.
 An option's value is given only when it is an atom: a list may hold
 account names."
   (let ((symbol (intern-soft name)))
@@ -93,7 +103,8 @@ account names."
            (format "%s: %s" name (car (split-string (or (documentation symbol) "") "\n"))))
           ((and symbol (custom-variable-p symbol) (boundp symbol))
            (let ((value (symbol-value symbol)))
-             (format "%s = %s" name (if (atom value) (prin1-to-string value) "(a list)")))))))
+             (format "%s = %s" name (if (atom value) (prin1-to-string value) "(a list)"))))
+          (t (format "%s: not loaded yet" name)))))
 
 (defun romacs-manual--facts (text)
   "A line for each command and option that TEXT names."
@@ -101,7 +112,7 @@ account names."
     (while (string-match romacs-manual--symbol text start)
       (setq start (match-end 0))
       (push (match-string 1 text) names))
-    (delq nil (mapcar #'romacs-manual--fact (seq-uniq (nreverse names))))))
+    (mapcar #'romacs-manual--fact (seq-uniq (nreverse names)))))
 
 (defun romacs-manual--section-text (section)
   "SECTION as an agent reads it: its prose, then what it names, as of now."

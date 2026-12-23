@@ -33,7 +33,8 @@
   "A function key is the hint only when nothing else runs the command."
   (with-temp-buffer
     (use-local-map (define-keymap "<open>" #'forward-char "C-c o" #'forward-char "C-<insertchar>" #'backward-char
-                                 "<f7>" #'forward-line))
+                                 "<f7>" #'forward-line "<paste>" #'romacs-key-hint-tests-open))
+    (should-not (romacs-key-hint-key #'romacs-key-hint-tests-open))
     (should (equal (romacs-key-hint-key #'forward-line) [f7]))
     (should (equal (romacs-key-hint-key #'backward-char) [?\C-b]))
     (should (equal (romacs-key-hint-key #'forward-char) [?\C-c ?o]))))

@@ -28,7 +28,9 @@
                  '(("restart" . "Restarting") ("How do I restart Romacs?" . "Restarting")
                    ("mail accounts" . "Mail") ("vim" . "Vim keys")
                    ("report a bug" . "Reporting a bug") ("undo" . "Editing")
-                   ("agents" . "Agents")))
+                   ("agents" . "Agents") ("init" . "Settings")
+                   ("init.el" . "Settings") ("themes" . "Settings")
+                   ("configuration" . "Settings") ("-Q" . "Settings")))
     (ert-info ((format "%s: %S" query (romacs-manual-tests--titles query)))
       (should (member title (romacs-manual-tests--titles query))))))
 
@@ -56,7 +58,17 @@
     (should (equal (romacs-manual--fact "fill-column") "fill-column = 61"))
     (should (equal (romacs-manual--fact "safe-local-variable-values")
                    "safe-local-variable-values = (a list)")))
-  (should-not (romacs-manual--fact "no-such-name-at-all")))
+  (should (equal (romacs-manual--fact "no-such-name-at-all") "no-such-name-at-all: not loaded yet")))
+
+(ert-deftest romacs-manual-shows-the-editing-styles-keys ()
+  "With Evil on, a key its Normal state takes is not offered: C-y scrolls."
+  (require 'evil)
+  (unwind-protect
+      (progn
+        (evil-mode 1)
+        (should (equal (romacs-manual--with-keys "~yank~") "=S-<insert>= (~yank~)"))
+        (should (string-prefix-p "=C-x C-f=" (romacs-manual--with-keys "~find-file~"))))
+    (evil-mode -1)))
 
 (ert-deftest romacs-manual-names-real-commands-and-options ()
   "Every name in ~tildes~ is a command or an option Romacs has."
