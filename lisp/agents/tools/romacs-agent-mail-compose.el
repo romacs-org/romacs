@@ -301,9 +301,10 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
          (summary (romacs-agent-mail--compose-summary buf))
          (replied-id (plist-get (romacs-mail-send-context buf) :replied-id))
          (tick (buffer-chars-modified-tick buf))
-         (raw-text (with-current-buffer buf (buffer-substring-no-properties (point-min) (point-max))))
-         (spool nil)
-         (work (generate-new-buffer " *romacs-agent-mail-encode*")))
+         (raw-text (with-current-buffer buf
+                     (without-restriction (buffer-substring-no-properties (point-min) (point-max)))))
+         (work (generate-new-buffer " *romacs-agent-mail-encode*"))
+         spool)
     (unwind-protect
         (with-current-buffer work
           (insert raw-text)

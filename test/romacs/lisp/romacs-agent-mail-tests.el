@@ -754,6 +754,22 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
           ;; One that did not go can go again.
           (should (eq (and fails t) (and (romacs-agent-mail-tests--drafts) t))))))))
 
+(ert-deftest romacs-agent-mail-send-sends-all-of-a-narrowed-draft ()
+  (romacs-agent-mail-tests--with-draft
+    (goto-char (point-max))
+    (insert "\nand the rest")
+    (message-goto-body)
+    (narrow-to-region (point-min) (line-end-position))
+    (let* ((encoded nil)
+           (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
+      (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
+                 (lambda (buf) (setq encoded (funcall encode buf)))))
+        (funcall send))
+      (should (string-match-p "and the rest" (with-temp-buffer
+                                               (insert-file-contents (plist-get encoded :spool))
+                                               (buffer-string))))
+      (should (buffer-narrowed-p)))))
+
 (ert-deftest romacs-agent-mail-send-frees-a-draft-whatever-the-cleanup ()
   (romacs-agent-mail-tests--with-draft
     (funcall send)
