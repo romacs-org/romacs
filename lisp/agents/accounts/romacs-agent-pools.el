@@ -273,11 +273,7 @@ A fresh prompt never inherits an earlier turn's refusals."
                            ((equal (romacs-agent-own-turn session) romacs-agent--limit-continue))
                            (file (romacs-agent--limit-file session)))
                  (romacs-agent--read-json file))))
-    (if (hash-table-p saved) saved
-      (let ((table (make-hash-table :test #'equal)))
-        ;; Older continuations recorded just the names.
-        (when (vectorp saved) (mapc (lambda (name) (puthash name t table)) saved))
-        table))))
+    (if (hash-table-p saved) saved (make-hash-table :test #'equal))))
 
 (defun romacs-agent--limit-model (session)
   "Model whose quota stopped SESSION, if known."
