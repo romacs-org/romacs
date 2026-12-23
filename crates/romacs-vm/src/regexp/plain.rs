@@ -65,8 +65,8 @@ const FILE_NAME_PATTERNS: usize = 64;
 
 /// The pattern compiled case-sensitively: Plain when it reads no
 /// syntax or category table. None when it is invalid, or ARMED stopped it.
-fn case_sensitive_compile(armed: &ArmedQuit, pattern: &EmacsStr<'_>) -> Option<KeptPattern> {
-    let compiled = regex::regex_compile_lisp_with_translation(pattern, false, None, armed.probe()).ok()?;
+fn case_sensitive_compile(armed: &ArmedQuit<'_>, pattern: &EmacsStr<'_>) -> Option<KeptPattern> {
+    let compiled = regex::regex_compile_lisp_with_translation(pattern, false, None, &|| armed.due()).ok()?;
     Some(if compiled.reads_lookup() {
         KeptPattern::Lookup
     } else {
@@ -76,7 +76,7 @@ fn case_sensitive_compile(armed: &ArmedQuit, pattern: &EmacsStr<'_>) -> Option<K
 
 /// PATTERN compiled as a `FileNamePattern` keeps it, when it then
 /// matches alike under any table. The kept patterns are left as they are.
-pub(super) fn table_free(armed: &ArmedQuit, pattern: &EmacsStr<'_>) -> Option<Box<regex::CompiledPattern>> {
+pub(super) fn table_free(armed: &ArmedQuit<'_>, pattern: &EmacsStr<'_>) -> Option<Box<regex::CompiledPattern>> {
     match case_sensitive_compile(armed, pattern)? {
         KeptPattern::Plain(compiled) => Some(compiled),
         KeptPattern::Lookup => None,
@@ -87,7 +87,7 @@ impl FileNamePattern {
     /// Remember a table-dependent pattern too so future walks can go
     /// straight to the ordinary cache. Invalid patterns signal there, and
     /// a quit is raised there.
-    pub(super) fn new(armed: &ArmedQuit, pattern: EmacsStr<'_>) -> Option<Self> {
+    pub(super) fn new(armed: &ArmedQuit<'_>, pattern: EmacsStr<'_>) -> Option<Self> {
         #[cfg(test)]
         FILE_NAME_COMPILED.with(|c| c.set(c.get() + 1));
         let kept = case_sensitive_compile(armed, &pattern)?;

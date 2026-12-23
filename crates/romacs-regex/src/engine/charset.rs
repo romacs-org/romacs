@@ -9,6 +9,7 @@ use crate::engine::class::{
 };
 use crate::engine::gap;
 use crate::engine::parse::RegexCompileError;
+use crate::engine::subject::Quit;
 use crate::engine::translate::CaseTranslation;
 
 /// The set after a `[`, and whether it is negated.
@@ -17,7 +18,7 @@ pub(crate) fn parse_charset<'a>(
     pos: &mut usize,
     multibyte: bool,
     translate: Option<&'a CaseTranslation>,
-    quit: fn() -> bool,
+    quit: Quit<'a>,
 ) -> Result<(bool, Charset<'a>), RegexCompileError> {
     let negate = pattern.get(*pos) == Some(&b'^');
     *pos += usize::from(negate);
@@ -42,7 +43,7 @@ pub(crate) struct Charset<'a> {
     pub(crate) classes: u32,
     multibyte: bool,
     translate: Option<&'a CaseTranslation>,
-    quit: fn() -> bool,
+    quit: Quit<'a>,
 }
 
 impl Charset<'_> {

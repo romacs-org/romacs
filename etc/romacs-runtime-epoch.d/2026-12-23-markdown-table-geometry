@@ -1,0 +1,1 @@
+romacs-markdown--table-grid takes LINKS and returns (GRID NATURAL-WIDTH PIECES RULES), the links tagged and its rules the bottom of lines, in place of (GRID . NATURAL-WIDTH).

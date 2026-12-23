@@ -28,6 +28,8 @@ pub struct ParsedForIndex {
     pub date: Option<i64>,
     /// Decoded `From` header.
     pub from_addr: String,
+    /// Its addresses, as [`senders`] writes them.
+    pub senders: String,
     /// Short sender display name for `threads.authors`.
     pub from_name: String,
     /// Decoded `To` header.
@@ -48,9 +50,26 @@ pub struct ParsedForIndex {
     pub auth_fail: u8,
 }
 
+/// The headers a view shows of a message, decoded.
+#[derive(Debug, Clone, Default)]
+pub struct Envelope {
+    /// Unix timestamp in seconds, if `Date` parsed.
+    pub date: Option<i64>,
+    /// `From`.
+    pub from: String,
+    /// `To`.
+    pub to: String,
+    /// `Cc`.
+    pub cc: String,
+    /// `Subject`.
+    pub subject: String,
+}
+
 /// Full parsed content for `show` and `part`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ParsedForShow {
+    /// Its headers.
+    pub envelope: Envelope,
     /// Decoded body text (`multipart/alternative` prefers plain; `multipart/mixed` keeps HTML + plain parts).
     pub body: String,
     /// True if encrypted.
@@ -95,36 +114,38 @@ pub fn normalize_address(raw: &str) -> Option<String> {
 /// Parse an RFC 5322 message for indexing.
 #[must_use]
 pub fn parse_for_index(raw: &[u8]) -> ParsedForIndex {
-    let Some(msg) = MessageParser::default().parse(raw) else {
-        return empty_index();
-    };
+    MessageParser::default().parse(raw).map_or_else(empty_index, |msg| for_index(&msg))
+}
+
+/// [`parse_for_index`] of the message whose headers `head` starts with, all
+/// that its body says left out.
+#[must_use]
+pub fn headers_for_index(head: &[u8]) -> ParsedForIndex {
+    MessageParser::default().parse_headers(head).map_or_else(empty_index, |msg| for_index(&msg))
+}
+
+fn for_index(msg: &Message<'_>) -> ParsedForIndex {
     let message_id = msg.message_id().map(str::trim).unwrap_or_default().to_owned();
-    let (in_reply_to, references) = thread_ids(&msg);
-    let date = msg.date().map(DateTime::to_timestamp);
-    let from_addr = format_address(msg.from());
+    let (in_reply_to, references) = thread_ids(msg);
     let from_name = extract_display_name(msg.from());
-    let to_addr = format_address(msg.to());
-    let cc_addr = format_address(msg.cc());
-    let subject = repair_if_split_utf8(
-        msg.subject().unwrap_or_default(),
-        msg.header_raw(HeaderName::Subject),
-    );
-    let body_full = extract_body_text(&msg);
-    let (encrypted, signed) = detect_crypto(&msg, &body_full);
-    let has_attach = real_attachments(&msg).next().is_some();
+    let envelope = envelope(msg);
+    let body_full = extract_body_text(msg);
+    let (encrypted, signed) = detect_crypto(msg, &body_full);
+    let has_attach = real_attachments(msg).next().is_some();
     let body_text = truncate_utf8(body_full, MAX_FTS_BODY_BYTES);
-    let auth_fail = extract_auth_fail(&msg);
+    let auth_fail = extract_auth_fail(msg);
 
     ParsedForIndex {
         message_id,
         in_reply_to,
         references,
-        date,
-        from_addr,
+        date: envelope.date,
+        from_addr: envelope.from,
+        senders: senders(msg.from()),
         from_name,
-        to_addr,
-        cc_addr,
-        subject,
+        to_addr: envelope.to,
+        cc_addr: envelope.cc,
+        subject: envelope.subject,
         body_text,
         has_attach,
         encrypted,
@@ -133,17 +154,21 @@ pub fn parse_for_index(raw: &[u8]) -> ParsedForIndex {
     }
 }
 
+fn envelope(msg: &Message<'_>) -> Envelope {
+    Envelope {
+        date: msg.date().map(DateTime::to_timestamp),
+        from: format_address(msg.from()),
+        to: format_address(msg.to()),
+        cc: format_address(msg.cc()),
+        subject: repair_if_split_utf8(msg.subject().unwrap_or_default(), msg.header_raw(HeaderName::Subject)),
+    }
+}
+
 /// Parse an RFC 5322 message for `show`.
 #[must_use]
 pub fn parse_for_show(raw: &[u8]) -> ParsedForShow {
     let Some(msg) = MessageParser::default().parse(raw) else {
-        return ParsedForShow {
-            body: String::new(),
-            encrypted: false,
-            signed: false,
-            has_html: false,
-            attachments: Vec::new(),
-        };
+        return ParsedForShow::default();
     };
     let body = extract_body_text(&msg);
     let (encrypted, signed) = detect_crypto(&msg, &body);
@@ -157,6 +182,7 @@ pub fn parse_for_show(raw: &[u8]) -> ParsedForShow {
         })
         .collect();
     ParsedForShow {
+        envelope: envelope(&msg),
         body,
         encrypted,
         signed,
@@ -338,6 +364,36 @@ fn format_address(addr: Option<&Address<'_>>) -> String {
     formatted.join(", ")
 }
 
+/// Every address in `addr`, lower case, each a line, so that no two lists of
+/// them look the same: in a line, a backslash is `\\` and a line's end `\n`,
+/// and one that is no address, but a name alone, has a backslash and a space
+/// before it.
+fn senders(addr: Option<&Address<'_>>) -> String {
+    let lines = addr.into_iter().flat_map(Address::iter).map(|one| match (one.address(), one.name()) {
+        (Some(address), _) => line(address),
+        (None, name) => no_address(name.unwrap_or_default()),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn line(text: &str) -> String {
+    text.trim().to_lowercase().replace('\\', "\\\\").replace('\n', "\\n")
+}
+
+fn no_address(text: &str) -> String {
+    format!("\\ {}", line(text))
+}
+
+/// [`senders`] of `from` as the index has it, when that is plainly one
+/// address.  Else it could be several things, and what this gives is none's.
+#[must_use]
+pub fn senders_of_stored(from: &str) -> String {
+    let address = from.strip_suffix('>').and_then(|from| from.split_once(" <")).map_or(from, |(_, address)| address);
+    let plain = from.matches('@').count() == 1 && !from.contains([',', '"', '\\']) && address.contains('@')
+        && !address.contains(|c: char| c.is_whitespace() || matches!(c, '<' | '>'));
+    if plain { line(address) } else { no_address(from) }
+}
+
 fn extract_display_name(addr: Option<&Address<'_>>) -> String {
     let Some(first) = addr.and_then(Address::first) else {
         return "Unknown".into();
@@ -358,6 +414,7 @@ fn empty_index() -> ParsedForIndex {
         references: Vec::new(),
         date: None,
         from_addr: String::new(),
+        senders: String::new(),
         from_name: "Unknown".into(),
         to_addr: String::new(),
         cc_addr: String::new(),

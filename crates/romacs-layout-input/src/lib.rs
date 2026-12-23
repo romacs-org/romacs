@@ -1,6 +1,8 @@
 //! Seam L: owned layout input. No evaluator, heap reference or glyph matrix.
 use std::ops::Range;
 mod advance;
+mod blocks;
+pub use blocks::{Block, Extent, blocks_fit};
 pub mod cancel;
 mod geometry;
 pub use geometry::{Goal, PointPlace, Row, RowCoverage, WindowEnd};
@@ -462,6 +464,7 @@ pub struct WindowSnapshot {
     /// or a string at the buffer's text.
     pub wrap_flips: Vec<usize>,
     pub prefixes: Vec<PrefixRun>,
+    pub blocks: Vec<Block>,
     /// `display-line-numbers`: what starts each row.
     pub line_numbers: Option<LineNumbers>,
     /// The margins and fringes around the text area: WIDTH is the text
@@ -743,14 +746,14 @@ impl WindowSnapshot {
         if std::ptr::eq(self, other) { return true; }
         // Decide both layout and paint reuse here for every new field.
         let WindowSnapshot { bidi, id, width, height, start_byte, point_byte, buffer_version: _,
-            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off, cursor, stretches, images, wrap_flips, prefixes, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
+            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off, cursor, stretches, images, wrap_flips, prefixes, blocks, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
         (*id, *width, *height, *start_byte, *mode_line_face, *header_line_face, *vscroll_px, *hscroll, *tab_width)
             == (other.id, other.width, other.height, other.start_byte, other.mode_line_face, other.header_line_face, other.vscroll_px, other.hscroll, other.tab_width)
             && match comparison {
                 WindowComparison::Layout { point } => !(point || self.point_moves_glyphs()) || *point_byte == other.point_byte,
                 WindowComparison::Paint => (*point_byte, *cursor_off) == (other.point_byte, other.cursor_off),
             }
-            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *prefixes == other.prefixes && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
+            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *prefixes == other.prefixes && *blocks == other.blocks && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
             && *underline_rules == other.underline_rules && *band_stretches == other.band_stretches && *header_line_rule == other.header_line_rule
             && *cursor == other.cursor && *bidi == other.bidi
     }

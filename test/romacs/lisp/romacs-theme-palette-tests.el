@@ -185,7 +185,7 @@
     romacs-layer-selection romacs-landing-mark romacs-landing-word romacs-complete-current
     romacs-complete-match romacs-complete-prompt romacs-comment romacs-code romacs-result
     ansi-color-black ansi-color-bright-white diff-added diff-removed
-    dired-directory org-block org-level-1 org-level-8 outline-1)
+    dired-directory org-level-1 org-level-8 outline-1)
   "Faces every theme sets.")
 
 (ert-deftest romacs-theme-every-covered-face-has-a-row ()
@@ -193,16 +193,6 @@
     (let ((faces (mapcar #'car (romacs-theme-faces (romacs-theme-resolve palette)))))
       (dolist (face romacs-theme-test-coverage)
         (should (memq face faces))))))
-
-(ert-deftest romacs-theme-a-markdown-code-block-is-org-s-band ()
-  ;; On the band of an Org src block, to the window's edge.
-  (dolist (palette (list romacs-theme-test-dark romacs-theme-test-light))
-    (let ((faces (romacs-theme-faces (romacs-theme-resolve palette))))
-      (should (romacs-theme-test--hex-p (romacs-theme-test--attribute faces 'romacs-markdown-code-block :background)))
-      (should (equal (romacs-theme-test--attribute faces 'romacs-markdown-code-block :background)
-                     (romacs-theme-test--attribute faces 'org-block :background)))
-      (should (eq (romacs-theme-test--attribute faces 'romacs-markdown-code-block :extend) t))
-      (should (eq (romacs-theme-test--attribute faces 'romacs-markdown-code-block :inherit) 'fixed-pitch)))))
 
 (defconst romacs-theme-test-dim
   '(shadow line-number mode-line-inactive font-lock-comment-face romacs-comment completions-annotations org-done

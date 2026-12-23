@@ -46,8 +46,8 @@
   "Format starting row for `mail_read' INPUT."
   (let ((tid (romacs-agent-rows--get input "thread"))
         (mid (romacs-agent-rows--get input "message")))
-    (cond (tid (format "read thread %s" tid))
-          (mid (format "read message %s" mid))
+    (cond (tid "read thread")
+          (mid "read message")
           (t "read current mail"))))
 
 (defun romacs-agent-mail-rows--read-ended (_input output)

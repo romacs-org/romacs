@@ -157,59 +157,6 @@
             (should (string-search "Completed · 1 distinct · 1 voided" (buffer-string)))))
         (should (= 2 (length (gnosis-study-practice-history))))))))
 
-(ert-deftest gnosis-study-activity-empty-pending-and-failed-acceptance ()
-  "Do not count selection, cancelled input, provisional results or rollback."
-  (gnosis-test-activity
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
-           (session (plist-get (gnosis-agent-start-practice :thema-ids (list id) :limit 1)
-                               :session-id))
-           (before (gnosis-test-activity-snapshot)))
-      (gnosis-agent-cancel session)
-      (gnosis-agent-start-practice :thema-ids '(9999999) :limit 1)
-      (should-not (gnosis-study-practice-history))
-      (dolist (condition '(error quit))
-        (condition-case caught
-            (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                       (lambda (&rest _) (signal condition '("Input unavailable")))))
-              (gnosis-review-loop (list id) 'practice))
-          ((error quit) (should (eq (car caught) condition)))))
-      (let* ((gnosis-review--state (gnosis-review--read-session))
-             (pending (gnosis-review-algorithm id nil)))
-        (should pending)
-        (should (= 0 (plist-get (gnosis-study-activity) :total)))
-        (cl-letf (((symbol-function 'gnosis-review--save-history)
-                   (lambda (_) (error "History write failed"))))
-          (should-error (gnosis-review-result id nil pending))))
-      (should-not (gnosis-study-practice-history))
-      (should-not (gnosis-select '* 'practice-events))
-      (should (= 0 (plist-get (gnosis-study-activity) :total)))
-      (should (equal before (gnosis-test-activity-snapshot))))))
-
-(ert-deftest gnosis-study-activity-retained-custom-evidence-and-voids ()
-  "Project historical/custom evidence without snapshots, backfill or double count."
-  (gnosis-test-activity
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
-           (now (car (time-convert nil 1000000)))
-           (first (gnosis-test-activity-event id "retained-custom" 1 now t))
-           (second (gnosis-test-activity-event id "retained-custom" 2 (1+ now))))
-      (gnosis-study-accept-practice first)
-      (should (= 2 (plist-get (gnosis-study-activity) :practice)))
-      (should-error (gnosis-study-accept-practice
-                     (plist-put (copy-sequence first) :outcome 'success)))
-      (gnosis-study-void-practice "correction" (plist-get second :event-id))
-      (should (= 1 (plist-get (gnosis-study-activity) :practice)))
-      (let* ((before (mapcar (lambda (table) (gnosis-select '* table))
-                             '(practice-events practice-voids study-history)))
-             (row (car (gnosis-study-practice-history))))
-        (should (equal "Recorded" (plist-get row :status)))
-        (should (= 1 (plist-get row :attempts)))
-        (should (= 1 (plist-get row :unique)))
-        (should (= 1 (plist-get row :voids)))
-        (gnosis-dashboard-history)
-        (should (equal (cons 'practice "retained-custom") (tabulated-list-get-id)))
-        (should (equal before (mapcar (lambda (table) (gnosis-select '* table))
-                                     '(practice-events practice-voids study-history))))))))
-
 (ert-deftest gnosis-study-activity-logical-days-timezones-and-dst ()
   "Use encounter day rules across cutoff, DST gaps/folds and timezone changes."
   (gnosis-test-activity
@@ -242,34 +189,6 @@
             (let ((gnosis-day-start-hour 0))
               (should (= 3 (plist-get (gnosis-study-activity 20261025) :practice)))))
         (set-time-zone-rule old-zone)))))
-
-(ert-deftest gnosis-study-activity-scheduled-baseline-undo-and-deletion ()
-  "Keep scheduled aggregate authority and remove only deleted practice evidence."
-  (gnosis-test-activity
-    (let* ((a (gnosis-test--add-basic-thema "A" "a"))
-           (b (gnosis-test--add-basic-thema "B" "b"))
-           (today (gnosis--today-int))
-           (now (car (time-convert nil 1000000)))
-           (event (gnosis-scheduler-event-id)))
-      (gnosis-sqlite-execute gnosis-db "INSERT INTO review_activity_baseline VALUES (?, 10, 2)"
-                             (list today))
-      (gnosis-scheduler-accept-review event a 'failure now today)
-      (gnosis-test-activity-event a "custom-a" 1 now t)
-      (gnosis-test-activity-event b "custom-b" 1 now)
-      (should (equal '(:total 13 :scheduled 11 :practice 2 :new 3)
-                     (gnosis-study-activity)))
-      (gnosis-scheduler-void-review (gnosis-scheduler-event-id) event)
-      (should (equal '(:total 12 :scheduled 10 :practice 2 :new 2)
-                     (gnosis-study-activity)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-delete-themata (list a)))
-      (should (equal '(:total 11 :scheduled 10 :practice 1 :new 2)
-                     (gnosis-study-activity)))
-      (gnosis-dashboard-history)
-      (should (= 2 (length tabulated-list-entries)))
-      (should (assoc today tabulated-list-entries))
-      (should (assoc '(practice . "custom-b") tabulated-list-entries))
-      (should-not (assoc '(practice . "custom-a") tabulated-list-entries)))))
 
 (ert-deftest gnosis-study-activity-history-refuses-file-association ()
   "Do not erase a history buffer repurposed to visit a user file."

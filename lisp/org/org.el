@@ -5521,6 +5521,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 
 (declare-function org-presentation-blocks--fontify "org-presentation-blocks"
                   (type beg head-end lang body close))
+(autoload 'org-presentation-blocks--box "org-presentation-blocks")
+(autoload 'romacs-ui-unbox-code "romacs-ui-card")
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
 (declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 
@@ -5530,7 +5532,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
                       (cdr (assq t org-block-faces)))))
       (add-face-text-property beg end face)
     (when org-display--active
-      (org-presentation-blocks--fontify type beg head-end lang body close))))
+      (org-presentation-blocks--fontify type beg head-end lang body close))
+    (org-presentation-blocks--box type beg lang close)))
 
 (defun org-fontify-meta-lines-and-blocks (limit)
   (condition-case nil
@@ -6271,6 +6274,7 @@ If TAG is a number, get the corresponding match group."
 					 invisible t intangible t
 					 src-block t org-emphasis t
                                          syntax-table t))
+    (romacs-ui-unbox-code beg end)
     (org-fold-core-update-optimization beg end)
     (org-remove-font-lock-display-properties beg end)))
 

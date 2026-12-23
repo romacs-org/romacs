@@ -455,13 +455,16 @@ background."
            ;; This session's only: another's may be ending beside it.
            (mine (format "\\`romacs-browser-%d-" (emacs-pid)))
            (count (lambda () (length (and (file-directory-p profiles) (directory-files profiles nil mine)))))
-           (page (romacs-browser-open-page (romacs-browser-tests--page dir "a.html" "A"))))
-      (romacs-browser-wait-load page 30)
+           (all-go (lambda ()
+                     (let ((until (+ (float-time) 10)))
+                       (while (and (> (funcall count) 0) (< (float-time) until)) (sleep-for 0.05)))
+                     (should (= (funcall count) 0)))))
+      ;; The helpers of the tests before may still be ending.
+      (funcall all-go)
+      (romacs-browser-wait-load (romacs-browser-open-page (romacs-browser-tests--page dir "a.html" "A")) 30)
       (should (= (funcall count) 1))
       (romacs-browser-shutdown)
-      (let ((until (+ (float-time) 10)))
-        (while (and (> (funcall count) 0) (< (float-time) until)) (sleep-for 0.05)))
-      (should (= (funcall count) 0)))))
+      (funcall all-go))))
 
 ;; A child session's exit right after `romacs-browser-shutdown', with
 ;; the real helper: CEF writes its profile until it has exited.

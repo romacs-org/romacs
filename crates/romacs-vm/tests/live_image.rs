@@ -41,11 +41,19 @@ fn counts(vm: &Vm) -> Vec<(String, u64)> {
     // The session's own, never copied: a frozen region's encoded bytes, and
     // the entry left until a collection by the handle that carried a literal
     // from the reader to its evaluation. No live handle may be missed here.
-    let own = |name: &str| name.ends_with("frozen::regions::Backing") || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
+    let backing = |name: &str| name.ends_with("frozen::regions::Backing");
+    let own = |name: &str| backing(name) || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
     assert!(!census["kinds"].as_array().unwrap().iter().any(|kind| kind["type"].as_str().unwrap().ends_with("handle::Rooted")), "no handle is live");
     let mut counts: Vec<_> = census["kinds"].as_array().unwrap().iter()
-        .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap()))
-        .filter(|(name, _)| !scalar(name) && !own(name)).collect();
+        .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap())).collect();
+    // macOS has no memfd: there those bytes are vectors of the VM's heap.
+    if cfg!(target_os = "macos") {
+        let regions: u64 = counts.iter().filter(|(name, _)| backing(name)).map(|(_, count)| count).sum();
+        for (_, count) in counts.iter_mut().filter(|(name, _)| ["alloc::vec::Vec<u8>", "alloc::sync::Arc<alloc::vec::Vec<u8>>"].contains(&name.as_str())) {
+            *count -= regions;
+        }
+    }
+    counts.retain(|(name, count)| *count > 0 && !scalar(name) && !own(name));
     counts.sort();
     counts
 }

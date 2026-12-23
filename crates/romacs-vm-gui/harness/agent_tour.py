@@ -11,10 +11,10 @@ TREE = Path(__file__).resolve().parents[3]
 GNOSIS_TOOLS = ('gnosis_cards', 'gnosis_content', 'gnosis_library', 'gnosis_model', 'gnosis_study', 'gnosis_tutor')
 RELAY_ONLY = {
     **{name: ({'action': 'tour'}, True, f'Unknown {name} action: tour') for name in GNOSIS_TOOLS},
-    'mail_attachment': ({}, True, 'Specify message (integer id) or an indexed message_id'),
+    'mail_attachment': ({}, True, 'Specify message, as mail_search or mail_read gave it'),
     'mail_contacts': ({}, False, '"contacts":[]'),
     'mail_draft': ({}, False, '"draft":'),
-    'mail_read': ({}, True, 'Specify thread, message, or message_id'),
+    'mail_read': ({}, True, 'Specify thread or message'),
     'mail_search': ({}, False, '"total":0'),
     'mail_send': ({'dry_run': True}, True, 'Message has no recipients'),
     'mail_status': ({}, False, '"accounts":[]'),
@@ -147,6 +147,7 @@ def tour(work, delegate_target):
          lambda t: '"completed"' in t and 'APPROVE' in t),
         ('romacs_task_status', {'taskId': '<the taskId romacs_delegate_task returned>'}, lambda t: '"completed"' in t),
         ('romacs_task_read', {'taskId': '<the same taskId>', 'view': 'activity'}, lambda t: '"items"' in t),
+        ('romacs_task_objective', {'objective': 'Tour the tools'}, lambda t: '"objective":"Tour the tools"' in t),
         ('romacs_task_list', {}, lambda t: '"tasks"' in t),
         ('romacs_task_watch', {'taskId': '<the same taskId>', 'file': 'tour.txt', 'stop': True}, lambda t: '"watching":[]' in t),
         ('romacs_task_switch', {'taskId': '<the same taskId>', 'effort': 'low'}, lambda t: '"taskId"' in t),

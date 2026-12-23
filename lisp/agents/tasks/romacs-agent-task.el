@@ -40,6 +40,7 @@ Its turns are null while not counted (`romacs-agent-tools--count-turns')."
          (task (romacs-mcp--object
                 "taskId" (romacs-agent-summary-id summary) "status" status
                 "state" (symbol-name (romacs-agent-summary-state summary)) "title" (romacs-agent-summary-title summary)
+                "objective" (funcall null (romacs-agent-summary-objective summary))
                 "provider" (romacs-agent-summary-provider summary)
                 "harness" (symbol-name (romacs-agent-summary-harness summary))
                 "model" (funcall null (or (romacs-agent-summary-model summary)

@@ -119,6 +119,18 @@ not run them)."
 key bound to it, where keys bound to one command share a row."
   (defalias (intern (format "scaling-card-%d" i)) #'forward-char))
 
+(defun scaling--cards (name n)
+  "Show a new buffer NAME of N cards, point at its end; return it."
+  (let ((buffer (switch-to-buffer (get-buffer-create name))))
+    (dotimes (i n)
+      (let ((card (list 'romacs-block :id i :face 'highlight :edge t :rail 'warning))
+            (chip (list 'romacs-block :id 'chip :face 'region :extent 'inline)))
+        (insert (propertize "a card's first line\n" 'romacs-block card)
+                (propertize "chip" 'romacs-block (list card chip))
+                (propertize " and its second\n" 'romacs-block card)
+                "\n")))
+    buffer))
+
 (defun scaling--lines-buffer (name n)
   "A buffer NAME of N numbered lines of prose."
   (with-current-buffer (get-buffer-create name)

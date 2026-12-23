@@ -6,7 +6,9 @@ use crate::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap as HashMap;
 
 pub use crate::cursor::CursorStyle;
+mod blocks;
 mod buffer;
+pub use blocks::TextBlock;
 mod builder;
 mod elements;
 mod glyph;
@@ -76,6 +78,8 @@ pub struct FrameGlyphBuffer {
 
     /// Rounded backgrounds behind chrome rows' text (`RoundedFill`).
     pub rounded_fills: Vec<RoundedFill>,
+    /// Boxes behind the windows' own text, outer ones before inner.
+    pub blocks: Vec<TextBlock>,
 
     /// Unified per-window cursors emitted by layout. Exactly one entry per
     /// window; the selected window's entry has `active: true`.
@@ -141,6 +145,7 @@ impl FrameGlyphBuffer {
             background_alpha,
             panes,
             rounded_fills,
+            blocks,
             fringe_bitmaps,
             font_catalog_generation,
             // The glyphs and the tables they name, compared by the caller.
@@ -177,6 +182,7 @@ impl FrameGlyphBuffer {
             && background_alpha.to_bits() == other.background_alpha.to_bits()
             && *panes == other.panes
             && *rounded_fills == other.rounded_fills
+            && *blocks == other.blocks
             && *fringe_bitmaps == other.fringe_bitmaps
             && *font_catalog_generation == other.font_catalog_generation
     }

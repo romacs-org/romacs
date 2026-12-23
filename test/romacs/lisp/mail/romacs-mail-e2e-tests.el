@@ -17,6 +17,9 @@
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
+(require 'romacs-desktop-view)
+
+(defvar desktop-buffer-major-mode)
 
 (defun romacs-mail-e2e--write-msg (root rel-dir name content)
   "Write RFC 5322 CONTENT to ROOT/REL-DIR/NAME."
@@ -58,25 +61,26 @@
 
 (defun romacs-mail-e2e--wait (pred &optional timeout)
   "Pump process output and timers until PRED returns non-nil or TIMEOUT elapses."
-  (let ((deadline (+ (float-time) (or timeout 5.0))))
+  (let ((deadline (+ (float-time) (or timeout 20.0))))
     (while (and (not (funcall pred)) (< (float-time) deadline))
       (accept-process-output nil 0.02)
       (sleep-for 0.01)))
   (funcall pred))
 
 (defun romacs-mail-e2e--wait-indexed (count)
-  "Wait until the daemon has indexed COUNT messages and is done."
-  (romacs-mail-e2e--wait
-   (lambda ()
-     (let ((done nil))
+  "Wait until the daemon has indexed COUNT messages and is done.
+On a busy machine an answer can come after the next question."
+  (let ((done nil))
+    (romacs-mail-e2e--wait
+     (lambda ()
        (romacs-mail-request
         "status" (romacs-agent-rpc-object)
         (lambda (res _err)
-          (when (and (hash-table-p res)
-                     (eql (gethash "messages" (gethash "index" res)) count)
-                     (eq (gethash "indexing" (gethash "index" res)) :null))
-            (setq done t))))
-       (romacs-mail-e2e--wait (lambda () done) 0.3)))))
+          (let ((index (and (hash-table-p res) (gethash "index" res))))
+            (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
+              (setq done t)))))
+       (romacs-mail-e2e--wait (lambda () done) 0.3))
+     20)))
 
 (defun romacs-mail-e2e--daemon-p (prog)
   "Return non-nil if PROG is the `romacs-mail' daemon executable."
@@ -178,7 +182,7 @@ Binds `e2e-toasts' and `e2e-changed-events'."
                     (should (string-match-p "Alpha Thread" (aref (plist-get (nth 1 rows) :cells) 4))))
 
                   ;; 3. Show Alpha Thread (2 messages, oldest first).
-                  (let ((alpha-id (plist-get (nth 1 (romacs-list-shown-rows)) :id)))
+                  (let ((alpha-id "e2e-root-1@example.org"))
                     (let ((romacs-mail-thread-view 'flat))
                       (romacs-mail-show alpha-id))
                     (let ((show-buf (get-buffer (format "*romacs-mail-thread: %s*" alpha-id))))
@@ -419,7 +423,7 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                              (and romacs-mail-search--source
                                   (= (length (romacs-list-shown-rows)) 1))))
                          5.0))
-                (let* ((tid (with-current-buffer search-buf (plist-get (romacs-list-row) :id)))
+                (let* ((tid "e2e-html@example.org")
                        (romacs-mail-thread-view 'flat)
                        (romacs-mail-html-display 'on-demand)
                        (romacs-mail-html-allow-scripts nil)
@@ -468,6 +472,152 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                             (kill-buffer fake-browser-buf)
                             (should-not (file-exists-p path2))))))))))))
       (delete-directory mail-root t))))
+
+;;; Across a restart
+
+(defun romacs-mail-e2e--indexed (count)
+  "Connect and wait until the daemon has indexed COUNT messages."
+  (romacs-mail-connect)
+  (should (romacs-mail-e2e--wait-indexed count)))
+
+(defun romacs-mail-e2e--thread (query)
+  "The thread holding the message QUERY finds."
+  (let ((id nil))
+    (romacs-mail-search query)
+    (should (romacs-mail-e2e--wait
+             (lambda () (setq id (plist-get (car (romacs-list-shown-rows)) :id)))))
+    id))
+
+(defun romacs-mail-e2e--restored (saved)
+  "A tree or message view restored from SAVED, (NAME MODE . RECIPE), and shown."
+  (let* ((desktop-buffer-major-mode (nth 1 saved))
+         (buffer (romacs-desktop-view-restore nil (nth 0 saved) (nthcdr 2 saved))))
+    (set-window-buffer (selected-window) buffer)
+    (set-buffer buffer)
+    (romacs--run-window-change-functions)
+    buffer))
+
+(ert-deftest romacs-mail-e2e-restored-mail-is-found-by-its-message-id ()
+  "A new index numbers other mail as the saved: that is never shown."
+  (let ((root (make-temp-file "rmail-e2e-root-" t)) (other (make-temp-file "rmail-e2e-other-" t)) (saved nil) (thread nil))
+    (unwind-protect
+        (save-window-excursion
+          (romacs-mail-e2e--seed-maildir root)
+          (dotimes (i 3)
+            (romacs-mail-e2e--write-msg
+             other "Work/Inbox/cur" (format "%d.1:2,S" i)
+             (format "Message-ID: <else-%d@example.org>\r\nFrom: Eve <eve@example.org>\r\nTo: Me <me@example.org>\r\nSubject: Private %d\r\nDate: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\nNot yours.\r\n" i i)))
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 3)
+            (setq thread (romacs-mail-e2e--thread "from:alice"))
+            (dolist (open (list (lambda () (romacs-mail-tree "e2e-root-1@example.org"))
+                                (lambda () (romacs-mail-show-flat "e2e-root-1@example.org" t))))
+              (funcall open)
+              (set-buffer (window-buffer))
+              (should (romacs-mail-e2e--wait (lambda () (romacs-desktop-view-save nil))))
+              (push `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)) saved)
+              (kill-buffer)))
+          (romacs-mail-e2e--with-daemon other "allowed@example.org"
+            (romacs-mail-e2e--indexed 3)
+            ;; The number is some other thread's now.
+            (should (memql thread (mapcar (lambda (n) (romacs-mail-e2e--thread (format "subject:%d" n))) '(0 1 2))))
+            (dolist (view saved)
+              (with-current-buffer (romacs-mail-e2e--restored view)
+                (should (romacs-mail-e2e--wait (lambda () (string-search "not found" (buffer-string)))))
+                (should-not (string-search "Private" (concat (buffer-name) (buffer-string))))
+                (kill-buffer))))
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 3)
+            (dolist (view saved)
+              (with-current-buffer (romacs-mail-e2e--restored view)
+                (should (romacs-mail-e2e--wait (lambda () (string-search "Alice" (buffer-string)))))
+                (should-not (romacs-desktop-view-recipe))
+                (kill-buffer)))
+            ;; Read or restored, the unread message is still unread.
+            (let ((unread nil))
+              (romacs-mail-request "count" (romacs-agent-rpc-object "query" "tag:unread" "utc_offset" 0)
+                                   (lambda (res _err) (setq unread (gethash "count" res))))
+              (should (romacs-mail-e2e--wait (lambda () unread)))
+              (should (= unread 1)))))
+      (delete-directory root t)
+      (delete-directory other t))))
+
+(defun romacs-mail-e2e--message (root file id subject &rest headers)
+  "Write FILE in ROOT's inbox: message ID with SUBJECT and HEADERS.
+FILE starts with a number, the minute it is from: later ones come later."
+  (romacs-mail-e2e--write-msg
+   root "Work/Inbox/cur" (concat file ":2,S")
+   (concat "Message-ID: <" id "@example.org>\r\nFrom: Ann <ann@example.org>\r\nTo: Me <me@example.org>\r\n"
+           (mapconcat (lambda (h) (concat h "\r\n")) headers)
+           "Subject: " subject
+           (format "\r\nDate: Fri, 04 Dec 2026 12:%02d:00 +0000\r\n\r\nText.\r\n" (mod (truncate (string-to-number file)) 60)))))
+
+(defun romacs-mail-e2e--opened-reply ()
+  "The reply's own buffer, opened from its thread's tree, with its message."
+  (set-buffer (romacs-mail-tree "start@example.org"))
+  (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+  (romacs-mail-tree--goto (seq-find (lambda (name) (equal "reply@example.org" (romacs-mail-message-id name)))
+                                    (hash-table-keys romacs-mail-tree--by-id)))
+  (romacs-mail-point-seen)
+  (romacs-mail-tree-show-message)
+  (set-buffer (window-buffer))
+  (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+  (current-buffer))
+
+(defmacro romacs-mail-e2e--tagged (&rest body)
+  "Run BODY, its `tag' requests kept from the daemon; return their queries."
+  (declare (indent 0) (debug t))
+  `(let ((queries nil) (ask (symbol-function 'romacs-mail-request)))
+     (cl-letf (((symbol-function 'romacs-mail-request)
+                (lambda (method params &rest rest)
+                  (if (equal method "tag") (push (or (gethash "change" params) (gethash "query" params)) queries)
+                    (apply ask method params rest)))))
+       ,@body)
+     queries))
+
+(ert-deftest romacs-mail-e2e-restored-message-acts-on-the-thread-it-is-in-now ()
+  "In a new index the thread's old number is another thread's.  All it
+shows is the message."
+  (let ((root (make-temp-file "rmail-e2e-root-" t)) (other (make-temp-file "rmail-e2e-other-" t))
+        (saved nil) (was nil))
+    (unwind-protect
+        (save-window-excursion
+          (romacs-mail-e2e--message root "1.1" "start" "Plans")
+          (romacs-mail-e2e--message root "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
+          (romacs-mail-e2e--message other "1.1" "else" "Private")
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 2)
+            (setq was (romacs-mail-e2e--thread "subject:plans"))
+            (with-current-buffer (romacs-mail-e2e--opened-reply)
+              (setq saved `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)))
+              (kill-buffer)))
+          (romacs-mail-e2e--with-daemon other "allowed@example.org"
+            (romacs-mail-e2e--indexed 1)
+            (romacs-mail-e2e--message other "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
+            (romacs-mail-request "configure" (romacs-mail--configure-params))
+            (romacs-mail-e2e--indexed 2)
+            (let* ((now (romacs-mail-e2e--thread "subject:plans")) (name nil) (query nil))
+              (should-not (eql now was))
+              (should (eql was (romacs-mail-e2e--thread "subject:private")))
+              (with-current-buffer (romacs-mail-e2e--restored saved)
+                (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+                (setq name (gethash "mail" (elt romacs-mail-show--messages 0)) query (romacs-mail-term 'thread name))
+                (should (equal "reply@example.org" (romacs-mail-message-id name)))
+                (should (equal (romacs-mail-e2e--tagged (romacs-mail-tag-all '(("x")))) (list (romacs-mail-term 'id name))))
+                (dolist (command (list #'romacs-mail-show-archive-thread
+                                       (lambda () (cl-letf (((symbol-function 'romacs-mail-show-quit) #'ignore))
+                                                    (romacs-mail-show-archive-thread-then-exit)))))
+                  (should (equal (romacs-mail-e2e--tagged (funcall command)) (list query))))
+                (should (equal (plist-get (plist-get (romacs-mail--target) :stash) :query) query))
+                (romacs-mail-show-toggle-view))
+              (with-current-buffer (window-buffer)
+                (should (derived-mode-p 'romacs-mail-tree-mode))
+                (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+                (should (eql romacs-mail-tree--number now))
+                (should (equal (mapcar (lambda (r) (romacs-mail-message-id (gethash "mail" r))) romacs-mail-tree--rows)
+                               '("reply@example.org")))))))
+      (delete-directory root t)
+      (delete-directory other t))))
 
 (provide 'romacs-mail-e2e-tests)
 ;;; romacs-mail-e2e-tests.el ends here

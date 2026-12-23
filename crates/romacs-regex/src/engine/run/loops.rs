@@ -28,7 +28,7 @@ impl Machine<'_> {
             }
             left = left.saturating_sub(STRETCH);
             if left == 0 { return Ok(d); }
-            self.matcher.poll()?;
+            self.subject.poll()?;
         }
     }
 
@@ -40,7 +40,7 @@ impl Machine<'_> {
         let (text, stop) = (self.subject.text, self.subject.stop);
         let mut lo = d;
         for made in 0..usize::from(min) {
-            if made % STRETCH == STRETCH - 1 { self.matcher.poll()?; }
+            if made % STRETCH == STRETCH - 1 { self.subject.poll()?; }
             gap::step(1);
             let len = if lo < stop { class.step(&self.reader, text, lo) } else { 0 };
             if len == 0 { return self.short(d, lo); }
@@ -78,7 +78,7 @@ impl Machine<'_> {
             if let Some(at) = found { return Ok(Some(from + at)); }
             if from == lo { return Ok(None); }
             end = from;
-            self.matcher.poll()?;
+            self.subject.poll()?;
         }
     }
 
@@ -119,7 +119,7 @@ impl Machine<'_> {
         let mut seen = 0usize;
         let found = loop {
             seen += 1;
-            if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
+            if seen.is_multiple_of(STRETCH) { self.subject.poll()?; }
             if try_here {
                 if let Some(star) = star {
                     if self.matcher.failed(star, d) { break None; }
@@ -167,7 +167,7 @@ impl Machine<'_> {
         for d in lo..hi {
             gap::step(1);
             self.matcher.record(star, d);
-            if (d - lo) % STRETCH == STRETCH - 1 { self.matcher.poll()?; }
+            if (d - lo) % STRETCH == STRETCH - 1 { self.subject.poll()?; }
         }
         Ok(())
     }
@@ -188,7 +188,7 @@ impl Machine<'_> {
         let mut seen = 0usize;
         loop {
             seen += 1;
-            if seen.is_multiple_of(STRETCH) { self.matcher.poll()?; }
+            if seen.is_multiple_of(STRETCH) { self.subject.poll()?; }
             if let Some(star) = star {
                 if self.matcher.failed(star, d) {
                     // The longest run is the only one that could match.

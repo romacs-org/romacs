@@ -121,10 +121,6 @@
                             '("triangle") "Original geometry" '("test") 0 nil nil id)
     id))
 
-(defun gnosis-test-model--require-canvas ()
-  "Skip legacy canvas-3d tests: Romacs uses only its native GPU backend."
-  (ert-skip "canvas-3d was removed from Romacs"))
-
 (defun gnosis-test-model--canvas (_path _view &optional _size inline _question-target _verified)
   "Create a deterministic stand-in for the optional canvas boundary.
 Use the current buffer for INLINE, otherwise a separate special buffer."

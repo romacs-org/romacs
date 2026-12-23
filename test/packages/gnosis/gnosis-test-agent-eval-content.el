@@ -22,6 +22,20 @@
      '("test") 0 '("source") nil id nil gnosis-test-agent-eval--rubric)
     id))
 
+(ert-deftest gnosis-test-agent-eval-content-invalid ()
+  (gnosis-test-with-db
+    (dolist (fields '(("Q" nil ("A") nil)
+                      ("Q" nil ("A") " \n")
+                      ("Q" nil ("") "Rubric")
+                      ("Q" nil ("A" "B") "Rubric")
+                      (" " nil ("A") "Rubric")
+                      ("Q" (1) ("A") "Rubric")))
+      (should-error
+       (gnosis-add-thema-fields "agent-eval" (nth 0 fields) (nth 1 fields)
+                                (nth 2 fields) "" nil 0 nil nil nil nil
+                                (nth 3 fields))))
+    (should-not (gnosis-select 'id 'themata))))
+
 (ert-deftest gnosis-test-agent-eval-content-native-round-trip ()
   (gnosis-test-with-db
     (let ((id (gnosis-test-agent-eval--add)))
