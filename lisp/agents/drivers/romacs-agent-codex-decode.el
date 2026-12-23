@@ -146,7 +146,11 @@ owed lines."
                       (cl-some (lambda (q) (eq (gethash "isSecret" q) t)) (gethash "questions" params))))
          (event (unless secret (romacs-agent--codex-request-event handle wire))))
     (if event
-        (list (append event (list :approval-wire wire)))
+        (append (when-let* ((turn (gethash "turnId" params))
+                            ((stringp turn)) ((not (member turn (plist-get state :ended))))
+                            ((not (romacs-agent--codex-other-thread-p (plist-get state :thread) method params))))
+                  (list '(:type handshake :state (:turn-open t))))
+                (list (append event (list :approval-wire wire))))
       (append (cond (secret
                      (list (list :type 'status :text "Codex asked for a secret: answer it in Codex's own client")))
                     ((equal method "mcpServer/elicitation/request")
@@ -435,7 +439,7 @@ Only an ordinary turn carries a change of effort."
               (id (gethash "id" turn)))
     (let ((state (plist-get context :state)))
       (unless (member id (plist-get state :ended))
-        (list (append (list :type 'handshake :state (list :turn id))
+        (list (append (list :type 'handshake :state (list :turn id :turn-open t))
                       (unless (plist-get state :compact-turn)
                         (list :turn-effort (and (plist-get context :effort) t)))))))))
 

@@ -128,6 +128,7 @@ prompt as SESSION's harness reads it."
          (when-let* ((clear (romacs-agent--harness-get session :clear-background-waiting)))
            (funcall clear session))
          (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session)))))
+  (romacs-agent--apply-driver-state session '(:turn-open t))
   (romacs-agent--after-write "romacs-agent-input-functions"
                             (lambda () (romacs-agent--run-hook 'romacs-agent-input-functions
                                                                session (plist-get request :id)))))

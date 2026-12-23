@@ -127,7 +127,8 @@ instances) is derived again when it changes.")
   :respond (SESSION REQUEST-ID ALLOW MESSAGE)   the object answering an
       approval it asked for: ALLOW nil denies, t allows as
       asked, a plist allows with :answers ((QUESTION . ANSWER) ...) to
-      the questions its `approval' event's :questions asked, or with
+      the questions its `approval' event's :questions asked, :chosen
+      ((QUESTION . LABELS) ...) when available, or with
       :always for the rest of the session;
   :denial-reason   t when :respond sends MESSAGE with a denial;
       Romacs records the reason either way.
@@ -146,7 +147,8 @@ instances) is derived again when it changes.")
       with nil when it no longer applies.  Only public summaries are text.
       `done' ends a turn: :error, :text, :reason, :limit (refused at
       its usage limit) and :failure `authentication' (its account's
-      sign-in refused, `romacs-agent-sign-in-refuse').
+      sign-in refused, `romacs-agent-sign-in-refuse').  :keep-asks retains
+      requests outside the prompt after its own withdrawals.
       `record-state' applies private bookkeeping (:state PLIST of
       :reply, :message, :streamed, :compacting, :incoming or :resume-at).
       A tool

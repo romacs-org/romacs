@@ -185,7 +185,7 @@ subagent's: no event."
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
-    ("init" (list (list :type 'session :model (gethash "model" line)
+    ("init" (list (list :type 'session :turn-open t :model (gethash "model" line)
                         :harness-session (gethash "session_id" line)
                         :permission-mode (gethash "permissionMode" line)
                         :mcp (gethash "mcp_servers" line))))
