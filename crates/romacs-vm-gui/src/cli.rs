@@ -37,6 +37,8 @@ Startup and diagnostics:
   --world-build         prepare the live and batch worlds without opening
                         a window, then exit. Before --batch, prepare only
                         the batch world in the selected store.
+  --world-preload LIB   before --batch, use a batch world of its own whose
+                        build also loaded the library LIB (test runners)
   --world-census        print what the base world of a live launch
                         holds, kind by kind (JSON), reading the store only
   --world-reset         forget the store's failed builds and what builds could
@@ -117,6 +119,7 @@ impl Default for Session {
 #[derive(Default)]
 pub(super) struct Worlds {
     store: Option<PathBuf>,
+    preload: Option<String>,
     build: bool,
     census: bool,
     reset: Option<bool>,
@@ -138,11 +141,11 @@ impl Worlds {
     fn batch(self, quick: bool, actions: Vec<String>) -> Result<(), String> {
         if self.build {
             if !actions.is_empty() { return Err("--world-build --batch takes no other arguments".into()); }
-            return batch::prepare(build_store(self.store)?);
+            return batch::prepare(build_store(self.store)?, self.preload.as_deref());
         }
         use_collector_threads();
         let (quick, args) = batch_line::order(actions, quick)?;
-        batch::run_emacs(args, quick, self.store)
+        batch::run_emacs(args, quick, self.store, self.preload)
     }
 
     /// The named store wins. Otherwise try the installation before the user.
@@ -155,6 +158,12 @@ impl Worlds {
         };
         println!("{}", census?);
         Ok(())
+    }
+
+    /// Refuse the option only a batch session takes. Every way without
+    /// `--batch` asks before it starts anything.
+    fn without_batch(&self) -> Result<(), String> {
+        if self.preload.is_some() { Err("--world-preload needs --batch after it".into()) } else { Ok(()) }
     }
 
     /// Census and build use the session's collector and tracing but no window.
@@ -237,7 +246,10 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
             "--version" => {
                 // A restart asks a build this after the session's flags:
                 // one this build does not take is its answer.
-                if batch.is_none() { visit_all(std::mem::take(&mut actions))?; }
+                if batch.is_none() {
+                    options.worlds.without_batch()?;
+                    visit_all(std::mem::take(&mut actions))?;
+                }
                 println!("Romacs {}", env!("CARGO_PKG_VERSION"));
                 None
             }
@@ -248,9 +260,10 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
                 continue;
             }
             _ if batch.is_some() => { batch_line::take_action(&mut actions, arg, &mut remaining); continue; }
-            "--loadup-report" => { loadup_report(remaining.collect())?; None }
-            "--compile-lisp-tree" => { batch::compile_lisp_tree(compile_jobs(remaining)?)?; None }
+            "--loadup-report" => { options.worlds.without_batch()?; loadup_report(remaining.collect())?; None }
+            "--compile-lisp-tree" => { options.worlds.without_batch()?; batch::compile_lisp_tree(compile_jobs(remaining)?)?; None }
             "--compile-lisp" => {
+                options.worlds.without_batch()?;
                 let file = remaining.next().ok_or("--compile-lisp needs a FILE")?;
                 batch::compile_lisp(file.into(), options.worlds.store)?;
                 None
@@ -288,6 +301,7 @@ fn dispatch(mut options: Options, actions: Vec<String>, batch: bool) -> Result<C
         options.worlds.batch(options.session.init == Init::Quick, actions)?;
         return Ok(Command::Finished(None));
     }
+    options.worlds.without_batch()?;
     visit_all(actions)?;
     if let Some(everything) = options.worlds.reset {
         options.worlds.reset(everything)?;
@@ -313,6 +327,7 @@ impl Options {
         let session = &mut self.session;
         match arg {
             "--world-build" => self.worlds.build = true,
+            "--world-preload" => self.worlds.preload = Some(remaining.next().ok_or("--world-preload needs a LIBRARY")?),
             "--world-census" => self.worlds.census = true,
             "--world-reset" => self.worlds.reset = Some(false),
             "--world-reset=all" => self.worlds.reset = Some(true),
@@ -500,6 +515,20 @@ mod tests {
             let error = parse(args.into_iter().map(str::to_owned).collect()).err().unwrap();
             assert_eq!(error, reason);
         }
+    }
+
+    /// `--world-preload` is a batch session's alone: every other way in
+    /// refuses it before it does anything, and its operand is never a switch.
+    #[test]
+    fn a_preload_without_batch_is_refused() {
+        for rest in [&[][..], &["--world-build"], &["--world-reset"], &["--world-reset=all"], &["--world-census"], &["file"],
+                     &["--compile-lisp", "/absent.el"], &["--compile-lisp-tree"], &["--loadup-report"], &["--version"]] {
+            for operand in ["ert", "--batch"] {
+                let args = ["--world-preload", operand].iter().chain(rest).map(ToString::to_string).collect();
+                assert_eq!(parse(args).err().as_deref(), Some("--world-preload needs --batch after it"), "{operand} {rest:?}");
+            }
+        }
+        assert_eq!(parse(vec!["--world-preload".to_owned()]).err().as_deref(), Some("--world-preload needs a LIBRARY"));
     }
 
     /// An operand that reads as `--batch` is the operand: no batch session

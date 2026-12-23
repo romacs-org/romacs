@@ -21,8 +21,8 @@ const USAGE: &str = "usage: romacs --server NAME [-n|--no-wait] [-e|--eval FORM]
 [--no-start] [LAUNCH-OPTION...] [[+LINE[:COLUMN]] FILE...]";
 
 /// Launch options that take a value, forwarded with it to a server this
-/// client starts.
-const VALUED: [&str; 5] = ["--geometry", "--world-store", "--gc-floor", "--restore", "--wayland"];
+/// client starts. `--world-preload`, a batch session's, is refused.
+const VALUED: [&str; 6] = ["--geometry", "--world-store", "--gc-floor", "--restore", "--wayland", "--world-preload"];
 
 /// Environment a started server does not inherit: the client's terminal
 /// and its own unit's bookkeeping.
@@ -96,6 +96,7 @@ fn parse(argv: &[String], cwd: &Path) -> Result<Request, String> {
                 if !["ask", "all", "none"].contains(&save) { return Err(format!("--stop={save}: ask, all or none")); }
                 request.stop = Some(save.into());
             }
+            "--world-preload" => return Err("--world-preload needs --batch, which starts no server".into()),
             option if VALUED.contains(&option) => {
                 let given = value()?;
                 request.launch.extend([option.to_owned(), given]);
@@ -619,7 +620,17 @@ mod tests {
         assert!(!selected(&args(&["-batch", "--server"])));
         assert!(!selected(&args(&["-q", "--", "--server"])));
         assert!(!selected(&args(&["--eval", "--server=literal"])));
+        assert!(!selected(&args(&["--world-preload", "--server", "--batch"])));
         assert!(selected(&args(&["-Q", "--server", "work"])));
+    }
+
+    /// Not a file to visit, wherever it stands.
+    #[test]
+    fn a_client_refuses_a_batch_sessions_preload() {
+        for given in [["--server", "work", "--world-preload", "ert"], ["--world-preload", "ert", "--server", "work"]] {
+            assert!(selected(&args(&given)));
+            assert!(parse(&args(&given), Path::new("/home/u")).is_err_and(|e| e.starts_with("--world-preload needs --batch")));
+        }
     }
 
     #[test]
