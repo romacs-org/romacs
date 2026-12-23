@@ -100,6 +100,19 @@
             (should-error (romacs-agent-ask-pick) :type 'user-error))
           (should (equal (buffer-string) "unfinished work")))))))
 
+(ert-deftest romacs-agent-ask-refused-other-stays-visible ()
+  (romacs-agent-ask-tests--with-chat session
+    (puthash "q" (list 'original) (romacs-agent-approvals session))
+    (let ((layer (romacs-agent-ask-open session "q" '(("Which?" :options ("A" "B"))))))
+      (unwind-protect
+          (with-current-buffer layer
+            (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "my answer"))
+                      ((symbol-function 'romacs-agent-respond) (lambda (&rest _) (user-error "Try again"))))
+              (should-error (romacs-agent-ask--other 0) :type 'user-error)
+              (should (equal romacs-agent-ask--picks '((0 "my answer"))))
+              (should (string-search "my answer" (buffer-string)))))
+        (romacs-agent-ask-close-all session)))))
+
 (ert-deftest romacs-agent-ask-other-replaced-request ()
   (romacs-agent-ask-tests--with-chat session
     (puthash "q" (list 'original) (romacs-agent-approvals session))

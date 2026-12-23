@@ -133,8 +133,9 @@ its policy, or another machine's through its service."
       (user-error "That request is answered"))
     ;; A new attachment may replay another run with the same harness id.
     (unless (process-live-p connection)
-      (when-let* ((socket (romacs-agent-host-socket session)) ((file-exists-p socket)))
-        (romacs-agent--attach session 0))
+      (let ((socket (romacs-agent-host-socket session)))
+        (unless (and socket (file-exists-p socket) (processp (romacs-agent--attach session 0)))
+          (signal 'romacs-agent-answer-not-sent (list (romacs-agent--ended-text session)))))
       (signal 'romacs-agent-answer-not-sent '("Try again once the session reconnects and catches up")))
     (unless (romacs-agent-caught-up session)
       (signal 'romacs-agent-answer-not-sent '("Try again once the session catches up")))
@@ -171,16 +172,21 @@ its policy, or another machine's through its service."
 (defun romacs-agent--answer (session request-id connection line note)
   "Claim SESSION's REQUEST-ID while writing LINE and NOTE to CONNECTION."
   ;; Sending can park.  A failed send must not release a newer run's claim.
-  (let ((claim (copy-sequence request-id)) written)
+  (let ((claim (copy-sequence request-id)))
     (setf (romacs-agent-driver-state session)
           (plist-put (romacs-agent-driver-state session) :answered
                      (cons claim (plist-get (romacs-agent-driver-state session) :answered))))
-    (unwind-protect
-        (progn (romacs-agent--send-answer connection line note) (setq written t))
-      (unless written
-        (setf (romacs-agent-driver-state session)
-              (plist-put (romacs-agent-driver-state session) :answered
-                         (delq claim (plist-get (romacs-agent-driver-state session) :answered))))))))
+    (condition-case err
+        (romacs-agent--send-answer connection line note)
+      ;; A quit leaves queued bytes for the next send on this connection.
+      (quit
+       (message "The answer may still be delivered")
+       (signal (car err) (cdr err)))
+      (error
+       (setf (romacs-agent-driver-state session)
+             (plist-put (romacs-agent-driver-state session) :answered
+                        (delq claim (plist-get (romacs-agent-driver-state session) :answered))))
+       (signal (car err) (cdr err))))))
 
 (defun romacs-agent--send-answer (connection line note)
   "Send NOTE, if any, and LINE together.  Neither may follow a reattachment."

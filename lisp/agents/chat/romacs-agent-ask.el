@@ -401,9 +401,9 @@ them.")
   (let ((question (nth index romacs-agent-ask--questions)))
     (setq romacs-agent-ask--picks
           (romacs-agent-ask-repick romacs-agent-ask--picks index label (plist-get (cdr question) :multi)))
-    (if (romacs-agent-ask--at-once-p romacs-agent-ask--questions)
-        (romacs-agent-ask--send)
-      (romacs-agent-ask--draw))))
+    (romacs-agent-ask--draw)
+    (when (romacs-agent-ask--at-once-p romacs-agent-ask--questions)
+      (romacs-agent-ask--send))))
 
 (defun romacs-agent-ask-denial-prompt (session)
   "Ask for a denial reason, saying whether SESSION's harness receives it."
