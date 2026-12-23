@@ -2,7 +2,7 @@
 use crate::{coordinates::ByteOffset, data::Object, line_events::Registers, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
 use search::{BufferSearch, Outcome, Subject};
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 mod syntax;
 pub(crate) use syntax::{parse_syntax_descriptor, VmSyntax};
 
@@ -130,7 +130,11 @@ pub(crate) struct PatternCache {
     /// The cached patterns by slot; a slot eviction freed is None until reused.
     entries: Vec<Option<CachedPattern>>,
     /// Each source's slots.
-    index: HashMap<Vec<u8>, Vec<usize>>,
+    index: HashMap<Arc<[u8]>, Vec<usize>>,
+    /// The string objects searched for last and their slots, each where its
+    /// own bits say. An object may have changed or moved since, so what
+    /// counts is whether the slot holds its text (`CachedPattern::is`).
+    recent: [Option<(Value, usize)>; RECENT],
     /// The slots eviction freed.
     free: Vec<usize>,
     len: usize,
@@ -205,10 +209,18 @@ impl PatternCache {
     #[inline]
     fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
         self.index.get(pattern.emacs_bytes())?.iter().copied().find(|&slot| {
-            self.entries[slot].as_ref().is_some_and(|e| {
-                e.multibyte == pattern.is_multibyte() && e.posix == posix && e.translation == key
-            })
+            self.entries[slot].as_ref().is_some_and(|e| e.reads(pattern.is_multibyte(), posix, key))
         })
+    }
+    /// The slot kept for the string object PATTERN, whatever it holds now.
+    #[inline]
+    fn recent(&self, pattern: Value) -> Option<(usize, &CachedPattern)> {
+        let (_, slot) = self.recent[pattern.payload() % RECENT].filter(|&(object, _)| object == pattern)?;
+        Some((slot, self.entries.get(slot)?.as_ref()?))
+    }
+    /// SLOT has the compilation of the string object PATTERN.
+    fn keep_recent(&mut self, pattern: Value, slot: usize) {
+        self.recent[pattern.payload() % RECENT] = Some((pattern, slot));
     }
     /// `find`, if the pattern reads no syntax or category table.
     #[inline]
@@ -225,8 +237,9 @@ impl PatternCache {
         if let Some(multibyte) = multibyte { entry.compiled.set_target_multibyte(multibyte); }
         Some(PatternId { slot, serial: entry.serial })
     }
-    /// ENTRY cached for SOURCE, in place of the least recently used at the bound.
-    fn insert(&mut self, source: &[u8], mut entry: CachedPattern) -> PatternId {
+    /// ENTRY cached for its source, in place of the least recently used at the bound.
+    fn insert(&mut self, mut entry: CachedPattern) -> PatternId {
+        let source = entry.source.clone();
         if self.len >= PATTERN_CACHE_SIZE {
             self.evict();
         }
@@ -235,7 +248,7 @@ impl PatternCache {
         let id = PatternId { slot: self.free.pop().unwrap_or(self.entries.len()), serial: self.clock };
         if id.slot == self.entries.len() { self.entries.push(None); }
         self.entries[id.slot] = Some(entry);
-        self.index.entry(source.to_vec()).or_default().push(id.slot);
+        self.index.entry(source).or_default().push(id.slot);
         self.len += 1;
         id
     }
@@ -269,6 +282,9 @@ pub(crate) struct PatternId {
 const _: fn() = || { fn send<T: Send>() {} send::<PatternCache>(); send::<StringMatcher>(); };
 
 struct CachedPattern {
+    source: Arc<[u8]>,
+    /// Whether a space is in it, which `search-spaces-regexp` may replace.
+    spaced: bool,
     multibyte: bool,
     /// Compiled for the longest match (search.c `posix`).
     posix: bool,
@@ -280,6 +296,21 @@ struct CachedPattern {
     serial: u64,
 }
 
+impl CachedPattern {
+    /// Whether it is PATTERN's compilation.
+    #[inline]
+    fn is(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> bool {
+        self.reads(pattern.is_multibyte(), posix, key) && *self.source == *pattern.emacs_bytes()
+    }
+    /// Whether its source was read so.
+    #[inline]
+    fn reads(&self, multibyte: bool, posix: bool, key: Translation) -> bool {
+        self.multibyte == multibyte && self.posix == posix && self.translation == key
+    }
+}
+
+/// The string objects [`PatternCache`] finds without their text's hash.
+const RECENT: usize = 32;
 /// The patterns [`PatternCache`] keeps.
 const PATTERN_CACHE_SIZE: usize = 1024;
 

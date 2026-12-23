@@ -113,3 +113,49 @@ fn a_matcher_compiles_again_a_pattern_that_left_the_cache() {
     let miss = vm.eval_source_raw(r#""bar""#).unwrap();
     assert_eq!(vm.string_matcher_matches(&mut matcher, miss).ok(), Some(false), "not the slot's new pattern");
 }
+
+/// The same string object finds its pattern again without its text's hash,
+/// but only while that is what a search of it now means.
+#[test]
+fn a_pattern_found_by_its_object_follows_what_the_search_reads() {
+    let mut vm = Vm::new();
+    eval(&mut vm, r#"(setq case-fold-search nil search-spaces-regexp nil pattern (copy-sequence "ab c"))"#);
+    let find = |vm: &mut Vm, string: &str| eval(vm, &format!("(string-match pattern {string})"));
+    for _ in 0..2 { assert_eq!(find(&mut vm, r#""xab c""#), "1"); }
+    let object = vm.eval_source_raw("pattern").unwrap();
+    assert!(vm.mutator_rest.regexp_cache.recent(object).is_some());
+    // Its text changes in place.
+    eval(&mut vm, "(aset pattern 0 ?z)");
+    assert_eq!(find(&mut vm, r#""ab c zb c""#), "5");
+    eval(&mut vm, "(aset pattern 0 ?a)");
+    assert_eq!(find(&mut vm, r#""zb c ab c""#), "5");
+    // Case folds, and then does not.
+    for (fold, found) in [("t", "0"), ("nil", "nil"), ("t", "0")] {
+        assert_eq!(eval(&mut vm, &format!(r#"(let ((case-fold-search {fold})) (string-match pattern "AB C"))"#)), found);
+    }
+    // Its space stands for something else.
+    for (spaces, found) in [(r#""-+""#, "0"), ("nil", "nil"), (r#""-+""#, "0")] {
+        assert_eq!(eval(&mut vm, &format!(r#"(let ((search-spaces-regexp {spaces})) (string-match pattern "ab--c"))"#)), found);
+    }
+    assert_eq!(find(&mut vm, r#""ab c""#), "0");
+    // The longest match, and the first.
+    eval(&mut vm, r#"(setq pattern (copy-sequence "a\\|ab"))"#);
+    for (search, end) in [("string-match", "1"), ("posix-string-match", "2"), ("string-match", "1")] {
+        assert_eq!(eval(&mut vm, &format!(r#"({search} pattern "ab")"#)), "0");
+        assert_eq!(eval(&mut vm, "(match-end 0)"), end, "{search}");
+    }
+}
+
+/// A pattern found by its object is set for each text's representation: a
+/// character of a multibyte one spans bytes, a raw byte of a unibyte one is
+/// itself.
+#[test]
+fn a_pattern_found_by_its_object_reads_either_representation() {
+    let mut vm = Vm::new();
+    eval(&mut vm, r#"(setq pattern (copy-sequence "^.x"))"#);
+    let multibyte = r#"(string-match pattern "\u00e9x")"#;
+    let unibyte = r#"(string-match pattern "\303\251x")"#;
+    for (search, found) in [(multibyte, "0"), (unibyte, "nil"), (multibyte, "0"), (unibyte, "nil")] {
+        assert_eq!(eval(&mut vm, search), found, "{search}");
+    }
+}

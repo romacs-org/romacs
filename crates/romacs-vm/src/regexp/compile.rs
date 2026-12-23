@@ -67,9 +67,10 @@ impl Vm {
             compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })
         };
         let compiled = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) }?;
-        let entry = CachedPattern { multibyte: pattern.is_multibyte(), posix, translation: key,
+        let entry = CachedPattern { source: pattern.emacs_bytes().into(), spaced: pattern.emacs_bytes().contains(&b' '),
+            multibyte: pattern.is_multibyte(), posix, translation: key,
             compiled: Box::new(compiled), used: 0, serial: 0 };
-        Ok(self.mutator_rest.regexp_cache.insert(pattern.emacs_bytes(), entry))
+        Ok(self.mutator_rest.regexp_cache.insert(entry))
     }
 
     /// `search-spaces-regexp`'s text in the current buffer when it is a
@@ -86,16 +87,40 @@ impl Vm {
     #[inline]
     pub(super) fn unexpanded_pattern(&self, pattern: Value) -> Option<EmacsStr<'_>> {
         let view = self.str_view(pattern)?;
-        let plain = !view.bytes.contains(&b' ') || self.mutator_rest.regexp_cache.slots.as_ref()
-            .and_then(|slots| self.read_places(&slots.spaces))
-            .is_some_and(|[value]| self.str_view(value).is_none());
+        let plain = !view.bytes.contains(&b' ') || self.spaces_stay();
         plain.then(|| EmacsStr::new(view.bytes, view.multibyte))
+    }
+
+    /// Whether `search-spaces-regexp` is known to replace no space in the
+    /// current buffer.
+    fn spaces_stay(&self) -> bool {
+        self.mutator_rest.regexp_cache.slots.as_ref()
+            .and_then(|slots| self.read_places(&slots.spaces))
+            .is_some_and(|[value]| self.str_view(value).is_none())
+    }
+
+    /// The slot of the string PATTERN's compilation: first the one the same
+    /// object had last, if its text is still that one's, else by its text.
+    #[inline]
+    fn regexp_slot(&mut self, pattern: Value, posix: bool, key: Translation) -> Option<usize> {
+        let view = self.str_view(pattern)?;
+        if let Some((slot, entry)) = self.mutator_rest.regexp_cache.recent(pattern)
+            && entry.is(EmacsStr::new(view.bytes, view.multibyte), posix, key)
+            && (!entry.spaced || self.spaces_stay())
+        {
+            return Some(slot);
+        }
+        let slot = self.mutator_rest.regexp_cache.find(self.unexpanded_pattern(pattern)?, posix, key)?;
+        self.mutator_rest.regexp_cache.keep_recent(pattern, slot);
+        Some(slot)
     }
 
     #[inline]
     pub(super) fn regexp_plain_hit(&mut self, pattern: Value, posix: bool, key: Translation, target: Option<bool>) -> Option<PatternId> {
-        let slot = self.mutator_rest.regexp_cache.find_plain(self.unexpanded_pattern(pattern)?, posix, key)?;
-        self.mutator_rest.regexp_cache.touch(slot, target)
+        let slot = self.regexp_slot(pattern, posix, key)?;
+        let cache = &mut self.mutator_rest.regexp_cache;
+        if cache.entries[slot].as_ref().is_none_or(|entry| entry.compiled.reads_lookup()) { return None; }
+        cache.touch(slot, target)
     }
 
     /// PATTERN for a search of MULTIBYTE text, for the longest match when
@@ -125,9 +150,7 @@ impl Vm {
         folded: bool,
     ) -> SearchResult<PatternId> {
         let key = if folded { Translation::Standard } else { Translation::None };
-        let slot = self.unexpanded_pattern(pattern)
-            .and_then(|view| self.mutator_rest.regexp_cache.find(view, posix, key));
-        if let Some(id) = slot.and_then(|slot| self.mutator_rest.regexp_cache.touch(slot, Some(multibyte))) {
+        if let Some(id) = self.regexp_slot(pattern, posix, key).and_then(|slot| self.mutator_rest.regexp_cache.touch(slot, Some(multibyte))) {
             return Ok(id);
         }
         let pattern = self.regexp_input(pattern)?;
