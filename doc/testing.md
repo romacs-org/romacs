@@ -17,6 +17,10 @@ working on a branch and landing it.
 suites, runtime Lisp lint and focused ERT suites. It checks affected source
 inventories and VM source rules. Changes to `subr.el` and `files.el` also
 run named Rust readers and bootstrap checks, which may need a build.
+Rust builds incrementally with the `stage` profile. Tests that measure
+instructions, stack or machine code need the gate build, so quick leaves
+them out and says how many the package has. It runs a package in that build when you change one of
+their integration test files. Run those your change affects as below.
 Other Lisp edits stay on the Lisp and Python path. For changes to other
 pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
 tests explicitly or expect their form counts to be checked at the full gate.
@@ -119,9 +123,6 @@ Check new lint findings with
   unmatched and entirely skipped or filtered inputs make the run incomplete
   (runner exit 2). Other suites still run and failures take precedence (exit 1).
   Keep `make check` for acceptance.
-- For `romacs-deftest` files in [the Romacs suite](../test/romacs/romacs-test/)
-  use `python3 tools/test-elisp` with file arguments, `--test` or `--match`.
-  Use `--core` for the bare VM.
 - For a single ERT case, pass the file and test name to the runner, for example
   `python3 tools/test-ert --file test/romacs/lisp/process-read-tests.el --selector '(member process-read-carries-an-unfinished-character)'`.
 - For a suite run `make check-list` to find modules. Run one with

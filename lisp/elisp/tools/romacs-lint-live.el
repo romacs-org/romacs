@@ -27,7 +27,7 @@
 (defvar isolate-boot)
 
 (defcustom romacs-lint-live t
-  "Whether to check a file of Emacs Lisp as you edit it."
+  "Whether to check a file of Lisp as you edit it."
   :type 'boolean
   :safe #'booleanp
   :group 'lisp)
@@ -253,7 +253,7 @@ the next request tries again."
 
 ;;;###autoload
 (defun romacs-lint-live-flymake (report &rest _)
-  "Check this Emacs Lisp buffer in a worker and REPORT its problems.
+  "Check this Lisp buffer in a worker and REPORT its problems.
 A member of `flymake-diagnostic-functions'.  A request that arrives while
 a worker reads an earlier text is answered from that text once it is
 read, then from the text of then."

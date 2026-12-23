@@ -1,4 +1,4 @@
-;;; window.el --- GNU Emacs window commands aside from those written in C  -*- lexical-binding:t -*-
+;;; window.el --- window commands aside from the built-in primitives  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-2026 Free Software Foundation, Inc.
 
@@ -441,7 +441,7 @@ and `ignore-window-parameters' is nil.  Return nil in any other case."
 ;; This must go to C, finally (or get removed).
 (defconst window-safe-min-height 1
   "The absolute minimum number of lines of any window.
-Anything less might crash Emacs.")
+Anything less might crash Romacs.")
 
 (defun window-safe-min-pixel-height (&optional window)
   "Return the absolute minimum pixel height of WINDOW."
@@ -473,7 +473,7 @@ shorter, explicitly specify the SIZE argument of that function."
 ;; This must go to C, finally (or get removed).
 (defconst window-safe-min-width 2
   "The absolute minimum number of columns of a window.
-Anything less might crash Emacs.")
+Anything less might crash Romacs.")
 
 (defun window-safe-min-pixel-width (&optional window)
   "Return the absolute minimum pixel width of WINDOW."
@@ -1452,7 +1452,7 @@ If the value is `height', then only the window's height is fixed.
 If the value is `width', then only the window's width is fixed.
 Any other non-nil value fixes both the width and the height.
 
-Emacs won't change the size of any window displaying that buffer,
+Romacs won't change the size of any window displaying that buffer,
 unless it has no other choice (like when deleting a neighboring
 window).")
 
@@ -1464,7 +1464,7 @@ of WINDOW's body.
 
 PRESERVE t means to preserve the current height/width of WINDOW's
 body in frame and window resizing operations whenever possible.
-The height/width of WINDOW will change only if Emacs has no other
+The height/width of WINDOW will change only if Romacs has no other
 choice.  Resizing a window whose height/width is preserved never
 throws an error.
 
@@ -4223,7 +4223,7 @@ specified coordinates."
 
 (defcustom delete-window-choose-selected 'mru
   "How to choose a frame's selected window after window deletion.
-When a frame's selected window gets deleted, Emacs has to choose
+When a frame's selected window gets deleted, Romacs has to choose
 another live window on that frame to serve as its selected
 window.  This option controls the window that is selected in such
 a situation.
@@ -4653,7 +4653,7 @@ to that buffer.
 Since `switch-to-prev-buffer' is called by `bury-buffer',
 `replace-buffer-in-windows' and `quit-restore-window' among
 others, customizing this option may also affect the behavior of
-Emacs when a window is quit or a buffer gets buried or killed.
+Romacs when a window is quit or a buffer gets buried or killed.
 
 The value of this option is consulted by `switch-to-next-buffer'
 as well.  In that case, if this option specifies a function, it
@@ -7012,7 +7012,7 @@ affected by this variable.
 This option is provided for backward compatibility only.  New
 code should use a `pop-up-frame-parameters' action alist entry in
 `display-buffer-alist' instead.  See Info node `(elisp) Choosing
-Window Options' in the Emacs Lisp manual."
+Window Options' in the Lisp manual."
   :type '(repeat (cons :format "%v"
 		       (symbol :tag "Parameter")
 		       (sexp :tag "Value")))
@@ -7287,7 +7287,7 @@ ignored.
 This variable is provided for backward compatibility only and
 should not be used in new code.  Customize `display-buffer-alist'
 instead.  See Info node `(elisp) Choosing Window Options' in the
-Emacs Lisp manual for an example.
+Lisp manual for an example.
 
 See also `same-window-regexps'."
  :type '(repeat (string :format "%v"))
@@ -7307,7 +7307,7 @@ the buffer name.  This is for compatibility with
 This variable is provided for backward compatibility only and
 should not be used in new code.  Customize `display-buffer-alist'
 instead.  See Info node `(elisp) Choosing Window Options' in the
-Emacs Lisp manual for an example.
+Lisp manual for an example.
 
 See also `same-window-buffer-names'."
   :type '(repeat (regexp :format "%v"))
@@ -7346,7 +7346,7 @@ This variable is provided mainly for backward compatibility and
 should not be used in new code.  To make `display-buffer' behave
 as if this were t, customize `display-buffer-base-action'
 instead.  See Info node `(elisp) Choosing Window Options' in the
-Emacs Lisp manual for an example."
+Lisp manual for an example."
   :type '(choice
 	  (const :tag "Never" nil)
 	  (const :tag "On graphic displays only" graphic-only)
@@ -7379,7 +7379,7 @@ This variable is provided mainly for backward compatibility and
 should not be used in new code.  To make `display-buffer' behave
 as if this were t, customize `display-buffer-base-action'
 instead.  See Info node `(elisp) Choosing Window Options' in the
-Emacs Lisp manual for an example."
+Lisp manual for an example."
   :type 'boolean
   :group 'windows)
 
@@ -7487,7 +7487,7 @@ hold:
 				(if mode-line-format 2 1))))))))))
 
 (defcustom split-window-preferred-direction 'longest
-  "The first direction tried when Emacs needs to split a window.
+  "The first direction tried when Romacs needs to split a window.
 This variable controls in which order `split-window-sensibly' will try
 to split the window.  That order specially matters when both dimensions
 of the frame are long enough to be split according to
@@ -7541,7 +7541,7 @@ tall as they are wide."
 (defun split-window-sensibly (&optional window)
   "Split WINDOW in a way suitable for `display-buffer'.
 The variable `split-window-preferred-direction' prescribes an order of
-directions in which Emacs should try to split WINDOW.  If that order
+directions in which Romacs should try to split WINDOW.  If that order
 mandates starting with a vertical split, and `split-height-threshold'
 specifies an integer that is at least as large a WINDOW's height, split
 WINDOW into two windows one below the other and return the lower one.
@@ -8156,8 +8156,7 @@ For instance:
 
 Buffer display can be further customized to a very high degree;
 the rest of this docstring explains some of the many
-possibilities, and also see Info node `(emacs)Window Choice' for
-more information.
+possibilities.
 
 BUFFER-OR-NAME must be a buffer or a string naming a live buffer.
 Return the window chosen for displaying that buffer, or nil if no
@@ -10073,7 +10072,7 @@ FROM and TO are the buffer positions to determine the size to fit
 to, see `window-text-pixel-size'.  The remaining arguments are as
 for `fit-frame-to-buffer'."
   (unless (fboundp 'display-monitor-attributes-list)
-    (user-error "Cannot resize frame in non-graphic Emacs"))
+    (user-error "Cannot resize frame in non-graphic Romacs"))
   (setq frame (window-normalize-frame frame))
   (when (window-live-p (frame-root-window frame))
     (let* ((char-width (frame-char-width frame))
@@ -11281,17 +11280,17 @@ Otherwise, consult the value of `truncate-partial-width-windows'
 
 (defcustom window-adjust-process-window-size-function
   'window-adjust-process-window-size-smallest
-  "Control how Emacs chooses inferior process window sizes.
-Emacs uses this function to tell processes the space they have
+  "Control how Romacs chooses inferior process window sizes.
+Romacs uses this function to tell processes the space they have
 available for displaying their output.  After each window
-configuration change, Emacs calls the value of
+configuration change, Romacs calls the value of
 `window-adjust-process-window-size-function' for each process
 with a buffer being displayed in at least one window.
 This function is responsible for combining the sizes of the
 displayed windows and returning a cons (WIDTH . HEIGHT)
-describing the width and height with which Emacs will call
+describing the width and height with which Romacs will call
 `set-process-window-size' for that process.  If the function
-returns nil, Emacs does not call `set-process-window-size'.
+returns nil, Romacs does not call `set-process-window-size'.
 
 This function is called with the process buffer as the current
 buffer and with two arguments: the process and a list of windows

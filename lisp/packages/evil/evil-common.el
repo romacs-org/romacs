@@ -925,7 +925,7 @@ See also `evil-save-goal-column'."
 (defmacro evil-ensure-column (&rest body)
   "Execute BODY so that column after execution is correct.
 If `evil-start-of-line' is nil, treat BODY as if it were a `next-line' command.
-This mostly copies the approach of Emacs' `line-move-1', but is modified
+This mostly copies the approach of `line-move-1', but is modified
 so it is more compatible with Evil's notion of EOL tracking."
   (declare (indent defun) (debug t))
   `(progn
@@ -3667,10 +3667,10 @@ transformations, usually `regexp-quote' or `replace-quote'."
 (defconst evil-regexp-magic "[][(){}<>_dDsSxXoOaAlLuUwWyY.*+?=^$`|nrtb0-9]")
 
 (defun evil-transform-vim-style-regexp (regexp)
-  "Transform vim-style backslash codes to Emacs regexp.
+  "Transform vim-style backslash codes to Lisp regexp.
 This includes the backslash codes \\d, \\D, \\s, \\S, \\x, \\X,
 \\o, \\O, \\a, \\A, \\l, \\L, \\u, \\U and \\w, \\W. The new
-codes \\y and \\Y can be used instead of the Emacs code \\s and
+codes \\y and \\Y can be used instead of the Lisp codes \\s and
 \\S which have a different meaning in Vim-style."
   (car
    (car
@@ -3788,7 +3788,7 @@ REST is the unparsed remainder of TO."
 Return a list suitable for `perform-replace' if necessary, the
 original string if not. Currently the following magic characters
 in replacements are supported: 0-9&#lLuUrnbt,
-The magic character , (comma) start an Emacs-lisp expression."
+The magic character , (comma) starts a Lisp expression."
   (when (stringp to)
     (save-match-data
       (cons 'replace-eval-replacement

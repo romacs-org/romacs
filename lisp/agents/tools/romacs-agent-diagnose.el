@@ -173,7 +173,7 @@ and read its result in a later call; or give it a larger budgetMs"
             :guide "isolate-spawn"))))
 
 (defun romacs-agent-diagnose--absent (err _frames)
-  "A GNU primitive Romacs leaves out by design (`romacs-absent-functions')."
+  "A primitive Romacs leaves out by design (`romacs-absent-functions')."
   (when-let* (((memq 'void-function (get (car err) 'error-conditions)))
               (instead (alist-get (cadr err) romacs-absent-functions)))
     (list :cause (format "`%s' is absent from Romacs by design" (cadr err))
@@ -287,7 +287,7 @@ a secret's redacted.  Evaluated frame previews in :form print as
 `fn(args)' rather than runnable Lisp `(fn args)'.  :cause, :next and
 :guide come from the first of `romacs-agent-diagnose-patterns' that
 knows ERR, nil when none does: a call past its budget (a synchronous
-wait, or work), a GNU primitive absent by design, a session's id or
+wait, or work), a primitive absent by design, a session's id or
 title passed where its record is wanted, an agent internal that is not
 there, what the image knew as the signal was made, a missing `require',
 a macro called as a function."

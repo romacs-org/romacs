@@ -71,7 +71,7 @@
 
 (defun romacs-evil-lookup ()
   "Look up documentation for the item at point.
-In Emacs Lisp modes, describe the symbol or enclosing call with
+In Lisp modes, describe the symbol or enclosing call with
 `describe-symbol'.  Otherwise use mode-specific local help or ElDoc,
 then `man' with the entry at point when available, or signal a
 `user-error'."

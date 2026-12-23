@@ -196,7 +196,7 @@ split-window-right) will restore the layout after exiting the edit buffer."
 	  (const reorganize-frame)))
 
 (defvar org-src-mode-hook nil
-  "Hook run after Org switched a source code snippet to its Emacs mode.
+  "Hook run after Org switched a source code snippet to its major mode.
 \\<org-mode-map>
 This hook will run:
 - when editing a source code snippet with `\\[org-edit-special]'
@@ -256,7 +256,7 @@ a string or a symbol, without the \"-mode\" suffix.
 
 For many languages this is simple, but for language where this is
 not the case, this variable provides a way to simplify things on
-the user side.  For example, there is no `ocaml-mode' in Emacs,
+the user side.  For example, there is no `ocaml-mode' in Romacs,
 but the mode to use is `tuareg-mode'."
   :group 'org-edit-structure
   :package-version '(Org . "9.8")
@@ -692,7 +692,7 @@ Leave point in edit buffer."
 (defvar org-src-fontify-natively) ; Defined in org.el
 (defun org-src-font-lock-fontify-block (lang start end)
   "Fontify code block between START and END using LANG's syntax.
-This function is called by Emacs's automatic fontification, as long
+This function is called by automatic fontification, as long
 as `org-src-fontify-natively' is non-nil."
   (let ((modified (buffer-modified-p)) native-tab-width)
     (remove-text-properties start end '(face nil))

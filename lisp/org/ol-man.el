@@ -39,7 +39,7 @@
 			 :store #'org-man-store-link)
 
 (defcustom org-man-command 'man
-  "The Emacs command to be used to display a man page."
+  "The command to be used to display a man page."
   :group 'org-link
   :type '(choice (const man) function))
 

@@ -169,7 +169,7 @@ If this contains a %s, that will be replaced by the matching rule."
     ((,(rx ".dir-locals" (? "-2") ".el") . "Directory Local Variables")
      nil
      ";;; Directory Local Variables         -*- no-byte-compile: t; -*-\n"
-     ";;; For more information see (info \"(emacs) Directory Variables\")\n\n"
+     "\n"
      "(("
      '(setq v1 (let ((modes '("nil")))
                  (mapatoms (lambda (mode)
@@ -189,7 +189,7 @@ If this contains a %s, that will be replaced by the matching rule."
      (completing-read "Value to set it to: " nil)
      "))))\n")
 
-    (("\\.el\\'" . "Emacs Lisp header")
+    (("\\.el\\'" . "Lisp header")
      "Short description: "
      ";;; " (file-name-nondirectory (buffer-file-name)) " --- " str
      (make-string (max 2 (- 80 (current-column) 27)) ?\s)
@@ -326,7 +326,7 @@ Elements look like (CONDITION . ACTION) or ((CONDITION . DESCRIPTION) . ACTION).
 CONDITION may be a regexp that must match the new file's name, or it
 may be a symbol that must match the major mode for this element to apply.
 CONDITION can also be a custom predicate of no arguments declared
-with (predicate FUNCTION).  Emacs will insert the text if the
+with (predicate FUNCTION).  Romacs will insert the text if the
 predicate function returns non-nil.
 Only the first matching element is effective.
 Optional DESCRIPTION is a string for filling `auto-insert-prompt'.

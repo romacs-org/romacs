@@ -1,4 +1,4 @@
-;;; eieio.el --- Enhanced Implementation of Emacs Interpreted Objects  -*- lexical-binding:t -*-
+;;; eieio.el --- Enhanced Implementation of Interpreted Objects  -*- lexical-binding:t -*-
 ;;;              or maybe Eric's Implementation of Emacs Interpreted Objects
 
 ;; Copyright (C) 1995-2026 Free Software Foundation, Inc.
@@ -903,7 +903,7 @@ Ignored if `eieio-print-indentation' is nil.")
 (defvar eieio-print-object-name t
   "When non-nil write the object name in `object-write'.
 Does not affect objects subclassing `eieio-named'.  Note that
-Emacs<26 requires that object names be present.")
+old readers of these files require object names to be present.")
 
 (cl-defgeneric object-write (this &optional comment)
   "Write out object THIS to the current stream.

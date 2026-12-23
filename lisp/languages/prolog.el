@@ -1765,7 +1765,7 @@ Argument OUTPUT is a name of the output file."
                           ;; `prolog-parse-sicstus-compilation-errors'
                           ;; finds the real file instead of the temporary one.
                           ;; Also fixes the line numbers.
-                          (format "Added by Emacs: {processing %s...}\n%s%d-%d"
+                          (format "Added by Romacs: {processing %s...}\n%s%d-%d"
                                   prolog-consult-compile-real-file
                                   (match-string 1 output)
                                   (+ prolog-consult-compile-first-line
@@ -3411,7 +3411,7 @@ PREFIX is the prefix of the search regexp."
 (defun prolog-inferior-menu ()
   "Create the menus for the Prolog inferior buffer.
 This menu is dynamically created because one may change systems during
-the life of an Emacs session."
+the life of a Romacs session."
   (declare (obsolete nil "28.1"))
   nil)
 

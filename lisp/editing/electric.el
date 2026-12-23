@@ -618,7 +618,7 @@ Otherwise, the mode leaves text paragraphs alone."
 (defcustom electric-quote-context-sensitive nil
   "Non-nil means to replace \\=' with an electric quote depending on context.
 If `electric-quote-context-sensitive' is non-nil and `electric-quote-mode'
-is enabled, as you type Emacs replaces \\=' and \\='\\=' with an opening
+is enabled, as you type Romacs replaces \\=' and \\='\\=' with an opening
 quote after a line break, whitespace, opening parenthesis, or quote and
 leaves \\=` alone.
 
@@ -629,7 +629,7 @@ The replacing quote character is defined by `electric-quote-chars'."
 (defcustom electric-quote-replace-double nil
   "Non-nil means to replace \" with an electric double quote.
 If `electric-quote-replace-double' is non-nil and `electric-quote-mode'
-is enabled, as you type Emacs replaces \" with an opening double quote
+is enabled, as you type Romacs replaces \" with an opening double quote
 after a line break, whitespace, opening parenthesis, or quote, and with
 a closing double quote otherwise.
 
@@ -641,11 +641,11 @@ The replacing double quote characters are defined by
 (defcustom electric-quote-replace-consecutive t
   "Non-nil means to replace a pair of single quotes with a double quote.
 If `electric-quote-replace-consecutive' is non-nil and
-`electric-quote-mode' is enabled, as you type Emacs replaces two single
+`electric-quote-mode' is enabled, as you type Romacs replaces two single
 quotes with the corresponding double quote when the second quote of the
 pair is entered (i.e. by typing \\=` or \\=') by default.  For example,
 with the default setting of `electric-quote-chars', if you type
-\\=`\\=`, Emacs replaces both characters with a single “.
+\\=`\\=`, Romacs replaces both characters with a single “.
 
 If this option is nil, the single quotes are not altered.
 
@@ -658,7 +658,7 @@ The replacing double quote characters are defined by
 
 (defvar electric-quote-inhibit-functions ()
   "List of functions that should inhibit electric quoting.
-When `electric-quote-mode' is enabled, Emacs will call these functions
+When `electric-quote-mode' is enabled, Romacs will call these functions
 in order after the user has typed an \\=` or \\=' character (or a \"
 character if `electric-quote-replace-double' is non-nil).  If one of
 them returns non-nil, electric quote substitution is inhibited.  The

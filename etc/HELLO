@@ -4,7 +4,7 @@ Text-Width: 72
 This is a list of ways to write a <x-color><param>orange red</param>"hello"</x-color> greeting using
 various scripts.  It is not intended to be comprehensive,
 but to demonstrate some of the character sets and writing
-systems that Emacs supports.  Look for the script used to
+systems that Romacs supports.  Look for the script used to
 write your language, to see if it is supported.
 
 
@@ -49,7 +49,7 @@ Devanagari (देवनागरी)	नमस्ते / नमस्कार
 Dutch (Nederlands)	Hallo / Dag
 Efik  /ˈɛfɪk/	Mɔkɔm
 Egyptian Hieroglyphs (𓂋𓏤𓈖𓆎𓅓‌𓏏𓊖)	𓅓𓊵𓏏𓊪, 𓇍𓇋𓂻𓍘𓇋
-Emacs	emacs --no-splash -f view-hello-file
+Romacs	romacs -f view-hello-file
 Emoji	👋
 English /ˈɪŋɡlɪʃ/	Hello
 Esperanto	Saluton (Eĥoŝanĝo ĉiuĵaŭde)

@@ -142,5 +142,5 @@ pub fn lisp_subdirs_recipe(dir: &std::path::Path) -> String {
 /// # Errors
 /// Returns an error if the host cannot resolve the directory.
 pub fn lisp_root(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    romacs_vm::host::canonicalize(dir).map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))
+    romacs_vm::host::canonicalize(dir).map_err(|e| format!("Lisp directory {}: {e}", dir.display()))
 }

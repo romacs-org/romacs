@@ -182,7 +182,7 @@ anniversary class and format is either:
 2) A function to be called with three arguments: NAME YEARS SUFFIX
    (string int string) returning a string for the diary or nil.
 
-3) An Emacs Lisp form that should evaluate to a string (or nil) in the
+3) A Lisp form that should evaluate to a string (or nil) in the
    scope of variables NAME, YEARS and SUFFIX (among others)."
   :type '(alist :key-type   (string   :tag "Class")
 		:value-type (function :tag "Function"))

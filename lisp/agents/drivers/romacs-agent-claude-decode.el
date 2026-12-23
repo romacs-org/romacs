@@ -98,10 +98,10 @@ UNNAMED: LINE's prompt is the first to name the session."
               ("user" (romacs-agent--claude-user-events line parent compacting))
               ("result" (let ((api-error (plist-get context :api-error))
                               (refused (plist-get context :refused)))
-                          ;; Its turn's error and refusal end with it.
-                          (append (and api-error (list (list :type 'handshake :state (list :api-error nil))))
-                                  (and refused (list (list :type 'handshake :state (list :refused nil))))
-                                  (romacs-agent--claude-result-events line api-error refused))))
+                          ;; A replay may lack the user line.  A result proves work,
+                          ;; but even a refused launch can send one before it is ready.
+                          (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
+                                (romacs-agent--claude-result-events line api-error refused))))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
                                                    (gethash "request_id" line) (gethash "request" line)))
@@ -185,7 +185,7 @@ subagent's: no event."
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
-    ("init" (list (list :type 'session :model (gethash "model" line)
+    ("init" (list (list :type 'session :turn-open t :model (gethash "model" line)
                         :harness-session (gethash "session_id" line)
                         :permission-mode (gethash "permissionMode" line)
                         :mcp (gethash "mcp_servers" line))))

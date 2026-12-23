@@ -57,7 +57,7 @@ modules may have a simple template to begin with."
 
 ;;; User Variables:
 
-(defcustom eshell-banner-message "Welcome to the Emacs shell\n\n"
+(defcustom eshell-banner-message "Welcome to the Romacs shell\n\n"
   "The banner message to be displayed when Eshell is loaded.
 This can be any sexp, and should end with at least two newlines."
   :type 'sexp

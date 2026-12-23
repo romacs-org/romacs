@@ -295,7 +295,7 @@ followed by the first character of the construct.
   \\[m2-var] var           \\[m2-while] while
   \\[m2-export] export        \\[m2-import] import
   \\[m2-begin-comment] begin-comment \\[m2-end-comment] end-comment
-  \\[suspend-emacs] suspend Emacs     \\[m2-toggle] toggle
+  \\[suspend-emacs] suspend Romacs    \\[m2-toggle] toggle
   \\[m2-compile] compile           \\[m2-next-error] next-error
   \\[m2-link] link
 

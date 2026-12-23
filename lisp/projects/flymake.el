@@ -718,9 +718,9 @@ arguments:
 * the remaining arguments are keyword-value pairs in the
   form (:KEY VALUE :KEY2 VALUE2...).
 
-GNU's Flymake may tell what changed since the last call by the keywords
-`:recent-changes', `:changes-start' and `:changes-end'.  This one never
-does, which means what it does there on a first call: check it all.
+The keywords `:recent-changes', `:changes-start' and `:changes-end',
+which say what changed since the last call, are never passed, so a
+backend checks the whole buffer each time.
 
 Whenever Flymake or the user decides to re-check the buffer, backend
 functions are called as detailed above and are expected to initiate this
@@ -1251,7 +1251,7 @@ Interactively, with a prefix arg, FORCE is t."
 (define-minor-mode flymake-mode
   "Toggle Flymake mode on or off.
 
-Flymake is an Emacs minor mode for on-the-fly syntax checking.
+Flymake is a minor mode for on-the-fly syntax checking.
 Flymake collects diagnostic information from multiple sources,
 called backends, and visually annotates the buffer with the
 results.

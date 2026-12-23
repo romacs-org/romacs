@@ -43,7 +43,7 @@ buffer more like the file, not less."
 
 (defun romacs--relocated (positions function)
   "Call FUNCTION, then return POSITIONS where markers at them moved.
-A nil position stays nil.  These are GNU's preserve and start/end markers
+A nil position stays nil.  These are preserve and start/end markers
 \(PRESERVE_VALUE, PRESERVE_START_END): not insertion types, unchained
 after the hooks and left to the collector after a non-local exit."
   ;; Loops, not `mapcar': this runs around every change that has a hook.
@@ -124,7 +124,7 @@ that the change cannot reach the buffer that is current instead."
 
 (defun romacs--before-change (buffer beg end modification-hooks
                                      &optional undoable preserve)
-  "Run what GNU runs before changing BEG..END of BUFFER.
+  "Run what comes before changing BEG..END of BUFFER.
 prepare_to_modify_buffer first calls `undo-auto--undoable-change' when
 UNDOABLE.  Then, unless `inhibit-modification-hooks':
 verify_interval_modification calls each function of each
@@ -139,7 +139,7 @@ all with `inhibit-modification-hooks' bound to t.  A non-local exit from
 
 The value is (PRESERVE . OVERLAYS): the position PRESERVE (nil for none)
 where the modification, first-change, before-change and overlay hooks
-moved it, as GNU's preserve_ptr, and the overlays' hooks found, as
+moved it, as preserve_ptr, and the overlays' hooks found, as
 \(PROP . OVERLAY) pairs, which signal_after_change runs again."
   (with-current-buffer buffer
     (when undoable (undo-auto--undoable-change))
@@ -191,7 +191,7 @@ OVERLAYS' hooks and, after an insertion, the text's insert hooks BEHIND
 and IN-FRONT with BEG and END, all with `inhibit-modification-hooks'
 bound to t.  A non-local exit from `after-change-functions' resets it to nil.
 Under `combine-after-change-calls' the change is recorded for
-`combine-after-change-execute' instead, when GNU defers it."
+`combine-after-change-execute' instead, when it is deferred."
   (with-current-buffer buffer
     (cond
      (inhibit-modification-hooks nil)
@@ -242,7 +242,7 @@ or has no overlays."
 (defun romacs--defer-after-change (beg end length)
   "Record the current buffer's change of BEG..END, which replaced LENGTH
 characters, as signal_after_change does, after running the changes
-deferred in another buffer.  GNU's end count is the buffer's size past
+deferred in another buffer.  The end count is the buffer's size past
 END less LENGTH, so a deletion's combined end falls before its start."
   (if (and romacs--combined-changes
            (not (eq (current-buffer) romacs--combined-changes-buffer)))
@@ -367,7 +367,7 @@ it might not have been simple."
 (defun romacs--casify-noncontiguous (function)
   "casefiddle.c casify_pnc_region: FUNCTION, a region casing command, on
 each (BEG . END) of the bounds `region-extract-function' gives.
-A circular list of bounds signals `circular-list' where GNU's FOR_EACH_TAIL
+A circular list of bounds signals `circular-list' where FOR_EACH_TAIL
 does (lisp.h): the tortoise stays at the head, and moves up to the tail
 after 4096 steps and each later power of two, until the tail meets it."
   (let* ((bounds (funcall region-extract-function 'bounds))
@@ -431,11 +431,11 @@ Return the runs to change, last first, or t if comparison was abandoned."
   "The rest of editfns.c `replace-region-contents' once BEG..END is valid.
 A function SOURCE is called with the buffer narrowed to BEG..END.  When
 either text is empty, or MAX-SECS or MAX-COSTS is 0, the region is
-replaced whole.  Otherwise the change runs GNU's comparison finds replace
-just what differs, last first, each a replace_range with modification
+replaced whole.  Otherwise a comparison finds just what differs and the
+change replaces that, last first, each a replace_range with modification
 hooks bound off, inside one undo boundary and one before- and
 after-change for the whole region; a comparison past MAX-SECS replaces
-the region whole and gives nil.  The pinned GNU passes INHERIT as
+the region whole and gives nil.  INHERIT is passed as
 replace_range's adjust-match-data flag, not its inherit flag: the
 replacement inherits no properties, and INHERIT moves the match data."
   (when (functionp source)

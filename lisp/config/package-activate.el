@@ -1,4 +1,4 @@
-;;; package-activate.el --- Core of the Emacs Package Manager -*- lexical-binding:t -*-
+;;; package-activate.el --- Core of the Romacs package manager -*- lexical-binding:t -*-
 
 ;; Copyright (C) 2007-2026 Free Software Foundation, Inc.
 
@@ -268,7 +268,7 @@ return it."
           pkg-desc)))))
 
 (defun package-load-all-descriptors ()
-  "Load descriptors for installed Emacs Lisp packages.
+  "Load descriptors for installed Lisp packages.
 This looks for package subdirectories in `package-user-dir' and
 `package-directory-list'.  The variable `package-load-list'
 controls which package subdirectories may be loaded.
@@ -308,7 +308,7 @@ Return the max version (as a string) if the package is held at a lower version."
           (t (error "Invalid element in `package-load-list'")))))
 
 (defun package-built-in-p (package &optional min-version)
-  "Return non-nil if PACKAGE is built-in to Emacs.
+  "Return non-nil if PACKAGE is built in to Romacs.
 Optional arg MIN-VERSION, if non-nil, should be a version list
 specifying the minimum acceptable version."
   (if (package-desc-p package) ;; was built-in and then was converted
@@ -539,7 +539,7 @@ the `Version:' header."
 
 (defcustom package-autosuggest-style 'mode-line
   "Style of showing suggestions of `package-autosuggest-mode'.
-If the value is `mode-line' (default), Emacs indicates the availability
+If the value is `mode-line' (default), Romacs indicates the availability
 of suggested packages as a button on the mode line.  The value `always'
 means prompt the user in the minibuffer every time a suggestion is available.
 The value `message' means display an echo-area message about the existence
@@ -557,9 +557,9 @@ session, consider customizing the `package-autosuggest-once' user option."
 
 (defcustom package-autosuggest-once nil
   "Non-nil means show automatic suggestion for each package only once.
-If this variable is non-nil, Emacs will show an automatic suggestion
+If this variable is non-nil, Romacs will show an automatic suggestion
 to install a certain package only once per session, and will not repeat
-the suggestion to install the same package until you restart Emacs.
+the suggestion to install the same package until you restart Romacs.
 The default value is nil, which means show the suggestions as many times
 as the criteria for suggesting it are fulfilled.
 
@@ -670,7 +670,7 @@ This function is intended for addition to `after-change-major-mode-hook'."
 ;;;###autoload
 (define-minor-mode package-autosuggest-mode
   "Enable automatic suggestions for installing add-on packages.
-When this minor mode is turned on, Emacs will suggest installing
+When this minor mode is turned on, Romacs will suggest installing
 add-on packages from ELPA whenever it determines that the buffer's
 contents and editing could benefit from a better major mode.
 

@@ -1,4 +1,4 @@
-;;; pp.el --- pretty printer for Emacs Lisp  -*- lexical-binding: t -*-
+;;; pp.el --- pretty printer for Lisp  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1989, 1993, 2001-2026 Free Software Foundation, Inc.
 
@@ -27,7 +27,7 @@
 (require 'cl-lib)
 
 (defgroup pp nil
-  "Pretty printer for Emacs Lisp."
+  "Pretty printer for Lisp."
   :prefix "pp-"
   :group 'lisp)
 
@@ -68,10 +68,10 @@ In both cases, the function can presume that the buffer is setup for
 Lisp syntax."
   :type '(choice
           (const :tag "Fit within `fill-column'" pp-fill)
-          (const :tag "Emacs<29 algorithm, fast and good enough" pp-28)
+          (const :tag "Older algorithm, fast and good enough" pp-28)
           (const :tag "Work hard for code (slow on large inputs)"
                  pp-emacs-lisp-code)
-          (const :tag "Work hard for code if `pp-use-max-width' non-nil, else as in Emacs<29"
+          (const :tag "Work hard for code if `pp-use-max-width' non-nil, else the older one"
                  pp-29)
           (function :tag "Custom function"))
   :version "30.1")
@@ -123,7 +123,7 @@ and should pretty print it at point into the current buffer."
 
 (defun pp-29 (beg-or-sexp &optional end) ;FIXME: Better name?
   "Prettify the current region with printed representation of a Lisp object.
-Uses the pretty-printing algorithm that was standard in Emacs 29,
+Uses the pretty-printing algorithm that `pp-fill' replaced,
 which, depending on `pp-use-max-width', will either use `pp-28'
 or `pp-emacs-lisp-code'."
   (if pp-use-max-width
@@ -278,7 +278,7 @@ it inserts and pretty-prints that arg at point."
 
 (defun pp-28 (beg &optional end)        ;FIXME: Better name?
   "Prettify the current region with printed representation of a Lisp object.
-Uses the pretty-printing algorithm that was standard before Emacs 30.
+Uses the oldest and simplest of the pretty-printing algorithms.
 Non-interactively can also be called with a single argument, in which
 case that argument will be inserted pretty-printed at point."
   (interactive "r")
@@ -397,7 +397,7 @@ space available between point and the window margin."
 (defun pp-eval-expression (expression &optional insert-value)
   "Evaluate EXPRESSION and pretty-print its value.
 Also add the value to the front of the list in the variable `values'.
-When called interactively, read an Emacs Lisp expression.
+When called interactively, read a Lisp expression.
 With a prefix argument (when called from Lisp, with optional argument
 INSERT-VALUE non-nil), insert the value into the current buffer instead
 of displaying it in the echo area or a temporary buffer."
@@ -466,7 +466,7 @@ Ignores leading comment characters."
 
 ;;;###autoload
 (defun pp-emacs-lisp-code (sexp &optional end)
-  "Insert SEXP into the current buffer, formatted as Emacs Lisp code.
+  "Insert SEXP into the current buffer, formatted as Lisp code.
 Use the `pp-max-width' variable to control the desired line length.
 Note that this could be slow for large SEXPs.
 Can also be called with two arguments, in which case they're taken to be

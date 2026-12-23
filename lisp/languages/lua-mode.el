@@ -624,7 +624,7 @@ This function replaces previous prefix-key binding with a new one."
 (defun lua--containing-double-hyphen-start-pos ()
   "Return position of the beginning comment delimiter (--).
 
-Emacs syntax framework does not consider comment delimiters as
+Romacs syntax framework does not consider comment delimiters as
 part of the comment itself, but for this package it is useful to
 consider point as inside comment when it is between the two hyphens"
   (and (eql (char-before) ?-)

@@ -222,7 +222,7 @@ contains the name of the directory which the buffer is visiting.")
 (defcustom uniquify-dirname-transform #'identity
   "Function to transform buffer's directory name when uniquifying buffer's name.
 
-When `uniquify-buffer-name-style' is non-nil, Emacs makes buffer
+When `uniquify-buffer-name-style' is non-nil, Romacs makes buffer
 names unique by adding components of the buffer's directory name
 until the resulting name is unique.  This function is used to
 transform the buffer's directory name during this uniquifying

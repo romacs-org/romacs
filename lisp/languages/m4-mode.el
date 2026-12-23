@@ -1,4 +1,4 @@
-;;; m4-mode.el --- m4 code editing commands for Emacs  -*- lexical-binding:t -*-
+;;; m4-mode.el --- m4 code editing commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1996-1997, 2001-2026 Free Software Foundation, Inc.
 
@@ -39,7 +39,7 @@
 ;;; Code:
 
 (defgroup m4 nil
-  "m4 code editing commands for Emacs."
+  "m4 code editing commands."
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
   :prefix "m4-"
   :group 'languages)

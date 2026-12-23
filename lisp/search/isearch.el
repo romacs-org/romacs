@@ -61,7 +61,6 @@
 (defgroup isearch nil
   "Incremental search minor mode."
   :link '(emacs-commentary-link "isearch")
-  :link '(custom-manual "(emacs)Incremental Search")
   :prefix "isearch-"
   :prefix "search-"
   :group 'matching)
@@ -2593,8 +2592,7 @@ regexp from the last search and the face from `hi-lock-read-face-name'."
 
 An input item is the result of a command that pushes a new state
 of isearch (as recorded by the `isearch--state' structure) to
-`isearch-cmds'.  Info node `(emacs)Basic Isearch' explains when
-Emacs records a new input item.
+`isearch-cmds'.
 
 If no input items have been entered yet, just beep."
   (interactive)
@@ -4128,7 +4126,7 @@ This function is called when exiting an incremental search if
 BEG and END specify the bounds within which highlighting should occur.
 This is called when `isearch-update' is invoked (which can cause the
 search string to change or the window to scroll).  It is also used
-by other Emacs features."
+by other features."
   (when (and (null executing-kbd-macro)
              ;; This used to read `(sit-for 0)', but that has proved
              ;; unreliable when called from within

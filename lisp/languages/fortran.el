@@ -61,7 +61,6 @@
 (defgroup fortran nil
   "Major mode for editing fixed format Fortran code."
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
-  :link '(custom-manual "(emacs)Fortran")
   :group 'languages)
 
 (defgroup fortran-indent nil
@@ -94,8 +93,7 @@ with a character in column 6."
                                           (interactive)
                                           (describe-variable
                                            'fortran-tab-mode-string))))
-  "String to appear in mode line in TAB format buffers.
-See Info node `(emacs)ForIndent Cont'."
+  "String to appear in mode line in TAB format buffers."
   :type  'string
   :risky t
   :group 'fortran-indent)
@@ -2135,8 +2133,6 @@ arg DO-SPACE prevents stripping the whitespace."
 ;; file otherwise.
 (easy-menu-define fortran-menu fortran-mode-map "Menu for Fortran mode."
   `("Fortran"
-    ["Manual" (info "(emacs)Fortran") :active t
-     :help "Read the Emacs manual chapter on Fortran mode"]
     ("Customization"
      ,(progn
         ;; Tell the byte compiler that `features' is lexical.

@@ -939,7 +939,7 @@ instead."
 STATE is one of `normal', `insert', `visual', `replace',
 `operator', `motion', `emacs', or a list of one or more of
 these. Omitting a state by using `nil' corresponds to a standard
-Emacs binding using `define-key'. The remaining arguments are
+binding using `define-key'. The remaining arguments are
 like those of `define-key'. For example:
 
     (evil-define-key \\='normal foo-map \"a\" \\='bar)
@@ -973,7 +973,7 @@ The symbol `local' may also be used, which corresponds to using
 `global' or `local', it is assumed to be the name of a minor
 mode, in which case `evil-define-minor-mode-key' is used.
 
-KEY is an internal Emacs representation of a key, as for
+KEY is an internal Lisp representation of a key, as for
 `define-key'. To bind key sequences that use modifier keys such
 as \"C-a\" or \"M-a\", convert the key sequences using `kbd'.
 For example:
@@ -1000,7 +1000,7 @@ For example:
   "Create a STATE binding from KEY to DEF for KEYMAP.
 STATE is one of normal, insert, visual, replace, operator,
 motion, emacs, or a list of one or more of these. Omitting a
-state by using nil corresponds to a standard Emacs binding using
+state by using nil corresponds to a standard binding using
 `define-key' The remaining arguments are like those of
 `define-key'. For example:
 
@@ -1075,7 +1075,7 @@ its behavior more predictable."
   "Similar to `evil-define-key' but the bindings are associated
 with the minor-mode symbol MODE instead of a particular map.
 Associating bindings with a mode symbol instead of a map allows
-evil to use Emacs' built-in mechanisms to enable the bindings
+evil to use the built-in mechanisms to enable the bindings
 automatically when MODE is active without relying on calling
 `evil-normalize-keymaps'. Another less significant difference is
 that the bindings can be created immediately, because this

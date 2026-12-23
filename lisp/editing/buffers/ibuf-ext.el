@@ -209,7 +209,7 @@ Alternative ways to save the repaired value:
      when prompted.
 
   2. Set the updated value manually by copying the
-     following emacs-lisp form to your emacs init file.
+     following Lisp form to your init file.
 
 %s
 "))

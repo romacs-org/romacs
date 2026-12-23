@@ -50,7 +50,7 @@ Startup and diagnostics:
                         compiled-Lisp store ahead of use, N at a time (default 4)
   ROMACS_WORLD=off      boot from source, without a world
   ROMACS_WORLD_STORE=DIR  as --world-store DIR, for the worlds alone (test runners)
-  ROMACS_COMPILED_LISP=on|off  load GNU-compiled-kind files through compiled
+  ROMACS_COMPILED_LISP=on|off  load Lisp libraries through compiled
                         artifacts (default: on in a live session, off in --batch)
   ROMACS_DIAGNOSTICS=1  print each paint, message, the render thread's frame counters
                         and the loadup tables on stderr (harnesses)
@@ -407,8 +407,8 @@ fn loadup_report(exprs: Vec<String>) -> Result<(), String> {
         let mut vm = Vm::new();
         let report = startup::drive_loadup(&mut vm, &startup::lisp_dir())?;
         print!("{}", report.table());
-        eprintln!("romacs: {} ({:.1}s); GNU's dump would stop at {}", report.status(), report.seconds,
-                  report.gnu_would_stop().unwrap_or_else(|| "nothing".into()));
+        eprintln!("romacs: {} ({:.1}s); first failure: {}", report.status(), report.seconds,
+                  report.gnu_would_stop().unwrap_or_else(|| "none".into()));
         for expr in exprs {
             let printed = vm.eval_source(&expr).and_then(romacs_vm::Local::display);
             println!("eval\t{expr}\t{}", match printed { Ok(p) => p, Err(e) => format!("ERROR {e}") });

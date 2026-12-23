@@ -98,7 +98,7 @@ Note that this variable has no effect, unless
 (defcustom eldoc-echo-area-use-multiline-p 'truncate-sym-name-if-fit
   "Allow long ElDoc doc strings to resize echo area display.
 If the value is t, never attempt to truncate messages, even if the
-echo area must be resized to fit.  In that case, Emacs will resize
+echo area must be resized to fit.  In that case, Romacs will resize
 the mini-window up to the limit set by `max-mini-window-height'.
 
 If the value is a positive number, it is used to calculate a
@@ -815,7 +815,6 @@ For backward compatibility with the \"old\" protocol, this variable
 can also be set to a function that returns nil or a doc string,
 depending whether or not there is documentation to display at
 all."
-  :link '(info-link "(emacs) Lisp Doc")
   :type '(radio (function-item eldoc-documentation-default)
                 (function-item eldoc-documentation-compose)
                 (function-item eldoc-documentation-compose-eagerly)

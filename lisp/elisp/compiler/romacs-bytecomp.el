@@ -25,7 +25,7 @@
 (defun romacs-bytecomp--eval-when-compile (&rest body)
   "Bytecomp's `eval-when-compile' handler for the front end below.
 Evaluate each top-level expansion of BODY in the dialect being compiled
-and quote the last value.  This implements GNU's `byte-compile-eval'
+and quote the last value.  This implements `byte-compile-eval'
 behavior without generating byte code (VM2-BYTECODE1)."
   (let ((result nil))
     (byte-compile-recurse-toplevel
