@@ -570,6 +570,22 @@ BODY sees `written', the methods of the requests written, newest first,
 (defconst romacs-agent-mail-tests--message
   '("to" "a@example.org" "subject" "s" "body" "b") "What the sends below are given.")
 
+(ert-deftest romacs-agent-mail-retired-writes-stay-off-the-socket ()
+  (require 'romacs-mail)
+  (dolist (how '(nil timeout cancel))
+    (romacs-agent-mail-tests--with-written nil
+      (romacs-agent-mail-tests--with-clock late
+        (let ((tag (romacs-agent-mail--tag (romacs-mcp--object "thread" 1 "action" "archive")))
+              (sync (romacs-agent-mail--sync (romacs-mcp--object "account" "Work")))
+              (draft (romacs-agent-mail--draft (romacs-mcp--object "mode" "reply" "thread" 1))))
+          (when (eq how 'timeout) (setq late 3600))
+          (when how
+            (romacs-agent-mail-tests--retire tag how)
+            (romacs-agent-mail-tests--retire sync how)
+            (romacs-agent-mail-tests--retire draft how))
+          (romacs-mail--handle-hello romacs-mail--conn (romacs-mcp--object))
+          (should (equal written (if how '("configure") '("show" "sync" "tag" "configure")))))))))
+
 ;; The daemon starts, and says hello after the agent gave up.
 (ert-deftest romacs-agent-mail-send-retired-before-the-hello-sends-nothing ()
   (dolist (how '(nil timeout cancel))

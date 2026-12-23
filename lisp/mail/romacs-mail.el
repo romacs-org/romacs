@@ -282,7 +282,7 @@ thread's snippets by message id, read after its `tree' reply.")
   rpc ready hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  queued retry-timer (retry-left 0) spawned)
+  queued retry-timer (attempts 0) spawned)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -293,11 +293,19 @@ thread's snippets by message id, read after its `tree' reply.")
 (defvar romacs-mail--was-connected nil
   "Non-nil once a connection completed `hello' before a drop.")
 
-(defconst romacs-mail--retry-interval 0.05
-  "Seconds between async socket reconnect attempts after starting the daemon.")
-
-(defconst romacs-mail--retry-max 200
-  "Maximum async reconnect attempts (~10 s) before failing queued requests.")
+(defun romacs-mail--schedule-retry (conn)
+  "Schedule another socket attempt for CONN while startup is pending."
+  ;; Poll quickly for ten seconds.  A cold index can take minutes to
+  ;; load before serve binds its socket, so allow five more at 1 Hz.
+  (let* ((attempt (cl-incf (romacs-mail--conn-attempts conn)))
+         (delay (cond ((<= attempt 200) 0.05)
+                      ((and (romacs-mail--conn-spawned conn) (<= attempt 500)) 1))))
+    (when delay
+      (setf (romacs-mail--conn-retry-timer conn)
+            (run-at-time delay nil #'romacs-mail--retry-connect))
+      (when (= attempt 201)
+        (romacs-mail--notify "Waiting for the mail daemon to start"))
+      t)))
 
 (defun romacs-mail-socket-path ()
   "Return the Unix socket path of the `romacs-mail' daemon."
@@ -433,8 +441,8 @@ process this one starts and does not keep."
           (make-process :name "romacs-mail-serve" :command (list "setsid" "--fork" program "serve")
                         :connection-type 'pipe :noquery t
                         :buffer nil :sentinel #'ignore)
-        (call-process program nil 0 nil "serve")))
-    t))
+        (call-process program nil 0 nil "serve"))
+      t)))
 
 (defun romacs-mail--try-socket (conn)
   "Attempt a non-blocking local socket connection for CONN; non-nil on success."
@@ -454,20 +462,15 @@ process this one starts and does not keep."
   "Timer callback retrying socket connection after spawning the daemon."
   (when-let* ((conn romacs-mail--conn))
     (setf (romacs-mail--conn-retry-timer conn) nil)
-    (cond
-     ((romacs-mail--try-socket conn) nil)
-     ((> (romacs-mail--conn-retry-left conn) 0)
-      (cl-decf (romacs-mail--conn-retry-left conn))
-      (setf (romacs-mail--conn-retry-timer conn)
-            (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
-     (t
+    (unless (or (romacs-mail--try-socket conn)
+                (romacs-mail--schedule-retry conn))
       (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
         (setq romacs-mail--conn nil)
         (romacs-mail--notify "Mail daemon did not answer" 'error)
         (romacs-mail--fail-callbacks
          queued (romacs-mail--error "unavailable" "Mail daemon did not answer"))
         (when romacs-mail--was-connected
-          (romacs-mail--schedule-reconnect)))))))
+          (romacs-mail--schedule-reconnect))))))
 
 (defun romacs-mail-connect ()
   "Ensure a non-blocking connection to the `romacs-mail' daemon is active."
@@ -478,12 +481,8 @@ process this one starts and does not keep."
     (let ((conn (romacs-mail--conn-make)))
       (setq romacs-mail--conn conn)
       (unless (romacs-mail--try-socket conn)
-        (unless (romacs-mail--conn-spawned conn)
-          (setf (romacs-mail--conn-spawned conn) t)
-          (romacs-mail--spawn-daemon))
-        (setf (romacs-mail--conn-retry-left conn) romacs-mail--retry-max
-              (romacs-mail--conn-retry-timer conn)
-              (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
+        (setf (romacs-mail--conn-spawned conn) (romacs-mail--spawn-daemon))
+        (romacs-mail--schedule-retry conn))
       conn)))
 
 (defun romacs-mail--dispatch-request (conn method params callback &optional admit)
