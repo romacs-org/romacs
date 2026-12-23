@@ -180,6 +180,8 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
+  (when-let* ((updates (romacs-agent--harness-get session :reset-on-attach)))
+    (romacs-agent--apply-driver-state session updates))
   (romacs-agent--kept session process)
   (romacs-agent--send-held session process)
   (remhash session romacs-agent--reattaching)
