@@ -54,11 +54,15 @@ fn decompress_prepare(cx, from: Value, to: Value) -> Next {
     let hooks = cx.list(&prepared.modification_hooks);
     let undoable = Value::from_bool(prepared.undo_notice_due());
     let args = vec![buffer, from, to, hooks, undoable, from];
-    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: modified, saved })
+    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: hooks_ran, saved })
 }}
 
-fn modified(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    let overlays = super::insdel::found_overlays(cx, before);
+fn hooks_ran(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
+    let (_, overlays) = super::insdel::preserved(cx, before)?;
+    modified(cx, overlays, saved)
+}
+
+fn modified(cx: &mut Leaf<'_>, overlays: Value, saved: &[Value]) -> Next {
     cx.change_deactivates_mark(saved[2] != Value::NIL)?;
     cx.modify_text(position(saved[0])?, position(saved[1])?)?;
     Ok(Step::Done(cx.cons(saved[2], overlays)))
