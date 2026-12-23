@@ -1,4 +1,4 @@
-;;; octave.el --- editing octave source files under emacs  -*- lexical-binding: t; -*-
+;;; octave.el --- editing Octave source files  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1997-2026 Free Software Foundation, Inc.
 

@@ -5737,7 +5737,7 @@ that directory (that have previously been compiled) will be
 recompiled if newer than the compiled files.  In this case,
 NOFORCE is ignored.
 
-For example, invoke \"emacs -batch -f batch-byte-compile $emacs/ ~/*.el\".
+For example, invoke \"romacs --batch -f batch-byte-compile ~/*.el\".
 
 If NOFORCE is non-nil, don't recompile a file that seems to be
 already up-to-date."

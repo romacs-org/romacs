@@ -1119,7 +1119,7 @@ formats (e.g. iso-latin-1-unix, koi8-r-dos)."
 
 (defun transform-make-coding-system-args (name type &optional doc-string props)
   "For internal use only.
-Transform XEmacs style args for `make-coding-system' to Emacs style.
+Transform property arguments of `make-coding-system' to positional ones.
 Value is a list of transformed arguments."
   (declare (obsolete nil "28.1"))
   (let ((mnemonic (string-to-char (or (plist-get props 'mnemonic) "?")))
@@ -1196,7 +1196,7 @@ Value is a list of transformed arguments."
 	      (,(plist-get props 'decode) . ,(plist-get props 'encode))
 	      ,properties ,eol-type))
      (t
-      (error "Unsupported XEmacs style make-coding-style arguments: %S"
+      (error "Unsupported property arguments of make-coding-system: %S"
 	     `(,name ,type ,doc-string ,props))))))
 
 (defun merge-coding-systems (first second)

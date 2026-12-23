@@ -248,7 +248,7 @@
   (nroff-mode . [nil nil "Major mode for editing nroff source"])
   (nsm . [nil nil "Network Security Manager"])
   (ntlm . [(2 1 0) nil "NTLM (NT LanManager) authentication support"])
-  (octave . [nil nil "editing octave source files under emacs"])
+  (octave . [nil nil "editing Octave source files"])
   (opascal . [nil nil "major mode for editing Object Pascal source"])
   (org . [(9 8 7) nil "Outline-based notes management and organizer"])
   (outline . [nil nil "outline mode commands"])

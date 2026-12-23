@@ -791,8 +791,8 @@ This function returns the string \"Romacs\"."
 ;; because it is not clean for a program's behavior to depend on that.
 (defun xselect-convert-to-name (_selection _type _size)
   "Convert selection to name.
-This function returns the string \"emacs\"."
-  "emacs")
+This function returns the string \"romacs\"."
+  "romacs")
 
 (defun xselect-convert-to-integer (_selection _type value)
   (and (integerp value)

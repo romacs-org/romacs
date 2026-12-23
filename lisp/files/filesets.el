@@ -449,7 +449,7 @@ Caveat: Changes will take effect after rebuilding the menu."
 This is for calls via `filesets-find-or-display-file'
 or `filesets-find-file'.
 
-Set this to 0, if you don't use XEmacs's buffer tabs."
+Set this to 0 for no delay."
   :set #'filesets-set-default
   :type 'number)
 

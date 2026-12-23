@@ -89,7 +89,7 @@ Version mismatch is commonly encountered in the following situations:
    to avoid this problem in package.el), but sometimes it does anyway.
 
    You can manually delete Org installation from ~/.emacs.d/elpa/ and
-   try installing again, possibly from emacs -Q without any
+   try installing again, possibly from romacs -Q without any
    configuration loaded.
 
 4. New Org version is loaded using straight.el package manager and

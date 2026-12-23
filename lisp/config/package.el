@@ -741,7 +741,7 @@ it doesn't, Romacs will create the directory for you.  You can
 therefore set the option to
 
   (setopt package-review-directory
-         (expand-file-name \"emacs\" (xdg-cache-home)))
+         (expand-file-name \"romacs\" (xdg-cache-home)))
 
 if you wish to have Romacs unpack the packages in your home directory, in
 case you are concerned about moving files between file systems."

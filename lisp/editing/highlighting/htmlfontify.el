@@ -79,7 +79,7 @@
 (require 'cus-edit)
 
 (defconst hfy-meta-tags
-  (format "<meta name=\"generator\" content=\"emacs %s; htmlfontify\" />"
+  (format "<meta name=\"generator\" content=\"romacs %s; htmlfontify\" />"
           (romacs-version))
   "The generator meta tag for this version of htmlfontify.")
 

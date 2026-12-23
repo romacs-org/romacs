@@ -2948,7 +2948,7 @@ detection and just returns nil."
            :warning
            (concat
             "Python shell prompts cannot be detected.\n"
-            "If your emacs session hangs when starting python shells\n"
+            "If your session hangs when starting python shells\n"
             "recover with `keyboard-quit' and then try fixing the\n"
             "interactive flag for your interpreter by adjusting the\n"
             "`python-shell-interpreter-interactive-arg' or add regexps\n"

@@ -2652,10 +2652,10 @@ A quick example will make things clearer.  Suppose that one wants to
 group all of one's Lisp buffers together.  To do this, type:
 
   \\[ibuffer-filter-by-mode] emacs-lisp-mode RET
-  \\[ibuffer-filters-to-filter-group] emacs lisp buffers RET
+  \\[ibuffer-filters-to-filter-group] lisp buffers RET
 
 You may, of course, name the group whatever you want; it doesn't have
-to be \"emacs lisp buffers\".  Filter groups may be composed of any
+to be \"lisp buffers\".  Filter groups may be composed of any
 arbitrary combination of filters.
 
 Just like filters themselves, filter groups act as a stack.  Buffers

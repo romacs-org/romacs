@@ -1972,7 +1972,7 @@ that directory (that have previously been compiled) will be
 recompiled if newer than the compiled files.  In this case,
 NOFORCE is ignored.
 
-For example, invoke \"emacs -batch -f batch-byte-compile $emacs/ ~/*.el\".
+For example, invoke \"romacs --batch -f batch-byte-compile ~/*.el\".
 
 If NOFORCE is non-nil, don't recompile a file that seems to be
 already up-to-date.
@@ -25549,7 +25549,7 @@ An EVENT has the format
 (fn EVENT)" t)
 (autoload 'list-threads "thread"
 "Display a list of threads." t)
- (put 'list-threads 'disabled "Beware: manually canceling threads can ruin your Emacs session.")
+ (put 'list-threads 'disabled "Beware: manually canceling threads can ruin your session.")
 (register-definition-prefixes "thread" '("thread-list-"))
 
 
@@ -25989,7 +25989,7 @@ returned.
 "List all timers in a buffer.
 
 (fn &optional IGNORE-AUTO NONCONFIRM)" t)
- (put 'list-timers 'disabled "Beware: manually canceling timers can ruin your Emacs session.")
+ (put 'list-timers 'disabled "Beware: manually canceling timers can ruin your session.")
 (register-definition-prefixes "timer-list" '("timer-list-"))
 
 

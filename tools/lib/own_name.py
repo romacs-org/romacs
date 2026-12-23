@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMED = re.compile(r"\b(?:GNU|FSF|Free Software Foundation|Emacs|Emacsen)\b|(?<![\w.])gnu\.org|\(emacs\)")
+NAMED = re.compile(r"\b(?:GNU|FSF|Free Software Foundation|X?Emacs|X?Emacsen)\b|(?<![\w.])gnu\.org|\(emacs\)")
 ALLOWED = re.compile("|".join((
     # Programs, formats and licences that are GNU's.
     r"GNU (?:(?:['`‘]|\\\\=['`])?(?:make|tar|ls|find|grep|egrep|sed|diff3?|diffutils|coreutils|textutils|fileutils|findutils"
@@ -54,6 +54,7 @@ EXCEPTIONS = {
     ("lisp/international/emoji.el", ";; Copyright"),  # Unicode's notice, in a generated file
     ("lisp/completion/pcmpl-gnu.el", "GNU"),  # the GNU tools it completes for
     ("lisp/config/package.el", "gnu.org"),  # the package archives' own addresses
+    ("etc/HELLO", "Free Software Foundation"),  # its licence
     ("lisp/editing/autoinsert.el", "GNU Free"),  # licence texts
     ("lisp/editing/autoinsert.el", "GNU General"),
     ("lisp/editing/bookmark.el", "Bookmark Format Version"),  # the file format's header
@@ -93,6 +94,7 @@ def shown(path, text):
         return
     if header := HEADER.match(text):
         yield 1, header[1]
+    text = text.replace(";;;###autoload", " " * 14)  # the form after it runs
     line = at = 0
     for token in TOKEN.finditer(text):
         if token[0][0] == '"':
