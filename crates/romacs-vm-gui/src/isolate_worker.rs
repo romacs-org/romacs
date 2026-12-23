@@ -19,7 +19,7 @@ enum Boot { World(PathBuf, [u8; 32]), Live { generation: u32, store: PathBuf, ke
 /// HEX, 64 hexadecimal digits, as a key.
 fn key(hex: &str) -> Result<[u8; 32], String> {
     let mut key = [0u8; 32];
-    if hex.len() != 64 { return Err("world key must be 64 hexadecimal digits".into()); }
+    if hex.len() != 64 || !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) { return Err("world key must be 64 hexadecimal digits".into()); }
     for (i, byte) in key.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())?;
     }
@@ -170,6 +170,16 @@ mod tests {
         assert_eq!(name, "bare");
         let buffers = vm.eval_source("(list (mapcar #'buffer-name (buffer-list)) (buffer-name (make-indirect-buffer \"*scratch*\" \"ind\")))").unwrap();
         assert_eq!(buffers.display().unwrap(), r#"(("*scratch*") "ind")"#);
+    }
+
+    /// 64 bytes that are no hexadecimal digits are refused, a character
+    /// across a pair of them too.
+    #[test]
+    fn a_world_key_is_hexadecimal_digits_alone() {
+        assert_eq!(key(&"aB".repeat(32)), Ok([0xab; 32]));
+        for bad in [format!("a\u{e9}{}", "0".repeat(61)), "+f".repeat(32), "0".repeat(63)] {
+            assert_eq!(key(&bad), Err("world key must be 64 hexadecimal digits".into()), "{bad}");
+        }
     }
 
     #[test]
