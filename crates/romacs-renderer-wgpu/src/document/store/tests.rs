@@ -238,7 +238,7 @@ fn scrolled(ticks: u32, twice: bool) -> f32 {
     store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 5.0 });
     store.tick(now, &mut host);
     for step in 1..=6 * ticks {
-        let at = now + Duration::from_micros(8000) * step / ticks;
+        let at = now + Duration::from_millis(8) * step / ticks;
         for _ in 0..=u32::from(twice) { store.tick(at, &mut host); }
         if step == 3 * ticks { store.update(1, DocumentChange::Scroll { lines: 1.0, pages: 0.0 }); }
     }
