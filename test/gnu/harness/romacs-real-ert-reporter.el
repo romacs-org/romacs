@@ -9,10 +9,17 @@
 (defun ert-scoreboard--cpu ()
   "The CPU seconds this process has used, without its children's."
   (float-time (get-internal-run-time)))
+(defun ert-scoreboard--name (symbol)
+  "SYMBOL's name, or its characters' codes where JSON cannot hold it.
+A name that reads as such codes is given as its own, so no two are one."
+  (let ((name (symbol-name symbol)))
+    (if (and (not (string-prefix-p "#codes " name)) (ignore-errors (json-serialize name)))
+        name
+      (concat "#codes " (mapconcat #'number-to-string name " ")))))
 (defun ert-scoreboard--audit-error (_describe condition type _exclude)
   (when (and (eq (car-safe condition) 'void-function)
              (not (memq 'void-function (if (listp type) type (list type)))))
-    (push (symbol-name (cadr condition)) ert-scoreboard--void-functions)))
+    (push (ert-scoreboard--name (cadr condition)) ert-scoreboard--void-functions)))
 (defun ert-scoreboard--emit (value)
   (message "ERT-SCOREBOARD %s" (decode-coding-string (json-serialize value) 'utf-8 t)))
 (defun ert-scoreboard--result (test result)
@@ -22,7 +29,7 @@
       (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
                               t :false)
             :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
-    (list :event "result" :test (symbol-name (ert-test-name test))
+    (list :event "result" :test (ert-scoreboard--name (ert-test-name test))
           :outcome (cond ((ert-test-passed-p result) "passed")
                          ((ert-test-skipped-p result) "skipped")
                          ((ert-test-quit-p result) "quit")
@@ -41,13 +48,13 @@
                  (ert-scoreboard--emit
                   (list :event "selected"
                         :names (vconcat (mapcar (lambda (test)
-                                                (symbol-name (ert-test-name test)))
+                                                (ert-scoreboard--name (ert-test-name test)))
                                               (ert--stats-tests (car values)))))))
                 ((eq event 'test-started)
                  (setq ert-scoreboard--void-functions nil)
                  (ert-scoreboard--emit
                   (list :event "started" :test
-                        (symbol-name (ert-test-name (nth 1 values)))))
+                        (ert-scoreboard--name (ert-test-name (nth 1 values)))))
                  (setq ert-scoreboard--cpu-start (ert-scoreboard--cpu)))
                 ((eq event 'test-ended)
                  (ert-scoreboard--result (nth 1 values) (nth 2 values))))
