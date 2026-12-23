@@ -541,9 +541,10 @@ Set to `romacs-agent-log-mode' when `romacs-agent-log' is loaded.")
               (gethash (gethash "uuid" entry) index)))
       index)))
 
-(defvar romacs-agent-log-prompts-drawn-hook nil
-  "Hook run in a chat whose `romacs-agent-log--prompts' were drawn afresh
-or have those of earlier turns after them.")
+(defvar romacs-agent-log-prompts-drawn-function #'ignore
+  "Function called in a chat whose `romacs-agent-log--prompts' were drawn
+afresh or have those of earlier turns after them.
+Set when `romacs-agent-log' is loaded.")
 
 (defun romacs-agent-log--recall-moved (recalled)
   "RECALLED, the cells of the prompts M-p went through, as those of the
@@ -585,7 +586,7 @@ FROM, nil at the session's start."
     (when thinking (romacs-agent-log--ensure-thinking-display))
     ;; M-p may hold cells of the chat's own: they stay.
     (setq romacs-agent-log--prompts (nconc romacs-agent-log--prompts prompts))
-    (run-hooks 'romacs-agent-log-prompts-drawn-hook)
+    (funcall romacs-agent-log-prompts-drawn-function)
     (save-restriction
       (widen)
       (romacs-agent-log--writing
