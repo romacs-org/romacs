@@ -277,7 +277,9 @@ With `romacs-sections-fill-many-function', those bodies are made in one go."
     (while (and (not found)
                 (setq pos (if forward
                               (next-single-property-change pos 'romacs-section)
-                            (previous-single-property-change pos 'romacs-section))))
+                            ;; The buffer's start is no property change.
+                            (and (> pos (point-min))
+                                 (previous-single-property-change pos 'romacs-section nil (point-min))))))
       (let ((s (get-text-property pos 'romacs-section)))
         (when (and s (= pos (romacs-section-start s)) (not (invisible-p pos)))
           (setq found pos))))
