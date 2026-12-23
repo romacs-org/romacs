@@ -29,10 +29,12 @@
     (keymap-set map "RET" #'romacs-key-hint-tests-open)
     map))
 
-(ert-deftest romacs-key-hint-passes-over-workstation-keys ()
-  "A hint names the key on the keyboard, not <open> or <copy>."
+(ert-deftest romacs-key-hint-prefers-a-key-of-characters ()
+  "A function key is the hint only when nothing else runs the command."
   (with-temp-buffer
-    (use-local-map (define-keymap "<open>" #'forward-char "C-c o" #'forward-char "<copy>" #'backward-char))
+    (use-local-map (define-keymap "<open>" #'forward-char "C-c o" #'forward-char "C-<insertchar>" #'backward-char
+                                 "<f7>" #'forward-line))
+    (should (equal (romacs-key-hint-key #'forward-line) [f7]))
     (should (equal (romacs-key-hint-key #'backward-char) [?\C-b]))
     (should (equal (romacs-key-hint-key #'forward-char) [?\C-c ?o]))))
 
