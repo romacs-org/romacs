@@ -11,7 +11,7 @@ support files its suites require.  Tests imported from another selected
 suite run in their defining file.  The run first prepares a batch world with
 ERT loaded in a store, which every file then restores rather than booting GNU's
 Lisp from source and loading ERT; a host that builds none runs each file from
-source.  A Romacs a test starts restores the ordinary batch world, prepared too
+source.  With --compiled ERT itself loads compiled, in each file.  A Romacs a test starts restores the ordinary batch world, prepared too
 when a selected file starts one.
 
 The store persists across runs: ROMACS_TEST_STORE, else
@@ -189,12 +189,13 @@ def starts_romacs(path):
     return b'invocation-' in path.read_bytes()
 
 
-def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, interrupted):
+def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, compiled, interrupted):
     """The batch world store in PERSISTENT and the switches with which each of FILES
     restores its world there, and None; or None, no switches and why: a host that cannot
     build one runs each file booting from source, as before.  A world is built for this host once
     (`--world-build --batch`, a no-op when an earlier run built it).  It is the runtime
-    at the chain's end, with ERT loaded unless the host has no such world, the same in
+    at the chain's end, with ERT loaded from source unless the host has no such world or
+    the run is COMPILED, whose ERT each file loads as its other libraries, the same in
     every process; each file still takes its startup steps and runs its tests in its own
     process and HOME.  DIRECTORY holds this run's own files."""
     store, home = persistent / 'worlds', directory / 'home'
@@ -211,7 +212,7 @@ def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, i
         said = log.read_text(encoding='utf-8', errors='replace').strip()
         return 'no result within the timeout' if status is None else f'exit {status}: {said[-300:] or "no world built"}'
 
-    preload = PRELOADED if built(*PRELOADED) is None else ()
+    preload = PRELOADED if not compiled and built(*PRELOADED) is None else ()
     if not preload or any(map(starts_romacs, files)):
         why = built()
         if why and not preload:
@@ -375,7 +376,7 @@ def run_files(args, files, binary, load_paths, interrupted):
           tempfile.TemporaryDirectory(prefix='romacs-ert-world-') as scratch):
         before = time.monotonic()
         store, world, why = prepared_store(files, binary, args.store.expanduser().resolve(), Path(scratch),
-                                           runtime_dir, args.timeout, interrupted)
+                                           runtime_dir, args.timeout, args.compiled, interrupted)
         if interrupted():
             return []
         print(f'ERT batch world: prepared in {time.monotonic() - before:.2f}s' if store else

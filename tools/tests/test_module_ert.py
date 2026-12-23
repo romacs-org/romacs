@@ -716,8 +716,8 @@ if {builds!r} and '--world-build' in sys.argv:
             json.loads(line) for line in record.read_text().splitlines()]
         store = prepare[prepare.index('--world-store') + 1]
         self.assertEqual(store, str(self.home / 'relative' / 'worlds'))
-        self.assertEqual(prepare[2:], ['--world-preload', 'ert', '--world-build', '--batch'])
-        self.assertEqual(run[:6], ['--world-store', store, '--world-preload', 'ert', '-Q', '--batch'])
+        self.assertEqual(prepare[2:], ['--world-build', '--batch'], 'a preloaded ERT would be source')
+        self.assertEqual(run[:4], ['--world-store', store, '-Q', '--batch'])
         self.assertEqual((world, run_world), (None, None))
         self.assertEqual(run_store, store, 'a Romacs the test starts inherits the world store')
         self.assertEqual(compiled, 'on', 'files load compiled Lisp through the store')
