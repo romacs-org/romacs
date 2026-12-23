@@ -425,11 +425,16 @@ what becomes of it.
 
 (defun vc-rebase--open (root value)
   "Show the plan of ROOT's commits VALUE lists (the backend's
-`rebase-commits'), after its base, by id."
-  (let ((commits (plist-get value :commits))
-        (base (plist-get value :base)))
+`rebase-commits'), after its base, by id.  It replaces an unedited plan
+in a new buffer: a message still written for that one is not this one's."
+  (let* ((commits (plist-get value :commits))
+         (base (plist-get value :base))
+         (name (format "*rebase: %s*" (abbreviate-file-name (directory-file-name root))))
+         (last (get-buffer name)))
     (unless commits (user-error "No commit after %s to rewrite" (vc-change-short base)))
-    (with-current-buffer (get-buffer-create (format "*rebase: %s*" (abbreviate-file-name (directory-file-name root))))
+    (when (and last (buffer-modified-p last)) (user-error "Submit or cancel the edited rebase plan first"))
+    (when last (kill-buffer last))
+    (with-current-buffer (get-buffer-create name)
       (vc-rebase-mode)
       (let ((rows (mapcar (lambda (c) (append (list :action 'pick) c)) commits)))
         (setq default-directory root

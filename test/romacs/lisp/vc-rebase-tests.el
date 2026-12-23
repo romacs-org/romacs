@@ -392,6 +392,36 @@ the echo area said last."
     (should-not (vc-rebase--taken-text rows (car rows)))
     (should (equal (vc-rebase-todo rows) '((pick "a1") (pick "b2"))))))
 
+(ert-deftest vc-rebase-reopening-keeps-an-edited-plan ()
+  (vc-rebase-tests--with-repo
+    (let ((plan (vc-rebase-tests--plan root base)) (rows nil) (said nil))
+      (with-current-buffer plan
+        (vc-rebase-tests--goto "c1")
+        (vc-rebase-drop)
+        (setq rows vc-rebase--rows))
+      (cl-letf (((symbol-function 'message) (lambda (format &rest args) (setq said (apply #'format-message format args)))))
+        (vc-rebase-interactive "HEAD~2")
+        (let ((deadline (+ (float-time) 5)))
+          (while (and (not said) (< (float-time) deadline)) (accept-process-output nil 0.05))))
+      (should (string-match-p "edited rebase plan" said))
+      (should (buffer-live-p plan))
+      (should (eq (buffer-local-value 'vc-rebase--rows plan) rows)))))
+
+(ert-deftest vc-rebase-a-message-never-submits-another-plan ()
+  (vc-rebase-tests--with-repo
+    (vc-rebase-tests--commit root "f5.txt" "x\n" "squash! c4")
+    (let* ((plan (vc-rebase-tests--plan root base)) (name (buffer-name plan))
+           (head (vc-rebase-tests--git root "rev-parse" "HEAD")) (deadline (+ (float-time) 5)))
+      ;; Unedited, its squash still takes a message before it is submitted.
+      (with-current-buffer plan (vc-rebase-submit))
+      (vc-rebase-interactive "HEAD~2")
+      (while (and (buffer-live-p plan) (< (float-time) deadline)) (accept-process-output nil 0.05))
+      (should (= (length (buffer-local-value 'vc-rebase--rows (get-buffer name))) 2))
+      (should-error (vc-rebase-tests--keep-message "Of the plan before") :type 'user-error)
+      (should (equal (string-trim (vc-rebase-tests--message-text)) "Of the plan before"))
+      (should-not (vc-ops-busy-p root))
+      (should (equal (vc-rebase-tests--git root "rev-parse" "HEAD") head)))))
+
 (ert-deftest vc-rebase-refuses-once-head-moved ()
   (vc-rebase-tests--with-repo
     (with-current-buffer (vc-rebase-tests--plan root base)
