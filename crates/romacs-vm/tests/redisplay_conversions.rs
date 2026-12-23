@@ -562,8 +562,10 @@ impl romacs_vm::DisplayHost for Decoder {
     fn open_font(&mut self, entity: &romacs_vm::FontEntity, size: i64) -> Option<romacs_vm::OpenedFont> { self.pgtk.open_font(entity, size) }
     fn char_font(&mut self, face: &romacs_vm::FaceFont, ch: char) -> Option<(romacs_vm::OpenedFont, u32)> { self.pgtk.char_font(face, ch) }
     fn decode_image(&mut self, query: romacs_vm::ImageQuery) -> Result<romacs_vm::ImageFacts, String> {
-        let romacs_vm::ImageSource::File(path) = query.source else { return Err("no file".into()) };
-        let bytes = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        let bytes = match query.source {
+            romacs_vm::ImageSource::File(path) => std::fs::metadata(path).map_err(|e| e.to_string())?.len(),
+            romacs_vm::ImageSource::Data { bytes, .. } => bytes.len() as u64,
+        };
         let width = u32::try_from(bytes).map_err(|e| e.to_string())?;
         self.next += 1;
         Ok(romacs_vm::ImageFacts { id: self.next, width, height: 20, mask: false, metadata: romacs_display_protocol::image::ImageEmbeddedMetadata::EMPTY, pending: false, background: None })
@@ -900,6 +902,29 @@ fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
 #[test]
 fn a_glyphless_acronym_written_in_place_shows() {
     compare_writes(session, r#"(aset glyphless-char-display ?z (setq acronym (copy-sequence "ZEDS")))"#, &["(aset acronym 1 ?\\u00e9)"]);
+}
+/// So do a row of an XBM's data and a mask's colour, which a vector and a
+/// list in the spec hold. Beside a plain image, unwritten, they leave their
+/// window reused.
+#[test]
+fn a_string_nested_in_an_image_spec_written_in_place_shows() {
+    let file = scratch("nested");
+    std::fs::write(&file, [b'x'; 12]).unwrap();
+    let make = format!(r##"(progn (setq row (copy-sequence "A") colour (copy-sequence "#102030"))
+        (put-text-property 15 18 'display (list 'image :type 'xbm :width 8 :height 2 :data (vector row "B")))
+        (put-text-property 45 48 'display (list 'image :type 'png :file {file:?} :mask (list 'heuristic colour)))
+        (put-text-property 75 78 'display '(image :type png :file {file:?} :ascent center :margin (2 . 3))))"##);
+    compare_writes(imaged, &make, &["(aset row 0 ?C)", "(aset colour 1 ?f)"]);
+    let mut s = imaged();
+    s.eval("(setq-default mode-line-format \"band\")");
+    tricky(&mut s, false);
+    s.eval(&make);
+    for _ in 0..3 { s.paint(); }
+    assert_eq!(s.painted().0[0].images.len(), 3, "the images show");
+    let rebuilt = s.count("windows-rebuilt");
+    for _ in 0..4 { s.eval("(forward-char 1)"); s.paint(); }
+    assert_eq!(s.count("windows-rebuilt"), rebuilt, "the window is reused");
+    std::fs::remove_file(file).unwrap();
 }
 /// A window measured with the acronym a character no font has shows as.
 #[test]
