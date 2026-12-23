@@ -24,7 +24,7 @@ MUTANTS = [
      "(memq (car romacs-loadup--error) '(no-such-condition))",
      'loadup::tests::failed_form_ends_its_file_but_not_the_drive', r'assert_eq!\(vars'),
     ('lisp dir not canonicalized before finding lisp-bundled', 'startup/runtime.rs',
-     "    romacs_vm::host::canonicalize(dir).map_err(|e| format!(\"GNU lisp directory {}: {e}\", dir.display()))",
+     "    romacs_vm::host::canonicalize(dir).map_err(|e| format!(\"Lisp directory {}: {e}\", dir.display()))",
      "    Ok(dir.to_path_buf())",
      'startup::tests::runtime_tree::loadup_finds_bundled_lisp_through_a_symlinked_lisp_dir', r'assert_eq!\(found'),
     # vm2/loadpath: GNU's subdirs.el step (loadup.rs apply_subdirs) and its order.

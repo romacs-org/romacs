@@ -61,7 +61,7 @@ fn romacs_subr_effect(cx, subr: Value) {
 }}
 
 // Where Rust defines OBJECT, as help-fns.el's `help-C-file-name' finds a
-// DEFUN or DEFVAR in GNU's DOC file: for KIND `defvar', OBJECT a symbol
+// DEFUN or DEFVAR in the DOC file: for KIND `defvar', OBJECT a symbol
 // Rust forwards (its C_VARIABLES entry); else OBJECT a primitive (its
 // defsubr, or a legacy one's row in legacy_prim/registry.rs).  (FILE LINE TEXT):
 // FILE relative to the source tree, LINE the registration's line or nil,
