@@ -239,9 +239,9 @@ step of `romacs-ui-faces--tint-step' would still be black.")
 \=(`romacs-ui-faces--tint-step', at least `romacs-ui-faces--tint-floor'
 on a dark theme, and LIFT more) at one low chroma, so every theme's
 cards weigh the same.  A dark theme's yellow is tinted as amber and its
-orange red as red: this dark and pale they would be olive and brown.  The step shrinks only as far as FG
-must still read on it at 7:1, or at 85% of a low-contrast theme's own
-contrast."
+orange red as red: this dark and pale they would be olive and brown.
+The step shrinks only as far as FG must still read on it at 7:1, or at
+85% of a low-contrast theme's own contrast."
   (pcase-let* ((`(,l . ,_) (romacs-color-oklab bg))
                (step (if (< l 0.5) (max (+ (car romacs-ui-faces--tint-step) (or lift 0)) (- romacs-ui-faces--tint-floor l))
                        (cdr romacs-ui-faces--tint-step)))
