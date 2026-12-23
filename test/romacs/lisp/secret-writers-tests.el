@@ -60,6 +60,21 @@
         (should (equal (buffer-string) "xahunter2typed"))
         (should (equal (secret-writers-tests--marked) "ahunter2"))))))
 
+;; A copy that skips the buffer's filter, as a rectangle's, has the mark too.
+(ert-deftest secret-writers-text-typed-in-a-decrypted-file-is-secret ()
+  (with-temp-buffer
+    (epa-file-decode-and-insert "ahunter2" "notes.gpg" nil nil nil nil)
+    (dolist (mode (list #'ignore #'text-mode #'text-mode))
+      (funcall mode)
+      (goto-char (point-max))
+      (secret-writers-tests--type "typed"))
+    (should (equal (secret-writers-tests--marked) "ahunter2typedtypedtyped"))
+    (let ((copy (buffer-substring (- (point-max) 5) (point-max))))
+      (with-temp-buffer
+        (insert copy)
+        (secret-writers-tests--type "after")
+        (should (equal (secret-writers-tests--marked) "typed"))))))
+
 (defmacro secret-writers-tests--with-decrypted-entry (&rest body)
   "Run BODY in an Org buffer of two plain entries around a decrypted one."
   `(with-temp-buffer
