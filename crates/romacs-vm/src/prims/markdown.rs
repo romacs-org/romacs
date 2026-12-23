@@ -11,7 +11,9 @@ use super::Value;
 // FROM's are written again: the text before FROM has not changed since the
 // last call. With HIDE-LINKS non-nil, also mark labelled link syntax with
 // `invisible' `romacs-markdown-link'. Runs inside `with-silent-modifications',
-// else signals. Returns (START CHANGED . CODES).
+// else signals. Returns (START CHANGED . CODES): each code block as (LANGUAGE
+// BODY-START BODY-END GROWN-FROM BLOCK), BLOCK its (START . END) with its
+// fences, nil for front matter.
 defsubr! { name = "romacs-markdown--fontify", gnu = "romacs:markdown", effect = Global,
 fn markdown_fontify(cx, beg: Value, end: Value, faces: Value; optional from: Value, hide_links: Value) {
     cx.markdown_fontify(beg, end, faces, from, hide_links)
@@ -44,19 +46,26 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
     cx.markdown_blocks(beg, end)
 }}
 
-
-// (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS):
-// SOURCE, a pipe table, drawn as a grid at most WIDTH columns wide: columns
-// share the width by what they hold, cells wrap at spaces, and a table too
-// wide for its narrowest columns is drawn as panels of columns, each with
-// its header. Its kinds' faces come from FACES, as
-// `romacs-markdown--fontify' takes them. When LITERAL is non-nil, keep
-// Markdown link syntax instead of hiding destinations of labelled links.
-// LABELS is a list of normalized reference labels defined outside SOURCE.
-// Return (GRID . NATURAL-WIDTH), or nil when SOURCE holds no table.
+// (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS LINKS):
+// SOURCE, a pipe table, drawn at most WIDTH columns wide: its header, then
+// its rows, ruled below the header and between the rows when one takes more
+// lines than one. Columns share the width by what they hold and stand as the source
+// aligns them, cells wrap at spaces, and a table too wide for its narrowest
+// columns is drawn as panels of columns, each with its header. Its kinds'
+// faces come from FACES, as `romacs-markdown--fontify' takes them. When
+// LITERAL is non-nil, keep Markdown link syntax instead of hiding
+// destinations of labelled links. LABELS is a list of normalized reference
+// labels defined outside SOURCE. LINKS are SOURCE's links, each (BEG END
+// LABEL DEST) with offsets from 0: their text gets
+// `romacs-markdown-link-target' (LABEL . DEST), but for an empty DEST.
+// Return (GRID NATURAL-WIDTH PIECES RULES), or nil when SOURCE holds no
+// table: GRID ends in a newline if SOURCE does, PIECES is a vector of each
+// stretch of SOURCE's text it shows, in GRID's order, as three elements,
+// its offset in GRID, its offset in SOURCE and its length, and RULES are
+// the lines ruled below, each (BEG . END), as wide as the table.
 defsubr! { name = "romacs-markdown--table-grid", gnu = "romacs:markdown", effect = Reads,
-fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value) {
-    cx.markdown_table_grid(source, width, faces, literal, labels)
+fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value, links: Value) {
+    cx.markdown_table_grid([source, width, faces, literal, labels, links])
 }}
 
 // (romacs-markdown--fontify-buffer BEG END FACES): the blocks of the current
@@ -66,7 +75,7 @@ fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional l
 // touched, and text it changed outside them loses its `fontified'. Runs
 // inside `with-silent-modifications'. Returns (START END . CODES), the
 // blocks written and their code blocks, each (LANGUAGE BODY-START BODY-END
-// nil).
+// nil BLOCK).
 defsubr! { name = "romacs-markdown--fontify-buffer", gnu = "romacs:markdown", effect = Global,
 fn markdown_fontify_buffer(cx, beg: Value, end: Value, faces: Value) {
     cx.markdown_fontify_buffer(beg, end, faces)

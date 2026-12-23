@@ -415,7 +415,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome,
+            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome, blocks: vec![],
         };
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,

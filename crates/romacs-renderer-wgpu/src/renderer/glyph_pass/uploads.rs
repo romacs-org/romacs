@@ -26,9 +26,14 @@ pub(in crate::renderer) struct Upload {
 impl Upload {
     /// Draw it, rectangles, as instanced quads through PIPELINE.
     pub(in crate::renderer) fn draw_quads(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+        self.draw_quad_range(pass, pipeline, 0..self.count);
+    }
+
+    /// Draw the rectangles in RANGE, as `draw_quads`.
+    pub(in crate::renderer) fn draw_quad_range(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, range: std::ops::Range<u32>) {
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, self.upload.buffer_slice());
-        pass.draw(QUAD_VERTICES, 0..self.count);
+        pass.draw(QUAD_VERTICES, range);
     }
 }
 

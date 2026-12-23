@@ -4854,6 +4854,21 @@ It governs the Lisp printer, not the %s of a string in `format'.")
 
 (defvar yank-excluded-properties)
 
+;; Romacs: a box behind text (`romacs-block') belongs to the view it is in,
+;; and so do the prefixes that inset the text there.
+(add-to-list 'yank-excluded-properties 'romacs-block)
+
+(defun yank--without-boxes (string)
+  "STRING off its boxes, itself where it has none.
+Before it is inserted: the prefixes it has after are its new line's."
+  (let ((at (text-property-not-all 0 (length string) 'romacs-block nil string)))
+    (when at (setq string (copy-sequence string)))
+    (while at
+      (let ((end (next-single-property-change at 'romacs-block string (length string))))
+        (remove-text-properties at end '(romacs-block nil line-prefix nil wrap-prefix nil) string)
+        (setq at (text-property-not-all end (length string) 'romacs-block nil string))))
+    string))
+
 (defun remove-yank-excluded-properties (start end)
   "Process text properties between START and END, inserted for a `yank'.
 Perform the handling specified by `yank-handled-properties', then
@@ -4886,6 +4901,7 @@ It also runs the string through `yank-transform-functions'."
   ;; Allow altering the yank string.
   (run-hook-wrapped 'yank-transform-functions
                     (lambda (f) (setq string (funcall f string)) nil))
+  (setq string (yank--without-boxes string))
   (let (to)
     (while (setq to (next-single-property-change 0 'yank-handler string))
       (insert-for-yank-1 (substring string 0 to))

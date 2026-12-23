@@ -21,19 +21,19 @@ pub(super) enum Glyphs<'f> {
 }
 
 /// One row of a frame.
-pub(super) struct Segment<'f> {
+pub(in crate::renderer) struct Segment<'f> {
     pub(super) glyphs: Glyphs<'f>,
     pub(super) window: DisplayWindowId,
     /// The top and bottom of its glyphs' cells.
-    pub(super) top: f32,
-    pub(super) bottom: f32,
+    pub(in crate::renderer) top: f32,
+    pub(in crate::renderer) bottom: f32,
     /// The frame rows every clip of its glyphs lets through.
     pub(super) clip: (f32, f32),
 }
 
 impl Segment<'_> {
     /// Whether it may hold a glyph in BOUNDS of WINDOW.
-    pub(super) fn meets(&self, window: DisplayWindowId, bounds: Rect) -> bool {
+    pub(in crate::renderer) fn meets(&self, window: DisplayWindowId, bounds: Rect) -> bool {
         self.window == window && self.top < bounds.y + bounds.height && bounds.y < self.bottom
     }
 

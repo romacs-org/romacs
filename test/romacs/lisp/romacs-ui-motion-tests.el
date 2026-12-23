@@ -220,8 +220,8 @@ registration go with them, never left running unowned."
     (unwind-protect
         (with-current-buffer (save-window-excursion (romacs-ui-showcase))
           (let ((text (buffer-string)))
-            (dolist (part '("Romacs UI Kit" "Motion" "Rules" "Pills and chips" "Key-value" "Callouts"
-                            "── Hairline" "━━ Accent" "══ Double" "╌╌ Dashed" "── Inset" "▌ Warning" "+4 " "● Running"
+            (dolist (part '("Romacs UI Kit" "Motion" "Rules" "Pills and chips" "Key-value" "Cards"
+                            "── Hairline" "━━ Accent" "══ Double" "╌╌ Dashed" "── Inset" "⚠ Warning" "+4 " "● Running"
                             "● hue 7"))
               (should (string-search part text))))
           (should (>= (length romacs-animate--animations) 10))

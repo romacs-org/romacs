@@ -1538,7 +1538,7 @@ records before it."
                          (romacs-agent-ring-tests--wait (lambda () (null (funcall pending))) 5 "answered")
                          (with-current-buffer chat (romacs-agent-log--show-asks session))))))
        (should-not (buffer-local-value 'romacs-agent-log--asks chat))
-       (should (= 1 (romacs-agent-ring-tests--count "wants to run" (romacs-agent-ring-tests--said chat))))
+       (should (= 1 (romacs-agent-ring-tests--count "asked to run" (romacs-agent-ring-tests--said chat))))
        (should (equal (romacs-agent-ring-tests--said chat) (romacs-agent-ring-tests--whole (plist-get ctx :id))))))))
 
 (ert-deftest romacs-agent-ring-chat-keeps-its-pages-under-a-sent-prompt ()

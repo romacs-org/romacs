@@ -314,11 +314,6 @@ derived by `romacs-theme-rules'."
     (romacs-icons-blue :inherit romacs-icon :foreground (text blue))
     (romacs-icons-magenta :inherit romacs-icon :foreground (text magenta))
     (romacs-icons-dim :inherit romacs-icon :foreground (dim fg-muted))
-    (org-block :background bg-block :extend t)
-    (org-block-begin-line :background bg-block-delimiter :extend t)
-    (org-block-end-line :inherit org-block-begin-line)
-    ;; A Markdown code block on Org's src block band.
-    (romacs-markdown-code-block :inherit fixed-pitch :background bg-block :extend t)
     (org-todo :foreground (text bright-green))
     (org-done :foreground (dim fg-muted))
     (org-date :foreground (text cyan) :underline t)

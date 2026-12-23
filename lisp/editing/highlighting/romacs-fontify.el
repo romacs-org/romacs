@@ -697,7 +697,7 @@ it again where it already did."
         (dotimes (i (length plists))
           (let ((plist (aref plists i)))
             (while plist
-              (unless (memq (car plist) names) (push (car plist) names))
+              (unless (memq (car plist) `(line-prefix wrap-prefix . ,names)) (push (car plist) names))
               (setq plist (nthcdr 2 plist)))))
         (save-restriction
           (widen)
@@ -751,14 +751,14 @@ covered and current."
 
 (defun romacs-fontify--apply (beg end blocks)
   "Put BLOCKS' properties on BEG..END: each block's properties replace the
-ones it names there."
+ones it names there, and the code boxes; a prefix no box put there stays."
   (let ((offset (romacs-fontify--state-offset romacs-fontify--state)))
     (with-silent-modifications
       (dolist (block blocks)
         (let* ((block-beg (car block))
                (from (max beg block-beg)) (to (min end (+ block-beg romacs-fontify--block)))
-               (plists (nth 1 block)) (runs (nth 2 block))
-               (i (romacs-fontify--span-index runs 3 (- from offset))))
+               (plists (nth 1 block)) (runs (nth 2 block)) (i (romacs-fontify--span-index runs 3 (- from offset))))
+          (when (text-property-not-all from to 'romacs-block nil) (romacs-ui-unbox-code from to))
           (remove-list-of-text-properties from to (nth 4 block))
           (while (and (< i (length runs)) (< (+ offset (aref runs i)) to))
             (add-text-properties (max from (+ offset (aref runs i))) (min to (+ offset (aref runs (1+ i))))

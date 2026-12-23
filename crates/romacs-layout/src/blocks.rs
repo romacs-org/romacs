@@ -1,0 +1,170 @@
+//! Where a window's blocks (`romacs_layout_input::Block`) show, worked out
+//! from the rows it placed: a box takes its rows' tops and bottoms, and as
+//! much of their width as its extent says. The rows know nothing of it.
+use crate::color;
+use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
+use romacs_display_protocol::{DisplayWindowId, Rect, TextBlock};
+use romacs_layout_input::{Block, Extent, WindowSnapshot};
+use std::ops::Range;
+use std::sync::Arc;
+
+/// A placed row as a box needs it, in the frame's pixels.
+pub(crate) struct Line {
+    /// Its display bytes, its newline's too.
+    pub(crate) bytes: Range<usize>,
+    /// Its text's end, before a newline.
+    pub(crate) text_end: usize,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+    /// Its pixel zero, its text's left edge unless a prefix comes first,
+    /// and where its last character ends, each scrolled as it is.
+    pub(crate) origin: f32,
+    pub(crate) left: Option<f32>,
+    pub(crate) right: f32,
+    pub(crate) rtl: bool,
+    /// Its glyphs, and whether they are not in the order of their bytes.
+    pub(crate) row: Option<Arc<DisplayRow>>,
+    pub(crate) reordered: bool,
+}
+
+impl Line {
+    /// Where the glyph that starts at BYTE is; none when no glyph does.
+    fn glyph_at(&self, byte: usize) -> Option<f32> {
+        let at = u32::try_from(byte.checked_sub(self.bytes.start)?).ok()?;
+        self.row.as_ref()?.glyphs.iter().find(|glyph| glyph.byte == at).map(|glyph| self.origin + glyph.x)
+    }
+}
+
+/// Where a line's byte starts, from the line's number and the byte.
+type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
+
+/// The boxes SNAPSHOT's blocks make in WINDOW, whose LINES show in AREA
+/// after a line number GUTTER wide. EDGE says where a byte inside a line is.
+pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
+    let mut out = vec![];
+    for block in &snapshot.blocks {
+        let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
+        let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
+        if first >= end { continue; }
+        let mut add = |bounds: Rect| {
+            let made = text_block(snapshot, block, window, bounds, area);
+            if made.shown().is_some() { out.push(made); }
+        };
+        if block.extent == Extent::Inline {
+            for (at, line) in lines.iter().enumerate().take(end).skip(first) {
+                for (left, right) in runs(line, at, &block.bytes, edge)? {
+                    add(grown(block, (left, right), (line.top, line.bottom)));
+                }
+            }
+            continue;
+        }
+        let rows = tall(block, lines, first..end);
+        let width = match block.extent {
+            Extent::Fit => fitted(block, area, (gutter, first..end), lines, edge)?,
+            Extent::Full | Extent::Inline => (area.x + gutter + block.left, area.right() - block.inset_right),
+        };
+        if width.0 < width.1 { add(grown(block, width, rows)); }
+    }
+    Ok(out)
+}
+
+/// The top and bottom of BLOCK over the lines COVERED of LINES, past them
+/// where it goes on beyond what the window shows, by more than its corners.
+fn tall(block: &Block, lines: &[Line], covered: Range<usize>) -> (f32, f32) {
+    let (first, last) = (&lines[covered.start], &lines[covered.end - 1]);
+    let past = block.radius + 2.0;
+    let above = block.bytes.start < first.bytes.start || (block.open[0] && covered.start == 0);
+    let below = block.bytes.end > last.bytes.end || (block.open[1] && covered.end == lines.len());
+    (first.top - if above { past } else { 0.0 }, last.bottom + if below { past } else { 0.0 })
+}
+
+/// The width of BLOCK as its widest line of COVERED has it: from its left,
+/// or from its right where its text reads from there.
+fn fitted(block: &Block, area: Rect, (gutter, covered): (f32, Range<usize>), lines: &[Line], edge: &mut Edge<'_>) -> Result<(f32, f32), String> {
+    let mut reach: Option<(f32, f32)> = None;
+    for at in covered.clone() {
+        // Where its text starts is no matter to a line read from the left.
+        if let Some(right) = reading_end(&lines[at], at, &block.bytes, edge)? {
+            reach = Some(reach.map_or((right, right), |(l, r)| (l.min(right), r.max(right))));
+            continue;
+        }
+        for (left, right) in runs(&lines[at], at, &block.bytes, edge)? {
+            reach = Some(reach.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
+        }
+    }
+    let line = &lines[covered.start];
+    let Some((left, right)) = reach else { return Ok((0.0, 0.0)) };
+    Ok(if line.rtl {
+        (left, area.right() + (line.origin - area.x) - block.left)
+    } else { (line.origin + gutter + block.left, right) })
+}
+
+/// Where the text of BYTES ends on LINE, number AT, which is read from the
+/// left; none for another line, or with none of the text on it.
+fn reading_end(line: &Line, at: usize, bytes: &Range<usize>, edge: &mut Edge<'_>) -> Result<Option<f32>, String> {
+    let (from, to) = (bytes.start.max(line.bytes.start), bytes.end.min(line.text_end));
+    if from >= to || line.reordered || line.rtl { return Ok(None); }
+    ending(line, at, to, edge).map(Some)
+}
+
+/// Where what comes before byte TO of LINE, number AT, ends.
+fn ending(line: &Line, at: usize, to: usize, edge: &mut Edge<'_>) -> Result<f32, String> {
+    if to == line.text_end { Ok(line.right) } else { starting(line, at, to, edge) }
+}
+
+/// Where byte BYTE of LINE, number AT, starts: its glyph says, else EDGE.
+fn starting(line: &Line, at: usize, byte: usize, edge: &mut Edge<'_>) -> Result<f32, String> {
+    line.glyph_at(byte).map_or_else(|| edge(at, byte), Ok)
+}
+
+/// The stretches of LINE, number AT, the text of BYTES takes, left to
+/// right: one, unless the line is reordered.
+fn runs(line: &Line, at: usize, bytes: &Range<usize>, edge: &mut Edge<'_>) -> Result<Vec<(f32, f32)>, String> {
+    let (from, to) = (bytes.start.max(line.bytes.start), bytes.end.min(line.text_end));
+    if from >= to { return Ok(vec![]); }
+    if line.reordered && let Some(row) = &line.row { return Ok(reordered(line, row, &(from..to))); }
+    let left = match line.left.filter(|_| from == line.bytes.start) { Some(left) => left, None => starting(line, at, from, edge)? };
+    let right = ending(line, at, to, edge)?;
+    Ok(if left < right { vec![(left, right)] } else { vec![] })
+}
+
+/// Each unbroken stretch of ROW's glyphs that show BYTES. A glyph of no
+/// byte (a space, a side of a box) goes with the ones on both sides of it.
+fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = vec![];
+    let mut joined = false;
+    for glyph in &*row.glyphs {
+        if glyph.byte == RowGlyph::NO_BYTE { continue; }
+        let inside = usize::try_from(glyph.byte).is_ok_and(|byte| bytes.contains(&(line.bytes.start + byte)));
+        let (left, right) = (line.origin + glyph.x, line.origin + glyph.x + glyph.width);
+        match out.last_mut() {
+            Some(last) if inside && joined => last.1 = right,
+            _ if inside => out.push((left, right)),
+            _ => {}
+        }
+        joined = inside;
+    }
+    out
+}
+
+/// BLOCK's box on what it covers, grown by its bleed.
+fn grown(block: &Block, (left, right): (f32, f32), (top, bottom): (f32, f32)) -> Rect {
+    let (h, v) = block.bleed;
+    Rect::new(left - h, top - v, right - left + 2.0 * h, bottom - top + 2.0 * v)
+}
+
+/// BLOCK as BOUNDS paints it in WINDOW's text AREA. A face with the
+/// default background fills nothing, as one that names none.
+fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId, bounds: Rect, area: Rect) -> TextBlock {
+    let faces = &snapshot.faces;
+    let base = faces[0].background;
+    let face = block.face.map(|face| &faces[face.0 as usize]);
+    TextBlock {
+        window, depth: block.depth, bounds, clip: area,
+        radius: block.radius.min(bounds.width / 2.0).min(bounds.height / 2.0).max(0.0),
+        fill: face.map(|face| face.background).filter(|&fill| fill != base).map(color),
+        edge: face.filter(|_| block.edge).map(|face| color(face.foreground)),
+        rail: block.rail.map(|rail| color(faces[rail.0 as usize].foreground)),
+        base: color(base),
+    }
+}
