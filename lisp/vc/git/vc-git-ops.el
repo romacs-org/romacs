@@ -62,15 +62,16 @@ process's sentinel."
 
 (defun vc-git-ops-parse-branches (text)
   "TEXT, `git for-each-ref' lines of REF NUL UPSTREAM NUL WORKTREE NUL
-HEAD NUL AHEAD-BEHIND, as (:name :remote :upstream :worktree :current
-:ahead) plists: :remote non-nil for a remote-tracking branch, :ahead the
-commits it has that HEAD lacks.  A remote's HEAD is left out."
+HEAD NUL AHEAD-BEHIND NUL ID, as (:name :id :remote :upstream :worktree
+:current :ahead) plists: :remote non-nil for a remote-tracking branch,
+:ahead the commits it has that HEAD lacks.  A remote's HEAD is left out."
   (delq nil
         (mapcar (lambda (line)
-                  (pcase-let ((`(,ref ,upstream ,worktree ,head ,counts) (split-string line "\0")))
+                  (pcase-let ((`(,ref ,upstream ,worktree ,head ,counts ,id) (split-string line "\0")))
                     (let ((remote (string-prefix-p "refs/remotes/" ref)))
                       (unless (and remote (string-suffix-p "/HEAD" ref))
                         (list :name (if remote (substring ref 13) (string-remove-prefix "refs/heads/" ref))
+                              :id id
                               :remote remote
                               :upstream (and (not (string-empty-p (or upstream ""))) upstream)
                               :worktree (and (not (string-empty-p (or worktree ""))) worktree)
@@ -86,7 +87,7 @@ the first commit."
   (let* ((join (vc-git--change-join 2 (lambda (results error)
                                         (funcall callback (and results (list :branches (car results) :remotes (cadr results)))
                                                  error))))
-         (stops (list (vc-git--async root '("for-each-ref" "--format=%(refname)%00%(upstream:short)%00%(worktreepath)%00%(HEAD)%00%(ahead-behind:HEAD)"
+         (stops (list (vc-git--async root '("for-each-ref" "--format=%(refname)%00%(upstream:short)%00%(worktreepath)%00%(HEAD)%00%(ahead-behind:HEAD)%00%(objectname)"
                                             "refs/heads" "refs/remotes")
                                      (lambda (out _error)
                                        (funcall join 0 (and out (with-current-buffer out

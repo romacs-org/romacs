@@ -165,13 +165,13 @@ Refuse to run outside the test's scratch directory."
 
 (ert-deftest vc-ops-backend-reads-branches ()
   (should (equal (vc-git-ops-parse-branches
-                  (concat "refs/heads/main\0origin/main\0/w\0*\0 0 0\n"
-                          "refs/remotes/origin/HEAD\0\0\0 \0\n"
-                          "refs/remotes/origin/main\0\0\0 \0\n"
-                          "refs/heads/x\0\0\0 \0003 1\n"))
-                 '((:name "main" :remote nil :upstream "origin/main" :worktree "/w" :current t :ahead 0)
-                   (:name "origin/main" :remote t :upstream nil :worktree nil :current nil :ahead 0)
-                   (:name "x" :remote nil :upstream nil :worktree nil :current nil :ahead 3)))))
+                  (concat "refs/heads/main\0origin/main\0/w\0*\0 0 0\0a1\n"
+                          "refs/remotes/origin/HEAD\0\0\0 \0\0a1\n"
+                          "refs/remotes/origin/main\0\0\0 \0\0a1\n"
+                          "refs/heads/x\0\0\0 \0003 1\0b2\n"))
+                 '((:name "main" :id "a1" :remote nil :upstream "origin/main" :worktree "/w" :current t :ahead 0)
+                   (:name "origin/main" :id "a1" :remote t :upstream nil :worktree nil :current nil :ahead 0)
+                   (:name "x" :id "b2" :remote nil :upstream nil :worktree nil :current nil :ahead 3)))))
 
 ;;;; Branches and worktrees
 
@@ -220,6 +220,14 @@ Refuse to run outside the test's scratch directory."
     (vc-ops-tests--do nil #'vc-ops-branch-delete "ahead")
     (should (string-match-p "ahead has 1 commits HEAD lacks" (car vc-ops-tests--questions)))
     (should (member "ahead" (vc-ops-tests--branches root)))
+    ;; Moved on while asked: kept, with the commit nobody was asked about.
+    (should (string-match-p "cannot lock ref"
+                            (vc-ops-tests--do (lambda (_)
+                                                (vc-ops-tests--git root "branch" "-f" "ahead"
+                                                                   (vc-ops-tests--git root "commit-tree" "-p" "ahead" "-m" "c" "ahead^{tree}"))
+                                                t)
+                                              #'vc-ops-branch-delete "ahead")))
+    (should (equal (vc-ops-tests--git root "log" "-1" "--format=%s" "ahead") "c"))
     (should-not (vc-ops-tests--do t #'vc-ops-branch-delete "ahead"))
     (should-not (member "ahead" (vc-ops-tests--branches root)))
     ;; Checked out in a worktree: refused, pointing at the worktree.

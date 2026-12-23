@@ -58,7 +58,8 @@ check it out."
 
 (defun vc-ops--delete-step (root name finish)
   "Delete branch NAME of ROOT's repository: refused while a worktree has
-it out, asked first when it has commits HEAD lacks; then FINISH."
+it out, asked first when it has commits HEAD lacks, then only from the
+commit asked about; then FINISH."
   (vc-ops-step
    finish root 'ops-branches
    (vc-ops-then
@@ -72,7 +73,7 @@ it out, asked first when it has commits HEAD lacks; then FINISH."
                                        name (abbreviate-file-name (plist-get entry :worktree)))))
               ((> (or (plist-get entry :ahead) 0) 0)
                (vc-ops-ask finish (format "%s has %d commits HEAD lacks; delete it anyway? " name (plist-get entry :ahead))
-                           (lambda () (vc-ops-step finish root 'ops-branch-delete name finish :force t))))
+                           (lambda () (vc-ops--drop-branch root name (plist-get entry :id) finish))))
               (t (vc-ops-step finish root 'ops-branch-delete name finish))))))))
 
 (defun vc-ops-branch-delete (name)
