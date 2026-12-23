@@ -424,6 +424,35 @@ attach."
                 (should (eq (romacs-agent--goes-p s (romacs-agent-item "later" :kind 'next)) (not (integerp turn)))))
             (delete-process host)))))))
 
+(ert-deftest romacs-agent-reattach-old-host-idle-during-claude-turn ()
+  ;; Only an observed opening, with no newer completion, outranks idle.
+  (pcase-dolist (`(,open ,done ,state) '((t 4 running) (t 6 idle) (sent 4 idle)))
+    (romacs-agent-reattach-tests--with
+      (let* ((romacs-agent--advance-function nil)
+             (host (romacs-agent-connection (romacs-agent-test-attach session t)))
+             (ack (romacs-mcp--object "ring" t "state" "idle" "seq" 7 "doneSeq" done "turnSeq" :null)))
+        (setf (romacs-agent-caught-up session) nil (romacs-agent-completed-seq session) 4)
+        (romacs-agent--apply-handshake session (list :turn-open open))
+        (unwind-protect
+            (progn
+              (romacs-agent--supervisor-attached session host ack)
+              (should (eq (romacs-agent-state session) state)))
+          (delete-process host))))))
+
+(ert-deftest romacs-agent-reattach-old-host-replays-resume-turn-note ()
+  ;; An older host replays the run note unchanged but misses the turn
+  ;; when Claude resumes work at its first init, before any user input.
+  (dolist (resume '(t :false nil))
+    (romacs-agent-reattach-tests--with
+      (let ((run (romacs-mcp--object "type" "run" "harness" "claude"))
+            (init (romacs-mcp--object "type" "system" "subtype" "init" "session_id" "native")))
+        (when resume (puthash "resumeTurn" resume run))
+        (setf (romacs-agent-harness-session session) "native")
+        (romacs-agent--record session (romacs-mcp--object "seq" 1 "t" 1.0 "note" run))
+        (romacs-agent--record session (romacs-mcp--object "seq" 2 "t" 2.0 "out" init))
+        (should (eq (eq (romacs-agent-state session) 'running) (eq resume t)))
+        (should (eq (plist-get (romacs-agent-driver-state session) :turn-open) (eq resume t)))))))
+
 (ert-deftest romacs-agent-reattach-lost-write-respects-harness-turn ()
   (dolist (harness '(claude codex agy))
     (dolist (outcome '(steer opened ended))
