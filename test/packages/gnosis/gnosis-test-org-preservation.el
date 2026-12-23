@@ -158,6 +158,11 @@ When BLOCK is non-nil, place it immediately after METADATA and preserve it."
   "First file tags preserve native root properties across save and reopen."
   (gnosis-test-org-preservation--tag-file "#+title: Topic\n"))
 
+(ert-deftest gnosis-test-org-preservation-first-filetag-source-block ()
+  "Native file tagging preserves an adjacent source block and its index."
+  (gnosis-test-org-preservation--tag-file
+   "#+title: Topic\n" nil nil "#+begin_src text\ncontent\n#+end_src\n"))
+
 (ert-deftest gnosis-test-org-preservation-existing-filetags ()
   "Existing empty and nonempty FILETAGS retain their metadata owner."
   (dolist (metadata '("#+title: Topic\n#+filetags:\n"

@@ -52,6 +52,18 @@
                        '("beta-id"))))
     (gnosis-test-nodes--teardown-dirs)))
 
+(ert-deftest gnosis-test-nodes-search-content-does-not-reattribute-filtered-node ()
+  "Filtering out the enclosing node does not attribute its match to an ancestor."
+  (gnosis-test-nodes--setup-dirs)
+  (unwind-protect
+      (let ((gnosis-nodes-dir gnosis-test-nodes--temp-dir))
+        (gnosis-test-nodes--create-file
+         gnosis-nodes-dir "multi-node.org"
+         ":PROPERTIES:\n:ID: root-id\n:END:\n#+title: Root\n\n* Child\n:PROPERTIES:\n:ID: child-id\n:END:\nChild-only needle.\n")
+        (should-not (gnosis-nodes-search-content
+                     "Child-only needle" '("root-id"))))
+    (gnosis-test-nodes--teardown-dirs)))
+
 ;;; ---- Group 1: Journal file sync ----
 
 (ert-deftest gnosis-test-nodes-journal-all-entries-inserted ()
