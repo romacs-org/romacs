@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const STORE_RETRY: Duration = Duration::from_millis(100);
-const STORE_FAILING: Duration = Duration::from_secs(30);
+const STORE_FAILING: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(30) };
 
 const FAILURE: &str = "{\"storage\":\"failing\"}\n";
 
