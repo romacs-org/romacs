@@ -51,8 +51,7 @@ on this one."
 (defun romacs-ui-card--ink (look)
   "The text face of LOOK, a tone or a hue face; nil for none."
   (cond ((null look) nil)
-        ((memq look romacs-ui-surface-tones) (if (eq look 'note) 'romacs-ui-callout-rail-note
-                                               (intern (format "romacs-ui-%s" look))))
+        ((memq look romacs-ui-surface-tones) (intern (format "romacs-ui-%s" look)))
         (t look)))
 
 (defun romacs-ui-card--meta (meta)

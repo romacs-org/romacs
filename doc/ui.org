@@ -599,7 +599,6 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-hue-face=        | A stable hue of the 8-hue Oklch wheel for a key (authors, tags)      |
 | =romacs-ui-kv-block=        | Aligned key-value header lines (VC's header block)                   |
 | =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count pill, meta, trailing hairline       |
-| =romacs-ui-callout=         | A continuous GPU rail in the tone's colour over a tinted band        |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
 
 ** Rules
@@ -615,9 +614,32 @@ foreground only: an underline or strike-through would draw a second line.
 
 =STYLE= =rail= is vertical: a crisp 3px bar down the stretch's left edge,
 the row's full height, its top and bottom snapped to device pixels each on
-its own, so the rails of lines one under another meet with no notch.  A
-callout's rail is =(space :width 1 :rule rail)= over =▌= on a graphic
+its own, so the rails of lines one under another meet with no notch.
+=romacs-ui-rail= is =(space :width 1 :rule rail)= over =▌= on a graphic
 display; batch keeps the =▌=.
+
+** Cards and bubbles
+
+=lisp/ui/romacs-ui-card.el= puts text on a rounded box the GPU draws behind
+it.  The box is one =romacs-block= text property over the whole stretch, so
+a card of a hundred lines costs what one of two does: no face marks its
+lines and no character draws its edge.  Copying, searching and agents get
+the words alone.
+
+- =romacs-ui-card= takes a body and =:look=, a tone of
+  =romacs-ui-surface-tones= or a hue face of the wheel.  =:head= is a
+  =romacs-ui-card-head= (icon, title, state pill, meta at the right) and
+  =:footer= a muted last line.  =:outline= draws the edge alone.
+- =romacs-ui-bubble= is a short message on a box as wide as its words.
+- =romacs-ui-block= is the box by itself, for text a view already draws.
+
+A box inside another is drawn on it.  Leave a blank line above and below a
+card: it grows a few pixels into each.
+
+What a look says is the same everywhere.  The user's words are an accent
+bubble.  A message that came in is a card in its sender's hue, one that went
+out is an outline.  A question that waits is a warning card, a plan an
+accent one, code a plain one.
 
 ** Faces
 
@@ -655,10 +677,13 @@ red.
   hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
   lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
-  =romacs-ui-callout-rail=, =romacs-ui-callout-{info,warning,note,error}=
-  and their rails.  A band is one fixed Oklch lightness step off the
+  =romacs-ui-band= (the row at point in a table).
+- Surfaces: =romacs-ui-surface= (plain) and =romacs-ui-surface-LOOK= for
+  each tone and hue.  A surface is what a box is drawn in, never text's
+  face: its background fills the box, its foreground is the box's hairline.
+  A tint is one fixed Oklch lightness step off the
   background (+0.045 on a dark theme, at least to L 0.2 near black; -0.035
-  on a light one) at chroma 0.03 in its tone's hue, so callouts weigh the
+  on a light one) at chroma 0.03 in its tone's hue, so cards weigh the
   same on every theme; the step shrinks only where the text would fall
   under 7:1 (or 85% of a low-contrast theme's own).
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,

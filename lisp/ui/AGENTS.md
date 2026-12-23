@@ -16,8 +16,7 @@ the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`
 - Buffer UI: `lisp/ui/romacs-key-hint.el`, `lisp/ui/romacs-list.el`, `lisp/ui/romacs-rows.el` (sources of
   rows), `lisp/ui/romacs-list-rows.el` (a list of one's), `lisp/ui/romacs-sections.el`,
   `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-working.el`.
-- In-buffer kit: `lisp/ui/romacs-ui.el`, `lisp/ui/romacs-ui-faces.el`,
-  `lisp/ui/romacs-ui-motion.el`, `lisp/ui/romacs-ui-showcase.el`.
+- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`.
 - Reusable UI only; never imports domains (`lisp/agents/`, `lisp/packages/gnosis/`,
   `lisp/mail/`, `lisp/browser/`, `lisp/search/`).
 
@@ -33,6 +32,8 @@ the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`
   background (`romacs-color-legible`, `romacs-theme-roles-floors`).
 - Rules are `(space ... :rule STYLE)` stretches in a foreground-only face;
   animated kinds anchor on a real character the kit inserted, never a stretch.
+- A box behind text is one `romacs-block` in a `romacs-ui-surface` face, never a
+  face run on each line.
 - `romacs-layer-glass` nil falls back to a 1px child frame (single-line
   `romacs-input`: `read-string`); `--batch` skips frames.
 
