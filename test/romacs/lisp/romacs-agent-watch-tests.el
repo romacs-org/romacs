@@ -236,7 +236,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
   ;; romacs#354: a unit started without the exit hook (a user's
   ;; systemd-run) ends with systemd's own record of its invocation while
   ;; it stays loaded, as a failed one does.  Unloaded, systemd's fields
-  ;; are its defaults, so only its CollectMode says it did not fail.
+  ;; are its defaults, even after reset-failed.
   ;; Each case is what `systemctl show' printed for such a unit.
   (pcase-dolist (`(,mode ,end ,text)
                  '(("inactive" ("loaded" "failed" t "exit-code" "1" "3") "exited, status=3 (exit-code)")
@@ -244,9 +244,9 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
                    ;; An ExecStartPre that failed: no main process ran.
                    ("inactive" ("loaded" "failed" t "exit-code" "0" "0")
                     "exit-code (systemd's result; no main process exited)")
-                   ;; Exited 0, or stopped: systemd shows both alike.
+                   ;; Unloaded, including after a reset.
                    ("inactive" ("not-found" "inactive" nil "success" "0" "0")
-                    "succeeded or was stopped (no exit record: systemd unloaded the unit")
+                    "no exit record")
                    ;; --collect unloads a failed unit too.
                    ("inactive-or-failed" ("not-found" "inactive" nil "success" "0" "0") "no exit record")
                    ;; Another run of the unit, not the one watched.
