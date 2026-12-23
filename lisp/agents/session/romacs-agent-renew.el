@@ -654,11 +654,12 @@ Stop drops all, exit drops switches and clears, selection only switches."
     (when (pcase reason ('stop wanted) ('exit (memq kind '(:clear :switch))) ('selection (eq kind :switch)))
       (remhash session romacs-agent-renew--wanted)
       (romacs-agent--changed session)
-      (pcase reason
-        ('exit (let ((what (if (eq kind :clear) "clear" "switch")))
-                 (romacs-agent--raise session (list :type 'status :text (format "%s dropped: the harness ended" what)))))
-        ('stop (when-let* ((then (and (eq kind :switch) (nth 5 wanted))))
-                 (romacs-agent--call-guarded "switch" then '(:error "stopped")))))
+      (when (and (memq reason '(stop exit)) (memq kind '(:clear :switch)))
+        (let ((what (if (eq kind :clear) "clear" "switch"))
+              (why (if (eq reason 'stop) "stopped" "the harness ended")))
+          (romacs-agent--raise session (list :type 'status :text (format "%s dropped: %s" what why)))))
+      (when-let* (((eq reason 'stop)) ((eq kind :switch)) (then (nth 5 wanted)))
+        (romacs-agent--call-guarded "switch" then '(:error "stopped")))
       t)))
 
 (defun romacs-agent-run-on-harness (session provider)

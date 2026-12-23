@@ -163,10 +163,12 @@
         (should (equal launched (list driver)))))))
 
 (ert-deftest romacs-agent-session-stop-before-deferred-exit ()
-  (dolist (how '(sleep restart stop))
+  (dolist (how '(sleep restart exit-first stop))
     (dolist (kind '(switch clear renew))
       (romacs-agent-session-tests--stopping
         (let* (outcomes dropped
+               (reason (if (eq how 'stop) "stopped" "the harness ended"))
+               (expected (unless (eq kind 'renew) (list (format "%s dropped: %s" kind reason))))
                (romacs-agent-event-functions
                 (cons (lambda (_ event)
                         (when (and (eq (plist-get event :type) 'status)
@@ -179,12 +181,13 @@
             ('sleep (romacs-agent-stop session t))
             ('stop (romacs-agent-stop session)))
           (should (eq (null (gethash session romacs-agent-renew--wanted)) (eq how 'stop)))
+          (when (eq how 'stop) (should (equal dropped expected)))
           (romacs-agent--raise session '(:type exit :status 0 :seq 10))
+          (when (eq how 'exit-first) (romacs-agent-stop session))
           (should (equal outcomes (and (eq how 'stop) (eq kind 'switch) '((:error "stopped")))))
-          (should (equal dropped (and (not (eq how 'stop)) (not (eq kind 'renew))
-                                      (list (format "%s dropped: the harness ended" kind)))))
+          (should (equal dropped expected))
           (should (equal (gethash session romacs-agent-renew--wanted)
-                         (and (not (eq how 'stop)) (eq kind 'renew) "asked")))
+                         (and (memq how '(sleep restart)) (eq kind 'renew) "asked")))
           (when pending (romacs-agent-session-tests--close session) (funcall pending))
           (romacs-agent-session-tests--send-once))))))
 
