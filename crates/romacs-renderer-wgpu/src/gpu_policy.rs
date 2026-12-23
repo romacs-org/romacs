@@ -54,7 +54,7 @@ pub(crate) fn power_preference() -> wgpu::PowerPreference {
         Ok("low" | "integrated") => wgpu::PowerPreference::LowPower,
         Ok("high" | "discrete") | Err(_) => wgpu::PowerPreference::HighPerformance,
         Ok(other) => {
-            tracing::warn!("ROMACS_GPU={other}: unrecognized, preferring a discrete GPU");
+            tracing::warn!(target: "romacs_options", "ROMACS_GPU={other}: unrecognized, preferring a discrete GPU");
             wgpu::PowerPreference::HighPerformance
         }
     }

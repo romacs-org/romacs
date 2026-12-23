@@ -119,14 +119,15 @@ pub fn install() {
         *LAST_PANIC.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(format!("thread {thread} panicked at {site}: {}", truncate(&payload, 300)));
     }));
-    // The root glyph pass's GPU durations, which ROMACS_GPU_FRAME_TIMING asks for.
-    let gpu_timing = (std::env::var_os("ROMACS_GPU_FRAME_TIMING").as_deref() == Some(std::ffi::OsStr::new("1"))).then(|| {
-        tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false)
-            .with_filter(tracing_subscriber::filter::Targets::new().with_target("romacs_gpu_frame_timing", tracing::Level::WARN))
-    });
+    // An option the display ignored, and the root glyph pass's GPU durations,
+    // which ROMACS_GPU_FRAME_TIMING asks for.
+    let mut asked = tracing_subscriber::filter::Targets::new().with_target("romacs_options", tracing::Level::WARN);
+    if std::env::var_os("ROMACS_GPU_FRAME_TIMING").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        asked = asked.with_target("romacs_gpu_frame_timing", tracing::Level::WARN);
+    }
     let _ = tracing_subscriber::registry()
         .with(ErrorLines.with_filter(tracing_subscriber::filter::LevelFilter::ERROR))
-        .with(gpu_timing)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false).with_filter(asked))
         .try_init();
 }
 
@@ -273,6 +274,27 @@ mod tests {
         assert!(stderr.contains("romacs-panic: {\"report\":"), "{stderr}");
         assert_eq!(reports.len(), 1, "{stderr}");
         assert!(report.contains("thread: helper\n") && !report.contains("helper failed"), "{report}");
+    }
+
+    /// In a child process, as above: a display option that is ignored is said
+    /// once, and is no error an end could name.
+    #[test]
+    fn an_ignored_display_option_is_said_once() {
+        const CHILD: &str = "ROMACS_EXIT_TEST_OPTION_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            install();
+            assert!(!romacs_display_protocol::present_trace::enabled() && !romacs_display_protocol::present_trace::enabled());
+            tracing::warn!("another warning");
+            assert_eq!(with_last_error("end".into()), "end");
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "exit::tests::an_ignored_display_option_is_said_once", "--nocapture"])
+            .env(CHILD, "1").env("ROMACS_PRESENT_TRACE", "relative.jsonl").output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(stderr.matches("ROMACS_PRESENT_TRACE requires an absolute path").count(), 1, "{stderr}");
+        assert!(!stderr.contains("another warning"), "{stderr}");
     }
 
     #[test]
