@@ -603,6 +603,9 @@ STOP means a watch was removed."
                  "End your turn now: when the unit ends, its status and the output's last lines come as your next message. Do not wait on it or poll it.")
                 ((plist-get watch :interval)
                  "Each tick's prompt comes to the task as its next message; a busy task's tick waits a period.")
+                ((let ((keys (plist-get watch :seen)))
+                   (/= (length keys) (length (delete-dups (copy-sequence keys)))))
+                 "Warning: duplicate entry IDs. Only new IDs wake the task. Use distinct first words, e.g. - A1 decide.")
                 (t "End your turn now: entries new in it come as your next message. Do not poll it."))))
 
 (romacs-mcp-register-tool
@@ -614,7 +617,7 @@ relative to the task's directory, as its next message. Its parent is not \
 woken for it; the task's own next end wakes its parent as usual. The unit must be running; taskId must be you or \
 a task you delegated. Or watch a file: file (relative to the task's directory), section (a heading's text; \
 default the whole file): notices show up to 20 newest new entries (16 KB), each known by its first word \
-(an id: a line rewritten is not new), until stopped: a queue's \"To decide\" section wakes you as it fills. stop \
+(a unique ID after an optional bullet, e.g. - A1 decide. Rewrites do not wake), until stopped: a queue's \"To decide\" section wakes you as it fills. stop \
 true ends the watch named. Or tick an interval: interval (a name, unique on the task; again replaces it), \
 everySeconds (at least 60), prompt (sent to the task on each tick; a busy task's tick waits a period), maxTicks \
 (optional cap); it ends when the task or its parent stops or settles. Watches outlive a Romacs restart."

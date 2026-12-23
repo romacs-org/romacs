@@ -41,4 +41,15 @@
           (should (string-suffix-p (if (eq action 'retry) "original" "new") (cdar told)))
           (should-not (romacs-agent-watch-tests--intervals "child")))))))
 
+(ert-deftest romacs-agent-watch-delivery-keys ()
+  (romacs-agent-watch-tests--with
+    (let ((file (expand-file-name "notes" root)))
+      (write-region "- [ ] A\n- [ ] B\n" nil file nil 'silent)
+      (let ((reply (romacs-agent-watch-tests--watch "taskId" "lead" "file" file)))
+        (should (string-search "duplicate" (gethash "next" reply))))
+      (write-region "  - ID1 answer\n  - ID2 question\n" nil file t 'silent)
+      (romacs-agent-watch--tick)
+      (should (string-search "ID1 answer" (cdar told)))
+      (should (string-search "ID2 question" (cdar told))))))
+
 (provide 'romacs-agent-watch-delivery-tests)
