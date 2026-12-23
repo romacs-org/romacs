@@ -534,4 +534,18 @@ attach."
           (should-not (romacs-agent-unconfirmed-messages s))
           (should-error (romacs-agent-resolve-queued s "maybe" action) :type 'user-error))))))
 
+(ert-deftest romacs-agent-reattach-starting-interrupt-goes-first ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-test-with-store
+      (let* ((id (romacs-agent--uuid))
+             (dir (expand-file-name id (romacs-agent--state-root)))
+             (s (romacs-agent--make :id id :dir dir :state 'starting :harness harness
+                                    :host-socket (expand-file-name "host.sock" dir))))
+        (make-directory dir t)
+        (romacs-agent--enqueue s (romacs-agent-item "waiting" :kind 'next))
+        (should-not (romacs-agent--submit-run s '(:kind interrupt :text "first") (romacs-agent--uuid)))
+        (should (equal (mapcar #'car (romacs-agent-queue s)) '("first" "waiting")))
+        (should (eq (romacs-agent-item-kind (car (romacs-agent-queue s))) 'next))
+        (should (romacs-agent-item-front (car (romacs-agent-queue s))))))))
+
 ;;; romacs-agent-reattach-tests.el ends here
