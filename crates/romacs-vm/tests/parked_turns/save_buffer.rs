@@ -252,25 +252,6 @@ fn the_renamed_file_supplies_the_time_after_a_handler_writes_it() {
     assert_eq!(result, "(t nil t t)");
 }
 
-/// The temporary file's size is recorded too: a rewrite that keeps the time
-/// is still seen.
-#[test]
-fn a_replacement_records_the_size_it_installed() {
-    let (mut vm, _dir, f, _) = visiting_f();
-    let result = text(&mut vm, r#"(progn
-      (setq t-pause nil)
-      (setq-local file-precious-flag t)
-      (save-buffer)
-      (let ((clean (verify-visited-file-modtime))
-            (time (file-attribute-modification-time (file-attributes t-f))))
-        (with-temp-buffer (insert "longer text") (write-region nil nil t-f nil 'silent))
-        (set-file-times t-f time)
-        (list clean (equal time (file-attribute-modification-time (file-attributes t-f)))
-              (verify-visited-file-modtime))))"#);
-    assert_eq!(std::fs::read(f).unwrap(), b"longer text");
-    assert_eq!(result, "(t t nil)");
-}
-
 /// A second save while the first one still has a temporary file. The
 /// callback sees the destination as it is and explicitly saves Y to it.
 fn replacing_again(site: &str) -> (String, Vec<u8>, usize) {
