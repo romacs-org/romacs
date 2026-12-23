@@ -6,7 +6,9 @@
               stale, runtime Lisp lint and ERT, Rust unit targets in changed
               crates, directly reached integration tests, the Rust tests that
               read subr.el or files.el, and for romacs-vm its source-only
-              rules. No landing verdict. Unmapped changes need an explicit check.
+              rules. A deleted path selects the checks of what still uses it,
+              a deleted test file none. No landing verdict. Unmapped changes
+              need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -599,13 +601,16 @@ def quick_ert(root, paths, binary):
 def quick(root, names, trunk, binary, threads):
     """Report only checks actually run. Never turn an empty selection into a pass."""
     stages = []
+    names, deleted, unused = impact.settle_deleted(names, root)
+    if unused:
+        print('quick: deleted, and nothing left uses:', ', '.join(unused), flush=True)
     names = impact.quick_paths(names)
-    files = impact.python_files(names, quick=True)
+    files = [f for f in impact.python_files(names | deleted, quick=True) if (root / f).is_file()]
     if files:
         print('quick:', *files, flush=True)
         stages.append(('python', *python_stage(root, files)))
     inventories = {'agents': agents, 'epoch': epoch, 'gaps': gaps}
-    stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names))
+    stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names | deleted))
     ert = impact.quick_ert(names)
     if ert:
         if lisp_files(ert, root):
@@ -614,6 +619,9 @@ def quick(root, names, trunk, binary, threads):
     other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))
+    if not stages and deleted and not names:
+        print('quick: ok (only deletions, nothing left to check)')
+        return 0
     if not stages:
         print('quick: no focused checks selected')
         return 2

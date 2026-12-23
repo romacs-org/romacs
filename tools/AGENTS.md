@@ -10,6 +10,7 @@ Checks and runners for branches and builds.
   `SLOW_RULES`, `CRATE_RULES`, `HARNESSES`). Add a rule there with a case in
   `tools/tests/test_impact.py`. The gate and dev-check use the same map.
   Run `python3 -B tools/lib/impact.py plan` to see the selection.
+  Name in `SOURCE_ERT` the ERT files that test a Rust source or document.
 - `tools/lib/test_modules.py` folds romacs-vm and romacs-vm-gui test files into
   `all`, or `gnu` for VM tests that boot GNU Lisp. Use `targets PACKAGE` to
   list the build targets.

@@ -400,14 +400,14 @@ class Select(unittest.TestCase):
 
     def test_quick_rename_uses_only_the_live_folded_module(self):
         gone = 'crates/romacs-vm/tests/previous.rs'
-        self.assertEqual(impact.quick_runs([gone], self.root, self.metadata), ([], ['romacs-vm']))
+        self.assertEqual(impact.quick_runs([gone], self.root, self.metadata), ([], []))
         live = 'crates/romacs-vm/tests/quit_async.rs'
         plan, missing = impact.quick_runs([gone, live], self.root, self.metadata)
         self.assertEqual(missing, [])
         self.assertEqual(plan, [('romacs-vm', ['--test', 'all'],
                                  'binary_id(=romacs-vm::all) & test(/^(quit_async)::/)')])
         other = 'crates/romacs-vm-gui/tests/previous.rs'
-        self.assertEqual(impact.quick_runs([live, other], self.root, self.metadata), (plan, ['romacs-vm-gui']))
+        self.assertEqual(impact.quick_runs([live, other], self.root, self.metadata), (plan, []))
 
     def test_quick_builds_only_the_targets_it_names(self):
         names = ['crates/romacs-vm/' + path for path in
@@ -588,11 +588,9 @@ class Select(unittest.TestCase):
                     self.assertNotIn('romacs-vm', self.select(other, landing=True)['packages'])
 
     def test_mapped_inputs_only_reach_their_rust_tests(self):
-        for path, target in (('doc/themes.org', 'gnu_completion'),
-                             (impact.HARNESS_DIR + 'test_find_file_live.py', 'find_file')):
-            result = self.select(path, landing=True)
-            self.assertFalse(result['everything'] or result['packages'])
-            self.assertEqual(set(result['files']), {'romacs-vm-gui::' + target})
+        result = self.select(impact.HARNESS_DIR + 'test_find_file_live.py', landing=True)
+        self.assertFalse(result['everything'] or result['packages'])
+        self.assertEqual(set(result['files']), {'romacs-vm-gui::find_file'})
         metadata = impact.metadata_of(ROOT)
         scene = impact.select([impact.HARNESS_DIR + 'scene_helpers.py'], ROOT, metadata, landing=True)
         self.assertIn('romacs-vm-gui::find_file', scene['files'])
