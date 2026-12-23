@@ -97,6 +97,56 @@ killed after, should BODY not close it."
         (romacs-markdown-code-finish))
       (should (equal (buffer-string) text)))))
 
+(defconst romacs-markdown-code-tests--tabbed
+  '(("  ~~~python\n  if True:\n\tpass|\n  x\n  ~~~\n" . "  ~~~python\n  if True:\n    pass\n  x\n  ~~~\n")
+    ("- ```python\n  if True:\n\tpass|\n  x\n  ```\n" . "- ```python\n  if True:\n    pass\n  x\n  ```\n")
+    ("> ~~~python\n> if True:\n>\tpass|\n> x\n> ~~~\n" . "> ~~~python\n> if True:\n>   pass\n> x\n> ~~~\n")
+    ;; No space after the quote's mark at the fence.
+    (">~~~python\n>if True:\n>\tpass|\n>x\n>~~~\n" . ">~~~python\n>if True:\n>   pass\n>x\n>~~~\n"))
+  "Blocks a tab indents past their prefix, and the same written back.")
+
+(ert-deftest romacs-markdown-code-tab-past-the-prefix-is-code ()
+  "What a tab has left past the prefix is code, once, however often edited."
+  (pcase-dolist (`(,text . ,written) romacs-markdown-code-tests--tabbed)
+    (romacs-markdown-code-tests--with text
+      (dotimes (_ 2)
+        (should (equal (romacs-markdown-code-tests--code) '("python" "if True:\n  pass\nx\n")))
+        (romacs-markdown-code-tests--editing
+          ;; Point after `pass', there and back.
+          (should (= (point) (+ (point-min) (length "if True:\n  pass"))))
+          (romacs-markdown-code-finish))
+        (should (looking-back "pass" (line-beginning-position)))
+        (should (equal (buffer-string) written))))))
+
+(ert-deftest romacs-markdown-code-tabbed-lines-edited ()
+  "A line a tab indents is dedented, blanked and indented as others are."
+  (pcase-dolist (`(,text . ,_) romacs-markdown-code-tests--tabbed)
+    (romacs-markdown-code-tests--with text
+      (romacs-markdown-code-tests--editing
+        (erase-buffer)
+        (insert "if True:\npass\nx\n")
+        (romacs-markdown-code-finish))
+      (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "if True:\npass\nx\n"))))
+  ;; A blank line of a tab alone keeps what it had.
+  (romacs-markdown-code-tests--with "  ~~~\n  a|\n\t\n  b\n  ~~~\n"
+    (romacs-markdown-code-tests--editing
+      (should (equal (buffer-string) "a\n  \nb\n"))
+      (romacs-markdown-code-finish))
+    (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "a\n  \nb\n")))
+  ;; A tab the prefix takes whole stays, and adds no indentation.
+  (let ((text "1.  ~~~\n    a|\n\t  b\n    ~~~\n"))
+    (romacs-markdown-code-tests--with text
+      (romacs-markdown-code-tests--editing
+        (should (equal (buffer-string) "a\n  b\n"))
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) (string-replace "|" "" text)))))
+  ;; TAB counts the columns the tab gave the code.
+  (romacs-markdown-code-tests--with "- ```elisp\n  (defun f ()\n\t|x)\n  ```\n"
+    (dotimes (_ 2)
+      (romacs-markdown-indent)
+      (should (equal (buffer-string) "- ```elisp\n  (defun f ()\n    x)\n  ```\n"))
+      (should (looking-at "x)")))))
+
 ;;; The language's mode
 
 (ert-deftest romacs-markdown-code-mode-by-language ()
@@ -467,6 +517,16 @@ killed after, should BODY not close it."
     (romacs-markdown-code-tests--with "```elisp\n(format \"a\\n```\\nb\")|\n```\n"
       (romacs-markdown-ctrl-c-ctrl-c)
       (should (string-search "````results\n" (buffer-string))))))
+
+(ert-deftest romacs-markdown-code-execute-reads-a-tab-as-indentation ()
+  (require 'ob-core)
+  (romacs-markdown-code-tests--with "- ```python\n  if True:\n\tpass|\n  ```\n"
+    (let (body)
+      (cl-letf (((symbol-function 'romacs-markdown-code--babel-executor)
+                 (lambda (_) (cons "python" (lambda (code _params) (setq body code) ""))))
+                ((symbol-function 'org-babel-confirm-evaluate) #'always))
+        (romacs-markdown-execute-code))
+      (should (equal body "if True:\n  pass\n")))))
 
 (ert-deftest romacs-markdown-code-execute-shell-and-rerun ()
   (let ((org-confirm-babel-evaluate nil))

@@ -1,5 +1,7 @@
 use super::*;
 use super::runs::Run;
+use super::spans::options;
+use pulldown_cmark::{Event, Parser};
 
 /// The text each span of KIND covers, in order.
 fn covered(text: &str, kind: Kind) -> Vec<&str> {
@@ -211,7 +213,7 @@ fn blocks_name_structure() {
         BlockKind::Code { language, body, lines } => {
             assert_eq!(language.as_deref(), Some("py"));
             assert_eq!(&text[body.clone()], "x = 1\n");
-            let line_texts: Vec<&str> = lines.iter().map(|r| &text[r.clone()]).collect();
+            let line_texts: Vec<&str> = lines.iter().map(|l| &text[l.range.clone()]).collect();
             assert_eq!(line_texts, ["x = 1\n"]);
         }
         other => panic!("{other:?}"),
@@ -222,13 +224,37 @@ fn blocks_name_structure() {
         BlockKind::Code { lines, .. } => Some(lines),
         _ => None,
     }).expect("code block");
-    let line_texts: Vec<&str> = code.iter().map(|r| &quoted[r.clone()]).collect();
+    let line_texts: Vec<&str> = code.iter().map(|l| &quoted[l.range.clone()]).collect();
     assert_eq!(line_texts, ["(foo)\n", "\n", "(bar)\n"]);
     assert!(matches!(blocks[2].kind, BlockKind::Item { ordered: true }));
     assert_eq!((blocks[3].kind.clone(), blocks[3].depth), (BlockKind::Item { ordered: false }, 1));
     assert_eq!(blocks[4].kind, BlockKind::Table);
     assert_eq!(blocks[5].kind, BlockKind::Quote);
     assert_eq!(blocks[6].kind, BlockKind::Rule);
+}
+
+/// The columns a tab has left past a fence's containers and indentation are
+/// its line's, as the parser reads the code.
+#[test]
+fn code_lines_keep_what_a_tab_leaves() {
+    for text in [
+        "  ~~~python\n  if True:\n\tpass\n\t\n\t\tx\n  ~~~\n",
+        "- ```python\n  if True:\n\tpass\n\n  y\n  ```\n",
+        "> ~~~python\n> if True:\n>\tpass\n>\n> ~~~\n",
+        "1.  ```\n    a\n\tb\n    ```\n",
+        "```\n\ta\n```\n",
+    ] {
+        let read: String = Parser::new_ext(text, options())
+            .filter_map(|event| if let Event::Text(t) = event { Some(t.into_string()) } else { None })
+            .collect();
+        let lines = blocks(text).into_iter().find_map(|b| match b.kind {
+            BlockKind::Code { lines, .. } => Some(lines),
+            _ => None,
+        }).expect("code block");
+        let kept: String = lines.iter().map(|l| " ".repeat(l.pad) + &text[l.range.clone()]).collect();
+        assert_eq!(kept, read, "{text:?}");
+        assert_eq!(lines.len(), read.lines().count(), "{text:?}");
+    }
 }
 
 #[test]

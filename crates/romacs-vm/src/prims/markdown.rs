@@ -38,7 +38,7 @@ fn markdown_labels(cx, beg: Value, end: Value) {
 // buffer, one Markdown document: each (KIND START END . PLIST) in document
 // order, nested ones after their container. KIND is `heading', `code',
 // `table', `item', `quote', `rule' or `html'; PLIST has `:depth', and
-// `:level' (heading), `:language' and `:body' (code), `:ordered' (item).
+// `:level' (heading), `:language', `:body' and `:lines' (code), `:ordered' (item).
 defsubr! { name = "romacs-markdown--blocks", gnu = "romacs:markdown", effect = Reads,
 fn markdown_blocks(cx, beg: Value, end: Value) {
     cx.markdown_blocks(beg, end)

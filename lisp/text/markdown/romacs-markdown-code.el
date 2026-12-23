@@ -32,29 +32,41 @@
 
 ;;; Per-line prefixes and fences
 
+(defun romacs-markdown-code--trailing-columns (string)
+  "Columns of the blanks ending STRING, the start of a line.
+A tab stops at every fourth column, as Markdown counts it."
+  (let ((column 0) (text-end 0))
+    (dolist (char (append string nil))
+      (setq column (if (eq char ?\t) (* 4 (1+ (/ column 4))) (1+ column)))
+      (unless (memq char '(?\s ?\t)) (setq text-end column)))
+    (- column text-end)))
+
+(defun romacs-markdown-code--own-prefix (string pad)
+  "STRING, the text before a code line's content, without the PAD columns
+of its last tab that are the code's."
+  (if (zerop pad) string
+    (concat (string-trim-right string "[ \t]+")
+            (make-string (- (romacs-markdown-code--trailing-columns string) pad) ?\s))))
+
 (defun romacs-markdown-code--line-info (code)
   "For each line of CODE in the current buffer, (PREFIX . BLANK-P), where
-PREFIX is the buffer text before the line's parsed content."
+PREFIX is what the buffer has before the line's code."
   (save-restriction
     (widen)
-    (mapcar (pcase-lambda (`(,lstart . ,lend))
+    (mapcar (pcase-lambda (`(,lstart ,lend . ,pad))
               (let* ((bol (save-excursion (goto-char lstart) (line-beginning-position)))
-                     (prefix (buffer-substring-no-properties bol lstart))
+                     (prefix (romacs-markdown-code--own-prefix (buffer-substring-no-properties bol lstart) pad))
                      (content (buffer-substring-no-properties lstart lend)))
                 (cons prefix (or (string-empty-p content) (string= content "\n") (string= content "\r\n")))))
             (plist-get code :lines))))
-
-(defun romacs-markdown-code--trailing-spaces (string)
-  "Number of trailing space characters in STRING."
-  (if (string-match " *\\'" string) (- (match-end 0) (match-beginning 0)) 0))
 
 (defun romacs-markdown-code--line-prefix (line orig prefix)
   "The prefix to place before LINE (without newline) in a code block with
 canonical PREFIX, preserving ORIG=(ORIG-PREFIX . WAS-BLANK) when present."
   (let* ((base (if orig (car orig) prefix))
          (was-blank (if orig (cdr orig) t))
-         (deficit (- (romacs-markdown-code--trailing-spaces prefix)
-                     (romacs-markdown-code--trailing-spaces base))))
+         (deficit (- (romacs-markdown-code--trailing-columns prefix)
+                     (romacs-markdown-code--trailing-columns base))))
     (cond
      ((string-empty-p line) (string-trim-right base))
      ((and (string-empty-p base) (not (string-empty-p prefix))) prefix)
@@ -145,10 +157,10 @@ of the current buffer is."
   (let ((offset 0) (done nil))
     (dolist (line (plist-get code :lines))
       (unless done
-        (pcase-let ((`(,lstart . ,lend) line))
-          (cond ((>= pos lend) (setq offset (+ offset (- lend lstart))))
-                ((<= pos lstart) (setq done t))
-                (t (setq offset (+ offset (- pos lstart)) done t))))))
+        (pcase-let ((`(,lstart ,lend . ,pad) line))
+          (cond ((>= pos lend) (setq offset (+ offset pad (- lend lstart))))
+                ((< pos lstart) (setq done t))
+                (t (setq offset (+ offset pad (- pos lstart)) done t))))))
     offset))
 
 (defun romacs-markdown-code-open (code &optional pos)
@@ -479,15 +491,15 @@ line of its code, or the empty final line of an unclosed block at EOF."
              (= bol end (plist-get code :end) doc-end)))))
 
 (defun romacs-markdown-code--line-at (code bol eol)
-  "For the line BOL..EOL inside CODE, return (INDEX . CONTENT-START), or
-\(N . BOL) for the synthetic final line at EOF."
+  "For the line BOL..EOL inside CODE, return (INDEX CONTENT-START . PAD), or
+\(N BOL . 0) for the synthetic final line at EOF."
   (let ((lines (plist-get code :lines)) (idx 0) (found nil))
     (while (and lines (not found))
-      (pcase-let ((`(,lstart . ,_) (car lines)))
+      (pcase-let ((`(,lstart ,_ . ,pad) (car lines)))
         (when (and (<= bol lstart) (<= lstart eol))
-          (setq found (cons idx lstart))))
+          (setq found `(,idx ,lstart . ,pad))))
       (setq lines (cdr lines) idx (1+ idx)))
-    (or found (cons idx bol))))
+    (or found `(,idx ,bol . 0))))
 
 (defun romacs-markdown-code--indentation (code line)
   "The whitespace CODE's language indents its LINE (0 the first) with."
@@ -510,9 +522,9 @@ line of its code, or the empty final line of an unclosed block at EOF."
 the prefix the block's lines follow."
   (pcase-let* ((bol (line-beginning-position))
                (eol (line-end-position))
-               (`(,line-idx . ,own) (romacs-markdown-code--line-at code bol eol))
+               (`(,line-idx ,own . ,pad) (romacs-markdown-code--line-at code bol eol))
                (prefix (plist-get code :prefix))
-               (orig-prefix (buffer-substring-no-properties bol own))
+               (orig-prefix (romacs-markdown-code--own-prefix (buffer-substring-no-properties bol own) pad))
                (to (save-excursion (goto-char own) (skip-chars-forward " \t") (point)))
                (blank (= to eol))
                (indentation (romacs-markdown-code--indentation code line-idx))
