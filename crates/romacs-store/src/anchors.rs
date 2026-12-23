@@ -152,13 +152,10 @@ impl Anchors {
         self.index.delete(a, b);
     }
 
-    /// SPANS deleted: ascending, disjoint and non-empty ranges of the
-    /// positions as they are. Each anchor goes where deleting the spans one
-    /// by one leaves it: inside or at the end of one, to its start. One
-    /// walk over the anchors between the first span's start and the last
-    /// one's end, and a shift of those after them.
-    pub fn delete_spans(&mut self, spans: &[std::ops::Range<usize>]) {
-        self.index.delete_cuts(&Cut::many(spans));
+    /// CUTS deleted together. Each anchor goes where deleting them one by
+    /// one leaves it: inside or at the end of one, to its start.
+    pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) {
+        self.index.delete_cuts(cuts);
     }
 
     /// Whether an anchor with this insertion type lies exactly at POS.

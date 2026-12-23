@@ -10,7 +10,7 @@
 //! owner's (a text has one or two); a tree goes with its last overlay. The
 //! owners are a list each scans: a query costs O(owners + (1 + k) log o)
 //! for the k overlays it finds, and an edit the same for the k it moves
-//! and the empty ones where it deletes. Deletions made together (`delete_spans`)
+//! and the empty ones where it deletes. Deletions made together (`delete_cuts`)
 //! walk each tree once.
 
 #[path = "overlay_ends.rs"]
@@ -258,21 +258,17 @@ impl Overlays {
         }
     }
 
-    /// A..B deleted: `delete_spans` of the one.
+    /// A..B deleted: `delete_cuts` of the one.
     pub fn delete_text_report(&mut self, a: usize, b: usize) -> (Vec<OverlayId>, Vec<OverlayId>) {
         if a < b { self.delete_cuts(&[Cut::one(a, b)]) } else { (Vec::new(), Vec::new()) }
     }
 
-    /// SPANS, as `Anchors::delete_spans` takes them, deleted; returns
+    /// CUTS deleted together, as `Anchors::delete_cuts` takes them; returns
     /// `(evaporated, emptied)`: overlays whose store `evaporate` flag was
     /// set (already removed here) and other zero-sized overlays where a
     /// span was (still present, for callers that resolve `evaporate`
     /// dynamically through categories).
-    pub fn delete_spans(&mut self, spans: &[Range<usize>]) -> (Vec<OverlayId>, Vec<OverlayId>) {
-        self.delete_cuts(&Cut::many(spans))
-    }
-
-    fn delete_cuts(&mut self, cuts: &[Cut]) -> (Vec<OverlayId>, Vec<OverlayId>) {
+    pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) -> (Vec<OverlayId>, Vec<OverlayId>) {
         let (mut gone, mut emptied) = (Vec::new(), Vec::new());
         for (_, tree) in &mut self.trees {
             let (evap, zero) = tree.by_begin.delete_cuts(cuts);

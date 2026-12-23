@@ -7,6 +7,7 @@
 
 use crate::apply::shift_out;
 use crate::buffer::{Buffer, Error, Place};
+use crate::cuts::Cut;
 use crate::ops::Op;
 use crate::overlays::OverlayId;
 use crate::props::{PropSet, Value};
@@ -43,12 +44,13 @@ impl<V: Value> Buffer<V> {
         let original = self.original_spans(spans, place)?;
         self.text.remove_spans(&original);
         self.remove_prop_spans(&original);
+        let cuts = Cut::many(&original);
         if !self.markers.is_empty() {
-            Arc::make_mut(&mut self.markers).delete_spans(&original);
+            Arc::make_mut(&mut self.markers).delete_cuts(&cuts);
         }
         let mut deleted = Deleted::default();
         if !self.overlays.is_empty() {
-            (deleted.evaporated, deleted.emptied) = Arc::make_mut(&mut self.overlays).delete_spans(&original);
+            (deleted.evaporated, deleted.emptied) = Arc::make_mut(&mut self.overlays).delete_cuts(&cuts);
         }
         for span in spans {
             place.begv = shift_out(place.begv, span);
