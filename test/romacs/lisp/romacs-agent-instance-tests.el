@@ -132,9 +132,9 @@ conversation is in `one'; `told' collects what a task is told."
                     session 'out (romacs-mcp--object "type" "result" "is_error" t "api_error" "usage_limit_reached"
                                                 "result" "You've hit your weekly limit"))))
       (should (eq (plist-get (car limit) :status) 'rejected))
-      (should (plist-get (car refused) :limit))
-      (romacs-agent--raise session (append (car limit) (list :time 100.0)))
-      (romacs-agent--raise session (append (car refused) (list :seq 9))))
+      (should (plist-get (cl-find 'done refused :key (lambda (event) (plist-get event :type))) :limit))
+      (romacs-agent--deliver-record-events session limit 8 100.0)
+      (romacs-agent--deliver-record-events session refused 9 101.0))
     ;; An older report replayed does not undo it.
     (romacs-agent--raise session (list :type 'rate-limit :time 50.0 :windows (list (romacs-agent-usage-window "seven_day" 0.1 nil))))
     (should-not (romacs-agent-room "claude"))
@@ -207,9 +207,9 @@ conversation is in `one'; `told' collects what a task is told."
           (refused (romacs-agent--decode-driver-record
                     session 'out (romacs-mcp--object "type" "result" "is_error" t "api_error" "model_requires_usage_credits"
                                                 "result" "This model needs usage credits"))))
-      (should (eq (plist-get (car refused) :limit) 'model))
-      (romacs-agent--raise session (append (car overage) (list :time 100.0)))
-      (romacs-agent--raise session (append (car refused) (list :seq 9))))
+      (should (eq (plist-get (cl-find 'done refused :key (lambda (event) (plist-get event :type))) :limit) 'model))
+      (romacs-agent--deliver-record-events session overage 8 100.0)
+      (romacs-agent--deliver-record-events session refused 9 101.0))
     (should (romacs-agent-room "claude"))
     (should (equal (plist-get (romacs-agent-limited session) :model) "fable"))
     (should (equal (gethash "model" (gethash "limit" (romacs-agent-tools--task (romacs-agent-summary (romacs-agent-id session))))) "fable"))

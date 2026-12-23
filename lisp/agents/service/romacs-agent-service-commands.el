@@ -489,7 +489,8 @@ ANSWERS to its questions.  A request is answered once
    (lambda ()
      (let* ((session (romacs-agent-service--live-session params)) (handle (gethash "handle" params))
             (decision (gethash "decision" params)) (scope (gethash "scope" params)) (reason (gethash "reason" params))
-            (asked (and (hash-table-p handle) (romacs-agent-service--asked-by session handle))))
+            (asked (and (hash-table-p handle) (romacs-agent-service--asked-by session handle)))
+            (request (and asked (gethash (car asked) (romacs-agent-approvals session)))))
        (unless (member decision '("allow" "deny"))
          (romacs-agent-service--fail -32602 "bad-params" "decision allow or deny"))
        (unless asked
@@ -503,10 +504,12 @@ ANSWERS to its questions.  A request is answered once
                      (cond (chosen (romacs-agent-ask-response chosen)) ((equal scope "session") (list :always t)) (t t))))
               (and (stringp reason) reason) (romacs-agent-service--actor rpc))
              (romacs-agent-rpc-object "state" "written"))
+         (romacs-agent-answer-not-sent (romacs-agent-service--fail -32012 "not-live" (error-message-string err)))
          (user-error
           ;; A refused answer releases its claim.  A written one can
           ;; still be in the approvals table until its echo arrives.
-          (if (and (not (member (car asked) (plist-get (romacs-agent-driver-state session) :answered)))
+          (if (and (eq request (gethash (car asked) (romacs-agent-approvals session)))
+                   (not (member (car asked) (plist-get (romacs-agent-driver-state session) :answered)))
                    (romacs-agent-service--asked-by session handle))
               (romacs-agent-service--fail -32602 "bad-params" (error-message-string err))
             (romacs-agent-service--fail -32011 "request-gone" (error-message-string err))))

@@ -27,6 +27,7 @@
      (cl-letf (((symbol-function 'romacs-agent--manifest-put) #'ignore)
                ((symbol-function 'process-live-p) (lambda (_) t))
                ((symbol-function 'romacs-agent--line) (lambda (_s object &optional _j) (push object written)))
+               ((symbol-function 'romacs-agent--send-answer) (lambda (_ object _note) (push object written)))
                ((symbol-function 'romacs-agent--note) #'ignore)
                ((symbol-function 'run-at-time) (lambda (_time _repeat f &rest args) (apply f args)))
                ((symbol-function 'romacs-agent-respond)
