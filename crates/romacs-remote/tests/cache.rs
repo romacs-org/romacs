@@ -129,3 +129,22 @@ fn a_watch_of_the_clients_own_leaves_the_cache_its_events() {
     settle();
     assert!(mgr.drain_watch_events().is_empty(), "the client asked for no attribute changes");
 }
+
+#[test]
+fn a_file_with_another_name_is_not_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (here, elsewhere) = (dir.path().join("a/f"), dir.path().join("b/g"));
+    for file in [&here, &elsewhere] {
+        fs::create_dir(file.parent().expect("parent")).expect("mkdir");
+    }
+    fs::write(&here, "old").expect("write");
+    fs::hard_link(&here, &elsewhere).expect("link");
+    let text = || mgr.read_file(&remote(&here), 0, None, &mut || false).expect("read").0;
+    assert_eq!((size(&mgr, &here), text()), (Some(3), b"old".to_vec()));
+    fs::write(&elsewhere, "newer").expect("write");
+    assert_eq!((size(&mgr, &here), text()), (Some(5), b"newer".to_vec()));
+    // Nor are the attributes that a listing tells.
+    mgr.read_dir(&remote(&dir.path().join("a")), true, &mut || false).expect("listing");
+    fs::write(&elsewhere, "newest").expect("write");
+    assert_eq!(size(&mgr, &here), Some(6));
+}
