@@ -1,6 +1,5 @@
 ;;; romacs-real-ert-reporter.el --- Observer of GNU ERT batch execution
 
-(require 'json)
 (require 'nadvice)
 (defvar ert-scoreboard-selector t)
 (defvar ert-scoreboard--suite-file nil)
@@ -11,14 +10,7 @@
              (not (memq 'void-function (if (listp type) type (list type)))))
     (push (symbol-name (cadr condition)) ert-scoreboard--void-functions)))
 (defun ert-scoreboard--emit (value)
-  ;; GNU's public wrapper localizes a C boolean only as a buffer optimization.
-  ;; Use its serializer with inhibition scoped to this private output buffer.
-  (let ((json-false :false))
-    (message "ERT-SCOREBOARD %s"
-             (with-output-to-string
-               (with-current-buffer standard-output
-                 (let ((inhibit-modification-hooks t))
-                   (json--print value)))))))
+  (message "ERT-SCOREBOARD %s" (decode-coding-string (json-serialize value) 'utf-8 t)))
 (defun ert-scoreboard--result (test result)
   (ert-scoreboard--emit
    (nconc
