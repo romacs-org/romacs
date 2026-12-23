@@ -366,7 +366,7 @@ the session."
   (let* ((id (romacs-agent-log--ask-here)) (chat (current-buffer))
          (source romacs-agent-log--source) (session romacs-agent-log--session)
          (request (gethash id (romacs-agent-log-source-approvals source session)))
-         (why (or reason (read-string "Deny, telling the agent (RET: nothing): "))))
+         (why (or reason (read-string (romacs-agent-ask-denial-prompt session)))))
     (unless (and (eq chat (current-buffer)) (eq session romacs-agent-log--session)
                  (eq source romacs-agent-log--source)
                  (or (not (eq source romacs-agent-log-local)) (eq session (romacs-agent-loaded (romacs-agent-id session))))

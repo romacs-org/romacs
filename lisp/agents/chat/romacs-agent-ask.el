@@ -28,6 +28,7 @@
 (require 'romacs-popup)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-core)
+(require 'romacs-agent-drivers)
 
 (declare-function romacs-agent-respond "romacs-agent-actions" (session request-id allow &optional message by))
 
@@ -378,6 +379,12 @@ them.")
     (if (romacs-agent-ask--at-once-p romacs-agent-ask--questions)
         (romacs-agent-ask--send)
       (romacs-agent-ask--draw))))
+
+(defun romacs-agent-ask-denial-prompt (session)
+  "Ask for a denial reason, saying whether SESSION's harness receives it."
+  (if (romacs-agent--harness-get session :denial-reason)
+      "Deny, telling the agent (RET: nothing): "
+    "Deny, record only (reason won't reach the agent, RET: nothing): "))
 
 (defun romacs-agent-ask--same-request-p (request current)
   "Whether REQUEST is still CURRENT.  A remote mirror rebuilds approval

@@ -52,7 +52,7 @@ by default: a followed chat's queue is where it runs."
 
 (cl-defgeneric romacs-agent-log-source-respond (source session id allow reason)
   "Answer SESSION's request ID as the user, through SOURCE: ALLOW as
-`romacs-agent-respond' takes it, REASON telling the agent why it is denied.")
+`romacs-agent-respond' takes it, REASON recorded and sent when supported.")
 
 (cl-defgeneric romacs-agent-log-source-ask (source session id questions)
   "Open the layer that answers SESSION's request ID, its QUESTIONS, through SOURCE.")
