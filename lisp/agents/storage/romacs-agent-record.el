@@ -153,6 +153,19 @@ STEER is non-nil when the journal already records a turn under way."
     ("fired" (list :type 'record-status :kind 'resume-fired :on (gethash "on" note)))
     (_ (list :type 'record-status :kind 'resume-cancelled :why (gethash "why" note)))))
 
+(defun romacs-agent--attachment-record-kind (record notes-only)
+  "Classify RECORD received by an attachment.
+NOTES-ONLY is non-nil when the connection was opened for a notes host."
+  (cond ((not (hash-table-p record)) nil)
+        ((equal (gethash "storage" record) "failing") 'storage-failing)
+        ((equal (gethash "storage" record) "gap") 'storage-gap)
+        ((gethash "refused" record) (if notes-only 'notes-refused 'refused))
+        ((gethash "attached" record)
+         (cond (notes-only 'notes-attached)
+               ((eq (gethash "notesOnly" record) t) 'unexpected-notes-host)
+               (t 'attached)))
+        (t 'journal)))
+
 (defun romacs-agent--record-note-event (note)
   "Translate NOTE into its event when it names one."
   (pcase (gethash "type" note)

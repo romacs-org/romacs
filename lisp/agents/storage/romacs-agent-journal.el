@@ -564,19 +564,6 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
         (when (process-live-p process) (delete-process process)))
       (romacs-agent--ring-snapshot (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))
 
-(defun romacs-agent--attachment-record-kind (record notes-only)
-  "Classify RECORD received by an attachment.
-NOTES-ONLY is non-nil when the connection was opened for a notes host."
-  (cond ((not (hash-table-p record)) nil)
-        ((equal (gethash "storage" record) "failing") 'storage-failing)
-        ((equal (gethash "storage" record) "gap") 'storage-gap)
-        ((gethash "refused" record) (if notes-only 'notes-refused 'refused))
-        ((gethash "attached" record)
-         (cond (notes-only 'notes-attached)
-               ((eq (gethash "notesOnly" record) t) 'unexpected-notes-host)
-               (t 'attached)))
-        (t 'journal)))
-
 (defun romacs-agent--apply-handshake (session patch)
   "Fold PATCH and reflect turns the harness starts without a local input."
   (romacs-agent--apply-driver-state session patch)
