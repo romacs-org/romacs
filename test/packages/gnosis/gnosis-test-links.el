@@ -155,6 +155,40 @@
               (should (< steps 30))))
           (should (= gnosis-dashboard--link-issues 600)))))))
 
+(ert-deftest gnosis-test-dashboard-link-audit-rejects-retired-owners ()
+  "Queued pages cannot publish or schedule after their view owner retires."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "[[id:missing]]" "Answer")
+    (dolist (retire '(cancel mode refresh database kill))
+      (let ((buffer (generate-new-buffer " *link audit owner*")) callbacks)
+        (unwind-protect
+            (with-current-buffer buffer
+              (gnosis-dashboard-mode)
+              (setq gnosis-dashboard--database gnosis-db)
+              (cl-letf (((symbol-function 'run-with-timer)
+                         (lambda (_delay _repeat fn &rest args)
+                           (push (cons fn args) callbacks) nil)))
+                (gnosis-dashboard--compute-link-issues)
+                (let ((old (pop callbacks)))
+                  (should old)
+                  (pcase retire
+                    ('cancel (gnosis-dashboard--cancel-load))
+                    ('mode (fundamental-mode))
+                    ('refresh (gnosis-dashboard--compute-link-issues))
+                    ('database (setq gnosis-dashboard--database 'successor))
+                    ('kill (kill-buffer buffer)))
+                  (let ((successor callbacks))
+                    (with-temp-buffer (apply (car old) (cdr old)))
+                    (should (eq callbacks successor)))
+                  (when (buffer-live-p buffer)
+                    (should-not gnosis-dashboard--link-issues)))
+                ;; Refresh owns an independent complete result.
+                (when (eq retire 'refresh)
+                  (while callbacks
+                    (let ((call (pop callbacks))) (apply (car call) (cdr call))))
+                  (should (= gnosis-dashboard--link-issues 1)))))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+
 (ert-deftest gnosis-test-dashboard-link-audit-restarts-on-external-write ()
   "A second SQLite connection invalidates text already read by an audit."
   (gnosis-test-with-db
