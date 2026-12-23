@@ -75,11 +75,15 @@ each its body has once or more often."
     (insert-file-contents (expand-file-name (or file "manual.org") data-directory))
     (buffer-string)))
 
+(defun romacs-manual--by-name (name)
+  "What the reader types to run command NAME by its name."
+  (concat (key-description (romacs-key-hint-key 'execute-extended-command)) " " name))
+
 (defun romacs-manual--command (name)
-  "How the reader runs command NAME: its key, or M-x."
+  "How the reader runs command NAME: its key, or by name."
   (if-let* ((key (romacs-key-hint-key (intern name))))
       (format "=%s= (~%s~)" (key-description key) name)
-    (format "=M-x %s=" name)))
+    (format "=%s=" (romacs-manual--by-name name))))
 
 (defun romacs-manual--in-plain-buffer (function)
   "Call FUNCTION where keys are those of a plain buffer.

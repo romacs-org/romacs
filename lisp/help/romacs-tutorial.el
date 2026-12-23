@@ -30,7 +30,7 @@ Each is (TITLE . BODY), its TITLE without the tag."
   (let* ((name (substring match 1 -1))
          (key (and (eq (aref match 0) ?~) (romacs-key-hint-key (intern name)))))
     (propertize (cond (key (key-description key))
-                      ((eq (aref match 0) ?~) (concat "M-x " name))
+                      ((eq (aref match 0) ?~) (romacs-manual--by-name name))
                       (t name))
                 'face 'help-key-binding 'rear-nonsticky t)))
 

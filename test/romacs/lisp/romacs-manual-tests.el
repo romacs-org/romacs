@@ -45,11 +45,12 @@
     (unwind-protect
         (progn
           (keymap-set map "C-c z" #'forward-char)
+          (keymap-set map "C-c x" #'execute-extended-command)
           (use-global-map map)
           (with-temp-buffer
             (use-local-map (define-keymap "C-c y" #'forward-char))
             (should (equal (romacs-manual--with-keys "~forward-char~ ~backward-char~ ~fill-column~")
-                           "=C-c z= (~forward-char~) =M-x backward-char= ~fill-column~"))))
+                           "=C-c z= (~forward-char~) =C-c x backward-char= ~fill-column~"))))
       (use-global-map global))))
 
 (ert-deftest romacs-manual-facts-withhold-lists ()
