@@ -129,13 +129,16 @@ all transcripts."
              (user-error "That thread is gone: the board is drawn again"))))
 
 (defun romacs-agent-board-approve ()
-  "Allow the tool call this thread waits on; a question opens its chat."
+  "Allow the tool call this thread waits on; a question opens its chat.
+A row that shows a question never allows a tool: one may have come since
+it was drawn."
   (interactive nil romacs-agent-board-mode)
   (let* ((session (romacs-agent-board--session))
+         (question (eq (plist-get (romacs-list-row) :key) 'question))
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session)))))
-    (cond (tool (romacs-agent-respond session tool t nil 'user))
-          (asks (romacs-agent-board--show-chat session))
+    (cond ((and tool (not question)) (romacs-agent-respond session tool t nil 'user))
+          ((or asks question) (romacs-agent-board--show-chat session))
           (t (user-error "%s waits on no approval" (romacs-agent-title session))))))
 
 (defun romacs-agent-board-interrupt ()

@@ -311,7 +311,18 @@ level, that colour's alone."
                                  (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                                  (overlay-end romacs-list--selection-ov))))
           (romacs-list-previous 1)
-          (should (eq (plist-get (romacs-list-row) :id) 'first)))
+          (should (eq (plist-get (romacs-list-row) :id) 'first))
+          ;; An unfocused window's box goes with the last row, and leaves no
+          ;; face over the ones that come after.
+          (save-window-excursion
+            (switch-to-buffer (current-buffer))
+            (let ((look (lambda (rows)
+                          (romacs-list-render (current-buffer) rows 24)
+                          (let ((overlay (romacs-list--inactive-overlay (selected-window))))
+                            (setf (alist-get (selected-window) romacs-list--inactive-ovs) overlay)
+                            (list (overlay-get overlay 'romacs-block) (overlay-get overlay 'face))))))
+              (should (equal (mapcar look '(((:kind item :id one)) nil ((:kind item :id two))))
+                             '(((romacs-block :id one) nil) (nil nil) ((romacs-block :id two) nil)))))))
       (romacs-working-stop (romacs-list--banner-id)))))
 
 (ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()

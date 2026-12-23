@@ -17,6 +17,7 @@
 (require 'romacs-agent-summary)
 (require 'romacs-agent-rows)
 (require 'romacs-agent-workers)
+(require 'romacs-agent-board-order)
 (require 'romacs-agent-board-project)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
@@ -65,7 +66,7 @@ box."
 (defun romacs-agent-board-state (row)
   "ROW's state: its 1-cell HUD mark when glyphs are on, else its word.
 A worker that waits for the user makes it ROW's."
-  (when-let* ((key (if (plist-get row :worker-asks) 'approval (plist-get row :key))))
+  (when-let* ((key (romacs-agent-board--row-priority row)))
     (let* ((state (romacs-agent-ui--state-of key (romacs-agent-summary-watch-unit (plist-get row :summary))))
            (word (nth 2 state)))
       (if romacs-agent-glyphs
@@ -240,8 +241,9 @@ one stands in the middle of them, under the others."
 (defun romacs-agent-board--tone (row)
   "The tone of ROW's box: `warning' when it or a worker of its waits for
 the user, `error' when it failed or never started, else nil."
-  (cond ((or (plist-get row :worker-asks) (memq (plist-get row :key) '(approval question))) 'warning)
-        ((memq (plist-get row :key) '(failed unstarted)) 'error)))
+  (pcase (romacs-agent-board--row-priority row)
+    ((or 'approval 'question) 'warning)
+    ((or 'failed 'unstarted) 'error)))
 
 (defun romacs-agent-board--on-box (row face &optional edge)
   "The `romacs-block' of ROW: a box in FACE, none when nil, with an outline

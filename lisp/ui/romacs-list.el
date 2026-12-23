@@ -456,12 +456,11 @@ single-line lists keep emoji slack."
   (setq romacs-list--selection-ov nil))
 
 (defun romacs-list--show-selected (overlay face)
-  "Give OVERLAY, on a row, the look of the row at point: the list's
-`romacs-list-selection-box', else FACE."
+  "Give OVERLAY the look of the row at point: the list's
+`romacs-list-selection-box', none off a row, or FACE in a list without."
   (let ((row (get-text-property (overlay-start overlay) 'romacs-list-row)))
-    (if (and row romacs-list-selection-box)
-        (overlay-put overlay 'romacs-block (funcall romacs-list-selection-box row))
-      (overlay-put overlay 'face face))))
+    (overlay-put overlay 'romacs-block (and row romacs-list-selection-box (funcall romacs-list-selection-box row)))
+    (overlay-put overlay 'face (unless romacs-list-selection-box face))))
 
 (defun romacs-list--sync-selection ()
   "Update the multi-line row selection overlay at point."

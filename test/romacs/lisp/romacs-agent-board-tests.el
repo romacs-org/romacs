@@ -396,7 +396,12 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (romacs-list-next 1)
           (romacs-agent-board-approve)
           (should (= (length answered) 1))
-          (should (= (length shown) 1)))))))
+          (should (= (length shown) 1))
+          ;; Nor is a tool allowed that came since the question was drawn.
+          (setf (romacs-agent-driver-state (gethash "ask" romacs-agent--sessions)) '(:asks ("r2" "q1") :questions ("q1")))
+          (romacs-agent-board-approve)
+          (should (= (length answered) 1))
+          (should (= (length shown) 2)))))))
 
 (ert-deftest romacs-agent-board-filter-matches-across-projects ()
   (romacs-agent-board-tests--with
@@ -600,9 +605,17 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (pcase-let ((`(,start . ,end) (romacs-list-row-bounds))
                     (warning (romacs-ui-surface-face 'warning)))
           (should-not (text-property-any start (1- end) 'romacs-block nil))
+          (should (string-search "2h" (buffer-substring start end)))
           (should (eq (romacs-agent-board-tests--box-face (get-text-property start 'romacs-block)) warning))
+          (pcase-let ((`((,_ . ,box) (,_ . ,rail)) (overlay-get romacs-list--selection-ov 'romacs-block)))
+            (should (plist-get box :edge))
+            (should (plist-get rail :rail)))
           (should (eq (romacs-agent-board-tests--box-face (overlay-get romacs-list--selection-ov 'romacs-block))
                       (romacs-ui-selected-face 'warning))))
+        ;; The state is what the worker waits for.
+        (let ((row (copy-sequence (romacs-list-row))))
+          (should (string-search "Needs approval" (romacs-agent-board-state row)))
+          (should (string-search "Asks you" (romacs-agent-board-state (plist-put row :worker-asks '((question "w" "Worker")))))))
         (romacs-list-goto "b")
         (should-not (romacs-agent-board-tests--box-face (get-text-property (point) 'romacs-block)))))))
 
