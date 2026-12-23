@@ -1,4 +1,4 @@
-;;; romacs-macos.el --- GNU NS's modifier keys and Command bindings on macOS  -*- lexical-binding: t -*-
+;;; romacs-macos.el --- Modifier keys and Command bindings on macOS  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -70,10 +70,10 @@ As `ns-control-modifier', or `left' for that variable's value.")
 Romacs's display does not see the Function key, so this has no effect.")
 
 (defvar mac-command-key-is-meta nil
-  "Non-nil makes both Command keys meta, as in Carbon Emacs.")
+  "Non-nil makes both Command keys meta, as in Carbon ports.")
 
 (defvar mac-option-key-is-meta nil
-  "Non-nil makes both Option keys meta, as in Carbon Emacs.")
+  "Non-nil makes both Option keys meta, as in Carbon ports.")
 
 ;; ns-win.el's names for them.
 (with-no-warnings

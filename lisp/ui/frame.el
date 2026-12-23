@@ -148,7 +148,7 @@ If the value calls for a frame without a minibuffer, and you have
 not created a minibuffer frame on your own, a minibuffer frame is
 created according to `minibuffer-frame-alist'.
 
-Emacs reads your main init file after creating the initial frame,
+Romacs reads your main init file after creating the initial frame,
 so setting it there won't have the expected effect.  Instead, you
 can set it in `early-init-file'.
 
@@ -301,17 +301,17 @@ the frame is known to be focused, and `unknown' if we don't know."
 (defvar after-focus-change-function #'ignore
   "Function called after frame focus may have changed.
 
-This function is called with no arguments when Emacs notices that
+This function is called with no arguments when Romacs notices that
 the set of focused frames may have changed.  Code wanting to do
 something when frame focus changes should use `add-function' to
 add a function to this one, and in this added function, re-scan
 the set of focused frames, calling `frame-focus-state' to
 retrieve the last known focus state of each frame.  Focus events
 are delivered asynchronously, and frame input focus according to
-an external system may not correspond to the notion of the Emacs
+an external system may not correspond to the notion of the
 selected frame.  Multiple frames may appear to have input focus
 simultaneously due to focus event delivery differences, the
-presence of multiple Emacs terminals, and other factors, and code
+presence of multiple terminals, and other factors, and code
 should be robust in the face of this situation.
 
 Depending on window system, focus events may also be delivered
@@ -859,7 +859,7 @@ The optional argument PARAMETERS specifies additional frame parameters."
                                           (x-display-list) nil
                                           nil (car (x-display-list))
                                           nil (car (x-display-list))))
-                 (user-error "This Emacs build does not support X displays")))
+                 (user-error "This build of Romacs does not support X displays")))
   (make-frame (cons (cons 'display display) parameters)))
 
 (defun make-frame-on-current-monitor (&optional parameters)
@@ -1240,7 +1240,7 @@ on a given display are of the same type."
   "Return the parameter list PARAM-LIST, but with geometry specs removed.
 This deletes all bindings in PARAM-LIST for `top', `left', `width',
 `height', `user-size' and `user-position' parameters.
-Emacs uses this to avoid overriding explicit moves and resizings from
+Romacs uses this to avoid overriding explicit moves and resizings from
 the user during startup."
   (setq param-list (cons nil param-list))
   (let ((tail param-list))
@@ -1292,7 +1292,7 @@ frame ARG steps away from the selected frame in that order.  A negative
 ARG moves in the opposite order.  It does not select a minibuffer-only
 frame.
 
-To make this command work properly, you must tell Emacs how the
+To make this command work properly, you must tell Romacs how the
 system (or the window manager) generally handles focus-switching
 between windows.  If moving the mouse onto a window selects
 it (gives it focus), set `focus-follows-mouse' to t.  Otherwise,
@@ -1480,7 +1480,7 @@ was found.  If NOERROR is non-nil, return nil instead."
   "The brightness of the background.
 Set this to the symbol `dark' if your background color is dark,
 `light' if your background is light, or nil (automatic by default)
-if you want Emacs to examine the brightness for you.
+if you want Romacs to examine the brightness for you.
 
 If you change this without using customize, you should use
 `frame-set-background-mode' to update existing frames;
@@ -1620,7 +1620,7 @@ the `background-mode' terminal parameter."
 ;;     (frame-set-background-mode (selected-frame))))
 
 (defvar toolkit-theme-set-functions nil
-  "Abnormal hook run when the system theme is applied to Emacs.
+  "Abnormal hook run when the system theme is applied to Romacs.
 Functions on this hook are called with the theme name as a symbol:
 `light' or `dark'.  By the time the hook is called, `toolkit-theme' will
 already be set to one of these values as well.")
@@ -2096,10 +2096,10 @@ Auto Raise mode does nothing under most window managers, which
 switch focus on mouse clicks.  It only has an effect if your
 window manager switches focus on mouse movement (in which case
 you should also change `focus-follows-mouse' to t).  Then,
-enabling Auto Raise mode causes any graphical Emacs frame which
+enabling Auto Raise mode causes any graphical frame which
 acquires focus to be automatically raised.
 
-Note that this minor mode controls Emacs's own auto-raise
+Note that this minor mode controls Romacs's own auto-raise
 feature.  Window managers that switch focus on mouse movement
 often have their own auto-raise feature."
   ;; This isn't really a global minor mode; rather, it's local to the
@@ -2118,10 +2118,10 @@ Auto Lower mode does nothing under most window managers, which
 switch focus on mouse clicks.  It only has an effect if your
 window manager switches focus on mouse movement (in which case
 you should also change `focus-follows-mouse' to t).  Then,
-enabling Auto Lower Mode causes any graphical Emacs frame which
+enabling Auto Lower Mode causes any graphical frame which
 loses focus to be automatically lowered.
 
-Note that this minor mode controls Emacs's own auto-lower
+Note that this minor mode controls Romacs's own auto-lower
 feature.  Window managers that switch focus on mouse movement
 often have their own features for raising or lowering frames."
   :variable (frame-parameter nil 'auto-lower))
@@ -2178,7 +2178,7 @@ and width values are in pixels.
 
 `title-bar-size' is a cons of the width and height of the title bar of
   FRAME as supplied by the window manager.  If both of them are zero,
-  FRAME has no title bar.  If only the width is zero, Emacs was not
+  FRAME has no title bar.  If only the width is zero, Romacs was not
   able to retrieve the width information.
 
 `menu-bar-external', if non-nil, means the menu bar is external (never
@@ -2229,7 +2229,7 @@ If you set the variable `frame-size-history' like this
 
 (setq frame-size-history \\='(100))
 
-then Emacs will save information about the next 100 significant
+then Romacs will save information about the next 100 significant
 operations affecting any frame's size in that variable.  This
 function prints the entries for FRAME stored in that variable in
 a more legible way.
@@ -2511,7 +2511,7 @@ workarea attribute."
 (declare-function tty-frame-list-z-order "term.c" (&optional display))
 
 (defun frame-list-z-order (&optional display)
-  "Return list of Emacs's frames, in Z (stacking) order.
+  "Return list of Romacs's frames, in Z (stacking) order.
 The optional argument DISPLAY specifies which display to poll.
 DISPLAY should be either a frame or a display name (a string).
 If omitted or nil, that stands for the selected frame's display.
@@ -2520,7 +2520,7 @@ Frames are listed from topmost (first) to bottommost (last).  As
 a special case, if DISPLAY is non-nil and specifies a live frame,
 return the child frames of that frame in Z (stacking) order.
 
-Return nil if DISPLAY contains no Emacs frame."
+Return nil if DISPLAY contains no frame."
   (let ((frame-type (framep-on-display display)))
     (cond
      ((eq frame-type 'x)
@@ -2752,7 +2752,7 @@ frame's display)."
 (defcustom tty-select-active-regions nil
   "If non-nil, update PRIMARY window-system selection on text-mode frames.
 On a text-mode terminal that supports setSelection command, if
-this variable is non-nil, Emacs will set the PRIMARY selection
+this variable is non-nil, Romacs will set the PRIMARY selection
 from the active region, according to `select-active-regions'.
 This is currently supported only on xterm."
   :group 'frames
@@ -3028,7 +3028,7 @@ details depend on the platform and environment.
 The `source' attribute describes the source from which the
 information was obtained.  On X, this may be one of: \"Gdk\",
 \"XRandR 1.5\", \"XRandr\", \"Xinerama\", or \"fallback\".
-If it is \"fallback\", it means Emacs was built without GTK
+If it is \"fallback\", it means Romacs was built without GTK
 and without XrandR or Xinerama extensions, in which case the
 information about multiple physical monitors will be provided
 as if they all as a whole formed a single monitor.
@@ -3477,7 +3477,7 @@ widths."
 ;; Blinking cursor
 
 (defvar blink-cursor-idle-timer nil
-  "Timer started after `blink-cursor-delay' seconds of Emacs idle time.
+  "Timer started after `blink-cursor-delay' seconds of idle time.
 The function `blink-cursor-start' is called when the timer fires.")
 
 (defvar blink-cursor-timer nil
@@ -3618,7 +3618,7 @@ stopped by `blink-cursor-suspend'.  Internally calls
   "Toggle cursor blinking (Blink Cursor mode).
 
 If the value of `blink-cursor-blinks' is positive (10 by default),
-the cursor stops blinking after that number of blinks, if Emacs
+the cursor stops blinking after that number of blinks, if Romacs
 gets no input during that time.
 
 See also `blink-cursor-interval' and `blink-cursor-delay'.

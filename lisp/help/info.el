@@ -1,4 +1,4 @@
-;;; info.el --- Info package for Emacs  -*- lexical-binding:t -*-
+;;; info.el --- Info reader  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-1986, 1992-2026 Free Software Foundation, Inc.
 
@@ -150,7 +150,7 @@ Set to nil to disable node fontification; set to t for no limit."
   :version "25.1")             ; 100k -> 400k
 
 (defcustom Info-use-header-line t
-  "Non-nil means to put the beginning-of-node links in an Emacs header-line.
+  "Non-nil means to put the beginning-of-node links in a header-line.
 A header-line does not scroll with the rest of the buffer."
   :type 'boolean)
 
@@ -171,10 +171,10 @@ A header-line does not scroll with the rest of the buffer."
 (defcustom Info-default-directory-list nil
   "Default list of directories to search for Info documentation files.
 They are searched in the order they are given in the list.
-Therefore, the directory of Info files that come with Emacs
+Therefore, the directory of Info files that come with Romacs
 normally should come last (so that local files override standard ones),
-unless Emacs is installed into a non-standard directory.  In the latter
-case, the directory of Info files that come with Emacs should be
+unless Romacs is installed into a non-standard directory.  In the latter
+case, the directory of Info files that come with Romacs should be
 first in this list.
 
 Once Info is started, the list of directories to search
@@ -194,27 +194,27 @@ if there is no INFOPATH variable in the environment, or the
 concatenation of the two if INFOPATH ends with a `path-separator'.
 
 When `Info-directory-list' is initialized from the value of
-`Info-default-directory-list', and Emacs is installed in one of the
-standard directories, the directory of Info files that come with Emacs
+`Info-default-directory-list', and Romacs is installed in one of the
+standard directories, the directory of Info files that come with Romacs
 is put last (so that local Info files override standard ones).
 
 When `Info-directory-list' is initialized from the value of
-`Info-default-directory-list', and Emacs is not installed in one
+`Info-default-directory-list', and Romacs is not installed in one
 of the standard directories, the first element of the resulting
-list is the directory where Emacs installs the Info files that
-come with it.  This is so that Emacs's own manual, which suits the
-version of Emacs you are using, will always be found first.  This
-is useful when you install an experimental version of Emacs without
+list is the directory where Romacs installs the Info files that
+come with it.  This is so that Romacs's own manuals, which suit the
+version of Romacs you are using, will always be found first.  This
+is useful when you install an experimental version of Romacs without
 removing the standard installation.
 
 If you want to override the order of directories in
 `Info-default-directory-list', set INFOPATH in the environment.
 
-If you run the Emacs executable from the `src' directory in the Emacs
+If you run the Romacs executable from the `src' directory in the Romacs
 source tree, and INFOPATH is not defined, the `info' directory in the
 source tree is used as the first element of `Info-directory-list', in
 place of the installation Info directory.  This is useful when you run
-a version of Emacs without installing it.")
+a version of Romacs without installing it.")
 
 (defcustom Info-additional-directory-list nil
   "List of additional directories to search for Info documentation files.
@@ -224,7 +224,7 @@ These directories are searched after those in `Info-directory-list'."
 (defcustom Info-url-alist
   '((("auth" "autotype" "bovine" "calc" "ccmode" "cl" "dbus" "dired-x"
       "ebrowse" "ede" "ediff" "edt" "efaq" "efaq-w32" "eglot" "eieio"
-      "eintr" "elisp" "emacs" "emacs-gnutls" "emacs-mime" "epa" "erc"
+      "eintr" "elisp" "emacs-gnutls" "emacs-mime" "epa" "erc"
       "ert" "eshell" "eudc" "eww" "flymake" "forms" "gnus"
       "htmlfontify" "idlwave" "ido" "info" "mairix-el" "message"
       "mh-e" "modus-themes" "newsticker" "nxml-mode" "octave-mode"
@@ -242,7 +242,7 @@ string in which the substring \"%m\" will be expanded to the
 manual-name and \"%n\" to the node-name.  \"%e\" will expand to
 the URL-encoded node-name, including the `.html' extension; in
 case of the Top node, it will expand to the empty string.  (The
-URL-encoding of the node-name mimics GNU Texinfo, as documented
+URL-encoding of the node-name mimics Texinfo, as documented
 at Info node `(texinfo)HTML Xref Node Name Expansion'.)
 Alternatively, URL-SPEC can be a function which is given
 manual-name, node-name and URL-encoded node-name as arguments,
@@ -251,13 +251,10 @@ and is expected to return the corresponding URL as a string.
 This variable particularly affects the command
 `Info-goto-node-web', which see.
 
-The default value of this variable refers to the official,
-HTTPS-accessible HTML-representations of all manuals that Emacs
-includes.  These URLs refer to the most recently released version
-of Emacs, disregarding the version of the running Emacs.  In
-other words, the content of your local Info node and the
-associated online node may differ.  The resource represented by
-the generated URL may even be not found by the gnu.org server."
+The default value refers to the published HTML versions of the
+manuals it lists.  They describe the latest release of each, so
+the online node may differ from your local Info node, or be
+missing."
   :version "30.1"
   :type '(alist
            :tag "Mapping from manual-name(s) to URL-specification"
@@ -406,7 +403,7 @@ name of the followed cross reference within a selected node.
 If number, the point is moved to the corresponding line.")
 
 (defvar Info-standalone nil
-  "Non-nil if Emacs was started solely as an Info browser.")
+  "Non-nil if Romacs was started solely as an Info browser.")
 
 (defvar Info-file-attributes nil
   "Alist of file attributes of visited Info files.
@@ -895,22 +892,10 @@ See a list of available Info commands in `Info-mode'."
 (make-obsolete 'info-setup "use `info-pop-to-buffer' instead" "30.1")
 
 ;;;###autoload
-(defun info-emacs-manual ()
-  "Display the Emacs manual in Info mode."
-  (interactive)
-  (info "emacs"))
-
-;;;###autoload
-(defun info-emacs-bug ()
-  "Display the \"Reporting Bugs\" section of the Emacs manual in Info mode."
-  (interactive)
-  (info "(emacs)Bugs"))
-
-;;;###autoload
 (defun info-standalone ()
-  "Run Emacs as a standalone Info reader.
-Usage:  emacs -f info-standalone [filename]
-In standalone mode, \\<Info-mode-map>\\[quit-window] exits Emacs itself."
+  "Run Romacs as a standalone Info reader.
+Usage:  romacs -f info-standalone [filename]
+In standalone mode, \\<Info-mode-map>\\[quit-window] exits Romacs itself."
   (setq Info-standalone t)
   (if (and command-line-args-left
 	   (not (string-match "^-" (car command-line-args-left))))
@@ -1905,7 +1890,7 @@ of NODENAME; if none is found it then tries a case-insensitive match
                     (if (equal nodename "") "Top" nodename) nil strict-case)))
 
 (defun Info-goto-node-web (node)
-  "Use `browse-url' to go to the gnu.org Web server's version of NODE.
+  "Use `browse-url' to go to the online version of NODE.
 By default, go to the URL corresponding to the current Info node.
 
 This uses `Info-url-for-node' to determine the URL that corresponds to NODE."
@@ -4689,165 +4674,6 @@ Advanced commands:
 		  (copy-marker (marker-position m)))
 	      (make-marker))))))
 
-
-(defvar Info-file-list-for-emacs
-  '("ediff" "eudc" "forms" "gnus" "info" ("Info" . "info") ("mh" . "mh-e")
-    "sc" "message" ("dired" . "dired-x") "viper" "idlwave"
-    ("c" . "ccmode") ("c++" . "ccmode") ("objc" . "ccmode")
-    ("java" . "ccmode") ("idl" . "ccmode") ("pike" . "ccmode")
-    ("skeleton" . "autotype") ("auto-insert" . "autotype")
-    ("copyright" . "autotype") ("executable" . "autotype")
-    ("tempo" . "autotype") ("hippie-expand" . "autotype")
-    ("cvs" . "pcl-cvs") ("ada" . "ada-mode") "calc"
-    ("calcAlg" . "calc") ("calcDigit" . "calc") ("calcVar" . "calc")
-    "ebrowse" "eshell" "cl" "reftex" "speedbar" "widget" "woman"
-    ("mail-header" . "emacs-mime") ("mail-content" . "emacs-mime")
-    ("mail-encode" . "emacs-mime") ("mail-decode" . "emacs-mime")
-    ("rfc2045" . "emacs-mime")
-    ("rfc2231" . "emacs-mime")  ("rfc2047" . "emacs-mime")
-    ("rfc2045" . "emacs-mime") ("rfc1843" . "emacs-mime")
-    ("ietf-drums" . "emacs-mime")  ("quoted-printable" . "emacs-mime")
-    ("binhex" . "emacs-mime") ("uudecode" . "emacs-mime")
-    ("mailcap" . "emacs-mime") ("mm" . "emacs-mime")
-    ("mml" . "emacs-mime")
-    "tramp" "dbus")
-  "List of Info files that describe Emacs commands.
-An element can be a file name, or a list of the form (PREFIX . FILE)
-where PREFIX is a name prefix and FILE is the file to look in.
-If the element is just a file name, the file name also serves as the prefix.")
-
-(defun Info-find-emacs-command-nodes (command)
-  "Return a list of locations documenting COMMAND.
-The `info-file' property of COMMAND says which Info manual to search.
-If COMMAND has no property, the variable `Info-file-list-for-emacs'
-defines heuristics for which Info manual to try.
-The locations are of the format used in the variable `Info-history', i.e.
-\(FILENAME NODENAME BUFFERPOS), where BUFFERPOS is the line number
-in the first element of the returned list (which is treated specially in
-`Info-goto-emacs-command-node'), and 0 for the rest elements of a list."
-  (let ((where '()) line-number
-	(cmd-desc (concat "^\\* +" (regexp-quote (symbol-name command))
-			  "\\( <[0-9]+>\\)?:\\s *\\(.*\\)\\."
-			  "\\(?:[ \t\n]+(line +\\([0-9]+\\))\\)?"))
-	(info-file "emacs"))		;default
-    ;; Determine which Info file this command is documented in.
-    (if (get command 'info-file)
-	(setq info-file (get command 'info-file))
-      ;; If it doesn't say explicitly, test its name against
-      ;; various prefixes that we know.
-      (let ((file-list Info-file-list-for-emacs))
-	(while file-list
-	  (let* ((elt (car file-list))
-		 (name (if (consp elt)
-			   (car elt)
-			 elt))
-		 (file (if (consp elt) (cdr elt) elt))
-		 (case-fold-search nil)
-		 (regexp (concat "\\`" (regexp-quote name)
-				 "\\(\\'\\|-\\)")))
-	    (if (string-match regexp (symbol-name command))
-		(setq info-file file file-list nil))
-	    (setq file-list (cdr file-list))))))
-    (Info-find-node info-file "Top")
-    ;; Bind Info-history to nil, to prevent the index nodes from
-    ;; getting into the node history.
-    (let ((Info-history nil)
-          (Info-history-list nil)
-	  node (nodes (Info-index-nodes)))
-      (Info-goto-node (car nodes))
-      (while
-	  (progn
-	    (goto-char (point-min))
-	    (while (re-search-forward cmd-desc nil t)
-	      (setq where
-		    (cons (list Info-current-file
-				(match-string-no-properties 2)
-				0)
-			  where))
-	      (setq line-number (and (match-beginning 3)
-				     (string-to-number (match-string 3)))))
-	    (and (setq nodes (cdr nodes) node (car nodes))))
-	(Info-goto-node node)))
-    (if (and line-number where)
-	(cons (list (nth 0 (car where)) (nth 1 (car where)) line-number)
-	      (cdr where))
-      where)))
-
-;;;###autoload (put 'Info-goto-emacs-command-node 'info-file "emacs")
-;;;###autoload
-(defun Info-goto-emacs-command-node (command)
-  "Go to the Info node in the Emacs manual for command COMMAND.
-The command is found by looking up in Emacs manual's indices
-or in another manual found via COMMAND's `info-file' property or
-the variable `Info-file-list-for-emacs'.
-COMMAND must be a symbol or string."
-  (interactive "CFind documentation for command: ")
-  ;; If command is given as a string, convert it to a symbol.
-  (if (stringp command)
-      (setq command (intern command)))
-  (or (commandp command)
-      (signal 'wrong-type-argument (list 'commandp command)))
-  (let ((where (Info-find-emacs-command-nodes command)))
-    (if where
-	(let ((num-matches (length where)))
-	  ;; Get Info running, and pop to it in another window.
-	  (save-window-excursion
-	    (info))
-	  (or (derived-mode-p 'Info-mode) (pop-to-buffer "*info*"))
-	  ;; Bind Info-history to nil, to prevent the last Index node
-	  ;; visited by Info-find-emacs-command-nodes from being
-	  ;; pushed onto the history.
-	  (let ((Info-history nil) (Info-history-list nil)
-		(line-number (nth 2 (car where))))
-	    (Info-find-node (nth 0 (car where)) (nth 1 (car where)))
-	    (if (and (integerp line-number) (> line-number 0))
-		(forward-line (1- line-number))))
-	  (if (> num-matches 1)
-	      (progn
-		;; (car where) will be pushed onto Info-history
-		;; when/if they go to another node.  Put the other
-		;; nodes that were found on the history.
-		(setq Info-history (nconc (cdr where) Info-history))
-		(message "Found %d other entr%s.  Use %s to see %s."
-			 (1- num-matches)
-			 (if (> num-matches 2) "ies" "y")
-			 (substitute-command-keys "\\[Info-history-back]")
-			 (if (> num-matches 2) "them" "it")))))
-      (error "Couldn't find documentation for %s" command))))
-
-;;;###autoload (put 'Info-goto-emacs-key-command-node 'info-file "emacs")
-;;;###autoload
-(defun Info-goto-emacs-key-command-node (key)
-  "Go to the node in the Emacs manual which describes the command bound to KEY.
-KEY is a string.
-Interactively, if the binding is `execute-extended-command', a command is read.
-The command is found by looking up in Emacs manual's indices
-or in another manual found via COMMAND's `info-file' property or
-the variable `Info-file-list-for-emacs'."
-  (interactive
-   (let ((enable-disabled-menus-and-buttons t)
-         (cursor-in-echo-area t)
-         ;; Showing the list of key sequences makes no sense when they
-         ;; asked about a key sequence.
-         (echo-keystrokes-help nil)
-         (prompt (propertize "Find documentation for key: "
-                              'face 'minibuffer-prompt)))
-     (list (read-key-sequence prompt nil nil 'can-return-switch-frame))))
-  (let ((command (key-binding key)))
-    (cond ((null command)
-	   (message "%s is undefined" (key-description key)))
-	  ((and (called-interactively-p 'interactive)
-		(eq command 'execute-extended-command))
-	   (Info-goto-emacs-command-node
-	    (read-command "Find documentation for command: ")))
-          ((symbolp command)
-           (Info-goto-emacs-command-node command))
-	  (t
-	   (message
-            (substitute-command-keys
-             (format
-              "\\`%s' invokes an anonymous command defined with `lambda'"
-              (key-description key))))))))
 
 (defvar-keymap Info-link-keymap
   :doc "Keymap to put on Info links.

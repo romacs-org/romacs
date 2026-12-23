@@ -333,7 +333,7 @@ so when typing the search string in isearch while the cursor is on
 a ligature, the search won't try to immediately advance to the next
 complete match, but will stay on the partially matched ligature.
 
-If the resulting regexp would be too long for Emacs to handle,
+If the resulting regexp would be too long for Romacs to handle,
 just return the result of calling `regexp-quote' on STRING.
 
 FROM is for internal use.  It specifies an index in the STRING

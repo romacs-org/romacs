@@ -306,7 +306,7 @@ a list of frames to update."
 (define-minor-mode tab-bar-mode
   "Toggle the tab bar in all graphical frames (Tab Bar mode).
 
-When this mode is enabled, Emacs displays a tab bar on top of each frame.
+When this mode is enabled, Romacs displays a tab bar on top of each frame.
 The tab bar is a row of tabs -- buttons that you can click
 to switch the frame between different window configurations.
 See `current-window-configuration' for more about window configurations.
@@ -549,7 +549,7 @@ new frame when the global `tab-bar-mode' is enabled, by using
 
   (add-hook \\='after-make-frame-functions #\\='toggle-frame-tab-bar)
 
-Or when starting Emacs in daemon mode:
+Or when starting Romacs in daemon mode:
 
   (add-hook \\='server-after-make-frame-hook #\\='toggle-frame-tab-bar)"
   (interactive)
@@ -2716,7 +2716,7 @@ For more information, see the function `tab-switcher'."
 
 (define-derived-mode tab-switcher-mode nil "Window Configurations"
   "Major mode for selecting a window configuration.
-Each line describes one window configuration in Emacs.
+Each line describes one window configuration.
 Letters do not insert themselves; instead, they are commands.
 \\<tab-switcher-mode-map>
 \\[tab-switcher-mouse-select] -- select window configuration you click on.

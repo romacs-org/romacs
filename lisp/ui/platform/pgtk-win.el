@@ -51,7 +51,7 @@
 (defun pgtk-suspend-error ()
   "Don't allow suspending if any of the frames are PGTK frames."
   (if (memq 'pgtk (mapcar 'window-system (frame-list)))
-      (error "Cannot suspend Emacs while a PGTK GUI frame exists")))
+      (error "Cannot suspend Romacs while a PGTK GUI frame exists")))
 
 (defvar pgtk-initialized nil
   "Non-nil if pure-GTK windowing has been initialized.")
@@ -67,7 +67,7 @@
                                             &optional display)
   "Initialize the PGTK window system.
 WINDOW-SYSTEM is, aptly, `pgtk'.
-DISPLAY is the name of the display Emacs should connect to."
+DISPLAY is the name of the display Romacs should connect to."
   (cl-assert (not pgtk-initialized))
 
   ;; PENDING: not needed?
@@ -179,7 +179,7 @@ EVENT is a `preedit-text' event."
 (define-key special-event-map [preedit-text] 'pgtk-preedit-text)
 
 (defun pgtk-use-im-context-handler ()
-  "Set up input context usage after Emacs initialization."
+  "Set up input context usage after Romacs initialization."
   (when (eq window-system 'pgtk)
     (pgtk-use-im-context pgtk-use-im-context-on-new-connection)))
 
@@ -270,12 +270,12 @@ EVENT is a `preedit-text' event."
     ("images/mpc/add" . "list-add")
     )
   "How icons for tool bars are mapped to Gtk+ stock items.
-Emacs must be compiled with the Gtk+ toolkit for this to have any effect.
+Romacs must be compiled with the Gtk+ toolkit for this to have any effect.
 A value that begins with n: denotes a named icon instead of a stock icon."
   :version "31.1"
   :type '(choice (repeat
 		  (choice symbol
-			  (cons (string :tag "Emacs icon")
+			  (cons (string :tag "Icon")
 				(choice (group (string :tag "Named")
 					       (string :tag "Stock"))
 					(string :tag "Stock/named"))))))
@@ -301,7 +301,7 @@ If you don't want stock icons, set the variable to nil."
   :version "22.2"
   :type '(choice (const :tag "Don't use stock icons" nil)
 		 (repeat (choice symbol
-				 (cons (string :tag "Emacs icon")
+				 (cons (string :tag "Icon")
                                        (choice
                                         (group (string "Named")
                                                (string "Stock"))

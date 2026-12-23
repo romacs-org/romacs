@@ -217,11 +217,11 @@ in the tool bar will close the current window where possible."
     (define-key menu [project-open-file]
       '(menu-item "Open File In Project..." project-find-file
                   :enable (menu-bar-non-minibuffer-window-p)
-                  :help "Read existing file that belongs to current project into an Emacs buffer"))
+                  :help "Read existing file that belongs to current project into a buffer"))
     (define-key menu [open-file]
       '(menu-item "Open File..." menu-find-file-existing
                   :enable (menu-bar-non-minibuffer-window-p)
-                  :help "Read an existing file into an Emacs buffer"))
+                  :help "Read an existing file into a buffer"))
     (define-key menu [new-file]
       '(menu-item "Visit New File..." find-file
                   :enable (menu-bar-non-minibuffer-window-p)
@@ -658,7 +658,7 @@ Do the same for the keys of the same name."
     (define-key menu [separator-2]
       menu-bar-separator)
     (define-key menu [customize]
-      '(menu-item "Top-level Emacs Group" customize
+      '(menu-item "Top-level Group" customize
                   :help "Top-level groups of options, and their descriptions"))
     (define-key menu [customize-themes]
       '(menu-item "Themes..." customize-themes
@@ -1435,8 +1435,8 @@ mail status in mode line"))
       `(menu-item "Describe Options" ,menu-bar-custom-menu))
 
     (define-key menu [package]
-      '(menu-item "Manage Emacs Packages" package-list-packages
-        :help "Install or uninstall additional Emacs packages"))
+      '(menu-item "Manage Packages" package-list-packages
+        :help "Install or uninstall additional packages"))
 
     (define-key menu [custom-separator]
       menu-bar-separator)
@@ -1499,7 +1499,7 @@ mail status in mode line"))
        toggle-save-desktop-globally desktop-save-mode
        "Save State between Sessions"
        "Saving desktop state %s"
-       "Visit desktop of previous session when restarting Emacs"
+       "Visit desktop of previous session when restarting Romacs"
        (progn
          (require 'desktop)
          ;; Do it by name, to avoid a free-variable
@@ -1512,7 +1512,7 @@ mail status in mode line"))
        toggle-save-place-globally save-place-mode
        "Save Place in Files between Sessions"
        "Saving place in files %s"
-       "Visit files of previous session when restarting Emacs"
+       "Visit files of previous session when restarting Romacs"
        (progn
          (require 'saveplace)
          ;; Do it by name, to avoid a free-variable
@@ -1653,7 +1653,7 @@ mail status in mode line"))
     (define-key menu [project-find-regexp] '(menu-item "Find Regexp..." project-find-regexp :help "Search for a regexp in files belonging to current project"))
     (define-key menu [separator-project-search] menu-bar-separator)
     (define-key menu [project-kill-buffers] '(menu-item "Kill Buffers..." project-kill-buffers :help "Kill the buffers belonging to the current project"))
-    (define-key menu [project-list-buffers] '(menu-item "List Buffers" project-list-buffers :help "Pop up a window listing all Emacs buffers belonging to current project"))
+    (define-key menu [project-list-buffers] '(menu-item "List Buffers" project-list-buffers :help "Pop up a window listing all buffers belonging to current project"))
     (define-key menu [project-switch-to-buffer] '(menu-item "Switch To Buffer..." project-switch-to-buffer :help "Prompt for a buffer belonging to current project, and switch to it"))
     (define-key menu [separator-project-buffers] menu-bar-separator)
     (define-key menu [project-async-shell-command] '(menu-item "Async Shell Command..." project-async-shell-command :help "Invoke a shell command in project root asynchronously in background"))
@@ -1692,10 +1692,10 @@ mail status in mode line"))
 
     (define-key menu [simple-calculator]
       '(menu-item "Simple Calculator" calculator
-                  :help "Invoke the Emacs built-in quick calculator"))
+                  :help "Invoke the built-in quick calculator"))
     (define-key menu [calendar]
       '(menu-item "Calendar" calendar
-                  :help "Invoke the Emacs built-in calendar"))
+                  :help "Invoke the built-in calendar"))
 
     (define-key menu [separator-net]
       menu-bar-separator)
@@ -1745,7 +1745,7 @@ mail status in mode line"))
 
     (define-key menu [gdb]
       '(menu-item "Debugger (GDB)..." gdb
-                  :help "Debug a program from within Emacs with GDB"))
+                  :help "Debug a program from within Romacs with GDB"))
     (define-key menu [project-compile]
       '(menu-item "Compile Project..." project-compile
                   :help "Invoke compiler or Make for current project, view errors"))
@@ -1828,14 +1828,9 @@ key, a click, or a menu-item"))
     menu))
 
 (defun menu-bar-read-lispref ()
-  "Display the Emacs Lisp Reference manual in Info mode."
+  "Display the Lisp Reference manual in Info mode."
   (interactive)
   (info "elisp"))
-
-(defun menu-bar-read-lispintro ()
-  "Display the Introduction to Emacs Lisp Programming in Info mode."
-  (interactive)
-  (info "eintr"))
 
 (defun emacs-index--prompt ()
   (let* ((default (thing-at-point 'sexp))
@@ -1848,7 +1843,7 @@ key, a click, or a menu-item"))
             topic))))
 
 (defun elisp-index-search (topic)
-  "Look up TOPIC in the indices of the Emacs Lisp Reference Manual."
+  "Look up TOPIC in the indices of the Lisp Reference Manual."
   (interactive (emacs-index--prompt))
   (info "elisp")
   (Info-index topic))
@@ -1879,7 +1874,7 @@ key, a click, or a menu-item"))
                   :help "Display manual section that describes a symbol"))
     (define-key menu [lookup-subject-in-elisp-manual]
       '(menu-item "Look Up Subject in Elisp Manual..." elisp-index-search
-                  :help "Find description of a subject in Emacs Lisp manual"))
+                  :help "Find description of a subject in the Lisp manual"))
     menu))
 
 (defvar menu-bar-manuals-menu
@@ -1897,11 +1892,8 @@ key, a click, or a menu-item"))
       '(menu-item "All Other Manuals (Info)" Info-directory
                   :help "Read any of the installed manuals"))
     (define-key menu [emacs-lisp-reference]
-      '(menu-item "Emacs Lisp Reference" menu-bar-read-lispref
-                  :help "Read the Emacs Lisp Reference manual"))
-    (define-key menu [emacs-lisp-intro]
-      '(menu-item "Introduction to Emacs Lisp" menu-bar-read-lispintro
-                  :help "Read the Introduction to Emacs Lisp Programming"))
+      '(menu-item "Lisp Reference" menu-bar-read-lispref
+                  :help "Read the Lisp Reference manual"))
     menu))
 
 (defvar menu-bar-help-menu
@@ -1943,7 +1935,7 @@ key, a click, or a menu-item"))
     (and (featurep 'ns)
          (not (eq system-type 'darwin))
          (define-key menu [info-panel]
-           '(menu-item "About Emacs..." ns-do-emacs-info-panel)))
+           '(menu-item "About Romacs..." ns-do-emacs-info-panel)))
     menu))
 
 (define-key global-map [menu-bar tools]
@@ -2201,7 +2193,7 @@ Buffers menu is regenerated."
 	      'menu-item
 	      "List All Buffers"
 	      'list-buffers
-	      :help "Pop up a window listing all Emacs buffers")
+	      :help "Pop up a window listing all buffers")
 	(list 'select-buffer-in-project
 	      'menu-item
 	      "Select Buffer In Project..."
@@ -2211,7 +2203,7 @@ Buffers menu is regenerated."
 	      'menu-item
 	      "List Buffers In Project..."
 	      'project-list-buffers
-	      :help "Pop up a window listing all Emacs buffers belonging to current project"))
+	      :help "Pop up a window listing all buffers belonging to current project"))
   "Entries to be included at the end of the \"Buffers\" menu.")
 
 (defvar menu-bar-select-buffer-function 'switch-to-buffer

@@ -51,7 +51,7 @@ at each.")
   "End of the logo and controls, before content added by hooks.")
 
 (defface romacs-landing-emacs '((t :inherit romacs-landing-mark))
-  "Light and selection for Emacs editing." :group 'romacs-faces)
+  "Light and selection for Emacs-style editing." :group 'romacs-faces)
 (defface romacs-landing-vim '((t :inherit romacs-ui-hue-4))
   "Light and selection for Vim editing." :group 'romacs-faces)
 (defface romacs-landing-hybrid '((t :inherit font-lock-keyword-face))
@@ -399,7 +399,7 @@ the logo's motion.  The display places it wherever the window scrolls."
   (romacs-landing--choose 'vim))
 
 (defun romacs-landing-use-hybrid ()
-  "Use Vim navigation with Emacs insert bindings now and remember it."
+  "Use Vim navigation with Emacs-style insert bindings now and remember it."
   (interactive)
   (romacs-landing--choose 'hybrid))
 

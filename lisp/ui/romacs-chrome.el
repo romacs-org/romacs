@@ -274,7 +274,7 @@ after the init."
   (run-hooks 'romacs-chrome-faces-functions))
 
 (defun romacs-chrome--parameters (classic)
-  "The root frame's chrome parameters, GNU's look when CLASSIC, which no
+  "The root frame's chrome parameters, the plain look when CLASSIC, which no
 theme's or user's tokens change."
   (let ((gap (if classic 0 romacs-pane-gap)) (style (if classic romacs-style-flat romacs-style--resolved)))
     `((right-divider-width . ,gap)
@@ -337,7 +337,7 @@ follows the faces an init sets."
   (romacs-chrome-apply))
 
 (define-minor-mode romacs-classic-chrome
-  "Draw the root frame's windows as GNU does: no gaps, corners, hairlines,
+  "Draw the root frame's windows plainly: no gaps, corners, hairlines,
 focus edge, dimming or pane headers, and `window-divider-mode' off.  Off,
 the `romacs-pane-' options and `romacs-pane-header-style' apply again."
   :global t

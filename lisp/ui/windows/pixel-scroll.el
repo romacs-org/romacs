@@ -209,7 +209,7 @@ This is only effective when `pixel-scroll-precision-mode' is enabled."
 (defcustom pixel-scroll-precision-interpolate-mice t
   "Whether or not to interpolate scrolling from a mouse.
 If non-nil, scrolling from the mouse wheel of an actual mouse (as
-opposed to a touchpad) will cause Emacs to interpolate the scroll."
+opposed to a touchpad) will cause Romacs to interpolate the scroll."
   :type 'boolean
   :version "29.1")
 

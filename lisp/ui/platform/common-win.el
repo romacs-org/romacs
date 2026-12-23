@@ -143,7 +143,7 @@
 				  initial-frame-alist)))
 
 (defvar x-display-name nil
-  "The name of the window display on which Emacs was started.
+  "The name of the window display on which Romacs was started.
 On X, the display name of individual X frames is recorded in the
 `display' frame parameter.")
 
