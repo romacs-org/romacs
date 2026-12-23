@@ -243,21 +243,32 @@ recorded in a private directory; `delivered' collects what wakes it."
 
 (ert-deftest romacs-agent-delegate-an-end-survives-a-receipt-that-cannot-be-written ()
   ;; The receipt of the held end it supersedes cannot be written: the
-  ;; newer end is not lost, the next wake hands it on.
-  (romacs-agent-delegate-tests--family ((a nil))
-    (let ((receipt (expand-file-name "answered" (romacs-agent-dir a))))
-      (puthash a (list 5 "delegated a writer" nil) romacs-agent-tools--held)
-      (puthash a 5 romacs-agent-tools--handed)
-      (push (list 5 "delegated a writer" nil) (romacs-agent-ends a))
-      (should (romacs-agent-tools--wanted-p a 5))
-      (make-directory receipt)
-      (should-error (romacs-agent-delegate-tests--end a 9 "it broke" t) :type 'file-error)
-      (delete-directory receipt)
-      (romacs-agent-tools--wake a)
-      (romacs-agent-tools--flush parent)
-      (should (equal (romacs-agent-delegate-tests--results delivered) '("it broke")))
-      (should (equal (with-temp-buffer (insert-file-contents receipt) (buffer-string)) "5
-")))))
+  ;; newer end goes all the same, by its own event and timers, once.
+  (let ((timer (symbol-function 'run-at-time)))
+    (romacs-agent-delegate-tests--family ((a nil))
+      (let ((writer (romacs-agent-delegate-tests--session "wwwwwwww-0000-4000-8000-000000000000"
+                                                          :options (list :parent (romacs-agent-id a)))))
+        (setf (romacs-agent-state writer) 'running)
+        (romacs-agent-ui--summarize-children a)
+        (romacs-agent-delegate-tests--end a 5 "delegated a writer")
+        (should (gethash a romacs-agent-tools--held))
+        (romacs-agent-delegate-tests--end writer 3 "written")
+        (romacs-agent-ui--summarize-children a)
+        (romacs-agent-tools--mark-woken writer 3)
+        (make-directory (expand-file-name "answered" (romacs-agent-dir a)))
+        (setf (romacs-agent-state a) 'running)
+        ;; Scheduled so far on the family's timers, which never run.
+        (clrhash romacs-agent-tools--waking)
+        (cl-letf (((symbol-function 'run-at-time) timer))
+          (romacs-agent--raise a '(:type done :seq 9 :text "all done"))
+          (with-timeout (5) (while (not delivered) (accept-process-output nil 0.05)))
+          ;; Past any wake still to come.
+          (let ((end (+ (float-time) 1.2)))
+            (while (< (float-time) end) (accept-process-output nil 0.05))))
+        (should (equal (mapcar (lambda (text) (romacs-agent-delegate-tests--results (list text))) delivered)
+                       '(("all done"))))
+        (should-not (gethash a romacs-agent-tools--held))
+        (delete-directory (romacs-agent-dir writer) t)))))
 
 (ert-deftest romacs-agent-delegate-a-task-asks-its-parent ()
   ;; A question only a user answers blocks a task: its parent is told it
