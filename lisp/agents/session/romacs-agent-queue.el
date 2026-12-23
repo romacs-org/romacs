@@ -427,10 +427,13 @@ first).  One timer for however many records come meanwhile."
   "Drive SESSION's startup and release its queue.
 On a new record, give observers a chance to take a hold before sending.
 On ATTACHED, replay has finished and messages can go immediately."
-  (romacs-agent--step session)
-  (cond (attached (romacs-agent--dispatch session))
-        ((eq (romacs-agent-loaded (romacs-agent-id session)) session)
-         (romacs-agent--dispatch-soon session))))
+  (let ((connection (romacs-agent-connection session)))
+    (romacs-agent--step session)
+    (cond (attached
+           (when (romacs-agent--control-ready-p session connection)
+             (romacs-agent--dispatch session)))
+          ((eq (romacs-agent-loaded (romacs-agent-id session)) session)
+           (romacs-agent--dispatch-soon session)))))
 
 (defun romacs-agent--write (session item &optional joined)
   "Write ITEM, joining those of ids JOINED, to SESSION's harness: a per-turn

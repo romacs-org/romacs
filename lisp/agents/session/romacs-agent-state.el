@@ -202,15 +202,6 @@ separator says it (`romacs-agent-log--doing')."
           ((and (eq state 'idle) (romacs-agent-failed session)) 'failed)
           (t 'idle))))
 
-(defun romacs-agent--allow-tool-calls (session)
-  "Answer every request SESSION's harness waits on that no user is asked
-\(`romacs-agent--auto-answer-function'), when its records are the live
-ones: what came while no editor was attached, or an answer lost with its
-connection, is answered on catching up."
-  (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
-    (dolist (id (hash-table-keys (romacs-agent-approvals session)))
-      (funcall romacs-agent--auto-answer-function session id))))
-
 ;;; Event application
 
 (defun romacs-agent--apply-input-event (session event)
@@ -352,12 +343,15 @@ conversation, segments and title as the replay left them; each field
 only when it changed (`romacs-agent--manifest-put').  A failed write is
 said, and owed still: written at its next catching up."
   (when (gethash session romacs-agent--manifest-owed)
-    (let ((kept (romacs-agent--keep-harness-session session))
-          (titled (condition-case err (progn (romacs-agent--update-manifest session) t)
-                    (file-error (message "Could not update the manifest for %s: %s"
-                                         (romacs-agent-id session) (error-message-string err))
-                                nil))))
-      (when (and kept titled) (remhash session romacs-agent--manifest-owed)))))
+    (let* ((connection (romacs-agent-connection session))
+           (kept (romacs-agent--keep-harness-session session))
+           (titled (and (romacs-agent--same-attachment-p session connection)
+                        (condition-case err (progn (romacs-agent--update-manifest session) t)
+                          (file-error (message "Could not update the manifest for %s: %s"
+                                               (romacs-agent-id session) (error-message-string err))
+                                      nil)))))
+      (when (and kept titled (romacs-agent--same-attachment-p session connection))
+        (remhash session romacs-agent--manifest-owed)))))
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--manifest-caught-up)
 (add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--manifest-caught-up)

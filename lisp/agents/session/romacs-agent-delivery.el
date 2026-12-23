@@ -16,6 +16,7 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-state)
 
 (defvar romacs-agent-hold-functions nil
   "Functions of a session saying whether something holds its messages:
@@ -132,8 +133,7 @@ may run has been heard from."
 
 (defun romacs-agent--control-ready-p (session connection)
   "Whether SESSION still has the caught-up CONNECTION a control line targets."
-  (and (eq connection (romacs-agent-connection session))
-       (process-live-p connection) (romacs-agent-caught-up session)))
+  (and (romacs-agent--current-connection-p session connection) (romacs-agent-caught-up session)))
 
 (defun romacs-agent--message-ended (session)
   "Refuse a message or a control line to SESSION until its harness is resumed."
@@ -242,14 +242,25 @@ An unconfirmed write clears the old permission without granting another."
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
 
 (defun romacs-agent--answer-gap (session record &optional replayed)
-  "Keep SESSION's claims across a replay gap before RECORD, or after REPLAYED for an ack."
+  "Keep SESSION's claims across a gap before RECORD or after REPLAYED."
   (when-let* ((seq (and record (gethash "seq" record)))
               ((and (integerp seq) (> seq (or replayed (1+ (romacs-agent-seq session))))))
               (claims (plist-get (romacs-agent-driver-state session) :answered)))
     (romacs-agent--apply-driver-state session (list :answer-gap claims))))
 
+(defun romacs-agent--settle-replayed-requests (session record)
+  "Retire requests the host no longer holds for SESSION at acknowledgement RECORD."
+  ;; Only Claude's host tracks every automatic request.  Mode recovery is local.
+  (when (and (eq (romacs-agent-harness session) 'claude) record
+             (eql (gethash "attention" record) 0) (eql (gethash "asksBytes" record) 0))
+    (dolist (id (hash-table-keys (romacs-agent-approvals session)))
+      (romacs-agent--apply-record-event session (list :type 'approval-withdrawn :request-id id)))
+    (let* ((owed (plist-get (romacs-agent-driver-state session) :owed))
+           (local (cl-loop for item in owed when (eq (car item) :line) collect item)))
+      (romacs-agent--apply-driver-state session (list :owed local)))))
+
 (defun romacs-agent--reset-after-replay (session record replayed)
-  "Reset SESSION for a new attachment, preserving claims across gaps between REPLAYED and RECORD."
+  "Reset SESSION, keeping claims across gaps between REPLAYED and RECORD."
   (romacs-agent--answer-gap session record replayed)
   (let* ((state (romacs-agent-driver-state session))
          (keep (cl-loop for id in (plist-get state :answer-gap)
@@ -257,6 +268,32 @@ An unconfirmed write clears the old permission without granting another."
                         collect id)))
     (romacs-agent--apply-driver-state
      session (cl-list* :answered keep :answer-gap keep (romacs-agent--harness-get session :reset-on-attach)))))
+
+(defun romacs-agent--allow-tool-calls (session)
+  "Answer every request SESSION's harness waits on that no user is asked
+\(`romacs-agent--auto-answer-function'), when its records are the live
+ones: what came while no editor was attached, or an answer lost with its
+connection, is answered on catching up."
+  (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
+    (cl-loop with connection = (romacs-agent-connection session)
+             for id in (hash-table-keys (romacs-agent-approvals session))
+             while (romacs-agent--same-attachment-p session connection)
+             do (funcall romacs-agent--auto-answer-function session id))))
+
+(defun romacs-agent--release-after-replay (session process)
+  "Only PROCESS's own replay can release SESSION's observers and writes."
+  (cl-flet ((ready () (romacs-agent--control-ready-p session process)))
+    (romacs-agent--observe
+     (lambda ()
+       (run-hook-wrapped 'romacs-agent-caught-up-functions
+                         (lambda (observer)
+                           (if (ready) (progn (funcall observer session) nil) t)))))
+    (when (ready) (romacs-agent--seen-caught-up session))
+    (when (ready) (romacs-agent--allow-tool-calls session))
+    (when (and (ready) romacs-agent--advance-function)
+      (funcall romacs-agent--advance-function session 'attached))
+    (when (and (ready) romacs-agent--settle-function (romacs-agent-pending-selection session))
+      (funcall romacs-agent--settle-function session))))
 
 (defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
   "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.")

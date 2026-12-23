@@ -474,13 +474,23 @@ keep counting down TRIES even if the attachment disappears."
 (defvar romacs-agent--stop-event-function nil
   "Report supervisor stop status or failure to the session.")
 
+(defun romacs-agent--current-connection-p (session connection)
+  "Whether CONNECTION still serves SESSION after a wait."
+  (and (eq connection (romacs-agent-connection session)) (process-live-p connection)))
+
+(defun romacs-agent--same-attachment-p (session connection)
+  "Whether SESSION still has CONNECTION, or is still offline if nil."
+  (if connection (romacs-agent--current-connection-p session connection)
+    (null (romacs-agent-connection session))))
+
 (defun romacs-agent--finish-reap (session)
   "Finish a shared reap of SESSION unless already stopping this attachment."
   (let ((request (gethash session romacs-agent--pending-stops))
         (connection (romacs-agent-connection session)))
     (when (process-live-p connection)
       (cond ((eq (caar request) 'wait) (setcar (car request) connection))
-            ((and (not (eq (caar request) connection)) (romacs-agent-reaped-p session))
+            ((and (not (eq (caar request) connection)) (romacs-agent-reaped-p session)
+                  (romacs-agent--current-connection-p session connection))
              (romacs-agent--stop-harness session))))))
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--finish-reap -95)

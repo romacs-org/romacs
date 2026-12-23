@@ -472,7 +472,9 @@
                                                      (romacs-mcp--object "type" "text" "text" "awake"))))))))
 
 (defun romacs-agent-approval-tests--reattach (session seq &optional status)
-  (cl-letf (((symbol-function 'process-put) #'ignore)
+  (cl-letf (((romacs-agent-connection session) 'proc)
+            ((symbol-function 'process-live-p) (lambda (p) (eq p 'proc)))
+            ((symbol-function 'process-put) #'ignore)
             ((symbol-function 'romacs-agent--kept) #'ignore)
             ((symbol-function 'romacs-agent--send-held) #'ignore))
     (let ((romacs-agent-caught-up-functions nil) (romacs-agent--advance-function (and status #'romacs-agent--advance)))
