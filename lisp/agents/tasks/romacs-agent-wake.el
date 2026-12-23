@@ -288,13 +288,13 @@ meanwhile go with it.  A settled parent's ends stay pending."
                                (romacs-agent-tools--flush parent)))))))
 
 (defun romacs-agent-tools--all-pending-p (parent)
-  "Whether a task PARENT delegated with the \"all\" rule is at work, or
-has ended without its end handed on yet."
+  "Whether PARENT still awaits work or an unpaid end from an \"all\" task."
   (cl-some (lambda (child)
              (let ((summary (romacs-agent-summary-held child)))
                (and (equal (romacs-agent-summary-wake-rule summary) "all")
                     (or (romacs-agent-tools--at-work-p summary)
-                        (romacs-agent-tools--unhanded child)
+                        (cl-some (lambda (end) (romacs-agent-tools--wanted-p child (car end) summary))
+                                 (romacs-agent-tools--unhanded child))
                         (gethash (romacs-agent-id child) romacs-agent-tools--scheduled)))))
            (romacs-agent-children parent)))
 

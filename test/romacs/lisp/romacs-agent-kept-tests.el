@@ -159,6 +159,23 @@
       (should-not (romacs-agent-loaded romacs-agent-kept-tests--id))
       (should (romacs-agent-get romacs-agent-kept-tests--id)))))
 
+(ert-deftest romacs-agent-kept-all-waits-only-for-unpaid-lazy-results ()
+  (dolist (receipt '(nil "woken" "answered"))
+    (romacs-agent-kept-tests--with
+      (let* ((id "a0a0a0a0-0000-4000-8000-000000000000")
+             (parent (romacs-agent--make :id id :harness 'claude :state 'idle :dir root))
+             (romacs-agent--children (make-hash-table :test #'equal))
+             (romacs-agent-tools--answered (make-hash-table :test #'equal)))
+        (puthash id parent romacs-agent--sessions)
+        (romacs-agent--manifest-put (romacs-agent--make :dir dir)
+                                    "options" (romacs-mcp--object "parent" id "wake" "all"))
+        (romacs-agent-kept-tests--write dir (romacs-agent-kept-tests--claude))
+        (when receipt (write-region "5" nil (expand-file-name receipt dir) nil 'silent))
+        (let ((task (romacs-agent-tools--status-of
+                     (romacs-mcp--object "taskId" romacs-agent-kept-tests--id))))
+          (should (equal "hello" (gethash "result" task))))
+        (should (eq (null receipt) (and (romacs-agent-tools--all-pending-p parent) t)))))))
+
 (ert-deftest romacs-agent-kept-an-end-for-a-busy-parent-survives-a-restart ()
   ;; A child's turn end handed to a parent at work waits for the parent's
   ;; turn: across an editor restart, reopening delivers it again.
