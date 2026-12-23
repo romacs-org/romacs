@@ -784,8 +784,8 @@ two markers or an overlay.  Otherwise, it is nil."
 
 (defun xselect-convert-to-class (_selection _type _size)
   "Convert selection to class.
-This function returns the string \"Emacs\"."
-  "Emacs")
+This function returns the string \"Romacs\"."
+  "Romacs")
 
 ;; We do not try to determine the name Emacs was invoked with,
 ;; because it is not clean for a program's behavior to depend on that.

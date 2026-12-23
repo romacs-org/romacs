@@ -40,6 +40,10 @@ READ_IN_ETC = ("etc/DOC", "etc/DISTRIB", "etc/HELLO", "etc/manual.org", "etc/tut
 # (file, text the string holds): right as it is, and why.
 EXCEPTIONS = {
     ("lisp/international/emoji.el", ";; Copyright"),  # Unicode's notice, in a generated file
+    ("lisp/editing/autoinsert.el", "GNU Free"),  # licence texts
+    ("lisp/editing/autoinsert.el", "GNU General"),
+    ("lisp/editing/bookmark.el", "Bookmark Format Version"),  # the file format's header
+    ("lisp/editing/highlighting/htmlfontify.el", "GNU E"),  # matched in etags's output
     ("lisp/languages/c/c-ts-mode.el", "GNU, K&R"),  # an indentation style
     ("lisp/languages/c/c-ts-mode.el", "Emacs source"),  # C code of GNU Emacs, which it can edit
     ("lisp/languages/c/c-ts-mode.el", "Emacs C source"),
@@ -56,6 +60,7 @@ EXCEPTIONS = {
     ("lisp/projects/copyright.el", "the Free Software Foundation[,"),  # matched in licences
     ("lisp/projects/gdb-mi.el", "Emacs s-expression"),  # debugging GNU Emacs
     ("lisp/projects/gud.el", "debugging Emacs only"),
+    ("lisp/vc/vc.el", "gnu.org/"),  # matched in repository addresses
     ("lisp/network/nsm.el", "FSF (Apr 2015)"),  # a cited paper
     ("lisp/org/babel/ob-octave.el", "Matlab Emacs Link"),  # Matlab's own feature
     ("lisp/org/export/ox-man.el", "GNU source highlight"),  # the program
