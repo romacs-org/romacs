@@ -105,6 +105,9 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-note '((t :inherit romacs-layer-glow))
   "Text in the note tone: an aside's, legible on its card.")
 
+(defface romacs-ui-ruled '((t :underline (:position t)))
+  "A row with a hairline along its bottom, as a table's header.")
+
 (defface romacs-ui-card-note '((t :inherit shadow))
   "Secondary text on a card: quieter than its words, legible on any tint.")
 
@@ -360,6 +363,7 @@ the wave under each, and the glyph beside its text."
   "The rule faces' attributes from COLOURS."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--on (romacs-color-mix bg fg 0.26) (list bg glass) 1.6))
+      (romacs-ui-ruled :underline (:color ,(romacs-color-mix bg fg 0.42) :position t))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.4) (list bg glass) 4.5)))))
 

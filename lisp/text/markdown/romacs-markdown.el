@@ -42,7 +42,7 @@
 
 (require 'romacs-lexical)
 (require 'seq)
-(require 'romacs-ui)           ; a code block's surface, a table's rules
+(require 'romacs-ui-faces)     ; a code block's surface, a table's rules
 
 (defgroup romacs-markdown nil
   "Markdown, parsed in Rust."
@@ -304,6 +304,27 @@ With HIDE, its marks being hidden, a fence that says nothing takes no line."
     (add-text-properties beg end `(romacs-block (romacs-block :face romacs-markdown-code-surface :radius 8 :left ,left :bleed (0 . 4))
                                    line-prefix ,pad wrap-prefix ,pad))))
 
+(defconst romacs-markdown--quote-bar (propertize "▎" 'face 'romacs-markdown-markup)
+  "What a quote's `>' is drawn as where marks are hidden.")
+
+(defun romacs-markdown--bar-quotes (beg end)
+  "Draw the marks that open the lines of BEG..END's quotes as bars."
+  (save-excursion
+    (goto-char beg)
+    (while (re-search-forward "^[ \t]*>" end t)
+      (while (and (eq (char-before) ?>)
+                  (memq 'romacs-markdown-quote (ensure-list (get-text-property (1- (point)) 'face)))
+                  (memq 'romacs-markdown-markup (ensure-list (get-text-property (1- (point)) 'face))))
+        (put-text-property (1- (point)) (point) 'display romacs-markdown--quote-bar)
+        (skip-chars-forward " \t" end)
+        (when (< (point) end) (forward-char))))))
+
+(defun romacs-markdown--unbar (beg end)
+  "Take the bars of `romacs-markdown--bar-quotes' off BEG..END."
+  (while (setq beg (text-property-any beg end 'display romacs-markdown--quote-bar))
+    (remove-text-properties beg (1+ beg) '(display nil))
+    (setq beg (1+ beg))))
+
 (defun romacs-markdown--unbox (beg end)
   "Take code blocks' boxes off BEG..END."
   (while (setq beg (text-property-not-all beg end 'romacs-block nil))
@@ -330,9 +351,9 @@ With FROM, a position or a marker, the text before FROM has not changed
 since the last call on this region: the blocks from the one before FROM's
 are refaced, the others are left as they are.  Code blocks are coloured
 as their language.  With HIDE, labelled link syntax is marked with
-`romacs-markdown-link' invisibility and `romacs-markdown-hide-markup'
-hides inline marks in what FROM or a changed face leaves to hide or show;
-HIDE a position or a marker stands for FROM in that alone.  Return the
+`romacs-markdown-link' invisibility, a quote's marks are drawn as bars,
+and `romacs-markdown-hide-markup' hides inline marks in what FROM or a
+changed face leaves to hide or show; HIDE a position or a marker stands for FROM in that alone.  Return the
 position the faces were rewritten from: the start of a top-level block,
 from which the region may be read again as a document of its own."
   (with-silent-modifications
@@ -344,7 +365,9 @@ from which the region may be read again as a document of its own."
       ;; they were.  A language's colours are no marks.
       (when hide
         (let ((same (if (eq hide t) from hide)))
-          (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end)))
+          (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end))
+        (romacs-markdown--unbar start end)
+        (romacs-markdown--bar-quotes start end))
       (romacs-markdown--unbox start end)
       (when codes (romacs-markdown--box-codes start end hide))
       start)))
@@ -576,7 +599,7 @@ offset in SOURCE and its length."
                (romacs-markdown--table-grid source width romacs-markdown-faces
                                             (not romacs-markdown-link-descriptive) labels links)))
     (pcase-dolist (`(,beg . ,end) rules)
-      (add-text-properties beg end (text-properties-at 0 (romacs-ui-rule :width (- end beg))) grid))
+      (add-face-text-property beg end 'romacs-ui-ruled t grid))
     (and grid (list grid natural pieces))))
 
 (provide 'romacs-markdown)

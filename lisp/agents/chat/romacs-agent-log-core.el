@@ -126,7 +126,7 @@ that extend alone: the rule's colour is inherited, not merged.")
 (romacs-agent-log--derive)
 (defface romacs-agent-log-ask '((t :inherit romacs-working-waiting :extend t :weight bold))
   "An approval or a question that waits on the user.")
-(defface romacs-agent-log-allowed '((t :inherit success))
+(defface romacs-agent-log-allowed '((t :inherit romacs-ui-success))
   "An answer that allowed.")
 (defface romacs-agent-log-denied '((t :inherit error))
   "An answer that denied, and an error.")
@@ -577,9 +577,9 @@ end before TEXT."
   (propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ") 'face 'romacs-agent-log-rule))
 
 (defun romacs-agent-log--card-indent (depth)
-  "What opens a card's line for a subagent DEPTH deep: its edge is its bar,
-its words as far in from that as any card's."
-  (make-string (1+ (romacs-agent-log--indent-width depth)) ?\s))
+  "What opens a card's line for a subagent DEPTH deep: its edge, under its
+call's name, is its bar, its words as far in from that as any card's."
+  (make-string (if (zerop depth) 0 (+ 2 (romacs-agent-log--indent-width depth))) ?\s))
 
 (defun romacs-agent-log--indent (text depth &optional decor)
   "TEXT with every line indented for a subagent DEPTH deep, its bars
@@ -683,7 +683,7 @@ Offer to open the full text only when this view has that command."
 key its block binds the command to."
   (let ((map (if (romacs-agent-log--navigating-p)
                  'romacs-agent-log-mode-map 'romacs-agent-log-ask-map)))
-    (mapconcat (lambda (pair) (romacs-ui-tag (concat (romacs-agent-log--key (car pair) map) " " (cadr pair))))
+    (mapconcat (lambda (pair) (romacs-ui-tag (concat (romacs-agent-log--key (car pair) map) " " (cadr pair)) :on 'warning))
                (seq-partition pairs 2) " ")))
 
 (defun romacs-agent-log--json (value)

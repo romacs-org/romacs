@@ -17,7 +17,8 @@ pub(crate) struct Grid {
     pub runs: Vec<Run>,
     /// Its width with room for every column.
     pub natural_width: usize,
-    /// Each rule's characters.
+    /// Each line ruled below, a panel's whole width: its header's last, and
+    /// every row's but the last when one takes more lines than one.
     pub rules: Vec<Range<usize>>,
     /// Each stretch of a link, and where in the source the link starts.
     pub links: Vec<(Range<usize>, usize)>,
@@ -111,15 +112,11 @@ impl Out {
         self.grid.text.extend(std::iter::repeat_n(' ', columns));
     }
 
-    /// A rule's line, the last inset of which makes a panel as wide as its
-    /// WIDTHS say: no other line has blanks at its end.
-    fn rule(&mut self, widths: &[usize]) {
-        self.blanks(INSET);
-        let start = self.grid.text.len();
-        self.grid.text.extend(std::iter::repeat_n('─', drawn_width(widths) - 2 * INSET));
+    /// The line from START, BLANKS short of its panel's edge, ruled below:
+    /// no other line has blanks at its end.
+    fn rule(&mut self, start: usize, blanks: usize) {
+        self.blanks(blanks);
         self.grid.rules.push(start..self.grid.text.len());
-        self.blanks(INSET);
-        self.grid.text.push('\n');
     }
 
     /// PIECE of CELL, a HEADER's or not, with its runs and links.
@@ -155,7 +152,9 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
     let height = |lines: &[Vec<Range<usize>>]| lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let ruled = wrapped.iter().skip(1).any(|lines| height(lines) > 1);
     for (r, (row, lines)) in table.rows.iter().zip(&wrapped).enumerate() {
-        for l in 0..height(lines) {
+        let last = height(lines) - 1;
+        for l in 0..=last {
+            let start = out.grid.text.len();
             // Blanks wait for the text after them.
             let mut blanks = INSET;
             for (k, &w) in widths.iter().enumerate() {
@@ -173,10 +172,10 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
                 }
                 blanks += room - before + GAP;
             }
+            if l == last && (r == 0 || (ruled && r + 1 < table.rows.len())) {
+                out.rule(start, blanks - GAP + INSET);
+            }
             out.grid.text.push('\n');
-        }
-        if r == 0 || (ruled && r + 1 < table.rows.len()) {
-            out.rule(widths);
         }
     }
 }

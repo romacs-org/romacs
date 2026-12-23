@@ -50,8 +50,12 @@
   (let* ((body (string-trim-left text "\n+"))
          ;; A blank line more than between paragraphs, and at the top of the
          ;; chat room for the bubble's edge.
-         (text (concat "\n" (substring text 0 (- (length text) (length body)))
-                       (romacs-ui-bubble body :look 'accent) "\n")))
+         (bubble (romacs-ui-bubble body :look 'accent))
+         ;; Its lines hang from its words, past its mark.
+         (hang "    ")
+         (_ (put-text-property 0 (length bubble) 'wrap-prefix hang bubble))
+         (_ (put-text-property (1+ (string-search "\n" bubble)) (length bubble) 'line-prefix hang bubble))
+         (text (concat "\n" (substring text 0 (- (length text) (length body))) bubble "\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
 
@@ -170,7 +174,7 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
 
 (defun romacs-agent-log-rounds--card (body head look depth)
   "BODY under HEAD on a card in LOOK, for a subagent's lines when DEPTH deep."
-  (let ((card (romacs-ui-card body :head head :look look :column (and depth (romacs-agent-log--indent-width depth)))))
+  (let ((card (romacs-ui-card body :head head :look look :column (and depth (1- (length (romacs-agent-log--card-indent depth)))))))
     (if depth (propertize card 'wrap-prefix (romacs-agent-log--card-indent depth)) card)))
 
 (defun romacs-agent-log-rounds-incoming (event incoming)

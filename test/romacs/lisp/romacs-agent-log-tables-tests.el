@@ -43,7 +43,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((text (transcript)))
       (should-not (string-match-p "|---|" text))
       (should-not (string-match-p "[*`]" text))
-      (should (string-match-p "^  ──" text))
+      (should (string-match-p "^  Name   Cost  $" text))
       (should (string-match-p "That's all\\." text)))
     ;; The grid keeps its cells' Markdown faces, its source on RET's side.
     (goto-char (point-min))
@@ -60,7 +60,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (romacs-agent-log-faces--batch (current-buffer))
     (let ((text (transcript)))
       (should-not (string-match-p "|---|" text))
-      (should (string-match-p "^  ──" text)))
+      (should (string-match-p "^  Name   Cost  $" text)))
     (draw :type 'delta :text " to come.")
     (draw :type 'message-end)
     (should (equal (car (get-text-property (text-property-not-all (point-min) romacs-agent-log--end 'romacs-agent-log-table nil)
@@ -72,7 +72,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
   (romacs-agent-log-tables-tests--with 70
     (draw :type 'delta :text (concat "Here it is:\n\n" romacs-agent-log-tables-tests--table "|"))
     (romacs-agent-log-faces--batch (current-buffer))
-    (should-not (string-match-p "^  ──" (transcript)))
+    (should-not (string-match-p "^  Name   Cost  $" (transcript)))
     (draw :type 'delta :text " more | rows |\n\nAfter.")
     (romacs-agent-log-faces--batch (current-buffer))
     (draw :type 'message-end)
@@ -158,7 +158,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((held (copy-marker (match-beginning 0))))
       (goto-char (point-max))
       (draw :type 'message-end)
-      (should (string-match-p "^  ──" (transcript)))
+      (should (string-match-p "^  Name   Cost  $" (transcript)))
       (should (equal (buffer-substring-no-properties held (+ held 3)) "low")))))
 
 (defun romacs-agent-log-tables-tests--long (rows)
@@ -199,10 +199,10 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                do (cl-loop for at from 1 below (length old)
                            ;; What the source alone has goes to the text after it.
                            for char = (aref old at)
-                           unless (or (memq char '(?\s ?\n ?─)) (and (eq old source) (memq char '(?| ?- ?: ?* ?`))))
+                           unless (or (memq char '(?\s ?\n)) (and (eq old source) (memq char '(?| ?- ?: ?* ?`))))
                            do (should (eq char (aref new (romacs-agent-log-tables--place at old new)))))))))
 
-(ert-deftest romacs-agent-log-tables-a-table-is-one-box-with-drawn-rules ()
+(ert-deftest romacs-agent-log-tables-a-table-is-one-box-with-a-ruled-header ()
   ;; Also once a reader's place in it has its rows compared, and put back as
   ;; Markdown it has neither.
   (dolist (held '(nil t))
@@ -217,13 +217,13 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (should (get-text-property (1- end) 'romacs-agent-log-table))
         (should-not (get-text-property end 'romacs-agent-log-table))
         (should-not (text-property-not-all end romacs-agent-log--end 'romacs-block nil))
+        ;; Its header is ruled below, from edge to edge.
         (goto-char beg)
-        (search-forward "─")
-        (let* ((rule (match-beginning 0)) (stop (next-single-property-change rule 'display)))
-          (should (equal (get-text-property rule 'display) `(space :width ,(- stop rule) :rule hairline)))
-          (should (eq (get-text-property rule 'face) 'romacs-ui-rule))
-          (should (string-match-p "\\`─+\\'" (buffer-substring-no-properties rule stop)))
-          (should-not (text-property-not-all stop end 'display nil)))
+        (search-forward "Cost")
+        (should (memq 'romacs-ui-ruled (ensure-list (get-text-property beg 'face))))
+        (should (memq 'romacs-ui-ruled (ensure-list (get-text-property (1- (line-end-position)) 'face))))
+        (forward-line 1)
+        (should-not (memq 'romacs-ui-ruled (ensure-list (get-text-property (point) 'face))))
         (romacs-agent-log-tables-restore beg end)
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'display nil))))))

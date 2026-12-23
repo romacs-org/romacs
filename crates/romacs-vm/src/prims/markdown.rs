@@ -45,9 +45,9 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 }}
 
 // (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS LINKS):
-// SOURCE, a pipe table, drawn at most WIDTH columns wide: its header, a
-// rule, its rows, and rules between the rows when one takes more lines than
-// one. Columns share the width by what they hold and stand as the source
+// SOURCE, a pipe table, drawn at most WIDTH columns wide: its header, then
+// its rows, ruled below the header and between the rows when one takes more
+// lines than one. Columns share the width by what they hold and stand as the source
 // aligns them, cells wrap at spaces, and a table too wide for its narrowest
 // columns is drawn as panels of columns, each with its header. Its kinds'
 // faces come from FACES, as `romacs-markdown--fontify' takes them. When
@@ -60,7 +60,7 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 // table: GRID ends in a newline if SOURCE does, PIECES is a vector of each
 // stretch of SOURCE's text it shows, in GRID's order, as three elements,
 // its offset in GRID, its offset in SOURCE and its length, and RULES are
-// its rules' characters, each (BEG . END).
+// the lines ruled below, each (BEG . END), as wide as the table.
 defsubr! { name = "romacs-markdown--table-grid", gnu = "romacs:markdown", effect = Reads,
 fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value, links: Value) {
     cx.markdown_table_grid([source, width, faces, literal, labels, links])

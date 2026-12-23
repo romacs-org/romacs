@@ -497,8 +497,8 @@ bubble under its row; RET on it shows FULL."
                                      (romacs-agent-log--lines words romacs-agent-log-output-lines)))
                (more (romacs-agent-log--more count romacs-agent-log-output-lines words))
                (text (replace-regexp-in-string "^" indent (concat shown (and more (concat "\n" more)))))
-               (card (romacs-ui-bubble (propertize text 'wrap-prefix indent) :look 'muted
-                                       :column (+ (length indent) (romacs-agent-log--indent-width depth)))))
+               (nested (concat (romacs-agent-log--card-indent depth) indent))
+               (card (romacs-ui-bubble (propertize text 'wrap-prefix nested) :look 'muted :column (length nested))))
     (romacs-agent-log--put (romacs-agent-log--indent (concat (propertize card 'romacs-agent-log-full full) "\n") depth) block)))
 
 (defun romacs-agent-log--failure (output)

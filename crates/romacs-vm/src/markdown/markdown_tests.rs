@@ -252,13 +252,13 @@ fn no_refs(_: &str) -> bool {
 #[test]
 fn grid_draws_a_table() {
     let drawn = grid("| a | bb |\n|---|---|\n| ccc | d |\n", 40, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(drawn.text, "  a     bb\n  ────────  \n  ccc   d\n");
+    assert_eq!(drawn.text, "  a     bb  \n  ccc   d\n");
     assert_eq!(drawn.natural_width, 12);
     let kinds_at = |needle: &str| {
         let at = drawn.text.find(needle).unwrap();
         drawn.runs.iter().find(|r| r.start <= at && at < r.end).map(|r| r.kinds.clone()).unwrap_or_default()
     };
-    assert_eq!(kinds_at("──"), [Kind::Table]);
+    assert_eq!(kinds_at("  \n"), [Kind::Table]);
     assert_eq!(kinds_at("a "), [Kind::TableHeader, Kind::Table]);
     assert_eq!(kinds_at("ccc"), [Kind::Table]);
     assert!(grid("no table", 40, true, &no_refs, &narrow).is_none());
@@ -270,7 +270,7 @@ fn grid_wraps_cells_and_keeps_their_kinds() {
     for line in drawn.text.lines() {
         assert!(line.chars().count() <= 16, "{line:?} in\n{}", drawn.text);
     }
-    assert_eq!(drawn.text, "  k    v\n  ────────────  \n  x    one two\n       three\n");
+    assert_eq!(drawn.text, "  k    v        \n  x    one two\n       three\n");
     let at = drawn.text.find("two").unwrap();
     let run = drawn.runs.iter().find(|r| r.start <= at && at < r.end).unwrap();
     assert_eq!(run.kinds, [Kind::Code, Kind::Table]);
@@ -281,7 +281,7 @@ fn grid_splits_wide_tables_into_panels() {
     let source = "| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 |\n";
     let drawn = grid(source, 20, true, &no_refs, &narrow).expect("a table");
     // Each panel repeats the header row of its columns.
-    assert_eq!(drawn.text, "  a    b    c\n  ────────────  \n  1    2    3\n\n  d    e    f\n  ────────────  \n  4    5    6\n");
+    assert_eq!(drawn.text, "  a    b    c   \n  1    2    3\n\n  d    e    f   \n  4    5    6\n");
     assert!(drawn.text.lines().all(|l| l.chars().count() <= 20), "{}", drawn.text);
 }
 
@@ -298,14 +298,13 @@ fn grid_wraps_wide_characters_within_the_width() {
 fn grid_parts_its_rows_only_when_one_wraps() {
     let source = "| k | v |\n|---|---|\n| x | one two three |\n| y | z |";
     let drawn = grid(source, 16, true, &no_refs, &narrow).expect("a table");
-    let rule = "  ────────────  \n";
-    // No rule after the last row, nor a newline the source does not end in.
-    assert_eq!(drawn.text, format!("  k    v\n{rule}  x    one two\n       three\n{rule}  y    z"));
-    assert!(drawn.rules.iter().all(|r| drawn.text[r.clone()].chars().all(|c| c == '─')) && drawn.rules.len() == 2);
+    // No rule below the last row, nor a newline the source does not end in.
+    assert_eq!(drawn.text, "  k    v        \n  x    one two\n       three    \n  y    z");
+    assert!(drawn.rules.iter().all(|r| drawn.text[r.clone()].chars().count() == 16) && drawn.rules.len() == 2);
     // A header that wraps parts nothing, and one alone still has its rule.
     let header = grid("| one two three |\n|---|\n| a |\n| b |\n", 12, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(header.text, "  one two\n  three\n  ────────  \n  a\n  b\n");
-    assert_eq!(grid("| a |\n|---|", 12, true, &no_refs, &narrow).expect("a table").text, "  a\n  ──  ");
+    assert_eq!(header.text, "  one two\n  three     \n  a\n  b\n");
+    assert_eq!(grid("| a |\n|---|", 12, true, &no_refs, &narrow).expect("a table").text, "  a   ");
 }
 
 #[test]
@@ -313,11 +312,10 @@ fn grid_stands_cells_as_the_source_aligns_them() {
     let source = "| left | right | mid |\n|:---|---:|:---:|\n| a | 中 | x |\n| b | 1,240 ms | five5 |\n";
     let wide = |c: char| if c == '中' { 2 } else { 1 };
     let drawn = grid(source, 60, true, &no_refs, &wide).expect("a table");
-    let rule = "─".repeat(4 + 8 + 5 + 6);
-    assert_eq!(drawn.text, format!("  left      right    mid\n  {rule}  \n  a            中     x\n  b      1,240 ms   five5\n"));
+    assert_eq!(drawn.text, "  left      right    mid   \n  a            中     x\n  b      1,240 ms   five5\n");
     // A wrapped line's cut leaves no blank at its right.
     let wrapped = grid("| n |\n|--:|\n| abcd ab cdef |\n", 8, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(wrapped.text, "     n\n  ────  \n  abcd\n    ab\n  cdef\n");
+    assert_eq!(wrapped.text, "     n  \n  abcd\n    ab\n  cdef\n");
 }
 
 #[test]
@@ -343,7 +341,7 @@ fn grid_says_where_its_text_is_in_the_source() {
             assert_eq!(drawn.text[r.clone()], source[*from..from + r.len()], "{}", drawn.text);
             shown += drawn.text[r.clone()].chars().filter(|c| *c != ' ').count();
         }
-        assert_eq!(shown, drawn.text.chars().filter(|c| !matches!(c, ' ' | '\n' | '─')).count(), "{}", drawn.text);
+        assert_eq!(shown, drawn.text.chars().filter(|c| !matches!(c, ' ' | '\n')).count(), "{}", drawn.text);
         assert!(drawn.pieces.is_sorted_by_key(|(r, _)| r.start));
     }
 }

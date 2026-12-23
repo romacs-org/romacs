@@ -108,7 +108,8 @@ call's input, or nil for a plan, shown above it."
                 (add-face-text-property 0 (length text)
                                         (if (plist-get event :questions) 'default 'romacs-ui-card-note) t text)
                 (concat "\n" text)))
-            "\n" (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
+            "\n" (propertize "\n" 'romacs-agent-log-keys 'gap)
+            (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
 
 (defun romacs-agent-log--ask-block (event)
   "Draw EVENT, a request, as a block its keys answer."
@@ -156,11 +157,13 @@ call's input, or nil for a plan, shown above it."
   (when-let* ((ask (romacs-agent-log--ask-of id)))
     (let ((start (romacs-agent-log-ask-start ask)) (end (romacs-agent-log-ask-end ask)))
       (romacs-agent-log--writing
-        ;; Its keys answer nothing any more: their row goes.
-        (when-let* ((keys (text-property-any start end 'romacs-agent-log-keys t)))
-          (delete-region keys (min end (save-excursion (goto-char keys) (line-beginning-position 2)))))
-        ;; Its answer stays as it reads.
-        (add-face-text-property start (or (text-property-any start end 'romacs-agent-log-answer t) end) 'romacs-agent-log-note)
+        ;; Its keys answer nothing any more: their row goes, and the blank
+        ;; one over it.
+        (dolist (row '(gap t))
+          (when-let* ((keys (text-property-any start end 'romacs-agent-log-keys row)))
+            (delete-region keys (min end (save-excursion (goto-char keys) (line-beginning-position 2))))))
+        ;; Its answer stays as it reads, the rest steps back, heading and all.
+        (put-text-property start (or (text-property-any start end 'romacs-agent-log-answer t) end) 'face 'romacs-ui-card-note)
         ;; The box goes quiet with its words.
         (put-text-property start end 'romacs-block (romacs-ui-card-look 'muted))
         ;; It answers nothing any more: no keys, no request to answer.

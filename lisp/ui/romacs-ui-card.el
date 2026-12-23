@@ -49,12 +49,13 @@ The boxes TEXT has already are drawn on it."
 as :face, :edge, :rail, :radius, :extent and :id."
   (romacs-ui-on-block text (cons 'romacs-block look)))
 
-(cl-defun romacs-ui-tag (text &key look)
+(cl-defun romacs-ui-tag (text &key look on)
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
-a key and what it does.  Plain, in its own faces, without one."
+a key and what it does.  Without one its text keeps its own faces, on the
+surface of ON, the look of the card it is on: an edge and no fill."
   (let ((text (concat " " text " ")))
     (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-                     :face (romacs-ui-surface-face look) :edge t :radius 9 :extent 'inline)))
+                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline)))
 
 (defun romacs-ui-card--padded (text)
   "TEXT, its lines and those they wrap onto standing in from the box."

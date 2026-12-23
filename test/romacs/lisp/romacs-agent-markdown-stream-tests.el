@@ -189,7 +189,7 @@ text follows: the line it ends at can still grow into a row."
                                      ("\n" . nil) ("\n\n" . nil) ("|\n" . t) ("- x\n" . t)
                                      ("\nAfter" . t) ("\n|" . t) ("  \n|" . t)))
     (should (equal (cons tail drawn)
-                   (cons tail (and (string-match-p "^  ──" (romacs-agent-markdown-stream-tests--whole
+                   (cons tail (and (string-match-p "^  a    b   $" (romacs-agent-markdown-stream-tests--whole
                                                              (concat romacs-agent-markdown-stream-tests--rows tail)))
                                     t))))))
 
