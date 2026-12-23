@@ -144,6 +144,35 @@ fn processes_match_pinned_gnu() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A child starts with SIGXFSZ at its default although this session
+/// inherited it ignored, however it is spawned: synchronously, on pipes or
+/// on a pty.
+// Linux's: it reads the ignored set from /proc.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_does_not_inherit_an_ignored_sigxfsz() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let form = r#"(let* ((read "printf '%s ' $(sed -n 's/^SigIgn://p' /proc/self/status)") (out "")
+             (run #'(lambda (type)
+               (let ((p (make-process :name "x" :command (list "/bin/sh" "-c" read) :connection-type type
+                                      :filter #'(lambda (_p s) (setq out (concat out s))) :sentinel #'ignore)))
+                 (while (memq (process-status p) '(run open)) (accept-process-output p 1))
+                 (accept-process-output nil 0.01)))))
+        (setq out (cdr (romacs--call-process-run (list "/bin/sh" "-c" read) process-environment "/" "/dev/null" 'pipe t t (cons nil nil))))
+        (funcall run 'pipe)
+        (funcall run 'pty)
+        out)"#;
+    let mut session = Command::new("sh").args(["-c", "trap '' XFSZ; exec \"$0\" --source", env!("CARGO_BIN_EXE_romacs-vm")])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    session.stdin.take().unwrap().write_all(form.as_bytes()).unwrap();
+    let output = session.wait_with_output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let ignored: Vec<u64> = text.trim().trim_matches('"').split_whitespace()
+        .map(|mask| u64::from_str_radix(mask, 16).unwrap() >> (libc::SIGXFSZ - 1) & 1).collect();
+    assert_eq!(ignored, [0, 0, 0], "{text}");
+}
+
 /// A loopback listener with a full accept queue: a further connection's SYN
 /// is dropped, so it stays in progress. Returns the listener, the queued
 /// connections and the port.

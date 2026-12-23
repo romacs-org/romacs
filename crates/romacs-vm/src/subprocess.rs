@@ -280,8 +280,8 @@ pub(crate) struct ChildFds {
     pub stderr: Option<OwnedFd>,
 }
 
-/// `emacs_spawn`: `POSIX_SPAWN_SETSID`, default SIGINT/SIGQUIT/SIGPROF, an
-/// empty signal mask, the given descriptors and environment.
+/// `emacs_spawn`: `POSIX_SPAWN_SETSID`, default SIGINT/SIGQUIT/SIGPROF/SIGXFSZ,
+/// an empty signal mask, the given descriptors and environment.
 pub(crate) fn spawn(argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], child: ChildFds, controlling_tty: bool) -> io::Result<i32> {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -332,7 +332,7 @@ pub(crate) fn spawn(argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], child: ChildF
                 // HOST(via process_spawn): spawned by the primitive (prim/leaf/process/spawn.rs)
                 libc::ioctl(0, platform::TIOCSCTTY, 0);
             }
-            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF] {
+            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF, libc::SIGXFSZ] {
                 // HOST(escape): in the forked child before exec: the default dispositions it starts with
                 // HOST(via process_spawn): spawned by the primitive (prim/leaf/process/spawn.rs)
                 libc::signal(signal, libc::SIG_DFL);
