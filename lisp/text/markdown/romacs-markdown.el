@@ -354,7 +354,8 @@ as their language.  With HIDE, labelled link syntax is marked with
 and `romacs-markdown-hide-markup' hides inline marks in what FROM or a
 changed face leaves to hide or show; HIDE a position or a marker stands for
 FROM in that alone.  Return the position the faces were
-rewritten from: the start of a top-level block, from which the region may be read again as a document of its own."
+rewritten from: the start of a top-level block, from which the region
+may be read again as a document of its own."
   (with-silent-modifications
     (pcase-let* ((from (if (markerp from) (marker-position from) from))
                  (`(,start ,changed . ,codes)

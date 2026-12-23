@@ -173,10 +173,10 @@ like this is taken off with the box, a string is someone else's and stays.")
   "Stand BEG..END of the current buffer, a block of code in an edited file,
 on a box in FACE, writing it only where it is not there.  Its text starts
 LEFT columns in, MARKED or not (`romacs-ui-code-box').  At the left edge
-it is shown moved in from the box, unless its
-lines have a prefix that does so.  END is before the last line break: a fold ending there leaves that on its heading's line, and no two
-boxes touch.  So all have one ID, and a box Font Lock's worker hands over
-in pieces is one."
+it is shown moved in from the box, unless its lines have a prefix that
+does so.  END is before the last line break: a fold ending there leaves
+that on its heading's line, and no two boxes touch.  So all have one ID,
+and a box Font Lock's worker hands over in pieces is one."
   (when (< beg end)
     (let ((block (romacs-ui-code-box left face 'code marked))
           (pad (and (zerop left) (not (romacs-ui-card--prefixed-p beg)) romacs-ui-card--code-pad)))
