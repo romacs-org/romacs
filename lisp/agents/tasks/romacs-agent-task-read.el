@@ -441,13 +441,22 @@ characters of it, and where the rest begins when it is cut."
      "textTruncated" (if cut t :false) "nextTextOffset" (if cut end :null)
      "time" (or (plist-get item :time) :null))))
 
-(defun romacs-agent-task-read--window (count arguments)
-  "The positions, (START . END), of COUNT items a page given ARGUMENTS
+(defun romacs-agent-task-read--position (vec arguments key fallback low)
+  "Resolve KEY's item cursor in VEC before falling back to its numeric position."
+  (let ((id (gethash (concat key "ItemId") arguments)))
+    (if (memq id '(nil :null))
+        (romacs-agent-task-read--int arguments key fallback low most-positive-fixnum)
+      (or (cl-position id vec :key (lambda (item) (plist-get item :id)) :test #'equal)
+          (user-error "History cursor expired or view changed. Items may be missing. Read the latest page again")))))
+
+(defun romacs-agent-task-read--window (vec arguments)
+  "The positions, (START . END), of VEC items a page given ARGUMENTS
 shows: itemId's alone; from after on, reading forward; else the latest
 before before (default all), newest first."
-  (let* ((limit (romacs-agent-task-read--int arguments "limit" 20 1 100))
-         (after (romacs-agent-task-read--int arguments "after" nil -1 most-positive-fixnum))
-         (before (romacs-agent-task-read--int arguments "before" count 0 most-positive-fixnum)))
+  (let* ((count (length vec))
+         (limit (romacs-agent-task-read--int arguments "limit" 20 1 100))
+         (after (romacs-agent-task-read--position vec arguments "after" nil -1))
+         (before (romacs-agent-task-read--position vec arguments "before" count 0)))
     (if after
         (let ((start (min count (1+ after)))) (cons start (min count (+ start limit))))
       (let ((end (min count before))) (cons (max 0 (- end limit)) end)))))
@@ -466,7 +475,7 @@ the items, chronological, how many there are, and where to read on."
          (item-id (gethash "itemId" arguments))
          (found (and item-id (or (cl-position item-id vec :key (lambda (item) (plist-get item :id)) :test #'equal)
                                  (user-error "No item %s in the task's history read: read the page again" item-id))))
-         (window (if found (cons found (1+ found)) (romacs-agent-task-read--window count arguments)))
+         (window (if found (cons found (1+ found)) (romacs-agent-task-read--window vec arguments)))
          (offset (and found (romacs-agent-task-read--int arguments "textOffset" 0 0 most-positive-fixnum)))
          (page (cl-loop for position from (car window) below (cdr window)
                         collect (romacs-agent-task-read--object (aref vec position) position max offset))))
@@ -474,6 +483,8 @@ the items, chronological, how many there are, and where to read on."
      "items" (vconcat page) "totalItems" count "historyCut" (if cut t :false)
      "hasMore" (if (< (cdr window) count) t :false)
      "earlierPosition" (if (and page (> (car window) 0)) (car window) :null)
+     "earlierItemId" (if (and page (> (car window) 0)) (gethash "itemId" (car page)) :null)
+     "nextItemId" (if page (gethash "itemId" (car (last page))) :null)
      "nextPosition" (if page (1- (cdr window)) :null)
      "note" (if (cl-some (lambda (object) (eq (gethash "textTruncated" object) t)) page)
                 romacs-agent-task-read--cut-note

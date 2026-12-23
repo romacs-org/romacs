@@ -528,18 +528,20 @@ parent: lastMessageRead, the last its last result's turn had (null: none known),
 (romacs_task_status's, its result's length alone), and items, chronological, each {position, itemId, type, status, \
 title, text, textTruncated, nextTextOffset, time}. view messages (default): prompts, messages from other sessions, \
 wakes, assistant messages (one still streaming says so); activity adds tool calls (name and argument, status, output), \
-turn ends and notices (errors, compactions, renewals). The latest limit items (default 20, at most 100); before \
-earlierPosition reads older ones (null: none older), after nextPosition newer ones (after -1 from the start; hasMore: \
+turn ends and notices (errors, compactions, renewals). The latest limit items (default 20, at most 100). Use beforeItemId with \
+earlierItemId for older items, afterItemId with nextItemId for newer items in the same view (after -1 from the start; hasMore: \
 newer ones remain). Text past maxCharsPerItem (default 4000, at most 20000) is cut: itemId with textOffset \
-nextTextOffset reads on. Read from the harness's own log, a message shows once the harness writes it. Positions count \
-from the read's start, the history's own unless historyCut (a long one is read from its end); itemIds name records, so \
-they hold as the log grows."
+nextTextOffset reads on. Read from the harness's own log, a message shows once the harness writes it. Numeric before/after \
+(earlierPosition/nextPosition) are relative to this snapshot and can skip items as history slides. IDs can expire \
+when records leave the window (historyCut) or the history source changes."
  (romacs-mcp--object
   "type" "object"
   "properties" (romacs-mcp--object
                 "instance" (romacs-mcp--object "type" "string") "taskId" (romacs-mcp--object "type" "string")
                 "view" (romacs-mcp--object "type" "string" "enum" ["messages" "activity"])
                 "limit" (romacs-mcp--object "type" "integer" "description" "Max 100.")
+                "beforeItemId" (romacs-mcp--object "type" "string")
+                "afterItemId" (romacs-mcp--object "type" "string")
                 "before" (romacs-mcp--object "type" "integer")
                 "after" (romacs-mcp--object "type" "integer" "description" "-1 reads from the start.")
                 "maxCharsPerItem" (romacs-mcp--object "type" "integer" "description" "Max 20000.")
