@@ -39,6 +39,8 @@ SKIPPED = re.compile(r"(?:^|/)(?:[\w-]*loaddefs|ldefs-boot|cus-load)\.el$|/table
 READ_IN_ETC = ("etc/DOC", "etc/DISTRIB", "etc/HELLO", "etc/manual.org", "etc/tutorial.org")
 # (file, text the string holds): right as it is, and why.
 EXCEPTIONS = {
+    ("lisp/international/emoji.el", ";; Copyright"),  # Unicode's notice, in a generated file
+    ("lisp/network/nsm.el", "FSF (Apr 2015)"),  # a cited paper
     ("lisp/org/babel/ob-octave.el", "Matlab Emacs Link"),  # Matlab's own feature
     ("lisp/org/export/ox-man.el", "GNU source highlight"),  # the program
 }

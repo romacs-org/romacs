@@ -223,17 +223,17 @@ See /usr/include/dbus-1.0/dbus/dbus-protocol.h.")
   "Property you tried to access isn't known by the object.")
 
 
-;;; Emacs defaults.
+;;; Romacs defaults.
 
-(defconst dbus-service-emacs "org.gnu.Emacs"
+(defconst dbus-service-emacs "org.romacs.Romacs"
   "The well known service name of Romacs.")
 
-(defconst dbus-path-emacs "/org/gnu/Emacs"
+(defconst dbus-path-emacs "/org/romacs/Romacs"
   "The object path namespace used by Romacs.
 All object paths provided by the service `dbus-service-emacs'
 shall be subdirectories of this path.")
 
-(defconst dbus-interface-emacs "org.gnu.Emacs"
+(defconst dbus-interface-emacs "org.romacs.Romacs"
   "The interface namespace used by Romacs.")
 
 
@@ -567,7 +567,7 @@ about type keywords, see Info node `(dbus)Type Conversion'.
 Example:
 
 \(dbus-send-signal
- :session nil \"/org/gnu/Emacs\" \"org.gnu.Emacs.FileManager\"
+ :session nil \"/org/romacs/Romacs\" \"org.romacs.Romacs.FileManager\"
  \"FileModified\" \"/home/albinus/.emacs\")"
 
   (or (featurep 'dbusbind)
