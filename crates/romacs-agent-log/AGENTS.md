@@ -42,7 +42,7 @@ reads files. The VM lends it clocks, a liveness check and a worker (`System`).
 ## Tests
 - `cargo test -p romacs-agent-log`: `make quick` runs only its unit tests.
 - Before submitting run the adapter's, `cargo test -p romacs-vm --lib
-  leaf::agent_log`, and `forge check ert` with a `--file
+  leaf::agent_log`, and `tools/test-ert` with a `--file
   test/romacs/lisp/romacs-agent-NAME-tests.el` for each of `c1-paged`,
   `history`, `index` and `index-window`: paging, watching and the index.
 
