@@ -14,6 +14,7 @@
 (require 'seq)
 (require 'romacs-mcp)
 (require 'romacs-agent-session)
+(require 'romacs-agent-reap-processes)
 (require 'romacs-agent-pools)
 (require 'romacs-agent-index)
 (require 'romacs-agent-wake)
@@ -64,9 +65,6 @@ nothing.  Its next message resumes it.  Set by `setopt' or
   :set #'romacs-agent-tools--reap-option-set
   :group 'romacs-agent)
 
-(defconst romacs-agent-tools--shells '("bash" "sh" "zsh" "dash" "fish" "ksh")
-  "What a harness runs its commands in: one running means work goes on.")
-
 (defun romacs-agent-tools--let-go-p (parent)
   "Whether session PARENT, an id, was let go: settled, cancelled or stopped
 by its user, by its row when not loaded (never loaded).  Asleep is not."
@@ -107,35 +105,6 @@ lack worker activity in host status."
        (zerop (hash-table-count (romacs-agent-approvals session)))
        (or (process-live-p (romacs-agent-connection session)) (romacs-agent-unit session))))
 
-(defun romacs-agent-tools--processes (unit pid)
-  "The pids a session's supervisor PID runs beside: its UNIT's cgroup when
-it runs as that unit, else PID's descendants and the process group it
-leads (`romacs-agent--term-detached'); detached, it shares its cgroup."
-  (let* ((line (and unit (ignore-errors (with-temp-buffer (insert-file-contents (format "/proc/%d/cgroup" pid))
-                                                          (buffer-string)))))
-         (group (and line (string-match (format "^0::\\(.*/%s\\.service\\)$" (regexp-quote unit)) line)
-                     (concat "/sys/fs/cgroup" (match-string 1 line)))))
-    (if group
-        (mapcan (lambda (procs) (mapcar #'string-to-number (split-string (with-temp-buffer (insert-file-contents procs)
-                                                                                           (buffer-string)))))
-                (directory-files-recursively group "\\`cgroup\\.procs\\'"))
-      (let ((children (make-hash-table)) (found (list pid)) (todo (list pid))
-            (leader (eql (alist-get 'pgrp (process-attributes pid)) pid)))
-        (dolist (p (list-system-processes))
-          (let ((attributes (process-attributes p)))
-            (when-let* ((parent (alist-get 'ppid attributes))) (push p (gethash parent children)))
-            (when (and leader (eql (alist-get 'pgrp attributes) pid)) (push p found))))
-        (while todo
-          (dolist (child (gethash (pop todo) children)) (push child found) (push child todo)))
-        (delete-dups found)))))
-
-(defun romacs-agent-tools--working-p (session)
-  "Whether SESSION's harness still works for something after its turn: a
-shell it started runs among its processes."
-  (when-let* ((pid (romacs-agent--host-pid session)))
-    (cl-some (lambda (p) (member (alist-get 'comm (process-attributes p)) romacs-agent-tools--shells))
-             (romacs-agent-tools--processes (romacs-agent-unit session) pid))))
-
 (defconst romacs-agent-tools--reap-every 60
   "Seconds between the reaper's looks, while a task's harness runs.")
 
@@ -170,8 +139,13 @@ ended or detached session is no harness running."
 
 (defun romacs-agent-tools--reap-due-p (session)
   "Whether SESSION is still eligible and no shell of its is at work."
-  (and (romacs-agent-tools--reap-candidate-p session)
-       (not (romacs-agent-tools--working-p session))))
+  (let ((connection (romacs-agent-connection session)))
+    (and (romacs-agent-tools--reap-candidate-p session)
+         (not (romacs-agent-tools--working-p session))
+         (eq session (gethash (romacs-agent-id session) romacs-agent--sessions))
+         (eq connection (romacs-agent-connection session))
+         (romacs-agent-tools--reap-watched-p session)
+         (romacs-agent-tools--reap-candidate-p session))))
 
 (defun romacs-agent-tools--quiet-due (id)
   "Whether the unloaded session ID, its supervisor running
@@ -355,7 +329,8 @@ FOUND (`romacs-agent-tools--host-of') of the run RUN, its status idle
   (let* ((host (romacs-agent--read-json (expand-file-name "host.json" dir)))
          (manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir)))
          (status (romacs-agent-tools--current-status dir host manifest)))
-    (cond ((not (and status (equal (gethash "hostRun" host) run)
+    (cond ((gethash id romacs-agent--sessions) nil)
+          ((not (and status (equal (gethash "hostRun" host) run)
                      (equal (romacs-agent-tools--host-of id host manifest) found)
                      (romacs-agent-tools--dir-idle-p id status)))
            nil)

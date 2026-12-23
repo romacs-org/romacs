@@ -612,7 +612,8 @@ sessions are left to look at; (fire) runs the timer due."
       (let ((scans 0))
         (cl-letf (((symbol-function 'romacs-agent-tools--working-p) working-p)
                   ((symbol-function 'romacs-agent--host-pid) (lambda (_) 101))
-                  ((symbol-function 'list-system-processes) (lambda () (cl-incf scans) '(101 102)))
+                  ((symbol-function 'romacs-agent-tools--process-table)
+                   (lambda () (cl-incf scans) '((101 1 101) (102 101 101))))
                   ((symbol-function 'process-attributes)
                    (lambda (pid) (when (and stopped (= pid 102)) '((ppid . 101) (comm . "sh"))))))
           (setf (romacs-agent-unit review) nil (romacs-agent-unit lane) nil)
@@ -661,5 +662,18 @@ sessions are left to look at; (fire) runs the timer due."
             (romacs-agent-tools--reap-settled review)
             (should (equal stopped (list review)))))))))
 
+(ert-deftest romacs-agent-reap-settle-bounds-process-lookups ()
+  (let ((working-p (symbol-function 'romacs-agent-tools--working-p)))
+    (dolist (harness '(claude codex agy))
+      (romacs-agent-reap-tests--with
+        (let ((calls 0) (pid (process-id (romacs-agent-connection review))))
+          (setf (romacs-agent-harness review) harness (romacs-agent-unit review) nil)
+          (cl-letf (((symbol-function 'romacs-agent-tools--working-p) working-p)
+                    ((symbol-function 'romacs-agent--host-pid) (lambda (_) pid))
+                    ((symbol-function 'list-system-processes) (lambda () (number-sequence 1 1000)))
+                    ((symbol-function 'process-attributes) (lambda (_) (cl-incf calls) nil)))
+            (romacs-agent-tools--reap-settled review)
+            (should (equal stopped (list review)))
+            (should (< calls 5))))))))
+
 (provide 'romacs-agent-reap-tests)
-;;; romacs-agent-reap-tests.el ends here
