@@ -4489,12 +4489,13 @@ It should typically alter the sending method in some way or other."
 
 (defun message-send-via-mail (arg)
   "Send the current message via mail."
-  (let ((buffer (current-buffer)) (sent nil))
-    ;; Before encoding, as signing can wait and let another send in.
+  (let ((buffer (current-buffer)))
+    ;; Marked while it is encoded too: signing can wait and let another send in.
     (push 'mail message-sent-message-via)
     (unwind-protect
-        (setq sent (message-send-mail arg))
-      (when (and (not sent) (buffer-live-p buffer))
+        ;; This leaves a mark of its own once the mail is sent.
+        (message-send-mail arg)
+      (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (setq message-sent-message-via
                 (cl-remove 'mail message-sent-message-via :count 1)))))))
@@ -4986,7 +4987,7 @@ If you always want Gnus to send messages in one piece, set
       (kill-buffer tembuf))
     (set-buffer mailbuf)
     (setq message-options options)
-    t))
+    (push 'mail message-sent-message-via)))
 
 (defun message--cache-encoded (mailbuf)
   ;; Store the encoded buffer data for possible reuse later

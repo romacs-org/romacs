@@ -282,7 +282,7 @@ thread's snippets by message id, read after its `tree' reply.")
   rpc ready hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  queued retry-timer (attempts 0) spawned)
+  queued retry-timer (attempts 0) spawned connecting)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -445,18 +445,23 @@ process this one starts and does not keep."
       t)))
 
 (defun romacs-mail--try-socket (conn)
-  "Attempt a non-blocking local socket connection for CONN; non-nil on success."
+  "Attempt a local socket connection for CONN; nil when it is to be retried.
+A full listener makes it wait, and CONN can be given up meanwhile."
   (let ((socket (romacs-mail-socket-path)))
-    (condition-case nil
-        (let ((proc (make-network-process
-                     :name "romacs-mail" :family 'local :service socket
-                     :noquery t :coding 'no-conversion
-                     :filter #'romacs-mail--filter
-                     :sentinel #'romacs-mail--sentinel)))
-          (process-put proc 'romacs-mail-conn conn)
-          (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn))
-          t)
-      (error nil))))
+    (setf (romacs-mail--conn-connecting conn) t)
+    (unwind-protect
+        (condition-case nil
+            (let ((proc (make-network-process
+                         :name "romacs-mail" :family 'local :service socket
+                         :noquery t :coding 'no-conversion
+                         :filter #'romacs-mail--filter
+                         :sentinel #'romacs-mail--sentinel)))
+              (if (not (eq conn romacs-mail--conn)) (delete-process proc)
+                (process-put proc 'romacs-mail-conn conn)
+                (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn)))
+              t)
+          (error (not (eq conn romacs-mail--conn))))
+      (setf (romacs-mail--conn-connecting conn) nil))))
 
 (defun romacs-mail--retry-connect ()
   "Timer callback retrying socket connection after spawning the daemon."
@@ -476,6 +481,7 @@ process this one starts and does not keep."
   "Ensure a non-blocking connection to the `romacs-mail' daemon is active."
   (if (and romacs-mail--conn
            (or (romacs-mail--socket-live-p romacs-mail--conn)
+               (romacs-mail--conn-connecting romacs-mail--conn)
                (romacs-mail--conn-retry-timer romacs-mail--conn)))
       romacs-mail--conn
     (let ((conn (romacs-mail--conn-make)))
@@ -508,10 +514,13 @@ ADMIT, a function of no arguments, is asked once, as the request is about
 to be written: when it returns nil the request is not, and CALLBACK gets
 an error of kind `withdrawn'."
   (let ((conn (romacs-mail-connect)))
-    (if (romacs-mail-connected-p)
-        (romacs-mail--dispatch-request conn method params callback admit)
-      (push (list method params callback admit) (romacs-mail--conn-queued conn))
-      nil)))
+    (cond ((not (eq conn romacs-mail--conn))
+           (romacs-mail--fail-callbacks
+            (list callback) (romacs-mail--error "unavailable" "Mail daemon disconnected")))
+          ((romacs-mail-connected-p)
+           (romacs-mail--dispatch-request conn method params callback admit))
+          (t (push (list method params callback admit) (romacs-mail--conn-queued conn))
+             nil))))
 
 (defun romacs-mail--handle-hello (conn msg)
   "Process daemon welcome MSG on CONN, send `configure', and flush queued calls."

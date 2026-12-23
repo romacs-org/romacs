@@ -61,6 +61,42 @@
         (should-not (romacs-mail--conn-retry-timer conn))
         (should-not romacs-mail--conn)))))
 
+;; A full listener makes the connect wait, and other turns run then.
+(ert-deftest romacs-mail-restart-connect-that-waits-stays-the-one ()
+  (dolist (attempt '(first retry))
+    (dolist (meanwhile '(request disconnect))
+      (ert-info ((format "%s attempt, %s" attempt meanwhile))
+        (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil)
+              (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
+              (refuse (eq attempt 'retry)) (connects 0) (failed 0) proc conn)
+          (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) (lambda () t))
+                    ((symbol-function 'run-at-time) (lambda (&rest _) (timer-create)))
+                    ((symbol-function 'make-network-process)
+                     (lambda (&rest _)
+                       (when refuse (error "No listener"))
+                       (cl-incf connects)
+                       (setq conn romacs-mail--conn)
+                       (if (eq meanwhile 'disconnect) (romacs-mail-disconnect)
+                         (romacs-mail-request "sync" nil))
+                       (setq proc (make-pipe-process :name "mail-test" :noquery t)))))
+            (unwind-protect
+                (progn
+                  (romacs-mail-request "search" nil (lambda (_ err) (when err (cl-incf failed))))
+                  (when refuse
+                    (setq refuse nil)
+                    (romacs-mail--retry-connect))
+                  (should (= connects 1))
+                  (should-not (romacs-mail--conn-retry-timer conn))
+                  (if (eq meanwhile 'disconnect)
+                      (progn (should-not romacs-mail--conn)
+                             (should-not (process-live-p proc))
+                             (should (= failed 1)))
+                    (should (eq conn romacs-mail--conn))
+                    (should (romacs-mail--socket-live-p conn))
+                    (should (equal (sort (mapcar #'car (romacs-mail--conn-queued conn)) #'string<)
+                                   '("search" "sync")))))
+              (when proc (delete-process proc)))))))))
+
 (defvar gnus-message-archive-group)
 
 (defun romacs-mail-restart-tests--write-draft (draft dir)

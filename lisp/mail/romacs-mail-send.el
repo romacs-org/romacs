@@ -15,7 +15,6 @@
 (require 'mail-extr)
 (require 'mail-parse)
 (require 'mail-utils)
-(require 'rfc2047)
 (require 'sendmail)
 (require 'message)
 (require 'romacs-key-hint)
@@ -143,38 +142,6 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
       (if (and prompt-p (> (length choices) 1))
           (completing-read "From: " choices nil nil nil nil (car choices))
         (car choices)))))
-
-;;; Original message preparation for message.el reply/forward
-
-(defun romacs-mail-send--insert-headers (path)
-  "Insert the decoded headers of the message file PATH and a blank line.
-Signal `user-error' when it is not there: a view has not all headers."
-  (condition-case nil
-      (insert-file-contents path)
-    (error (user-error "The message's file is not there: look again")))
-  (goto-char (point-min))
-  (while (search-forward "\r\n" nil t)
-    (replace-match "\n" t t))
-  (goto-char (point-min))
-  (delete-region (if (search-forward "\n\n" nil t) (point) (point-max)) (point-max))
-  (rfc2047-decode-region (point-min) (point-max))
-  (dolist (hdr '("Content-Type" "Content-Transfer-Encoding" "MIME-Version"))
-    (message-remove-header hdr))
-  (goto-char (point-max))
-  (unless (string-suffix-p "\n\n" (buffer-string))
-    (insert "\n\n")))
-
-(defun romacs-mail-send--prepare-original (msg)
-  "Create a temporary buffer holding MSG with decoded headers and body."
-  ;; Headers first: marking the mail read renames its file at any time.
-  (let* ((headers (with-temp-buffer
-                    (romacs-mail-send--insert-headers (gethash "path" msg))
-                    (buffer-string)))
-         (body (replace-regexp-in-string "\r\n?" "\n" (or (romacs-mail-show-resolve-body msg) "") t t)))
-    (with-current-buffer (generate-new-buffer " *romacs-mail-orig*")
-      (insert headers body)
-      (goto-char (point-min))
-      (current-buffer))))
 
 (defun romacs-mail-send--buffer-account (orig-buf)
   "Match an account in `romacs-mail-accounts' from ORIG-BUF's headers."
@@ -523,7 +490,7 @@ YANK-ACTION, SEND-ACTIONS and RETURN-ACTION follow `compose-mail'."
 (defun romacs-mail-reply (msg &optional all)
   "Compose a reply to message hash table MSG using `message-reply'.
 When ALL is non-nil, compose a wide reply."
-  (let* ((orig (romacs-mail-send--prepare-original msg))
+  (let* ((orig (romacs-mail-message-original msg))
          (acc (romacs-mail-send--buffer-account orig))
          (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
          (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name))
@@ -550,7 +517,7 @@ When ALL is non-nil, compose a wide reply."
 ;;;###autoload
 (defun romacs-mail-forward (msg)
   "Compose a forwarded message for message hash table MSG using `message-forward'."
-  (let* ((orig (romacs-mail-send--prepare-original msg))
+  (let* ((orig (romacs-mail-message-original msg))
          (acc (romacs-mail-send--buffer-account orig))
          (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
          (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name))
@@ -580,7 +547,7 @@ When ALL is non-nil, compose a wide reply."
      (format "msg-%d-%06x.eml" (truncate (* (float-time) 1000)) (random #xffffff))
      dir)))
 
-(defun romacs-mail-send--extract-from (buf)
+(defun romacs-mail-send-extract-from (buf)
   "Return the bare sender email address from message buffer BUF."
   (with-current-buffer buf
     (save-restriction
@@ -746,7 +713,7 @@ is none: the daemon removes it once the message has its Sent copy.
   "Spool the prepared message buffer and ask the daemon to send it asynchronously.
 Intended as `message-send-mail-function'; returns immediately without blocking."
   (let* ((mailbuf (current-buffer))
-         (from (romacs-mail-send--extract-from mailbuf))
+         (from (romacs-mail-send-extract-from mailbuf))
          (replied-id message-romacs-mail-replied-id)
          (draft message-romacs-mail-pending-draft)
          (spool (romacs-mail-send--spool-path)))
@@ -779,10 +746,6 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
     (when (buffer-live-p buffer)
       (with-current-buffer buffer (push 'mail message-sent-message-via)))
     (romacs-mail-send--dispatch-spool spool from draft replied-id)))
-
-(defun romacs-mail-send-extract-from (buf)
-  "Return the bare sender email address from compose buffer BUF."
-  (romacs-mail-send--extract-from buf))
 
 (defun romacs-mail-send-spool-buffer (buf)
   "Write RFC 5322 encoded BUF to a fresh outbox spool file and return its path."
