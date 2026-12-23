@@ -7,6 +7,7 @@
 (require 'cl-lib)
 (require 'romacs-manual)
 (require 'org)
+(require 'romacs-bundled-autoloads)
 
 (defconst romacs-manual-tests--text
   "#+title: T\nIntro.\n* Mail\nRead ~forward-char~.\n** Sending mail\nSet ~fill-column~.\n* Browser\nOpen a page.\n")
