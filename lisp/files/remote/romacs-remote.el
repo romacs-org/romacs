@@ -42,6 +42,7 @@
 (declare-function romacs--remote-deploy "remote.rs" (filename &optional local-bin))
 (declare-function romacs--remote-system-processes "remote.rs" (dir))
 (declare-function romacs-remote--insert-file-contents "romacs-remote-io" (filename &optional visit beg end replace))
+(declare-function romacs-remote--visited-attributes "romacs-remote-io" (file))
 (declare-function romacs-remote--write-region "romacs-remote-io" (start end filename &optional append visit lockname mustbenew))
 (declare-function romacs-remote--insert-directory "romacs-remote-io" (filename switches &optional wildcard full-directory-p))
 (declare-function romacs-remote--copy-file "romacs-remote-io" (file newname &optional ok-if-already-exists keep-time preserve-uid-gid preserve-permissions))
@@ -203,10 +204,21 @@ The local name is FILE's tail and keeps its text properties."
   "Handle `file-attributes' for remote FILENAME in ID-FORMAT."
   (romacs--remote-stat (expand-file-name filename) nil id-format))
 
+(defun romacs-remote--mode-bits (modes)
+  "Return as a number the permissions MODES lists, as in \"-rwxr-xr-x\"."
+  (let ((bits 0))
+    (dotimes (i 9)
+      (let ((char (aref modes (1+ i))))
+        (unless (memq char '(?- ?S ?T))
+          (setq bits (logior bits (ash #o400 (- i)))))
+        (when (memq char '(?s ?S ?t ?T))
+          (setq bits (logior bits (ash #o4000 (- (/ i 3))))))))
+    bits))
+
 (defun romacs-remote--file-modes (filename &optional flag)
   "Handle `file-modes' for remote FILENAME with optional FLAG."
   (when-let* ((attr (romacs--remote-stat (expand-file-name filename) (not (eq flag 'nofollow)))))
-    (file-modes-symbolic-to-number (nth 8 attr))))
+    (romacs-remote--mode-bits (nth 8 attr))))
 
 (defun romacs-remote--file-newer-than-file-p (file1 file2)
   "Handle `file-newer-than-file-p' for FILE1 and FILE2."
@@ -306,11 +318,6 @@ again, with a message: saving it asks too, and has more to do after."
     (unless (romacs--remote-access expanded 4)
       (signal 'file-error (list string "Permission denied" expanded))))
   nil)
-
-(defun romacs-remote--visited-attributes (file)
-  "Read fresh target attributes for FILE even when its link is cached."
-  (romacs--remote-invalidate file)
-  (romacs--remote-stat file t))
 
 (defun romacs-remote--verify-visited-file-modtime (&optional buf)
   "Handle `verify-visited-file-modtime' for remote buffer BUF."

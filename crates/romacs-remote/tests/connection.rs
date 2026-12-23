@@ -3,6 +3,7 @@
 //! so these hold a single `RemoteConn`, to the native agent over a socket
 //! pair and to the Python one over a child's standard streams.
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -360,4 +361,50 @@ fn a_lost_client_ends_its_commands_on_either_agent() {
     let (reader, writer, mut child) = python_streams();
     a_lost_client_ends_its_commands(reader, writer);
     child.wait().expect("the agent ends with its input");
+}
+
+/// What a visit and a save ask of the files in DIR, answered by CONN.
+fn a_visit_is_answered(conn: &RemoteConn, dir: &Path) {
+    let name = |file: &str| dir.join(file).to_string_lossy().into_owned();
+    let access = |file: &str| match conn.call(Request::Access { path: name(file), mode: 2 }) {
+        Ok(Response::Bool(writable)) => writable,
+        other => panic!("access: {other:?}"),
+    };
+    let mode = |file: &str| match conn.call(Request::Stat { path: name(file), follow_links: true }) {
+        Ok(Response::Stat { attr, .. }) => attr.map(|attr| attr.mode & 0o7777),
+        other => panic!("stat: {other:?}"),
+    };
+    let write = |file: &str| {
+        let (path, data) = (name(file), b"new".to_vec());
+        conn.call(Request::WriteFile { path, data, offset: None, append: false, atomic: true, mode: None })
+    };
+    assert_eq!(["mine", "locked", "missing", "none/f", "mine/f"].map(mode), [Some(0o640), Some(0o444), None, None, None]);
+    assert!(access("mine") && !access("missing") && !access("none"));
+    // Root may write what nobody has the permission to.
+    assert_eq!(access("locked"), rustix::process::geteuid().is_root());
+    let refused = |answer: Result<Response, RpcError>| answer.expect_err("refused").code;
+    let reads = ["missing", "none/f", "mine/f"].map(|file| refused(read_whole(conn, &dir.join(file))));
+    assert_eq!(reads, [ErrorCode::NotFound, ErrorCode::NotFound, ErrorCode::NotDirectory]);
+    assert_eq!(["none/f", "mine/f"].map(|file| refused(write(file))), [ErrorCode::NotFound, ErrorCode::NotDirectory]);
+    assert!(matches!(write("missing"), Ok(Response::WriteOk { written: 3, attr: Some(_) })));
+    fs::remove_file(dir.join("missing")).expect("the save made it");
+    // Writing to a file clears the bits that run it as its owner or group.
+    for kept in [0o4755, 0o2755, 0o6711, 0o640] {
+        fs::set_permissions(dir.join("mine"), fs::Permissions::from_mode(kept)).expect("chmod");
+        write("mine").expect("saved");
+        assert_eq!(mode("mine"), Some(kept), "a save keeps the mode {kept:o}");
+    }
+}
+
+#[test]
+fn a_visit_is_answered_alike_by_either_agent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (file, mode) in [("mine", 0o640), ("locked", 0o444)] {
+        fs::write(dir.path().join(file), "text").expect("write");
+        fs::set_permissions(dir.path().join(file), fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+    for conn in [native(), python()] {
+        a_visit_is_answered(&conn, dir.path());
+        conn.close();
+    }
 }
