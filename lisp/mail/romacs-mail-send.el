@@ -471,7 +471,7 @@ Signal `user-error' when it is not there: a view has not all headers."
 
 ;; A draft left on disk, or one a restart visits again, is a message.
 ;;;###autoload
-(add-to-list 'auto-mode-alist '("/\\*message\\*-[0-9]+-[0-9]+\\'" . message-mode))
+(add-to-list 'auto-mode-alist '("/\\*message\\*-[0-9]+-[0-9]+\\(?:-[0-9]+\\)?\\'" . message-mode))
 
 (add-to-list 'desktop-minor-mode-handlers
              '(romacs-mail-send--transport-mode . romacs-mail-send--restore-transport))

@@ -261,4 +261,22 @@ Each time it is back as it was left: unmodified, under its name, sent."
     (should (string-search "more" (buffer-string)))
     (should (buffer-modified-p))))
 
+(ert-deftest romacs-mail-restart-messages-of-one-second-are-kept-apart ()
+  "Messages started at once have drafts of their own, on disk and here."
+  (romacs-mail-restart-tests--with-drafts
+    (let* ((second (format-time-string "%Y%m%d-%H%M%S")) (stamp (symbol-function 'format-time-string))
+           (messages (cl-letf (((symbol-function 'format-time-string)
+                                (lambda (format &rest args)
+                                  (apply stamp (string-replace "%Y%m%d-%H%M%S" second format) args))))
+                       (write-region "" nil (expand-file-name (concat "*message*-" second) dir) nil 'silent)
+                       (list (romacs-mail-restart-tests--compose "one@example.org")
+                             (romacs-mail-restart-tests--compose "two@example.org")))))
+      (cl-loop for message in messages for to in '("one@example.org" "two@example.org") for suffix in '("-2" "-3")
+               do (with-current-buffer message
+                    (romacs-mail-restart-tests--send)
+                    (should-not (romacs-mail-restart-tests--restart dir))
+                    (should (derived-mode-p 'message-mode))
+                    (should (string-suffix-p (concat second suffix) buffer-file-name))
+                    (should (string-search (concat "To: " to) (buffer-string))))))))
+
 ;;; romacs-mail-restart-tests.el ends here
