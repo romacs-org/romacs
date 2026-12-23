@@ -447,11 +447,6 @@ struct ImageSequenceCacheStats {
     misses: u64,
 }
 
-#[must_use]
-pub fn decode_sequence(data: &[u8]) -> Option<Arc<DecodedImageSequence>> {
-    decode_for_frame(data, ImageFrameIndex::default(), DEFAULT_SEQUENCE_CACHE_BYTES)
-}
-
 fn animation_frames(data: &[u8]) -> Option<image::Frames<'_>> {
     Some(match image::guess_format(data).ok()? {
         image::ImageFormat::Gif => {
