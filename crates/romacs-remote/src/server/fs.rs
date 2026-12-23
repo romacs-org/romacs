@@ -345,17 +345,18 @@ fn replace_via_temp(target: &Path, data: &[u8], mode: Option<u32>) -> std::io::R
 
 /// Writes DATA to a new file at TMP and syncs it. MODE also goes through
 /// fchmod, which the umask does not filter, so a 0664 file keeps its group bit.
+/// That comes after the write, which clears setuid and setgid.
 fn write_temp(tmp: &Path, data: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     if let Some(m) = mode {
-        opts.mode(m);
+        opts.mode(m & 0o777);
     }
     let mut f = opts.open(tmp)?;
+    f.write_all(data)?;
     if let Some(m) = mode {
         f.set_permissions(fs::Permissions::from_mode(m))?;
     }
-    f.write_all(data)?;
     f.sync_all()
 }
 

@@ -388,6 +388,12 @@ fn a_visit_is_answered(conn: &RemoteConn, dir: &Path) {
     assert_eq!(["none/f", "mine/f"].map(|file| refused(write(file))), [ErrorCode::NotFound, ErrorCode::NotDirectory]);
     assert!(matches!(write("missing"), Ok(Response::WriteOk { written: 3, attr: Some(_) })));
     fs::remove_file(dir.join("missing")).expect("the save made it");
+    // Writing to a file clears the bits that run it as its owner or group.
+    for kept in [0o4755, 0o2755, 0o6711, 0o640] {
+        fs::set_permissions(dir.join("mine"), fs::Permissions::from_mode(kept)).expect("chmod");
+        write("mine").expect("saved");
+        assert_eq!(mode("mine"), Some(kept), "a save keeps the mode {kept:o}");
+    }
 }
 
 #[test]
