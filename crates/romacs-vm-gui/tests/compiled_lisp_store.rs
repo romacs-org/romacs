@@ -6,6 +6,8 @@
 //! gives its builder's.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::Command;
 
@@ -24,7 +26,7 @@ const USER: &str = ";;; -*- lexical-binding: t -*-
 /// what it prints.
 fn session(root: &Path, name: &str, env: &[(&str, &str)]) -> String {
     let home = root.join(name);
-    for dir in ["config", "cache/romacs/worlds-2", "tmp"] {
+    for dir in ["config", "cache", "tmp"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"));
@@ -56,7 +58,9 @@ fn artifacts(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, std:
 #[test]
 fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
+    compiled_store::seed(&root.join("store"));
     let lib = |name: &str, text: &str| {
         std::fs::write(root.join("lib").join(format!("{name}.el")), text).unwrap();
         // A sibling `.elc`: GNU would load compiled code, so Romacs does.
@@ -107,6 +111,7 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
 fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-spellings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    compiled_store::seed(&root.join("store"));
     // (name, the process's directory under its HOME, `default-directory`
     // under it, the load-path entry as Lisp): the two directories agree for
     // `relative', so a resolution recorded absolute must hold against the
@@ -114,7 +119,7 @@ fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
     for (name, cwd, directory, entry) in [("tilde", "", ".", "\"~/lib\""), ("relative", "", ".", "\"lib\""),
                                           ("relative-elsewhere", "lib", ".", "\"lib\""), ("nil", "", "lib", "nil")] {
         let home = root.join(name);
-        for dir in ["config", "cache/romacs/worlds-2", "tmp", "lib"] {
+        for dir in ["config", "cache", "tmp", "lib"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
         std::fs::write(home.join("lib/t-sib-b.el"), ";;; -*- lexical-binding: t -*-\n(defmacro t-sib-val () 42)\n(provide 't-sib-b)\n").unwrap();

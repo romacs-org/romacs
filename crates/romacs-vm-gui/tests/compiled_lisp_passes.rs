@@ -5,6 +5,8 @@
 //! refused.  Folding keeps a value the store cannot hold out of it.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::Command;
 
@@ -27,7 +29,7 @@ const PASSES: &str = r#";;; -*- lexical-binding: t -*-
 /// A batch session over ROOT's store, compiled Lisp on or off: what it prints.
 fn session(root: &Path, compiled: bool) -> String {
     let home = root.join(if compiled { "on" } else { "off" });
-    for dir in ["config", "cache/romacs/worlds-2", "tmp"] {
+    for dir in ["config", "cache", "tmp"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
@@ -46,7 +48,9 @@ fn session(root: &Path, compiled: bool) -> String {
 #[test]
 fn a_file_compiled_with_the_passes_answers_as_its_source() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-passes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
+    let held = compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-pass.el"), PASSES).unwrap();
     // A sibling `.elc`: GNU would load compiled code, so Romacs does.
     std::fs::write(root.join("lib/t-pass.elc"), "").unwrap();
@@ -54,12 +58,6 @@ fn a_file_compiled_with_the_passes_answers_as_its_source() {
     assert_eq!(source, "((\"abcdef\" \"foo\" (a b)) t 6 (nil) ((10 20) (10 20) (970 980) wrong-type-argument circular-list) t (((((7))))) (nil))");
     assert_eq!(session(&root, true), source);
     // The file was compiled into the store, not refused and read as source.
-    let artifacts = std::fs::read_dir(root.join("store")).unwrap().flatten()
-        .filter(|g| g.file_name().len() == 16)
-        .flat_map(|g| std::fs::read_dir(g.path()).unwrap().flatten())
-        .flat_map(|key| std::fs::read_dir(key.path()).into_iter().flatten().flatten())
-        .filter(|f| f.path().extension().is_some_and(|e| e == "rlc"))
-        .count();
-    assert!(artifacts >= 1, "no compiled artifact for t-pass.el");
+    assert!(compiled_store::artifacts(&root.join("store")) > held, "no compiled artifact for t-pass.el");
     let _ = std::fs::remove_dir_all(&root);
 }

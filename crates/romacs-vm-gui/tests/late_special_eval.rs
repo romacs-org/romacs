@@ -7,6 +7,8 @@
 //! must be GNU's.
 #[path = "support/installed.rs"]
 mod installed;
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::process::Command;
 
 /// (NAME, FORM): FORM's printed value, or its signal.
@@ -74,6 +76,7 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
         for dir in [&source, &compiled] { std::fs::copy(fixtures.join(name), dir.join(name)).unwrap(); }
     }
     let probe = "(progn (require 'late-file-test) (require 'late-file-early) (prin1 (list (reverse late-file-results) late-early-result (late-early-f))))";
+    let held = compiled_store::seed(&root.join("store"));
     let run_probe = |binary: &str, dir: &std::path::Path, store: bool, probe: &str| -> String {
         let mut command = Command::new(binary);
         command.args(["-Q", "--batch", "-L"]).arg(dir).args(["--eval", probe])
@@ -113,7 +116,7 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
     assert_eq!(run_probe(romacs, &source, false, &explicit(&source)), "(2 2)", "Romacs loading the .el beside an .elc");
     assert_eq!(run_probe(romacs, &source, true, &explicit(&source)), "(2 2)", "Romacs loading the .el beside an .elc and a store");
     assert_eq!(run(romacs, &source, true), compiled_answer, "Romacs compiling through the store");
-    assert!(std::fs::read_dir(root.join("store")).unwrap().count() > 0, "the store holds the artifacts");
+    assert!(compiled_store::artifacts(&root.join("store")) > held, "the store holds the artifacts");
     assert_eq!(run(romacs, &source, true), compiled_answer, "Romacs loading the store's artifact");
     let _ = std::fs::remove_dir_all(&root);
 }
