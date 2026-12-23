@@ -118,6 +118,27 @@ mod tests {
             "((interactive \"p\") 12 \"p\")",
         );
     }
+    /// GNU evaluates the spec in the closure's environment
+    /// (`Fcall_interactively`): nil is the dynamic dialect, as for the body.
+    #[test]
+    fn an_interactive_spec_takes_its_scope_from_the_environment() {
+        let mut vm = Vm::new();
+        let spec = "(list (let ((spec-var 3)) (condition-case nil (symbol-value 'spec-var) (void-variable 'lexical))))";
+        for (env, expected) in [("nil", "3"), ("'(t)", "lexical"), ("(list (cons 'q 7))", "lexical")] {
+            check(&mut vm, &format!("(call-interactively (make-interpreted-closure '(a) '(a) {env} nil '(interactive {spec})))"), expected);
+        }
+        check(&mut vm, "(call-interactively (make-interpreted-closure '(a) '(a) (list (cons 'q 7)) nil '(interactive (list q))))", "7");
+        // A spec that does not compile leaves the caller's scope as it was.
+        for scope in [false, true] {
+            vm.mutator.dynamic_scope = scope;
+            let kept = vm.mutator.keep_captures;
+            let env = vm.eval_source_raw(if scope { "'(t)" } else { "nil" }).unwrap();
+            vm.mutator.dynamic_scope = scope;
+            let (slot, _) = vm.read_source_raw("(push 1)").unwrap().unwrap();
+            assert!(vm.interactive_thunk(slot, env, &InterpretedEnvironment::default()).is_err());
+            assert_eq!((vm.mutator.dynamic_scope, vm.mutator.keep_captures), (scope, kept));
+        }
+    }
     #[test]
     fn eager_source_load_defers_constant_errors_in_uncalled_bodies() {
         let directory = std::env::temp_dir().join(format!("romacs-load-constant-{}", std::process::id()));
@@ -731,8 +752,12 @@ impl Vm {
             return Ok(Value::NIL);
         }
         let form = self.expansion_form(spec, 0)?;
-        self.mutator.keep_captures = true;
-        let (function, names) = self.function(&[], &[crate::node::Node::F(&form)], &outer.bindings, &outer.specials)?;
+        let saved_scope = std::mem::replace(&mut self.mutator.dynamic_scope, env == Value::NIL);
+        let saved_captures = std::mem::replace(&mut self.mutator.keep_captures, true);
+        let compiled = self.function(&[], &[crate::node::Node::F(&form)], &outer.bindings, &outer.specials);
+        self.mutator.dynamic_scope = saved_scope;
+        self.mutator.keep_captures = saved_captures;
+        let (function, names) = compiled?;
         let body = self.list_value(&[spec]);
         Ok(self.alloc_closure(Closure {
             function,
