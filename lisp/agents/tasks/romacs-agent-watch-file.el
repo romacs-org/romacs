@@ -8,11 +8,10 @@
 ;;; Watching a file
 
 (defun romacs-agent-watch--file-lines (file)
-  "Read FILE's lines as UTF-8, replacing raw bytes, or return nil if unreadable."
-  (when (file-readable-p file)
-    (with-temp-buffer
-      (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-      (split-string (romacs-mcp--unicode (buffer-string)) "\n"))))
+  "Read FILE's lines as UTF-8, replacing raw bytes, signaling a read failure."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+    (split-string (romacs-mcp--unicode (buffer-string)) "\n")))
 
 (defun romacs-agent-watch--section-entries (lines section)
   "The entries in LINES under SECTION, or anywhere if SECTION is nil.

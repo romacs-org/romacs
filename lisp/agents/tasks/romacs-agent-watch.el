@@ -173,7 +173,7 @@ Return the watches TASK had then."
 (defun romacs-agent-watch--check-file (id watch view)
   "Tell task ID what is new in WATCH's section of VIEW, then record it."
   (let ((version (car view)))
-    (unless (equal version (plist-get watch :version))
+    (unless (or (eq version :missing) (equal version (plist-get watch :version)))
       (let* ((section (plist-get watch :section))
              (entries (funcall (cdr view) section))
              (keys (mapcar #'car entries))

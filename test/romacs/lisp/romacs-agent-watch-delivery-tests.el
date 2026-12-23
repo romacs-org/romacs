@@ -52,4 +52,21 @@
       (should (string-search "ID1 answer" (cdar told)))
       (should (string-search "ID2 question" (cdar told))))))
 
+(ert-deftest romacs-agent-watch-delivery-missing ()
+  (romacs-agent-watch-tests--with
+    (let ((file (expand-file-name "notes" root)))
+      (write-region "A old" nil file nil 'silent)
+      (romacs-agent-watch-tests--watch "taskId" "lead" "file" file)
+      (delete-file file)
+      (romacs-agent-watch--tick)
+      (write-region "A old\nB new" nil file nil 'silent)
+      (romacs-agent-watch--tick)
+      (should (string-search "B new" (cdar told)))
+      (should-not (string-search "A old" (cdar told)))
+      (write-region "" nil file nil 'silent)
+      (romacs-agent-watch--tick)
+      (write-region "A old" nil file nil 'silent)
+      (romacs-agent-watch--tick)
+      (should (string-search "A old" (cdar told))))))
+
 (provide 'romacs-agent-watch-delivery-tests)
