@@ -4,7 +4,7 @@
 //! without saying what may stop it.
 use super::Fault;
 use crate::{Vm, quit::NativeStop};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// For a search's extent, what an inspection reads: the matcher touches
 /// none of it, and the search runs no Lisp.
@@ -14,6 +14,9 @@ type Inspected = (*const crate::backtrace::Backtrace, *const Vec<crate::threaded
 /// (`Vm::arm_regexp_quit`), set and cleared once a search.
 struct Armed {
     stop: NativeStop,
+    /// It said to stop. Input that did has arrived, whether or not the host
+    /// still has it queued.
+    stopped: Cell<bool>,
     /// Nothing may stop a search, nor one its caller runs meanwhile.
     held: bool,
     frames: Option<Inspected>,
@@ -21,7 +24,13 @@ struct Armed {
 impl Armed {
     /// No search armed.
     const fn idle() -> Self {
-        Self { stop: NativeStop::never(), held: false, frames: None }
+        Self { stop: NativeStop::never(), stopped: Cell::new(false), held: false, frames: None }
+    }
+
+    fn due(&self) -> bool {
+        let due = self.stopped.get() || self.stop.due();
+        self.stopped.set(due);
+        due
     }
 }
 thread_local! {
@@ -41,7 +50,7 @@ fn probe() -> bool {
             let json = unsafe { crate::inspect::snapshot_names(&*backtrace, &*frames, &*symbols, "regexp") };
             crate::host::inspect_publish(generation, json);
         }
-        armed.stop.due()
+        armed.due()
     })
 }
 
@@ -81,6 +90,7 @@ impl Vm {
         let inspected = self.mutator.process_signals && crate::host::inspect_enabled();
         ArmedQuit::new(Armed {
             stop: self.search_stop(),
+            stopped: Cell::new(false),
             held: false,
             frames: inspected.then_some((&raw const self.mutator.backtrace, &raw const self.mutator_rest.frames, &raw const self.symbol_names)),
         })
@@ -88,11 +98,14 @@ impl Vm {
     /// After an ARMED search: what the matcher may have stopped for, as
     /// [`Self::maybe_quit`] raises it.
     pub(super) fn regexp_quit(&mut self, armed: ArmedQuit) -> std::result::Result<(), Fault> {
-        let due = ARMED.with_borrow(|armed| armed.stop.due());
+        let (due, input) = ARMED.with_borrow(|armed| (armed.due(), armed.stop.hears_input()));
         drop(armed);
-        match if due { self.maybe_quit() } else { None } {
-            Some(escape) => Err(Fault::Escape(escape)),
-            None => Ok(()),
-        }
+        if !due { return Ok(()); }
+        let escape = self.maybe_quit().or_else(|| {
+            if !input { return None; }
+            self.note_input_for_throw();
+            self.maybe_quit()
+        });
+        escape.map_or(Ok(()), |escape| Err(Fault::Escape(escape)))
     }
 }

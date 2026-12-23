@@ -755,6 +755,11 @@ impl NativeStop {
         Self { quit: Some(quit), inhibited: false, latched: false, debug_events: 0, input: None }
     }
 
+    /// Whether input stops the loop: `throw-on-input` is bound.
+    pub(crate) fn hears_input(&self) -> bool {
+        self.input.is_some()
+    }
+
     /// Whether it may ever say to stop: a probe that cannot needs no
     /// callback installed.
     pub(crate) fn armed(&self) -> bool {

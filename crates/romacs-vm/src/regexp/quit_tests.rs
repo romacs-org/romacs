@@ -71,14 +71,17 @@ fn layout_quits_only_inside_a_scope() {
     assert_eq!(vm.inside_quit_scope(direction), Ok(Some(true)));
 }
 
-/// A keyboard whose input is there from its asks'th ask on.
+/// A keyboard whose input is there at its asks'th ask, and after it if it
+/// stays.
 struct Typed {
     asks: usize,
+    stays: bool,
 }
 impl HostInput for Typed {
     fn input_pending(&mut self) -> bool {
-        self.asks = self.asks.saturating_sub(1);
-        self.asks == 0
+        let now = self.asks == 1;
+        self.asks = self.asks.saturating_sub(1).max(usize::from(now && self.stays));
+        now
     }
     fn redisplay(&mut self, _: HostFrame) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
     fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> { Ok(HostEvent::Timeout) }
@@ -95,11 +98,11 @@ fn input_throws_out_of_a_search() {
     let quick = r#"(while t (string-match "b" "aab") (looking-at "x") (re-search-forward "b" nil t))"#;
     let compiling = r#"(let ((n 0)) (while t (string-match (concat (make-string 5000 ?.) (number-to-string (setq n (1+ n)))) "")))"#;
     for body in [long, quick, compiling] {
-        for asks in 1..60 {
-            vm.set_host_input(Some(Box::new(Typed { asks })));
+        for (asks, stays) in (1..60).flat_map(|asks| [(asks, true), (asks, false)]) {
+            vm.set_host_input(Some(Box::new(Typed { asks, stays })));
             let source = format!("(condition-case e (catch 'typed (let ((throw-on-input 'typed)) {body}) 'ended) ((quit error) e))");
             let value = vm.eval_source_raw(&source).unwrap();
-            assert!(value != Value::NIL && value == vm.eval_source_raw("t").unwrap(), "{body} at ask {asks}");
+            assert!(value != Value::NIL && value == vm.eval_source_raw("t").unwrap(), "{body} at ask {asks}, stays {stays}");
             assert_eq!(vm.eval_source_raw("quit-flag").unwrap(), Value::NIL);
         }
     }
