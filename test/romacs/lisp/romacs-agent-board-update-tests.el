@@ -455,8 +455,8 @@
     (let ((win (selected-window)) (board (current-buffer)) hidden)
       (romacs-floater-take-keys board nil (lambda (_) (setq hidden t)))
       (unwind-protect
-          (dolist (key '(wheel-down wheel-up mouse-5 mouse-4))
-            (let* ((down (memq key '(wheel-down mouse-5)))
+          (dolist (key '(wheel-down wheel-up mouse-5 mouse-4 double-wheel-down triple-wheel-up))
+            (let* ((down (memq key '(wheel-down mouse-5 double-wheel-down)))
                    (pos (if down 1 (romacs-list-goto "40"))))
               (set-window-start win pos)
               (romacs--pointer-name nil 1 (symbol-name key))

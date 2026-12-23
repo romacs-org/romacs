@@ -473,9 +473,12 @@ after it."
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
-  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open
-  "<wheel-up>" #'mwheel-scroll "<wheel-down>" #'mwheel-scroll
-  "<mouse-4>" #'mwheel-scroll "<mouse-5>" #'mwheel-scroll)
+  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
+
+;; The drawer only keeps taking keys for events bound in its own map.
+(dolist (wheel '("wheel-up" "wheel-down" "mouse-4" "mouse-5"))
+  (dolist (prefix '("" "double-" "triple-"))
+    (keymap-set romacs-agent-board-mode-map (concat "<" prefix wheel ">") #'mwheel-scroll)))
 
 (keymap-popup-annotate romacs-agent-board-mode-map
   :description "Agents" :exit-key "C-g"
