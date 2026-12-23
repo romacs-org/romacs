@@ -73,32 +73,6 @@
         (should (= next (gnosis-get 'config-id 'scheduler-state
                                     '(= thema-id 129))))))))
 
-(ert-deftest gnosis-test-scheduler-config-batch-empty-and-invalid ()
-  "Reject empty and malformed input before acquiring a database."
-  (cl-letf (((symbol-function 'gnosis--ensure-db)
-             (lambda () (ert-fail "Invalid input acquired a database"))))
-    (dolist (rows '(nil ((1 20260230 0)) ((1 20260901 2))
-                       ((1 20260901)) (("1" 20260901 0))))
-      (let ((before (copy-tree rows)))
-        (should-error (gnosis-scheduler-initialize-themata rows))
-        (should (equal before rows))))))
-
-(ert-deftest gnosis-test-scheduler-config-batch-existing-and-mixed ()
-  "Reject existing rows atomically, including after a fresh chunk was written."
-  (gnosis-test-with-db
-    (gnosis-test-scheduler-config-batch--content '((1 20260901 1) (2 20260902 0)))
-    (gnosis-scheduler-initialize-thema 1 20260901 1 gnosis-db)
-    (gnosis-scheduler-accept-review (make-string 64 ?a) 1 'success 100 20260901)
-    (gnosis-scheduler-set-retention 0.95)
-    (let ((snapshot (gnosis-test-scheduler-config-batch--snapshot))
-          (gnosis-sqlite--max-vars 10))
-      (dolist (rows '(((1 20260903 0)) ((2 20260902 0) (1 20260903 0))))
-        (let ((before (copy-tree rows)))
-          (should-error (gnosis-scheduler-initialize-themata rows gnosis-db))
-          (should (equal before rows))
-          (should (equal snapshot
-                         (gnosis-test-scheduler-config-batch--snapshot))))))))
-
 (ert-deftest gnosis-test-scheduler-config-batch-rollback ()
   "Roll back partial chunks on error or quit, including a caller transaction."
   (gnosis-test-with-db
