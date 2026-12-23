@@ -276,21 +276,12 @@ counts as kept)."
        (not (file-exists-p (expand-file-name (format "%s.queued" id) (romacs-agent--marks-dir))))
        (not (condition-case nil (romacs-agent-store-queued id) (romacs-agent-store-unread t)))))
 
-(defun romacs-agent-tools--signal-host (unit pid harness)
-  "Stop the supervisor PID: its UNIT, a job systemd takes or refuses; run
-detached, it and what it started (`romacs-agent--term-detached'), and
-its HARNESS when that is still its child.  Non-nil
-when the stop was taken (a PID already gone is stopped)."
-  (if unit
-      (eql (call-process "systemctl" nil nil nil "--user" "--no-block" "stop" unit) 0)
-    (romacs-agent--term-detached pid harness)))
-
 (defun romacs-agent-tools--sleep-marker (session)
   "Identify the particular sleep marker written for SESSION."
   (romacs-mcp--node-snapshot (file-attributes (expand-file-name "stopped" (romacs-agent-dir session)))))
 
-(defun romacs-agent-tools--check-host-stop (session pid run marker)
-  "Release MARKER if unloaded supervisor PID still runs RUN."
+(defun romacs-agent-tools--failed-host-stop (session pid run marker quiet)
+  "On refusal restore QUIET and release MARKER if PID still runs RUN."
   (let* ((id (romacs-agent-id session)) (dir (romacs-agent-dir session))
          (host (romacs-agent--read-json (expand-file-name "host.json" dir)))
          (socket (romacs-agent--host-socket id)))
@@ -302,24 +293,35 @@ when the stop was taken (a PID already gone is stopped)."
                (romacs-agent-reaped-p session))
       (romacs-agent--set-stopped session nil)
       (romacs-agent--summary-stale id)
+      (when quiet (puthash id quiet romacs-agent--quiet))
       (puthash id t romacs-agent--settled-live)
       (romacs-agent-tools--reap-watch))))
 
+(defun romacs-agent-tools--signal-host (found failed)
+  "Ask FOUND to stop.  Only a completed systemctl refusal calls FAILED.
+A slow manager or a killed client may still leave a stop in progress."
+  (pcase-let ((`(,unit ,pid ,harness) found))
+    (if unit
+        (make-process
+         :name "romacs-agent-stop" :noquery t :connection-type 'pipe
+         :command (list "systemctl" "--user" "stop" unit)
+         :sentinel (lambda (process _event)
+                     (when (and (eq (process-status process) 'exit)
+                                (not (zerop (process-exit-status process))))
+                       (funcall failed))))
+      (romacs-agent--term-detached pid harness))))
+
 (defun romacs-agent-tools--stop-host (session found temp run)
-  "Mark unloaded SESSION asleep via TEMP and ask FOUND to stop RUN.
-Check an accepted request after the unit stop timeout.  On refusal
-release this attempt immediately and keep looking."
+  "Mark unloaded SESSION asleep via TEMP and ask FOUND to stop RUN."
   (romacs-agent--set-stopped session 'reaped temp)
-  (let ((id (romacs-agent-id session)) (marker (romacs-agent-tools--sleep-marker session)))
-    (if (ignore-errors (apply #'romacs-agent-tools--signal-host found))
-        (progn
-          (run-at-time 5 nil #'romacs-agent-tools--check-host-stop session (cadr found) run marker)
-          (remhash id romacs-agent--quiet)
-          (remhash id romacs-agent--settled-live)
-          (romacs-agent--summary-stale id)
-          t)
-      (romacs-agent-tools--check-host-stop session (cadr found) run marker)
-      nil)))
+  (let* ((id (romacs-agent-id session)) (quiet (gethash id romacs-agent--quiet))
+         (marker (romacs-agent-tools--sleep-marker session))
+         (failed (lambda () (romacs-agent-tools--failed-host-stop session (cadr found) run marker quiet))))
+    (remhash id romacs-agent--quiet)
+    (remhash id romacs-agent--settled-live)
+    (romacs-agent--summary-stale id)
+    (or (ignore-errors (romacs-agent-tools--signal-host found failed))
+        (progn (funcall failed) nil))))
 
 (defun romacs-agent-tools--time-up (manifest status)
   "Whether an unsettled unloaded session, by its MANIFEST and STATUS, has
