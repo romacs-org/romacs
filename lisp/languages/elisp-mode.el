@@ -60,7 +60,7 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
 
 (easy-menu-define emacs-lisp-mode-menu emacs-lisp-mode-map
   "Menu for Romacs Lisp mode."
-  '("Emacs-Lisp" :label "Elisp"
+  '("Emacs-Lisp" :label "Lisp"
     ["Indent Line" lisp-indent-line]
     ["Indent Region" indent-region
      :help "Indent each nonblank line in the region"

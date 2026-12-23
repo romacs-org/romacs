@@ -665,7 +665,7 @@ via PTYs.")
 (defvar-local comint-ptyp t
   ;; FIXME: What bug and how does this work around that bug?
   "Non-nil if communications via pty; false if by pipe.  Buffer local.
-This is to work around a bug in Romacs process signaling.")
+This is to work around a bug in process signaling.")
 
 (defvar comint-input-ring nil)
 (defvar comint-last-input-start nil)
