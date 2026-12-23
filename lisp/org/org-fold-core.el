@@ -289,8 +289,8 @@
                                  'overlays)
   "Internal implementation detail used to hide folded text.
 Can be either `text-properties' or `overlays'.
-The former is faster on large files, while the latter is
-generally less error-prone with regard to third-party packages.
+The latter is generally less error-prone with regard to third-party
+packages.
 
 Important: This variable must be set before loading Org."
   :group 'org

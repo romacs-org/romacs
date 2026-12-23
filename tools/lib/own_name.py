@@ -33,11 +33,14 @@ ALLOWED = re.compile("|".join((
 )), re.IGNORECASE)
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|;[^\n]*|\?\\?.', re.S)
 HEADER = re.compile(r"\A;;; \S+ --- (.*?)(?:-\*-.*)?$", re.M)
-# Generated from the libraries, or tables and data no one reads.
-SKIPPED = re.compile(r"(?:^|/)(?:[\w-]*loaddefs|ldefs-boot|cus-load)\.el$|/tables/|^lisp/international/(?:leim|quail)/")
+# Generated from the libraries, tables and data no one reads, or Gnosis,
+# which is developed apart.
+SKIPPED = re.compile(r"(?:^|/)(?:[\w-]*loaddefs|ldefs-boot|cus-load)\.el$|/tables/|^lisp/packages/gnosis/|^lisp/international/(?:leim|quail)/")
 READ_IN_ETC = ("etc/DOC", "etc/DISTRIB", "etc/HELLO", "etc/manual.org", "etc/tutorial.org")
 # (file, text the string holds): right as it is, and why.
 EXCEPTIONS = {
+    ("lisp/org/babel/ob-octave.el", "Matlab Emacs Link"),  # Matlab's own feature
+    ("lisp/org/export/ox-man.el", "GNU source highlight"),  # the program
 }
 
 
