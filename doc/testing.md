@@ -50,6 +50,11 @@ cargo test --profile gate --locked --offline -p romacs-core --lib -- fzf::tests:
 Check the result says one test passed. A filter that matched nothing can
 also exit successfully.
 
+Every Nextest run records its tests' times. `python3 tools/slow-tests` ranks
+the last run's (or a gate run's directory, given its path) and lists the
+tests over 10 s that state no reason. State one above the test as
+`// SLOW: reason`. It reports and fails nothing, as load stretches wall time.
+
 Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default, keeps
 `CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Use `--profile gate`
 for compute-heavy loading and oracle tests.

@@ -754,6 +754,19 @@ class Nonincremental(unittest.TestCase):
                 self.assertNotIn('tools/gate full', '\n'.join(lines))
 
 
+class Timings(unittest.TestCase):
+    def test_each_runs_times_are_kept_though_the_next_writes_over_them(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        write = ('import pathlib, sys; p = pathlib.Path("target/nextest/default/junit.xml");'
+                 ' p.parent.mkdir(parents=True, exist_ok=True); p.write_text(sys.argv[1])')
+        commands = [[sys.executable, '-c', write, 'one'], ['false'], [sys.executable, '-c', write, 'two']]
+        with patch.dict(os.environ, XDG_CACHE_HOME=str(root / 'cache')), \
+             (root / 'log').open('w') as sink:
+            codes = check.run_commands(root, commands, dict(os.environ), sink)
+            kept = sorted(path.read_text() for path in check.timings(root).iterdir())
+        self.assertEqual((codes, kept), ([0, 1, 0], ['one', 'two']))
+
+
 class Threads(unittest.TestCase):
     def test_a_count_below_one_or_not_a_whole_number_is_refused_before_any_work(self):
         with tempfile.TemporaryDirectory() as home:

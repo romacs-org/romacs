@@ -234,6 +234,7 @@ PYTHON_ONLY = {
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
     'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
+    'tools/slow-tests': ('tools/tests/test_slow_tests.py',),
     'tools/worktree-prune': ('tools/tests/test_worktree_prune.py',),
 }
 # The fast loop can test the gate itself without recursively running a gate.
