@@ -131,12 +131,10 @@
 
 (require 'dired)
 (require 'image-mode)
-(require 'widget)
 (require 'xdg)
 
 (eval-when-compile
-  (require 'cl-lib)
-  (require 'wid-edit))
+  (require 'cl-lib))
 
 (require 'image-dired-external)
 (require 'image-dired-tags)
@@ -2009,7 +2007,7 @@ when using per-directory thumbnail file storage"))
             (insert (format "  <h2>Images with tag &quot;%s&quot;</h2>" tag))
             ;; Main loop for files per tag page
             (dolist (file (cdr curr))
-              (unless (image-dired-hidden-p file)
+              (unless (image-dired--hidden-p file)
                 ;; Insert thumbnail with link to full image
                 (insert
                  (format "<a href=\"%s/%s\"><img src=\"%s/%s\"%s></a>\n"

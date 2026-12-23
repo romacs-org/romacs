@@ -59,7 +59,7 @@ selected while open (`romacs-input')."
   "Each floater kind's look and interaction, (KIND . PLIST): `:radius' and
 `:padding' in pixels, and `:interaction', a mode of
 `romacs-floater-interactions'.  `romacs-popup-look' is this table."
-  :type '(alist :key-type symbol :value-type (plist :key-type keyword :value-type sexp)))
+  :type '(alist :key-type symbol :value-type (plist :value-type sexp)))
 
 (defvar romacs-floater-show-functions nil
   "Functions called with a floater's FRAME and KIND each time it shows.")
