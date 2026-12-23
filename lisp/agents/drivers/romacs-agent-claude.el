@@ -446,7 +446,7 @@ edit before writing it (`romacs-agent-gate-check').")
     (pcase (romacs-agent--claude-startup-action state want-mode (romacs-agent-permission-mode session))
       (:reply (romacs-agent--claude-reply session (car (plist-get state :owed))))
       (:mode (romacs-agent--claude-set-mode session want-mode))
-      (:ready (or (romacs-agent--claude-title-next session state) :ready))
+      (:ready :ready)
       (:initialize
        (romacs-agent--claude-request (format "romacs-init-%d" (romacs-agent-request-id session))
                                      "initialize" "hooks" romacs-agent--claude-hooks)))))
