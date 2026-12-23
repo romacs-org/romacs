@@ -148,6 +148,13 @@ impl Vm {
         }
     }
 
+    /// GNU `make_integer_mpz` (bignum.c): arithmetic's final result, which
+    /// overflows past `integer-width`. Its operands may already be wider.
+    fn arithmetic_result(&mut self, result: IntResult) -> Result<Value> {
+        if matches!(&result, IntResult::Big(n) if n.bits() > crate::prim::prims::bitwise::INTEGER_WIDTH) { return Err("integer overflow".into()); }
+        Ok(self.int_result(result))
+    }
+
     #[inline]
     pub(super) fn bignum_ref(&self, v: Value) -> Option<&Bignum> {
         match self.object_if(v) {
@@ -321,7 +328,7 @@ impl Vm {
                 return Ok(self.allocate_float(f));
             }
         };
-        Ok(self.int_result(res))
+        self.arithmetic_result(res)
     }
 
     fn numeric_binary(&mut self, prim: Primitive, lhs: Value, rhs: Value) -> Result<Value> {
@@ -331,7 +338,7 @@ impl Vm {
         if let (Some(a), Some(b)) = (nx.integer(), ny.integer()) {
             let res = bignum_ops::int_binary(kernel, a, b)
                 .map_err(|()| "arithmetic error".to_owned())?;
-            return Ok(self.int_result(res));
+            return self.arithmetic_result(res);
         }
         Ok(self.allocate_float(float_arithmetic(kernel, nx.to_f64(), ny.to_f64())))
     }
@@ -375,10 +382,10 @@ impl Vm {
                 (x, y) => Number::Float(float_arithmetic(kernel, x.float(), y.to_f64())),
             };
         }
-        Ok(match acc {
-            Number::Integer(n) => self.bigint(n),
-            Number::Float(n) => self.allocate_float(n),
-        })
+        match acc {
+            Number::Integer(n) => self.arithmetic_result(IntResult::from_bigint(n)),
+            Number::Float(n) => Ok(self.allocate_float(n)),
+        }
     }
 
     pub(super) fn numeric_primitive(

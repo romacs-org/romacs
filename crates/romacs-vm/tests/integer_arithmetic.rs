@@ -309,3 +309,21 @@ fn integer_powers_keep_parity_and_validate_both_arguments() {
         "expt",
     );
 }
+
+/// A result past GNU's default `integer-width`, 65536 bits, overflows
+/// (bignum.c `make_integer_mpz`). An operand `read` made longer, an
+/// intermediate product and an argument returned as it is do not.
+#[test]
+fn only_a_final_result_past_the_integer_width_overflows() {
+    let lets = "(let ((big (ash 1 40000)) (top (ash 1 65535)) (long (string-to-number (make-string 20000 ?f) 16)))";
+    for form in ["(* big big)", "(funcall '* big big)", "(apply '* (list big big))", "(* big big 1)", "(* (1- top) 4)", "(+ top top)",
+        "(- (- top) top)", "(+ long 0)", "(+ long 0 0)", "(- long)", "(1+ long)", "(1- long)", "(/ long 1)",
+        "(abs (string-to-number (concat \"-\" (make-string 20000 ?f)) 16))"] {
+        check(&format!("{lets} (condition-case e {form} (error e)))"), "(overflow-error)", "INTEGER_WIDTH");
+    }
+    for form in ["(= (* big big 0) 0)", "(= (* (1- top) 2) (- (+ top (1- top)) 1))", "(= (- long long) 0)", "(= (/ long long) 1)", "(eq (+ long) long)",
+        "(eq (* long) long)", "(eq (abs long) long)", "(eq (max long 1) long)", "(floatp (* big big 1.0))"] {
+        check(&format!("{lets} {form})"), "t", "INTEGER_WIDTH");
+    }
+    check("(condition-case e (/ (ash 1 40000) 0) (error e))", "(arith-error)", "INTEGER_WIDTH");
+}
