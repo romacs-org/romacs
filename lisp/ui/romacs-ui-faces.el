@@ -118,6 +118,8 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 ;; background fills the box, its foreground is the box's hairline.
 (defface romacs-ui-surface '((t :inherit romacs-layer-glass))
   "A card's plain surface.")
+(defface romacs-ui-code-surface '((t :inherit romacs-ui-surface))
+  "The surface a block of code stands on, in a chat and in a file.")
 
 (defconst romacs-ui-who-faces (vconcat (seq-drop romacs-ui-hue-faces 4))
   "The hues that say who, where a card also says how it went: cyan, blue,
@@ -237,7 +239,7 @@ or at 85% of a low-contrast theme's own contrast."
       (setq step (* step 0.8)))
     tint))
 
-(defun romacs-ui-faces--surface (bg fg)
+(defun romacs-ui-faces-surface (bg fg)
   "The pills' lifted surface: BG banded toward FG, as `romacs-color-band'."
   (or (romacs-color-band bg fg 1.15) (romacs-color-mix bg fg 0.12)))
 
@@ -372,7 +374,7 @@ the wave under each, and the glyph beside its text."
 inset a pixel all round in the background, so pills on lines one under
 another stand apart instead of fusing into one column."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
-         (surface (romacs-ui-faces--surface bg fg)))
+         (surface (romacs-ui-faces-surface bg fg)))
     (cons `(romacs-ui-pill :background ,surface :foreground ,(romacs-ui-faces--on fg (list surface) 7.0)
                            :box (:line-width (-1 . -1) :color ,bg))
           (mapcar (lambda (tone)
@@ -427,7 +429,7 @@ text, at 4.5:1 on the background and on glass: calmer, not fainter."
   "A surface's attributes from COLOURS, tinted toward INK, or plain for nil:
 its fill, and a hairline a third of the way to INK."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
-         (fill (if ink (romacs-ui-faces--tint bg ink fg) (romacs-ui-faces--surface bg fg))))
+         (fill (if ink (romacs-ui-faces--tint bg ink fg) (romacs-ui-faces-surface bg fg))))
     (list :background fill :foreground (romacs-color-mix fill (or ink fg) (if ink 0.34 0.16)))))
 
 (defun romacs-ui-faces--with-note (colours surfaces)
@@ -565,7 +567,7 @@ and marked-row bands (`romacs-ui-row-marked', `-marked-active',
          (mark-active (romacs-ui-faces--marked-band bg mark-hue fg romacs-ui-faces--marked-active-lift))
          (grounds (delq nil (list bg active mark-band mark-active))))
     `((tabulated-list-sort-indicator :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg) 4.5))
-      (tabulated-list-header-hover :background ,(romacs-ui-faces--surface bg fg))
+      (tabulated-list-header-hover :background ,(romacs-ui-faces-surface bg fg))
       (romacs-ui-row-marked :background ,mark-band :extend t)
       (romacs-ui-row-marked-active :background ,mark-active :extend t)
       (romacs-ui-row-marked-indicator :foreground ,(romacs-ui-faces--on mark-hue grounds 4.5))

@@ -36,16 +36,40 @@
 
 ;;; Font Lock
 
+(defun romacs-markdown--box-text-end (beg end)
+  "The end of the last line of BEG..END, a code block's, that has text."
+  (save-excursion (goto-char end) (skip-chars-backward " \t\n" beg) (pos-eol)))
+
+(defun romacs-markdown--box-written (beg end codes)
+  "Stand the code blocks of BEG..END, text just faced, on their boxes and
+the rest of it on none.  CODES, what `romacs-markdown--fontify-buffer' says
+of its code, names the top-level blocks to read them from."
+  (let ((at (min beg (max (point-min) (car (romacs-markdown--block-at beg))))) (read (point-min)))
+    (pcase-dolist (`(,_ ,body . ,_) codes)
+      ;; A body with nothing in it starts where the next block may.
+      (pcase-let ((`(,start . ,stop) (romacs-markdown--block-at (max (point-min) (1- body)))))
+        (when (>= start read)
+          (setq read stop)
+          (pcase-dolist (`(,from ,to ,left) (romacs-markdown--code-places start (min stop (point-max))))
+            (let ((to (romacs-markdown--box-text-end from to)))
+              (romacs-ui-unbox-code at from)
+              (romacs-ui-box-code from to left)
+              (setq at to))))))
+    (when (< at end) (romacs-ui-unbox-code at end))))
+
 (defun romacs-markdown--font-lock-region (beg end &optional _loudly)
   "Font Lock's region function: face the blocks that hold BEG..END."
   (with-silent-modifications
     (pcase-let ((`(,start ,stop . ,codes) (romacs-markdown--fontify-buffer beg end romacs-markdown-faces)))
       (romacs-markdown--colour-codes codes)
+      (romacs-markdown--box-written start stop codes)
       `(jit-lock-bounds ,start . ,stop))))
 
 (defun romacs-markdown--unfontify-region (beg end)
-  "Font Lock's unfontify function: clear faces and Markdown link invisibility."
+  "Font Lock's unfontify function: clear faces, code blocks' boxes and
+Markdown link invisibility."
   (font-lock-default-unfontify-region beg end)
+  (romacs-ui-unbox-code beg end)
   (romacs-markdown-clear-link-invisibility beg end))
 
 ;;; Outline

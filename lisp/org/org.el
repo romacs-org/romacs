@@ -5520,6 +5520,7 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 
 (declare-function org-presentation-blocks--fontify "org-presentation-blocks"
                   (type beg head-end lang body close))
+(autoload 'org-presentation-blocks--box "org-presentation-blocks")
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
 (declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 
@@ -5529,7 +5530,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
                       (cdr (assq t org-block-faces)))))
       (add-face-text-property beg end face)
     (when org-display--active
-      (org-presentation-blocks--fontify type beg head-end lang body close))))
+      (org-presentation-blocks--fontify type beg head-end lang body close))
+    (org-presentation-blocks--box type beg lang close)))
 
 (defun org-fontify-meta-lines-and-blocks (limit)
   (condition-case nil
@@ -6266,7 +6268,7 @@ If TAG is a number, get the corresponding match group."
       (org-display--clear beg end))
     (decompose-region beg end)
     (remove-text-properties beg end
-			    '(mouse-face t keymap t org-linked-text t
+			    '(mouse-face t keymap t org-linked-text t romacs-block t
 					 invisible t intangible t
 					 src-block t org-emphasis t
                                          syntax-table t))
