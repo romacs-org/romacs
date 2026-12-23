@@ -742,6 +742,20 @@ of a local name hold a text unseen by the client."
                            (text (concat dir "f")))))
                  '(t refused "text"))))
 
+(ert-deftest romacs-remote-test-a-new-file-spares-one-made-meanwhile ()
+  "What must be new is not written over a file made since it was found missing."
+  (should (equal (romacs-remote-test--on-python-host
+                  '(mapcar (lambda (new)
+                             (let* ((local (concat dir (symbol-name new))) (file (concat "/ssh:box:" local)) asked)
+                               (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (setq asked t) nil)))
+                                 (list (file-exists-p file)
+                                       (progn (write local "theirs")
+                                              (condition-case nil (write-region "" nil file nil 0 nil new)
+                                                (file-already-exists 'refused)))
+                                       asked (text local)))))
+                           '(excl ask)))
+                 '((nil refused nil "theirs") (nil refused t "theirs")))))
+
 (ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
   "The command reads a host and upgrades it, though its agent speaks version 1."
   (let* ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t)))
