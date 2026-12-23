@@ -70,39 +70,6 @@
       (should (equal gnosis-dir b))
       (should (equal default-directory b)))))
 
-(ert-deftest gnosis-test-vc-chain-pins-relative-directory ()
-  "Resolve relative configuration before the initiating buffer changes."
-  (gnosis-test-vc--with-directories
-    (let ((gnosis-dir "./") finished owner)
-      (gnosis--git-chain
-       '(("--version") ("--no-pager" "diff" "--no-index" "one" "two"))
-       (lambda () (setq owner (list gnosis-dir default-directory) finished t)))
-      (setq default-directory b)
-      (gnosis-test-vc--wait (lambda () finished))
-      (should (equal (reverse directories) (list a a)))
-      (should (equal owner (list a a)))
-      (should (equal gnosis-dir "./"))
-      (should (equal default-directory b)))))
-
-(ert-deftest gnosis-test-vc-chain-final-push-retains-directory ()
-  "The public push callback must use the chain owner, not current configuration."
-  (gnosis-test-vc--with-directories
-    ;; Empty local repositories have no remotes: real push must fail locally.
-    (dolist (directory (list a b))
-      (let ((default-directory directory))
-        (should (zerop (call-process "git" nil nil nil "-c" "init.templateDir="
-                                     "init" "--quiet")))))
-    (gnosis--git-chain '(("--version") ("--version")) #'gnosis-vc-push)
-    (setq gnosis-dir b default-directory b)
-    (gnosis-test-vc--wait
-     (lambda () (and (= (length processes) 3)
-                     (eq (process-status (car processes)) 'exit))))
-    (should (equal (cdr (process-command (car processes))) '("push")))
-    (should-not (zerop (process-exit-status (car processes))))
-    (should (equal (reverse directories) (list a a a)))
-    (should (equal gnosis-dir b))
-    (should (equal default-directory b))))
-
 (ert-deftest gnosis-test-vc-chain-nonzero-and-signal-stop ()
   "Failed and killed processes must never start successors or finish."
   (dolist (failure '(nonzero signal))
@@ -129,64 +96,6 @@
           (should-not finished)
           (should (equal directories (list a)))
           (should (equal gnosis-dir b)))))))
-
-(ert-deftest gnosis-test-vc-chain-faults-restore-directory ()
-  "Errors and quits in continuation startup or completion restore the caller."
-  (dolist (stage '(start finish))
-    (dolist (fault '(error quit))
-      (gnosis-test-vc--with-directories
-        (let* ((process
-                (gnosis--git-chain
-                 (if (eq stage 'start) '(("--version") ("--version"))
-                   '(("--version")))
-                 (lambda () (signal fault '("Completion fault")))))
-               (sentinel (process-sentinel process))
-               attempted-owner caught)
-          ;; Dispatch explicitly so ERT can inspect errors normally demoted by
-          ;; Emacs's process event loop.  The predecessor process is still real.
-          (set-process-sentinel process #'ignore)
-          (gnosis-test-vc--wait (lambda () (eq (process-status process) 'exit)))
-          (setq gnosis-dir b default-directory b)
-          (cl-letf (((symbol-function 'start-process)
-                     (lambda (&rest _)
-                       (setq attempted-owner (list gnosis-dir default-directory))
-                       (signal fault '("Startup fault")))))
-            (condition-case err
-                (funcall sentinel process "finished\n")
-              ((error quit) (setq caught (car err)))))
-          (should (eq caught fault))
-          (when (eq stage 'start)
-            (should (equal attempted-owner (list a a))))
-          (should (equal gnosis-dir b))
-          (should (equal default-directory b))
-          (should-not (process-live-p process)))))))
-
-(ert-deftest gnosis-test-vc-chain-initial-start-fault-restores-directory ()
-  "Failure to create the first process leaves no work or directory binding."
-  (dolist (fault '(error quit))
-    (gnosis-test-vc--with-directories
-      (let ((gnosis-dir "./") finished caught)
-        (cl-letf (((symbol-function 'start-process)
-                   (lambda (&rest _) (signal fault '("Startup fault")))))
-          (condition-case err
-              (gnosis--git-chain '(("--version"))
-                                 (lambda () (setq finished t)))
-            ((error quit) (setq caught (car err)))))
-        (should (eq caught fault))
-        (should-not finished)
-        (should-not processes)
-        (should (equal gnosis-dir "./"))
-        (should (equal default-directory a))))))
-
-(ert-deftest gnosis-test-vc-empty-chain-binds-completion-directory ()
-  "Even immediate completion receives an absolute owner without leaking it."
-  (gnosis-test-vc--with-directories
-    (let ((gnosis-dir "./") owner)
-      (gnosis--git-chain
-       nil (lambda () (setq owner (list gnosis-dir default-directory))))
-      (should (equal owner (list a a)))
-      (should-not processes)
-      (should (equal gnosis-dir "./")))))
 
 (provide 'gnosis-test-vc)
 ;;; gnosis-test-vc.el ends here

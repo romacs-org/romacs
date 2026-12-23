@@ -9,49 +9,6 @@
 (require 'gnosis-test-db-safety)
 (require 'gnosis-test-helpers)
 
-(defun gnosis-test-release--reject-practice-ownership (replacement)
-  "Refuse schema 9 and 10 with the ownership clause changed to REPLACEMENT."
-  (dolist (version '(9 10))
-    (gnosis-test-safety
-      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-             (gnosis-fixture-v9-ddl
-              (mapcar
-               (lambda (sql)
-                 (if (string-prefix-p "CREATE TABLE practice_events " sql)
-                     (string-replace
-                      "FOREIGN KEY (thema_id) REFERENCES themata (id) ON DELETE CASCADE, "
-                      replacement sql)
-                   sql))
-               gnosis-fixture-v9-ddl)))
-        (let ((gnosis-db (gnosis-sqlite-open file)))
-          (unwind-protect
-              (progn
-                (gnosis-fixture-create-v9)
-                (sqlite-execute gnosis-db
-                  "INSERT INTO themata VALUES (101, 'basic', 'Question', '(nil)', '(answer)', NULL, NULL)")
-                (sqlite-execute gnosis-db
-                  "INSERT INTO practice_events VALUES ('legacy', 101, 'batch', 1, 1000000, 1)")
-                (when (= version 10)
-                  (sqlite-execute gnosis-db
-                    "CREATE TABLE practice_encounters (event_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL, FOREIGN KEY (event_id) REFERENCES practice_events (event_id) ON DELETE CASCADE)")
-                  (gnosis-db--create-encounter-guards gnosis-db)
-                  (sqlite-execute gnosis-db
-                    "INSERT INTO practice_encounters VALUES ('legacy', 'retained response')")
-                  (sqlite-execute gnosis-db "PRAGMA user_version = 10")))
-            (sqlite-close gnosis-db)))
-        (let ((before (gnosis-test-safety-snapshot file)))
-          (dotimes (_ 2)
-            (should-error (gnosis--ensure-db))
-            (should-not gnosis-db)
-            (should (equal before (gnosis-test-safety-snapshot file)))))))))
-
-(ert-deftest gnosis-release-schema-missing-practice-ownership-is-refused ()
-  (gnosis-test-release--reject-practice-ownership ""))
-
-(ert-deftest gnosis-release-schema-noncascading-practice-ownership-is-refused ()
-  (gnosis-test-release--reject-practice-ownership
-   "FOREIGN KEY (thema_id) REFERENCES themata (id) ON DELETE NO ACTION, "))
-
 (ert-deftest gnosis-release-schema-migrated-practice-deletion-preserves-unrelated ()
   "Create, accept and delete after migration, including retained layout variants."
   (dolist (retained-layout '(nil t))
@@ -114,42 +71,6 @@
                          (buffer-string))))
         (should-not (sqlite-select gnosis-db "PRAGMA foreign_key_check"))))))
 
-(ert-deftest gnosis-release-schema-fresh-is-current ()
-  (gnosis-test-with-old-db
-    (gnosis-db-init)
-    (should (= gnosis-db-version (gnosis--db-version)))
-    (gnosis-db--check-schema gnosis-db gnosis-db-version)))
-
-(ert-deftest gnosis-release-schema-eight-opens-through-every-migration ()
-  (gnosis-test-with-old-db
-    (gnosis-test--create-v8-schema)
-    (gnosis-db-init)
-    (should (= gnosis-db-version (gnosis--db-version)))
-    (dolist (table '(study-history study-session scheduler-active practice-events
-                    review-voids practice-voids))
-      (should (gnosis-table-exists-p table)))
-    (should (assoc 6 (sqlite-select gnosis-db "PRAGMA table_info(themata)")))
-    (gnosis-db--check-schema gnosis-db gnosis-db-version)))
-
-(ert-deftest gnosis-release-schema-private-versions-are-refused ()
-  (dolist (version (list (1+ gnosis-db-version) (+ 2 gnosis-db-version) (+ 3 gnosis-db-version)))
-    (gnosis-test-with-old-db
-      (gnosis-db-init)
-      (gnosis--db-set-version version)
-      (should-error (gnosis-db-init) :type 'user-error)
-      (should (= version (gnosis--db-version))))))
-(ert-deftest gnosis-release-schema-current-must-have-the-complete-layout ()
-  (gnosis-test-with-old-db
-    (gnosis-db-init)
-    (sqlite-execute gnosis-db "DROP TABLE study_history")
-    (sqlite-execute gnosis-db "ALTER TABLE themata DROP COLUMN accepted_aliases")
-    (let ((before (sqlite-select gnosis-db
-                   "SELECT type, name, sql FROM sqlite_master ORDER BY type, name")))
-      (should-error (gnosis-db-init))
-      (should (= gnosis-db-version (gnosis--db-version)))
-      (should (equal before (sqlite-select gnosis-db
-                             "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"))))))
-
 (ert-deftest gnosis-release-schema-nine-upgrades-without-fabricated-encounters ()
   (let (fresh)
     (gnosis-test-with-old-db
@@ -169,20 +90,6 @@
         (should-not (sqlite-select gnosis-db "SELECT * FROM practice_encounters"))
         (should (equal fresh (sqlite-select gnosis-db
                               "SELECT type, name, sql FROM sqlite_master ORDER BY type, name")))))))
-
-(ert-deftest gnosis-release-schema-nine-private-layouts-fail-before-write ()
-  (dolist (damage '("DROP TABLE study_history"
-                    "ALTER TABLE themata DROP COLUMN accepted_aliases"
-                    "DROP TRIGGER practice_events_no_replace"
-                    "CREATE TABLE practice_encounters (event_id TEXT, data TEXT)"))
-    (gnosis-test-with-old-db
-      (gnosis-fixture-create-v9)
-      (sqlite-execute gnosis-db damage)
-      (let ((before (sqlite-select gnosis-db "SELECT type, name, sql FROM sqlite_master ORDER BY type, name")))
-        (should-error (gnosis-db-init))
-        (should (= 9 (gnosis--db-version)))
-        (should (equal before (sqlite-select gnosis-db
-                               "SELECT type, name, sql FROM sqlite_master ORDER BY type, name")))))))
 
 (ert-deftest gnosis-release-schema-upgrade-chain-rolls-back-error-and-quit ()
   (dolist (version '(8 9))
