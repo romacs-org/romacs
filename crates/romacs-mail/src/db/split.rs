@@ -9,10 +9,11 @@
 
 use crate::db::files::{par_map, read_headers};
 use crate::db::index::{
-    FLAGS, IndexStats, ParsedFile, Tagger, forget_message, insert_file_row, insert_incremental_file, insert_new, mail_named,
-    parse_one_file, update_message_excluded_mask,
+    IndexStats, ParsedFile, Tagger, forget_message, insert_file_row, insert_incremental_file, insert_new, mail_named,
+    parse_one_file,
 };
 use crate::db::name::{mails_with_id, message_id, name};
+use crate::db::tags::{FLAGS, update_message_excluded_mask};
 use crate::db::threads::{refresh_one_thread, regroup_threads};
 use crate::maildir::{indexer_tags, is_archive_export_folder, split_maildir_info, tags_from_maildir_flags};
 use crate::mime::{headers_for_index, senders_of_stored};

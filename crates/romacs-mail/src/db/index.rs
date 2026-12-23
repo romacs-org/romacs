@@ -8,6 +8,7 @@ use crate::db::files::{
 };
 use crate::db::name::{message_id, name};
 use crate::db::schema::{SECONDARY_INDEXES, expand_tilde};
+use crate::db::tags::{add_tags_and_flags, sync_maildir_flag_tags, update_message_excluded_mask};
 use crate::db::threads::{rebuild_all_threads_in, refresh_one_thread, regroup_threads, resolve_incremental_thread};
 use crate::maildir::{
     IgnoreSet, MaildirSubdir, defer_stale_removals, discover_maildir_dirs, indexer_tags,
@@ -568,19 +569,6 @@ pub(super) fn forget_message(tx: &Connection, id: i64) -> Result<(), MailError> 
     delete_from(tx, id, &OF_FILE)
 }
 
-fn add_tags_and_flags(
-    tx: &Connection,
-    msg_id: i64,
-    tags: &[&str],
-    flag_tags: &[&'static str],
-) -> Result<(), MailError> {
-    let mut ins = tx.prepare_cached("INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)")?;
-    for tag in tags {
-        ins.execute(params![msg_id, tag])?;
-    }
-    sync_maildir_flag_tags(tx, msg_id, flag_tags)
-}
-
 pub(super) fn insert_incremental_file(
     tx: &Connection,
     item: &mut ParsedFile,
@@ -703,49 +691,6 @@ fn arrival_tags(
         tags.push("spam");
     }
     Ok(tags)
-}
-
-/// The tags Maildir flags say.
-pub(super) const FLAGS: [&str; 4] = ["unread", "flagged", "replied", "deleted"];
-
-fn sync_maildir_flag_tags(
-    tx: &Connection,
-    msg_id: i64,
-    flag_tags: &[&'static str],
-) -> Result<(), MailError> {
-    for synced in FLAGS {
-        if flag_tags.contains(&synced) {
-            tx.execute(
-                "INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)",
-                params![msg_id, synced],
-            )?;
-        } else {
-            tx.execute(
-                "DELETE FROM tags WHERE message_id = ?1 AND tag = ?2",
-                params![msg_id, synced],
-            )?;
-        }
-    }
-    update_message_excluded_mask(tx, msg_id)
-}
-
-/// Recompute `messages.excluded_mask` for a single message from its current tags.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn update_message_excluded_mask(tx: &Connection, msg_id: i64) -> Result<(), MailError> {
-    let mut stmt = tx.prepare_cached("SELECT tag FROM tags WHERE message_id = ?1")?;
-    let rows = stmt.query_map([msg_id], |r| r.get::<_, String>(0))?;
-    let mut tags = Vec::new();
-    for t in rows {
-        tags.push(t?);
-    }
-    let mask = i64::from(excluded_mask_for_tags(&tags));
-    tx.execute(
-        "UPDATE messages SET excluded_mask = ?1 WHERE id = ?2",
-        params![mask, msg_id],
-    )?;
-    Ok(())
 }
 
 /// Parse `(folder, path)` files in parallel: those that could be read, and

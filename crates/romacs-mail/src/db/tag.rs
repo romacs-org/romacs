@@ -2,9 +2,9 @@
 
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
-use crate::db::index::update_message_excluded_mask;
 use crate::db::name::refuse_several;
 use crate::db::search::{params_to_values, parse_for};
+use crate::db::tags::update_message_excluded_mask;
 use crate::db::threads::refresh_one_thread;
 use crate::maildir::{FlagRenames, is_archive_export_folder, plan_flag_rename};
 use crate::model::MailError;
