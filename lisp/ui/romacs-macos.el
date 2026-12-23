@@ -70,10 +70,10 @@ As `ns-control-modifier', or `left' for that variable's value.")
 Romacs's display does not see the Function key, so this has no effect.")
 
 (defvar mac-command-key-is-meta nil
-  "Non-nil makes both Command keys meta, as in Carbon ports.")
+  "Non-nil makes both Command keys meta, as in Carbon Emacs.")
 
 (defvar mac-option-key-is-meta nil
-  "Non-nil makes both Option keys meta, as in Carbon ports.")
+  "Non-nil makes both Option keys meta, as in Carbon Emacs.")
 
 ;; ns-win.el's names for them.
 (with-no-warnings
