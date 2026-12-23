@@ -110,13 +110,25 @@ fn primitive_value(
             // completion (`Vm::write_from_native`).
             let propagated = (p == Primitive::DefvarSetDefault || error == crate::frozen::READ_ONLY || error == crate::quit::ESCAPED)
                 && e.take_propagated_escape();
-            if !propagated && let Some((condition, data)) = e.vm.primitive_condition(p, start, argc, &error) {
-                e.escape = Some(Escape::Signal(condition, data));
+            if propagated {
+                e.error = Some(error);
+            } else {
+                legacy_failed(e, p, start, argc, error);
             }
-            e.error = Some(error);
             None
         }
     }
+}
+
+/// The legacy primitive P's failure ERROR, with the condition its arguments
+/// at START, still on the stack, give it.
+#[cold]
+#[inline(never)]
+pub(super) fn legacy_failed(e: &mut Engine<'_>, p: Primitive, start: usize, argc: usize, error: String) {
+    if let Some((condition, data)) = e.vm.primitive_condition(p, start, argc, &error) {
+        e.escape = Some(Escape::Signal(condition, data));
+    }
+    e.error = Some(error);
 }
 
 /// GNU `Ferror` signals `error` with the formatted message in its data list.

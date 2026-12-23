@@ -6,6 +6,7 @@ use super::{
 use super::calls::invoke_full;
 use super::cold::bind_special;
 use super::continuation::t2_dispatch;
+use super::primitives::legacy_failed;
 use super::symbols::t2_resolve;
 use super::trace::enter_native;
 use super::unwind::uncallable_condition;
@@ -50,7 +51,9 @@ fn slow_target<'x>(e: &mut Engine<'_>, pc: Pc<'x>, function: Value, start: usize
         enter_native::<false>(e, pc, target, start, argc);
         let signal = target == Value::reference(Primitive::Signal as usize, 6);
         if !(argc == 2 || (signal && argc == 1)) {
-            fail(e, "wrong primitive arity");
+            let p = if signal { Primitive::Signal } else { Primitive::Throw };
+            let start = e.frame_base() + start;
+            legacy_failed(e, p, start, argc, "wrong primitive arity".into());
             return Slow::Done;
         }
         if signal {

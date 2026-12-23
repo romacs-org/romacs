@@ -74,6 +74,7 @@ pub(crate) fn reports_subr_arity(p: Primitive) -> bool {
         p,
         Op::Car | Op::Cdr | Op::Cons | Op::Length | Op::Nreverse | Op::Null | Op::Stringp | Op::Eq | Op::Memq | Op::Nth | Op::DeepEqual
             | Op::FormatModeLine | Op::Featurep | Op::Provide | Op::Consp | Op::CarSafe | Op::Symbolp
+            | Op::Apply | Op::Throw | Op::Signal
     )
 }
 
@@ -108,7 +109,7 @@ impl Vm {
         argc: usize,
         error: &str,
     ) -> Option<Fault> {
-        use Primitive::{Append, Length, Member, Memq, Nreverse};
+        use Primitive::{Append, Apply, Length, Member, Memq, Nreverse};
         if error == "wrong primitive arity" && reports_subr_arity(p) {
             return Some(Fault::WrongNumberOfArguments(p.value(), Value::integer(argc).ok()?));
         }
@@ -136,6 +137,12 @@ impl Vm {
                     Fault::Wrong("arrayp", x)
                 })
             }
+            // Fapply measures its last argument with `list_length`.
+            Apply => match self.gnu_tails(arg(argc.checked_sub(1)?)) {
+                TailEnd::Proper(_) => None,
+                TailEnd::Dotted(t) => Some(Fault::Wrong("listp", t)),
+                TailEnd::Circular(t) => Some(Fault::Circular(t)),
+            },
             Memq if error.contains("circular") => self.circular_tail_fault(arg(1)),
             Member if error == "circular list" => self.circular_tail_fault(arg(1)),
             // concat_to_list checks each argument but the last, in order.

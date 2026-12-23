@@ -6,7 +6,7 @@ use super::{
 use super::calls::{LEAF_ENTRY, SYMBOL_LEAF_ENTRY, invoke_full};
 use super::frames::grow_registers;
 use super::poll::drain_after;
-use super::primitives::{invoke_leaf_body, leaf_failed};
+use super::primitives::{invoke_leaf_body, leaf_failed, legacy_failed};
 use super::program::EntryTarget;
 use super::trace::enter_native;
 
@@ -184,8 +184,12 @@ pub(super) fn t2_prepare_apply(
             Err(error) => {
                 // A poll's escape behind the spread's text, raised as
                 // `primitive_value` raises it.
-                if error == crate::quit::ESCAPED { e.take_propagated_escape(); }
-                e.error = Some(error);
+                if error == crate::quit::ESCAPED {
+                    e.take_propagated_escape();
+                    e.error = Some(error);
+                } else {
+                    legacy_failed(e, Primitive::Apply, start, argc, error);
+                }
                 return (std::ptr::null_mut(), 0);
             }
         }

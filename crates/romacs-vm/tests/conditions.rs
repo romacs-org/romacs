@@ -112,3 +112,19 @@ fn condition_properties_are_the_plist() {
     }
 }
 
+fn signalled(vm: &mut Vm, call: &str) -> String {
+    let source = format!("(condition-case e {call} (error e))");
+    vm.eval_source(&source).and_then(romacs_vm::Local::display).unwrap_or_else(|error| panic!("{call}: {error}"))
+}
+
+/// GNU `funcall_subr`: the subr and the count.
+#[test]
+fn a_miscounted_throw_or_signal_names_its_subr() {
+    let mut vm = Vm::new();
+    for (call, function, count) in [
+        ("(throw 'a)", "throw", 1), ("(funcall 'throw)", "throw", 0), ("(apply 'throw '(1 2 3))", "throw", 3),
+        ("(funcall 'signal)", "signal", 0), ("(funcall 'signal 1 2 3)", "signal", 3),
+    ] {
+        assert_eq!(signalled(&mut vm, call), format!("(wrong-number-of-arguments #<subr {function}> {count})"), "{call}");
+    }
+}
