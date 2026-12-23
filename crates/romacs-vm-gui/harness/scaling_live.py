@@ -41,7 +41,8 @@ a chain of timers, each once the host has redisplayed the step before
 (`romacs--redisplay-since-mark': a paint in flight holds the next one
 back), and counts from before the first step to after the last step's
 layout and paint submission; the steps' work includes the redisplay they
-cause.  A GUI measurement is refused
+cause.  A :work-only probe leaves out the wakes that wait for a paint, whose
+number grows with the host's load.  A GUI measurement is refused
 unless the host's diagnostics show a paint submitted (laid out by the
 evaluator) after every step, before the next step's mark or the end mark;
 an :idle probe's steps change nothing shown, so a step a paint followed is
