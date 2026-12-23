@@ -156,6 +156,12 @@ source takes this editor's commands only (`romacs-agent-log--commands-p')."
 (cl-defmethod romacs-agent-log-source-chats ((_source romacs-agent-log-local-source))
   romacs-agent-log--chats)
 
+(defvar romacs-agent--chat-open-function)
+(setq romacs-agent--chat-open-function
+      (lambda (session)
+        (let ((chat (gethash (romacs-agent-id session) romacs-agent-log--chats)))
+          (and (buffer-live-p chat) (buffer-local-value 'romacs-agent-log--session chat)))))
+
 (cl-defmethod romacs-agent-log-source-answers-p ((_source romacs-agent-log-local-source) session event)
   (romacs-agent--auto-answer-p session event))
 
@@ -541,12 +547,29 @@ Set to `romacs-agent-log-mode' when `romacs-agent-log' is loaded.")
               (gethash (gethash "uuid" entry) index)))
       index)))
 
+(defvar romacs-agent-log-prompts-drawn-function #'ignore
+  "Function called in a chat whose `romacs-agent-log--prompts' were drawn
+afresh or have those of earlier turns after them.
+Set when `romacs-agent-log' is loaded.")
+
+(defun romacs-agent-log--recall-moved (recalled)
+  "RECALLED, the cells of the prompts M-p went through, as those of the
+chat's prompts now, up to the same one; as it is while that is not drawn."
+  (let* ((shown (car recalled)) (cells nil)
+         (left (cl-count (car shown) recalled :key #'car :test #'equal)))
+    (if (cl-tailp shown romacs-agent-log--prompts) recalled
+      (cl-loop for cell on romacs-agent-log--prompts do (push cell cells)
+               when (equal (car cell) (car shown)) do (cl-decf left)
+               when (zerop left) return cells
+               finally return recalled))))
+
 (defun romacs-agent-log--draw-above (session from draw)
   "Put above what the current chat shows the turns DRAW draws of SESSION,
 called in a chat of its own: the live end is untouched.  They begin at
 FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-tables--width))
          (text-map romacs-agent-log--text-map)
+         (thinking nil) (prompts nil)
          (text (with-temp-buffer
                  (if romacs-agent-log-page-init-function
                      (funcall romacs-agent-log-page-init-function)
@@ -564,7 +587,12 @@ FROM, nil at the session's start."
                  ;; is settled, and one still waited on has its block at
                  ;; the chat's end (`romacs-agent-log--sync-asks').
                  (dolist (id (mapcar #'romacs-agent-log-ask-id romacs-agent-log--asks)) (romacs-agent-log--settle-ask id))
+                 (setq thinking romacs-agent-log--thinking-applied prompts romacs-agent-log--prompts)
                  (buffer-substring (point-min) romacs-agent-log--end))))
+    (when thinking (romacs-agent-log--ensure-thinking-display))
+    ;; M-p may hold cells of the chat's own: they stay.
+    (setq romacs-agent-log--prompts (nconc romacs-agent-log--prompts prompts))
+    (funcall romacs-agent-log-prompts-drawn-function)
     (save-restriction
       (widen)
       (romacs-agent-log--writing

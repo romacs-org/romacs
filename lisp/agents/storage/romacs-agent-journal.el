@@ -48,8 +48,9 @@ none at all."
 
 (defun romacs-agent--input-transition (event input-seq done-seq driver-state compact-prompt answering)
   "Compute input EVENT's changes from the previous turn and driver state.
-ANSWERING is what the previous turn answered."
-  (let ((steer (> (or input-seq 0) done-seq)))
+ANSWERING is what the previous turn answered.  A turn an exit cut is told
+as an end (DONE-SEQ), but goes on resumed: EVENT's :steer says it is open."
+  (let ((steer (or (plist-get event :steer) (> (or input-seq 0) done-seq))))
     (list :begins (not steer)
           :answering (unless steer (romacs-agent--turn-answers (plist-get event :own) (plist-get event :messages)
                                                               answering))
@@ -110,11 +111,22 @@ run, or a harness whose driver cannot say): unknown."
     (setf (romacs-agent-driver-state session) state)))
 
 (defun romacs-agent--exit-transition (event state input-seq completed-seq per-turn)
-  "Compute an exit EVENT's effect on the turn from its prior state."
+  "Compute an exit EVENT's effect on the turn from its prior state.
+A start that failed has told its own end, and why."
   (list :interrupted (and (not per-turn) (> (or input-seq 0) completed-seq))
-        :failure (unless (eq state 'idle)
+        :failure (unless (memq state '(idle unstarted))
                    (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
         :seq (or (plist-get event :seq) 0)))
+
+(defun romacs-agent--take-launch-end (session event)
+  "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
+A live one of a launch ended already, as by its deadline, corrects that
+end's reason.  Each replayed is its own launch's."
+  (if (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-caught-up session))
+      (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
+        (setf (nth 1 end) (plist-get event :text))
+        nil)
+    (setf (romacs-agent-done-seq session) (plist-get event :seq))))
 
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
@@ -359,18 +371,17 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
     ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
 
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
-  "Sessions loaded from a partial tail whose full turn count is uncounted,
-each to how many turns were told since (`romacs-agent--turns-counted'),
-which a count made meanwhile must not add again.")
+  "Sessions loaded from a partial tail, or made from a row that says none,
+whose turns are uncounted till `romacs-agent--turns-counted' says them.")
 
 (defun romacs-agent--turns-counted (session count)
-  "Say SESSION's turns are COUNT, more than it counted: its records' tail
+  "Say SESSION's turns are COUNT, no fewer than it counted: its records' tail
 alone was read (a long journal's, a cold summary's, a ring's), and the
 turns before it are counted now (a full count, a host's status).  Each
 message it received meanwhile, stamped by the tail's count
 \(`romacs-agent--received'), is stamped by COUNT's instead."
-  (let ((by (- count (romacs-agent-turns session))) (told (gethash session romacs-agent--turns-partial)))
-    (when told (puthash session (+ told by) romacs-agent--turns-partial))
+  (remhash session romacs-agent--turns-partial)
+  (let ((by (- count (romacs-agent-turns session))))
     (setf (romacs-agent-turns session) count
           (romacs-agent-received session)
           (mapcar (lambda (m) (if (plist-get m :turn) (plist-put (copy-sequence m) :turn (+ by (plist-get m :turn))) m))
@@ -394,8 +405,12 @@ prompt a cold summary may not hold."
       (when (and (integerp done) (> done (romacs-agent-completed-seq session)))
         (setf (romacs-agent-completed-seq session) done
               (romacs-agent-done-seq session) done))
-      (when (and (not keep-seq) (integerp turns) (> turns (romacs-agent-turns session)))
+      (when (and (not keep-seq) (integerp turns) (>= turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
+      ;; An older host's says no count, and its ring holds its last turns alone.
+      (unless (or (integerp turns) (gethash session romacs-agent--turns-partial)
+                  (not (romacs-agent--cold-attach-host-p session)))
+        (puthash session 0 romacs-agent--turns-partial))
       (when (integerp request)
         (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request)))
       (when (stringp failed) (setf (romacs-agent-failed session) failed))

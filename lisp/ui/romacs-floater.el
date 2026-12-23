@@ -178,7 +178,7 @@ buffer.  Return non-nil when FRAME was visible."
               :anchor (frame-parameter frame 'romacs-layer-anchor)
               :visible (eq (frame-visible-p frame) t)
               :taking-keys (eq buffer romacs-floater--keys-buffer)
-              :minibuffer (and (fboundp 'romacs--minibuffer-host) (eq frame (romacs--minibuffer-host)))
+              :minibuffer (and (fboundp 'romacs--minibuffer-host) (eq frame (romacs--minibuffer-host frame)))
               :position (frame-position frame)
               :size (cons (frame-text-cols frame) (frame-text-lines frame)))))))
 

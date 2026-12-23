@@ -60,6 +60,8 @@ pub struct SessionRow {
     pub imported_path: Option<String>,
     /// A turn's end is still to be given to its parent (`marks/ID.owed`).
     pub owed: bool,
+    /// The turns its host counted, or `None` when no status says (an older host's).
+    pub turns: Option<i64>,
 }
 
 /// The process whose life a busy row's state depends on: its pid and start time.
@@ -347,6 +349,7 @@ fn build_row(
         harness_session: json_str(manifest, "harnessSession"),
         imported_path: manifest.get("imported").and_then(|v| v.get("path")).and_then(Json::as_str).map(str::to_owned),
         owed: false,
+        turns: status.and_then(|s| json_i64(s, "turns")),
     })
 }
 
@@ -486,7 +489,7 @@ mod tests {
             "claude",
             None,
             Some(6),
-            Some(json!({"harness": "claude", "hostRun": "r1", "state": "idle", "seq": 12, "turnSeq": 5, "doneSeq": 6, "failed": null, "updated": 1_700_000_100.5})),
+            Some(json!({"harness": "claude", "hostRun": "r1", "state": "idle", "seq": 12, "turnSeq": 5, "doneSeq": 6, "turns": 3, "failed": null, "updated": 1_700_000_100.5})),
             1_700_000_100,
         );
         std::fs::write(tmp.path().join("s-claude/host.json"), json!({"ring": true, "hostRun": "r1"}).to_string()).unwrap();
@@ -547,9 +550,11 @@ mod tests {
         assert_eq!(claude.input_seq, Some(5));
         assert_eq!(claude.done_seq, 6);
         assert_eq!(claude.settled_seq, Some(6));
+        assert_eq!(claude.turns, Some(3));
         let codex = read_one(tmp.path(), "s-codex").unwrap().unwrap();
         assert_eq!(codex.state, "waiting-approval");
         assert_eq!(codex.harness, "codex");
+        assert_eq!(codex.turns, None, "a status with no count says none");
         let agy = read_one(tmp.path(), "s-agy").unwrap().unwrap();
         assert_eq!(agy.state, "running");
         assert_eq!(agy.harness, "agy");

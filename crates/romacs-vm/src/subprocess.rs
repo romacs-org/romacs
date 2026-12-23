@@ -148,6 +148,9 @@ pub(crate) struct Table {
     /// The names resolved for the turns that wait on them.
     // CELL(Plain)
     pub resolving: crate::worker_jobs::JobTickets<crate::prim::Resolved>,
+    /// The clients that wait for room at a local listener, by serial. The
+    /// job of one watches its entry, which goes with the process.
+    dialing: BTreeMap<u64, std::sync::Arc<()>>,
 }
 
 /// A `call-process` child between its wait's parks: its descriptors and
@@ -161,9 +164,9 @@ pub(crate) struct ChildWait {
 }
 
 impl Table {
-    /// No channel, no child waited for and no child left to reap.
+    /// No channel, no client dialing, no child waited for and no child left to reap.
     pub(crate) fn is_empty(&self) -> bool {
-        self.channels.is_empty() && self.children.is_empty() && self.waits.is_empty() && self.deleted.is_empty()
+        self.channels.is_empty() && self.children.is_empty() && self.waits.is_empty() && self.deleted.is_empty() && self.dialing.is_empty()
     }
     pub(crate) fn insert_wait(&mut self, child: ChildWait) -> u64 {
         self.next_wait += 1;
@@ -183,6 +186,14 @@ impl Table {
         self.channels.insert(self.next, channel);
         self.next
     }
+    /// A serial for a client that waits to connect, and what its job watches.
+    pub(crate) fn dial(&mut self) -> (u64, std::sync::Weak<()>) {
+        self.next += 1;
+        let client = std::sync::Arc::new(());
+        let watched = std::sync::Arc::downgrade(&client);
+        self.dialing.insert(self.next, client);
+        (self.next, watched)
+    }
     pub(crate) fn get(&self, serial: u64) -> Option<&Channel> {
         self.channels.get(&serial)
     }
@@ -191,6 +202,7 @@ impl Table {
     }
     /// `deactivate_process`: close every descriptor.
     pub(crate) fn remove(&mut self, serial: u64) -> Option<Channel> {
+        self.dialing.remove(&serial);
         self.channels.remove(&serial)
     }
     /// Whether PID, a child handed to the reaper of deleted children, is still
@@ -280,8 +292,8 @@ pub(crate) struct ChildFds {
     pub stderr: Option<OwnedFd>,
 }
 
-/// `emacs_spawn`: `POSIX_SPAWN_SETSID`, default SIGINT/SIGQUIT/SIGPROF, an
-/// empty signal mask, the given descriptors and environment.
+/// `emacs_spawn`: `POSIX_SPAWN_SETSID`, default SIGINT/SIGQUIT/SIGPROF/SIGXFSZ,
+/// an empty signal mask, the given descriptors and environment.
 pub(crate) fn spawn(argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], child: ChildFds, controlling_tty: bool) -> io::Result<i32> {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -332,7 +344,7 @@ pub(crate) fn spawn(argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], child: ChildF
                 // HOST(via process_spawn): spawned by the primitive (prim/leaf/process/spawn.rs)
                 libc::ioctl(0, platform::TIOCSCTTY, 0);
             }
-            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF] {
+            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF, libc::SIGXFSZ] {
                 // HOST(escape): in the forked child before exec: the default dispositions it starts with
                 // HOST(via process_spawn): spawned by the primitive (prim/leaf/process/spawn.rs)
                 libc::signal(signal, libc::SIG_DFL);

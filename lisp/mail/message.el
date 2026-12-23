@@ -4489,7 +4489,16 @@ It should typically alter the sending method in some way or other."
 
 (defun message-send-via-mail (arg)
   "Send the current message via mail."
-  (message-send-mail arg))
+  (let ((buffer (current-buffer)))
+    ;; Marked while it is encoded too: signing can wait and let another send in.
+    (push 'mail message-sent-message-via)
+    (unwind-protect
+        ;; This leaves a mark of its own once the mail is sent.
+        (message-send-mail arg)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (setq message-sent-message-via
+                (cl-remove 'mail message-sent-message-via :count 1)))))))
 
 (defmacro message-check (type &rest forms)
   "Eval FORMS if TYPE is to be checked."

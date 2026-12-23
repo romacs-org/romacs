@@ -44,6 +44,7 @@
 (require 'vc-change-marks)
 (require 'vc-change-syntax)
 (require 'vc-change-hunk)
+(require 'vc-change-patch)
 (require 'vc-change-root)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
@@ -518,7 +519,7 @@ at LINE."
     (vc-change-call change 'change-file-content (list endpoint file)
                      (lambda (out error)
                        (if error (message "%s" error)
-                         (vc-change--show-content out name (expand-file-name file root) line))))))
+                         (vc-change--show-content out name (vc-change-path file root) line))))))
 
 (defun vc-change--visit (entry side line)
   "Show ENTRY's file on SIDE, `base' or `target', of the change, at LINE."
@@ -526,7 +527,7 @@ at LINE."
          (endpoint (if (eq side 'base) (vc-change-base change) (vc-change-target change)))
          (file (if (eq side 'base) (or (plist-get entry :old) (plist-get entry :file)) (plist-get entry :file))))
     (pcase endpoint
-      (:worktree (vc-change--goto (find-file-noselect (expand-file-name file (vc-change-root change))) line))
+      (:worktree (vc-change--goto (find-file-noselect (vc-change-path file (vc-change-root change))) line))
       ('nil (user-error "%s is not in the empty tree" file))
       (_ (vc-change--visit-revision change endpoint file line)))))
 
@@ -605,12 +606,11 @@ With LINES, apply only those body lines (FROM . TO), backward if REVERSE."
 \(when the view took its fingerprint) and, with HUNK, has HUNK's target
 lines where HUNK says: elsewhere, the backend may take an identical block
 out instead."
-  (let* ((root (vc-change-root (vc-change--entry-change entry)))
-         (path (expand-file-name (plist-get entry :file) root)))
+  (let ((root (vc-change-root (vc-change--entry-change entry))))
     (unless (and (or (not (plist-member entry :fingerprint))
                      (equal (plist-get entry :fingerprint) (vc-change--disk-print entry root)))
                  (or (null hunk)
-                     (vc-change--lines-at-p path (plist-get (romacs-section-data hunk) :new)
+                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get (romacs-section-data hunk) :new)
                                             (vc-change--hunk-new-lines hunk))))
       (user-error "%s changed since; refresh the view" (plist-get entry :file)))))
 
@@ -701,26 +701,17 @@ dropped if the view was made again for another change meanwhile."
                                      (t (vc-change-applied view change verb (error-message-string err))))))))
                             t)))))))
 
-(defun vc-change--oid-like-p (listed seen)
-  "Whether SEEN, an object name maybe shortened, names LISTED; a LISTED
-of nil is not known, and matches."
-  (or (null listed) (string-prefix-p seen listed)))
-
 (defun vc-change--moved-on (entry patch)
   "Why ENTRY's file moved on from what the view listed, PATCH (a buffer)
-its patch fetched now, or nil: the file on disk changed, or the patch's
-object names are not ENTRY's."
+its patch fetched now, or nil: the file on disk changed, or the patch is
+not of ENTRY's objects (`vc-change-patch-lists-p')."
   (or (and (plist-member entry :fingerprint)
            (not (equal (plist-get entry :fingerprint)
                        (vc-change--disk-print entry (vc-change-root (vc-change--entry-change entry)))))
            (format "%s changed on disk since; refresh" (plist-get entry :file)))
       (with-current-buffer patch
-        (save-excursion
-          (goto-char (point-min))
-          (and (re-search-forward "^index \\([0-9a-f]+\\)\\.\\.\\([0-9a-f]+\\)" nil t)
-               (not (and (vc-change--oid-like-p (plist-get entry :old-oid) (match-string 1))
-                         (vc-change--oid-like-p (plist-get entry :new-oid) (match-string 2))))
-               (format "%s changed since it was listed; refresh" (plist-get entry :file)))))))
+        (unless (vc-change-patch-lists-p entry)
+          (format "%s changed since it was listed; refresh" (plist-get entry :file))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
   "Apply HUNK of ENTRY's, or the changes of its lines the region covers,
@@ -852,7 +843,7 @@ Report a failed save without interrupting the view that requested it."
 (defun vc-change--disk-print (entry root)
   "ENTRY's file in ROOT as it is on disk now: its size and time, and
 ENTRY's counts."
-  (let ((attributes (file-attributes (expand-file-name (plist-get entry :file) root))))
+  (let ((attributes (file-attributes (vc-change-path (plist-get entry :file) root))))
     (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
           (plist-get entry :added) (plist-get entry :deleted))))
 

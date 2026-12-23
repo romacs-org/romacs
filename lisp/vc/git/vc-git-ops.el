@@ -16,6 +16,8 @@
 (require 'cl-lib)
 (require 'vc-git)
 
+(autoload 'vc-change-path "vc-change-root")
+
 (defconst vc-git--ops-environment
   '("GIT_TERMINAL_PROMPT=0" "GIT_EDITOR=true" "GIT_SEQUENCE_EDITOR=true" "GIT_MERGE_AUTOEDIT=no")
   "What every operation's git runs with: no terminal prompt, no editor.")
@@ -60,15 +62,16 @@ process's sentinel."
 
 (defun vc-git-ops-parse-branches (text)
   "TEXT, `git for-each-ref' lines of REF NUL UPSTREAM NUL WORKTREE NUL
-HEAD NUL AHEAD-BEHIND, as (:name :remote :upstream :worktree :current
-:ahead) plists: :remote non-nil for a remote-tracking branch, :ahead the
-commits it has that HEAD lacks.  A remote's HEAD is left out."
+HEAD NUL AHEAD-BEHIND NUL ID, as (:name :id :remote :upstream :worktree
+:current :ahead) plists: :remote non-nil for a remote-tracking branch,
+:ahead the commits it has that HEAD lacks.  A remote's HEAD is left out."
   (delq nil
         (mapcar (lambda (line)
-                  (pcase-let ((`(,ref ,upstream ,worktree ,head ,counts) (split-string line "\0")))
+                  (pcase-let ((`(,ref ,upstream ,worktree ,head ,counts ,id) (split-string line "\0")))
                     (let ((remote (string-prefix-p "refs/remotes/" ref)))
                       (unless (and remote (string-suffix-p "/HEAD" ref))
                         (list :name (if remote (substring ref 13) (string-remove-prefix "refs/heads/" ref))
+                              :id id
                               :remote remote
                               :upstream (and (not (string-empty-p (or upstream ""))) upstream)
                               :worktree (and (not (string-empty-p (or worktree ""))) worktree)
@@ -84,7 +87,7 @@ the first commit."
   (let* ((join (vc-git--change-join 2 (lambda (results error)
                                         (funcall callback (and results (list :branches (car results) :remotes (cadr results)))
                                                  error))))
-         (stops (list (vc-git--async root '("for-each-ref" "--format=%(refname)%00%(upstream:short)%00%(worktreepath)%00%(HEAD)%00%(ahead-behind:HEAD)"
+         (stops (list (vc-git--async root '("for-each-ref" "--format=%(refname)%00%(upstream:short)%00%(worktreepath)%00%(HEAD)%00%(ahead-behind:HEAD)%00%(objectname)"
                                             "refs/heads" "refs/remotes")
                                      (lambda (out _error)
                                        (funcall join 0 (and out (with-current-buffer out
@@ -133,13 +136,14 @@ error.  Return a stopper."
 
 (cl-defun vc-git-ops-branch-delete (root name callback &key force expect)
   "Start deleting branch NAME in ROOT, even unmerged with FORCE; with
-EXPECT, a commit's id, only while NAME is at it, merged or not.
+EXPECT, a commit's id, only while NAME is at it, merged or not, and
+never the branch a symbolic NAME stands for.
 CALLBACK gets nil or git's error.  Return a stopper."
   (if (not expect)
       (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback)
     (let ((stop nil))
       (setq stop (vc-git--ops-run
-                  root (list "update-ref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
+                  root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
                   (lambda (error)
                     (if error (funcall callback error)
                       ;; Its upstream and the like go with it, as `branch -D' does.
@@ -167,6 +171,17 @@ nil or git's error.  Return a stopper."
                                 (if new (append (list "-b" branch path) (and start (list start)))
                                   (list path branch)))
                    callback))
+
+(defun vc-git-ops-worktree-changes (root callback)
+  "Start listing the files changed in the worktree at ROOT, each untracked
+one too, whatever the configuration hides, sorted.  CALLBACK gets them
+and nil, or nil and an error.  Return a stopper."
+  (vc-git--async root '("status" "--porcelain=v2" "-z" "--untracked-files=all" "--ignore-submodules=none")
+                 (vc-git--change-output
+                  callback (lambda (text)
+                             (sort (seq-uniq (mapcar (lambda (f) (plist-get f :file))
+                                                     (plist-get (vc-git-status-parse text) :files)))
+                                   #'string<)))))
 
 (cl-defun vc-git-ops-worktree-remove (root path callback &key force)
   "Start removing the worktree at PATH of ROOT's repository, even with
@@ -293,28 +308,51 @@ Return a stopper."
                                 (and staged '("--staged")) (and keep-index '("--keep-index")))
                    callback))
 
-(defun vc-git-ops-occupied (tracked others exists)
-  "The paths of TRACKED, a commit's files, that OTHERS, the untracked files
-and directories (ending in a slash) of a worktree, are in the way of: a
-file of the same path, or one in an untracked directory that EXISTS, a
-predicate of a path, finds."
-  (let ((files (make-hash-table :test #'equal)) (dirs nil))
+(defun vc-git--ops-above (path test)
+  "The topmost directory above PATH, no slash after it, that passes TEST."
+  (let ((at -1) (above nil))
+    (while (and (not above) (setq at (string-search "/" path (1+ at))))
+      (when (funcall test (substring path 0 at)) (setq above (substring path 0 at))))
+    above))
+
+(defun vc-git-ops-occupied (tracked others kind)
+  "What of OTHERS, the untracked files and directories (ending in a slash)
+of a worktree, is in the way of TRACKED, a commit's files: what is at a
+file's path or under it, and a file where it needs a directory.  KIND, a
+function of a path in an untracked directory, says what is there: `file',
+`directory' or nil."
+  (let ((ours (make-hash-table :test #'equal)) (files (make-hash-table :test #'equal)) (dirs nil))
+    (dolist (path tracked) (puthash path t ours))
     (dolist (other others) (if (string-suffix-p "/" other) (push other dirs) (puthash other t files)))
-    (seq-filter (lambda (path)
-                  (or (gethash path files)
-                      (and (seq-some (lambda (dir) (string-prefix-p dir path)) dirs) (funcall exists path))))
-                tracked)))
+    (cl-flet ((ours-p (path) (gethash path ours))
+              (file-p (path) (gethash path files))
+              (kind-file-p (path) (eq (funcall kind path) 'file)))
+      (delete-dups
+       (nconc (delq nil (mapcar (lambda (path)
+                                  (if (seq-some (lambda (dir) (string-prefix-p dir path)) dirs)
+                                      (if (funcall kind path) path (vc-git--ops-above path #'kind-file-p))
+                                    (if (file-p path) path (vc-git--ops-above path #'file-p))))
+                                tracked))
+              (seq-filter (lambda (other)
+                            (let ((path (string-remove-suffix "/" other)))
+                              (or (ours-p path) (vc-git--ops-above path #'ours-p))))
+                          others))))))
+
+(defun vc-git--ops-kind (path)
+  "What is at PATH: `file', a link too, `directory' or nil."
+  (when-let* ((attributes (file-attributes path)))
+    (if (eq (file-attribute-type attributes) t) 'directory 'file)))
 
 (defun vc-git-ops-overwritten (root revision callback)
-  "Start listing REVISION's files that untracked files of ROOT, ignored
-ones too, are in the way of: those moving the files to it overwrites.
+  "Start listing the untracked files of ROOT, ignored ones too, in the way
+of REVISION's: those moving the files to it overwrites or removes.
 CALLBACK gets them and nil, or nil and an error.  Return a stopper.  An
 untracked directory is one entry, never walked: a build output's is cheap."
   (let* ((join (vc-git--change-join 2 (lambda (lists error)
                                         (funcall callback
                                                  (and lists (vc-git-ops-occupied
                                                              (car lists) (cadr lists)
-                                                             (lambda (path) (file-exists-p (expand-file-name path root)))))
+                                                             (lambda (path) (vc-git--ops-kind (vc-change-path path root)))))
                                                  error))))
          (paths (lambda (index) (vc-git--change-output (lambda (v e) (funcall join index v e))
                                                        (lambda (text) (split-string text "\0" t)))))

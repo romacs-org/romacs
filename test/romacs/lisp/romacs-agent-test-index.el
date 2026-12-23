@@ -51,7 +51,7 @@
 (cl-defun romacs-agent-test-index-seed
     (root n harness state &key id (at 1700000000) stamp project title parent request
           status status-harness ring host-run notes-only marker journal failed
-          (seen 6) (done 6) settled (input 5) numbered)
+          (seen 6) (done 6) settled (input 5) numbered turns)
   "Seed session N (or ID) in ROOT on disk only (no SQLite)."
   (let* ((id (or id (romacs-agent-test-index-id n)))
          (dir (expand-file-name id root))
@@ -94,6 +94,7 @@
                                         "turnSeq" input "doneSeq" done
                                         "attention" (if (equal status "ask") 1 0)
                                         "failed" (if failed "fixture failure" :null)
+                                        "turns" (or turns :null)
                                         "updated" (float at)))
         (set-file-times file (seconds-to-time (or stamp at)))))
     (when journal

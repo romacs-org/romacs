@@ -21,20 +21,23 @@ non-zero exit, the standard error instead."
   (let* ((default-directory (file-name-as-directory root))
          (out (generate-new-buffer " *vc-git-review*" t))
          (err (generate-new-buffer " *vc-git-review-err*" t)))
-    (make-process
-     :name "vc-git-review" :buffer out :stderr err :noquery t :connection-type 'pipe
-     :command (append (list vc-git-program "--no-optional-locks" "-c" "core.quotepath=false") args)
-     :sentinel (lambda (process _event)
-                 (when (memq (process-status process) '(exit signal))
-                   (let* ((exit (process-exit-status process))
-                          (text (with-current-buffer (if (zerop exit) out err) (buffer-string))))
-                     ;; Standard error can land after the exit: never an
-                     ;; empty failure.
-                     (when (and (/= exit 0) (string-blank-p text))
-                       (setq text (format "%s %s failed (exit %d)" vc-git-program (car args) exit)))
-                     (kill-buffer out)
-                     (kill-buffer err)
-                     (funcall callback exit text)))))))
+    (condition-case failure
+        (make-process
+         :name "vc-git-review" :buffer out :stderr err :noquery t :connection-type 'pipe
+         :command (append (list vc-git-program "--no-optional-locks" "-c" "core.quotepath=false") args)
+         :sentinel (lambda (process _event)
+                     (when (memq (process-status process) '(exit signal))
+                       (let* ((exit (process-exit-status process))
+                              (text (with-current-buffer (if (zerop exit) out err) (buffer-string))))
+                         ;; Standard error can land after the exit: never an
+                         ;; empty failure.
+                         (when (and (/= exit 0) (string-blank-p text))
+                           (setq text (format "%s %s failed (exit %d)" vc-git-program (car args) exit)))
+                         (kill-buffer out)
+                         (kill-buffer err)
+                         (funcall callback exit text)))))
+      (t (let ((kill-buffer-query-functions nil)) (mapc #'kill-buffer (list out err)))
+         (signal (car failure) (cdr failure))))))
 
 (defun vc-git--review-split (text)
   "TEXT's NUL-separated fields, the empty ones kept."
@@ -57,12 +60,13 @@ there is one, else the remote's), else main, else master, else nil."
           ((member "master" heads) "master"))))
 
 (defun vc-git-review-trunk (root callback)
-  "Find ROOT's trunk (`vc-git-review-parse-trunk'), call CALLBACK with it
-or nil."
+  "Find ROOT's trunk (`vc-git-review-parse-trunk'), call CALLBACK with it,
+nil when there is none, or (:error MESSAGE)."
   (vc-git--review-run root '("for-each-ref" "--format=%(refname)%00%(symref)"
                              "refs/remotes/origin/HEAD" "refs/heads/")
                       (lambda (exit text)
-                        (funcall callback (and (zerop exit) (vc-git-review-parse-trunk text))))))
+                        (funcall callback (if (zerop exit) (vc-git-review-parse-trunk text)
+                                            (list :error (string-trim text)))))))
 
 (defun vc-git-review-parse-worktrees (text)
   "The worktrees of TEXT, `git worktree list --porcelain -z' output: each
@@ -130,10 +134,14 @@ commits.  That process is added to HANDLE, the call's list of processes."
                                         :branches branches)))))
     (if (null heads)
         (funcall done nil)
-      (nconc handle
-             (list (vc-git--review-run root (append '("log" "--no-walk=unsorted" "--format=%H%x00%ct%x00%s") heads)
-                                       (lambda (exit text)
-                                         (funcall done (and (zerop exit) (vc-git-review-parse-commits text))))))))))
+      ;; In a sentinel: only CALLBACK hears of a process that cannot start.
+      (condition-case nil
+          (nconc handle
+                 (list (vc-git--review-run root (append '("log" "--no-walk=unsorted" "--format=%H%x00%ct%x00%s") heads)
+                                           (lambda (exit text)
+                                             (funcall done (and (zerop exit) (vc-git-review-parse-commits text)))))))
+        (error (funcall done nil))
+        (quit (funcall done nil) (signal 'quit nil))))))
 
 (defun vc-git-review-work (root trunk callback)
   "Collect ROOT's work in flight against TRUNK, call CALLBACK with it.

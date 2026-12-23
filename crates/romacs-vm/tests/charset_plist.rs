@@ -34,3 +34,10 @@ fn charset_plist_lazy_roots_survive_moving_gc() {
     vm.collect_garbage();
     assert_eq!(eval(&mut vm, "(charset-plist 'ascii)"), "(\"retained\")", "charset plist must be traced and forwarded");
 }
+
+#[test]
+fn sort_charsets_refuses_a_circular_list_as_gnu_does() {
+    let mut vm = Vm::new();
+    assert_eq!(eval(&mut vm, "(let ((c (list 'ascii))) (setcdr c c) (condition-case e (sort-charsets c) (error (list (car e) (eq (car (cdr e)) c)))))"),
+               "(circular-list t)");
+}

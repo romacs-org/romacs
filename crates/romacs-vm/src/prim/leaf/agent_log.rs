@@ -304,6 +304,7 @@ impl Leaf<'_> {
             self.opt_str(row.harness_session.as_deref()),
             self.opt_str(row.imported_path.as_deref()),
             Value::integer(row.owed).map_err(Fault::Error)?,
+            opt_i(row.turns)?,
         ];
         Ok(self.vm.list_value(&fields))
     }

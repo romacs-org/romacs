@@ -126,7 +126,7 @@ fn render_frame_window_contents_to_surface(
 /// Acquire the swapchain texture, then take the frame to draw onto it.
 fn acquire_frame(
     renderer: &WgpuRenderer,
-    native: &GuiFrameNativeWindowState,
+    native: &mut GuiFrameNativeWindowState,
     render: &mut GuiFrameRenderState,
     device_lost: &mut crate::render_thread::device_loss::DeviceLossDetector,
     mapping: PresentMapping,
@@ -146,6 +146,7 @@ fn acquire_frame(
             surface::acquire_current_texture(surface, device_lost, render.emacs_frame_id)
         })?
     };
+    native.renewed_at = None;
     let frame = render
         .take_current_frame_for_render(&acquired, renderer.frame_sample())
         .ok_or(FrameRenderFailure::AwaitingContent)?;
@@ -160,7 +161,7 @@ fn acquire_frame(
 
 fn render_reserved(
     renderer: &mut WgpuRenderer,
-    native: &GuiFrameNativeWindowState,
+    native: &mut GuiFrameNativeWindowState,
     render: &mut GuiFrameRenderState,
     device_lost: &mut crate::render_thread::device_loss::DeviceLossDetector,
     mapping: PresentMapping,
