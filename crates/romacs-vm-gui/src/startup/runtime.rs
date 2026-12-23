@@ -1,6 +1,5 @@
-//! Locate the runtime tree, assemble its Lisp search paths and load GUI extensions.
+//! Locate the runtime tree and assemble its Lisp search paths.
 use crate::lisp_layout;
-use romacs_vm::Vm;
 
 /// The Lisp tree for this process; see [`lisp_dir_from`].
 pub fn lisp_dir() -> std::path::PathBuf {
