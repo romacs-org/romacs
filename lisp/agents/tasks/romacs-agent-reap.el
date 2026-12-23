@@ -525,9 +525,9 @@ say so: its end then goes to its parent as it would have."
   (when (and (eql (romacs-agent-tools--moving-p session) seq)
              (eq (romacs-agent-loaded (romacs-agent-id session)) session))
     (cond ((not (romacs-agent--limit-allowed-p session))
-           (when (plist-get (romacs-agent-limited session) :moving-to)
-             (romacs-agent-tools--withdraw-move session))
-           (romacs-agent-tools--not-moved session nil))
+           (if (plist-get (romacs-agent-limited session) :moving-to)
+               (romacs-agent--discard-limit-switch session)
+             (romacs-agent-tools--not-moved session nil)))
           ;; One asked meanwhile (romacs_task_switch, or a move a restart
           ;; cut): it decides first, unless it never comes to it.
           ((romacs-agent-pending-selection session)

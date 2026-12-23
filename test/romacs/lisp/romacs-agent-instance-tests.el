@@ -454,13 +454,24 @@ conversation is in `one'; `told' collects what a task is told."
             (romacs-agent-tools--room-back (concat name "2"))
             (should (equal resumed (and (eq stop 'reaped) '(move own))))))))))
 
+(defmacro romacs-agent-instance-tests--each-harness (&rest body)
+  "Exercise BODY for each harness with a pair of accounts."
+  (declare (indent 0))
+  `(dolist (harness '(claude codex agy))
+     (romacs-agent-instance-tests--with
+       (let* ((name (symbol-name harness))
+              (romacs-agent-providers (list (cons name one) (cons (concat name "2") two))))
+         (setf (romacs-agent-harness session) harness (romacs-agent-provider session) name)
+         (romacs-agent--manifest session nil)
+         ,@body))))
+
 (ert-deftest romacs-agent-instance-sleep-restores-only-the-refused-turn ()
-  (romacs-agent-instance-tests--with
+  (romacs-agent-instance-tests--each-harness
     (let ((romacs-agent-tools--resumes (make-hash-table :test #'eq)))
-      (setf (romacs-agent-done-seq session) 9 (romacs-agent-limited session) '(:provider "claude" :model "fable"))
+      (setf (romacs-agent-done-seq session) 9 (romacs-agent-limited session) (list :provider name :model "fable"))
       (romacs-agent--set-stopped session 'reaped)
       (romacs-agent-tools--keep-resume session 4100000000)
-      (dolist (case '((9 "claude" 8 t) (10 "claude" 8 nil) (9 "claude2" 8 nil) (9 "claude" 10 nil)))
+      (dolist (case `((9 ,name 8 t) (10 ,name 8 nil) (9 ,(concat name "2") 8 nil) (9 ,name 10 nil)))
         (let* ((manifest (romacs-agent--manifest-of session))
                (cold (romacs-agent--of-manifest (romacs-agent-dir session) manifest)))
           (setf (romacs-agent-provider cold) (nth 1 case))
@@ -486,15 +497,17 @@ conversation is in `one'; `told' collects what a task is told."
         (should (equal (romacs-agent-provider session) name))))))
 
 (ert-deftest romacs-agent-instance-stop-vetoes-pending-restart ()
-  (romacs-agent-instance-tests--with
+  (romacs-agent-instance-tests--each-harness
     (let ((romacs-agent--resume-function (lambda (&rest _) (ert-fail "Resumed after Stop"))))
-      (setf (romacs-agent-limited session) '(:provider "claude" :moving 9)
-            (romacs-agent-pending-selection session) '(:state restarting :provider "claude2" :stopped t))
+      (setf (romacs-agent-limited session) (list :provider name :moving 9)
+            (romacs-agent-pending-selection session) (list :state 'restarting :provider (concat name "2") :stopped t))
       (romacs-agent--set-stopped session t)
       (cl-letf (((symbol-function 'romacs-agent--relaunch-gone-p) #'always))
         (romacs-agent--restarted session))
+      (should-not (romacs-agent-pending-selection session))
+      (should-not (romacs-agent-tools--moving-p session))
       (should-not (romacs-agent-queue session))
-      (should (equal (romacs-agent-provider session) "claude")))))
+      (should (equal (romacs-agent-provider session) name)))))
 
 (ert-deftest romacs-agent-instance-agy-requires-relevant-room ()
   (dolist (model '("claude" "gpt-5" "gemini"))
@@ -528,8 +541,9 @@ conversation is in `one'; `told' collects what a task is told."
 
 (ert-deftest romacs-agent-instance-stalled-move-releases-parent ()
   (dolist (state '(armed restarting retargeted))
-    (romacs-agent-instance-tests--with
-      (let ((romacs-agent-room-check-interval nil) timers late (wakes 0))
+    (romacs-agent-instance-tests--each-harness
+      (let* ((romacs-agent-room-check-interval nil) timers late (wakes 0) (starts 0)
+             (romacs-agent--resume-function (lambda (&rest _) (cl-incf starts))))
         (cl-letf (((symbol-function 'romacs-agent-tools--hand-on) (lambda (_) (cl-incf wakes)))
                   ((symbol-function 'romacs-agent--selection-attachment) (lambda (_) 'attached))
                   ((symbol-function 'romacs-agent--stop-then) (lambda (_ then) (setq late then)))
@@ -541,16 +555,20 @@ conversation is in `one'; `told' collects what a task is told."
           (should timers)
           (pcase state
             ('armed (setf (plist-get (romacs-agent-pending-selection session) :state) 'armed))
-            ('retargeted (romacs-agent-select session "sonnet" nil "claude")))
+            ('retargeted (romacs-agent-select session "sonnet" nil name)))
           (setf (plist-get (romacs-agent-limited session) :moving-since) 0)
           (apply #'romacs-agent-tools--hand-over (pop timers))
           (should-not (romacs-agent-tools--moving-p session))
           (should (= wakes 1))
           (if (eq state 'retargeted)
               (should (equal (plist-get (romacs-agent-pending-selection session) :model) "sonnet"))
-            (should-not (romacs-agent-pending-selection session))
+            (if (eq state 'armed)
+                (should-not (romacs-agent-pending-selection session))
+              (should (equal (plist-get (romacs-agent-pending-selection session) :provider) name)))
+            (should (zerop starts))
             (funcall late)
-            (should (equal (romacs-agent-provider session) "claude"))
+            (should (= starts (if (eq state 'armed) 0 1)))
+            (should (equal (romacs-agent-provider session) name))
             (should-not (romacs-agent-queue session))
             (should (= wakes 1))))))))
 
