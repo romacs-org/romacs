@@ -21,7 +21,7 @@
 (declare-function romacs--remote-drain-watches "remote.rs" ())
 (declare-function romacs--proc-make "process.rs" (name))
 (declare-function romacs--proc-set "process.rs" (proc slot value))
-(declare-function romacs--remove-unstarted-child "process-creation" (proc made-stderr))
+(declare-function romacs-remove-unstarted-child "process-creation" (proc made-stderr))
 
 (defvar tramp-version)
 
@@ -127,7 +127,7 @@ as GNU TRAMP tags it."
         (romacs--remote-proc-spawn proc (expand-file-name default-directory) command
                                    (romacs-remote--process-environment)
                                    (and use-pty 80) (and use-pty 24) stderrproc)
-      (romacs--remove-unstarted-child
+      (romacs-remove-unstarted-child
        proc (unless (processp (plist-get contact :stderr)) stderrproc)))
     proc))
 
