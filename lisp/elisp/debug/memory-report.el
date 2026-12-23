@@ -35,7 +35,7 @@
 
 ;;;###autoload
 (defun memory-report ()
-  "Generate a report of how Emacs is using memory.
+  "Generate a report of how Romacs is using memory.
 
 This report is approximate, and will commonly over-count memory
 usage by variables, because shared data structures will usually
@@ -57,7 +57,7 @@ by counted more than once."
         summaries details)
     (message "Gathering data...done")
     (erase-buffer)
-    (insert (propertize "Estimated Emacs Memory Usage\n\n" 'face 'bold))
+    (insert (propertize "Estimated Romacs Memory Usage\n\n" 'face 'bold))
     (dolist (report reports)
       (if (listp report)
           (push report summaries)

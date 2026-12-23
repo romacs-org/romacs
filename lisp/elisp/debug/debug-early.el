@@ -98,7 +98,7 @@ of the build process."
   "Print an error message with a backtrace of active Lisp function calls.
 The output stream used is the value of `standard-output'.
 
-The Emacs core calls this function after an error has been
+The Lisp core calls this function after an error has been
 signaled, and supplies two ARGS.  These are the symbol
 `error' (which is ignored) and a cons of the error symbol and the
 error data.
@@ -107,10 +107,7 @@ error data.
 available during the early parts of the build process.  It is
 superseded by `debug' after enough Lisp has been loaded to
 support the latter, except in batch mode which always uses
-`debug-early'.
-
-\(In versions of Emacs prior to Emacs 29, no backtrace was
-available before `debug' was usable.)"
+`debug-early'."
   (debug--early (car (cdr args)) #'debug-early)))	; The error object.
 
 (defalias 'debug-early--handler         ;Called from C.

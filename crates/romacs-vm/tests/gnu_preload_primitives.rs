@@ -204,14 +204,30 @@ fn face_attribute_setter_validates_like_gnu() {
     compare(&refs);
 }
 
+/// Each record of a DOC file: its header (kind and name) and the `(fn ...)`
+/// line that gives a function's arguments.
+fn doc_records(doc: &[u8]) -> Vec<(String, Option<String>)> {
+    doc.split(|&b| b == 0x1f).map(|record| {
+        let record = String::from_utf8_lossy(record);
+        let mut lines = record.lines();
+        let header = lines.next().unwrap_or_default().to_owned();
+        (header, lines.rfind(|line| line.starts_with("(fn")).map(str::to_owned))
+    }).collect()
+}
+
 #[test]
-fn doc_file_is_the_pinned_gnu_build_artifact() {
-    // etc/DOC is GNU's own make-docfile output for the pinned build; its
-    // offsets are what internal-subr-documentation reports.
+fn doc_file_documents_what_the_pinned_gnu_build_does() {
+    // The texts are Romacs's own (ledger/divergences LISP-OWN-NAME-BUILTINS);
+    // the records, their order and the argument lists are make-docfile's.
     let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let installed = std::path::Path::new(&oracle).parent().unwrap().join("../share/emacs/32.0.50/etc/DOC");
     let ours = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../etc/DOC");
-    assert_eq!(std::fs::read(ours).unwrap(), std::fs::read(installed).unwrap(), "etc/DOC differs from the pinned GNU build");
+    let (ours, gnu) = (doc_records(&std::fs::read(ours).unwrap()), doc_records(&std::fs::read(installed).unwrap()));
+    assert!(gnu.len() > 2900, "GNU's DOC has {} records", gnu.len());
+    for (at, (ours, gnu)) in ours.iter().zip(&gnu).enumerate() {
+        assert_eq!(ours, gnu, "etc/DOC record {at} differs from the pinned GNU build's");
+    }
+    assert_eq!(ours.len(), gnu.len(), "etc/DOC has another number of records than the pinned GNU build's");
 }
 
 #[test]

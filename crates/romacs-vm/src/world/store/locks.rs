@@ -162,7 +162,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn world_at(name: &str) -> World {
-        let store = std::env::temp_dir().join(format!("romacs-store-{}-{name}", std::process::id()));
+        // A store refuses a symlink on its way, as macOS's /var is.
+        let store = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-store-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&store);
         private_store(&store).unwrap();
         World { store, key: [0xaa; 32], recipe: vec![format!("consumer {name}")] }

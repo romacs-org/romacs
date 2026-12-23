@@ -504,7 +504,7 @@ upward from the mode line."
   "The frame and glass setting the layer's look was last made for.")
 
 (defun romacs-complete--look (frame)
-  "Make FRAME glass (`romacs-layer-glass'), else GNU's square border,
+  "Make FRAME glass (`romacs-layer-glass'), else the plain square border,
 when the setting changed."
   (let ((look (list frame romacs-layer-glass)))
     (unless (equal look romacs-complete--looks)

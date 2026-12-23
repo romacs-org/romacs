@@ -281,12 +281,7 @@ This is a list of regexps and regexp matches."
   :group 'message-news
   :group 'message-headers
   :link '(custom-manual "(message)Message Headers")
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-ignored-mail-headers
   "^\\([GF]cc\\|Resent-Fcc\\|Xref\\|X-Draft-From\\|X-Gnus-Agent-Meta-Information\\):"
@@ -302,12 +297,7 @@ It's best to delete old Path and Date headers before posting to avoid
 any confusion."
   :group 'message-interface
   :link '(custom-manual "(message)Superseding")
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-subject-re-regexp
   (mail--wrap-re-regexp
@@ -632,12 +622,7 @@ Done before generating the new subject of a forward."
   :version "24.4"
   :group 'message-interface
   :link '(custom-manual "(message)Resending")
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-forward-ignored-headers "^Content-Transfer-Encoding:\\|^X-Gnus"
   "All headers that match this regexp will be deleted when forwarding a message.
@@ -647,12 +632,7 @@ In addition, see `message-forward-included-mime-headers'.
 This may also be a list of regexps."
   :version "21.1"
   :group 'message-forwarding
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-forward-included-headers
   '("^From:" "^Subject:" "^Date:" "^To:" "^Cc:")
@@ -668,12 +648,7 @@ When forwarding messages as MIME, but when
 `message-forward-included-mime-headers' take precedence."
   :version "27.1"
   :group 'message-forwarding
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-forward-included-mime-headers
   '("^Content-Type:" "^MIME-Version:")
@@ -686,12 +661,7 @@ When forwarding messages as MIME, but when
 `message-forward-included-mime-headers' take precedence."
   :version "28.1"
   :group 'message-forwarding
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-ignored-cited-headers "."
   "Delete these headers from the messages you yank."
@@ -1318,12 +1288,6 @@ It is a vector of the following headers:
 (defvar message-postpone-actions nil
   "A list of actions to be performed after postponing a message.")
 
-(define-widget 'message-header-lines 'text
-  "All header lines must be LFD terminated."
-  :format "%{%t%}:%n%v"
-  :valid-regexp "^\\'"
-  :error "All header lines must be newline terminated")
-
 (defcustom message-default-headers ""
   "Header lines to be inserted in outgoing messages.
 This can be set to a string containing or a function returning
@@ -1334,7 +1298,7 @@ called and its result is inserted."
   :group 'message-headers
   :link '(custom-manual "(message)Message Headers")
   :type '(choice
-          (message-header-lines :tag "String")
+          string
           (function :tag "Function")))
 
 (defcustom message-default-mail-headers
@@ -1354,14 +1318,14 @@ called and its result is inserted."
   :group 'message-headers
   :group 'message-mail
   :link '(custom-manual "(message)Mail Headers")
-  :type 'message-header-lines)
+  :type 'string)
 
 (defcustom message-default-news-headers ""
   "A string of header lines to be inserted in outgoing news articles."
   :group 'message-headers
   :group 'message-news
   :link '(custom-manual "(message)News Headers")
-  :type 'message-header-lines)
+  :type 'string)
 
 ;; Note: could use /usr/ucb/mail instead of sendmail;
 ;; options -t, and -v if not interactive.
@@ -1439,7 +1403,7 @@ If nil, Message won't auto-save, whether or not Gnus is running."
 
 (defcustom message-default-charset (and (not enable-multibyte-characters)
 					'iso-8859-1)
-  "Default charset used in non-MULE Emacsen.
+  "Default charset used without MULE.
 If nil, you might be asked to input the charset."
   :version "21.1"
   :group 'message
@@ -1887,8 +1851,7 @@ Like `mail-user-agent' (which see), this specifies the package you prefer
 to use for composing and sending email messages.
 The value can be anything accepted by `mail-user-agent', and in addition
 it can be nil or t.  If the value is nil, use the Gnus native Mail User
-Agent (MUA); if it is t, use the value of `mail-user-agent'.
-For more about mail user agents, see Info node `(emacs)Mail Methods'"
+Agent (MUA); if it is t, use the value of `mail-user-agent'."
   :version "22.1"
   :type '(radio (const :tag "Gnus native"
 		       :format "%t\n"
@@ -1896,7 +1859,7 @@ For more about mail user agents, see Info node `(emacs)Mail Methods'"
 		(const :tag "`mail-user-agent'"
 		       :format "%t\n"
 		       t)
-		(function-item :tag "Default Emacs mail"
+		(function-item :tag "Default mail"
 			       :format "%t\n"
 			       sendmail-user-agent)
 		(function :tag "Other"))
@@ -2783,7 +2746,7 @@ Point is left at the beginning of the narrowed-to region."
 (defun message-info (&optional arg)
   "Display the Message manual.
 
-Prefixed with one \\[universal-argument], display the Emacs MIME
+Prefixed with one \\[universal-argument], display the MIME
 manual.  With two \\[universal-argument]'s, display the EasyPG or
 PGG manual, depending on the value of `mml2015-use'."
   (interactive "p")
@@ -3069,7 +3032,7 @@ Consider adding this function to `message-header-setup-hook'"
 (defcustom message-strip-special-text-properties t
   "Strip special properties from the message buffer.
 
-Emacs has a number of special text properties which can break message
+Romacs has a number of special text properties which can break message
 composing in various ways.  If this option is set, message will strip
 these properties from the message composition buffer.  However, some
 packages requires these properties to be present in order to work.
@@ -4154,7 +4117,7 @@ This function uses `mail-citation-hook' if that is non-nil."
 The optional FROM, and DATE are strings containing the contents of
 the From header and the Date header respectively.
 
-The optional TZ is omitted or nil for Emacs local time, t for
+The optional TZ is omitted or nil for local time, t for
 Universal Time, `wall' for system wall clock time, or a string as
 in the TZ environment variable.  It can also be a list (as from
 `current-time-zone') or an integer (as from `decode-time')
@@ -8753,11 +8716,7 @@ headers.  If FORCE, insert new field even if NEW-VALUE is empty."
  'message-recipients-without-full-name
  "Recipients are simplified by default" "27.1")
 (defcustom message-recipients-without-full-name
-  (list "ding@gnus.org"
-	"bugs@gnus.org"
-	"emacs-devel@gnu.org"
-	"emacs-pretest-bug@gnu.org"
-	"bug-gnu-emacs@gnu.org")
+  nil
   "Mail addresses that have no full name.
 Used in `message-simplify-recipients'."
   :type '(choice (const :tag "None" nil)
@@ -8924,9 +8883,9 @@ used to take the screenshot."
 (defun message-mailto (&optional url subject body file-attachments)
   "Command to parse command line mailto: links.
 This is meant to be used for MIME handlers: Setting the handler
-for \"x-scheme-handler/mailto;\" to \"emacs -f message-mailto %u\"
-will then start up Emacs ready to compose mail.  For emacsclient use
-  emacsclient -e \\='(message-mailto \"%u\")'
+for \"x-scheme-handler/mailto;\" to \"romacs -f message-mailto %u\"
+will then start up Romacs ready to compose mail.  For a server session use
+  romacs --server NAME -e \\='(message-mailto \"%u\")'
 
 To facilitate the use of this function within window systems that
 provide message subject, body and attachments independent of URL

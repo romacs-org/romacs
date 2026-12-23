@@ -1253,8 +1253,8 @@ If HANDLES is non-nil, use it instead reparsing the buffer."
     ["Validate MML" mml-validate t]
     ["Preview" mml-preview t]
     "----"
-    ["Emacs MIME manual" (lambda () (interactive) (message-info 4))
-     :help "Display the Emacs MIME manual"]
+    ["MIME manual" (lambda () (interactive) (message-info 4))
+     :help "Display the MIME manual"]
     ["EasyPG manual" (lambda () (interactive) (require 'mml2015) (message-info mml2015-use))
      :visible (and (boundp 'mml2015-use) (equal mml2015-use 'epg))
      :help "Display the EasyPG manual"]))
@@ -1602,8 +1602,6 @@ Should be adopted if code in `message-send-mail' is changed."
 
 (defvar mml-preview-buffer nil)
 
-(autoload 'widget-button-press "wid-edit" nil t)
-(declare-function widget-event-point "wid-edit" (event))
 ;; Called after message-mail-p, which autoloads message.
 (declare-function message-news-p                "message" ())
 (declare-function message-options-set-recipient "message" ())
@@ -1675,14 +1673,6 @@ shows it.  If RAW, display the raw encoded MIME message instead."
       (setq buffer-read-only t)
       (local-set-key "q" (lambda () (interactive) (kill-buffer nil)))
       (local-set-key "=" (lambda () (interactive) (delete-other-windows)))
-      (local-set-key (kbd "RET")
-		     (lambda ()
-		       (interactive)
-		       (widget-button-press (point))))
-      (local-set-key [mouse-2]
-		     (lambda (event)
-		       (interactive "@e")
-		       (widget-button-press (widget-event-point event) event)))
       ;; FIXME: Buffer is in article mode, but most tool bar commands won't
       ;; work.  Maybe only keep the following icons: search, print, quit
       (goto-char (point-min))))

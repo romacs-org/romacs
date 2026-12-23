@@ -1,4 +1,4 @@
-;;; ls-lisp.el --- emulate insert-directory completely in Emacs Lisp  -*- lexical-binding: t -*-
+;;; ls-lisp.el --- emulate insert-directory completely in Lisp  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1992, 1994, 2000-2026 Free Software Foundation, Inc.
 
@@ -63,7 +63,7 @@
 
 
 (defgroup ls-lisp nil
-  "Emulate the ls program completely in Emacs Lisp."
+  "Emulate the ls program completely in Lisp."
   :version "21.1"
   :group 'dired)
 
@@ -80,7 +80,7 @@
 	((memq system-type '(hpux usg-unix-v berkeley-unix))
 	 'UNIX))	; very similar to GNU
   ;; Anything else defaults to nil, meaning GNU.
-  "Platform to emulate: GNU (default), macOS, MS-Windows, UNIX.
+  "Platform to emulate: GNU ls (default), macOS, MS-Windows, UNIX.
 Corresponding value is one of: nil, `MacOS', `MS-Windows', `UNIX'.
 Set this to your preferred value; it need not match the actual platform
 you are using.
@@ -92,7 +92,7 @@ Rather, it controls the default values for some variables that do:
 If you change this variable directly (without using customize)
 after loading `ls-lisp', you should use `ls-lisp-set-options' to
 update the dependent variables."
-  :type '(choice (const :tag "GNU" nil)
+  :type '(choice (const :tag "GNU ls" nil)
 		 (const MacOS)
 		 (const MS-Windows)
 		 (const UNIX))
@@ -119,7 +119,7 @@ A value of nil means use ordinary string comparison (see `compare-strings')
 for sorting files.  A non-nil value uses `string-collate-lessp' instead,
 which more closely emulates what GNU `ls' does.
 
-On GNU/Linux systems, if the locale's codeset specifies UTF-8, as
+On Linux systems, if the locale's codeset specifies UTF-8, as
 in \"en_US.UTF-8\", the collation order follows the Unicode
 Collation Algorithm (UCA), which places together file names that
 differ only in punctuation characters.  On MS-Windows, customize
@@ -133,7 +133,7 @@ similar behavior."
 (defcustom ls-lisp-UCA-like-collation t
   "Non-nil means force ls-lisp use a collation order compatible with UCA.
 
-UCA is the Unicode Collation Algorithm.  GNU/Linux systems automatically
+UCA is the Unicode Collation Algorithm.  Linux systems automatically
 follow it in their string-collation routines if the locale specifies
 UTF-8 as its codeset.  On MS-Windows, customize this option to a non-nil
 value to get similar behavior.
@@ -178,7 +178,7 @@ If emulation is MacOS then default is nil;
 if emulation is MS-Windows then default is `(links)' if platform is
 Windows NT/2K, nil otherwise;
 if emulation is UNIX then default is `(links uid)';
-if emulation is GNU then default is `(links uid gid)'."
+when emulating GNU ls the default is `(links uid gid)'."
   :set-after '(ls-lisp-emulation)
   ;; Functionality suggested by Howard Melman <howard@silverstream.com>
   :type '(set (const :tag "Show Link Count" links)
@@ -190,7 +190,7 @@ if emulation is GNU then default is `(links uid gid)'."
 (defcustom ls-lisp-use-insert-directory-program
   (not (memq system-type '(ms-dos windows-nt android)))
   "Non-nil causes ls-lisp to revert back to using `insert-directory-program'.
-This is useful on platforms where ls-lisp is dumped into Emacs, such as
+This is useful on platforms where ls-lisp is dumped into Romacs, such as
 Microsoft Windows, but you would still like to use a program to list
 the contents of a directory."
   :type 'boolean
@@ -200,7 +200,7 @@ the contents of a directory."
 ;;;###autoload
 (defcustom ls-lisp-support-shell-wildcards t
   "Non-nil means ls-lisp treats file patterns as shell wildcards.
-Otherwise they are treated as Emacs regexps (for backward compatibility)."
+Otherwise they are treated as Lisp regexps (for backward compatibility)."
   :type 'boolean
   :group 'ls-lisp)
 
@@ -328,7 +328,7 @@ Leaves point after the inserted text.  This is an internal function
 optionally called by the `ls-lisp.el' version of `insert-directory'.
 It is called recursively if the -R switch is used.
 SWITCHES is a *list* of characters.  TIME-INDEX is the time index into
-file-attributes according to SWITCHES.  WILDCARD-REGEXP is nil or an *Emacs
+file-attributes according to SWITCHES.  WILDCARD-REGEXP is nil or a *Lisp
 regexp*.  FULL-DIRECTORY-P means file is a directory and SWITCHES does
 not contain `d', so that a full listing is expected."
   (if (or (and wildcard-regexp
@@ -553,7 +553,7 @@ Responds to the window width as ls should but may not!"
 Case is significant if `ls-lisp-ignore-case' is nil.
 Uses `string-collate-lessp' if `ls-lisp-use-string-collate' is non-nil,
 `compare-strings' otherwise.
-On GNU/Linux systems, if the locale specifies UTF-8 as the codeset,
+On Linux systems, if the locale specifies UTF-8 as the codeset,
 the sorting order will place together file names that differ only
 by punctuation characters, like `.emacs' and `emacs'.  To have a
 similar behavior on MS-Windows, customize `ls-lisp-UCA-like-collation'
@@ -879,7 +879,7 @@ falling back to environment variables LC_ALL, LC_TIME, and LANG."
     (format " %7s" (file-size-human-readable file-size))))
 
 (defun ls-lisp--sanitize-switches (switches)
-  "Convert long options of GNU \"ls\" to their short form.
+  "Convert GNU ls long options to their short form.
 Conversion is done only for flags supported by ls-lisp.
 Long options not supported by ls-lisp are removed.
 Supported options are: A a B C c F G g h i n R r S s t U u v X.

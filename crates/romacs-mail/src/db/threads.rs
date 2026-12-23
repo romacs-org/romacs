@@ -1,7 +1,8 @@
 //! Thread union-find construction and maintained `threads` / `thread_tags` rollups.
 
+use crate::db::name;
 use crate::model::{EXCLUDED_TAGS, MailError};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, params, params_from_iter};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Union-Find over integer node indices for linking messages into threads.
@@ -50,11 +51,36 @@ impl DisjointSet {
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn rebuild_all_threads_in(tx: &Connection) -> Result<(), MailError> {
-    let rows = load_thread_edges(tx)?;
+    let rows = load_thread_edges(tx, None)?;
     let built = compute_thread_assignments(&rows);
     apply_thread_assignments(tx, &built.updates)?;
+    tx.execute("DELETE FROM message_refs", [])?;
     save_dangling_refs(tx, &built.dangling)?;
     rebuild_thread_rollups_in(tx)
+}
+
+/// Group the messages of `threads` again, as an index made anew would: some
+/// have other links now, or are gone with what they linked.  Returns those
+/// threads and the ones their messages are in now, each once.
+///
+/// # Errors
+/// Returns `MailError::Db` on `SQLite` failure.
+pub fn regroup_threads(tx: &Connection, mut threads: Vec<i64>) -> Result<Vec<i64>, MailError> {
+    if threads.is_empty() {
+        return Ok(threads);
+    }
+    let rows = load_thread_edges(tx, Some(&threads))?;
+    let built = compute_thread_assignments(&rows);
+    apply_thread_assignments(tx, &built.updates)?;
+    let mut drop = tx.prepare_cached("DELETE FROM message_refs WHERE message_id = ?1")?;
+    for row in &rows {
+        drop.execute([row.id])?;
+    }
+    save_dangling_refs(tx, &built.dangling)?;
+    threads.extend(built.updates.into_iter().map(|(_, thread)| thread));
+    threads.sort_unstable();
+    threads.dedup();
+    Ok(threads)
 }
 
 struct EdgeRow {
@@ -64,14 +90,16 @@ struct EdgeRow {
     references_ids: String,
 }
 
-fn load_thread_edges(conn: &Connection) -> Result<Vec<EdgeRow>, MailError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, message_id, in_reply_to, references_ids FROM messages ORDER BY id ASC",
-    )?;
-    let iter = stmt.query_map([], |row| {
+fn load_thread_edges(conn: &Connection, threads: Option<&[i64]>) -> Result<Vec<EdgeRow>, MailError> {
+    let of = threads.map_or("", |_| "WHERE thread_id IN (SELECT value FROM json_each(?1))");
+    let threads = threads.map(serde_json::to_string).transpose()?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, name, in_reply_to, references_ids FROM messages {of} ORDER BY id ASC",
+    ))?;
+    let iter = stmt.query_map(params_from_iter(threads), |row| {
         Ok(EdgeRow {
             id: row.get(0)?,
-            message_id: row.get(1)?,
+            message_id: name::message_id(&row.get::<_, String>(1)?).unwrap_or_default().to_owned(),
             in_reply_to: row.get(2)?,
             references_ids: row.get(3)?,
         })
@@ -154,14 +182,11 @@ fn resolve_min_thread_ids(rows: &[EdgeRow], dsu: &mut DisjointSet) -> Vec<(i64, 
 }
 
 fn save_dangling_refs(tx: &Connection, dangling: &[(String, i64)]) -> Result<(), MailError> {
-    tx.execute("DELETE FROM message_refs", [])?;
-    {
-        let mut stmt = tx.prepare_cached(
-            "INSERT OR IGNORE INTO message_refs (ref_mid, message_id) VALUES (?1, ?2)",
-        )?;
-        for (ref_mid, msg_id) in dangling {
-            stmt.execute(params![ref_mid, msg_id])?;
-        }
+    let mut stmt = tx.prepare_cached(
+        "INSERT OR IGNORE INTO message_refs (ref_mid, message_id) VALUES (?1, ?2)",
+    )?;
+    for (ref_mid, msg_id) in dangling {
+        stmt.execute(params![ref_mid, msg_id])?;
     }
     Ok(())
 }
@@ -399,7 +424,8 @@ pub fn resolve_incremental_thread(
     references: &[String],
 ) -> Result<(i64, Vec<i64>), MailError> {
     let mut linked_threads = Vec::new();
-    let mut by_mid = tx.prepare_cached("SELECT thread_id FROM messages WHERE message_id = ?1")?;
+    let same = name::mails_with_id(tx, message_id)?;
+    linked_threads.extend(same.into_iter().filter(|(id, _)| *id != msg_db_id).map(|(_, thread)| thread));
     let mut by_ref = tx.prepare_cached(
         "SELECT DISTINCT m.thread_id
          FROM message_refs r
@@ -413,8 +439,8 @@ pub fn resolve_incremental_thread(
         if target.is_empty() {
             continue;
         }
-        if let Ok(tid) = by_mid.query_row([target], |r| r.get::<_, i64>(0)) {
-            linked_threads.push(tid);
+        if let Some((_, thread)) = name::mails_with_id(tx, target)?.first() {
+            linked_threads.push(*thread);
         } else {
             let siblings = by_ref.query_map(params![target, msg_db_id], |r| r.get::<_, i64>(0))?;
             for tid in siblings {

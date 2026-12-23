@@ -1,4 +1,4 @@
-;;; thread.el --- Thread support in Emacs Lisp -*- lexical-binding: t -*-
+;;; thread.el --- Thread support in Lisp -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2018-2026 Free Software Foundation, Inc.
 
@@ -99,7 +99,7 @@ An EVENT has the format
     (switch-to-buffer buf)))
 ;; This command can be destructive if they don't know what they are
 ;; doing.  Kids, don't try this at home!
-;;;###autoload (put 'list-threads 'disabled "Beware: manually canceling threads can ruin your Emacs session.")
+;;;###autoload (put 'list-threads 'disabled "Beware: manually canceling threads can ruin your session.")
 
 (defun thread-list--timer-func (buffer)
   "Revert BUFFER and set a timer to do it again."

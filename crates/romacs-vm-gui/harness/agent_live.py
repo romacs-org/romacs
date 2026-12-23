@@ -408,7 +408,7 @@ def session(args, base):
         result = {'edited': edited, 'evaluated': evaluated, 'approval': approval, 'interrupt_s': round(interrupt_s, 2),
                   'attached_after_reshow': attached,
                   'chat_has': {**{k: k in chat for k in ('❯ say hello', 'hello from the fake harness',
-                                                         '⚠ The agent wants to run Bash', 'touch approved.txt',
+                                                         'The agent asked to run Bash', 'touch approved.txt',
                                                          '✓ allowed by you',
                                                          # An eval's answer, on its row.
                                                          '⇒ 42')},
@@ -2585,7 +2585,7 @@ def mcp_tour(args, base):
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
                 'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},
                 'romacs_task_adopt': {'taskId': 'tour'}, 'romacs_task_answer': {'taskId': 'tour', 'requestId': 'tour'},
-                'romacs_task_renew': {}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
+                'romacs_task_renew': {}, 'romacs_task_objective': {'objective': 'tour'}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
                 **{name: arguments for name, (arguments, _, _) in relay.items()},
             }
             answered, errors, protocol, silent = {}, {}, {}, []
@@ -2663,7 +2663,7 @@ def mcp_tour(args, base):
                         # The relay has no calling session, watched unit or source tree.
                         and all(n in checked or n in ('romacs_call_outcome', 'romacs_restart_request',
                                                      'romacs_task_watch',
-                                                     'romacs_task_reply', 'romacs_task_renew', 'romacs_task_answer',
+                                                     'romacs_task_reply', 'romacs_task_renew', 'romacs_task_answer', 'romacs_task_objective',
                                                      'romacs_task_adopt') for n in errors)
                         and task is not None)
         return result

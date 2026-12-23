@@ -493,7 +493,7 @@ values will be applied to the corresponding directory subtrees."
   "Non-nil to consider submodules part of the parent project.
 
 After changing this variable (using Customize or .dir-locals.el)
-you might have to restart Emacs to see the effect."
+you might have to restart Romacs to see the effect."
   :type 'boolean
   :version "28.1"
   :package-version '(project . "0.2.0"))
@@ -2740,7 +2740,7 @@ Otherwise, use the face `help-key-binding' in the prompt."
 
 ;;;###autoload
 (defun project-switch-project (dir)
-  "\"Switch\" to another project by running an Emacs command.
+  "\"Switch\" to another project by running a Romacs command.
 The available commands are presented as a dispatch menu
 made from `project-switch-commands'.
 
@@ -2783,7 +2783,7 @@ would otherwise have the same name."
   "Whether to show current project name and Project menu on the mode line.
 This feature requires the presence of the following item in
 `mode-line-format': `(project-mode-line project-mode-line-format)'; it
-is part of the default mode line beginning with Emacs 30.  When the
+is part of the default mode line.  When the
 value is `non-remote', show the project name only for local files."
   :type '(choice (const :tag "Don't show project on mode line" nil)
                  (const :tag "Show project only for local files" non-remote)

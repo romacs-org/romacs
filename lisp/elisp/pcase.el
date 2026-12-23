@@ -143,7 +143,7 @@ bound earlier in the pattern by a SYMBOL pattern.
 Additional patterns can be defined using `pcase-defmacro'.
 
 See Info node `(elisp) Pattern-Matching Conditional' in the
-Emacs Lisp manual for more information and examples."
+Lisp manual for more information and examples."
   (declare (indent 1) (debug (form &rest (pcase-PAT body))))
   ;; We want to use a weak hash table as a cache, but the key will unavoidably
   ;; be based on `exp' and `cases', yet `cases' is a fresh new list each time
@@ -826,33 +826,6 @@ a specific leaf type.  Which bit represents which type is unspecified.")
       (if (funcall (cadr pat) elem)
 	  '(:pcase--succeed . nil)
 	'(:pcase--fail . nil))))))
-
-(defun pcase--split-member (elems pat)
-  ;; FIXME: The new pred-based member code doesn't do these optimizations!
-  ;; Based on pcase--split-equal.
-  (cond
-   ;; The same match (or a match of membership in a superset) will
-   ;; give the same result, but we don't know how to check it.
-   ;; (???
-   ;;  '(:pcase--succeed . nil))
-   ;; A match for one of the elements may succeed or fail.
-   ((and (eq (car-safe pat) 'quote) (member (cadr pat) elems))
-    nil)
-   ;; A different match will fail if this one succeeds.
-   ((and (eq (car-safe pat) 'quote)
-         ;; (or (integerp (cadr pat)) (symbolp (cadr pat))
-         ;;     (consp (cadr pat)))
-         )
-    '(:pcase--fail . nil))
-   ((and (eq (car-safe pat) 'pred)
-         (symbolp (cadr pat))
-         (get (cadr pat) 'side-effect-free)
-	 (ignore-errors
-	   (let ((p (cadr pat)) (all t))
-	     (dolist (elem elems)
-	       (unless (funcall p elem) (setq all nil)))
-	     all)))
-    '(:pcase--succeed . nil))))
 
 (defun pcase--split-pred (vars upat pat)
   "Indicate the overlap or mutual-exclusion between UPAT and PAT.

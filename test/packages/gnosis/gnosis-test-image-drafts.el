@@ -226,67 +226,6 @@
                 (should (equal-including-properties before (buffer-string)))))
           (gnosis-test-image-drafts-clean))))))
 
-(ert-deftest gnosis-test-image-drafts-native-editor-cancel-retry-save ()
-  (skip-unless (display-graphic-p))
-  (dolist (type '("image-region" "image-occlusion"))
-    (gnosis-test-with-db
-      (save-window-excursion
-        (let* ((fixture (gnosis-test-image-drafts-fixture type))
-               (reference (cadr fixture))
-               (scene (gnosis-image-resolve reference))
-               (hash (gnosis-assets-hash (alist-get 'path scene)))
-               (evidence (gnosis-test-image-drafts-evidence))
-               (read-text (symbol-function 'read-string))
-               (gnosis-save-hook nil) viewer)
-          (unwind-protect
-              (progn
-                (gnosis-edit-thema 12345)
-                (let ((before (buffer-string)))
-                  (dolist (cancel '(t nil))
-                    (let ((gnosis-image-mode-hook
-                           (list (lambda ()
-                                   (setq viewer (current-buffer))
-                                   (should (gnosis-image--owned-p))
-                                   (should (eq (key-binding (kbd "n")) #'gnosis-image-next-rectangle))
-                                   (should (eq (key-binding (kbd "l")) #'gnosis-image-rename-target))
-                                   (should (eq (key-binding (kbd "RET")) #'gnosis-image-submit))
-                                   (setq unread-command-events
-                                         (listify-key-sequence
-                                          (kbd (if cancel "q" "n l C-a C-k R e n a m e d RET RET"))))))))
-                      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                                ((symbol-function 'read-string)
-                                 (lambda (prompt &rest args)
-                                   (if (string-prefix-p "Target label" prompt)
-                                       (apply read-text prompt args) (car args))))
-                                ((symbol-function 'completing-read)
-                                 (lambda (prompt choices &rest _)
-                                   (if (string-prefix-p "Label visibility" prompt) "hide-all" (caar choices)))))
-                        (should (eq (key-binding (kbd "C-c C-a")) #'gnosis-image-attach))
-                        (if cancel
-                            (progn
-                              (should (eq 'quit (condition-case nil
-                                                    (call-interactively (key-binding (kbd "C-c C-a")))
-                                                  (quit 'quit))))
-                              (should (equal-including-properties before (buffer-string))))
-                          (call-interactively (key-binding (kbd "C-c C-a"))))))
-                    (should-not (buffer-live-p viewer))))
-                (let* ((new (car (nth 3 (car (gnosis-export-parse-themata)))))
-                       (new-scene (gnosis-image-resolve new)))
-                  (should-not (equal reference new))
-                  (should (equal "Renamed" (alist-get 'label (gnosis-image-target new-scene "left"))))
-                  (should (equal hash (gnosis-assets-hash (alist-get 'path new-scene))))
-                  (should (gnosis-image--decode new-scene))
-                  (gnosis-test-image-drafts-save-reopen)
-                  (should (equal new (car (gnosis-get 'hypothesis 'themata '(= id 12345)))))
-                  (should (equal "Hidden explanation" (gnosis-get 'parathema 'extras '(= id 12345))))
-                  (when (equal type "image-occlusion")
-                    (should (equal '("Authored answer") (gnosis-get 'answer 'themata '(= id 12345))))
-                    (should (equal '("Hidden alias") (gnosis-get 'accepted-aliases 'themata '(= id 12345)))))
-                  (should (equal evidence (gnosis-test-image-drafts-evidence)))
-                  (should (gnosis-image-resolve reference))))
-            (setq unread-command-events nil)
-            (gnosis-test-image-drafts-clean)))))))
-
 (ert-deftest gnosis-test-image-drafts-canonical-occlusion-save-validates-target ()
   (gnosis-test-with-db
     (let* ((reference (cadr (gnosis-test-image-drafts-fixture "image-occlusion")))

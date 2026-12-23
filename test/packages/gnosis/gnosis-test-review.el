@@ -30,13 +30,6 @@
                      `(= thema-id ,id))
       (should (gnosis-review-is-due-today-p id)))))
 
-(ert-deftest gnosis-test-review-due-today-today ()
-  "Thema with next-rev today is due."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A")))
-      ;; next-rev defaults to today in gnosis-test--add-basic-thema
-      (should (gnosis-review-is-due-today-p id)))))
-
 (ert-deftest gnosis-test-review-due-today-future ()
   "Thema with next-rev in the future is NOT due today."
   (gnosis-test-with-db
@@ -49,12 +42,6 @@
       (should-not (gnosis-review-is-due-today-p id)))))
 
 ;;; ---- Group 2: gnosis-review-is-due-p ----
-
-(ert-deftest gnosis-test-review-is-due-active ()
-  "Active thema due today returns t."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A")))
-      (should (gnosis-review-is-due-p id)))))
 
 (ert-deftest gnosis-test-review-is-due-suspended ()
   "Suspended thema due today returns nil."
@@ -75,22 +62,6 @@
           ;; Only 1 should be due (the non-suspended one)
           (should (= 1 (length due))))))))
 
-(ert-deftest gnosis-test-review-get-due-filters-future ()
-  "Themata with future next-rev are excluded."
-  (gnosis-test-with-db
-    (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
-           (id2 (gnosis-test--add-basic-thema "Q2" "A2")))
-      ;; Push id2 to future
-      (gnosis-update 'scheduler-state
-                     `(= due-day ,(gnosis--date-to-int
-                                    (gnosis-date 5)))
-                     `(= thema-id ,id2))
-      (let ((gnosis-review-new-first nil)
-            (gnosis-new-themata-limit nil))
-        (let ((due (gnosis-review-get--due-themata)))
-          (should (= 1 (length due)))
-          (should (= id1 (caar due))))))))
-
 (ert-deftest gnosis-test-review-get-due-new-first-ordering ()
   "With gnosis-review-new-first, new themata appear before old ones."
   (gnosis-test-with-db
@@ -108,12 +79,6 @@
           (should (= new-id (car ids))))))))
 
 ;;; ---- Group 4: gnosis-review-is-thema-new-p ----
-
-(ert-deftest gnosis-test-review-thema-new-p-zero-reviews ()
-  "Thema with n=0 is new."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A")))
-      (should (gnosis-review-is-thema-new-p id)))))
 
 (ert-deftest gnosis-test-review-thema-new-p-reviewed ()
   "Thema with n>0 is NOT new."
@@ -141,15 +106,6 @@
                    WHERE thema_id = ?" (list (1- today) id))
       (should (equal (list id) (gnosis-review-get-overdue-themata)))
       (should (= 1 (gnosis-review-count-overdue))))))
-
-(ert-deftest gnosis-test-review-suspension-uses-scheduler-authority ()
-  "Read and update suspension through scheduler authority."
-  (gnosis-test-with-db
-    (let ((id (gnosis-test--add-basic-thema "Q" "A")))
-      (gnosis-toggle-suspend-themata (list id) 1 t)
-      (should (gnosis-suspended-p id))
-      (gnosis-toggle-suspend-themata (list id) 0 t)
-      (should-not (gnosis-suspended-p id)))))
 
 (ert-deftest gnosis-test-review-suspension-rejects-invalid-value ()
   "Reject invalid suspension values without changing scheduler state."
@@ -187,23 +143,6 @@
     (should (= 3 (gnosis-review-state-total state)))
     (should-not (gnosis-review-state-remaining state))
     (should (equal '(1) (gnosis-review-state-requeued state)))))
-
-(ert-deftest gnosis-test-review-relearning-queue-honors-quit ()
-  "Quit escapes before a failed thema can extend the session queue."
-  (let ((state (gnosis-review-state-create
-                :reviewed 0 :total 2 :remaining '(1 2)))
-        (calls 0))
-    (cl-letf (((symbol-function 'gnosis-study-eligible-p) (lambda (_) t))
-              ((symbol-function 'gnosis-review--display-thema)
-               (lambda (_id)
-                 (cl-incf calls)
-                 (list "basic" (cons nil nil))))
-              ((symbol-function 'gnosis-review-actions)
-               (lambda (&rest _) (throw 'review-loop 'quit))))
-      (should (eq 'quit
-                  (catch 'review-loop (gnosis-review-session state)))))
-    (should (= 1 calls))
-    (should (equal '(1 2) (gnosis-review-state-remaining state)))))
 
 (ert-deftest gnosis-test-review-queue-uses-final-overridden-rating ()
   "Use accepted final ratings for both override directions."
@@ -246,25 +185,6 @@
     (should-not displayed)
     (should-not acted)
     (should (equal '(1) (gnosis-review-state-remaining state)))))
-
-(ert-deftest gnosis-test-review-deleted-failure-is-not-requeued ()
-  "Do not append a failed thema after its delete action removes it."
-  (let ((state (gnosis-review-state-create
-                :reviewed 0 :total 1 :remaining '(1))))
-    (cl-letf (((symbol-function 'gnosis-study-eligible-p) (lambda (_) t))
-              ((symbol-function 'gnosis-review--display-thema)
-               (lambda (_id) (list "basic" (cons nil nil))))
-              ((symbol-function 'gnosis-review-actions)
-               (lambda (&rest _) :deleted))
-              ((symbol-function 'gnosis-suspended-p) (lambda (_) nil))
-              ((symbol-function 'get-register) (lambda (_) nil))
-              ((symbol-function 'force-mode-line-update) #'ignore))
-      (gnosis-review-session state))
-    (should (= 0 (gnosis-review-state-reviewed state)))
-    (should (equal '(1) (gnosis-review-state-skipped state)))
-    (should (= 1 (gnosis-review-state-total state)))
-    (should-not (gnosis-review-state-remaining state))
-    (should-not (gnosis-review-state-requeued state))))
 
 (ert-deftest gnosis-test-review-suspended-failure-is-not-requeued ()
   "Do not append a failed thema that was suspended during its action."

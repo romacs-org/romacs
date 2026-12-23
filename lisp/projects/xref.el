@@ -234,9 +234,7 @@ line, in the same group (corresponding to the case of multiple
 locations on one line), the summaries are concatenated in the
 Xref output buffer.  Consequently, any code that creates xref
 values should take care to slice the summary values when several
-locations point to the same line.
-
-This behavior is new in Emacs 28.")
+locations point to the same line.")
   location)
 
 (xref--defstruct (xref-match-item
@@ -487,10 +485,7 @@ focus on the Xref buffer's window.
 `move' means to only move point to the first result.
 This variable also affects commands similar to `xref-find-references',
 such as `xref-find-references-at-mouse', `xref-find-apropos',
-and `project-find-regexp'.
-
-Please be careful when changing the value if you are using Emacs 27
-or earlier: it can break `dired-do-find-regexp-and-replace'."
+and `project-find-regexp'."
   :type '(choice (const :tag "Jump" t)
                  (const :tag "Show" show)
                  (const :tag "Move point only" move)
@@ -505,7 +500,7 @@ The following functions that can be used as this variable's value
 are predefined:
 
 - `xref-global-history'
-    Return a single, global history used across the entire Emacs
+    Return a single, global history used across the entire Romacs
     session.  This is the default.
 - `xref-window-local-history'
     Return separate xref histories, one per window.  Allows
@@ -513,7 +508,7 @@ are predefined:
     xref history is created for every new window."
   :type '(radio
           (function-item :tag "Per-window history" xref-window-local-history)
-          (function-item :tag "Global history for Emacs session"
+          (function-item :tag "Global history for Romacs session"
                          xref-global-history)
           (function :tag "Other"))
   :version "29.1"
@@ -535,7 +530,7 @@ are predefined:
   "(BACKWARD-STACK . FORWARD-STACK) of markers to visited Xref locations.")
 
 (defun xref-global-history (&optional new-value)
-  "Return the xref history that is global for the current Emacs session.
+  "Return the xref history that is global for the current Romacs session.
 
 Override existing value with NEW-VALUE if NEW-VALUE is set."
   (if new-value
@@ -2010,7 +2005,7 @@ output of this command when the backend is etags."
     (xref--find-xrefs pattern 'apropos newpat nil)))
 
 (defun xref-apropos-regexp (pattern)
-  "Return an Emacs regexp from PATTERN similar to `apropos'."
+  "Return a Romacs regexp from PATTERN similar to `apropos'."
   (apropos-parse-pattern
    (if (string-equal (regexp-quote pattern) pattern)
        ;; Split into words

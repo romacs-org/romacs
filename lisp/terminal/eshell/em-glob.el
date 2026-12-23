@@ -394,7 +394,7 @@ syntax.  Things that are not supported are:
    foo<1-10>   numeric ranges
    foo~x(a|b)  (a|b) will be interpreted as a predicate/modifier list
 
-Mainly they are not supported because file matching is done with Emacs
+Mainly they are not supported because file matching is done with Romacs
 regular expressions, and these cannot support the above constructs."
   (eshell-expand-glob (eshell-parse-glob-string glob)))
 

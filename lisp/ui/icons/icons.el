@@ -44,7 +44,7 @@
 
 (defcustom icon-preference '(image emoji symbol text)
   "List of icon types to use, in order of preference.
-Emacs will choose the icon of the highest preference possible
+Romacs will choose the icon of the highest preference possible
 on the current display, and \"degrade\" gracefully to an icon
 type that's available."
   :version "29.1"
@@ -65,7 +65,7 @@ the type, and the rest are icons of that type.  Valid types are
 
 KEYWORDS specify additional information.  Valid keywords are:
 
-`:version': The first Emacs version to include this icon; this is
+`:version': The first version to include this icon; this is
 mandatory.
 
 `:group': The customization group the icon belongs in; this is
@@ -105,9 +105,6 @@ If OBJECT is an icon, return the icon properties."
     (unless props
       (user-error "%s is not a valid icon" icon))
     (nth 2 props)))
-
-(defun icons--spec (icon)
-  (nth 1 (iconp icon)))
 
 (defun icons--copy-spec (spec)
   (mapcar #'copy-sequence spec))

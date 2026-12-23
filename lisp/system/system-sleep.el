@@ -144,7 +144,7 @@ block."
 (defun system-sleep-block-sleep (&optional why allow-display-sleep)
   "Inhibit system idle sleep.
 Optional WHY is a string that identifies a sleep block to system utility
-commands that inspect system-wide blocks.  WHY defaults to \"Emacs\".
+commands that inspect system-wide blocks.  WHY defaults to \"Romacs\".
 
 Optional ALLOW-DISPLAY-SLEEP, when non-nil, allows the display to sleep
 or a screen saver to run while the system idle sleep is blocked.  The
@@ -155,18 +155,18 @@ it to `system-sleep-unblock-sleep' to unblock its associated block.
 
 Return nil if system sleep cannot be inhibited.
 
-Note: All active blocks are released when the Emacs process dies.
+Note: All active blocks are released when the Romacs process dies.
 Despite this, you should unblock your blocks when your processing is
 complete.  See `with-system-sleep-block' for an easy way to do that."
   (when system-sleep--back-end
-    (system-sleep--block-sleep (or why "Emacs") allow-display-sleep)))
+    (system-sleep--block-sleep (or why "Romacs") allow-display-sleep)))
 
 ;;;###autoload
 (defun system-sleep-unblock-sleep (token)
   "Unblock the system sleep block associated with TOKEN.
 Return non-nil TOKEN was unblocked, or nil if not.
 In the unlikely event that unblock fails, the block will be released
-when the Emacs process dies."
+when the Romacs process dies."
   (when system-sleep--back-end
     (system-sleep--unblock-sleep token)))
 
@@ -299,7 +299,7 @@ The default is \"sleep\" which is compatible with the other supported
                   :keep-fd
                   system-sleep--dbus-sleep-inhibitor-types
                   dbus-service-emacs
-                  "Emacs sleep event watcher"
+                  "Romacs sleep event watcher"
                   "delay"))))
         (t
          (when system-sleep--dbus-delay-lock
@@ -456,7 +456,7 @@ The default is \"sleep\" which is compatible with the other supported
                 (remq token system-sleep--sleep-block-tokens)))
         (if (ns-unblock-system-sleep (cdr (plist-get token :token)))
             t
-          (warn "Unable to unblock system sleep (blocks are released when Emacs dies)")
+          (warn "Unable to unblock system sleep (blocks are released when Romacs dies)")
           nil))
     (warn "Unknown `system-sleep' sleep token")
     nil))
@@ -467,8 +467,6 @@ The default is \"sleep\" which is compatible with the other supported
 (declare-function w32-block-system-sleep "w32fns.c")
 (declare-function w32-unblock-system-sleep "w32fns.c")
 (declare-function w32-system-sleep-block-count "w32fns.c")
-
-(defvar system-sleep--w32-sleep-block-count 0)
 
 (cl-defmethod system-sleep--enable (&context
                                     (system-sleep--back-end (eql 'w32)))
@@ -503,7 +501,7 @@ The default is \"sleep\" which is compatible with the other supported
             (warn "Unable to unblock system sleep (no active tokens)")
           (if (w32-unblock-system-sleep)
               t
-            (warn "Unable to unblock system sleep (blocks are released when Emacs dies)")
+            (warn "Unable to unblock system sleep (blocks are released when Romacs dies)")
             nil)))
     (warn "Unknown `system-sleep' sleep token")
     nil))

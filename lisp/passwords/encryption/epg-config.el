@@ -97,7 +97,7 @@ Pinentry invocation.  The value should be the symbol `error',
 meanings.
 
 A particularly useful mode is `loopback', which redirects all
-Pinentry queries to the caller, so Emacs can query passphrase
+Pinentry queries to the caller, so Romacs can query passphrase
 through the minibuffer, instead of external Pinentry program."
   :type '(choice (const nil)
 		 (const ask)
@@ -130,7 +130,7 @@ The first element of each entry is protocol symbol, which is
 either `OpenPGP' or `CMS'.  The second element is a symbol where
 the executable name is remembered.  The rest of the entry is an
 alist mapping executable names to the minimum required version
-suitable for the use with Emacs.")
+suitable for use with Romacs.")
 
 (defconst epg-config--configuration-constructor-alist
   '((OpenPGP . epg-config--make-gpg-configuration)

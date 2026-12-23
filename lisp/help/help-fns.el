@@ -141,7 +141,7 @@ To edit the value of a variable, use \\[describe-variable] to
 display a \"*Help*\" buffer, move point after the text
 \"Its value is\" and type \\`e' to invoke `help-fns-edit-variable'.
 
-Values that aren't readable by the Emacs Lisp reader can't be
+Values that aren't readable by the Lisp reader can't be
 edited even if this option is enabled."
   :type 'boolean
   :group 'help
@@ -899,43 +899,6 @@ the C sources, too."
              (function-get function 'disabled))
     (insert "  This function is disabled.\n")))
 
-(defun help-fns--first-release-override (symbol type)
-  "The first release defining SYMBOL of TYPE, or nil.
-TYPE indicates the namespace and is `fun' or `var'."
-  (let* ((sym-rel-file (expand-file-name "symbol-releases.eld" data-directory))
-         (tuples
-          (with-temp-buffer
-            (ignore-errors
-              (insert-file-contents sym-rel-file)
-              (goto-char (point-min))
-              (read (current-buffer))))))
-    (unless (cl-every (lambda (x) (and (= (length x) 3) (stringp (car x))))
-                      tuples)
-      (error "Bad %s format" sym-rel-file))
-    (car (rassoc (list type symbol) tuples))))
-
-(add-hook 'help-fns-describe-function-functions
-          #'help-fns--mention-first-function-release)
-(add-hook 'help-fns-describe-variable-functions
-          #'help-fns--mention-first-variable-release)
-
-(defun help-fns--mention-first-function-release (object)
-  (help-fns--mention-first-release object 'fun))
-
-(defun help-fns--mention-first-variable-release (object)
-  ;; Don't output anything if we've already output the :version from
-  ;; the `defcustom'.
-  (unless (memq 'help-fns--customize-variable-version
-                help-fns--activated-functions)
-    (help-fns--mention-first-release object 'var)))
-
-(defun help-fns--mention-first-release (object type)
-  (when (symbolp object)
-    (when-let* ((first (help-fns--first-release-override object type)))
-      (with-current-buffer standard-output
-        (insert (format "  Probably introduced at or before Emacs version %s.\n"
-                        first))))))
-
 (declare-function shortdoc-display-group "shortdoc")
 (declare-function shortdoc-function-groups "shortdoc")
 
@@ -1269,28 +1232,19 @@ If ANY-SYMBOL is non-nil, don't insist the symbol be bound."
         0)))
 
 (defun describe-variable-custom-version-info (variable &optional type)
-  (let ((custom-version (get variable 'custom-version))
-	(cpv (get variable 'custom-package-version))
+  (let ((cpv (get variable 'custom-package-version))
         (type (or type "variable"))
 	(output nil))
-    (if custom-version
-	(setq output
-	      (format "  This %s was introduced, or its default value was changed, in\n  version %s of Emacs.\n"
-                      type custom-version))
-      (when cpv
-	(let* ((package (car-safe cpv))
-	       (version (if (listp (cdr-safe cpv))
-			    (car (cdr-safe cpv))
-			  (cdr-safe cpv)))
-	       (pkg-versions (assq package customize-package-emacs-version-alist))
-	       (emacsv (cdr (assoc version pkg-versions))))
-	  (if (and package version)
-	      (setq output
-		    (format (concat "  This %s was introduced, or its default value was changed, in\n  version %s of the %s package"
-				    (if emacsv
-					(format " that is part of Emacs %s" emacsv))
-				    ".\n")
-			    type version package))))))
+    (when cpv
+      (let* ((package (car-safe cpv))
+	     (version (if (listp (cdr-safe cpv))
+			  (car (cdr-safe cpv))
+			(cdr-safe cpv))))
+	(if (and package version)
+	    (setq output
+		  (format (concat "  This %s was introduced, or its default value was changed, in\n"
+				  "  version %s of the %s package.\n")
+			  type version package)))))
     output))
 
 ;;;###autoload
@@ -1534,7 +1488,7 @@ of a variable, to display a \"*Help*\" buffer, move point to
 the variable's value, usually after the text \"Its value is\", and
 type \\`e' to invoke this command.
 
-Values that aren't readable by the Emacs Lisp reader can't be edited
+Values that aren't readable by the Lisp reader can't be edited
 by this command."
   (declare (completion ignore))
   (interactive)
@@ -2312,19 +2266,18 @@ is enabled in the Help buffer."
       (buffer-string))))
 
 
-;; Widgets.
+;; Buttons, and what else a package shows for clicking.
 
 (defvar describe-widget-functions
-  '(button-describe widget-describe)
+  '(button-describe)
   "A list of functions for `describe-widget' to call.
 Each function should take one argument, a buffer position, and return
 non-nil if it described a widget at that position.")
 
 ;;;###autoload
 (defun describe-widget (&optional pos)
-  "Display a buffer with information about a widget.
-You can use this command to describe buttons (e.g., the links in a *Help*
-buffer), editable fields of the customization buffers, etc.
+  "Display a buffer with information about a widget, such as a button.
+You can use this command to describe the links in a *Help* buffer.
 
 Interactively, click on a widget to describe it, or hit RET to describe the
 widget at point.

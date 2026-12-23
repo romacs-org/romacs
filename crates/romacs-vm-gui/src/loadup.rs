@@ -99,15 +99,7 @@ pub struct FormFailure {
 /// Returns an error for unbalanced lists, a top-level atom or string,
 /// or a load site whose file name is not a literal string.
 pub fn load_sites(source: &str) -> Result<(Vec<Span>, Vec<Site>), String> {
-    scan_forms(source, true)
-}
-
-/// Read top-level form spans `(start, end, line)` without interpreting nested load calls.
-///
-/// # Errors
-/// Returns an error for unbalanced lists or a top-level atom or string.
-pub fn form_spans(source: &str) -> Result<Vec<Span>, String> {
-    scan_forms(source, false).map(|(spans, _)| spans)
+    scan_forms(source)
 }
 
 /// The wrapper every rewritten load site calls. Plain functions only, defined
@@ -154,7 +146,7 @@ fn rewrite(form_text: &str, offset: usize, sites: &[Site]) -> String {
 /// Returns an error when the root cannot be resolved or an entry has
 /// subdirectories outside the domain reproduced by [`apply_subdirs`].
 pub fn installed_load_path(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let dir = dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
+    let dir = dir.canonicalize().map_err(|e| format!("Lisp directory {}: {e}", dir.display()))?;
     if !crate::lisp_layout::gnu_original(&dir) { return Ok(vec![]); }
     let (path, _, skipped) = apply_subdirs(vec![dir.to_string_lossy().into_owned()], &dir);
     if let Some((entry, why)) = skipped.first() { return Err(format!("subdirs.el of {entry}: {why}")); }

@@ -33,7 +33,6 @@
 (defgroup image-dired-dired nil
   "Dired specific commands for Image-Dired."
   :prefix "image-dired-dired-"
-  :link '(info-link "(emacs) Image-Dired")
   :group 'image-dired)
 
 (define-obsolete-variable-alias 'image-dired-append-when-browsing

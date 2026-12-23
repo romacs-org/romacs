@@ -347,7 +347,7 @@ prompt open, make it take its keys and show their hints."
 With prefix ARG, read the month to show.  The floater takes the keys
 of `calendar-mode-map', which move the selected day, pick it or close
 the floater; any other key closes it and runs.  The calendar buffer is
-current after the call, as GNU's `calendar' leaves it, for callers
+current after the call, as `calendar' leaves it, for callers
 that move it."
   (interactive "P")
   (calendar-floater--show (if arg (calendar-read-date t) (calendar-current-date)))
@@ -394,7 +394,7 @@ error when ERROR, off a day."
 
 (defun calendar-goto-date (date &optional noecho)
   "Select DATE, (MONTH DAY YEAR), drawing its month; read it interactively.
-NOECHO is accepted for GNU's callers and ignored."
+NOECHO is accepted for compatibility and ignored."
   (interactive (list (calendar-read-date)) calendar-mode)
   (ignore noecho)
   (calendar-floater--draw date)
@@ -453,21 +453,21 @@ NOECHO is accepted for GNU's callers and ignored."
 
 (defun calendar-scroll-left (&optional arg event)
   "Show the month ARG (default 1) months later, the same day selected.
-EVENT is accepted for GNU's callers and ignored."
+EVENT is accepted for compatibility and ignored."
   (interactive (list (prefix-numeric-value current-prefix-arg) last-nonmenu-event) calendar-mode)
   (ignore event)
   (calendar-floater--move-months (or arg 1)))
 
 (defun calendar-scroll-right (&optional arg event)
   "Show the month ARG (default 1) months earlier, the same day selected.
-EVENT is accepted for GNU's callers and ignored."
+EVENT is accepted for compatibility and ignored."
   (interactive (list (prefix-numeric-value current-prefix-arg) last-nonmenu-event) calendar-mode)
   (ignore event)
   (calendar-floater--move-months (- (or arg 1))))
 
 (defun calendar-scroll-calendar-left (&optional arg event)
-  "Show the month three times ARG (default 1) months later, as GNU's
-three-month calendar scrolled.  EVENT is ignored."
+  "Show the month three times ARG (default 1) months later, as a
+three-month calendar scrolls.  EVENT is ignored."
   (interactive (list (prefix-numeric-value current-prefix-arg) last-nonmenu-event) calendar-mode)
   (calendar-scroll-left (* 3 (or arg 1)) event))
 

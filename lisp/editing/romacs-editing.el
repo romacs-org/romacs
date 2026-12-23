@@ -13,7 +13,7 @@
 
 (defun romacs-clipboard-selection-value ()
   "Return new desktop text, falling back to the kill ring on clipboard errors.
-Empty text is no text, as in GNU's `gui-selection-value' (select.el)."
+Empty text is no text, as in `gui-selection-value'."
   (condition-case nil
       (let ((text (romacs--clipboard-text)))
         (when (equal text "") (setq text nil))

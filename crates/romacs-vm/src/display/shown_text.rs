@@ -1,6 +1,6 @@
 //! Window text preparation, shown-text byte mapping, mini-window splicing,
 //! and display-element detection.
-use super::{FaceTable, TableRef, WindowFaces, buffer_of, decorated, mini_window, shown_rows};
+use super::{FaceTable, TableRef, WindowFaces, blocks, buffer_of, decorated, mini_window, shown_rows};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}};
 use romacs_display_protocol::px;
 use romacs_layout_input::{FaceHandle, FaceRun, TextSlice};
@@ -44,6 +44,7 @@ pub(crate) struct ShownText {
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
+    pub(super) blocks: Vec<romacs_layout_input::Block>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
@@ -78,19 +79,19 @@ impl ShownText {
         let Some(segs) = self.segments.as_deref() else {
             return buffer.saturating_sub(self.base).min(len);
         };
-        let idx = segs.partition_point(|s| {
-            if s.string { s.buffer < buffer } else { s.buffer + s.len <= buffer }
-        });
-        let Some(s) = segs.get(idx) else { return len };
-        if s.string || buffer < s.buffer {
-            s.display
-        } else {
-            s.display + (buffer - s.buffer)
-        }
+        display_in(segs, buffer).unwrap_or(len)
     }
     pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
     pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }
+}
+
+/// The display byte SEGMENTS show buffer byte BUFFER at, a string shown
+/// there first; none past their text.
+pub(super) fn display_in(segments: &[mini_window::Segment], buffer: usize) -> Option<usize> {
+    let at = segments.partition_point(|s| if s.string { s.buffer < buffer } else { s.buffer + s.len <= buffer });
+    let s = segments.get(at)?;
+    Some(if s.string || buffer < s.buffer { s.display } else { s.display + (buffer - s.buffer) })
 }
 
 /// The labels LABELS gives the lines starting at STARTS, (display byte,
@@ -297,6 +298,7 @@ impl Vm {
             decorated(&shown.faces.default),
         );
         let (start, point) = (spliced.before_strings(shown.start_byte), spliced.cursor(shown.point_byte));
+        blocks::splice(&mut shown.blocks, &spliced.segments, spliced.text.len());
         shown.text = TextSlice { utf8: spliced.text, face_runs: runs, raw, extends: moved };
         (shown.start_byte, shown.point_byte) = (start, point);
         Ok(Some(spliced.segments))
@@ -393,7 +395,7 @@ impl Vm {
         // The mini-window's overlay strings are spliced in after
         // (`splice_mini_window`), unless its own text takes the walk, which
         // shows them too: a password's stars are `display' properties.
-        let elements = if mini { self.text_shows_elements(buffer, &question.shown)? }
+        let elements = if mini { self.text_shows_elements(buffer, &question.shown) }
             else { self.shows_elements(window, buffer, question.shown.clone())? };
         let converting = self.display_state.converting(self.window(window)?.id);
         let keyed = kept && converting && !mini && question.labels.is_none();
@@ -405,6 +407,8 @@ impl Vm {
         let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
         self.row_prefixes(window, buffer, labels, width, &mut shown)?;
+        // A span asks where text is, and blocks move none.
+        if asked.is_none() { self.row_blocks(window, buffer, &mut shown)?; }
         if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), &shown)?; }
@@ -432,6 +436,7 @@ impl Vm {
             Some(Reply::Clipped(ranges)) => {
                 let mut shown = self.clipped_rows(window, question, ranges)?;
                 self.row_prefixes(window, buffer, None, None, &mut shown)?;
+                self.row_blocks(window, buffer, &mut shown)?;
                 return Ok(Some(shown));
             }
             _ => {}
@@ -478,21 +483,21 @@ impl Vm {
     }
     /// Whether BUFFER's bytes SHOWN have a `display' or `invisible'
     /// property of their own, maybe through a category.
-    fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> Result<bool> {
+    fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> bool {
         use crate::known::Known;
         let names = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
-        let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
-        if b.store().props_is_empty() { return Ok(false); }
+        let Ok(b) = self.shown_text(buffer) else { return false };
+        if b.store().props_is_empty() { return false; }
         for name in names {
             let Some(key) = crate::properties::Key::of(name) else { continue };
             let sk = crate::store_val::store_key(key);
             if b.store().props_ref_at(shown.start).is_some_and(|(s, _)| s.get(sk).is_some())
                 || b.store().props().single_prop_change(romacs_store::Dir::Forward, shown.start, shown.end, sk).0 < shown.end
             {
-                return Ok(true);
+                return true;
             }
         }
-        Ok(false)
+        false
     }
     /// Whether WINDOW shows BUFFER's bytes SHOWN as more than its
     /// characters: text there has a `display' or `invisible' property, maybe
@@ -502,7 +507,7 @@ impl Vm {
         use crate::known::Known;
         let display = [Known::Display, Known::Invisible].map(|k| self.known_symbol(k));
         let keys = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].map(|k| self.known_symbol(k));
-        if self.text_shows_elements(buffer, &shown)? { return Ok(true); }
+        if self.text_shows_elements(buffer, &shown) { return Ok(true); }
         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
         // An overlay ending at the start shows its after-string there, one
         // starting at the end its before-string: the characters around.
@@ -664,7 +669,7 @@ mod tests {
             segments: Some(segments.clone()),
             stretches: vec![],
             images: vec![],
-            wrap_flips: vec![], prefixes: vec![],
+            wrap_flips: vec![], prefixes: vec![], blocks: vec![],
             line_numbers: None,
             marks: None,
         };

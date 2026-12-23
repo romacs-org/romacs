@@ -1,5 +1,6 @@
 //! Pure compiler from query AST (`Expr`) to SQL + bound parameters.
 
+use crate::db::name;
 use crate::model::{EXCLUDED_TAGS, MailError, SearchReply, excluded_tag_bit};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
@@ -102,9 +103,21 @@ pub fn compile_expr(
     Ok(CompiledSearch::Materialize { msg_where, args })
 }
 
+/// The column of the relation `from` that names a thread: the name of its
+/// first message.
+pub(crate) fn first_message_of(from: &str) -> String {
+    format!("(SELECT m.name FROM messages m WHERE m.thread_id = {from}.id ORDER BY m.date, m.id LIMIT 1)")
+}
+
+/// SQL that, given a mail's name, selects the thread it is in, the `id` of
+/// every relation `from` can be.
+pub(crate) const THREAD_OF: &str = "SELECT thread_id FROM messages WHERE name = ?";
+
 fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
     match expr {
         Expr::All => Some(SearchReply {
+            mail: first_message_of("threads"),
+            thread: THREAD_OF.into(),
             from: "threads".into(),
             where_clause: "visible = 1".into(),
             args: Vec::new(),
@@ -113,6 +126,8 @@ fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
             terms: Vec::new(),
         }),
         Expr::Term(Term::Tag(tag)) if !EXCLUDED_TAGS.contains(&tag.as_str()) => Some(SearchReply {
+            mail: first_message_of("thread_tag_rows"),
+            thread: THREAD_OF.into(),
             from: "thread_tag_rows".into(),
             where_clause: "_tag = ? AND _visible = 1".into(),
             args: vec![serde_json::Value::from(tag.as_str())],
@@ -239,13 +254,13 @@ fn emit_term(term: &Term, ctx: &mut EmitCtx) -> Result<String, MailError> {
             ctx.args.push(SqlParam::Text(folder.clone()));
             Ok("EXISTS (SELECT 1 FROM files f WHERE f.message_id = m.id AND f.folder = ?)".into())
         }
-        Term::Id(mid) => {
-            ctx.args.push(SqlParam::Text(mid.clone()));
-            Ok("m.message_id = ?".into())
-        }
+        Term::Id(mid) => Ok(emit_named(mid, ctx)),
         Term::Thread(tid) => {
             ctx.args.push(SqlParam::Int(*tid));
             Ok("m.thread_id = ?".into())
+        }
+        Term::ThreadOf(mid) => {
+            Ok(format!("m.thread_id IN (SELECT thread_id FROM messages WHERE {})", emit_named(mid, ctx)))
         }
         Term::Date(spec) => emit_date(spec, ctx),
         Term::From(val) => Ok(emit_like("m.from_addr", val, ctx)),
@@ -254,6 +269,12 @@ fn emit_term(term: &Term, ctx: &mut EmitCtx) -> Result<String, MailError> {
             Ok(emit_like("m.subject", val, ctx))
         }
     }
+}
+
+fn emit_named(text: &str, ctx: &mut EmitCtx) -> String {
+    let (sql, args) = name::condition(text);
+    ctx.args.extend(args.into_iter().map(SqlParam::Text));
+    sql.to_owned()
 }
 
 fn emit_date(spec: &str, ctx: &mut EmitCtx) -> Result<String, MailError> {
@@ -304,7 +325,7 @@ fn term_to_fts(term: &Term) -> Option<String> {
         Term::Subject(v) => format_fts_column("subject", v),
         Term::Text(v) => format_fts_text(v),
         Term::Phrase(v) => format_fts_phrase(v),
-        Term::Tag(_) | Term::Date(_) | Term::Folder(_) | Term::Id(_) | Term::Thread(_) => None,
+        Term::Tag(_) | Term::Date(_) | Term::Folder(_) | Term::Id(_) | Term::Thread(_) | Term::ThreadOf(_) => None,
     }
 }
 

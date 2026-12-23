@@ -125,6 +125,20 @@
     (when (stringp desc) (puthash "description" desc input))
     input))
 
+(defun romacs-agent--agy-edit-pair (edit)
+  "Normalize the old and new strings of one EDIT."
+  (romacs-mcp--object "old_string" (or (romacs-agent--value (gethash "Target" edit)) "")
+                      "new_string" (or (romacs-agent--value (gethash "Replacement" edit)) "")))
+
+(defun romacs-agent--agy-edit-input (args)
+  "Keep each replacement in ARGS distinct for approval and display."
+  (let* ((edits (gethash "Edits" args))
+         (input (if (and (vectorp edits) (> (length edits) 0) (cl-every #'hash-table-p edits))
+                    (romacs-mcp--object "edits" (vconcat (mapcar #'romacs-agent--agy-edit-pair edits)))
+                  (romacs-agent--agy-edit-pair args))))
+    (puthash "file_path" (or (romacs-agent--value (gethash "Path" args)) "") input)
+    input))
+
 (defun romacs-agent--agy-tool (update &optional subagents retired resolved-name)
   "Return (NAME INPUT) for ACP tool_call/tool_call_update UPDATE.
 SUBAGENTS and RETIRED are the driver state's active and completed subagent
@@ -139,10 +153,7 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
                                                       (romacs-agent--value (gethash "title" update)) "")
                                         "description" (romacs-agent--value (gethash "toolSummary" args)))))
       ("read_file" (list "Read" (romacs-agent--agy-tool-read-input args)))
-      ("edit_file"
-       (list "Edit" (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
-                                        "old_string" (or (romacs-agent--value (gethash "Target" args)) "")
-                                        "new_string" (or (romacs-agent--value (gethash "Replacement" args)) ""))))
+      ("edit_file" (list "Edit" (romacs-agent--agy-edit-input args)))
       ("write_file"
        (list "Write" (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
                                          "content" (or (romacs-agent--value (gethash "Content" args)) ""))))

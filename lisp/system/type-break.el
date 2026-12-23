@@ -70,7 +70,7 @@
 (defcustom type-break-good-rest-interval (/ type-break-interval 6)
   "Number of seconds of idle time considered to be an adequate typing rest.
 
-When this variable is non-nil, Emacs checks the idle time between
+When this variable is non-nil, Romacs checks the idle time between
 keystrokes.  If this idle time is long enough to be considered a \"good\"
 rest from typing, then the next typing break is simply rescheduled for later.
 
@@ -180,7 +180,7 @@ Format specifiers are as used by `format-time-string'."
   '(type-break-demo-boring)
   "List of functions to consider running as demos during typing breaks.
 When a typing break begins, one of these functions is selected randomly
-to have Emacs do something interesting.
+to have Romacs do something interesting.
 
 Any function in this list should start a demo which ceases as soon as a
 key is pressed."
@@ -276,7 +276,7 @@ This is a minor mode, but it is global to all buffers by default.
 When this mode is enabled, the user is encouraged to take typing breaks at
 appropriate intervals; either after a specified amount of time or when the
 user has exceeded a keystroke threshold.  When the time arrives, the user
-is asked to take a break.  If the user refuses at that time, Emacs will ask
+is asked to take a break.  If the user refuses at that time, Romacs will ask
 again in a short period of time.  The idea is to give the user enough time
 to find a good breaking point in his or her work, but be sufficiently
 annoying to discourage putting typing breaks off indefinitely.
@@ -298,7 +298,7 @@ affect the time schedule; it simply provides a default for the
 If set, the variable `type-break-good-rest-interval' specifies the minimum
 amount of time which is considered a reasonable typing break.  Whenever
 that time has elapsed, typing breaks are automatically rescheduled for
-later even if Emacs didn't prompt you to take one first.  Also, if a break
+later even if Romacs didn't prompt you to take one first.  Also, if a break
 is ended before this much time has elapsed, the user will be asked whether
 or not to continue.  A nil value for this variable prevents automatic
 break rescheduling, making `type-break-interval' an upper bound on the time
@@ -336,7 +336,7 @@ a typing break occur.  They include:
 The command `type-break-statistics' prints interesting things.
 
 Finally, a file (named `type-break-file-name') is used to store information
-across Emacs sessions.  This provides recovery of the break status between
+across Romacs sessions.  This provides recovery of the break status between
 sessions and after a crash.  Manual changes to the file may result in
 problems."
   :lighter type-break-mode-line-format

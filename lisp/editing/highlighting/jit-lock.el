@@ -191,21 +191,21 @@ Enable it automatically by customizing group `font-lock'.
 When Just-in-time Lock mode is enabled, fontification is different in the
 following ways:
 
-- Demand-driven buffer fontification triggered by Emacs C code.
+- Demand-driven buffer fontification triggered by redisplay.
   This means initial fontification of the whole buffer does not occur.
   Instead, fontification occurs when necessary, such as when scrolling
   through the buffer would otherwise reveal unfontified areas.  This is
   useful if buffer fontification is too slow for large buffers.
 
 - Stealthy buffer fontification if `jit-lock-stealth-time' is non-nil.
-  This means remaining unfontified areas of buffers are fontified if Emacs has
-  been idle for `jit-lock-stealth-time' seconds, while Emacs remains idle.
+  This means remaining unfontified areas of buffers are fontified if Romacs has
+  been idle for `jit-lock-stealth-time' seconds, while Romacs remains idle.
   This is useful if any buffer has any deferred fontification.
 
 - Deferred context fontification if `jit-lock-contextually' is
   non-nil.  This means fontification updates the buffer corresponding to
-  true syntactic context, after `jit-lock-context-time' seconds of Emacs
-  idle time, while Emacs remains idle.  Otherwise, fontification occurs
+  true syntactic context, after `jit-lock-context-time' seconds of Romacs
+  idle time, while Romacs remains idle.  Otherwise, fontification occurs
   on modified lines only, and subsequent lines can remain fontified
   corresponding to previous syntactic contexts.  This is useful where
   strings or comments span lines.
@@ -547,7 +547,7 @@ Value is nil if there is nothing more to fontify."
 
 (defun jit-lock-stealth-fontify (&optional repeat)
   "Fontify buffers stealthily.
-This function is called repeatedly after Emacs has become idle for
+This function is called repeatedly after Romacs has become idle for
 `jit-lock-stealth-time' seconds.  Optional argument REPEAT is expected
 non-nil in a repeated invocation of this function."
   ;; Cancel timer for repeated invocations.

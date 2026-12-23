@@ -1,12 +1,14 @@
 //! `romacs-compiled-lisp-stats` (crates/romacs-vm/src/prims/compiled_lisp.rs) counts
-//! what a session's loads took: the first session over an empty store
-//! compiles the library it requires, the next takes that artifact and
+//! what a session's loads took: the first session over a store without the
+//! library it requires compiles it, the next takes that artifact and
 //! compiles nothing, and one with compiled Lisp off reads source, with no
 //! store and no identity. A compile process's record has a file of its own
 //! (`compiled_lisp::write_record`), which nothing the compiled file prints
 //! reaches, and which none of its compile-time code can read.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::Command;
 
@@ -93,6 +95,7 @@ fn library_root(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(root.join("lib/t-stats-u.el"), LIBRARY).unwrap();
     std::fs::write(root.join("lib/t-stats-u.elc"), "").unwrap();
+    compiled_store::seed(&root.join("store"));
     root
 }
 
@@ -108,7 +111,7 @@ fn the_stats_count_what_each_load_took() {
     let root = library_root("count");
     let store = root.join("store").display().to_string();
     let first = session(&root, "a", true, Tmp::Absolute);
-    assert!(first.compiled >= 1 && first.off == 0 && first.identity && first.store == store, "the first session: {first:?}");
+    assert!(first.compiled == 1 && first.off == 0 && first.identity && first.store == store, "the first session: {first:?}");
     assert!(!first.record_seen, "the library's compile saw the record's variable: {first:?}");
     let second = session(&root, "b", true, Tmp::Absolute);
     assert_eq!((second.compiled, second.on_miss, second.off, second.identity, second.store.as_str()),
@@ -132,8 +135,34 @@ fn the_stats_count_what_each_load_took() {
 fn a_relative_tmpdir_still_carries_the_record() {
     let root = library_root("relative");
     let stats = session(&root, "a", true, Tmp::Relative);
-    assert!(stats.compiled >= 1 && stats.on_miss == 0, "the compile's record was lost: {stats:?}");
+    assert!(stats.compiled == 1 && stats.on_miss == 0, "the compile's record was lost: {stats:?}");
     let left = records_left(&root, &["a/tmp", "store/tmp"]);
     assert!(left.is_empty(), "records left behind: {left:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `tools/test-ert --compiled` runs ERT's own compiled code: a world with
+/// ERT in it would hold what its build read as source. Without it, source.
+#[test]
+fn a_compiled_ert_run_loads_ert_compiled() {
+    let root = library_root("ert");
+    let suite = root.join("suite-tests.el");
+    std::fs::write(&suite, ";;; -*- lexical-binding: t -*-
+(ert-deftest which-ert ()
+  (let ((stats (romacs-compiled-lisp-stats)))
+    (message \"ERT-CODE %S\" (list (> (+ (plist-get stats :taken) (plist-get stats :compiled)) 0)
+                                  (plist-get stats :misses)))))
+").unwrap();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    for (switch, code) in [(Some("--compiled"), "ERT-CODE (t nil)"), (None, "ERT-CODE (nil nil)")] {
+        let output = Command::new("python3").arg(checkout.join("tools/test-ert")).args(switch)
+            .arg("--binary").arg(env!("CARGO_BIN_EXE_romacs-vm-gui")).arg("--store").arg(root.join("store"))
+            .arg("--logs").arg(root.join("logs")).arg("--file").arg(&suite)
+            .envs([("MODULE", ""), ("TEST_FILES", ""), ("SELECTOR", ""), ("ROMACS_TEST_COMPILED", "")]).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let log = std::fs::read_dir(root.join("logs")).unwrap().next().unwrap().unwrap().path();
+        let log = std::fs::read_to_string(log).unwrap();
+        assert!(output.status.success() && log.contains(code), "{switch:?}: {said}{log}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -167,7 +167,7 @@ then report each library the init loads on the launch screen until
 ;; lisp/session/romacs-init-load.el (required above).
 
 (defun romacs-gui-loadup-after-init ()
-  "What GNU's startup does once the init file has loaded, up to the files.
+  "What `command-line' does once the init file has loaded, up to the files.
 The GUI calls this after the user's init: the end of startup.el
 `command-line' (startup.el:1717-1724), `after-init-hook',
 `delayed-warnings-hook' and *scratch*'s `initial-major-mode', then the

@@ -1,4 +1,4 @@
-;;; auth-source.el --- authentication sources for Gnus and Emacs -*- lexical-binding: t -*-
+;;; auth-source.el --- authentication sources for Gnus and Romacs -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2008-2026 Free Software Foundation, Inc.
 
@@ -613,7 +613,7 @@ parameters."
 
 This function parses `auth-sources' for matches of the SPEC
 plist.  It can optionally create or update an authentication
-token if requested.  A token is just a standard Emacs property
+token if requested.  A token is just a standard property
 list with a :secret property that can be a function; all the
 other properties will always hold scalar values.
 
@@ -2736,7 +2736,7 @@ by doing (clear-string STRING)."
 		  (read-hide-char (or read-hide-char ?*))
                   (overriding-text-conversion-style 'password))
               (prog1 (read-string prompt nil t default) ; t = "no history"
-                ;; Nor is a command given it recorded.
+                ;; Nor in `command-history', as a command's argument.
                 (setq romacs--secret-answers (1+ romacs--secret-answers))))
           (when (buffer-live-p minibuf)
             (with-current-buffer minibuf

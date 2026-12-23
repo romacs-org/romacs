@@ -42,7 +42,7 @@
                   (host service parameters))
 
 (defgroup gnutls nil
-  "Emacs interface to the GnuTLS library."
+  "Romacs interface to the GnuTLS library."
   :version "24.1"
   :prefix "gnutls-"
   :group 'comm)
@@ -55,10 +55,9 @@ set this variable to \"normal:-dhe-rsa\".
 This variable can be useful for modifying low-level TLS
 connection parameters (for instance if you need to connect to a
 host that only accepts a specific algorithm).  However, in
-general, Emacs network security is handled by the Network
+general, Romacs network security is handled by the Network
 Security Manager (NSM), and the default value of nil delegates
-the job of checking the connection security to the NSM.
-See Info node `(emacs) Network Security'."
+the job of checking the connection security to the NSM."
   :type '(choice (const nil)
                  string))
 
@@ -88,8 +87,7 @@ to all of the tests described above.
 The default value of this variable is nil, which means that no
 checks are performed at the gnutls level.  Instead the checks are
 performed via `open-network-stream' at a higher level by the
-Network Security Manager.  See Info node `(emacs) Network
-Security'."
+Network Security Manager."
   :version "24.4"
   :type '(choice
           (const t)
@@ -132,9 +130,8 @@ key exchange is against man-in-the-middle attacks.)
 
 A value of nil says to use the default GnuTLS value.
 
-Emacs network security is handled at a higher level via
-`open-network-stream' and the Network Security Manager.  See Info
-node `(emacs) Network Security'."
+Romacs network security is handled at a higher level via
+`open-network-stream' and the Network Security Manager."
   :type '(choice (const :tag "Use default value" nil)
                  (integer :tag "Number of bits" 2048))
   :version "27.1")

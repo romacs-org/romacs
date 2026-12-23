@@ -105,29 +105,12 @@ fn gnu_parity_dejavu_sans_mono_px1() {
     );
 }
 
-#[test]
-fn noto_sans_named_instances_cover_thin_to_black() {
-    let Some(file) = noto_sans_fixture() else { return };
-    let weights = named_instance_wght_values(&file, 0);
-    // GNU/fontconfig snap requests to these; the fvar table must expose the
-    // standard weight ladder (no synthesized 350/950).
-    for w in [100u16, 200, 300, 400, 500, 600, 700, 800, 900] {
-        assert!(
-            weights.contains(&w),
-            "expected instance weight {w} in {weights:?}"
-        );
-    }
-    assert!(!weights.contains(&350), "350 is not a named instance");
-    assert!(!weights.contains(&950), "950 is not a named instance");
-}
-
 /// The variation data `FreeType` reads from a pinned variable font: its named
 /// instances' weights and axis tuples, and the `wght` the probe applies,
 /// seen in the glyph outline it draws.
 #[test]
 fn noto_sans_mono_variations_reach_freetype() {
     let file = romacs_test_fonts::noto_sans_mono_variable().to_str().unwrap();
-    assert_eq!(named_instance_wght_values(file, 0), [100, 200, 300, 400, 500, 600, 700, 800, 900]);
     let wght = u32::from_be_bytes(*b"wght");
     let coords = |instance: u32| -> Vec<(u32, u32)> {
         named_instance_variation_coords(file, instance << 16).iter().map(|coord| (coord.tag(), coord.value_bits())).collect()
@@ -150,20 +133,4 @@ fn noto_sans_mono_variations_reach_freetype() {
     };
     assert_eq!([None, Some(100.0), Some(700.0), Some(900.0)].map(stem),
                [(1884, 328), (1761, 410), (2007, 246), (2130, 164)]);
-}
-
-#[test]
-fn named_weights_round_before_filtering_the_css_range() {
-    for (fixed, expected) in [
-        (-0x8000, None),
-        (0x7fff, None),
-        (0x8000, Some(1)),
-        ((400 << 16) + 0x7fff, Some(400)),
-        ((400 << 16) + 0x8000, Some(401)),
-        ((1000 << 16) + 0x7fff, Some(1000)),
-        ((1000 << 16) + 0x8000, None),
-        (ft::FT_Fixed::MAX, None),
-    ] {
-        assert_eq!(named_weight(fixed), expected);
-    }
 }

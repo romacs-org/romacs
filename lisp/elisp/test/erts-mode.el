@@ -27,7 +27,7 @@
 (require 'ert)
 
 (defgroup erts-mode nil
-  "Major mode for editing Emacs test files."
+  "Major mode for editing erts test files."
   :group 'lisp)
 
 (defface erts-mode-specification-name
@@ -114,7 +114,7 @@
 
 ;;;###autoload
 (define-derived-mode erts-mode prog-mode "erts"
-  "Major mode for editing erts (Emacs testing) files.
+  "Major mode for editing erts (Lisp testing) files.
 This mode mainly provides some font locking.
 
 \\{erts-mode-map}"

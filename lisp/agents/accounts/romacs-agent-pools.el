@@ -36,9 +36,43 @@ asks; the reports turns make are then all that is known."
 (defvar romacs-agent--room-asking (make-hash-table :test #'equal)
   "The instances whose usage is being asked now, each to t.")
 
+(defvar romacs-agent-tools--resumes (make-hash-table :test #'eq :weakness 'key)
+  "Each session waiting to resume to (TIME . TIMER).")
+
+(defun romacs-agent--waiting-for-scope-p (session provider)
+  "Whether SESSION awaits evidence about PROVIDER's model quota."
+  (and (member provider (plist-get (romacs-agent-limited session) :spent))
+       (if (eq (romacs-agent-harness session) 'agy)
+           (romacs-agent--agy-shared-quota-p (romacs-agent--limit-model session))
+         (romacs-agent--limit-model session))))
+
+(defun romacs-agent--still-refused-p (session provider)
+  "Whether PROVIDER refused SESSION below full and has yet to recover.
+An unchanged poll still reports room.  Wait for that window's reset
+or a lower reading in the same window."
+  (let ((limit (romacs-agent-limited session)))
+    (when (equal provider (plist-get limit :provider))
+      (pcase (plist-get limit :below-full)
+        (`[,window ,used ,reset]
+         (and (< (float-time) reset)
+              (let* ((windows (plist-get (romacs-agent--room-get provider) :windows))
+                     (now (plist-get (cdr (assoc window windows)) :used)))
+                (or (not now) (>= now used)))))))))
+
+(defun romacs-agent--quota-returned-p (session provider)
+  "Whether PROVIDER reports room for SESSION, including its scope."
+  (let ((model (romacs-agent--limit-model session)))
+    (and (not (romacs-agent--still-refused-p session provider))
+         (not (memq (plist-get (romacs-agent--limit-room provider model) :status) '(rejected unavailable)))
+         (or (not (romacs-agent--waiting-for-scope-p session provider))
+             (romacs-agent--model-room-p provider model)))))
+
 (defun romacs-agent--room-spent-instances ()
   "The enabled instances at their limit whose usage can be asked."
-  (cl-remove-if-not (lambda (i) (and (plist-get i :enabled) (not (romacs-agent-room (plist-get i :name)))
+  (cl-remove-if-not (lambda (i) (and (plist-get i :enabled)
+                                     (or (not (romacs-agent-room (plist-get i :name)))
+                                         (cl-loop for s being the hash-keys of romacs-agent-tools--resumes
+                                                  thereis (romacs-agent--waiting-for-scope-p s (plist-get i :name))))
                                      (let ((driver (romacs-agent--driver-of (plist-get i :harness))))
                                        (or (plist-get driver :usage) (plist-get driver :usage-request)))))
                     (romacs-agent-instances)))
@@ -250,16 +284,79 @@ account's is said."
 
 ;;; Moving to another account
 
+(defun romacs-agent--limit-file (session)
+  "SESSION's refusal chain survives a move, which rewrites the manifest."
+  (when-let* ((dir (romacs-agent-dir session)))
+    (expand-file-name "limit.json" dir)))
+
+(defun romacs-agent--refused-accounts (session)
+  "Map each account refusing this continuation to its reset, or t if unknown.
+A fresh prompt never inherits an earlier turn's refusals."
+  (let ((saved (when-let* (((romacs-agent-limited session))
+                           ((equal (romacs-agent-own-turn session) romacs-agent--limit-continue))
+                           (file (romacs-agent--limit-file session)))
+                 (romacs-agent--read-json file))))
+    (if (hash-table-p saved) saved (make-hash-table :test #'equal))))
+
+(defun romacs-agent--limit-model (session)
+  "Model whose quota stopped SESSION, if known."
+  (or (plist-get (romacs-agent-limited session) :model)
+      (and (eq (romacs-agent-harness session) 'agy)
+           (or (romacs-agent-model session) (plist-get (romacs-agent-options session) :model)))))
+
+(defun romacs-agent--next-account (session &optional reset)
+  "Take the first account for SESSION that can take this turn.
+While waiting, only consider accounts spent when the wait began.
+Outside a RESET skip the current account and unexpired refusals."
+  (let ((tried (unless reset (romacs-agent--refused-accounts session)))
+        (now (float-time))
+        (spent (plist-get (romacs-agent-limited session) :spent)))
+    (cl-loop for instance in (romacs-agent-pool (romacs-agent-harness session))
+             for name = (plist-get instance :name)
+             for refused = (and tried (gethash name tried))
+             when (and (or reset (not (equal name (romacs-agent-provider session))))
+                       (or (not refused) (and (numberp refused) (<= refused now)))
+                       (or (not spent) (and (member name spent) (not (romacs-agent--still-refused-p session name))))
+                       (not (memq (plist-get (romacs-agent--limit-room name (romacs-agent--limit-model session)) :status)
+                                  '(unavailable rejected))))
+             return name)))
+
+(defun romacs-agent--wait-accounts (session)
+  "Accounts that can reset SESSION's refusal and their usage summaries.
+An account-wide refusal can precede its full usage report.  In that
+case use the last known reset on that account alone."
+  (let ((account (unless (plist-get (romacs-agent-limited session) :model)
+                   (plist-get (romacs-agent-limited session) :provider))))
+    (cl-loop for i in (romacs-agent-pool (romacs-agent-harness session))
+             for name = (plist-get i :name)
+             for room = (romacs-agent--limit-room name (romacs-agent--limit-model session))
+             for reset = (plist-get room :resets)
+             when (or (eq (plist-get room :status) 'rejected)
+                      (and (equal name account) reset (> reset (float-time))))
+             collect (cons name room))))
+
+(defun romacs-agent--waiting-limit (limit accounts)
+  "Keep the ACCOUNTS awaited by LIMIT and any below-full refusal."
+  (let ((room (cdr (assoc (plist-get limit :provider) accounts))))
+    (append (list :spent (mapcar #'car accounts))
+            (when (eq (plist-get room :status) 'allowed)
+              (list :below-full (vector (plist-get room :window) (plist-get room :used) (plist-get room :resets))))
+            (romacs-agent--without limit '(:spent :below-full)))))
+
+(defun romacs-agent--earliest-reset (accounts)
+  "First known reset in ACCOUNTS from `romacs-agent--wait-accounts'."
+  (let ((times (cl-loop for (_ . room) in accounts for reset = (plist-get room :resets) when reset collect reset)))
+    (when times (apply #'min times))))
+
 (defun romacs-agent-move-on (session &optional why)
   "Move SESSION, its conversation as is, to the next account of its pool
-with room (`romacs-agent-alternatives'), from its next turn on, journaling
+with room for this turn (`romacs-agent--next-account'), journaling
 the move and WHY (default: asked).  Once it takes effect, a session whose
 last turn stopped at its limit is told to go on there.  Return the
 account; with none, a `user-error' saying when the first resets."
   (let* ((harness (romacs-agent-harness session))
-         (target (or (plist-get (cl-find-if (lambda (a) (plist-get a :lossless)) (romacs-agent-alternatives session))
-                                :provider)
-                     (let ((resets (romacs-agent--earliest-reset harness)))
+         (target (or (romacs-agent--next-account session)
+                     (let ((resets (romacs-agent--earliest-reset (romacs-agent--wait-accounts session))))
                        (user-error "Every %s account is at its limit%s" harness
                                    (if resets (format-time-string ": the first resets at %a %H:%M" resets) "")))))
          (from (romacs-agent-provider session))
@@ -267,6 +364,13 @@ account; with none, a `user-error' saying when the first resets."
          (wanted (romacs-agent--wanted session)))
     ;; The same move asked again while it is pending: nothing new.
     (unless (equal (plist-get wanted :provider) target)
+      (when-let* ((limit (romacs-agent-limited session))
+                  ((not (plist-get limit :spent)))
+                  (file (romacs-agent--limit-file session)))
+        (let ((tried (romacs-agent--refused-accounts session))
+              (quota (romacs-agent--limit-room from (romacs-agent--limit-model session))))
+          (puthash from (or (and (eq (plist-get quota :status) 'rejected) (plist-get quota :resets)) t) tried)
+          (romacs-agent--write-json file tried)))
       (romacs-agent--note session (romacs-mcp--object "type" "handoff" "from" from "to" target "why" (or why "asked")
                                                       "window" (or (plist-get room :window) :null)
                                                       "resets" (or (plist-get room :resets) :null)))
@@ -275,8 +379,32 @@ account; with none, a `user-error' saying when the first resets."
 
 ;;; Sessions waiting for an account's limit to reset
 
-(defvar romacs-agent-tools--resumes (make-hash-table :test #'eq :weakness 'key)
-  "Each session waiting to resume to (TIME . TIMER).")
+(defun romacs-agent--resume-limit (session)
+  "Record the refusal behind SESSION's reset for a status-only restore."
+  (let ((limit (romacs-agent-limited session)))
+    (romacs-mcp--object "provider" (romacs-agent-provider session)
+                        "doneSeq" (romacs-agent-done-seq session)
+                        "model" (or (romacs-agent--limit-model session) :null)
+                        "resets" (or (plist-get limit :resets) :null)
+                        "belowFull" (or (plist-get limit :below-full) :null)
+                        "spent" (vconcat (plist-get limit :spent)))))
+
+(defun romacs-agent--restore-limit (session saved)
+  "Recover SAVED only for SESSION's same sleeping turn and account.
+A cold host status reports completion but omits the refusal."
+  (when-let* (((hash-table-p saved))
+              (provider (gethash "provider" saved))
+              ((equal provider (romacs-agent-provider session)))
+              (seq (gethash "doneSeq" saved))
+              ((and (integerp seq) (> seq 0) (= seq (romacs-agent-done-seq session))))
+              ((romacs-agent-reaped-p session))
+              (status (romacs-agent--read-status session))
+              ((eql seq (gethash "doneSeq" status)))
+              ((<= (or (gethash "turnSeq" status) 0) seq))
+              ((not (romacs-agent-limited session))))
+    (setf (romacs-agent-limited session)
+          (list :provider provider :model (gethash "model" saved) :resets (gethash "resets" saved)
+                :below-full (gethash "belowFull" saved) :spent (append (gethash "spent" saved) nil)))))
 
 (defun romacs-agent-resume-time (session)
   "When SESSION resumes by itself at its limit's reset, or nil; for a
@@ -290,6 +418,7 @@ says."
 limit's reset (`romacs-agent-tools--resumes'): its summary's
 `romacs-agent-resume-time' follows."
   (if pending (puthash session pending romacs-agent-tools--resumes) (remhash session romacs-agent-tools--resumes))
+  (when (and pending (romacs-agent--limit-model session)) (romacs-agent--room-watch))
   (romacs-agent--summary-stale (romacs-agent-id session)))
 
 (provide 'romacs-agent-pools)

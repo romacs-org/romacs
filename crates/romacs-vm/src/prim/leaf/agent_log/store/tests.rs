@@ -1,6 +1,28 @@
 use super::super::tests::{corpus, resumed, text, vm};
 use romacs_core::{Step, TurnId, Woke};
+use std::cell::Cell;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+thread_local! {
+    /// The looks at a store this test's VM started.
+    pub(super) static LOOKS: Cell<usize> = const { Cell::new(0) };
+    static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// The host's clock, as far AHEAD as a test has moved it.
+pub(super) fn monotonic() -> Instant { crate::host::monotonic() + AHEAD.get() }
+
+/// A slow look or listing: under a root named `held*`, each session waits
+/// until its parent holds `release` or the work is given up.
+pub(super) fn hold(root: &Path, stop: crate::worker_jobs::Stop<'_>) {
+    let Some(release) = root.parent().map(|p| p.join("release")) else { return };
+    let end = Instant::now() + Duration::from_secs(20);
+    while root.file_name().is_some_and(|n| n.to_string_lossy().starts_with("held"))
+        && !release.exists() && !stop() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 fn ids(root: &Path, prefix: &str) -> String { format!("(romacs--agent-rows-ids {root:?} {prefix})") }
 
@@ -18,9 +40,9 @@ fn record(root: &Path, id: &str) {
 
 /// Whether the store is only looked at now and then. If so its last look is
 /// now too old to answer from; on Linux its feed must tell of every change.
-fn sampled(vm: &mut crate::Vm) -> bool {
+fn sampled() -> bool {
     let sampled = cfg!(not(target_os = "linux"));
-    if sampled { vm.agent_logs.store.age(3); }
+    if sampled { AHEAD.set(AHEAD.get() + Duration::from_secs(30)); }
     sampled
 }
 
@@ -37,6 +59,7 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     let held = tmp.path().join("held");
     corpus(&held);
     let mut vm = vm();
+    LOOKS.set(0);
     text(&mut vm, "(setq loaded (make-hash-table :test #'equal))");
     let forms = [
         all(&held),
@@ -62,7 +85,9 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     assert_eq!(text(&mut vm, "(list r1 r2 r3 r4)"),
                "((\"bb000002\" \"aa000001\") (\"bb000002\" \"aa000001\") (\"aa000001\" \"bb000002\" \"cc000003\") nil)");
     assert!(vm.agent_logs.scans.is_empty(), "each wait's ticket is retired");
-    assert_eq!(vm.agent_logs.store.reads.len(), 3, "one look answered them all");
+    // Unwatched, what a request started is told only by a look begun after it was asked.
+    let looks = if cfg!(target_os = "linux") { 1 } else { 2 };
+    assert_eq!(LOOKS.get(), looks, "one look answered them all, but a request where it is unwatched");
     assert_eq!(asking(&mut vm, 9, "again", &all(&held)), Step::Done, "read, it waits no more");
 }
 
@@ -86,7 +111,7 @@ fn a_held_answer_is_the_last_look_s_until_the_store_is_read_again() {
     record(&held, "aa000004");
     // Marks made anew are no session's change: all are looked at again.
     std::fs::create_dir(held.join("marks")).unwrap();
-    sampled(&mut vm);
+    sampled();
     assert_eq!(text(&mut vm, &window("t")), "t");
     assert_eq!(text(&mut vm, &window("'held")), "(3 reading)");
     assert_eq!(text(&mut vm, &format!("(length (romacs--agent-rows-all {held:?} nil nil nil 'held))")), "3");
@@ -116,15 +141,14 @@ fn an_unwatched_store_is_compared_once_when_a_view_opens() {
     assert!(matches!(step, Step::Waiting(_)), "{step:?}");
     release(true);
     resumed(&mut vm, TurnId(1), step);
-    assert!(!vm.agent_logs.store.watched(), "the store is not watched here");
     assert_eq!(text(&mut vm, &window), "(3 nil)");
     // Held: a question alone compares nothing.
     release(false);
     record(&held, "aa000004");
-    vm.agent_logs.store.reads.clear();
+    LOOKS.set(0);
     assert_eq!(text(&mut vm, &window), "(3 nil)");
     for _ in 0..3 { assert_eq!(text(&mut vm, &compare("nil")), "nil", "it never waits"); }
-    assert_eq!(text(&mut vm, &window), "(3 comparing)");
+    assert_eq!(text(&mut vm, &window), "(3 comparing)", "the store is not watched here");
     // Written behind the look under way: another follows it.
     record(&held, "aa000005");
     text(&mut vm, &compare("nil"));
@@ -133,7 +157,7 @@ fn an_unwatched_store_is_compared_once_when_a_view_opens() {
     release(true);
     resumed(&mut vm, TurnId(2), step);
     assert_eq!(text(&mut vm, &window), "(5 nil)");
-    assert!(vm.agent_logs.store.reads.iter().all(|id| ["aa000004", "aa000005"].contains(&id.as_str())), "only those that changed are read");
+    assert_eq!(LOOKS.get(), 2, "the look asked for while one was under way is another");
     assert_eq!(asking(&mut vm, 3, "third", &compare("t")), Step::Done, "none is under way");
 }
 
@@ -165,7 +189,7 @@ fn names_are_answered_while_the_store_is_read() {
         assert_eq!(text(&mut vm, &ids(&plain, prefix)), expected, "{prefix}");
     }
     record(&plain, "aa000004");
-    sampled(&mut vm);
+    sampled();
     assert_eq!(text(&mut vm, &ids(&plain, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
     assert_eq!(text(&mut vm, &format!("(condition-case nil {} (wrong-type-argument 'type))", ids(&plain, "'(7)"))), "type");
 }
@@ -202,7 +226,7 @@ fn where_the_turn_cannot_park_only_names_and_the_index_answer() {
     resumed(&mut vm, TurnId(2), step);
     std::fs::remove_file(tmp.path().join("release")).unwrap();
     record(&root, "aa000004");
-    let sampled = sampled(&mut vm);
+    let sampled = sampled();
     assert_eq!(text(&mut vm, &ids(&root, "\"aa\"")), "(\"aa000001\" \"aa000004\")");
     if sampled {
         assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-all {root:?} nil nil)")), "t", "too old to answer from");

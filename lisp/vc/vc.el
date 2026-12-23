@@ -1,4 +1,4 @@
-;;; vc.el --- drive a version-control system from within Emacs  -*- lexical-binding:t -*-
+;;; vc.el --- drive a version-control system  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1992-1998, 2000-2026 Free Software Foundation, Inc.
 
@@ -1001,7 +1001,7 @@
 ;; General customization
 
 (defgroup vc nil
-  "Emacs interface to version control systems."
+  "Interface to version control systems."
   :group 'tools)
 
 (defcustom vc-checkin-switches nil
@@ -1163,8 +1163,8 @@ without warning.  If this occurs, you won't be able to pull and push in
 the ordinary way until you take special action.  For example, for Git,
 see \"Recovering from Upstream Rebase\" in the Man page git-rebase(1).
 
-Normally, Emacs refuses to run VCS commands that it thinks will rewrite
-published history.  If you customize this variable to `ask', Emacs will
+Normally, Romacs refuses to run VCS commands that it thinks will rewrite
+published history.  If you customize this variable to `ask', Romacs will
 instead prompt you to confirm that you really want to perform the
 rewrite.  Any other non-nil value means to proceed with no prompting.
 
@@ -1243,7 +1243,7 @@ where the VCS in use performs checkin operations slowly.
 For example, Git is slow when committing changes to very large files,
 and Mercurial can be slow when there is a very large number of files.
 
-While an asynchronous checkin operation is in progress, Emacs installs a
+While an asynchronous checkin operation is in progress, Romacs installs a
 `before-save-hook' to switch back to a synchronous checkin if you ask to
 save buffers under the current VC tree.  This is to avoid nondeterminism
 regarding exactly what changes get checked in.
@@ -2284,7 +2284,7 @@ have changed; continue with old fileset?" (current-buffer))))
 REVERSE non-nil means to undo the effects of REV, instead.
 This is affected by whether the VCS is centralized or distributed and
 the INTERACTIVE and DELETE arguments, as follows:
-- For a centralized VCS for which Emacs knows how to do true undos, then
+- For a centralized VCS for which Romacs knows how to do true undos, then
   unless DELETE is the special value `never', do a true undo of REV.
   This function supports creating new commits undoing the effects of REV
   for even a centralized VCS with true undos by passing `never' as
@@ -2713,7 +2713,7 @@ Used in `vc-coding-system-for-diff' to determine the EOL format to use
 for reading Diff output for a file.  If non-nil, the EOL format is
 inherited from the file itself.
 Set this variable to nil if your Diff tool might use a different
-EOL.  Then Emacs will auto-detect the EOL format in Diff output, which
+EOL.  Then Romacs will auto-detect the EOL format in Diff output, which
 gives better results.") ;; Cf. bug#4451.
 
 (defun vc-coding-system-for-diff (file)
@@ -3238,12 +3238,12 @@ There value can be of one of the following forms:
   `vc-topic-branch-regexps' does not positively identify as a topic
   branch.
 - An empty list (or, the symbol nil).  The branch name does not indicate
-  whether a branch is a trunk.  Emacs will ask the backend whether it
+  whether a branch is a trunk.  Romacs will ask the backend whether it
   thinks the current branch is a trunk.
 
 If trunk branches in your project can be identified by name, include
 regexps matching their names in the value of this variable.  This is
-more reliable than letting Emacs ask the backend.
+more reliable than letting Romacs ask the backend.
 
 See also `vc-trunk-or-topic-p' and `vc-topic-branch-regexps'."
   :type '(choice (repeat :tag "Regexps" string)
@@ -3272,12 +3272,12 @@ There value can be of one of the following forms:
   `vc-trunk-branch-regexps' does not positively identify as a trunk
   branch.
 - An empty list (or, the symbol nil).  The branch name does not indicate
-  whether a branch is a topic branch.  Emacs will ask the backend
+  whether a branch is a topic branch.  Romacs will ask the backend
   whether it thinks the current branch is a topic branch.
 
 If topic branches in your project can be identified by name, include
 regexps matching their names in the value of this variable.  This is
-more reliable than letting Emacs ask the backend.
+more reliable than letting Romacs ask the backend.
 
 See also `vc-trunk-or-topic-p' and `vc-trunk-branch-regexps'."
   :type '(choice (repeat :tag "Regexps" string)
@@ -3365,7 +3365,7 @@ Determining whether BRANCH is a trunk or a topic proceeds in two stages:
 If trunk and/or topic branches in your project can be identified by
 name, include regexps matching those names in `vc-trunk-branch-regexps'
 and/or `vc-topic-branch-regexps' as appropriate.  This is more reliable
-than letting Emacs ask the backend.
+than letting Romacs ask the backend.
 
 BACKEND is the VC backend."
   (let* ((backend (or backend (vc-deduce-backend)))
@@ -3432,7 +3432,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -3441,7 +3441,7 @@ can be a remote branch name.
 When called interactively with a \\[universal-argument] \\[universal-argument] \
 prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.  (With a double prefix argument, this command is like
 `vc-diff-outgoing' except that it includes uncommitted changes.)"
   (interactive (list (vc--maybe-read-outgoing-base)))
@@ -3460,7 +3460,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -3469,7 +3469,7 @@ can be a remote branch name.
 When called interactively with a \\[universal-argument] \\[universal-argument] \
 prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.  (With a double prefix argument, this command is like
 `vc-diff-outgoing' except that it includes uncommitted changes.)
 
@@ -3529,7 +3529,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -3538,7 +3538,7 @@ can be a remote branch name.
 When called interactively with a \\[universal-argument] \\[universal-argument] \
 prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch.
 
 When called from Lisp, optional argument FILESET overrides the fileset."
@@ -3562,7 +3562,7 @@ When unspecified, UPSTREAM-LOCATION is the outgoing base.
 For a trunk branch this is always the place \\[vc-push] would push to.
 For a topic branch, query the backend for an appropriate outgoing base.
 See `vc-trunk-or-topic-p' regarding the difference between trunk and
-topic branches and how Emacs classifies the current branch.
+topic branches and how Romacs classifies the current branch.
 
 When called interactively with a prefix argument, prompt for
 UPSTREAM-LOCATION.  In some version control systems, UPSTREAM-LOCATION
@@ -3571,7 +3571,7 @@ can be a remote branch name.
 When called interactively with a \\[universal-argument] \\[universal-argument] \
 prefix argument, always
 use the place to which \\[vc-push] would push to as the outgoing base,
-i.e., treat this branch as a trunk branch even if Emacs thinks it is a
+i.e., treat this branch as a trunk branch even if Romacs thinks it is a
 topic branch."
   (interactive (list (vc--maybe-read-outgoing-base)))
   (vc--with-backend-in-rootdir "VC revision log"
@@ -5721,7 +5721,7 @@ of calling `vc-responsible-backend' with DIRECTORY as its first and only
 argument.
 
 This function provides Lisp programs with synchronous access to the same
-information that Emacs requests from VC backends to populate VC-Dir
+information that Romacs requests from VC backends to populate VC-Dir
 buffers.  It is usually considerably faster than walking the tree
 yourself with a function like `vc-file-tree-walk'."
   ;; The `dir-status-files' API was designed for asynchronous use to
@@ -5793,7 +5793,7 @@ any other working trees, so you don't have to think about whether there
 are any other working trees while typing.
 
 Customize this option to non-nil to change this so that when the only
-choice is the current working tree, Emacs skips prompting you.
+choice is the current working tree, Romacs skips prompting you.
 This doesn't apply to commands that can operate on only other working
 trees (i.e., not the current working tree) even if there is only one
 other working tree: such commands always prompt."

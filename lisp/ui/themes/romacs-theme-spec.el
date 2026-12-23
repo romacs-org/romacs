@@ -170,8 +170,6 @@ tint leaves one.  GET reads a slot."
     (bg-search-current mix bg accent 0.5)
     (bg-match mix bg accent 0.3)
     (bg-paren mix bg magenta 0.5)
-    (bg-block . bg-dark)
-    (bg-block-delimiter . bg-alt)
     (diff-add mix bg green 0.2)
     (diff-remove mix bg red 0.2)
     (diff-change mix bg yellow 0.2)

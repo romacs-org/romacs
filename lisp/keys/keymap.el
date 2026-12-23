@@ -233,7 +233,7 @@ a menu, so this function is not useful for non-menu keymaps."
     after))
 
 (defun key-parse (keys)
-  "Convert KEYS to the internal Emacs key representation.
+  "Convert KEYS to the internal key representation.
 KEYS should be a string describing a key sequence in the format
 returned by \\[describe-key] (`describe-key')."
   (declare (pure t) (side-effect-free t))

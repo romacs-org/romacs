@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent)
+(require 'romacs-agent-ask)
 (require 'romacs-agent-rpc)
 (require 'romacs-agent-renew)
 (require 'romacs-agent-service-peer)
@@ -465,20 +466,18 @@ and its approval event, or nil."
              (romacs-agent-service--requests session))
     found))
 
-(defun romacs-agent-service--given-answers (event answers)
-  "ANSWERS, a table of question id to {options, text}, as the harness
-takes them for EVENT's questions: ((QUESTION . ANSWER) ...)."
+(defun romacs-agent-service--chosen (event answers)
+  "Recover the chosen labels and free text for EVENT from wire ANSWERS."
   (cl-loop for (text . props) in (plist-get event :questions) for q from 1
            for given = (and (hash-table-p answers) (gethash (format "q%d" q) answers))
            when (hash-table-p given)
-           collect (cons text (string-join
-                               (append (cl-loop for option across (or (gethash "options" given) [])
-                                                for index = (and (stringp option) (string-prefix-p "o" option)
-                                                                 (string-to-number (substring option 1)))
-                                                for label = (and index (> index 0) (nth (1- index) (plist-get props :options)))
-                                                when label collect label)
-                                       (let ((free (gethash "text" given))) (and (stringp free) (list free))))
-                               ", "))))
+           collect (cons text
+                         (append (cl-loop for option across (or (gethash "options" given) [])
+                                          for index = (and (stringp option) (string-prefix-p "o" option)
+                                                           (string-to-number (substring option 1)))
+                                          for label = (and index (> index 0) (nth (1- index) (plist-get props :options)))
+                                          when label collect label)
+                                 (let ((free (gethash "text" given))) (and (stringp free) (list free)))))))
 
 (defun romacs-agent-service--answer-request (rpc params)
   "`agents/answer': session ID's request HANDLE answered: DECISION allow
@@ -490,7 +489,8 @@ ANSWERS to its questions.  A request is answered once
    (lambda ()
      (let* ((session (romacs-agent-service--live-session params)) (handle (gethash "handle" params))
             (decision (gethash "decision" params)) (scope (gethash "scope" params)) (reason (gethash "reason" params))
-            (asked (and (hash-table-p handle) (romacs-agent-service--asked-by session handle))))
+            (asked (and (hash-table-p handle) (romacs-agent-service--asked-by session handle)))
+            (request (and asked (gethash (car asked) (romacs-agent-approvals session)))))
        (unless (member decision '("allow" "deny"))
          (romacs-agent-service--fail -32602 "bad-params" "decision allow or deny"))
        (unless asked
@@ -500,11 +500,19 @@ ANSWERS to its questions.  A request is answered once
              (romacs-agent-respond
               session (car asked)
               (and (equal decision "allow")
-                   (let ((answers (romacs-agent-service--given-answers (cdr asked) (gethash "answers" params))))
-                     (cond (answers (list :answers answers)) ((equal scope "session") (list :always t)) (t t))))
+                   (let ((chosen (romacs-agent-service--chosen (cdr asked) (gethash "answers" params))))
+                     (cond (chosen (romacs-agent-ask-response chosen)) ((equal scope "session") (list :always t)) (t t))))
               (and (stringp reason) reason) (romacs-agent-service--actor rpc))
              (romacs-agent-rpc-object "state" "written"))
-         (user-error (romacs-agent-service--fail -32011 "request-gone" (error-message-string err)))
+         (romacs-agent-answer-not-sent (romacs-agent-service--fail -32012 "not-live" (error-message-string err)))
+         (user-error
+          ;; A refused answer releases its claim.  A written one can
+          ;; still be in the approvals table until its echo arrives.
+          (if (and (eq request (gethash (car asked) (romacs-agent-approvals session)))
+                   (not (member (car asked) (plist-get (romacs-agent-driver-state session) :answered)))
+                   (romacs-agent-service--asked-by session handle))
+              (romacs-agent-service--fail -32602 "bad-params" (error-message-string err))
+            (romacs-agent-service--fail -32011 "request-gone" (error-message-string err))))
          (error (romacs-agent-service--fail -32012 "not-live" (error-message-string err))))))))
 
 ;;; Starting sessions

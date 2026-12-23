@@ -1,4 +1,4 @@
-;;; package.el --- Simple package system for Emacs  -*- lexical-binding:t -*-
+;;; package.el --- Simple package system for Romacs  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 2007-2026 Free Software Foundation, Inc.
 
@@ -156,7 +156,7 @@
 (require 'browse-url)
 
 (defgroup package nil
-  "Manager for Emacs Lisp packages."
+  "Manager for Lisp packages."
   :group 'applications
   :version "24.1")
 
@@ -165,12 +165,12 @@
 
 ;;;###autoload
 (defcustom package-enable-at-startup t
-  "Whether to make installed packages available when Emacs starts.
+  "Whether to make installed packages available when Romacs starts.
 If non-nil, packages are made available before reading the init
 file (but after reading the early init file).  This means that if
 you wish to set this variable, you must do so in the early init
 file.  Regardless of the value of this variable, packages are not
-made available if `user-init-file' is nil (e.g. Emacs was started
+made available if `user-init-file' is nil (e.g. Romacs was started
 with \"-q\").
 
 Even if the value is nil, you can type \\[package-initialize] to
@@ -192,7 +192,8 @@ your `early-init-file'."
                                ,(format "http%s://elpa.nongnu.org/nongnu/"
                                         (if (gnutls-available-p) "s" ""))))
   "An alist of archives from which to fetch.
-The default value points to the GNU Emacs package repository.
+The default value lists GNU ELPA and NonGNU ELPA, package archives run
+by outside projects.
 
 Each element has the form (ID . LOCATION).
  ID is an archive name, as a string.
@@ -278,9 +279,9 @@ the package will be unavailable."
 
 ;;;###autoload
 (defcustom package-user-dir (locate-user-emacs-file "elpa")
-  "Directory containing the user's Emacs Lisp packages.
+  "Directory containing the user's Lisp packages.
 The directory name should be absolute.
-Apart from this directory, Emacs also looks for system-wide
+Apart from this directory, Romacs also looks for system-wide
 packages in `package-directory-list'."
   :type 'directory
   :initialize #'custom-initialize-delay
@@ -297,7 +298,7 @@ packages in `package-directory-list'."
            (equal (file-name-nondirectory f) "site-lisp")
            (push (expand-file-name "elpa" f) result)))
     (nreverse result))
-  "List of additional directories containing Emacs Lisp packages.
+  "List of additional directories containing Lisp packages.
 Each directory name should be absolute.
 
 These directories contain packages intended for system-wide; in
@@ -319,7 +320,7 @@ If nil, do not use the option \"--homedir\", but stick with GnuPG's
 default directory."
   :type `(choice
           (const
-           :tag "Default Emacs package management GnuPG home directory"
+           :tag "Default package management GnuPG home directory"
            ,(expand-file-name "gnupg" package-user-dir))
           (const
            :tag "Default GnuPG directory (GnuPG option --homedir not used)"
@@ -375,7 +376,7 @@ archives in the variable `package-archives'."
 
 (defcustom package-selected-packages nil
   "Store here packages installed explicitly by user.
-This variable is fed automatically by Emacs when installing a new package.
+This variable is fed automatically by Romacs when installing a new package.
 This variable is used by `package-autoremove' to decide
 which packages are no longer needed.
 You can use it to (re)install packages on other machines
@@ -393,7 +394,7 @@ This controls ahead-of-time compilation of packages when they are
 installed.  If this option is nil, packages will be natively
 compiled when they are loaded for the first time.
 
-This option does not have any effect if Emacs was not built with
+This option does not have any effect if Romacs was not built with
 native compilation support."
   :type '(boolean)
   :risky t
@@ -439,7 +440,7 @@ synchronously."
 
 (defcustom package-retention-policy nil
   "Policy for retaining old package installations after upgrades.
-By default Emacs will activate the newest package, unless otherwise
+By default Romacs will activate the newest package, unless otherwise
 specified using `package-load-list'.  If this user option is set to t,
 then no old packages are deleted.  This might be useful if you wish to
 revert an upgrade.  By setting this user option to a list you can also
@@ -471,7 +472,7 @@ BI-DESC should be a `package--bi-desc' object."
 (defvar package--builtin-alist nil)
 (defun package--builtin-alist ()
   "Return a alist of built-in packages in the form of `package-alist'.
-The alist doesn't include the pseudo-package for Emacs."
+The alist doesn't include the `emacs' pseudo-package."
   (with-memoization package--builtin-alist
     (require 'finder-inf nil t)         ;for `package--builtins'
     (cl-loop for bi-desc in package--builtins
@@ -736,13 +737,13 @@ the list with a symbol `not', the rules are inverted."
   "Directory to unpack packages for review.
 The value of this user option is used to rebind the variable
 `temporary-file-directory'.  The directory doesn't have to exist; if
-it doesn't, Emacs will create the directory for you.  You can
+it doesn't, Romacs will create the directory for you.  You can
 therefore set the option to
 
   (setopt package-review-directory
-         (expand-file-name \"emacs\" (xdg-cache-home)))
+         (expand-file-name \"romacs\" (xdg-cache-home)))
 
-if you wish to have Emacs unpack the packages in your home directory, in
+if you wish to have Romacs unpack the packages in your home directory, in
 case you are concerned about moving files between file systems."
   :type 'directory
   :version "31.1")
@@ -867,7 +868,7 @@ attached."
                 (let ((tmp-buf (current-buffer)))
                   (compose-mail (with-demoted-errors "Failed to find maintainers: %S"
                                   (package-maintainers pkg-desc))
-                                (concat "Emacs Package Review: "
+                                (concat "Romacs Package Review: "
                                         (package-desc-full-name pkg-desc)))
                   (pcase mail-user-agent
                     ('sendmail-user-agent (mail-text))
@@ -1181,17 +1182,6 @@ The return result is a `package-desc'."
   (let ((buffer-file-coding-system 'no-conversion))
     (write-region (point-min) (point-max) file-name nil 'silent)))
 
-(declare-function url-http-file-exists-p "url-http" (url))
-
-(defun package--archive-file-exists-p (location file)
-  "Return t if FILE exists in remote LOCATION."
-  (let ((http (string-match "\\`https?:" location)))
-    (if http
-        (progn
-          (require 'url-http)
-          (url-http-file-exists-p (concat location file)))
-      (file-exists-p (expand-file-name file location)))))
-
 (declare-function epg-make-context "epg"
                   (&optional protocol armor textmode include-certs
                              cipher-algorithm
@@ -1216,26 +1206,6 @@ The details are shown in a new buffer called \"*Error\"."
                                "\n"))
           (insert (format "Error while verifying signature %s:\n" sig-file)))
         (insert "\nCommand output:\n" (epg-context-error-output context))))))
-
-(defmacro package--with-work-buffer (location file &rest body)
-  "Run BODY in a buffer containing the contents of FILE at LOCATION.
-LOCATION is the base location of a package archive, and should be
-one of the URLs (or file names) specified in `package-archives'.
-FILE is the name of a file relative to that base location.
-
-This macro retrieves FILE from LOCATION into a temporary buffer,
-and evaluates BODY while that buffer is current.  This work
-buffer is killed afterwards.  Return the last value in BODY."
-  (declare (indent 2) (debug t)
-           (obsolete package--with-response-buffer "25.1"))
-  `(with-temp-buffer
-     (if (string-match-p "\\`https?:" ,location)
-         (url-insert-file-contents (concat ,location ,file))
-       (unless (file-name-absolute-p ,location)
-         (error "Archive location %s is not an absolute file name"
-           ,location))
-       (insert-file-contents (expand-file-name ,file ,location)))
-     ,@body))
 
 (cl-defmacro package--with-response-buffer (url &rest body &key async file error-form noerror &allow-other-keys)
   "Access URL and run BODY in a buffer containing the response.
@@ -1410,8 +1380,8 @@ The value is either nil, representing an incompatible package, or
 a version list, representing the highest compatible version of
 that package which is available.
 
-A package is considered incompatible if it requires an Emacs
-version higher than the one being used.  To check for package
+A package is considered incompatible if it requires an
+`emacs-version' higher than the one being used.  To check for package
 \(in)compatibility, don't read this table directly, use
 `package--incompatible-p' which also checks dependencies.")
 
@@ -1563,7 +1533,7 @@ Load them if they haven't already been loaded."
 
 ;;;###autoload
 (defun package-initialize (&optional no-activate)
-  "Load Emacs Lisp packages, and activate them.
+  "Load Lisp packages, and activate them.
 The variable `package-load-list' controls which packages to load.
 If optional arg NO-ACTIVATE is non-nil, don't activate packages.
 
@@ -1571,7 +1541,7 @@ It is not necessary to adjust `load-path' or `require' the
 individual packages after calling `package-initialize' -- this is
 taken care of by `package-initialize'.
 
-If `package-initialize' is called twice during Emacs startup,
+If `package-initialize' is called twice during Romacs startup,
 signal a warning, since this is a bad idea except in highly
 advanced use cases.  To suppress the warning, remove the
 superfluous call to `package-initialize' from your init-file.  If
@@ -1701,7 +1671,7 @@ operation ought to be executed asynchronously.")
 (defun package-refresh-contents (&optional async)
   "Download descriptions of all configured ELPA packages.
 For each archive configured in the variable `package-archives',
-inform Emacs about the latest versions of all packages it offers,
+inform Romacs about the latest versions of all packages it offers,
 and make them available for download.
 Optional argument ASYNC specifies whether to perform the
 downloads in the background.  This is always the case when the command
@@ -1810,7 +1780,7 @@ SEEN is used internally to detect infinite recursion."
                      found-something))
              (t
               (if (eq next-pkg 'emacs)
-                  (error "This package requires Emacs version %s"
+                  (error "This package requires emacs-version %s"
                          (package-version-join next-version))
                 (error (if (not next-version)
                            (format "Package `%s' is unavailable" next-pkg)
@@ -2193,7 +2163,7 @@ NAME should be a symbol."
 If QUERY, ask the user before upgrading packages.  When called
 interactively, QUERY is always true.
 
-Currently, packages which are part of the Emacs distribution are
+Currently, packages which are part of the Romacs distribution are
 not upgraded by this command.  To enable upgrading such a package
 using this command, first upgrade the package to a newer version
 from ELPA by either using `\\[package-upgrade]' or
@@ -2338,7 +2308,7 @@ Downloads and installs required packages as needed."
 ;;;###autoload
 (defun package-install-file (file)
   "Install a package from FILE.
-The file can either be a tar file, an Emacs Lisp file, or a
+The file can either be a tar file, a Lisp file, or a
 directory."
   (interactive "fPackage file name: ")
   (with-temp-buffer
@@ -2415,7 +2385,7 @@ installed), maybe you need to \\[package-refresh-contents]")
 (defvar package-vc-repository-store)
 (defun package--delete-directory (dir)
   "Delete PKG-DESC directory DIR recursively.
-Clean-up the corresponding .eln files if Emacs is native
+Clean-up the corresponding .eln files if Romacs is native
 compiled, and remove the DIR from `load-path'."
   (when (and (file-exists-p (expand-file-name "dir" dir))
              (boundp 'Info-directory-list))
@@ -2601,14 +2571,14 @@ argument, don't ask for confirmation to install packages."
         (message "Nothing to autoremove")))))
 
 (defun package-isolate (packages &optional temp-init)
-  "Start an uncustomized Emacs and only load a set of PACKAGES.
+  "Start an uncustomized Romacs and only load a set of PACKAGES.
 Interactively, prompt for PACKAGES to load, which should be specified
 separated by commas.  If called from Lisp, PACKAGES should be a list of
 `package-desc' objects to load.  If an element of PACKAGES is not
 installed, it will be fetched, but not activated in the current session.
 If TEMP-INIT is non-nil, or when invoked with a prefix argument, the
-Emacs user directory is set to a temporary directory.  This command is
-intended for testing Emacs and/or the packages in a clean environment."
+Romacs user directory is set to a temporary directory.  This command is
+intended for testing Romacs and/or the packages in a clean environment."
   (interactive
    (cl-loop for p in
 	    (cl-loop with installed = (cl-loop for p in (package--alist)
@@ -2871,7 +2841,7 @@ Helper function for `describe-package'."
            (insert (propertize "Incompatible" 'font-lock-face 'font-lock-warning-face)
                    " because it depends on ")
            (if (stringp incompatible-reason)
-               (insert "Emacs " incompatible-reason ".")
+               (insert "emacs-version " incompatible-reason ".")
              (insert "uninstallable packages.")))
           (installable
            (insert (capitalize status))
@@ -3343,15 +3313,6 @@ The most useful commands here are:
   (setf imenu-extract-index-name-function
         #'package--imenu-extract-index-name-function))
 
-(defmacro package--push (pkg-desc status listname)
-  "Convenience macro for `package-menu--generate'.
-If the alist stored in the symbol LISTNAME lacks an entry for a
-package PKG-DESC, add one.  The alist is keyed with PKG-DESC."
-  (declare (obsolete nil "27.1"))
-  `(unless (assoc ,pkg-desc ,listname)
-     ;; FIXME: Should we move status into pkg-desc?
-     (push (cons ,pkg-desc ,status) ,listname)))
-
 (defvar package-list-unversioned nil
   "If non-nil, include packages that don't have a version in `list-packages'.")
 
@@ -3375,7 +3336,7 @@ higher `emacs-version' than the one being used.  Otherwise, also
 checks the viability of dependencies, according to
 `package--compatibility-table'.
 
-If PKG requires an incompatible Emacs version, the return value
+If PKG requires an incompatible `emacs-version', the return value
 is this version (as a string).
 If PKG requires incompatible packages, the return value is a list
 of these dependencies, similar to the list returned by
@@ -3802,7 +3763,7 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   "`package-archive-contents' before the latest refresh.")
 
 (defun package-menu--refresh-contents (&optional _arg _noconfirm)
-  "In Package Menu, download the Emacs Lisp package archive.
+  "In Package Menu, download the Lisp package archive.
 Fetch the contents of each archive specified in
 `package-archives', and then refresh the package menu.
 
@@ -4678,7 +4639,7 @@ PACKAGES is a list of package suggestions in the form described in
 `package--suggestion-applies-p'.  The function returns a non-nil value
 if the user confirms installation, otherwise nil."
   (let* ((inhibit-read-only t) (use-hard-newlines t)
-         (nl (propertize "\n" 'hard t)) (nlnl (concat nl nl))
+         (nl (propertize "\n" 'hard t))
          (buf (current-buffer)))
     (with-current-buffer (get-buffer-create
                           (format "*package suggestion: %s*"
@@ -4689,7 +4650,7 @@ if the user confirms installation, otherwise nil."
        (buffer-name buf)
        "\" currently lacks any language-specific support.
 The package manager can provide the editor support for these kinds of
-files by downloading a package from Emacs's package archive:" nl)
+files by downloading a package from a package archive:" nl)
 
       (when (length> packages 1)
         (insert nl "(Note that there are multiple candidate packages,
@@ -4730,12 +4691,6 @@ so you have to select which to install!)" nl))
                                'package-autosuggest-mode nil
                                "Disabled at user's request")
                               (quit-window)))
-              "."
-
-              nlnl "To learn more about package management, read "
-              (buttonize "(emacs) Packages" (lambda (_) (info "(emacs) Packages")))
-              ", and to learn more about how Emacs supports specific languages, read "
-              (buttonize "(emacs) Major modes" (lambda (_) (info "(emacs) Major modes")))
               ".")
 
       (fill-region (point-min) (point-max))
@@ -4762,7 +4717,7 @@ or nil, the list of candidates will be computed from the database."
 
 (defun package-reset-suggestions ()
   "Forget previous package suggestions.
-Emacs will remember if you have previously rejected a suggestion during
+Romacs will remember if you have previously rejected a suggestion during
 a session and won't mention it afterwards.  If you have made a mistake
 or would like to reconsider this, use this command to want to reset the
 suggestions."
@@ -4986,7 +4941,7 @@ will be signaled in that case."
 DESC must be a `package-desc' object; built-in ones are Romacs's own."
   (interactive (list (package--query-desc)))
   (if (eq (package-desc-dir desc) 'builtin)
-      (call-interactively #'report-emacs-bug)
+      (call-interactively #'romacs-report-bug)
     (package--mail-bug-report desc)))
 
 (defun package--mail-bug-report (desc)

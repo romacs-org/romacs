@@ -266,10 +266,10 @@ This regular expression matches these groups:
 
 ;;;###autoload
 (defun org-babel-load-file (file &optional compile)
-  "Load Emacs Lisp source code blocks in the Org FILE.
+  "Load Romacs Lisp source code blocks in the Org FILE.
 This function exports the source code using `org-babel-tangle'
 and then loads the resulting file using `load-file'.  With
-optional prefix argument COMPILE, the tangled Emacs Lisp file is
+optional prefix argument COMPILE, the tangled Lisp file is
 byte-compiled before it is loaded."
   (interactive "fFile to load: \nP")
   (let ((tangled-file (concat (file-name-sans-extension file) ".el")))
@@ -303,7 +303,7 @@ byte-compiled before it is loaded."
 This list can be used to load support for any of the available
 languages with babel support (see info node `(org) Languages').  Each
 language will depend on a different set of system executables and/or
-Emacs modes.
+major modes.
 
 When a language is \"loaded\", code blocks in that language can
 be evaluated with `org-babel-execute-src-block', which is bound
@@ -311,7 +311,7 @@ by default to \\[org-ctrl-c-ctrl-c].
 
 The `org-babel-no-eval-on-ctrl-c-ctrl-c' option can be set to
 remove code block evaluation from \\[org-ctrl-c-ctrl-c].  By
-default, only Emacs Lisp is loaded, since it has no specific
+default, only Romacs Lisp is loaded, since it has no specific
 requirement."
   :group 'org-babel
   :set 'org-babel-do-load-languages
@@ -327,7 +327,7 @@ requirement."
 		 (const :tag "CSS" css)
 		 (const :tag "Ditaa" ditaa)
 		 (const :tag "Dot" dot)
-                 (const :tag "Emacs Lisp" emacs-lisp)
+                 (const :tag "Romacs Lisp" emacs-lisp)
                  (const :tag "Eshell" eshell)
 		 (const :tag "Forth" forth)
 		 (const :tag "Fortran" fortran)
@@ -797,9 +797,9 @@ defined in org-duration.el.")
 (defcustom org-modules '(ol-doi ol-bibtex ol-docview ol-info ol-media)
   "Modules that should always be loaded together with org.el.
 
-If a description starts with <C>, the file is not part of Emacs and Org mode,
+If a description starts with <C>, the file is not part of Romacs and Org mode,
 so loading it will require that you have properly installed org-contrib
-package from NonGNU Emacs Lisp Package Archive
+package from NonGNU ELPA
 https://elpa.nongnu.org/nongnu/org-contrib.html
 
 You can also use this system to load external packages (i.e. neither Org
@@ -817,7 +817,7 @@ For export specific modules, see also `org-export-backends'."
 	(const :tag "   bbdb:              Links to BBDB entries" ol-bbdb)
 	(const :tag "   bibtex:            Links to BibTeX entries" ol-bibtex)
 	(const :tag "   crypt:             Encryption of subtrees" org-crypt)
-	(const :tag "   ctags:             Access to Emacs tags with links" org-ctags)
+	(const :tag "   ctags:             Access to tags with links" org-ctags)
 	(const :tag "   docview:           Links to Docview buffers" ol-docview)
         (const :tag "   doi:               Links to DOI references" ol-doi)
 	(const :tag "   habit:             Track your consistency with habits" org-habit)
@@ -845,7 +845,7 @@ For export specific modules, see also `org-export-backends'."
 	(const :tag "C  interactive-query: Interactive modification of tags query\n\t\t\t(PARTIALLY OBSOLETE, see secondary filtering)" org-interactive-query)
         (const :tag "C  invoice:           Help manage client invoices in Org mode" org-invoice)
 	(const :tag "C  learn:             SuperMemo's incremental learning algorithm" org-learn)
-	(const :tag "C  mac-iCal:          Imports events from iCal.app to the Emacs diary" org-mac-iCal)
+	(const :tag "C  mac-iCal:          Imports events from iCal.app to the diary" org-mac-iCal)
 	(const :tag "C  mac-link:          Grab links and url from various mac Applications" org-mac-link)
 	(const :tag "C  mairix:            Hook mairix search into Org for different MUAs" org-mairix)
 	(const :tag "C  man:               Links to man pages in Org mode" ol-man)
@@ -872,9 +872,9 @@ For export specific modules, see also `org-export-backends'."
 (defcustom org-export-backends '(ascii html icalendar latex odt)
   "List of export backends that should be always available.
 
-If a description starts with <C>, the file is not part of Emacs and Org mode,
+If a description starts with <C>, the file is not part of Romacs and Org mode,
 so loading it will require that you have properly installed org-contrib
-package from NonGNU Emacs Lisp Package Archive
+package from NonGNU ELPA
 https://elpa.nongnu.org/nongnu/org-contrib.html
 
 Unlike to `org-modules', libraries in this list will not be
@@ -882,7 +882,7 @@ loaded along with Org, but only once the export framework is
 needed.
 
 This variable needs to be set before org.el is loaded.  If you
-need to make a change while Emacs is running, use the customize
+need to make a change while Romacs is running, use the customize
 interface or run the following code, where VAL stands for the new
 value of the variable, after updating it:
 
@@ -976,7 +976,7 @@ When FORCE, load backends even when ox is loaded."
 (defcustom org-support-shift-select nil
   "Non-nil means make shift-cursor commands select text when possible.
 \\<org-mode-map>
-In Emacs 23, when `shift-select-mode' is on, shifted cursor keys
+When `shift-select-mode' is on, shifted cursor keys
 start selecting a region, or enlarge regions started in this way.
 In Org mode, in special contexts, these same keys are used for
 other purposes, important enough to compete with shift selection.
@@ -1402,7 +1402,7 @@ new-frame        Make a new frame each time.  Note that in this case
   '((remote . emacs)
     (system . mailcap)
     (t . mailcap))
-  "Default file applications on a UNIX or GNU/Linux system.
+  "Default file applications on a Unix or Linux system.
 See `org-file-apps'.")
 
 (defconst org-file-apps-macos
@@ -1489,15 +1489,15 @@ Possible values for the file identifier are:
 
  `directory'   Matches a directory
  `remote'      Matches a remote file, accessible through tramp.
-               Remote files most likely should be visited through Emacs
+               Remote files most likely should be visited through Romacs
                because external applications cannot handle such paths.
 `auto-mode'    Matches files that are matched by any entry in `auto-mode-alist',
-               so all files Emacs knows how to handle.  Using this with
-               command `emacs' will open most files in Emacs.  Beware that this
-               will also open html files inside Emacs, unless you add
+               so all files Romacs knows how to handle.  Using this with
+               command `emacs' will open most files in Romacs.  Beware that
+               this will also open html files inside Romacs, unless you add
                (\"html\" . default) to the list as well.
  `system'      The system command to open files, like `open' on Windows
-               and macOS, and mailcap under GNU/Linux.  This is the command
+               and macOS, and mailcap under Linux.  This is the command
                that will be selected if you call `org-open-at-point' with a
                double prefix argument (`\\[universal-argument] \
 \\[universal-argument] \\[org-open-at-point]').
@@ -1505,7 +1505,7 @@ Possible values for the file identifier are:
 
 Possible values for the command are:
 
- `emacs'       The file will be visited by the current Emacs process.
+ `emacs'       The file will be visited by the current Romacs process.
  `default'     Use the default application for this file type, which is the
                association for t in the list, most likely in the system-specific
                part.  This can be used to overrule an unwanted setting in the
@@ -1535,10 +1535,10 @@ For more examples, see the system specific constants
 			(const :tag "Default for unrecognized files" t)
 			(const :tag "Remote file" remote)
 			(const :tag "Links to a directory" directory)
-			(const :tag "Any files that have Emacs modes"
+			(const :tag "Any files that have a major mode"
 			       auto-mode))
 		(choice :value ""
-			(const :tag "Visit with Emacs" emacs)
+			(const :tag "Visit with Romacs" emacs)
 			(const :tag "Use default" default)
 			(const :tag "Use the system command" system)
 			(string :tag "Command")
@@ -1549,7 +1549,7 @@ For more examples, see the system specific constants
 
 This affects keywords like #+setupfile and #+include on export,
 `org-persist-write:url',and `org-attach-url' in non-interactive
-Emacs sessions.
+sessions.
 
 This recognizes four possible values:
 - t (dangerous), remote resources should always be downloaded.
@@ -1581,7 +1581,7 @@ When nil, an error is thrown.
 
 This variable applies only to external applications because they
 might choke on non-existing files.  If the link is to a file that
-will be opened in Emacs, the variable is ignored."
+will be opened in Romacs, the variable is ignored."
   :group 'org
   :type 'boolean
   :safe #'booleanp)
@@ -1657,7 +1657,7 @@ The following issues are influenced by this variable:
 Note that this is all about true indentation, by adding and
 removing space characters.  See also \"org-indent.el\" which does
 level-dependent indentation in a virtual way, i.e. at display
-time in Emacs."
+time in Romacs."
   :group 'org-edit-structure
   :type '(choice
 	  (const :tag "Adapt indentation for all lines" t)
@@ -1857,7 +1857,7 @@ as possible."
 
 (defcustom org-self-insert-cluster-for-undo nil
   "Non-nil means cluster self-insert commands for undo when possible.
-If this is set, then, like in the Emacs command loop, 20 consecutive
+If this is set, then, like in the command loop, 20 consecutive
 characters will be undone together.
 This is configurable, because there is some impact on typing performance."
   :group 'org-table
@@ -1879,13 +1879,13 @@ link types.  The types are:
 bracket   The recommended [[link][description]] or [[link]] links with hiding.
 angle     Links in angular brackets that may contain whitespace like
           <bbdb:Carsten Dominik>.
-plain     Plain links in normal text, no whitespace, like https://gnu.org.
+plain     Plain links in normal text, no whitespace, like https://orgmode.org.
 radio     Text that is matched by a radio target, see manual for details.
 tag       Tag settings in a headline (link to tag search).
 date      Time stamps (link to calendar).
 footnote  Footnote labels.
 
-If you set this variable during an Emacs session, use `org-mode-restart'
+If you set this variable during a session, use `org-mode-restart'
 in the Org buffer so that the change takes effect."
   :group 'org-appearance
   :type '(set :greedy t
@@ -1899,7 +1899,7 @@ in the Org buffer so that the change takes effect."
 
 (defcustom org-mark-ring-length 4
   "Number of different positions to be recorded in the ring.
-Changing this requires a restart of Emacs to work correctly."
+Changing this requires a restart of Romacs to work correctly."
   :group 'org-link-follow
   :type 'integer)
 
@@ -2146,8 +2146,8 @@ When this is nil, checkboxes have no influence on switching TODO states.
 When non-nil, you first need to check off all check boxes before the TODO
 entry can be switched to DONE.
 This variable needs to be set before org.el is loaded, and you need to
-restart Emacs after a change to make the change effective.  The only way
-to change it while Emacs is running is through the customize interface."
+restart Romacs after a change to make the change effective.  The only way
+to change it while Romacs is running is through the customize interface."
   :set (lambda (var val)
 	 (set-default-toplevel-value var val)
 	 (if val
@@ -2622,7 +2622,7 @@ This variable also affects how timestamps are exported when
 `org-display-custom-times' is set.
 
 Leading \"<\" or \"[\" and trailing \">\" or \"]\" pair will be
-stripped from the format strings in Emacs buffers.  The brackets
+stripped from the format strings in buffers.  The brackets
 will be preserved on export."
   :group 'org-time
   :package-version '(Org . "9.8")
@@ -2730,9 +2730,9 @@ This may t or nil, or the symbol `org-read-date-prefer-future'."
 	  (const :tag "Always" t)))
 
 (defcustom org-read-date-force-compatible-dates t
-  "Should date/time prompt force dates that are guaranteed to work in Emacs?
+  "Should date/time prompt force dates that are guaranteed to work in Romacs?
 
-Depending on the system Emacs is running on, certain dates cannot
+Depending on the system Romacs is running on, certain dates cannot
 be represented with the type used internally to represent time.
 Dates between 1970-1-1 and 2038-1-1 can always be represented
 correctly.  Some systems allow for earlier dates, some for later,
@@ -2742,16 +2742,16 @@ S-down to test the range.
 
 When this variable is set to t, the date/time prompt will not let
 you specify dates outside the 1970-2037 range, so it is certain that
-these dates will work in whatever version of Emacs you are
-running, and also that you can move a file from one Emacs implementation
+these dates will work in whatever version of Romacs you are
+running, and also that you can move a file from one implementation
 to another.  Whenever Org is forcing the year for you, it will display
 a message and beep.
 
 When this variable is nil, Org will check if the date is
-representable in the specific Emacs implementation you are using.
+representable in the specific implementation you are using.
 If not, it will force a year, usually the current year, and beep
 to remind you.  Currently this setting is not recommended because
-the likelihood that you will open your Org files in an Emacs that
+the likelihood that you will open your Org files in a system that
 has limited date range is not negligible.
 
 A workaround for this problem is to use diary sexp dates for time
@@ -3283,7 +3283,7 @@ it in the document property drawer.  For example:
 :CATEGORY: Elisp
 :END:
 
-Other ways to define it is as an Emacs file variable, for example
+Other ways to define it is as a file variable, for example
 
 #   -*- mode: org; org-category: \"Elisp\"
 
@@ -3359,7 +3359,8 @@ A nil value means to remove them, after a query, from the list."
 		:html-scale 1.0 :matchers ("begin" "$1" "$" "$$" "\\(" "\\["))
   "Options for creating images from LaTeX fragments.
 This is a property list with the following properties:
-:foreground  the foreground color for images embedded in Emacs, e.g. \"Black\".
+:foreground  the foreground color for images embedded in Romacs, e.g.
+             \"Black\".
              `default' means use the foreground of the default face.
              `auto' means use the foreground from the text face.
 :background  the background color, or \"Transparent\".
@@ -3819,7 +3820,7 @@ When this is non-nil, the headline after the keyword is set to the
 
 (defcustom org-fontify-emphasized-text t
   "Non-nil means fontify *bold*, /italic/ and _underlined_ text.
-Changing this variable requires a restart of Emacs to take effect."
+Changing this variable requires a restart of Romacs to take effect."
   :group 'org-appearance
   :type 'boolean)
 
@@ -3937,7 +3938,7 @@ body-regexp  A regexp like \".\" to match a body character.  Don't use
              non-shy groups here, and don't allow newline here.
 newline      The maximum number of newlines allowed in an emphasis exp.
 
-You need to reload Org or to restart Emacs after setting this.")
+You need to reload Org or to restart Romacs after setting this.")
 
 (defcustom org-emphasis-alist
   '(("*" bold)
@@ -3952,7 +3953,7 @@ for example *bold*, _underlined_ and /italic/.  This variable sets the
 face to be used by font-lock for highlighting in Org buffers.
 Marker characters must be one of */_=~+.
 
-You need to reload Org or to restart Emacs after customizing this."
+You need to reload Org or to restart Romacs after customizing this."
   :group 'org-appearance
   :set 'org-set-emph-re
   :version "24.4"
@@ -4051,7 +4052,7 @@ If yes, offer to stop it and to save the buffer with the changes."
   (add-hook 'kill-emacs-hook 'org-clock-save))
 
 (defun org-clock-auto-clockout-insinuate ()
-  "Set up hook for auto clocking out when Emacs is idle.
+  "Set up hook for auto clocking out when Romacs is idle.
 See `org-clock-auto-clockout-timer'.
 
 This function is meant to be added to the user configuration."
@@ -5129,7 +5130,7 @@ Org mode develops organizational tasks around a NOTES file which
 contains information about projects as plain text.  Org mode is
 implemented on top of Outline mode, which is ideal to keep the content
 of large files well structured.  It supports ToDo items, deadlines and
-time stamps, which magically appear in the diary listing of the Emacs
+time stamps, which magically appear in the diary listing of the
 calendar.  Tables are easily created with a built-in table editor.
 Plain text URL-like links connect to websites, emails (VM), Usenet
 messages (Gnus), BBDB entries, and any files related to the project.
@@ -5520,6 +5521,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 
 (declare-function org-presentation-blocks--fontify "org-presentation-blocks"
                   (type beg head-end lang body close))
+(autoload 'org-presentation-blocks--box "org-presentation-blocks")
+(autoload 'romacs-ui-unbox-code "romacs-ui-card")
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
 (declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 
@@ -5529,7 +5532,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
                       (cdr (assq t org-block-faces)))))
       (add-face-text-property beg end face)
     (when org-display--active
-      (org-presentation-blocks--fontify type beg head-end lang body close))))
+      (org-presentation-blocks--fontify type beg head-end lang body close))
+    (org-presentation-blocks--box type beg lang close)))
 
 (defun org-fontify-meta-lines-and-blocks (limit)
   (condition-case nil
@@ -6270,6 +6274,7 @@ If TAG is a number, get the corresponding match group."
 					 invisible t intangible t
 					 src-block t org-emphasis t
                                          syntax-table t))
+    (romacs-ui-unbox-code beg end)
     (org-fold-core-update-optimization beg end)
     (org-remove-font-lock-display-properties beg end)))
 
@@ -8443,7 +8448,7 @@ is used only for regexp matching.
 
 When ADD-AUTO-MODE is non-nil, make all matches in `auto-mode-alist'
 point to the symbol `emacs', indicating that the file should be
-opened in Emacs."
+opened in Romacs."
   (append
    (delq nil
 	 (mapcar (lambda (x)
@@ -8464,7 +8469,7 @@ field from mailcap file loaded to `mailcap-mime-data'.  See \"RFC
 1524.  A User Agent Configuration Mechanism For Multimedia Mail Format
 Information\" (URL `https://www.rfc-editor.org/rfc/rfc1524.html') for
 details, man page `mailcap(5)' for brief summary, and Info node
-`(emacs-mime) mailcap' for specific related to Emacs.  Only a part of
+`(emacs-mime) mailcap' for the details.  Only a part of
 mailcap specification is supported.
 
 The following substitutions are interpolated in the MAILCAP-COMMAND
@@ -8491,7 +8496,7 @@ including backslash itself.
 
 In addition, each argument is passed through `shell-quote-argument',
 so quotes around substitutions should not be used.  For compliance
-with mailcap files shipped e.g. in Debian GNU/Linux, single or double
+with mailcap files shipped e.g. in Debian, single or double
 quotes around substitutions are stripped.  It deviates from mailcap
 specification that requires file name to be safe for shell and for the
 application."
@@ -8530,16 +8535,16 @@ First, this expands any special file name abbreviations.  Then the
 configuration variable `org-file-apps' is checked if it contains an
 entry for this file type, and if yes, the corresponding command is launched.
 
-If no application is found, Emacs simply visits the file.
+If no application is found, Romacs simply visits the file.
 
-With optional prefix argument IN-EMACS, Emacs will visit the file.
+With optional prefix argument IN-EMACS, Romacs will visit the file.
 With a double \\[universal-argument] \\[universal-argument] \
-prefix arg, Org tries to avoid opening in Emacs
+prefix arg, Org tries to avoid opening in Romacs
 and to use an external application to visit the file.
 
 Optional LINE specifies a line to go to, optional SEARCH a string
 to search for.  If LINE or SEARCH is given, the file will be
-opened in Emacs, unless an entry from `org-file-apps' that makes
+opened in Romacs, unless an entry from `org-file-apps' that makes
 use of groups in a regexp matches.
 
 If you want to change the way frames are used when following a
@@ -8715,8 +8720,8 @@ tags.
 
 When point is on a link, follow it.  Normally, files will be opened by
 an appropriate application (see `org-file-apps').  If the optional prefix
-argument ARG is non-nil, Emacs will visit the file.  With a double
-prefix argument, try to open outside of Emacs, in the application the
+argument ARG is non-nil, Romacs will visit the file.  With a double
+prefix argument, try to open outside of Romacs, in the application the
 system uses for this file type.
 
 When point is on a timestamp, open the agenda at the day
@@ -8922,7 +8927,7 @@ there is one, return it."
 ;;; File search
 
 (defun org-do-occur (regexp &optional cleanup)
-  "Call the Emacs command `occur'.
+  "Call the command `occur'.
 If CLEANUP is non-nil, remove the printout of the regular expression
 in the *Occur* buffer.  This is useful if the regex is long and not useful
 to read."
@@ -8959,7 +8964,7 @@ to read."
 
 (defun org-mark-ring-push (&optional pos buffer)
   "Put the current position into the mark ring and rotate it.
-Also push position into the Emacs mark ring.  If optional
+Also push position into the ordinary mark ring.  If optional
 argument POS and BUFFER are not nil, mark this location instead."
   (interactive)
   (let ((pos (or pos (point)))
@@ -10591,7 +10596,7 @@ TYPE is either `deadline' or `scheduled'.  See `org-deadline' or
 (defun org-deadline (arg &optional time)
   "Insert a \"DEADLINE:\" string with a timestamp to make a deadline.
 
-When called interactively, this command pops up the Emacs calendar to let
+When called interactively, this command pops up the calendar to let
 the user select a date.
 
 With one universal prefix argument, remove any deadline from the item.
@@ -10612,7 +10617,7 @@ can either be an Org date like \"2011-07-24\" or a delta like \"+2d\"."
 (defun org-schedule (arg &optional time)
   "Insert a \"SCHEDULED:\" string with a timestamp to schedule an item.
 
-When called interactively, this command pops up the Emacs calendar to let
+When called interactively, this command pops up the calendar to let
 the user select a date.
 
 With one universal prefix argument, remove any scheduling date from the item.
@@ -12795,7 +12800,7 @@ the scanner.  The following items can be given here:
 
   archive    skip trees with the archive tag
   comment    skip trees with the COMMENT keyword
-  function or Emacs Lisp form:
+  function or Lisp form:
              will be used as value for `org-agenda-skip-function', so
              whenever the function returns a position, FUNC will not be
              called for that entry and search will continue from the
@@ -15687,7 +15692,7 @@ INCREMENT-STEP divisor."
 	   (if (listp d) d (calendar-gregorian-from-absolute d))))))))
 
 (defun org-goto-calendar (&optional arg)
-  "Go to the Emacs calendar at the current date.
+  "Go to the calendar at the current date.
 If there is a time stamp in the current line, go to that date.
 A prefix ARG can be used to force the current date."
   (interactive "P")
@@ -15755,7 +15760,7 @@ described presently.
    when you want to specify a width for a backend, but still want to
    use the original image width in the org buffer.
 
-This requires Emacs >= 24.1, built with imagemagick support."
+This requires imagemagick support."
   :group 'org-appearance
   :version "24.4"
   :package-version '(Org . "8.0")
@@ -17274,7 +17279,7 @@ same logic."
   "Promote heading, list item at point or move table column left.
 
 Calls `org-do-promote', `org-outdent-item' or `org-table-move-column',
-depending on context.  With no specific context, calls the Emacs
+depending on context.  With no specific context, calls the
 default `backward-word'.  See the individual commands for more
 information.
 
@@ -17314,7 +17319,7 @@ In front of a drawer or a block keyword, indent it correctly.
 
 Calls `org-do-demote', `org-indent-item', `org-table-move-column',
 `org-indent-drawer' or `org-indent-block' depending on context.
-With no specific context, calls the Emacs default `forward-word'.
+With no specific context, calls the default `forward-word'.
 See the individual commands for more information.
 
 This function runs the functions in `org-metaright-hook' one by
@@ -18844,7 +18849,7 @@ With optional NODE, go directly to that node."
   "List of warnings Org has shown, latest first.")
 ;; An autoload, not the alias, so an installed Org's own command replaces it.
 ;;;###autoload (autoload 'org-submit-bug-report "org" "Report a bug in Org." t)
-(defalias 'org-submit-bug-report #'report-emacs-bug)
+(defalias 'org-submit-bug-report #'romacs-report-bug)
 
 (defun org-install-agenda-files-menu ()
   "Install agenda file menu."
@@ -20068,7 +20073,7 @@ The inserted newline is marked hard if variable
 non-nil.
 
 This function is a simplified version of `comment-indent-new-line'
-that bypasses the complex Emacs machinery dealing with comments.
+that bypasses the complex machinery dealing with comments.
 We instead rely on Org parser, utilizing `org-adaptive-fill-function'"
   (let ((fill-prefix (org-adaptive-fill-function)))
     (if soft (insert-and-inherit ?\n) (newline 1))
@@ -20421,7 +20426,7 @@ Return nil if S is not a valid timestamp string."
 (defun org-timestamp-from-time (time &optional with-time inactive)
   "Convert a time value into a timestamp object.
 
-TIME is an Emacs internal time representation, as returned, e.g.,
+TIME is a Lisp time representation, as returned, e.g.,
 by `current-time'.
 
 When optional argument WITH-TIME is non-nil, return a timestamp
@@ -20439,7 +20444,7 @@ return an active timestamp."
 			      :minute-start (and with-time minute)))))
 
 (defun org-timestamp-to-time (timestamp &optional end)
-  "Convert TIMESTAMP object into an Emacs internal time value.
+  "Convert TIMESTAMP object into a Lisp time value.
 Use end of date range or time range when END is non-nil.
 Otherwise, use its start."
   (org-encode-time
@@ -20549,7 +20554,7 @@ it has a `diary' type."
     (setq-local x-dnd-direct-save-function #'org--dnd-xds-function)))
 
 (defcustom org-yank-image-save-method 'attach
-  "Method to save images yanked from clipboard and dropped to Emacs.
+  "Method to save images yanked from clipboard and dropped to Romacs.
 It can be the symbol `attach' to add it as an attachment, or a
 directory name to copy/cut the image to that directory, or a
 function that will be called without arguments and should return the
@@ -20677,7 +20682,7 @@ DATA is in the TSV format."
   "Action to perform on the dropped and the pasted files.
 When the value is the symbol,
   . `attach' -- attach dropped/pasted file
-  . `open' -- visit/open dropped/pasted file in Emacs
+  . `open' -- visit/open dropped/pasted file in Romacs
   . `file-link' -- insert file: link to dropped/pasted file
   . `ask' -- ask what to do out of the above."
   :group 'org

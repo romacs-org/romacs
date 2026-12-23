@@ -1,4 +1,4 @@
-;;; socks.el --- A Socks v5 Client for Emacs  -*- lexical-binding:t -*-
+;;; socks.el --- A Socks v5 Client  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1996-2000, 2002, 2007-2026 Free Software Foundation,
 ;; Inc.
@@ -35,56 +35,6 @@
 ;;; Code:
 
 (eval-when-compile (require 'cl-lib))
-
-;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; ;;; Custom widgets
-;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-;; (eval-when-compile
-;;   (require 'wid-edit))
-
-;; (define-widget 'dynamic-choice 'menu-choice
-;;   "A pretty simple dynamic dropdown list"
-;;   :format "%[%t%]: %v"
-;;   :tag "Network"
-;;   :case-fold t
-;;   :void '(item :format "invalid (%t)\n")
-;;   :value-create 's5-widget-value-create
-;;   :value-delete 'widget-children-value-delete
-;;   :value-get 'widget-choice-value-get
-;;   :value-inline 'widget-choice-value-inline
-;;   :mouse-down-action 'widget-choice-mouse-down-action
-;;   :action 'widget-choice-action
-;;   :error "Make a choice"
-;;   :validate 'widget-choice-validate
-;;   :match 's5-dynamic-choice-match
-;;   :match-inline 's5-dynamic-choice-match-inline)
-;;
-;; (defun s5-dynamic-choice-match (widget value)
-;;   (let ((choices (funcall (widget-get widget :choice-function)))
-;; 	current found)
-;;     (while (and choices (not found))
-;;       (setq current (car choices)
-;; 	    choices (cdr choices)
-;; 	    found (widget-apply current :match value)))
-;;     found))
-;;
-;; (defun s5-dynamic-choice-match-inline (widget value)
-;;   (let ((choices (funcall (widget-get widget :choice-function)))
-;; 	current found)
-;;     (while (and choices (not found))
-;;       (setq current (car choices)
-;; 	    choices (cdr choices)
-;; 	    found (widget-match-inline current value)))
-;;     found))
-;;
-;; (defun s5-widget-value-create (widget)
-;;   (let ((choices (funcall (widget-get widget :choice-function)))
-;; 	(value (widget-get widget :value)))
-;;     (if (not value)
-;; 	(widget-put widget :value (widget-value (car choices))))
-;;     (widget-put widget :args choices)
-;;     (widget-choice-value-create widget)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Customization support
@@ -417,7 +367,7 @@ When ATYPE indicates an IP, param ADDRESS must be given as raw bytes."
      ((equal version 'http)
       (setq request (format (concat
 			     "CONNECT %s:%d HTTP/1.0\r\n"
-			     "User-Agent: Emacs/SOCKS v1.0\r\n"
+			     "User-Agent: Romacs/SOCKS v1.0\r\n"
 			     "\r\n")
 			    (cond
 			     ((equal atype socks-address-type-name) address)

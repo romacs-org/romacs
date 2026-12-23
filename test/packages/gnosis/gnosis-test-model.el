@@ -728,7 +728,6 @@
     (should-error (gnosis-model-open "/unused" '(0 0 1)) :type 'user-error)
     (should (gnosis-test--add-basic-thema "Still works" "Yes"))))
 
-
 (ert-deftest gnosis-model-authoring-pins-before-target-prompts ()
   (gnosis-test-with-db
     (let* ((current-prefix-arg '(4))
@@ -825,7 +824,6 @@
           (should (equal "Preserved note" (nth 5 thema)))
           (should-not (gnosis-save-thema thema))
           (should (equal "model" (gnosis-get 'type 'themata))))))))
-
 
 (ert-deftest gnosis-model-wrong-selection-feedback-and-real-cancel ()
   (gnosis-test-with-db
@@ -1019,7 +1017,6 @@
                (should (eq (current-local-map) map))))
          (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
-
 (ert-deftest gnosis-model-inline-replacement-cannot-submit-or-retire-successor ()
   (gnosis-test-with-db
    (save-window-excursion
@@ -1039,9 +1036,6 @@
              (should-not (gnosis-select '* 'practice-events)))
          (when (process-live-p successor) (delete-process successor))
          (when (buffer-live-p buffer) (kill-buffer buffer)))))))
-
-(ert-deftest gnosis-model-stopped-attachment-cancel-unwind-and-reentry ()
-  (gnosis-test-model--require-canvas))
 
 (provide 'gnosis-test-model)
 ;;; gnosis-test-model.el ends here

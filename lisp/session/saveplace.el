@@ -60,7 +60,7 @@ function `save-place-dired-hook'; the FILENAME is the file
 where point was located in the Dired listing of DIRECTORY
 when the place in that buffer was recorded.
 
-This alist is saved between Emacs sessions.")
+This alist is saved between Romacs sessions.")
 
 (defcustom save-place-file
   (locate-user-emacs-file '("places.eld" "places") ".emacs-places")
@@ -295,8 +295,8 @@ where it was when you previously visited the same file."
 (define-minor-mode save-place-local-mode
   "Toggle whether to save your place in this file between sessions.
 If this mode is enabled, point is recorded when you kill the buffer
-or exit Emacs.  Visiting this file again will go to that position,
-even in a later Emacs session.
+or exit Romacs.  Visiting this file again will go to that position,
+even in a later session.
 
 To save places automatically in all files, put this in your init
 file:

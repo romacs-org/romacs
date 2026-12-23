@@ -191,7 +191,7 @@ Each element has the form
 where SYMBOL is the symbol name, SCORE is its relevance score (a
 number), FUN-DOC is the function docstring, VAR-DOC is the
 variable docstring, PLIST is the list of the symbols names in the
-property list, WIDGET-DOC is the widget docstring, FACE-DOC is
+property list, WIDGET-DOC is the option type's docstring, FACE-DOC is
 the face docstring, and CUS-GROUP-DOC is the custom group
 docstring.  Each docstring is either nil or a string.")
 
@@ -201,7 +201,7 @@ docstring.  Each docstring is either nil or a string.")
   ("yank" "paste")
   ("region" "selection"))
   "List of synonyms known by apropos.
-Each element is a list of words where the first word is the standard Emacs
+Each element is a list of words where the first word is the standard
 term, and the rest of the words are alternative terms.")
 
 (defvar apropos--current nil
@@ -295,13 +295,13 @@ before `apropos-mode' makes it buffer-local.")
 	     (button-get button 'apropos-symbol))))
 
 (define-button-type 'apropos-widget
-  'apropos-label "Widget"
-  'apropos-short-label "w"
+  'apropos-label "Option type"
+  'apropos-short-label "t"
   'face 'apropos-misc-button
-  'help-echo "\\`mouse-2', \\`RET': Display more help on this widget"
+  'help-echo "\\`mouse-2', \\`RET': Display this option type's definition"
   'follow-link t
   'action (lambda (button)
-	    (widget-browse-other-window (button-get button 'apropos-symbol))))
+	    (apropos-describe-plist (button-get button 'apropos-symbol))))
 
 (define-button-type 'apropos-plist
   'apropos-label "Properties"
@@ -928,8 +928,8 @@ search for matches for that word as a substring.  If it is a list of words,
 search for matches for any two (or more) of those words.
 
 Note that by default this command only searches in the functions predefined
-at Emacs startup, i.e., the primitives implemented in C or preloaded in the
-Emacs dump image.
+at Romacs startup, i.e., the built-in primitives and the preloaded
+libraries.
 With \\[universal-argument] prefix, or if `apropos-do-all' is non-nil, it searches
 all currently defined documentation strings.
 

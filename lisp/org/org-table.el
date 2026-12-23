@@ -109,7 +109,7 @@ in a way to minimize disturbing the table structure (i.e. in overwrite mode
 for empty fields).  Outside tables, the correct binding of the keys is
 restored.
 
-Changing this variable requires a restart of Emacs to become
+Changing this variable requires a restart of Romacs to become
 effective."
   :group 'org-table
   :type 'boolean)
@@ -355,7 +355,7 @@ So this is about 08:32:34 versus 8:33:34."
 If the current field starts with an equal sign, it is assumed to be a formula
 which should be evaluated as described in the manual and in the documentation
 string of the command `org-table-eval-formula'.  This feature requires the
-Emacs calc package.
+Calc package.
 When this variable is nil, formula calculation is only available through
 the command `\\[org-table-eval-formula]'."
   :group 'org-table-calculation
@@ -446,7 +446,7 @@ available parameters."
   "Max lines that `org-table-convert-region' will attempt to process.
 
 The function can be slow on larger regions; this safety feature
-prevents it from hanging Emacs."
+prevents it from hanging Romacs."
   :group 'org-table-import-export
   :type 'integer
   :package-version '(Org . "8.3"))
@@ -582,7 +582,7 @@ This works for both table types.")
 This space serves as a segment separator for the purposes of the
 bidirectional reordering.
 Note that `org-table--separator-space-pre' is not `eq' to
-`org-table--separator-space-post'.  This is done to prevent Emacs from
+`org-table--separator-space-post'.  This is done to prevent Romacs from
 visually merging spaces in an empty table cell.  See bug#45915.")
 
 (defconst org-table--separator-space-post
@@ -591,7 +591,7 @@ visually merging spaces in an empty table cell.  See bug#45915.")
 This space serves as a segment separator for the purposes of the
 bidirectional reordering.
 Note that `org-table--separator-space-pre' is not `eq' to
-`org-table--separator-space-post'.  This is done to prevent Emacs from
+`org-table--separator-space-post'.  This is done to prevent Romacs from
 visually merging spaces in an empty table cell.  See bug#45915.")
 
 
@@ -1778,7 +1778,7 @@ If there is no active region, use just the field at point."
   "Increment string FIELD according to PREVIOUS field.
 
 Increment FIELD only if it is a string representing a number, per
-Emacs Lisp syntax, a timestamp, or is either prefixed or suffixed
+Lisp syntax, a timestamp, or is either prefixed or suffixed
 with a number.  In any other case, return FIELD as-is.
 
 If PREVIOUS has the same structure as FIELD, e.g.,
@@ -4342,41 +4342,6 @@ FIELD's width.  Otherwise, it's calculated."
 	    field
 	    suffix
 	    org-table--separator-space-post)))
-
-(defun org-table--compute-column-specs (rows columns-number get-width)
-  "Compute (WIDTHS . ALIGNMENTS) for ROWS with COLUMNS-NUMBER columns.
-GET-WIDTH is a function returning the display width of a cell string."
-  (let ((max-widths (make-vector columns-number 1))
-	(fixed-aligns (make-vector columns-number nil))
-	(numbers (make-vector columns-number 0))
-	(non-empties (make-vector columns-number 0))
-	widths alignments)
-    (dolist (row rows)
-      (let ((i 0))
-	(dolist (cell row)
-	  (let* ((cell (or cell ""))
-		 (w (funcall get-width cell)))
-	    (when (> w (aref max-widths i))
-	      (aset max-widths i w))
-	    (cond ((aref fixed-aligns i) nil)
-		  ((equal cell "") nil)
-		  ((string-match "\\`<\\([lrc]\\)[0-9]*>\\'" cell)
-		   (aset fixed-aligns i (match-string 1 cell)))
-		  (t
-		   (aset non-empties i (1+ (aref non-empties i)))
-		   (when (string-match-p org-table-number-regexp cell)
-		     (aset numbers i (1+ (aref numbers i)))))))
-	  (setq i (1+ i)))))
-    (let ((i (1- columns-number)))
-      (while (>= i 0)
-	(push (aref max-widths i) widths)
-	(push (or (aref fixed-aligns i)
-		  (if (>= (aref numbers i)
-			  (* org-table-number-fraction (aref non-empties i)))
-		      "r" "l"))
-	      alignments)
-	(setq i (1- i))))
-    (cons widths alignments)))
 
 (defun org-table-align ()
   "Align the table at point by aligning all vertical bars."

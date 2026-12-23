@@ -56,7 +56,7 @@
 (require 'editorconfig-core)
 
 (defgroup editorconfig nil
-  "EditorConfig Emacs Plugin.
+  "EditorConfig support.
 
 EditorConfig helps developers define and maintain consistent
 coding styles between different editors and IDEs."
@@ -458,10 +458,6 @@ This function will revert buffer when the coding-system has been changed."
     ("false"
      `((require-final-newline . nil)))))
 
-(defun editorconfig--delete-trailing-whitespace ()
-  "Call `delete-trailing-whitespace' unless the buffer is read-only."
-  (unless buffer-read-only (delete-trailing-whitespace)))
-
 (defun editorconfig--get-trailing-ws (props)
   "Get vars to trim of trailing whitespace according to PROPS."
   (let ((fun (or editorconfig-trim-whitespaces-mode
@@ -508,7 +504,7 @@ This function also removes `unset' properties."
     editorconfig--get-trailing-nl
     editorconfig--get-trailing-ws
     editorconfig--get-line-length)
-  "Special hook run to convert EditorConfig settings to their Emacs equivalent.
+  "Special hook run to convert EditorConfig settings to Romacs equivalents.
 Every function is called with one argument, a hash-table indexed by
 EditorConfig settings represented as symbols and whose corresponding value
 is represented as a string.  It should return a list of (VAR . VAL) settings

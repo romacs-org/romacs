@@ -33,7 +33,7 @@
 
 (defun evil-select-search-module (option module)
   "Change the search module according to MODULE.
-If MODULE is `isearch', then Emacs' isearch module is used.
+If MODULE is `isearch', then the built-in isearch module is used.
 If MODULE is `evil-search', then Evil's own interactive
 search module is used."
   (let ((search-functions
@@ -59,10 +59,10 @@ search module is used."
 ;; the knowledge of `evil-select-search-mode'
 (defcustom evil-search-module 'isearch
   "The search module to be used.  May be either `isearch', for
-Emacs' isearch module, or `evil-search', for Evil's own
+the built-in isearch module, or `evil-search', for Evil's own
 interactive search module.  N.b. changing this will not affect keybindings.
 To swap out relevant keybindings, see `evil-select-search-module' function."
-  :type '(radio (const :tag "Emacs built-in isearch." :value isearch)
+  :type '(radio (const :tag "Built-in isearch." :value isearch)
                 (const :tag "Evil interactive search." :value evil-search))
   :group 'evil
   :set #'evil-select-search-module

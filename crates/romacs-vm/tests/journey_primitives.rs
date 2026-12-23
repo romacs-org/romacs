@@ -216,7 +216,7 @@ fn help_describes_a_function_a_variable_and_a_mode() {
     let failures = mismatches_where(r#"(require 'help-fns) (defvar jp-documented '(1 "two") "A documented variable.")"#, &[
         &buffer_size,
         &help("(describe-variable 'jp-documented)", "(point-max)"),
-        &help("(with-temp-buffer (emacs-lisp-mode) (describe-mode))", r#"(search-forward "In addition") (match-beginning 0)"#),
+        &help("(with-temp-buffer (lisp-mode) (describe-mode))", r#"(search-forward "In addition") (match-beginning 0)"#),
         "(buffer-size (get-buffer-create \" jp-sized\"))",
         "(buffer-size 'jp-not-a-buffer)",
     ], &[(&buffer_size, "  Probably introduced at or before Emacs version 21.1.\n", "")]);

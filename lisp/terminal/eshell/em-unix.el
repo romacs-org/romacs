@@ -154,7 +154,7 @@ is remote with a root user)."
 
 (defcustom eshell-du-prefer-over-ange nil
   "Use Eshell's du in ange-ftp remote directories.
-Otherwise, Emacs will attempt to use rsh to invoke du on the remote machine."
+Otherwise, Romacs will attempt to use rsh to invoke du on the remote machine."
   :type 'boolean
   :group 'eshell-unix)
 
@@ -805,7 +805,7 @@ available..."
 
 (defun eshell-grep (command args &optional maybe-use-occur)
   "Generic service function for the various grep aliases.
-It calls Emacs's grep utility if the command is not redirecting output,
+It calls Romacs's grep utility if the command is not redirecting output,
 and if it's not part of a command pipeline.  Otherwise, it calls the
 external command."
   (if (and maybe-use-occur eshell-no-grep-available)
@@ -816,27 +816,27 @@ external command."
                      #'grep-mode)))
 
 (defun eshell/grep (&rest args)
-  "Use Emacs grep facility instead of calling external grep."
+  "Use Romacs grep facility instead of calling external grep."
   (eshell-grep "grep" (append '("-H") args) t))
 
 (defun eshell/egrep (&rest args)
-  "Use Emacs grep facility instead of calling external grep -E."
+  "Use Romacs grep facility instead of calling external grep -E."
   (eshell-grep "grep" (append '("-EH") args) t))
 
 (defun eshell/fgrep (&rest args)
-  "Use Emacs grep facility instead of calling external grep -F."
+  "Use Romacs grep facility instead of calling external grep -F."
   (eshell-grep "grep" (append '("-FH") args) t))
 
 (defun eshell/agrep (&rest args)
-  "Use Emacs grep facility instead of calling external agrep."
+  "Use Romacs grep facility instead of calling external agrep."
   (eshell-grep "agrep" args))
 
 (defun eshell/rgrep (&rest args)
-  "Use Emacs grep facility instead of calling external rgrep."
+  "Use Romacs grep facility instead of calling external rgrep."
   (eshell-grep "grep" (append '("-rH") args) t))
 
 (defun eshell/glimpse (&rest args)
-  "Use Emacs grep facility instead of calling external glimpse."
+  "Use Romacs grep facility instead of calling external glimpse."
   (eshell-grep "glimpse" (append '("-z" "-y") args)))
 
 ;; completions rules for some common UNIX commands
@@ -1014,7 +1014,7 @@ Show wall-clock time elapsed during execution of COMMAND.")
     (nil)))
 
 (defun eshell/diff (&rest args)
-  "Alias \"diff\" to call Emacs `diff' function."
+  "Alias \"diff\" to call Romacs `diff' function."
   (let ((orig-args (eshell-stringify-list (flatten-tree args))))
     (if (or eshell-plain-diff-behavior
 	    (not (and (eshell-interactive-output-p)
@@ -1048,7 +1048,7 @@ Show wall-clock time elapsed during execution of COMMAND.")
 (defvar locate-history-list)
 
 (defun eshell/locate (&rest args)
-  "Alias \"locate\" to call Emacs `locate' function."
+  "Alias \"locate\" to call Romacs `locate' function."
   (if (or eshell-plain-locate-behavior
 	  (not (and (eshell-interactive-output-p)
 		    (not eshell-in-pipeline-p)
@@ -1065,7 +1065,7 @@ Show wall-clock time elapsed during execution of COMMAND.")
 (put 'eshell/locate 'eshell-no-numeric-conversions t)
 
 (defun eshell/occur (&rest args)
-  "Alias \"occur\" to call Emacs `occur' function."
+  "Alias \"occur\" to call Romacs `occur' function."
   (let ((inhibit-read-only t))
     (if (> (length args) 2)
 	(error "usage: occur: (REGEXP &optional NLINES)")

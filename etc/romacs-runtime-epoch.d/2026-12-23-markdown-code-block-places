@@ -1,0 +1,1 @@
+romacs-markdown--fontify and romacs-markdown--fontify-buffer answer each code block with a fifth element, its (START . END) with its fences, nil for front matter.

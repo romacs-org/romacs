@@ -213,7 +213,7 @@ This requires either the macOS \"open\" command, or the freedesktop
   (message "Report Romacs bugs at %s" romacs-bug-url))
 
 ;;;###autoload
-(defun report-emacs-bug (topic &optional _unused)
+(defun romacs-report-bug (topic &optional _unused)
   "Report a Romacs bug: open the issue tracker, `romacs-bug-url'.
 With `report-emacs-bug-address' set, compose mail about TOPIC to it instead."
   (declare (advertised-calling-convention (topic) "24.5"))
@@ -222,6 +222,9 @@ With `report-emacs-bug-address' set, compose mail about TOPIC to it instead."
   (if (report-emacs-bug--mail-p)
       (report-emacs-bug--compose topic)
     (report-emacs-bug--browse)))
+
+;;;###autoload
+(defalias 'report-emacs-bug #'romacs-report-bug)
 
 (defun report-emacs-bug--compose (topic)
   "Compose mail about the bug TOPIC to `report-emacs-bug-address'."
@@ -372,7 +375,7 @@ copy text to your preferred mail program.\n"
 
 ;;;###autoload
 (defun emacs-build-description ()
-  "Insert a description of the current Emacs build in the current buffer."
+  "Insert a description of the current Romacs build in the current buffer."
   (interactive)
   (let ((start (point)))
     (insert "\nIn " (emacs-version))
@@ -458,7 +461,7 @@ copy text to your preferred mail program.\n"
       (quit-window nil (get-buffer-window help)))))
 
 ;;;###autoload
-(defun submit-emacs-patch (subject file)
+(defun romacs-submit-patch (subject file)
   "Submit a Romacs patch: open the issue tracker, `romacs-bug-url'.
 With `report-emacs-bug-address' set, compose mail to it instead, about
 SUBJECT with the patch FILE attached."
@@ -469,6 +472,9 @@ SUBJECT with the patch FILE attached."
   (if (report-emacs-bug--mail-p)
       (report-emacs-bug--compose-patch subject file)
     (report-emacs-bug--browse)))
+
+;;;###autoload
+(defalias 'submit-emacs-patch #'romacs-submit-patch)
 
 (defun report-emacs-bug--read-patch ()
   "Read a patch file and its subject, and return (SUBJECT FILE)."

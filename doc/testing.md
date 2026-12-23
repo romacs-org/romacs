@@ -17,6 +17,10 @@ working on a branch and landing it.
 suites, runtime Lisp lint and focused ERT suites. It checks affected source
 inventories and VM source rules. Changes to `subr.el` and `files.el` also
 run named Rust readers and bootstrap checks, which may need a build.
+Rust builds incrementally with the `stage` profile. Tests that measure
+instructions, stack or machine code need the gate build, so quick leaves
+them out and says how many the package has. It runs a package in that build when you change one of
+their integration test files. Run those your change affects as below.
 Other Lisp edits stay on the Lisp and Python path. For changes to other
 pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
 tests explicitly or expect their form counts to be checked at the full gate.
@@ -91,7 +95,9 @@ cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic
 ## Lisp
 
 Point `ROMACS_TEST_BINARY` at a prebuilt host or use the gate build in
-`CARGO_TARGET_DIR`. Reuse it for Lisp edits. The ERT command uses the current
+`CARGO_TARGET_DIR`. Without `ROMACS_TEST_BINARY`, `make quick` builds this
+tree's own host incrementally, which does nothing after a Lisp edit. Reuse a
+host for Lisp edits. The ERT command uses the current
 checkout's Lisp and runtime files even when launched from another installation.
 Check new lint findings with
 `python3 tools/romacs-lint FILE ...`. Use `--all` for existing findings or
@@ -119,16 +125,14 @@ Check new lint findings with
   unmatched and entirely skipped or filtered inputs make the run incomplete
   (runner exit 2). Other suites still run and failures take precedence (exit 1).
   Keep `make check` for acceptance.
-- For `romacs-deftest` files in [the Romacs suite](../test/romacs/romacs-test/)
-  use `python3 tools/test-elisp` with file arguments, `--test` or `--match`.
-  Use `--core` for the bare VM.
 - For a single ERT case, pass the file and test name to the runner, for example
   `python3 tools/test-ert --file test/romacs/lisp/process-read-tests.el --selector '(member process-read-carries-an-unfinished-character)'`.
 - For a suite run `make check-list` to find modules. Run one with
   `make check-MODULE`. The selectors are `SELECTOR=` and `TEST_FILES=`.
   Set `JOBS=` and `EMACS_TEST_TIMEOUT=` (seconds per file) to bound work.
   Each file starts a fresh process with a private HOME. Pass `--logs DIR`
-  to `tools/test-ert` to keep individual logs. The broader targets are
+  to `tools/test-ert` to keep individual logs. Its summary names each test
+  that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
 - Check the runner with `make check-runner` and the GNU report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
@@ -151,7 +155,8 @@ selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.
 
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
-Display packages run one test at a time, including in `--quick`. Use
+Display packages run one test at a time, but `--quick` runs the unit tests of
+`romacs-vm-gui`, which open no display, with those workers too. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
 

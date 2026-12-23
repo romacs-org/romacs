@@ -46,6 +46,22 @@
           '(scheduler-config scheduler-active scheduler-baseline scheduler-state
                              review-events review-voids review-activity-baseline)))
 
+(ert-deftest gnosis-agent-policy-validation-and-streak ()
+  (let ((policy (gnosis-review-practice-policy)))
+    (should (equal policy '(:successes-required 1 :successes-after-failure 2
+                                                :consecutive t :max-attempts-per-thema 5)))
+    (should (equal "target-reached" (plist-get (gnosis-review-policy-progress policy '(t)) :reason)))
+    (should (equal "unfinished" (plist-get (gnosis-review-policy-progress policy '(t nil t nil)) :reason)))
+    (should (equal "attempt-limit" (plist-get (gnosis-review-policy-progress policy '(t nil t nil nil)) :reason)))
+    (should (equal "target-reached" (plist-get (gnosis-review-policy-progress policy '(t t nil t nil)) :reason)))
+    (should (equal "target-reached" (plist-get (gnosis-review-policy-progress
+                                                (gnosis-review-practice-policy '(:consecutive nil))
+                                                '(t nil t nil)) :reason)))
+    (dolist (bad '((:unknown 1) (:successes-required 0) (:successes-after-failure -1)
+                   (:max-attempts-per-thema 2.0) (:consecutive yes)
+                   (:consecutive t :consecutive nil) (:consecutive) (a . b)))
+      (should-error (gnosis-review-practice-policy bad) :type 'user-error))))
+
 (ert-deftest gnosis-agent-selection-limit-empty-and-json ()
   (gnosis-test-agent
     (gnosis-test--add-basic-thema "A" "a" nil nil 101)

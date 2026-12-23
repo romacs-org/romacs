@@ -1,4 +1,4 @@
-;;; sh-script.el --- shell-script editing commands for Emacs  -*- lexical-binding:t -*-
+;;; sh-script.el --- shell-script editing commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1993-1997, 1999, 2001-2026 Free Software Foundation,
 ;; Inc.
@@ -576,7 +576,7 @@ part of the redirection operator, rather than part of the
 word (that is, \"<<-\" instead of \"<<\").  This is a feature
 used by some shells (for example Bash) to indicate that leading
 tabs inside the here document should be ignored.  In this case,
-Emacs indents the initial body and end of the here document with
+Romacs indents the initial body and end of the here document with
 tabs, to the same level as the start (note that apart from this
 there is no support for indentation of here documents).  This
 will only work correctly if `sh-basic-offset' is a multiple of
@@ -1358,7 +1358,7 @@ values of variables, and for the commands using indentation styles.")
 If non-nil, indentation variables are made local initially.
 If nil, you can later make the variables local by invoking
 command `sh-make-vars-local'.
-The default is t because I assume that in one Emacs session one is
+The default is t because I assume that in one Romacs session one is
 frequently editing existing scripts with different styles.")
 
 
@@ -2025,14 +2025,6 @@ deeper than the initial line."
           (const :value t      :tag "Only if needed to make it deeper")
           (const :value always :tag "Always"))
   :group 'sh-indentation)
-
-(defun sh-smie--continuation-start-indent ()
-  "Return the initial indentation of a continued line.
-May return nil if the line should not be treated as continued."
-  (save-excursion
-    (forward-line -1)
-    (unless (sh-smie--looking-back-at-continuation-p)
-      (current-indentation))))
 
 (defun sh-smie--indent-continuation ()
   (cond

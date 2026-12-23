@@ -21,6 +21,7 @@
 ;;
 ;; An exception names its reason here; one no longer needed fails.
 
+(require 'ert)
 (require 'cl-lib)
 
 (defconst romacs-idioms-test--autoloaded
@@ -52,8 +53,8 @@
 (defconst romacs-idioms-test--literal-keys
   '(("romacs-shader-playground.el" "mouse-2, RET: jump to this line in the playground"
      "GNU's own wording for a button's help-echo, shown in a tooltip, which has no faces")
-    ("romacs-agent-browser.el" "the keys, as Emacs writes them (RET, TAB, <down>)"
-     "MCP browser_act tool validation message illustrating Emacs key syntax"))
+    ("romacs-agent-browser.el" "the keys, in `kbd' notation (RET, TAB, <down>)"
+     "MCP browser_act tool validation message showing the key syntax"))
   "Key names kept as text, each (FILE TEXT REASON).")
 
 (defconst romacs-idioms-test--showing
@@ -151,45 +152,45 @@ SHOWING says FORM is inside a call that shows its arguments."
 
 ;;;; The lints
 
-(romacs-deftest romacs-idioms-command-declares-where-it-applies ()
+(ert-deftest romacs-idioms-command-declares-where-it-applies ()
   "A command only a Romacs keymap binds declares its mode or a predicate."
   (mapc #'require romacs-idioms-test--libraries)
   (let ((commands (romacs-idioms-test--keymap-commands)))
-    (romacs-should (> (length commands) 60))
-    (romacs-should-not (cl-remove-if (lambda (command) (or (romacs-idioms-test--declared-p command)
-                                                           (assq command romacs-idioms-test--anywhere)))
-                                     commands))
+    (should (> (length commands) 60))
+    (should-not (cl-remove-if (lambda (command) (or (romacs-idioms-test--declared-p command)
+                                                    (assq command romacs-idioms-test--anywhere)))
+                              commands))
     ;; An exception still needed.
-    (romacs-should-not (cl-remove-if (lambda (entry) (and (memq (car entry) commands)
-                                                          (not (romacs-idioms-test--declared-p (car entry)))))
-                                     romacs-idioms-test--anywhere))
+    (should-not (cl-remove-if (lambda (entry) (and (memq (car entry) commands)
+                                                   (not (romacs-idioms-test--declared-p (car entry)))))
+                              romacs-idioms-test--anywhere))
     ;; Declared once loaded, so declared before it.
-    (romacs-should (> (length romacs-idioms-test--autoloaded) 20))
-    (romacs-should-not (cl-remove-if-not #'romacs-idioms-test--declared-p romacs-idioms-test--autoloaded))))
+    (should (> (length romacs-idioms-test--autoloaded) 20))
+    (should-not (cl-remove-if-not #'romacs-idioms-test--declared-p romacs-idioms-test--autoloaded))))
 
 (defun romacs-idioms-test--listed-p (entry entries)
   "Whether ENTRIES hold ENTRY's file and text."
   (cl-find-if (lambda (other) (and (equal (car entry) (car other)) (equal (cadr entry) (cadr other)))) entries))
 
-(romacs-deftest romacs-idioms-key-names-come-from-bindings ()
+(ert-deftest romacs-idioms-key-names-come-from-bindings ()
   "Text shown to the user holds no key's name it spelled out itself."
   (let ((sources (romacs-idioms-test--sources)) (found nil))
-    (romacs-should (> (length sources) 60))
+    (should (> (length sources) 60))
     ;; Cover Romacs files across the domains, beside the Lisp they extend.
-    (romacs-should (cl-some (lambda (f) (string-suffix-p "/lisp/terminal/romacs-term.el" f)) sources))
-    (romacs-should (cl-some (lambda (f) (string-suffix-p "/lisp/mail/romacs-mail.el" f)) sources))
-    (romacs-should (cl-some (lambda (f) (string-suffix-p "/lisp/org/romacs-org-motion.el" f)) sources))
-    (romacs-should (cl-some (lambda (f) (string-suffix-p "/lisp/elisp/tools/romacs-lint.el" f)) sources))
+    (should (cl-some (lambda (f) (string-suffix-p "/lisp/terminal/romacs-term.el" f)) sources))
+    (should (cl-some (lambda (f) (string-suffix-p "/lisp/mail/romacs-mail.el" f)) sources))
+    (should (cl-some (lambda (f) (string-suffix-p "/lisp/org/romacs-org-motion.el" f)) sources))
+    (should (cl-some (lambda (f) (string-suffix-p "/lisp/elisp/tools/romacs-lint.el" f)) sources))
     (dolist (file sources)
       (dolist (text (romacs-idioms-test--file-keys file))
         (push (list (file-name-nondirectory file) text) found)))
-    (romacs-should-not (cl-remove-if (lambda (entry) (romacs-idioms-test--listed-p entry romacs-idioms-test--literal-keys))
-                                     found))
+    (should-not (cl-remove-if (lambda (entry) (romacs-idioms-test--listed-p entry romacs-idioms-test--literal-keys))
+                              found))
     ;; An exception still needed.
-    (romacs-should-not (cl-remove-if (lambda (entry) (romacs-idioms-test--listed-p entry found))
-                                     romacs-idioms-test--literal-keys))))
+    (should-not (cl-remove-if (lambda (entry) (romacs-idioms-test--listed-p entry found))
+                              romacs-idioms-test--literal-keys))))
 
-(romacs-deftest romacs-idioms-lints-see-what-they-exist-for ()
+(ert-deftest romacs-idioms-lints-see-what-they-exist-for ()
   "The key lint's walk finds a key in each shape it looks at, and no other."
   (let ((found nil))
     (dolist (form '((message "Press C-c C-c")
@@ -197,14 +198,14 @@ SHOWING says FORM is inside a call that shows its arguments."
                     (setq-local header-line-format '("q" "M-x foo"))
                     (when t (user-error "No, TAB"))))
       (romacs-idioms-test--strings form nil (lambda (text) (when (string-match-p romacs-idioms-test--key text) (push text found)))))
-    (romacs-should (equal (nreverse found) '("Press C-c C-c" "RET open" "M-x foo" "No, TAB"))))
+    (should (equal (nreverse found) '("Press C-c C-c" "RET open" "M-x foo" "No, TAB"))))
   (let ((found nil))
     (dolist (form '((defun f () "Press C-c C-c" (kbd "C-c C-c"))
                     (message "%s" (substitute-command-keys "\\[foo] and C-c"))
                     (define-key map (kbd "RET") 'x)
                     (message "A C-level word, and SPCs, are no keys")))
       (romacs-idioms-test--strings form nil (lambda (text) (when (string-match-p romacs-idioms-test--key text) (push text found)))))
-    (romacs-should (equal found nil))))
+    (should (equal found nil))))
 
 (provide 'romacs-idioms-test)
 ;;; romacs-idioms-test.el ends here

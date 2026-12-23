@@ -67,7 +67,7 @@ and value. The following keyword arguments are currently supported:
 
   :auto-mode is a regular expression or a list of regular expressions
   to add to `auto-mode-alist'.  These regular expressions are added
-  when Emacs runs the macro expansion.
+  when Romacs runs the macro expansion.
 
   :parent is the name of the command for the parent mode.
 

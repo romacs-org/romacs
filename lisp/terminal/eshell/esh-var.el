@@ -147,7 +147,7 @@ variable value, a subcommand, or even the result of a Lisp form."
   :type 'boolean)
 
 (defcustom eshell-modify-global-environment nil
-  "If non-nil, using `export' changes Emacs's global environment."
+  "If non-nil, using `export' changes Romacs's global environment."
   :type 'boolean)
 
 (defcustom eshell-variable-name-regexp "[A-Za-z0-9_-]+"

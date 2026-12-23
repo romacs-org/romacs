@@ -35,6 +35,7 @@ use super::layer_text::subpixel_allowed;
 mod assemble;
 mod key;
 mod segments;
+pub(super) use segments::Segment;
 #[cfg(test)]
 mod tests;
 
@@ -151,6 +152,7 @@ fn setting_of(frame: &FrameGlyphBuffer) -> FrameGlyphBuffer {
         background_alpha: frame.background_alpha,
         panes: frame.panes.clone(),
         rounded_fills: frame.rounded_fills.clone(),
+        blocks: frame.blocks.clone(),
         fringe_bitmaps: frame.fringe_bitmaps.clone(),
         font_catalog_generation: frame.font_catalog_generation,
         layout_identity: frame.layout_identity,

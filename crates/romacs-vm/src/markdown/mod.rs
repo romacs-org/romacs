@@ -10,7 +10,7 @@
 //!   editing;
 //! - [`restart`]: where a document's last blocks begin, so a text that
 //!   grows at its end is refaced from there;
-//! - [`grid`]: a pipe table drawn as a grid within a width;
+//! - [`grid`]: a pipe table drawn within a width;
 //! - [`Index`]: a document's top-level blocks kept across its edits, so a
 //!   buffer is parsed by the blocks a region needs.
 //!
@@ -31,7 +31,7 @@ pub(crate) use index::{char_starts, Index, Slice};
 pub(crate) use spans::{label_key, spans, spans_until, Code, Parsed, Span};
 #[cfg(test)]
 pub(crate) use spans::{spans_with, PARSES};
-pub(crate) use table::{align, grid};
+pub(crate) use table::{Grid, align, grid};
 
 /// YAML front matter belongs to the start of a document. An unmatched
 /// opening line is still a Markdown thematic break until its closer arrives.

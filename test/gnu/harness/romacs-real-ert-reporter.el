@@ -1,31 +1,36 @@
 ;;; romacs-real-ert-reporter.el --- Observer of GNU ERT batch execution
 
-(require 'json)
 (require 'nadvice)
 (defvar ert-scoreboard-selector t)
 (defvar ert-scoreboard--suite-file nil)
 (defvar ert-scoreboard--void-functions nil)
 (defvar ert-scoreboard--observing nil)
+(defvar ert-scoreboard--cpu-start 0)
+(defun ert-scoreboard--cpu ()
+  "The CPU seconds this process has used, without its children's."
+  (float-time (get-internal-run-time)))
+(defun ert-scoreboard--name (symbol)
+  "SYMBOL's name, or its characters' codes where JSON cannot hold it.
+A name that reads as such codes is given as its own, so no two are one."
+  (let ((name (symbol-name symbol)))
+    (if (and (not (string-prefix-p "#codes " name)) (ignore-errors (json-serialize name)))
+        name
+      (concat "#codes " (unless (multibyte-string-p name) "unibyte ")
+              (mapconcat #'number-to-string name " ")))))
 (defun ert-scoreboard--audit-error (_describe condition type _exclude)
   (when (and (eq (car-safe condition) 'void-function)
              (not (memq 'void-function (if (listp type) type (list type)))))
-    (push (symbol-name (cadr condition)) ert-scoreboard--void-functions)))
+    (push (ert-scoreboard--name (cadr condition)) ert-scoreboard--void-functions)))
 (defun ert-scoreboard--emit (value)
-  ;; GNU's public wrapper localizes a C boolean only as a buffer optimization.
-  ;; Use its serializer with inhibition scoped to this private output buffer.
-  (let ((json-false :false))
-    (message "ERT-SCOREBOARD %s"
-             (with-output-to-string
-               (with-current-buffer standard-output
-                 (let ((inhibit-modification-hooks t))
-                   (json--print value)))))))
+  (message "ERT-SCOREBOARD %s" (decode-coding-string (json-serialize value) 'utf-8 t)))
 (defun ert-scoreboard--result (test result)
   (ert-scoreboard--emit
    (nconc
     (when ert-scoreboard--suite-file
       (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
-                              t :false)))
-    (list :event "result" :test (symbol-name (ert-test-name test))
+                              t :false)
+            :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
+    (list :event "result" :test (ert-scoreboard--name (ert-test-name test))
           :outcome (cond ((ert-test-passed-p result) "passed")
                          ((ert-test-skipped-p result) "skipped")
                          ((ert-test-quit-p result) "quit")
@@ -44,13 +49,14 @@
                  (ert-scoreboard--emit
                   (list :event "selected"
                         :names (vconcat (mapcar (lambda (test)
-                                                (symbol-name (ert-test-name test)))
+                                                (ert-scoreboard--name (ert-test-name test)))
                                               (ert--stats-tests (car values)))))))
                 ((eq event 'test-started)
                  (setq ert-scoreboard--void-functions nil)
                  (ert-scoreboard--emit
                   (list :event "started" :test
-                        (symbol-name (ert-test-name (nth 1 values))))))
+                        (ert-scoreboard--name (ert-test-name (nth 1 values)))))
+                 (setq ert-scoreboard--cpu-start (ert-scoreboard--cpu)))
                 ((eq event 'test-ended)
                  (ert-scoreboard--result (nth 1 values) (nth 2 values))))
                (apply listener event values))
