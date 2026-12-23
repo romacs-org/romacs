@@ -68,6 +68,8 @@ impl Leaf<'_> {
 
     /// Put on STRING, GRID's text, its runs' faces from FACES.
     fn table_faces(&mut self, grid: &Grid, faces: Value, string: Value, places: &Positions) -> R<()> {
+        // The table's own walk follows a circular list for ever.
+        self.list_elements(faces)?;
         let table = self.markdown_face_table(faces);
         let face = self.intern("face");
         let mut values: HashMap<&[Kind], Value> = HashMap::new();
@@ -85,9 +87,7 @@ impl Leaf<'_> {
     /// DEST), the same object throughout a link.
     fn table_links(&mut self, grid: &Grid, source: &str, links: Value, string: Value, places: &Positions) -> R<()> {
         let mut targets: HashMap<Option<i64>, Value> = HashMap::new();
-        let mut tail = links;
-        while let Some((link, rest)) = self.pair(tail) {
-            tail = rest;
+        for link in self.list_elements(links)? {
             let [beg, _, label, dest] = self.table_link(link)?;
             if self.string_view(dest).is_ok_and(|dest| dest.chars().next().is_some()) {
                 targets.insert(beg.integer_value(), self.cons(label, dest));
@@ -114,5 +114,22 @@ impl Leaf<'_> {
             (*slot, tail) = self.pair(tail).ok_or_else(|| Fault::Wrong("listp", link))?;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Vm;
+
+    #[test]
+    fn a_circular_argument_signals() {
+        let mut vm = Vm::new();
+        for (list, value) in [("faces", "'(table . bold)"), ("labels", "\"label\""), ("links", "(list 0 1 \"a\" \"b\")")] {
+            let arguments = ["faces", "nil", "labels", "links"].map(|name| if name == list { "round" } else { "nil" }).join(" ");
+            let form = format!("(let ((round (list {value}))) (nconc round round)
+                (condition-case e (romacs-markdown--table-grid \"| a |\\n|---|\\n| b |\\n\" 40 {arguments}) (error (car e))))");
+            let signalled = vm.eval_source_raw(&form).unwrap();
+            assert_eq!(vm.display(signalled).unwrap(), "circular-list", "{list}");
+        }
     }
 }

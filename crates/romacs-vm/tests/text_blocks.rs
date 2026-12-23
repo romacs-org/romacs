@@ -43,7 +43,7 @@ fn a_block_carries_its_plist() {
     let plain = window(&mut vm);
     let card = plain.blocks[0].face.expect("a face");
     assert_eq!(plain.faces[card.0 as usize].background, [0x10, 0x20, 0x30]);
-    assert_eq!(plain.blocks, [Block { bytes: 0..4, face: Some(card), edge: false, rail: None, extent: Extent::Full, radius: 8.0, left: 0.0,
+    assert_eq!(plain.blocks, [Block { bytes: 0..4, depth: 0, face: Some(card), edge: false, rail: None, extent: Extent::Full, radius: 8.0, left: 0.0,
                                       inset_right: 0.0, bleed: (0.0, 0.0), open: [false; 2] }]);
     // Columns of ten pixels, or pixels in a list, as a `space' display's.
     eval(&mut vm, r#"(progn (erase-buffer) (insert (blk "one\n" :face '(:inherit blk-card :weight bold) :edge t :rail 'blk-rail :radius 3.5 :extent 'fit
@@ -152,6 +152,92 @@ fn an_edit_moves_shows_and_removes_a_block_at_once() {
     eval(&mut vm, "(plist-put (cdr v) :radius 4)");
     assert_eq!(blocks(&mut vm)[0].radius.to_bits(), 4.0f32.to_bits());
     assert!(texts(&mut vm, "(remove-text-properties 1 (point-max) '(romacs-block))").is_empty());
+}
+
+#[test]
+fn another_value_put_in_a_list_of_blocks_parts_them() {
+    // Without an id two pieces are one box by the value itself, so an equal
+    // one in its place is another box: with only symbols in it, and with
+    // a string.
+    for face in ["'blk-card", "(list :background \"#102030\")"] {
+        let mut vm = session();
+        let form = format!(r#"(progn (setq v (list 'romacs-block :face {face}) w (list v))
+            (insert (propertize "one\n" 'romacs-block v) (propertize "two\n" 'romacs-block w)))"#);
+        assert_eq!(texts(&mut vm, &form), ["one\ntwo\n"]);
+        assert_eq!(texts(&mut vm, "(setcar w (copy-sequence v))"), ["one\n", "two\n"], "{face}");
+        assert_eq!(texts(&mut vm, "(setcar w v)"), ["one\ntwo\n"], "{face}");
+    }
+}
+
+#[test]
+fn a_size_past_any_screen_loses_its_box_alone() {
+    let mut vm = session();
+    for size in ["1.0e100", "3.0e38", "1.0e+INF", "0.0e+NaN", "(expt 10 80)"] {
+        for given in [format!(":radius {size}"), format!(":bleed (cons {size} 0)"), format!(":bleed (cons 0 {size})"), format!(":left {size}"),
+                      format!(":left (list {size})"), format!(":inset-right {size}"), format!(":inset-right (list {size})")] {
+            let form = format!(r#"(progn (erase-buffer) (insert (blk "bad\n" :id 1 :face 'blk-card {given}) (blk "good\n" :id 2 :face 'blk-card)) nil)"#);
+            assert_eq!(texts(&mut vm, &form), ["good\n"], "{given}");
+            let shown = window(&mut vm);
+            assert!(romacs_layout_input::blocks_fit(&shown.blocks, &shown.text.utf8, shown.faces.len()), "{given}");
+        }
+    }
+}
+
+#[test]
+fn a_malformed_piece_joins_no_box_of_its_id() {
+    let mut vm = session();
+    let bad = ":id 1 :face 'blk-card :radius 'big";
+    let good = ":id 1 :face 'blk-card";
+    let three = |a: &str, b: &str, c: &str| format!(r#"(progn (erase-buffer) (insert (blk "a\n" {a}) (blk "b\n" {b}) (blk "c\n" {c})) nil)"#);
+    assert_eq!(texts(&mut vm, &three(good, bad, good)), ["a\n", "c\n"]);
+    assert_eq!(texts(&mut vm, &three(bad, good, bad)), ["b\n"]);
+    // Nor past the window's start and its end.
+    let form = format!(r#"(progn (erase-buffer) (insert (blk "bad\n" {bad}) (blk (mapconcat #'number-to-string (number-sequence 1 400) "\n") {good}))
+        (goto-char 5) (set-window-start nil 5))"#);
+    eval(&mut vm, &form);
+    assert_eq!(blocks(&mut vm)[0].open, [false, true]);
+    eval(&mut vm, "(let ((end (progn (redisplay t) (goto-char 5) (forward-line 200) (point)))) (goto-char 5) (setq cut end))");
+    let shown = window(&mut vm);
+    let past = shown.blocks[0].bytes.end + 5;
+    eval(&mut vm, &format!("(put-text-property {past} (point-max) 'romacs-block (list 'romacs-block {bad}))"));
+    assert_eq!(blocks(&mut vm)[0].open, [false, false]);
+}
+
+#[test]
+fn hidden_blocks_part_nothing_and_leave_no_trace() {
+    let mut vm = session();
+    let form = r#"(progn (setq buffer-invisibility-spec '(gone (folded . t)))
+        (insert (blk "a\n" :id 1 :face 'blk-card))
+        (dotimes (i 20) (insert (blk "hidden\n" :id (list i) :face 'blk-card)))
+        (insert "bare\n" (blk "z\n" :id 1 :face 'blk-card) "end\n")
+        (setq ov (make-overlay 3 148)) (overlay-put ov 'invisible 'gone))"#;
+    // What shows side by side is one box, whatever is hidden between.
+    assert_eq!(texts(&mut vm, form), ["a\nz\n"]);
+    // An ellipsis goes with the text after it.
+    assert_eq!(texts(&mut vm, "(overlay-put ov 'invisible 'folded)"), ["a\n...z\n"]);
+    // A string shown in place of hidden text's neighbour keeps its box.
+    assert_eq!(texts(&mut vm, "(progn (overlay-put ov 'invisible 'gone) (put-text-property 148 150 'display \"Z\"))"), ["a\nZ"]);
+    // Shown again, each has its own.
+    assert_eq!(texts(&mut vm, "(delete-overlay ov)").len(), 22);
+}
+
+#[test]
+fn a_box_goes_on_past_the_window_by_what_is_not_hidden_there() {
+    let mut vm = session();
+    // The window starts after a hidden fence of the box: nothing of the
+    // box shows above, then its line above does.
+    let form = r#"(progn (setq buffer-invisibility-spec '(gone)) (insert "say\n" (blk "\u00e9```\none\n```\ntwo\n" :id 1 :face 'blk-card) "end\n")
+        (put-text-property 5 10 'invisible 'gone) (put-text-property 14 18 'invisible 'gone) (goto-char 10) (set-window-start nil 10))"#;
+    eval(&mut vm, form);
+    assert_eq!(texts(&mut vm, "nil"), ["one\ntwo\n"]);
+    assert_eq!(blocks(&mut vm)[0].open, [false, false]);
+    eval(&mut vm, "(progn (goto-char 18) (set-window-start nil 18))");
+    assert_eq!(blocks(&mut vm)[0].open, [true, false]);
+    // The fence above, of no box: it parts the two once it shows.
+    eval(&mut vm, "(remove-text-properties 14 18 '(romacs-block nil))");
+    assert_eq!(blocks(&mut vm)[0].open, [true, false]);
+    eval(&mut vm, "(remove-text-properties 14 18 '(invisible nil))");
+    assert_eq!(blocks(&mut vm)[0].open, [false, false]);
 }
 
 #[test]

@@ -15,6 +15,8 @@ use std::ops::Range;
 /// How many boxes can nest.
 const NESTED: usize = 4;
 const RADIUS: f32 = 8.0;
+/// The most pixels a size can be; more is malformed.
+const LARGEST: f64 = 1.0e6;
 /// What a block's plist can hold.
 const MEMBERS: [&str; 9] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed"];
 type Members = [Option<Value>; MEMBERS.len()];
@@ -35,6 +37,9 @@ struct Open {
     bytes: Range<usize>,
     look: Block,
 }
+
+/// One level of the piece before, and the block it goes on in.
+type Joined = (Level, Option<usize>);
 
 /// The text's own property, read as its display reads it.
 struct Reader {
@@ -58,10 +63,10 @@ impl Vm {
         deciding.retain(|&key| runs.has_prop_key(crate::store_val::store_key(key)));
         let mut reader = Reader { window, buffer, deciding, mask, levels: FxHashMap::default() };
         let mut found: Vec<Open> = vec![];
-        // The levels of the piece before, and the block each goes on in.
-        let mut open: Vec<(Level, Option<usize>)> = vec![];
+        let mut open: Vec<Joined> = vec![];
         for level in self.levels_before(&mut reader, range.start, shown)? { open.push((level, None)); }
-        let mut at = range.start;
+        let mut segment = 0;
+        let mut at = next_shown(shown, &mut segment, range.start);
         let mut steps = 0usize;
         while at < range.end {
             if steps.is_multiple_of(1024) { self.native_poll_text()?; }
@@ -79,26 +84,38 @@ impl Vm {
                 if let Some(block) = block { found[block].bytes.end = next; }
                 (level, block)
             }).collect();
-            at = next;
+            at = next_shown(shown, &mut segment, next);
         }
         self.leave_open(&mut reader, &open, &mut found, range.end, shown)?;
         shown.blocks = self.shown_blocks(&reader, found, shown)?;
         Ok(())
     }
 
-    /// The levels of the character before AT, for the block a window
-    /// starts inside.
+    /// The levels of the last character before AT that is not hidden, for
+    /// the block a window starts inside. An ellipsis is no character's: it
+    /// goes with the text after it.
     fn levels_before(&mut self, reader: &mut Reader, at: usize, shown: &mut ShownText) -> Result<Vec<Level>> {
-        let text = self.shown_text(reader.buffer)?;
-        if at <= text.accessible().start.0 { return Ok(vec![]); }
-        let before = text.char_start_before(at);
-        self.block_levels(reader, before, shown)
+        let begv = self.shown_text(reader.buffer)?.accessible().start.0;
+        let mut end = at;
+        while end > begv {
+            let before = self.shown_text(reader.buffer)?.char_start_before(end);
+            if !self.hides_at(reader.window, reader.buffer, before)? { return self.block_levels(reader, before, shown); }
+            end = self.hidden_run_start(reader.window, reader.buffer, before, begv)?;
+            self.native_poll_text()?;
+        }
+        Ok(vec![])
     }
 
     /// Mark the blocks OPEN at AT, the end of the text shown, that go on
-    /// in the character there.
-    fn leave_open(&mut self, reader: &mut Reader, open: &[(Level, Option<usize>)], found: &mut [Open], at: usize, shown: &mut ShownText) -> Result<()> {
-        if open.is_empty() || at >= self.shown_text(reader.buffer)?.accessible().end.0 { return Ok(()); }
+    /// in the first character from there that is not hidden.
+    fn leave_open(&mut self, reader: &mut Reader, open: &[Joined], found: &mut [Open], mut at: usize, shown: &mut ShownText) -> Result<()> {
+        if open.is_empty() { return Ok(()); }
+        let zv = self.shown_text(reader.buffer)?.accessible().end.0;
+        while at < zv && self.hides_at(reader.window, reader.buffer, at)? {
+            at = self.hidden_run_end(reader.window, reader.buffer, at, zv)?;
+            self.native_poll_text()?;
+        }
+        if at >= zv { return Ok(()); }
         let after = self.block_levels(reader, at, shown)?;
         for ((last, block), level) in open.iter().zip(&after) {
             if let Some(block) = block { found[*block].look.open[1] = self.one_block(last, level); }
@@ -113,8 +130,10 @@ impl Vm {
         } else { self.next_property_boundary(reader.buffer, at, end)? }.0)
     }
 
-    /// Whether A and B, one depth of two pieces side by side, are one block.
+    /// Whether A and B, one depth of two pieces side by side, are one
+    /// block: a malformed one is none, whatever its id.
     fn one_block(&self, a: &Level, b: &Level) -> bool {
+        if a.look.is_none() || b.look.is_none() { return false; }
         a.value == b.value || (a.id != Value::NIL && b.id != Value::NIL && self.equal_text(a.id, b.id).unwrap_or(false))
     }
 
@@ -174,7 +193,7 @@ impl Vm {
         let inset_right = self.block_width(inset)?;
         let [face, rail] = [face, rail].map(|face| face.map(|face| self.block_face(face, shown)));
         (face.is_some() || rail.is_some()).then_some(Block {
-            bytes: 0..0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, open: [false; 2],
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, open: [false; 2],
         })
     }
 
@@ -185,7 +204,7 @@ impl Vm {
 
     /// VALUE as a size in pixels.
     fn block_size(&self, value: Value) -> Option<f32> {
-        self.number_value(value).filter(|size| size.is_finite() && *size >= 0.0).map(px::narrow)
+        self.number_value(value).filter(|size| (0.0..=LARGEST).contains(size)).map(px::narrow)
     }
 
     /// VALUE as the width a `(space :width VALUE)` has: a number of the
@@ -197,7 +216,7 @@ impl Vm {
             None => (value, self.window_state.column),
         };
         let width = self.number_value(number)? * f64::from(unit);
-        (width.is_finite() && width >= 0.0).then(|| px::signed(px::truncate64(width)))
+        (0.0..=LARGEST).contains(&width).then(|| px::signed(px::truncate64(width)))
     }
 
     /// FOUND, in buffer bytes, as the blocks SHOWN's text shows: the outer
@@ -205,10 +224,10 @@ impl Vm {
     fn shown_blocks(&mut self, reader: &Reader, mut found: Vec<Open>, shown: &ShownText) -> Result<Vec<Block>> {
         found.sort_by_key(|open| open.depth);
         let mut blocks = Vec::with_capacity(found.len());
-        for Open { bytes, look, .. } in found {
+        for Open { depth, bytes, look } in found {
             let at = shown.display_byte(bytes.start)..shown.display_byte(bytes.end);
             if at.is_empty() || self.all_hidden(reader, &at, shown)? { continue; }
-            blocks.push(Block { bytes: at, ..look });
+            blocks.push(Block { bytes: at, depth: u8::try_from(depth).unwrap_or(u8::MAX), ..look });
         }
         Ok(blocks)
     }
@@ -225,6 +244,17 @@ impl Vm {
         }
         Ok(true)
     }
+}
+
+/// The first byte from AT of the buffer whose character SHOWN's text shows,
+/// or shows a string at; its range's end when none does. SEGMENT is where
+/// the last answer was, so a walk reads each segment once.
+fn next_shown(shown: &ShownText, segment: &mut usize, at: usize) -> usize {
+    let Some(segments) = shown.segments.as_deref() else { return at };
+    while let Some(passed) = segments.get(*segment) && (if passed.string { passed.buffer < at } else { passed.buffer + passed.len <= at }) {
+        *segment += 1;
+    }
+    segments.get(*segment).map_or(shown.range.end, |next| next.buffer.max(at))
 }
 
 /// Move BLOCKS, on the text SEGMENTS spliced strings into, to where they

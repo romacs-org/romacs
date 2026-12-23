@@ -160,7 +160,7 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
     let base = faces[0].background;
     let face = block.face.map(|face| &faces[face.0 as usize]);
     TextBlock {
-        window, bounds, clip: area,
+        window, depth: block.depth, bounds, clip: area,
         radius: block.radius.min(bounds.width / 2.0).min(bounds.height / 2.0).max(0.0),
         fill: face.map(|face| face.background).filter(|&fill| fill != base).map(color),
         edge: face.filter(|_| block.edge).map(|face| color(face.foreground)),

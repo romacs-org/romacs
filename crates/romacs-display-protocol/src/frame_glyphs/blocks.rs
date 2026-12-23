@@ -7,6 +7,8 @@ use crate::types::{Color, DisplayWindowId, Rect};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextBlock {
     pub window: DisplayWindowId,
+    /// How many boxes it nests in: it lies over all of those.
+    pub depth: u8,
     /// The box, past CLIP (the window's text area) where its text goes on:
     /// what CLIP cuts has no round corner there.
     pub bounds: Rect,

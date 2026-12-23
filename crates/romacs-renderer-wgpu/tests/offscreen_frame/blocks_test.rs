@@ -18,7 +18,7 @@ const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
 
 fn block(bounds: Rect) -> TextBlock {
-    TextBlock { window: WINDOW, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE }
+    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE }
 }
 
 /// LINES in one window at SCALE over BLOCKS, painted as text with no
@@ -100,9 +100,59 @@ fn a_corner_is_round_where_the_box_ends_and_square_where_it_is_cut() {
 #[test]
 fn a_box_inside_another_lies_over_it() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
-    let inner = TextBlock { fill: Some(EDGE), ..block(Rect::new(20.0, 22.0, 30.0, 6.0)) };
+    let inner = TextBlock { depth: 1, fill: Some(EDGE), ..block(Rect::new(20.0, 22.0, 30.0, 6.0)) };
     let shown = frame(1.0, &BLANK, &[block(Rect::new(10.0, 0.0, 60.0, 40.0)), inner]);
     assert_eq!(colours(&mut h, &shown, 1.0, &[(15, 25), (25, 25), (25, 30)]), [FILL, EDGE, FILL].map(rgb));
+}
+
+#[test]
+fn an_inner_box_covers_the_outer_one_s_rail_and_edge() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let outer = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(10.0, 0.0, 60.0, 50.0)) };
+    let inner = TextBlock { depth: 1, fill: Some(BAND), edge: Some(Color::WHITE), ..block(Rect::new(10.0, 20.0, 60.0, 10.0)) };
+    // Whatever order the frame names its windows' boxes in.
+    for blocks in [[outer, inner], [inner, outer]] {
+        let seen = colours(&mut h, &frame(1.0, &BLANK, &blocks), 1.0, &[(11, 10), (69, 10), (11, 25), (68, 25), (10, 25), (69, 25), (40, 20), (11, 35)]);
+        assert_eq!(seen, [RAIL, EDGE, BAND, BAND, Color::WHITE, Color::WHITE, Color::WHITE, RAIL].map(rgb));
+    }
+    // The text on them too.
+    let [ordered, turned] = [[outer, inner], [inner, outer]].map(|blocks| whole(&mut h, &frame(1.0, &TEXT, &blocks), 1.0, false));
+    assert!(ordered == turned, "glyphs stand on the inner box");
+}
+
+/// A frame with a header line, a mode line and line numbers of the
+/// window's own background round a text area the box of BLOCKS fills.
+fn chromed(blocks: &[TextBlock]) -> FrameGlyphBuffer {
+    let mut frame = frame(1.0, &BLANK[..1], &[]);
+    let mut builder = FrameGlyphBuilder::new(&mut frame);
+    for (role, x, y) in [(GlyphRowRole::HeaderLine, 30.0, 10.0), (GlyphRowRole::ModeLine, 30.0, 50.0), (GlyphRowRole::LineNumber, 4.0, 30.0)] {
+        builder.set_draw_context(WINDOW, role, None);
+        for (col, ch) in "mWg".chars().enumerate() {
+            builder.add_char(ch, (x + px::count(col) * 6.0, y, builder.slot_row(y)), (6.0, ROW, 7.0), FaceId::new(0), BoxVerticalEdges::Both);
+        }
+    }
+    frame.blocks = blocks.to_vec();
+    frame
+}
+
+#[test]
+fn text_round_the_text_area_stands_on_no_box() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let bare = chromed(&[]);
+    h.atlas.set_current_frame_fonts(bare.font_bindings());
+    let bare = whole(&mut h, &bare, 1.0, false);
+    // The box goes on past every side of the area.
+    let past = TextBlock { clip: Rect::new(24.0, 20.0, 68.0, 30.0), rail: Some(RAIL), ..block(Rect::new(2.0, -20.0, 120.0, 200.0)) };
+    let boxed = whole(&mut h, &chromed(&[past]), 1.0, false);
+    assert_eq!(px(&boxed, 50, 35)[..3], rgb(FILL), "it fills the area");
+    for (what, x, y) in [("header line", 28..60, 8..20), ("mode line", 28..60, 50..62), ("line number", 2..24, 28..42)] {
+        let ink = x.clone().flat_map(|x| y.clone().map(move |y| (x, y))).filter(|&(x, y)| px(&bare, x, y)[..3] != [0, 0, 0]).count();
+        assert!(ink > 10, "{what}: some ink to compare, not {ink}");
+        for (x, y) in x.flat_map(|x| y.clone().map(move |y| (x, y))) {
+            assert_eq!(px(&boxed, x, y), px(&bare, x, y), "{what} at {x}, {y}");
+        }
+    }
 }
 
 #[test]
@@ -132,7 +182,7 @@ fn steps(h: &mut Harness, scale: f32, alpha: f32) -> Vec<Drawn> {
     let taller = TextBlock { bounds: Rect::new(7.3, 0.0, 60.4, 50.0), ..card };
     let wider = TextBlock { bounds: Rect::new(7.3, 0.0, 37.1, 50.0), ..card };
     let themed = TextBlock { fill: Some(Color::rgb(0.3, 0.1, 0.4)), ..wider };
-    let nested = [themed, TextBlock { fill: Some(EDGE), rail: None, ..block(Rect::new(21.0, 10.0, 25.0, 10.0)) }];
+    let nested = [themed, TextBlock { depth: 1, fill: Some(EDGE), rail: None, ..block(Rect::new(21.0, 10.0, 25.0, 10.0)) }];
     let scenes: [(&str, &[TextBlock]); 9] = [("none", &[]), ("a box", &[card]), ("the same", &[card]), ("taller", &[taller]), ("narrower", &[wider]),
                                   ("recoloured", &[themed]), ("nested", &nested), ("one again", &[themed]), ("gone", &[])];
     scenes.iter().zip(1..).map(|((label, blocks), identity)| {

@@ -21,6 +21,8 @@ pub enum Extent {
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub struct Block {
     pub bytes: Range<usize>,
+    /// How many blocks it nests in.
+    pub depth: u8,
     /// Its background fills the box; its foreground draws the `edge`.
     pub face: Option<FaceHandle>,
     pub edge: bool,

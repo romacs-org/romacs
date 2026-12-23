@@ -5,7 +5,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TextBlock};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, TextBlock};
 use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 
 use super::super::vertex::RoundedRectVertex;
@@ -22,24 +22,38 @@ const RAIL: f32 = 3.0;
 /// How far a row's ink may leave its cells.
 const REACH: f32 = 8.0;
 
+/// BOUNDS, a box's or its rail's, cut to the columns of CLIP, its text
+/// area: a line number or a fringe beside them stands on no box. Its rows
+/// are not cut, as the text rows' own clips do that where they draw, and
+/// a kept row does not change as it nears one.
+fn columns(bounds: Rect, clip: Rect) -> Option<Rect> {
+    let (left, right) = (bounds.x.max(clip.x), bounds.right().min(clip.right()));
+    (left < right).then(|| Rect::new(left, bounds.y, right - left, bounds.height))
+}
+
 /// Whether a box shows behind GLYPH of FRAME, whose background is BG: it
-/// then paints none of its own.
+/// then paints none of its own. None shows behind the window's chrome.
 pub(super) fn behind(frame: &FrameGlyphBuffer, glyph: &FrameGlyph, bg: Color) -> bool {
     if frame.blocks.is_empty() { return false; }
+    if glyph.row_role().is_some_and(GlyphRowRole::is_chrome) { return false; }
     let Some((window, cell)) = glyph.window_id().zip(glyph.box_rect()) else { return false };
-    frame.blocks.iter().any(|block| block.window == window && block.base == bg && block.bounds.intersects(&cell))
+    frame.blocks.iter().any(|block| {
+        block.window == window && block.base == bg && columns(block.bounds, block.clip).is_some_and(|shown| shown.intersects(&cell))
+    })
 }
 
 /// INK, where a character of WINDOW with the background BASE draws in
 /// PARAMS' target, cut into parts that each stand on one colour.
 pub(super) fn pieces(params: &FrameParams<'_>, window: DisplayWindowId, base: Color, ink: Rect) -> Vec<(Rect, Color)> {
     let mut pieces = vec![(ink, base)];
-    for block in params.frame_glyphs.blocks.iter().filter(|block| block.window == window && block.base == base) {
+    let mut blocks: Vec<_> = params.frame_glyphs.blocks.iter().filter(|block| block.window == window && block.base == base).collect();
+    blocks.sort_by_key(|block| block.depth);
+    for block in blocks {
         let bounds = placed(block, params);
-        if !bounds.intersects(&ink) { continue; }
+        let Some(clip) = moved(Some(block.clip), params.offset).filter(|_| bounds.intersects(&ink)) else { continue };
         let rail = Rect::new(bounds.x, bounds.y, RAIL.min(bounds.width), bounds.height);
         for (rect, color) in [(bounds, block.fill), (rail, block.rail)] {
-            let Some(color) = color else { continue };
+            let Some((rect, color)) = columns(rect, clip).zip(color) else { continue };
             pieces = pieces.into_iter().flat_map(|piece| repainted(piece, rect, color)).collect();
         }
     }
@@ -68,10 +82,10 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
     let mut met = false;
     for block in frame.blocks.iter().filter(|block| segment.meets(block.window, block.bounds)) {
         // Its corners and outline are drawn apart from the rows.
-        let TextBlock { window: _, bounds, clip: _, radius: _, fill, edge: _, rail, base } = block;
+        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base } = block;
         let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
         let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
-        (top, bottom, [bounds.x, bounds.width].map(f32::to_bits)).hash(&mut h);
+        (depth, top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(&mut h);
         for color in [*fill, *rail, Some(*base)] {
             color.map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits)).hash(&mut h);
         }
@@ -82,7 +96,7 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
     h.finish()
 }
 
-/// The boxes' vertices: fills and rails premultiplied, outlines straight.
+/// The vertices of the boxes that nest as deep: fills and rails premultiplied, outlines straight.
 #[derive(Default)]
 pub(super) struct BlockVertices {
     pub(super) fills: Vec<RoundedRectVertex>,
@@ -98,13 +112,16 @@ fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect {
     Rect::new(x, y, snap(b.right() + dx) - x, snap(b.bottom() + dy) - y)
 }
 
-/// PARAMS' frame's boxes, each cut to its window's text area.
-pub(super) fn vertices(params: &FrameParams<'_>) -> BlockVertices {
-    let mut out = BlockVertices::default();
+/// PARAMS' frame's boxes by depth, each cut to its window's text area.
+pub(super) fn vertices(params: &FrameParams<'_>) -> Vec<BlockVertices> {
+    let mut depths: Vec<BlockVertices> = vec![];
     let (offset, scale) = (params.offset, params.device_scale.get());
     for block in &params.frame_glyphs.blocks {
         let Some(clip) = moved(Some(block.clip), offset) else { continue };
         let b = placed(block, params);
+        let depth = usize::from(block.depth);
+        if depths.len() <= depth { depths.resize_with(depth + 1, BlockVertices::default); }
+        let out = &mut depths[depth];
         let add = |to: &mut Vec<RoundedRectVertex>, color: Option<Color>, border: f32, clip: Rect| {
             let Some(color) = color else { return };
             let start = to.len();
@@ -116,7 +133,7 @@ pub(super) fn vertices(params: &FrameParams<'_>) -> BlockVertices {
         let width = (b.x + RAIL).min(clip.right()) - b.x.max(clip.x);
         if width > 0.0 { add(&mut out.rails, block.rail, 0.0, Rect::new(b.x.max(clip.x), clip.y, width, clip.height)); }
     }
-    out
+    depths
 }
 
 impl WgpuRenderer {
@@ -129,12 +146,13 @@ impl WgpuRenderer {
             return;
         }
         if let Some(rects) = rects { draw_background_range(ctx, rects, 0..windows, opacity); }
-        let boxes = vertices(ctx.params);
-        if super::is_opaque(opacity) { self.draw_block_layer(ctx, PassPipelines::rounded_fill, &boxes.fills); } else {
-            self.draw_background_rounded_rects(ctx, &boxes.fills, opacity);
+        for boxes in vertices(ctx.params) {
+            if super::is_opaque(opacity) { self.draw_block_layer(ctx, PassPipelines::rounded_fill, &boxes.fills); } else {
+                self.draw_background_rounded_rects(ctx, &boxes.fills, opacity);
+            }
+            self.draw_block_layer(ctx, PassPipelines::rounded_rect, &boxes.edges);
+            self.draw_block_layer(ctx, PassPipelines::rounded_fill, &boxes.rails);
         }
-        self.draw_block_layer(ctx, PassPipelines::rounded_rect, &boxes.edges);
-        self.draw_block_layer(ctx, PassPipelines::rounded_fill, &boxes.rails);
         if let Some(rects) = rects { draw_background_range(ctx, rects, windows..rects.count, opacity); }
     }
 
